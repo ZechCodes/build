@@ -14,8 +14,12 @@ import { projectIsArchived, visibleProjectRows } from "./archivedProjectModel.js
 // Blocks start open; each block's Recent starts closed, including when all its
 // rows are quiet. The chevron folds the whole block and remembers that choice.
 // A block with no rows has nothing to fold, so its chevron is disabled.
-// Within each environment and among legacy blocks, projects with standing rows
-// come first. Their oldest active streak, including the project conversation,
+// A block stands when one of its rows is working, has unread, or has dated
+// activity inside the Recent threshold; a row with no dated activity never
+// holds its project up on its own (#1210). Every standing block comes before
+// every other block, across environments and legacy blocks. Inside each of
+// the two groups, environments stay together by name and key, ahead of legacy
+// blocks; then the oldest active streak, including the project conversation,
 // orders them. Names, device tags and project keys break ties. Rows inside
 // keep the same anchor order and Recent rule as the ungrouped inbox.
 //
@@ -33,7 +37,7 @@ import {
   workspaceIsRecent,
 } from "./inbox.js";
 import { statusDotHtml } from "./inboxStatusDot.js";
-import { longestActiveAnchor } from "./inboxOrdering.js";
+import { RECENT_AFTER_MS, longestActiveAnchor } from "./inboxOrdering.js";
 
 /** What a block says instead of its machine's name when that machine cannot be
  *  asked anything: the reader's question about such a block is never "which
@@ -75,6 +79,16 @@ const rowUnreadCount = (entry) => entry.kind === TRACKER_TASK ? 0 : entry.unread
 const entryIsRunning = (entry) => !!entry?.working || entry?.state === "working";
 const entryIsWatchedRunning = (entry) => entry?.watchedWorking ?? entryIsRunning(entry);
 
+/** Activity the clock can age: a dated, uncleared row inside the Recent
+ *  threshold. The inbox clock wakes at the same boundary (core/inboxClock.js). */
+const rowHasFreshActivity = (entry, nowMs) => !entry.dismissed
+  && Number.isFinite(entry.lastActivityMs) && nowMs - entry.lastActivityMs < RECENT_AFTER_MS;
+
+/** Whether a block belongs in the upper group. The editor's held row keeps
+ *  only its own partition: holding the block would pin a quiet project up. */
+const blockStands = (block, rows, nowMs) => block.running || block.unread
+  || rows.some((entry) => entryIsRunning(entry) || rowHasFreshActivity(entry, nowMs));
+
 /** One project's block: every entry shares the anchor ordering and Recent
  * partition, including its project-agent conversation. */
 function workspaceBlockFor(project, rows, tag, nowMs, runningTaskProjectKeys, heldActiveKey) {
@@ -85,7 +99,7 @@ function workspaceBlockFor(project, rows, tag, nowMs, runningTaskProjectKeys, he
   for (const entry of grouped) {
     (workspaceIsRecent(entry, nowMs, heldActiveKey) ? recent : entries).push(entry);
   }
-  return {
+  const block = {
     key: `project:${project.projectKey}`,
     id: project.id,
     projectKey: project.projectKey,
@@ -104,6 +118,7 @@ function workspaceBlockFor(project, rows, tag, nowMs, runningTaskProjectKeys, he
     unread: grouped.some((entry) => entry.unreadCount > 0 || entry.descendantUnread),
     running: entryIsWatchedRunning(agentEntry) || grouped.some(entryIsWatchedRunning) || runningTaskProjectKeys.has(project.projectKey),
   };
+  return { ...block, standing: blockStands(block, grouped, nowMs) };
 }
 
 /** The inbox's top badge (#183): every project's numeric unread total,
@@ -132,13 +147,19 @@ export function workspaceProjectBlocks(entries = [], projects = [], devices = []
       heldActiveKey,
     ),
   ).map(block => ({ ...block, environmentIdentity: projectEnvironmentIdentity(named.get(block.projectKey), [...named.values()], { ...environmentNavigation, devices }) }))
-    .sort(compareEnvironmentBlocks);
+    .sort(compareProjectBlocks);
   return {
     unsorted: entries.filter((entry) => !entry.projectKey),
     blocks,
   };
 }
 
+
+/** Standing blocks first, across every environment (#1210); then each group
+ *  keeps the environment order. */
+function compareProjectBlocks(left, right) {
+  return Number(right.standing) - Number(left.standing) || compareEnvironmentBlocks(left, right);
+}
 
 function compareEnvironmentBlocks(left, right) {
   const leftEnvironment = left.environmentIdentity;
@@ -147,10 +168,9 @@ function compareEnvironmentBlocks(left, right) {
     return leftEnvironment.environmentName.localeCompare(rightEnvironment.environmentName)
       || leftEnvironment.key.localeCompare(rightEnvironment.key);
   }
-  // Keep legacy blocks together in mixed accounts and compare standing rows
-  // and streaks only within the same environment or among legacy blocks.
+  // Keep legacy blocks together in mixed accounts and compare streaks only
+  // within the same environment or among legacy blocks.
   return Number(!!rightEnvironment) - Number(!!leftEnvironment)
-    || Number(right.entries.length > 0) - Number(left.entries.length > 0)
     || byAnchor(left, right) || byProjectName(left, right);
 }
 

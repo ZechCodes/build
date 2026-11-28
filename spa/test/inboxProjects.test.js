@@ -5,6 +5,7 @@
 import { describe, it, expect } from "vitest";
 import { deviceTagHtml, deviceTags, projectHeadHtml, projectsUnreadCount, workspaceProjectBlocks } from "../src/core/inboxProjects.js";
 import { projectMenuModel } from "../src/core/toolbarModel.js";
+import { RECENT_AFTER_MS } from "../src/core/inboxOrdering.js";
 
 const devices = [
   { id: "dev-1", name: "workshop" },
@@ -66,7 +67,7 @@ describe("workspace project blocks", () => {
     expect(ranked().map((block) => block.id)).toEqual(["p2", "p1"]);
   });
 
-  it("places every project with standing rows ahead of quiet and empty projects", () => {
+  it("sinks a project whose only standing row is undated below every project with dated work", () => {
     const projects = [
       on("dev-1", { id: "quiet", name: "Alpha" }),
       on("dev-1", { id: "empty", name: "Beta" }),
@@ -80,9 +81,86 @@ describe("workspace project blocks", () => {
       entry("undated", "undated", "Zulu"),
     ];
     const { blocks } = workspaceProjectBlocks(rows, projects, [], null, now);
-    expect(blocks.map((block) => block.id)).toEqual(["dated", "undated", "quiet", "empty"]);
-    expect(blocks.map((block) => block.entries.length)).toEqual([1, 1, 0, 0]);
-    expect(blocks.map((block) => block.recent.length)).toEqual([0, 0, 1, 0]);
+    expect(blocks.map((block) => block.id)).toEqual(["dated", "quiet", "empty", "undated"]);
+    expect(blocks.map((block) => block.standing)).toEqual([true, false, false, false]);
+    // Row placement is unchanged: the undated row still stands inside its block.
+    expect(blocks.map((block) => block.entries.length)).toEqual([1, 0, 0, 1]);
+    expect(blocks.map((block) => block.recent.length)).toEqual([0, 1, 0, 0]);
+  });
+
+  it("does not let an untouched project conversation hold its project up", () => {
+    const now = 100 * 3600_000;
+    const projects = [on("dev-1", { id: "quiet", name: "Alpha" }), on("dev-1", { id: "busy", name: "Zulu" })];
+    const rows = [
+      entry("agent", "quiet", "Alpha", 0, { kind: "project_agent", anchorMs: null, lastActivityMs: null }),
+      entry("busy", "busy", "Zulu", 0, { anchorMs: now - 10, lastActivityMs: now - 10 }),
+    ];
+    const { blocks } = workspaceProjectBlocks(rows, projects, [], null, now);
+    expect(blocks.map((block) => block.id)).toEqual(["busy", "quiet"]);
+    expect(blocks[1].entries.map((row) => row.workspaceId)).toEqual(["agent"]);
+  });
+
+  it("keeps a block up while its newest dated row is inside the Recent threshold and sinks it at the cutoff", () => {
+    const now = 100 * 3600_000;
+    const projects = [on("dev-1", { id: "aging", name: "Zulu" }), on("dev-1", { id: "quiet", name: "Alpha" })];
+    const rows = [
+      entry("old", "aging", "Zulu", 0, { anchorMs: 1, lastActivityMs: 1 }),
+      entry("undated", "aging", "Zulu"),
+      entry("fresh", "aging", "Zulu", 0, { anchorMs: 2, lastActivityMs: now - RECENT_AFTER_MS + 1 }),
+      entry("quiet", "quiet", "Alpha", 0, { anchorMs: 1, lastActivityMs: 1 }),
+    ];
+    const order = (at) => workspaceProjectBlocks(rows, projects, [], null, at).blocks.map((block) => block.id);
+    expect(order(now)).toEqual(["aging", "quiet"]);
+    expect(order(now + 1)).toEqual(["quiet", "aging"]);
+  });
+
+  describe("what else can hold a quiet project up (#1210)", () => {
+    const now = 100 * 3600_000;
+    const old = { anchorMs: 1, lastActivityMs: 1 };
+    const projects = [on("dev-1", { id: "held", name: "Zulu" }), on("dev-1", { id: "plain", name: "Alpha" })];
+    const plain = entry("plain", "plain", "Alpha", 0, old);
+    const order = (held, ...rest) =>
+      workspaceProjectBlocks([held, plain], projects, [], null, now, ...rest).blocks.map((block) => block.id);
+
+    it("holds a project up for unread on a quiet row", () => {
+      expect(order(entry("held", "held", "Zulu", 2, old))).toEqual(["held", "plain"]);
+    });
+
+    it("holds a project up for unread in a watched descendant", () => {
+      expect(order(entry("held", "held", "Zulu", 0, { ...old, kind: "project_agent", descendantUnread: true })))
+        .toEqual(["held", "plain"]);
+    });
+
+    it("holds a project up while a row is working, watched or not", () => {
+      expect(order(entry("held", "held", "Zulu", 0, { ...old, working: true }))).toEqual(["held", "plain"]);
+      expect(order(entry("held", "held", "Zulu", 0, { ...old, kind: "project_agent", working: true, watchedWorking: false })))
+        .toEqual(["held", "plain"]);
+    });
+
+    it("holds a project up while one of its tasks runs", () => {
+      expect(order(entry("held", "held", "Zulu", 0, old), new Set(["dev-1/held"]))).toEqual(["held", "plain"]);
+    });
+
+    it("holds a project up for a fresh watched task, not for an undated one", () => {
+      expect(order(entry("held", "held", "Zulu", 0, { kind: "tracker_task", anchorMs: now, lastActivityMs: now })))
+        .toEqual(["held", "plain"]);
+      expect(order(entry("held", "held", "Zulu", 0, { kind: "tracker_task", anchorMs: null, lastActivityMs: null })))
+        .toEqual(["plain", "held"]);
+    });
+
+    it("does not hold a project up for a dismissed row, however fresh", () => {
+      expect(order(entry("held", "held", "Zulu", 0, { anchorMs: now, lastActivityMs: now, dismissed: true })))
+        .toEqual(["plain", "held"]);
+    });
+
+    it("does not hold a project up for the row a mounted editor keeps standing", () => {
+      const held = entry("held", "held", "Zulu", 0, old);
+      const fresh = entry("plain", "plain", "Alpha", 0, { anchorMs: now, lastActivityMs: now });
+      const { blocks } = workspaceProjectBlocks([held, fresh], projects, [], null, now, new Set(), held.key);
+      expect(blocks.map((block) => block.id)).toEqual(["plain", "held"]);
+      expect(blocks[1].standing).toBe(false);
+      expect(blocks[1].entries.map((row) => row.workspaceId)).toEqual(["held"]);
+    });
   });
 
   it("keeps a month-old project in its alphabetical place without a project Recent partition", () => {
@@ -158,7 +236,7 @@ describe("workspace project blocks", () => {
       { id: "p1", projectKey: "dev-1/p1", deviceId: "dev-1", name: "Project" },
       { id: "p2", projectKey: "dev-1/p2", deviceId: "dev-1", name: "Empty" },
     ];
-    const { blocks } = workspaceProjectBlocks([entry("one", "p1", "Project")], projects);
+    const { blocks } = workspaceProjectBlocks([entry("one", "p1", "Project", 1)], projects);
     expect(blocks.map((block) => block.route)).toEqual([
       { name: "project", projectId: "p1", deviceId: "dev-1" },
       { name: "project", projectId: "p2", deviceId: "dev-1" },
@@ -375,16 +453,49 @@ describe("environment inbox identities", () => {
     expect(projectHeadHtml(blocks[2])).not.toContain("Other › Beta");
   });
   it("leaves unsupported blocks and their ordering unchanged despite cached environments", () => {
-    const blocks = workspaceProjectBlocks(rows, projects, devices, null, 100, new Set(), null, { ...environmentNavigation, support: {} }).blocks;
+    const dated = rows.map((row) => ({ ...row, lastActivityMs: 100 }));
+    const blocks = workspaceProjectBlocks(dated, projects, devices, null, 100, new Set(), null, { ...environmentNavigation, support: {} }).blocks;
     expect(blocks.map(block => block.id)).toEqual(["z", "b", "a"]);
     expect(projectHeadHtml(blocks[0])).not.toContain('data-kind="project"');
   });
 
-  it("puts standing siblings first while keeping their environment together", () => {
+  it("puts standing siblings first and sends a quiet sibling to the lower group", () => {
     const held = rows.filter((row) => row.projectId !== "a").map((row) =>
-      row.projectId === "z" ? { ...row, anchorMs: null } : row);
+      row.projectId === "z" ? { ...row, anchorMs: null } : { ...row, lastActivityMs: 100 });
     const { blocks } = workspaceProjectBlocks(held, projects, devices, null, 100, new Set(), null, environmentNavigation);
-    expect(blocks.map((block) => block.id)).toEqual(["z", "a", "b"]);
+    expect(blocks.map((block) => block.id)).toEqual(["z", "b", "a"]);
+  });
+
+  it("sinks quiet projects below active ones across environments (Zech's dev list)", () => {
+    const now = 100 * 3600_000;
+    const names = { build: "Build", do: "Do", skrift: "Skrift", sd: "smarter-dev" };
+    const environmentProjects = Object.entries(names).map(([id, name]) =>
+      on("dev-1", { id, name, environment_id: `env-${id}` }));
+    const navigation = {
+      support: { "dev-1": true },
+      environments: Object.entries(names).map(([id, name]) => ({ id: `env-${id}`, deviceId: "dev-1", name })),
+    };
+    const fresh = { anchorMs: now - 3600_000, lastActivityMs: now - 60_000 };
+    const stale = { anchorMs: 1, lastActivityMs: now - 3 * RECENT_AFTER_MS };
+    const agent = (id) => entry(`${id}-agent`, id, names[id], 0, { kind: "project_agent", anchorMs: null, lastActivityMs: null });
+    const environmentRows = [
+      entry("b1", "build", "Build", 0, fresh), entry("b2", "build", "Build", 0, fresh), agent("build"),
+      entry("d1", "do", "Do", 0, stale), agent("do"),
+      entry("s1", "skrift", "Skrift", 0, stale), agent("skrift"),
+      entry("m1", "sd", "smarter-dev", 0, fresh), entry("m2", "sd", "smarter-dev", 0, fresh),
+      entry("m3", "sd", "smarter-dev", 0, fresh), agent("sd"),
+    ];
+    const { blocks } = workspaceProjectBlocks(environmentRows, environmentProjects, devices, null, now, new Set(), null, navigation);
+    expect(blocks.map((block) => block.name)).toEqual(["Build", "smarter-dev", "Do", "Skrift"]);
+    expect(blocks.map((block) => block.environmentIdentity?.environmentName)).toEqual(["Build", "smarter-dev", "Do", "Skrift"]);
+  });
+
+  it("sinks a quiet environment block below a standing legacy block", () => {
+    const mixed = [...projects, on("dev-2", { id: "legacy", name: "Legacy" })];
+    const legacyRow = { ...entry("legacy", "legacy", "Legacy", 1), deviceId: "dev-2", projectKey: "dev-2/legacy" };
+    const quietRows = [entry("z", "z", "Zulu", 0, { anchorMs: 1, lastActivityMs: 1 }), legacyRow];
+    const { blocks } = workspaceProjectBlocks(quietRows, mixed, devices, null, 100 * 3600_000, new Set(), null, environmentNavigation);
+    expect(blocks.map((block) => block.id)).toEqual(["legacy", "a", "z", "b"]);
   });
 });
 

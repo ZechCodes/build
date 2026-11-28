@@ -88,7 +88,7 @@ import { composerGaugeHtml, composerHtml, mountComposerModelMenu } from "./compo
 import { mountContextGauge } from "./contextGauge.js";
 import { catalogForProvider, creatableCatalog, creationModelId, effortLevels, effortSupported, matchCatalogModel, modelParams } from "./modelPicker.js";
 import { markSeen } from "./inboxView.js";
-import { createChatReadReporter, hasReadProgress } from "./chatReadReporter.js";
+import { agentReadCursor, createChatReadReporter, hasReadProgress } from "./chatReadReporter.js";
 import { onReaderReturns } from "./readerPresence.js";
 import { notifyError, notifySuccess } from "./notify.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
@@ -3014,7 +3014,7 @@ function mountRailOnContext(host, context, swap) {
   const unreadLineFor = (thread, readThrough = 0) => {
     const agent = agentInFocus();
     return unreadMarker?.update({
-      cursor: agent?.read_through_sequence,
+      cursor: agentReadCursor(agent) ?? undefined,
       unreadCount: agent?.unread_count || 0,
       items: threadItems(thread),
       readThrough,
@@ -3244,13 +3244,13 @@ function mountRailOnContext(host, context, swap) {
   // These questions use the held record, never transport/connection state.
   const openingNeedsOlderPage = () => {
     const agent = agentInFocus();
-    const cursor = agent?.read_through_sequence;
+    const cursor = agentReadCursor(agent);
     return !!agent?.unread_count && Number.isFinite(cursor) && threadCache.hasOlderItems()
       && threadCache.windowFloorSequence() > cursor + 1;
   };
   const openingNeedsHistory = (thread) => {
     const agent = agentInFocus();
-    return !thread || (!!agent?.unread_count && !Number.isFinite(agent.read_through_sequence)) || openingNeedsOlderPage();
+    return !thread || (!!agent?.unread_count && agentReadCursor(agent) === null) || openingNeedsOlderPage();
   };
 
   /// The reader pressing a folded run, settled: the fold has flipped, and
@@ -3940,7 +3940,7 @@ function mountRailOnContext(host, context, swap) {
     const floor = timelineSlice.drawnFloor() ?? threadCache.windowFloorSequence();
     void readReporter.report(read, floor, () => markSeen(
       controller.identity.entityId, controller.identity.agentId, floor, read, controller.identity.threadId, cacheScope?.deviceId,
-    ), () => agentOf(controller.identity.agentId)?.read_through_sequence);
+    ), () => agentReadCursor(agentOf(controller.identity.agentId)) ?? undefined);
   };
 
   // ---- sending --------------------------------------------------------------

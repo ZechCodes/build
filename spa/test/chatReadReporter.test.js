@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { createChatReadReporter } from "../src/core/chatReadReporter.js";
+import { agentReadCursor, createChatReadReporter, hasReadProgress } from "../src/core/chatReadReporter.js";
 
 const deferred = () => {
   let resolve;
@@ -119,4 +119,16 @@ it("uses the dispatch cursor when a skipped tail reply arrives after history adv
   await reporter.report(120, 61, send, () => cursor);
   expect(send).toHaveBeenCalledTimes(2);
   expect(cursor).toBe(120);
+});
+
+it("reads a device-journal decimal cursor as the same cursor a digest sends (#1211)", () => {
+  expect(agentReadCursor({ read_through_sequence: "98765" })).toBe(98765);
+  expect(agentReadCursor({ read_through_sequence: 98765 })).toBe(98765);
+  expect(agentReadCursor({ read_through_sequence: "0" })).toBe(0);
+  for (const unknown of [undefined, null, "", "12a", "-1", -1, 1.5, "9007199254740993", Number.NaN]) {
+    expect(agentReadCursor({ read_through_sequence: unknown })).toBeNull();
+  }
+  expect(agentReadCursor(null)).toBeNull();
+  expect(hasReadProgress({ unread_count: 0, read_through_sequence: "40" }, 41)).toBe(true);
+  expect(hasReadProgress({ unread_count: 0, read_through_sequence: "41" }, 41)).toBe(false);
 });

@@ -19,12 +19,13 @@ async function loadShell(page, basePath) {
   });
 }
 
-async function seedChat({ readThrough, unpinned }) {
+// Device sync journals sequences as decimal strings (bridge device_producers).
+async function seedChat({ readThrough, unpinned, journalCursor }) {
   const { cache, ui, uiState } = window.__layoutModules;
   const deviceId = "opening-device", projectId = "opening-project", entityId = "project-run";
   const now = new Date().toISOString();
   const agent = { id: "coordinator", name: "Build", topic: "Chat landing", ordinal: 1, provider: "codex",
-    watched: true, unread_count: 30 - readThrough, read_through_sequence: readThrough };
+    watched: true, unread_count: 30 - readThrough, read_through_sequence: journalCursor ? String(readThrough) : readThrough };
   const row = { kind: "project", entity_id: entityId, project_id: projectId, pinned_agent_id: agent.id,
     anchor: now, last_activity: now, agents: [agent] };
   const address = { deviceId, entityId, kind: "thread", sub: agent.id };
@@ -144,11 +145,14 @@ it.each([
   { route: "project face", unread: false },
   { route: "direct reload", unread: true },
   { route: "direct reload", unread: false },
-])("lands cached chat on its first visible frame via $route (unread=$unread) and holds through late layout", async ({ route, unread }) => {
+  { route: "direct reload", unread: true, journalCursor: true },
+  { route: "direct reload", unread: false, journalCursor: true },
+  { route: "inbox", unread: true, journalCursor: true },
+])("lands cached chat on its first visible frame via $route (unread=$unread, journal cursor=$journalCursor) and holds through late layout", async ({ route, unread, journalCursor = false }) => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
-    await page.evaluate(seedChat, { readThrough: unread ? firstUnread - 1 : 30, unpinned: route === "project face" });
+    await page.evaluate(seedChat, { readThrough: unread ? firstUnread - 1 : 30, unpinned: route === "project face", journalCursor });
     if (route === "direct reload") {
       await page.evaluate((hash) => history.replaceState(null, "", hash), chatHash);
       await page.reload();

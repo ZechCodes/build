@@ -293,6 +293,7 @@ export function mountTaskPage(host, options) {
   let markedThrough = "";
   let unreadFrom = null;
   let openingNeedsHistory = false;
+  let unreadExpiryDeferred = false;
   const unreadMarker = createUnreadMarker(() => {
     unreadFrom = null;
     paint();
@@ -309,7 +310,9 @@ export function mountTaskPage(host, options) {
     const bottom = host.getBoundingClientRect().top + host.clientTop + host.clientHeight;
     const clearance = parseFloat(getComputedStyle(host).paddingBottom) || 0;
     const target = host.scrollTop + column.getBoundingClientRect().bottom + clearance - bottom;
-    return Math.min(maximum, Math.max(0, target));
+    // Match the exposed scroll coordinate so fractional layout does not put
+    // a jump to the timeline end a fraction of a pixel beyond it.
+    return Math.min(maximum, Math.max(0, Math.ceil(target)));
   }
 
   const updateUnread = () => {
@@ -318,6 +321,7 @@ export function mountTaskPage(host, options) {
     if (!state.task?.watched && !state.task?.read_through) {
       unreadFrom = null;
       openingNeedsHistory = false;
+      unreadExpiryDeferred = false;
       return;
     }
     const baseline = taskWatchBaseline(state.rows, state.task);
@@ -326,8 +330,15 @@ export function mountTaskPage(host, options) {
     // The first eligible entry in a partial window can be provisional.
     if (openingNeedsHistory && timelineOpening?.active()) unreadMarker.leave();
     openingNeedsHistory = state.partialTimeline && state.task.unread_count > reading.unreadCount;
-    unreadFrom = unreadMarker.update(reading);
+    updateUnreadMarker(reading);
   };
+
+  function updateUnreadMarker(reading) {
+    // A read acknowledgement can arrive while the phone still shows Changes.
+    // Keep the divider captured by take() until the timeline can be seen.
+    unreadExpiryDeferred = Boolean(timelineOpening?.active() && !reviewCommentsVisible());
+    unreadFrom = unreadMarker.update(reading, { deferExpiry: unreadExpiryDeferred });
+  }
 
   /**
    * Say how far this reader has read.
@@ -355,8 +366,7 @@ export function mountTaskPage(host, options) {
   }
 
   function timelineReadyToRead() {
-    if (!timelineOpening) return true;
-    return reviewCommentsVisible() && (!openingNeedsHistory || !timelineOpening.active());
+    return !openingNeedsHistory || !timelineOpening?.active();
   }
 
   function resumeTimelineReading() {
@@ -575,6 +585,8 @@ export function mountTaskPage(host, options) {
 
   function prepareTimelineOpening() {
     if (!timelineOpening || !reviewCommentsVisible()) return null;
+    // The marker keeps its captured entry while resuming expiration.
+    if (unreadExpiryDeferred) updateUnread();
     return timelineOpening.prepare(host, {
       hasItems: state.rows.length > 0, target: openingTarget(), waitingForHistory: openingNeedsHistory,
     });

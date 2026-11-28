@@ -242,7 +242,10 @@ export function followConversation({
   fallbackToStart = false, scrollEnd,
 } = {}) {
   const end = scrollEnd || ((scroller) => scroller.scrollHeight);
-  const atEnd = scrollEnd ? (scroller) => Math.abs(scrollEnd(scroller) - scroller.scrollTop) <= AT_BOTTOM_SLACK_PX : isAtBottom;
+  const atEnd = scrollEnd ? (scroller) => {
+    const gap = scrollEnd(scroller) - scroller.scrollTop;
+    return gap >= 0 && gap <= AT_BOTTOM_SLACK_PX;
+  } : isAtBottom;
   return {
     hold: (scroller, opening) => ({
       opening,

@@ -481,7 +481,7 @@ const sourceFingerprintParts = {
   "core/threadAttachmentPages.js": ["df0b246c", "a850af5a", "c612aeac", "414feaa5", "03db6170", "9511cd9c", "372279a6", "9c417822"],
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
-  "core/trackerTaskPage.js": ["41e26c3b", "e0737606", "d85fc5a6", "01928d9b", "6db0c56f", "ee881017", "6cdeea7a", "f492a199"],
+  "core/trackerTaskPage.js": ["1648bdf3", "fc2fc91a", "e5f0b14c", "3d861508", "7b1f00a9", "ab038587", "0d56a618", "a0173955"],
   "core/trackerTasksPane.js": ["26decc35", "2c999f4b", "d45b8d0d", "ee28217b", "ddd06eda", "0b6967c1", "4558e4b7", "b3124104"],
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/watchedTaskFollower.js": ["d08812f3", "b1c71fd1", "c45cc354", "8e0d2495", "ad2f20de", "f54548b0", "89d31f41", "17aa347f"],

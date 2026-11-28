@@ -27,6 +27,7 @@ async function loadShell(page, basePath) {
   await mountLayout(page, shell, { basePath, styles: ".task-comment{min-height:140px}" });
   await loadChatOverviewModules(page, basePath, {
     contexts: "src/core/deviceContexts.js",
+    events: "src/core/changeEvents.js",
     inboxShell: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js", tracker: "src/core/trackerCache.js",
     reviews: "src/core/taskReviewCache.js", reviewReads: "src/core/taskReviewReads.js",
   });
@@ -80,6 +81,27 @@ async function startCachedShell(hash) {
   await inboxShell.initInboxRail();
   await toolbar.initToolbar();
   app.render();
+}
+
+async function acknowledgeTaskRead() {
+  const { events, contexts } = window.__layoutModules;
+  const deviceId = "task-opening-device";
+  window.__taskReads = [];
+  const call = (method, params) => {
+    if (method === "session.hello") return Promise.resolve({
+      push_events: false, api_version: "3.24.0", capabilities: ["tasks.watching"],
+    });
+    if (method !== "tasks.read_through") return new Promise(() => {});
+    window.__taskReads.push(params);
+    return Promise.resolve({ task: { read_through: params.event_id } });
+  };
+  const context = contexts.adoptDeviceSession({ deviceId, call, close() {}, peer() {}, onCarrier() {}, onPush() {} });
+  const authority = contexts.greetingInFlight(context);
+  await events.greetBridge(call, { deviceId, isCurrent: authority.current, install(selection) {
+    const adapter = selection.create(call);
+    contexts.adoptBridgeSelection(context, selection, adapter, authority);
+    return adapter;
+  } });
 }
 
 // Sample before navigation so a frame rendered at the task header fails even
@@ -230,6 +252,34 @@ it.each([true, false])("opens Changes on a phone and places Comments on the firs
     expectLanding(await page.evaluate(() => window.__firstTaskFrame), unread);
     await growImage(page, basePath, unread);
     expectLanding(await position(page), unread);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
+
+it("marks a phone review read on Changes and lands Comments on the original New line", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.clock.install();
+    await page.bringToFront();
+    await page.evaluate(seedTask, { unread: true, review: reviewFixture.result.review });
+    await page.evaluate(acknowledgeTaskRead);
+    await page.evaluate(startCachedShell, taskHash);
+    await page.locator('[data-review-view="changes"][aria-pressed="true"]').waitFor();
+    expect(await page.locator("#comment-tc-30").isVisible()).toBe(false);
+    await page.waitForFunction(() => window.__taskReads.length > 0);
+    expect(await page.evaluate(() => window.__taskReads)).toEqual([{ task_id: "task-opening", event_id: "tc-30" }]);
+    await expect.poll(() => page.evaluate(async () => {
+      const { tracker } = window.__layoutModules;
+      const record = await tracker.readTaskRecord("task-opening-device", "task-opening-project", "task-opening");
+      return record.task.read_through;
+    })).toBe("tc-30");
+    // Time on Changes must not consume the timeline divider's reading grace.
+    await page.clock.fastForward(61_000);
+    await observeTaskFrames(page);
+    await page.locator('button[data-review-view="comments"]').tap();
+    expectLanding(await page.evaluate(() => window.__firstTaskFrame), true);
+    await page.clock.fastForward(61_000);
+    await page.locator(".task-unread-line").waitFor({ state: "detached" });
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 

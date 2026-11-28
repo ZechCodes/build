@@ -35,10 +35,11 @@ const readObservation = (reading, previousRead, rules) => {
   const newest = messages.reduce((key, item) => maximum(rules, key, rules.key(item)), rules.first);
   const cursor = rules.valid(reading.cursor) ? reading.cursor : rules.first;
   const readThrough = rules.valid(reading.readThrough) ? reading.readThrough : rules.first;
+  const through = maximum(rules, previousRead, maximum(rules, cursor, windowCoversUnread ? readThrough : rules.first));
   return {
     newest,
-    windowCoversUnread,
-    readThrough: maximum(rules, previousRead, maximum(rules, cursor, windowCoversUnread ? readThrough : rules.first)),
+    allRead: windowCoversUnread && later(rules, newest, rules.first) && !later(rules, newest, through),
+    readThrough: through,
   };
 };
 
@@ -54,15 +55,15 @@ export function createUnreadMarker(onExpire, rules = chatItems) {
     timer = null;
   };
   return {
-    update(reading) {
+    update(reading, { deferExpiry = false } = {}) {
       const observation = readObservation(reading, readThrough, rules);
-      const { newest, windowCoversUnread } = observation;
+      const { newest, allRead } = observation;
       readThrough = observation.readThrough;
       const cursor = rules.valid(reading.cursor) ? maximum(rules, reading.cursor, latestRead) : reading.cursor;
       held = unreadAnchorSequence({ ...reading, cursor, held }, rules);
-      const allRead = windowCoversUnread && later(rules, newest, rules.first) && !later(rules, newest, readThrough);
-      if (!allRead) cancel();
-      if (held !== null && allRead && (timer === null || later(rules, newest, latestRead))) {
+      const canExpire = !deferExpiry && allRead;
+      if (!canExpire) cancel();
+      if (held !== null && canExpire && (timer === null || later(rules, newest, latestRead))) {
         cancel();
         latestRead = maximum(rules, latestRead, newest);
         timer = setTimeout(() => {

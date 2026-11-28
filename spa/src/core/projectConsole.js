@@ -255,9 +255,13 @@ export function mountProjectConsole(host, context) {
     state.size = consoleSize(saved?.size); state.reopen = saved?.reopenSize === "full" ? "full" : "half";
     if (uiReady) paint();
   });
-  void Promise.all([ui.ready, selections.ready]).then(() => { uiReady = true; void read(); });
+  // Reserve the cached fold's geometry before the source/terminal reads.
+  const ready = ui.ready.then(() => {
+    if (!state.disposed) host.dataset.size = state.size;
+  });
+  void Promise.all([ready, selections.ready]).then(() => { uiReady = true; void read(); });
   return {
-    toggle, size: () => state.size,
+    ready, toggle, size: () => state.size,
     subscribeSize(listener) { state.listeners.add(listener); listener(state.size); return () => state.listeners.delete(listener); },
     dispose() { state.disposed = true; unwatch(); ui.dispose(); selections.dispose(); document.removeEventListener("keydown", onKey); disposePane(); state.listeners.clear(); host.innerHTML = ""; delete host.dataset.size; },
   };

@@ -158,6 +158,8 @@ A sheet, not a page — dispatching should feel lightweight:
 The task timeline opens on the New divider when there is unread activity and
 at the end when the timeline is fully read. The jump button takes the reader to
 the bottom from elsewhere in the timeline and to the top from the bottom.
+Readers at the end follow new comments. Review tasks open Changes on phones
+and position the timeline when the reader first switches to Comments.
 
 #### Plan tab
 

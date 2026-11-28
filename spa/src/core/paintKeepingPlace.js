@@ -239,14 +239,16 @@ function landConversation(scroller, place, canLand, onLand) {
 
 export function followConversation({
   olderItemsPrepended = false, unreadSelector = null, canLand = () => true, onLand = () => {},
-  fallbackToStart = false, followBottom = true, scrollEnd = (scroller) => scroller.scrollHeight,
+  fallbackToStart = false, scrollEnd,
 } = {}) {
+  const end = scrollEnd || ((scroller) => scroller.scrollHeight);
+  const atEnd = scrollEnd ? (scroller) => Math.abs(scrollEnd(scroller) - scroller.scrollTop) <= AT_BOTTOM_SLACK_PX : isAtBottom;
   return {
     hold: (scroller, opening) => ({
       opening,
       scrollTop: scroller.scrollTop,
       scrollHeight: scroller.scrollHeight,
-      atBottom: followBottom && isAtBottom(scroller),
+      atBottom: atEnd(scroller),
       anchor: opening ? null : holdReadingAnchor(scroller),
     }),
     restore: (scroller, held, changed) => {
@@ -257,12 +259,12 @@ export function followConversation({
       }
       if (!held.opening && readerIsMoving(scroller)) return;
       if (!held.opening) {
-        if (held.atBottom) writeScrollTop(scroller, scroller.scrollHeight);
+        if (held.atBottom) writeScrollTop(scroller, end(scroller));
         else if (held.anchor) restoreReadingAnchor(scroller, held.anchor);
         else writeScrollTop(scroller, held.scrollTop);
         return;
       }
-      landConversation(scroller, openingPosition(scroller, unreadSelector, fallbackToStart, scrollEnd), canLand, onLand);
+      landConversation(scroller, openingPosition(scroller, unreadSelector, fallbackToStart, end), canLand, onLand);
     },
   };
 }

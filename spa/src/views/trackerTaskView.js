@@ -30,6 +30,7 @@ import { mountTaskPage } from "../core/trackerTaskPage.js";
 import { mountProjectRail } from "../core/projectRail.js";
 import { projectRoute } from "../core/projectModel.js";
 import { taskContextItem } from "../core/trackerViewingContext.js";
+import { taskShellLayoutReady } from "../core/shell.js";
 import "../styles/tasks.css";
 import "../styles/surfaces.css";
 
@@ -68,6 +69,8 @@ export async function renderTrackerTask() {
     taskId: route.taskId,
     commentId: route.commentId || null,
     reviewRoute: route.review || null,
+    automaticReviewOpening: history.state?.taskReviewOpening === location.hash,
+    layoutReady: taskShellLayoutReady(),
     callRpc: context.rpc,
     archiveMutationHosts: [$("#agent-rail")],
     writeOperations: context.writeOperations,

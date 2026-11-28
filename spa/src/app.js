@@ -151,10 +151,18 @@ function standOn(route) {
   return hashFromRoute(route);
 }
 
-function applyRoute(route, { newEntry = false } = {}) {
+function applyRoute(route, { newEntry = false, automaticReviewOpening = false } = {}) {
   App.routeLeaveGuard = null;
   notifyNavigationCommitted();
   const hash = standOn(route);
+  // Promotion from a workspace task to its default review keeps the current
+  // entry a plain visit. A copied URL carries only the saved review target.
+  if (automaticReviewOpening) {
+    history.replaceState({ taskReviewOpening: hash }, "", hash);
+    acceptedHash = null;
+    render();
+    return;
+  }
   if (location.hash !== hash) {
     // Ordinary app moves keep their replacement contract. A destination picker
     // explicitly adds one entry so Back restores the work it switched away from.
@@ -162,6 +170,7 @@ function applyRoute(route, { newEntry = false } = {}) {
     if (newEntry) location.hash = hash;
     else location.replace(hash); // hashchange re-enters render after this view settles
   } else {
+    if (history.state?.taskReviewOpening === hash) history.replaceState(null, "", hash);
     acceptedHash = null;
     render();
   }
@@ -194,10 +203,11 @@ export function go(route, options) {
  * it again around the same tab, refetching everything it already holds and
  * losing the reader's place in it.
  */
-export function markRoute(route) {
+export function markRoute(route, { automaticReviewOpening = false } = {}) {
   const hash = standOn(route);
-  if (location.hash === hash) return;
-  history.replaceState(null, "", hash);
+  const taskReviewOpening = automaticReviewOpening ? hash : undefined;
+  if (location.hash === hash && history.state?.taskReviewOpening === taskReviewOpening) return;
+  history.replaceState(taskReviewOpening ? { taskReviewOpening } : null, "", hash);
 }
 
 /** The route the URL names.

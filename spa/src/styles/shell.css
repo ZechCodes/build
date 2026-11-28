@@ -1739,7 +1739,7 @@ body .toolbar button.tb-switch:active:not(:disabled, [aria-disabled="true"]) { b
 
 /* A region no view has filled yet must not pay a row of the grid. Last, so it
    beats the display each region states above. */
-#toolbar:empty, #console-region:empty, #agent-rail:empty { display:none; }
+#toolbar:empty, #console-region:empty:not([data-size]), #agent-rail:empty { display:none; }
 
 /* ---- the gate owns the whole frame ---- */
 body.gated #global-controls,

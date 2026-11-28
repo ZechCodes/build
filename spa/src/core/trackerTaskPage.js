@@ -174,11 +174,14 @@ export function mountTaskPage(host, options) {
   options = { ...options, callRpc: archiveView.callRpc };
   wireReaderMotion(host);
   const replyNavigation = createTaskReplyNavigation(host, { reveal: readCommentAnchor });
-  // Comment and saved review URLs supply their own reading position.
-  const timelineOpening = options.commentId || options.reviewRoute ? null : createOpeningPosition(resumeTimelineReading, () => paint());
-  const readingPolicy = followConversation({ followBottom: !timelineOpening });
+  // A plain visit can acquire a saved revision in its URL without selecting a
+  // review target. Explicit comment and review links own their own position.
+  const explicitReview = options.reviewRoute && !options.automaticReviewOpening;
+  const timelineOpening = options.commentId || explicitReview ? null : createOpeningPosition(resumeTimelineReading, () => paint());
+  const readingPolicy = followConversation({ scrollEnd: timelineOpening ? timelineEnd : undefined });
   const olderReadingPolicy = followConversation({ olderItemsPrepended: true });
   let canKeepOpeningPosition = null;
+  let waitingForLayout = Boolean(options.layoutReady);
   let selectedAnchor = options.commentId || null;
   let selectedAnchorPage = null;
   let anchorIncarnation = null;
@@ -339,8 +342,7 @@ export function mountTaskPage(host, options) {
     // mark is also the user being here (the bridge's user session), and a
     // window left showing this overnight must not say so each time an agent
     // comments. Coming back marks what is on screen (readerPresence.js).
-    if (!canMarkRead || !state.task || !readerIsHere()) return;
-    if (openingNeedsHistory && timelineOpening?.active()) return;
+    if (!canMarkRead || !state.task || !readerIsHere() || !timelineReadyToRead()) return;
     const through = readThrough(state.rows, state.timelineReadThrough);
     if (!through || through === markedThrough) return;
     void wrapTaskMutationCall(state.deviceId, "tasks.read_through", () => {
@@ -350,6 +352,11 @@ export function mountTaskPage(host, options) {
       return dispatchTaskAction(authority, "tasks.read_through", { task_id: authority.taskId, event_id: through }, through)
         .catch(() => { if (markedThrough === through) markedThrough = ""; });
     });
+  }
+
+  function timelineReadyToRead() {
+    if (!timelineOpening) return true;
+    return reviewCommentsVisible() && (!openingNeedsHistory || !timelineOpening.active());
   }
 
   function resumeTimelineReading() {
@@ -537,7 +544,7 @@ export function mountTaskPage(host, options) {
   }
 
   const paint = ({ olderItemsPrepended = false } = {}) => {
-    if (state.disposed) return;
+    if (state.disposed || waitingForLayout) return;
     if (!state.task) return paintUnframed(state.loaded ? taskMissingHtml() : "");
     const parts = taskPageParts(state.task, pageContext());
     const typing = fieldSnapshot();
@@ -548,27 +555,47 @@ export function mountTaskPage(host, options) {
   };
 
   function paintTimelineOpening(repaint, olderItemsPrepended) {
-    const hasItems = state.rows.length > 0;
-    const landing = timelineOpening?.prepare(host, {
-      hasItems,
-      target: openingTarget(),
-      waitingForHistory: openingNeedsHistory,
-    });
+    const landing = prepareTimelineOpening();
     if (landing?.opening) {
-      canKeepOpeningPosition = landing.canLand;
-      host.classList.add("task-opening-position");
-      paintKeepingPlace(host, repaint, {
-        opening: () => true,
-        policy: followConversation({
-          ...landing, unreadSelector: ".task-unread-line", fallbackToStart: openingNeedsHistory || !hasItems, scrollEnd: timelineEnd,
-        }),
-      });
+      paintAtOpening(repaint, landing);
     } else {
       if (landing && !landing.canLand()) host.classList.remove("task-opening-position");
       keepReadingPlace(repaint, olderItemsPrepended);
+      if (!landing) landRevealedTimeline();
     }
-    timelineOpening?.painted(host.querySelector(".task-page"));
+    if (reviewCommentsVisible()) timelineOpening?.painted(host.querySelector(".task-page"));
     continueOpeningHistory();
+  }
+
+  function reviewCommentsVisible() {
+    if (!isReviewTask(state.task, { review: state.review })) return true;
+    const comments = host.querySelector(".task-review-comments");
+    return Boolean(comments && getComputedStyle(comments).display !== "none");
+  }
+
+  function prepareTimelineOpening() {
+    if (!timelineOpening || !reviewCommentsVisible()) return null;
+    return timelineOpening.prepare(host, {
+      hasItems: state.rows.length > 0, target: openingTarget(), waitingForHistory: openingNeedsHistory,
+    });
+  }
+
+  function paintAtOpening(repaint, landing) {
+    canKeepOpeningPosition = landing.canLand;
+    host.classList.add("task-opening-position");
+    paintKeepingPlace(host, repaint, {
+      opening: () => true,
+      policy: followConversation({
+        ...landing, unreadSelector: ".task-unread-line", fallbackToStart: openingNeedsHistory || !state.rows.length, scrollEnd: timelineEnd,
+      }),
+    });
+  }
+
+  // A phone's Comments tap has already passed the capture listeners by the
+  // time its paint reveals the timeline. Bind the opening at that point.
+  function landRevealedTimeline() {
+    const landing = prepareTimelineOpening();
+    if (landing?.opening) paintAtOpening(() => {}, landing);
   }
 
   function openingTarget() {
@@ -1439,25 +1466,21 @@ export function mountTaskPage(host, options) {
 
   function wireReview() {
     reviewPage?.dispose();
-    const reviewRoute = initialReviewRoute();
     reviewPage = mountTaskReviewPage(host.querySelector('[data-task-review]'), {
       ...options, dedicated: reviewTemplate,
-      reviewRoute,
+      reviewRoute: continuingReviewComments ? { ...options.reviewRoute, view: "comments" } : options.reviewRoute,
       feedbackHost: host.querySelector('[data-review-feedback-host]'), task: () => state.task, rows: () => [...state.anchorRows, ...state.rows], workspaces: projectWorkspaces, onTaskChanged: refresh,
       generationOf: () => deviceSession(state.deviceId),
-      keepReadingPlace,
+      keepReadingPlace: paintReviewKeepingPlace,
     });
     if (reviewTemplate) {
       host.querySelector('[data-review-task-details]')?.append(host.querySelector('.task-rail'));
     }
   }
 
-  function initialReviewRoute() {
-    const page = host.querySelector(".review-task-template");
-    const opensTimeline = timelineOpening && state.rows.length > 0 && window.matchMedia?.("(max-width: 640px)").matches;
-    if (!page || (!continuingReviewComments && !opensTimeline)) return options.reviewRoute;
-    page.dataset.reviewView = "comments";
-    return { ...options.reviewRoute, view: "comments" };
+  function paintReviewKeepingPlace(repaint) {
+    paintTimelineOpening(repaint);
+    timelineNavigation.sync();
   }
 
   function wireReviewComments() {
@@ -1499,6 +1522,10 @@ export function mountTaskPage(host, options) {
   });
   const releaseSyncTask = registerScopedSync({ deviceId: state.deviceId, projectId: state.projectId,
     scope: taskSyncScope(state.taskId) });
+  if (options.layoutReady) {
+    const show = () => { waitingForLayout = false; paint(); };
+    void options.layoutReady.then(show, show);
+  }
   paint();
   void paintFromCache().then(async () => { await refreshForMount(); await readRoutedComment(); });
   // The view has no timer. Durable scopes use the engine's 30-second head

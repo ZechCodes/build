@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import reviewFixture from "../../../fixtures/api/v1/tasks.review.get.json";
 import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
@@ -8,7 +9,17 @@ const projectHash = "#/device/task-opening-device/project/task-opening-project";
 const taskHash = `${projectHash}/tasks/task-opening`;
 const firstUnreadId = "comment-tc-12";
 let session;
-beforeAll(async () => { session = await openLayoutSession(); });
+// Delay only the secondary terminal support read, leaving the real cached
+// console fold and task records available during navigation.
+const delayedConsoleSupport = {
+  name: "delay-project-console-support",
+  transform(code, id) {
+    if (!id.endsWith("/src/core/projectTerminalSupport.js")) return;
+    return code.replace("async function readProjectTerminalSupport(deviceId) {",
+      "async function readProjectTerminalSupport(deviceId) { await window.__delayProjectConsoleSupport;");
+  },
+};
+beforeAll(async () => { session = await openLayoutSession({ plugins: [delayedConsoleSupport] }); });
 afterAll(async () => { await session?.close(); });
 
 async function loadShell(page, basePath) {
@@ -17,11 +28,12 @@ async function loadShell(page, basePath) {
   await loadChatOverviewModules(page, basePath, {
     contexts: "src/core/deviceContexts.js",
     inboxShell: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js", tracker: "src/core/trackerCache.js",
+    reviews: "src/core/taskReviewCache.js", reviewReads: "src/core/taskReviewReads.js",
   });
 }
 
 async function seedTask({ unread, partial = false, review = false }) {
-  const { cache, tracker } = window.__layoutModules;
+  const { cache, tracker, reviews, reviewReads } = window.__layoutModules;
   const deviceId = "task-opening-device", projectId = "task-opening-project", taskId = "task-opening";
   const now = new Date().toISOString();
   const project = { id: projectId, project_id: projectId, deviceId, projectKey: `${deviceId}/${projectId}`, name: "Build" };
@@ -39,6 +51,13 @@ async function seedTask({ unread, partial = false, review = false }) {
   await tracker.writeTasksRecord(deviceId, projectId, { tasks: [task], columns: [] });
   const openingRecord = partial ? { task, timeline: timeline.slice(14), has_more: true } : { task, timeline };
   await tracker.writeTaskRecord(deviceId, projectId, taskId, openingRecord);
+  if (review) {
+    const scope = { deviceId, projectId, taskId };
+    const snapshot = { ...review.snapshots[0], number: 2 };
+    await reviews.writeReviewRecord(scope, { ...review, task_id: taskId, snapshots: [snapshot] }, 1);
+    await cache.writeCached(reviewReads.reviewDiffAddress({ ...scope, snapshot, directory: snapshot.directories[0] }),
+      { files: [{ path: "opening.js", status: "M", content_key: "opening" }] });
+  }
   window.__publishTaskRows = async (index, prepend) => {
     if (prepend) {
       timeline.unshift(comment(1));
@@ -77,6 +96,7 @@ async function observeTaskFrames(page) {
       const line = pane.querySelector(".task-unread-line");
       const lineBox = line?.getBoundingClientRect(), newestBox = newest.getBoundingClientRect();
       return { scrollTop: pane.scrollTop, bottomGap: pane.scrollHeight - pane.clientHeight - pane.scrollTop,
+        paneHeight: pane.clientHeight, consoleHeight: document.querySelector("#console-region").offsetHeight,
         viewportTop: top, viewportBottom: viewport.bottom, newestTop: newestBox.top, newestBottom: newestBox.bottom,
         composerVisible: pane.querySelector(".task-composer").getBoundingClientRect().bottom <= viewport.bottom + 1,
         lineOffset: lineBox ? lineBox.top - top : null, lineVisible: Boolean(lineBox && lineBox.top >= top && lineBox.bottom <= viewport.bottom),
@@ -197,16 +217,87 @@ it.each([false, true])("opens on the cached unread boundary and handles earlier 
   });
 }, 30_000);
 
-it("opens a review task on its comments on a phone", async () => {
+it.each([true, false])("opens Changes on a phone and places Comments on the first tap (unread=%s)", async (unread) => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
-    await page.evaluate(seedTask, { unread: true, review: true });
+    await page.evaluate(seedTask, { unread, review: reviewFixture.result.review });
+    await page.evaluate(startCachedShell, taskHash);
+    await page.locator('[data-review-view="changes"][aria-pressed="true"]').waitFor();
+    expect(await page.locator("#comment-tc-30").isVisible()).toBe(false);
+    await observeTaskFrames(page);
+    await page.locator('button[data-review-view="comments"]').tap();
+    expectLanding(await page.evaluate(() => window.__firstTaskFrame), unread);
+    await growImage(page, basePath, unread);
+    expectLanding(await position(page), unread);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
+
+it.each([true, false])("lands a review task after canonicalization, Back, and reload (unread=%s)", async (unread) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { unread, review: reviewFixture.result.review });
+    await observeTaskFrames(page);
+    await page.evaluate(startCachedShell, taskHash);
+    const canonical = await page.waitForURL("**/review/r2/**").then(() => page.url());
+    await page.locator("#comment-tc-30").waitFor();
+    expectLanding(await page.evaluate(() => window.__firstTaskFrame), unread);
+    await page.evaluate(() => {
+      const { app } = window.__layoutModules;
+      const { deviceId, projectId } = app.App.route;
+      return app.go({ name: "inbox", deviceId, projectId }, { newEntry: true });
+    });
+    await page.waitForURL("**/inbox");
+    await page.locator("#task-pane").waitFor({ state: "detached" });
+    await observeTaskFrames(page);
+    await page.goBack();
+    await page.waitForURL(canonical);
+    await page.locator("#comment-tc-30").waitFor();
+    expectLanding(await page.evaluate(() => window.__firstTaskFrame), unread);
+    await page.reload();
+    await loadShell(page, basePath);
+    await observeTaskFrames(page);
+    await page.evaluate(startCachedShell);
+    await page.waitForURL(canonical);
+    await page.locator("#comment-tc-30").waitFor();
+    expectLanding(await page.evaluate(() => window.__firstTaskFrame), unread);
+  });
+}, 45_000);
+
+it("opens an explicitly linked saved revision at the review", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { unread: true, review: reviewFixture.result.review });
+    await observeTaskFrames(page);
+    const directoryId = reviewFixture.result.review.snapshots[0].directories[0].id;
+    await page.evaluate(startCachedShell, `${taskHash}/review/r2/all/${directoryId}`);
+    await page.locator("#comment-tc-30").waitFor();
+    expect((await page.evaluate(() => window.__firstTaskFrame)).scrollTop).toBe(0);
+  });
+}, 30_000);
+
+it("lands the very first phone frame with room already reserved for the console", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { unread: false });
+    await page.evaluate(() => {
+      window.__delayProjectConsoleSupport = new Promise((resolve) => { window.__releaseConsoleSupport = resolve; });
+    });
     await observeTaskFrames(page);
     await page.evaluate(startCachedShell, taskHash);
     await page.locator("#comment-tc-30").waitFor();
-    expectLanding(await page.evaluate(() => window.__firstTaskFrame), true);
-  }, { width: 430, height: 900, hasTouch: true });
+    const first = await page.evaluate(() => window.__firstTaskFrame);
+    await page.evaluate(() => window.__releaseConsoleSupport());
+    await page.locator("#console-region .console").waitFor();
+    await frames(page);
+    const settled = await position(page);
+    expect(first.paneHeight, JSON.stringify({ first, settled })).toBe(settled.paneHeight);
+    expect(first.scrollTop).toBe(settled.scrollTop);
+    expectLanding(first, false);
+  }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 
 it("jumps between the task top and bottom without returning the reader to the opening target", async () => {
@@ -228,7 +319,10 @@ it("jumps between the task top and bottom without returning the reader to the op
     expect(bottom.bottomGap).toBeLessThanOrEqual(1);
     await page.evaluate(() => window.__publishTaskRows(32, false));
     await page.locator("#comment-tc-32").waitFor();
-    await page.getByRole("button", { name: "Jump to bottom" }).waitFor();
-    expect((await position(page)).scrollTop).toBe(bottom.scrollTop);
+    await frames(page);
+    const followed = await position(page);
+    expect(followed.scrollTop).toBeGreaterThan(bottom.scrollTop);
+    expect(followed.bottomGap).toBeLessThanOrEqual(1);
+    expect(await page.getByRole("button", { name: "Jump to top" }).isVisible()).toBe(true);
   });
 }, 30_000);

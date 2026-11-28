@@ -321,7 +321,7 @@ const sourceFingerprintParts = {
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
-  "app.js": ["58d35b09", "bb77e5dc", "176692ea", "f9b40528", "3a292568", "72d6a284", "70afac4c", "6620c1da"],
+  "app.js": ["75947742", "a81cd7f8", "ad38747c", "c0c82118", "839d27ad", "7733e07f", "4761cbb0", "acf20d55"],
   "appState.js": ["7133f08b", "ca8bfbc3", "d77d2960", "e6ce182d", "ecb4a898", "6dbd0056", "dfd70020", "b077675b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
@@ -415,7 +415,7 @@ const sourceFingerprintParts = {
   "core/projectAgentsCache.js": ["a7c5f4b5", "321ecafb", "b30fd292", "07302c6b", "1f62638a", "c16708ff", "94bfaa24", "4e46db17"],
   "core/projectAgentSetting.js": ["cf7d410a", "f3bc1eb4", "1b4e7833", "9dc4cf50", "23b01280", "01636e27", "72e8edb1", "e4a7e379"],
   "core/projectChangesRpc.js": ["13a94f21", "bc78b6c3", "1d91464b", "9d923c09", "70f08579", "7bdc0d09", "76d98ca0", "8f08b3ca"],
-  "core/projectConsole.js": ["b44678cc", "4c2dbc2a", "188695a2", "307b4883", "4d4fb733", "091622af", "3c648066", "9d1e32bb"],
+  "core/projectConsole.js": ["b19e96b5", "25bdc240", "66cd1fb0", "6ab21b74", "0b2d28a1", "96a92100", "46881997", "84ff2746"],
   "core/projectFilesRpc.js": ["e84ae7b7", "ceffb0cc", "7ff4c6cd", "cfc0c05f", "13a0d831", "079f3b3e", "5dae2e56", "ce4686ac"],
   "core/projectTerminalRpc.js": ["b391c6dc", "aa385e26", "aadfb8b8", "f6ef5cc9", "9a8e7a79", "d9d757bb", "cdd1356c", "867cadea"],
   "core/pushKeySync.js": ["9c4a13ad", "28d06984", "f41e9569", "4d10c2a2", "3bc8bdc9", "e7abf450", "dccba048", "c536464d"],
@@ -444,7 +444,7 @@ const sourceFingerprintParts = {
   "core/sessionRpc.js": ["11569cd1", "0840b413", "9f5e3cca", "af2c8f93", "9da0933e", "35717c2d", "41d6f18b", "2a893133"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
-  "core/shell.js": ["4ceaf08a", "0f8a5e3c", "93d46bb0", "7736ccbd", "ae80acfc", "8d92588e", "f8e72bf1", "3513c3af"],
+  "core/shell.js": ["8bb52077", "4b904b41", "6c6e7671", "487d9bc1", "c3c7af0a", "b4a173f2", "743a43b2", "2d8a3f30"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   "core/sqlReadCredits.js": ["6c9b5955", "301a1704", "ef9798df", "3853302b", "edb5b267", "872386a6", "e8e0f30f", "8689421c"],
   // #997 syncDiagnostics.js:14: the device label extends diagnostics only; RPC verb inventory is unchanged.
@@ -469,7 +469,7 @@ const sourceFingerprintParts = {
   "core/taskReviewFiles.js": ["83db28dc", "66ec3f81", "1bf00bfe", "d2e1dc7b", "7b9ff81a", "04b9cc23", "26f9f9bb", "e21df135"],
   "core/taskReviewLifecycle.js": ["78fb3824", "b3ac9dfd", "66316264", "05b68766", "b9e58ec0", "bb6d661a", "fc072202", "b23e50f3"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
-  "core/taskReviewPage.js": ["54c670db", "1b5a28a6", "9cf7f74d", "6201af87", "fd884931", "7e7ca3cc", "da1884b0", "5c2af37e"],
+  "core/taskReviewPage.js": ["c6c0a567", "08b824bd", "893b2c0f", "f68143fe", "97604d54", "b5ce538b", "0141c6b6", "b4b1a657"],
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
   "core/taskReviewReclaim.js": ["39f9773b", "9fb74944", "f19e9d44", "8698c30d", "cbd907a0", "bde50825", "b8601ff9", "a2100184"],
   "core/taskReviewSupport.js": ["7662abfe", "2c9571c8", "e80a8333", "664118b2", "8979e6ea", "850fb345", "579648fd", "73103bee"],
@@ -482,7 +482,7 @@ const sourceFingerprintParts = {
   "core/threadAttachmentPages.js": ["df0b246c", "a850af5a", "c612aeac", "414feaa5", "03db6170", "9511cd9c", "372279a6", "9c417822"],
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
-  "core/trackerTaskPage.js": ["3da4a334", "89927e6f", "0b98373a", "a1304529", "4a5e74ac", "af04828f", "8a0803dd", "59502532"],
+  "core/trackerTaskPage.js": ["1648bdf3", "fc2fc91a", "e5f0b14c", "3d861508", "7b1f00a9", "ab038587", "0d56a618", "a0173955"],
   "core/trackerTasksPane.js": ["26decc35", "2c999f4b", "d45b8d0d", "ee28217b", "ddd06eda", "0b6967c1", "4558e4b7", "b3124104"],
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/watchedTaskFollower.js": ["d08812f3", "b1c71fd1", "c45cc354", "8e0d2495", "ad2f20de", "f54548b0", "89d31f41", "17aa347f"],

@@ -395,7 +395,11 @@
 .task-surface {
   height:100%; box-sizing:border-box; overflow:auto; container-type:size;
   padding:var(--pane-top) var(--pane-gutter) var(--pane-bottom);
+  scroll-padding-top:var(--task-page-head-height, 0px);
 }
+/* The opening controller holds the divider or tail through reflow. Once the
+   reader takes over, native anchoring can preserve their reading position. */
+.task-surface.task-opening-position { overflow-anchor:none; }
 .task-page { display:grid; grid-template-columns:minmax(0,1fr) 260px; gap:24px; align-items:start; }
 .task-page-main { min-width:0; }
 /* The head floats over the timeline as it scrolls, glassed like the other

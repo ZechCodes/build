@@ -155,6 +155,12 @@ A sheet, not a page — dispatching should feel lightweight:
 
 ### 4.3 Task view — the two core tabs
 
+The task timeline opens on the New divider when there is unread activity and
+at the end when the timeline is fully read. The jump button takes the reader to
+the bottom from elsewhere in the timeline and to the top from the bottom.
+Readers at the end follow new comments. Review tasks open Changes on phones
+and position the timeline when the reader first switches to Comments.
+
 #### Plan tab
 
 The plan is a rendered document (`.build/plan.md`), and this surface should feel like reviewing a document someone handed you — closer to a Google Doc in suggestion mode than a code review:

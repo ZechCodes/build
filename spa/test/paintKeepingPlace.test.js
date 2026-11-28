@@ -269,6 +269,25 @@ describe("paintKeepingPlace", () => {
       expect(scroller.scrollTop).toBe(820);
     });
 
+    it.each([
+      [487, 487],
+      [488, 540],
+      [520, 540],
+      [551, 551],
+    ])("follows an interior timeline end only from its leading side (scrollTop %i)", (top, expected) => {
+      const rows = [{ key: "first", height: 820 }, { key: "details", height: 400 }];
+      const { scroller, paint } = conversation(rows);
+      let end = 520;
+      paint();
+      scroller.scrollTop = top;
+      paintKeepingPlace(scroller, () => {
+        rows.splice(1, 0, { key: "new", height: 20 });
+        end += 20;
+        paint();
+      }, { opening: () => false, policy: followConversation({ scrollEnd: () => end }) });
+      expect(scroller.scrollTop).toBe(expected);
+    });
+
     it("writes nothing when the place it would keep is the place the reader is", () => {
       const { scroller, paint } = conversation([
         { key: "a", height: 400 },

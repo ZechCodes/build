@@ -1,45 +1,96 @@
-// A floating jump control for any scroll surface with an unread divider.
-// The owner supplies the selector; the dock has zero height and cannot move
-// timeline content. Chat can adopt this without owning task page markup.
+// Floating timeline navigation. The dock has zero height so it stays out
+// of the geometry used to place timeline entries.
 import { scrollWithin } from "./scrollWithin.js";
 
-export function mountNewMessagesPill(scroller, { targetSelector }) {
+export function mountNewMessagesPill(scroller, {
+  targetSelector, edgeSelector, scrollEnd = () => scroller.scrollHeight - scroller.clientHeight,
+}) {
   let jumping = false;
   let dock = null;
+  let unreadButton = null;
+  let edgeButton = null;
+  let observedContent = null;
   const target = () => scroller.querySelector(targetSelector);
+  let jumpToTop = false;
   const update = () => {
+    if (!dock) return;
     const line = target();
-    if (!dock?.isConnected || !line) return;
-    const below = line.getBoundingClientRect().top >= scroller.getBoundingClientRect().bottom;
-    dock.hidden = jumping || !below;
+    updateUnread(line);
+    updateEdge();
+    dock.hidden = (!unreadButton || unreadButton.hidden) && (!edgeButton || edgeButton.hidden);
+    if (!line && dock.hidden) dock.remove();
+    else if (!dock.isConnected) scroller.append(dock);
+  };
+
+  const updateUnread = (line) => {
+    const below = line && line.getBoundingClientRect().top >= scroller.getBoundingClientRect().bottom;
+    if (unreadButton) unreadButton.hidden = jumping || !below;
     if (!below) jumping = false;
   };
+
+  const updateEdge = () => {
+    if (!edgeButton) return;
+    const timeline = scroller.querySelector(edgeSelector);
+    const end = scrollEnd();
+    edgeButton.hidden = !timeline?.getClientRects().length || end <= 1;
+    jumpToTop = end - scroller.scrollTop <= 1;
+    const label = jumpToTop ? "Jump to top" : "Jump to bottom";
+    if (edgeButton.textContent !== label) edgeButton.textContent = label;
+  };
+
   const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
   const observeLayout = () => {
-    resizeObserver?.disconnect();
-    resizeObserver?.observe(scroller);
-    // A panel can change its content's height without the browser window or
-    // scroller changing size (for example when comments wrap in a narrow rail).
     const content = [...scroller.children].find((child) => child !== dock);
+    if (observedContent === content) return;
+    resizeObserver?.disconnect();
+    observedContent = content;
+    resizeObserver?.observe(scroller);
     if (content) resizeObserver?.observe(content);
   };
   const jump = () => {
     const line = target();
     if (!line) return;
     jumping = true;
-    if (dock) dock.hidden = true;
+    update();
     scrollWithin(scroller, line);
   };
-  // Safe to call again over a dock still standing: a surface that repaints
-  // only part of itself keeps the scroller's children, and with them the dock.
-  const sync = () => {
-    dock?.remove();
-    if (!target()) { dock = null; resizeObserver?.disconnect(); return; }
-    dock = document.createElement("div");
+
+  const jumpEdge = () => {
+    scroller.scrollTop = jumpToTop ? 0 : scrollEnd();
+    update();
+  };
+
+  const makeButton = (className, onClick) => {
+    const button = scroller.ownerDocument.createElement("button");
+    button.className = className;
+    button.type = "button";
+    button.addEventListener("click", onClick);
+    dock.append(button);
+    return button;
+  };
+
+  const mountDock = () => {
+    dock = scroller.ownerDocument.createElement("div");
     dock.className = "new-messages-dock";
-    dock.innerHTML = '<button class="new-messages-pill" type="button" aria-label="Jump to first unread activity">New messages</button>';
-    dock.querySelector("button").addEventListener("click", jump);
-    scroller.append(dock);
+    if (edgeSelector) edgeButton = makeButton("timeline-edge-pill", jumpEdge);
+  };
+
+  const mountUnreadButton = () => {
+    unreadButton = makeButton("new-messages-pill", jump);
+    unreadButton.textContent = "New messages";
+    unreadButton.setAttribute("aria-label", "Jump to first unread activity");
+    if (edgeButton) dock.insertBefore(unreadButton, edgeButton);
+  };
+
+  const sync = () => {
+    const line = target();
+    if (!dock && !line && !edgeSelector) return;
+    if (!dock) mountDock();
+    if (line && !unreadButton) mountUnreadButton();
+    if (!line && unreadButton) {
+      unreadButton.remove();
+      unreadButton = null;
+    }
     observeLayout();
     update();
   };

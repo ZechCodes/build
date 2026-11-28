@@ -73,6 +73,7 @@ async function mountReviewTask(page, basePath, legacy = false) {
     const unanswered = new Promise(() => {});
     window.__reviewTaskPage = taskPage.mountTaskPage(document.querySelector("#task-pane"), {
       ...scope, projectKey: `${scope.deviceId}|${scope.projectId}`,
+      reviewRoute: { revision: 2, mode: "all", view: "changes" },
       callRpc: () => unanswered, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
       feed: () => ({ projects: [{ id: "p1", projectKey: `${scope.deviceId}|p1`, name: "Build" }], items: [], workspaces: [] }),
       navigate: (route) => { window.__reviewNavigation.push(route); },

@@ -212,13 +212,13 @@ function unreadLineTop(scroller, line) {
   return Math.max(0, Math.min(wanted, scroller.scrollHeight - scroller.clientHeight));
 }
 
-function openingPosition(scroller, unreadSelector, fallbackToStart) {
+function openingPosition(scroller, unreadSelector, fallbackToStart, scrollEnd) {
   const line = unreadSelector && scroller.querySelector(unreadSelector);
   return () => {
     // The old divider can expire or leave the slice. A later divider belongs
     // to another unread burst and must not pull this visit to a new target.
     if (line && !scroller.contains(line)) return false;
-    const top = line ? unreadLineTop(scroller, line) : fallbackToStart ? 0 : scroller.scrollHeight;
+    const top = line ? unreadLineTop(scroller, line) : fallbackToStart ? 0 : scrollEnd(scroller);
     writeScrollTop(scroller, top);
     return true;
   };
@@ -237,13 +237,21 @@ function landConversation(scroller, place, canLand, onLand) {
   });
 }
 
-export function followConversation({ olderItemsPrepended = false, unreadSelector = null, canLand = () => true, onLand = () => {}, fallbackToStart = false } = {}) {
+export function followConversation({
+  olderItemsPrepended = false, unreadSelector = null, canLand = () => true, onLand = () => {},
+  fallbackToStart = false, scrollEnd,
+} = {}) {
+  const end = scrollEnd || ((scroller) => scroller.scrollHeight);
+  const atEnd = scrollEnd ? (scroller) => {
+    const gap = scrollEnd(scroller) - scroller.scrollTop;
+    return gap >= 0 && gap <= AT_BOTTOM_SLACK_PX;
+  } : isAtBottom;
   return {
     hold: (scroller, opening) => ({
       opening,
       scrollTop: scroller.scrollTop,
       scrollHeight: scroller.scrollHeight,
-      atBottom: isAtBottom(scroller),
+      atBottom: atEnd(scroller),
       anchor: opening ? null : holdReadingAnchor(scroller),
     }),
     restore: (scroller, held, changed) => {
@@ -254,12 +262,12 @@ export function followConversation({ olderItemsPrepended = false, unreadSelector
       }
       if (!held.opening && readerIsMoving(scroller)) return;
       if (!held.opening) {
-        if (held.atBottom) writeScrollTop(scroller, scroller.scrollHeight);
+        if (held.atBottom) writeScrollTop(scroller, end(scroller));
         else if (held.anchor) restoreReadingAnchor(scroller, held.anchor);
         else writeScrollTop(scroller, held.scrollTop);
         return;
       }
-      landConversation(scroller, openingPosition(scroller, unreadSelector, fallbackToStart), canLand, onLand);
+      landConversation(scroller, openingPosition(scroller, unreadSelector, fallbackToStart, end), canLand, onLand);
     },
   };
 }

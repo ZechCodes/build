@@ -160,6 +160,13 @@ export function shellSelection() {
   return live ? live.selection : createAgentSelection();
 }
 
+/** Initial project chrome comes from cache. The task scroller can measure as
+ *  soon as its console size and the project rail's first strip are known. */
+export function taskShellLayoutReady() {
+  if (!live?.console?.ready) return null;
+  return Promise.all([live.console.ready, live.projectRailReady]);
+}
+
 /**
  * Stand the shell on a route: mount what it says, keep what is already right.
  *
@@ -241,7 +248,7 @@ function standRail(parts, context) {
   const mine = ++generation;
   live.rail?.dispose?.();
   live.rail = null;
-  if (parts.mintsProjectConversation) void standProjectRail(parts, context, mine);
+  if (parts.mintsProjectConversation) live.projectRailReady = standProjectRail(parts, context, mine);
   else live.rail = mountRail(parts.rail, context);
 }
 

@@ -468,7 +468,9 @@ export function mountTaskReviewPage(host, options) {
     canonicalized = true;
     const target = routeReviewSelection(selection);
     if (JSON.stringify(target) === JSON.stringify(routeReviewSelection(options.reviewRoute))) return;
-    options.markReviewRoute?.({ name: "trackerTask", ...scope, review: target });
+    const route = { name: "trackerTask", ...scope, review: target };
+    const automaticReviewOpening = options.automaticReviewOpening || !options.reviewRoute;
+    options.markReviewRoute?.(route, { automaticReviewOpening });
   }
   async function anchorSelection(anchor) {
     const saved = review()?.snapshots.find((row) => row.id === anchor.snapshot_id);

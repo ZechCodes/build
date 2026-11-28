@@ -277,9 +277,10 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
   }, 45_000);
 }
 
-it("keeps an untouched ordinary task at exact scroll zero through late header growth without scrollTo", async () => {
+it("keeps the reader at exact scroll zero after jumping to the task header and late header growth", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountReadingPage(page, basePath, null, false, { review: false });
+    await page.getByRole("button", { name: "Jump to top" }).click();
     const before = await page.locator(".task-page-head").evaluate((node) => node.getBoundingClientRect().height);
     expect(await page.locator("#task-pane").evaluate((host) => host.scrollTop)).toBe(0);
     expect(await page.evaluate(() => window.__reading.scrollCalls)).toEqual([]);

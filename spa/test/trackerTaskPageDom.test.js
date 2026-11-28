@@ -210,6 +210,36 @@ it("paints cached history before a bounded open read and prepends older pages on
   expect((await local.readCached(detail)).value.timeline.map((row) => row.id)).toEqual(TIMELINE.map((row) => row.id));
 });
 
+it("loads an older page when the cached task window is missing unread entries", async () => {
+  carriesTimelinePaging = true;
+  carriesWatching = true;
+  const timeline = [
+    event({ id: "te-00", kind: "created", at: "2026-08-21T10:00:00Z" }),
+    ...[1, 2, 3].map((index) => comment({ id: `tc-0${index}`, author: { kind: "agent", agent_id: "agent-1" },
+      created_at: `2026-08-21T10:0${index}:00Z` })),
+  ];
+  const taskFields = { watched: true, read_through: "te-00", unread_count: 3 };
+  const cached = { ...answerFor(taskFields, timeline.slice(-1)), has_more: true, next_cursor: "unread-older" };
+  await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", cached);
+  let release;
+  const older = new Promise((resolve) => { release = resolve; });
+  call = vi.fn((method, params) => {
+    if (method === "tasks.read_through") return Promise.resolve({});
+    if (method === "tasks.get" && params.before) return older;
+    return new Promise(() => {});
+  });
+  await mount({}, { waitForPaint: false });
+  const pending = () => listed("tasks.get").filter(([, params]) => params.before);
+  await vi.waitFor(() => expect(pending()).toHaveLength(1));
+  expect(pending()[0][1].before).toBe("unread-older");
+  expect(host.querySelector(".task-unread-line").nextElementSibling.id).toBe("comment-tc-03");
+  expect(listed("tasks.read_through")).toHaveLength(0);
+
+  release({ ...answerFor(taskFields, timeline.slice(0, -1)), has_more: false, next_cursor: null });
+  await vi.waitFor(() => expect(host.querySelector(".task-unread-line").nextElementSibling.id).toBe("comment-tc-01"));
+  expect(pending()).toHaveLength(1);
+});
+
 it("upgrades a cached legacy-shaped head and loads its second page from Older history", async () => {
   carriesTimelinePaging = true;
   const local = await import("../src/core/localCache.js");

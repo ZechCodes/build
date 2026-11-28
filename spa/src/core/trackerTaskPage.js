@@ -54,6 +54,7 @@ import {
 import { patchParts } from "./partPatch.js";
 import { patchList } from "./patchList.js";
 import { followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
+import { createOpeningPosition } from "./openingPosition.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { mountTaskReferenceLookups } from "./taskReferenceLookups.js";
 import { mountComposerAttachments } from "./composer.js";
@@ -173,8 +174,11 @@ export function mountTaskPage(host, options) {
   options = { ...options, callRpc: archiveView.callRpc };
   wireReaderMotion(host);
   const replyNavigation = createTaskReplyNavigation(host, { reveal: readCommentAnchor });
-  const readingPolicy = followConversation();
+  // Comment and saved review URLs supply their own reading position.
+  const timelineOpening = options.commentId || options.reviewRoute ? null : createOpeningPosition(resumeTimelineReading, () => paint());
+  const readingPolicy = followConversation({ followBottom: !timelineOpening });
   const olderReadingPolicy = followConversation({ olderItemsPrepended: true });
+  let canKeepOpeningPosition = null;
   let selectedAnchor = options.commentId || null;
   let selectedAnchorPage = null;
   let anchorIncarnation = null;
@@ -285,22 +289,41 @@ export function mountTaskPage(host, options) {
    *  nothing. */
   let markedThrough = "";
   let unreadFrom = null;
+  let openingNeedsHistory = false;
   const unreadMarker = createUnreadMarker(() => {
     unreadFrom = null;
     paint();
   }, taskUnreadRules);
-  const unreadPill = mountNewMessagesPill(host, { targetSelector: ".task-unread-line" });
+  const timelineNavigation = mountNewMessagesPill(host, {
+    targetSelector: ".task-unread-line", edgeSelector: ".task-timeline", scrollEnd: timelineEnd,
+  });
+
+  // The details rail can extend below the comments, especially on a phone.
+  function timelineEnd() {
+    const column = host.querySelector(reviewTemplate ? ".task-review-comments" : ".task-page-main");
+    const maximum = Math.max(0, host.scrollHeight - host.clientHeight);
+    if (!column?.getClientRects().length) return maximum;
+    const bottom = host.getBoundingClientRect().top + host.clientTop + host.clientHeight;
+    const clearance = parseFloat(getComputedStyle(host).paddingBottom) || 0;
+    const target = host.scrollTop + column.getBoundingClientRect().bottom + clearance - bottom;
+    return Math.min(maximum, Math.max(0, target));
+  }
 
   const updateUnread = () => {
     // A cached mark, or a watch with no mark yet, is enough to paint what this
     // reader has not seen. An older task with neither says nothing about it.
     if (!state.task?.watched && !state.task?.read_through) {
       unreadFrom = null;
+      openingNeedsHistory = false;
       return;
     }
     const baseline = taskWatchBaseline(state.rows, state.task);
     const cursor = latestTaskMark(state.task?.read_through, baseline);
-    unreadFrom = unreadMarker.update(taskUnreadReading(state.rows, cursor, markedThrough));
+    const reading = taskUnreadReading(state.rows, cursor, markedThrough);
+    // The first eligible entry in a partial window can be provisional.
+    if (openingNeedsHistory && timelineOpening?.active()) unreadMarker.leave();
+    openingNeedsHistory = state.partialTimeline && state.task.unread_count > reading.unreadCount;
+    unreadFrom = unreadMarker.update(reading);
   };
 
   /**
@@ -317,6 +340,7 @@ export function mountTaskPage(host, options) {
     // window left showing this overnight must not say so each time an agent
     // comments. Coming back marks what is on screen (readerPresence.js).
     if (!canMarkRead || !state.task || !readerIsHere()) return;
+    if (openingNeedsHistory && timelineOpening?.active()) return;
     const through = readThrough(state.rows, state.timelineReadThrough);
     if (!through || through === markedThrough) return;
     void wrapTaskMutationCall(state.deviceId, "tasks.read_through", () => {
@@ -328,6 +352,11 @@ export function mountTaskPage(host, options) {
     });
   }
 
+  function resumeTimelineReading() {
+    if (!canKeepOpeningPosition?.()) host.classList.remove("task-opening-position");
+    markRead();
+  }
+
   /** The reader reached the end of the timeline, which is the only thing that
    *  says they have seen what is at the bottom of it. A few pixels of slack:
    *  a scroller rounded by the browser's own subpixel maths can stop a hair
@@ -335,7 +364,6 @@ export function mountTaskPage(host, options) {
   const AT_THE_END = 8;
   const onScroll = () => {
     if (host.scrollTop + host.clientHeight >= host.scrollHeight - AT_THE_END) markRead();
-    unreadPill.update();
   };
   host.addEventListener("scroll", onScroll, { passive: true });
   const stopWaitingForReader = onReaderReturns(markRead);
@@ -437,7 +465,10 @@ export function mountTaskPage(host, options) {
     waitingEditor = null;
     host.innerHTML = html;
     stopHeadMeasurement();
-    unreadPill.sync();
+    timelineOpening?.reset();
+    canKeepOpeningPosition = null;
+    host.classList.remove("task-opening-position");
+    timelineNavigation.sync();
     reads.mark(); // the host was just rewritten; the mark lives among its children
   };
 
@@ -511,16 +542,43 @@ export function mountTaskPage(host, options) {
     const parts = taskPageParts(state.task, pageContext());
     const typing = fieldSnapshot();
     const repaint = () => paintParts(parts, typing);
-    // First paint opens at the top. While composing, native anchoring keeps
-    // the focused box on screen as comments arrive above it (#153).
-    keepReadingPlace(repaint, olderItemsPrepended);
+    paintTimelineOpening(repaint, olderItemsPrepended);
     markRoutedComment();
+    timelineNavigation.sync();
   };
 
+  function paintTimelineOpening(repaint, olderItemsPrepended) {
+    const hasItems = state.rows.length > 0;
+    const landing = timelineOpening?.prepare(host, {
+      hasItems,
+      target: openingTarget(),
+      waitingForHistory: openingNeedsHistory,
+    });
+    if (landing?.opening) {
+      canKeepOpeningPosition = landing.canLand;
+      host.classList.add("task-opening-position");
+      paintKeepingPlace(host, repaint, {
+        opening: () => true,
+        policy: followConversation({
+          ...landing, unreadSelector: ".task-unread-line", fallbackToStart: openingNeedsHistory || !hasItems, scrollEnd: timelineEnd,
+        }),
+      });
+    } else {
+      if (landing && !landing.canLand()) host.classList.remove("task-opening-position");
+      keepReadingPlace(repaint, olderItemsPrepended);
+    }
+    timelineOpening?.painted(host.querySelector(".task-page"));
+    continueOpeningHistory();
+  }
+
+  function openingTarget() {
+    if (unreadFrom !== null) return unreadFrom;
+    return openingNeedsHistory ? state.rows[0]?.key ?? null : null;
+  }
+
   function keepReadingPlace(repaint, olderItemsPrepended = false) {
-    // A late review header must not turn an untouched start-of-page into a
-    // timeline reading position by anchoring the first comment below it.
-    if (olderItemsPrepended && framed) paintKeepingPlace(host, repaint, { opening: () => false, policy: olderReadingPolicy });
+    // A reader at the task header or typing in the composer owns that place.
+    if (olderItemsPrepended && framed && !timelineOpening) paintKeepingPlace(host, repaint, { opening: () => false, policy: olderReadingPolicy });
     else if (!framed || host.scrollTop === 0 || composerOwnsPlace()) repaint();
     else paintKeepingPlace(host, repaint, { opening: () => false, policy: readingPolicy });
   }
@@ -548,7 +606,6 @@ export function mountTaskPage(host, options) {
     syncCommentBox();
     commentRecovery?.sync();
     syncWaitingEditor();
-    if (painted.has("timeline")) unreadPill.sync();
     restoreField(typing);
   }
 
@@ -567,8 +624,7 @@ export function mountTaskPage(host, options) {
 
   /** The timeline's rows, patched inside the list the `timeline` part stood
    *  up; a list just stood up holds none yet. Answers whether any row was
-   *  painted or taken out, which is what the wiring and the unread pill
-   *  listen for: a removed row can take the unread divider with it. */
+   *  painted or taken out, so only new and changed rows are rewired. */
   function patchTimeline(rows, newList) {
     if (newList) held.timeline.clear();
     const list = host.querySelector(".task-timeline");
@@ -953,6 +1009,7 @@ export function mountTaskPage(host, options) {
   }
 
   let olderHistoryRead = null;
+  let openingHistoryCursor = null;
   const anchorReads = new Map();
   let routedAnchorAttempted = false;
 
@@ -985,21 +1042,28 @@ export function mountTaskPage(host, options) {
     return written && paintCachedHistory(owner);
   }
 
-  function readOlderHistory() {
+  function continueOpeningHistory() {
+    const cursor = state.timelineCursor;
+    if (!timelineOpening?.active() || !openingNeedsHistory || !cursor || olderHistoryRead || cursor === openingHistoryCursor) return;
+    openingHistoryCursor = cursor;
+    void readOlderHistory({ quiet: true }).then(continueOpeningHistory);
+  }
+
+  function readOlderHistory({ quiet = false } = {}) {
     if (olderHistoryRead) return olderHistoryRead;
     if (state.disposed || !state.timelineCursor) return Promise.resolve(false);
-    olderHistoryRead = readHistoryPage({ before: state.timelineCursor }).catch(olderHistoryFailure)
+    olderHistoryRead = readHistoryPage({ before: state.timelineCursor }).catch((error) => olderHistoryFailure(error, quiet))
       .finally(() => { olderHistoryRead = null; });
     return olderHistoryRead;
   }
 
-  async function olderHistoryFailure(error) {
+  async function olderHistoryFailure(error, quiet) {
     if (state.disposed) return false;
     if (isTaskTimelineCursorFence(error)) {
       await Promise.resolve(refresh()).catch(() => {});
       return false;
     }
-    notifyError("Could not load older history", messageOf(error));
+    if (!quiet) notifyError("Could not load older history", messageOf(error));
     return false;
   }
 
@@ -1375,9 +1439,10 @@ export function mountTaskPage(host, options) {
 
   function wireReview() {
     reviewPage?.dispose();
+    const reviewRoute = initialReviewRoute();
     reviewPage = mountTaskReviewPage(host.querySelector('[data-task-review]'), {
       ...options, dedicated: reviewTemplate,
-      reviewRoute: continuingReviewComments ? { ...options.reviewRoute, view: "comments" } : options.reviewRoute,
+      reviewRoute,
       feedbackHost: host.querySelector('[data-review-feedback-host]'), task: () => state.task, rows: () => [...state.anchorRows, ...state.rows], workspaces: projectWorkspaces, onTaskChanged: refresh,
       generationOf: () => deviceSession(state.deviceId),
       keepReadingPlace,
@@ -1385,6 +1450,14 @@ export function mountTaskPage(host, options) {
     if (reviewTemplate) {
       host.querySelector('[data-review-task-details]')?.append(host.querySelector('.task-rail'));
     }
+  }
+
+  function initialReviewRoute() {
+    const page = host.querySelector(".review-task-template");
+    const opensTimeline = timelineOpening && state.rows.length > 0 && window.matchMedia?.("(max-width: 640px)").matches;
+    if (!page || (!continuingReviewComments && !opensTimeline)) return options.reviewRoute;
+    page.dataset.reviewView = "comments";
+    return { ...options.reviewRoute, view: "comments" };
   }
 
   function wireReviewComments() {
@@ -1415,6 +1488,8 @@ export function mountTaskPage(host, options) {
   const stopGreeting = onBridgeGreeted((deviceId) => {
     if (state.disposed || deviceId !== state.deviceId) return;
     canMarkRead = carriesWatching(state.deviceId);
+    openingHistoryCursor = null;
+    continueOpeningHistory();
     markRead();
   });
 
@@ -1479,8 +1554,10 @@ export function mountTaskPage(host, options) {
       referenceLookups.dispose();
       stopReviewCreationSupport();
       reads.dispose();
+      timelineOpening?.dispose();
+      host.classList.remove("task-opening-position");
       unreadMarker.leave();
-      unreadPill.dispose();
+      timelineNavigation.dispose();
       attachmentBodies.dispose();
       state.picker?.close?.();
     },

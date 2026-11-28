@@ -2162,18 +2162,18 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
    content. The control itself uses the readable accent token in both themes. */
 .new-messages-dock {
   position:sticky; bottom:16px; z-index:20; height:0;
-  display:flex; justify-content:center; align-items:flex-start; pointer-events:none;
+  display:flex; justify-content:center; align-items:flex-start; gap:8px; pointer-events:none; overflow-anchor:none;
 }
 .new-messages-dock[hidden] { display:none; }
-.new-messages-pill {
+:is(.new-messages-pill, .timeline-edge-pill) {
   flex:none; transform:translateY(-100%); pointer-events:auto; cursor:pointer;
   padding:8px 15px; border:1px solid var(--accent); border-radius:999px;
   background:var(--panel); color:var(--accent);
   box-shadow:0 3px 14px rgba(0,0,0,.18);
   font:inherit; font-size:12px; font-weight:700;
 }
-.new-messages-pill:hover { background:var(--accent-soft); }
-.new-messages-pill:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+:is(.new-messages-pill, .timeline-edge-pill):hover { background:var(--accent-soft); }
+:is(.new-messages-pill, .timeline-edge-pill):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 @keyframes working-pulse { 0%,100% { opacity:1; } 50% { opacity:.35; } }
 @media (prefers-reduced-motion: reduce) { }
 .thread-revision-link { border:0; padding:0; background:none; color:var(--accent); font:inherit; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }

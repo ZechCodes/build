@@ -1452,6 +1452,27 @@ export function readThroughSequence(scroller) {
   }, 0);
 }
 
+/// The oldest sequence on screen: the first timeline row with any part inside
+/// the viewport (a run's box answers with the first call it folds), or null
+/// when no row is in view.
+///
+/// A read report whose cursor the client does not know starts here (#1211), so
+/// the daemon's guard — not the client — decides whether anything above the
+/// viewport the reader never saw is still unread.
+export function firstSequenceInView(scroller) {
+  const timeline = scroller && scroller.querySelector(".thread-items");
+  if (!timeline) return null;
+  const view = scroller.getBoundingClientRect();
+  for (const row of timeline.children) {
+    const box = row.getBoundingClientRect();
+    if (box.bottom <= view.top || box.top >= view.bottom) continue;
+    const own = Number(row.getAttribute("data-sequence") ?? NaN);
+    const first = Number.isFinite(own) ? own : runSpanAttribute(row, ACTIVITY_RUN_FROM_ATTRIBUTE);
+    if (Number.isFinite(first)) return first;
+  }
+  return null;
+}
+
 /// The newest sequence one timeline row stands for: its own for a message or a
 /// lifecycle event, the whole folded span for a run, and nothing for a row
 /// nobody said (the unread line).

@@ -138,6 +138,7 @@ import {
   scheduleUserMessageTickSync,
   syncUserMessageTicks,
   readThroughSequence,
+  firstSequenceInView,
   refreshThreadTimes,
   pressedActivityRunKey,
   revealThreadSequence,
@@ -3933,8 +3934,13 @@ function mountRailOnContext(host, context, swap) {
     if (!hasReadProgress(agent, read)) return;
     if (!controller.identity.entityId || !controller.identity.agentId) return;
     // The floor is where what the reader was shown starts: the top of the drawn
-    // slice when it cuts the window, else the window's own.
-    const floor = timelineSlice.drawnFloor() ?? threadCache.windowFloorSequence();
+    // slice when it cuts the window, else the window's own. With no cursor in
+    // hand (#1211) nothing says the rows above the viewport were ever seen, so
+    // the report starts at the first row on screen and the daemon's guard
+    // refuses it while anything older is still unread.
+    const floor = agentReadCursor(agent) === null
+      ? firstSequenceInView(body) ?? read
+      : timelineSlice.drawnFloor() ?? threadCache.windowFloorSequence();
     void readReporter.report(read, floor, () => markSeen(
       controller.identity.entityId, controller.identity.agentId, floor, read, controller.identity.threadId, cacheScope?.deviceId,
     ), () => agentReadCursor(agentOf(controller.identity.agentId)) ?? undefined);

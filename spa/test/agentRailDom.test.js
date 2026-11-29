@@ -8057,6 +8057,17 @@ describe("every chat opening lands before reporting read (#472)", () => {
   });
 
   it("releases the read wait after 5 seconds and reports only the unknown-cursor tail it showed", async () => {
+    // Five 400 px messages in a 500 px viewport, scrolled as far as a browser
+    // lets it: only 13 (in part) and 14 are on screen; 10–12 never were.
+    viewportHeight = 500;
+    geometry[0].mockImplementation(function () { return this.id === "rail-body" ? 2000 : 0; });
+    geometry[2].mockImplementation(function () {
+      const body = this.closest("#rail-body");
+      if (!body || this === body) return { top: 0, bottom: viewportHeight };
+      const scrolled = Math.min(body.scrollTop, 2000 - viewportHeight);
+      const offset = (Number(this.closest("[data-sequence]")?.dataset.sequence) - 10) * 400;
+      return { top: offset - scrolled, bottom: offset + 400 - scrolled };
+    });
     payload = branchRow({ agents: [agent({ unread_count: 3 })] });
     await writeRailThread("run-3", "ag-1", transcript());
     await mount();
@@ -8066,6 +8077,10 @@ describe("every chat opening lands before reporting read (#472)", () => {
     expect(scroller().scrollTop).toBe(scroller().scrollHeight);
     expect(scroller().querySelector(".thread-unread-line")).toBeNull();
     expect(markSeen.mock.calls.at(-1)[3]).toBe(14);
+    // The cursor is unknown, so the report starts at the first row on screen and
+    // the bridge decides whether 10–12 are still unread: nothing off screen is
+    // reported read.
+    expect(markSeen.mock.calls.every(([, , from]) => from >= 13)).toBe(true);
   });
 
   it("keeps an unknown cursor at the end with older history held back, asking for no opening page", async () => {

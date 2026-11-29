@@ -1,7 +1,17 @@
+/** The agent's read cursor as a number, or null when it is unknown. Device
+ *  sync journals it as a decimal string and digests send a number (#1211);
+ *  either is the same cursor. One past the safe range stays unknown. */
+export function agentReadCursor(agent) {
+  const value = agent?.read_through_sequence;
+  const cursor = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : null;
+}
+
 /** Counts may lag behind the transcript; a known cursor also proves progress. */
 export function hasReadProgress(agent, read) {
   if (!agent || read <= 0) return false;
-  return !!agent.unread_count || (Number.isFinite(agent.read_through_sequence) && read > agent.read_through_sequence);
+  const cursor = agentReadCursor(agent);
+  return !!agent.unread_count || (cursor !== null && read > cursor);
 }
 
 // One conversation's read reports. Failed attempts are not confirmations;

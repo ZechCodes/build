@@ -5647,10 +5647,12 @@ them into new code; each is a candidate to bring under the rule.
 Chat openings use a visit state (`spa/src/core/openingPosition.js`) independently
 of the retained transcript DOM. They land on New with 12 pixels of headroom,
 or at the end when nothing is unread; scroll positions are never restored on
-open. While an unread cursor is missing, the slice reaches the oldest cached
-row and the opening stays at the start rather than skipping to the tail.
-Missing transcript/cursor data and unread history pages can correct that
-landing until the reader moves. The first transcript paint applies the position
+open. While the cached window cannot reach the read cursor (the cursor is
+missing, or older unread history is still on the bridge), no New line is drawn
+and the opening lands at the end (#1211); a line at the window floor would
+claim everything above it was read. The cursor may be a number or a device
+journal decimal string (`agentReadCursor`). Once a page covers the cursor the
+opening moves to the real line, unless the reader has moved. The first transcript paint applies the position
 synchronously. The visit holds the original line or the bottom through later
 transcript paints and observes timeline and viewport resizing for layout
 changes such as image decoding. Reader input releases that opening position

@@ -88,7 +88,7 @@ import { composerGaugeHtml, composerHtml, mountComposerModelMenu } from "./compo
 import { mountContextGauge } from "./contextGauge.js";
 import { catalogForProvider, creatableCatalog, creationModelId, effortLevels, effortSupported, matchCatalogModel, modelParams } from "./modelPicker.js";
 import { markSeen } from "./inboxView.js";
-import { createChatReadReporter, hasReadProgress } from "./chatReadReporter.js";
+import { agentReadCursor, createChatReadReporter, hasReadProgress } from "./chatReadReporter.js";
 import { onReaderReturns } from "./readerPresence.js";
 import { notifyError, notifySuccess } from "./notify.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
@@ -138,6 +138,7 @@ import {
   scheduleUserMessageTickSync,
   syncUserMessageTicks,
   readThroughSequence,
+  firstSequenceInView,
   refreshThreadTimes,
   pressedActivityRunKey,
   revealThreadSequence,
@@ -3011,10 +3012,14 @@ function mountRailOnContext(host, context, swap) {
 
   // The marker's clock starts when the newest agent message has been read;
   // trailing user messages and activity do not delay it until scroll bottom.
+  // A window that does not reach the read cursor cannot rule New: its oldest
+  // unread row is not the first unread message (#1211). No line until a page
+  // covers the cursor, whether the opening still holds or the reader took over.
   const unreadLineFor = (thread, readThrough = 0) => {
+    if (openingNeedsHistory(thread)) return null;
     const agent = agentInFocus();
     return unreadMarker?.update({
-      cursor: agent?.read_through_sequence,
+      cursor: agentReadCursor(agent) ?? undefined,
       unreadCount: agent?.unread_count || 0,
       items: threadItems(thread),
       readThrough,
@@ -3111,25 +3116,18 @@ function mountRailOnContext(host, context, swap) {
   /// — is about the agent rather than about what it said, so a skipped timeline
   /// never skips those.
   const prepareChatLanding = (body, thread) => {
-    // A partial history window only offers a provisional unread anchor. Move
-    // it back as pages arrive until the cached window covers the read cursor.
+    // Until a page covers the read cursor the opening lands at the end with
+    // no line, and moves to the line when coverage arrives unless the reader
+    // has taken over (#1211).
     const waitingForHistory = openingNeedsHistory(thread);
-    // Recompute on the paint that completes coverage too: its first unread
-    // message can precede the provisional line held by the partial window.
+    // Recompute on the paint that completes coverage too.
     if (chatLanding.active()) unreadMarker?.leave();
     unreadFrom = unreadLineFor(thread);
-    const landing = chatLanding.prepare(body, {
+    return chatLanding.prepare(body, {
       hasItems: threadItems(thread).length > 0,
-      // A moving cached floor is the provisional target until New is known.
-      target: unreadFrom ?? (waitingForHistory ? threadCache.windowFloorSequence() : null),
+      target: unreadFrom,
       waitingForHistory,
     });
-    // An unknown cursor must not skip cached messages at either the slice or
-    // the scroller. Keep the oldest held row available until New can be ruled.
-    if (waitingForHistory && unreadFrom === null && landing.opening) {
-      timelineSlice.reachDown(threadCache.windowFloorSequence());
-    }
-    return { ...landing, fallbackToStart: waitingForHistory };
   };
 
   const paintTimeline = (body, thread, olderItemsPrepended) => {
@@ -3244,13 +3242,13 @@ function mountRailOnContext(host, context, swap) {
   // These questions use the held record, never transport/connection state.
   const openingNeedsOlderPage = () => {
     const agent = agentInFocus();
-    const cursor = agent?.read_through_sequence;
+    const cursor = agentReadCursor(agent);
     return !!agent?.unread_count && Number.isFinite(cursor) && threadCache.hasOlderItems()
       && threadCache.windowFloorSequence() > cursor + 1;
   };
   const openingNeedsHistory = (thread) => {
     const agent = agentInFocus();
-    return !thread || (!!agent?.unread_count && !Number.isFinite(agent.read_through_sequence)) || openingNeedsOlderPage();
+    return !thread || (!!agent?.unread_count && agentReadCursor(agent) === null) || openingNeedsOlderPage();
   };
 
   /// The reader pressing a folded run, settled: the fold has flipped, and
@@ -3936,11 +3934,16 @@ function mountRailOnContext(host, context, swap) {
     if (!hasReadProgress(agent, read)) return;
     if (!controller.identity.entityId || !controller.identity.agentId) return;
     // The floor is where what the reader was shown starts: the top of the drawn
-    // slice when it cuts the window, else the window's own.
-    const floor = timelineSlice.drawnFloor() ?? threadCache.windowFloorSequence();
+    // slice when it cuts the window, else the window's own. With no cursor in
+    // hand (#1211) nothing says the rows above the viewport were ever seen, so
+    // the report starts at the first row on screen and the daemon's guard
+    // refuses it while anything older is still unread.
+    const floor = agentReadCursor(agent) === null
+      ? firstSequenceInView(body) ?? read
+      : timelineSlice.drawnFloor() ?? threadCache.windowFloorSequence();
     void readReporter.report(read, floor, () => markSeen(
       controller.identity.entityId, controller.identity.agentId, floor, read, controller.identity.threadId, cacheScope?.deviceId,
-    ), () => agentOf(controller.identity.agentId)?.read_through_sequence);
+    ), () => agentReadCursor(agentOf(controller.identity.agentId)) ?? undefined);
   };
 
   // ---- sending --------------------------------------------------------------

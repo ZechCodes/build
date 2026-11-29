@@ -7983,12 +7983,13 @@ describe("every chat opening lands before reporting read (#472)", () => {
     bubbles()[0].click();
     await vi.waitFor(() => expect(scroller().querySelector(".thread-message").dataset.sequence).toBe("10"));
     while (frames.length) frames.shift()();
-    expect(scroller().scrollTop).toBe(0);
+    // #1211: a window that cannot reach the cursor opens at the end, unruled.
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight);
+    expect(scroller().querySelector(".thread-unread-line")).toBeNull();
     expect(markSeen).not.toHaveBeenCalled();
-    // Browsers emit scroll after the opening writes zero; no reader input
-    // has taken over this visit when that event requests the older page.
     scroller().dispatchEvent(new Event("scroll"));
-    await vi.waitFor(() => expect(openingOlderPages()).toHaveLength(1));
+    await Promise.resolve();
+    expect(openingOlderPages()).toHaveLength(0);
   };
 
   it("lands a reload/first paint after the cached transcript fills its empty frame, then reports", async () => {
@@ -8042,7 +8043,7 @@ describe("every chat opening lands before reporting read (#472)", () => {
   });
 
 
-  it("opens an unknown cursor at the oldest cached message, including above the default slice", async () => {
+  it("opens an unknown cursor at the end with no New line, even past the default slice (#1211)", async () => {
     payload = branchRow({ agents: [agent({ unread_count: 70 })] });
     const items = Array.from({ length: 70 }, (_, i) => ({
       type: "message", data: { sequence: 10 + i, role: "agent", body: `message ${10 + i}` },
@@ -8050,48 +8051,60 @@ describe("every chat opening lands before reporting read (#472)", () => {
     await writeRailThread("run-3", "ag-1", { items, has_more: false });
     await mount();
     while (frames.length) frames.shift()();
-    expect(scroller().querySelector(".thread-message").dataset.sequence).toBe("10");
-    expect(scroller().scrollTop).toBe(0);
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight);
+    expect(scroller().querySelector(".thread-unread-line")).toBeNull();
     expect(markSeen).not.toHaveBeenCalled();
   });
 
-  it("releases the read wait after 5 seconds without reporting past the unknown-cursor viewport", async () => {
-    viewportHeight = 500; // Only message 10 fits completely; 11–14 have not been read.
+  it("releases the read wait after 5 seconds and reports only the unknown-cursor tail it showed", async () => {
+    // Five 400 px messages in a 500 px viewport, scrolled as far as a browser
+    // lets it: only 13 (in part) and 14 are on screen; 10–12 never were.
+    viewportHeight = 500;
+    geometry[0].mockImplementation(function () { return this.id === "rail-body" ? 2000 : 0; });
+    geometry[2].mockImplementation(function () {
+      const body = this.closest("#rail-body");
+      if (!body || this === body) return { top: 0, bottom: viewportHeight };
+      const scrolled = Math.min(body.scrollTop, 2000 - viewportHeight);
+      const offset = (Number(this.closest("[data-sequence]")?.dataset.sequence) - 10) * 400;
+      return { top: offset - scrolled, bottom: offset + 400 - scrolled };
+    });
     payload = branchRow({ agents: [agent({ unread_count: 3 })] });
     await writeRailThread("run-3", "ag-1", transcript());
     await mount();
     while (frames.length) frames.shift()();
     expect(markSeen).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(markSeen).toHaveBeenCalled(), { timeout: 6000 });
-    expect(scroller().scrollTop).toBe(0);
-    expect(markSeen.mock.calls.at(-1)[3]).toBe(10);
-    expect(markSeen.mock.calls.every((call) => call[3] <= 10)).toBe(true);
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight);
+    expect(scroller().querySelector(".thread-unread-line")).toBeNull();
+    expect(markSeen.mock.calls.at(-1)[3]).toBe(14);
+    // The cursor is unknown, so the report starts at the first row on screen and
+    // the bridge decides whether 10–12 are still unread: nothing off screen is
+    // reported read.
+    expect(markSeen.mock.calls.every(([, , from]) => from >= 13)).toBe(true);
   });
 
-  it("relands an unknown cursor on an automatic older page before timeout reporting", async () => {
+  it("keeps an unknown cursor at the end with older history held back, asking for no opening page", async () => {
     await openUnknownCursorWithPage();
-    await vi.waitFor(() => expect(scroller().querySelector(".thread-message").dataset.sequence).toBe("5"));
-    while (frames.length) frames.shift()();
-    expect(markSeen).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(markSeen).toHaveBeenCalled(), { timeout: 6000 });
-    expect(markSeen.mock.calls.at(-1)[3]).toBe(5);
-    expect(scroller().scrollTop).toBe(0);
-    expect(markSeen.mock.calls.every((call) => call[3] <= 5)).toBe(true);
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight);
+    expect(scroller().querySelector(".thread-message").dataset.sequence).toBe("10");
+    expect(openingOlderPages()).toHaveLength(0);
   }, 15000);
 
-  it("keeps the reader's visible message when an unknown-cursor older page arrives", async () => {
+  it("keeps the reader's visible message when an older page they scrolled for arrives", async () => {
     let releasePage;
     const page = new Promise((resolve) => { releasePage = resolve; });
     await openUnknownCursorWithPage(page);
     scroller().dispatchEvent(new WheelEvent("wheel"));
-    scroller().scrollTop = 850;
+    scroller().scrollTop = 0;
     scroller().dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(openingOlderPages()).toHaveLength(1));
     const heldOffset = scroller().querySelector('.thread-message[data-sequence="12"]').getBoundingClientRect().top;
     releasePage({ items: messageRange(5, 9), has_more: false });
     await vi.waitFor(() => expect(scroller().querySelector(".thread-message").dataset.sequence).toBe("5"));
     while (frames.length) frames.shift()();
     expect(scroller().querySelector('.thread-message[data-sequence="12"]').getBoundingClientRect().top).toBe(heldOffset);
-    expect(scroller().scrollTop).toBe(2850);
+    expect(scroller().querySelector(".thread-unread-line")).toBeNull();
     expect(openingOlderPages()).toHaveLength(1);
   });
 

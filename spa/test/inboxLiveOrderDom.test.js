@@ -213,7 +213,7 @@ it.each(["inbox", "projects"])("folds at the exact 24h cutoff without another pu
   if (view === "projects") expect(recent.closest(".inbox-project").dataset.project).toBe(`${DEVICE}/zulu`);
 });
 
-it("moves a mounted project below undated standing work at cutoff and back on new activity", async () => {
+it("moves a mounted project below dated standing work at cutoff and back on new activity", async () => {
   const deadline = NOW + 10_000;
   const [alpha, zulu] = projects;
   const conversation = { kind: "branch", run_id: "alpha-run", project_id: alpha.id, deviceId: DEVICE,
@@ -221,7 +221,8 @@ it("moves a mounted project below undated standing work at cutoff and back on ne
   const quiet = workspace("quiet", alpha.id, NOW - 2 * DAY, NOW - 2 * DAY);
   await modules.cache.writeCached(address("projects"), [{ ...alpha, entity_id: conversation.run_id }, zulu]);
   await boot("projects", [], [conversation]);
-  await modules.cache.writeCached(address("workspaces"), [quiet]);
+  const busy = workspace("busy", zulu.id, NOW - HOUR, NOW);
+  await modules.cache.writeCached(address("workspaces"), [quiet, busy]);
 
   const list = document.querySelector("#inbox-list");
   const block = (project) => list.querySelector(`[data-project="${project.projectKey}"]`);
@@ -254,7 +255,8 @@ it("moves a mounted project below undated standing work at cutoff and back on ne
   expect(document.activeElement).toBe(heading);
   expect(list.scrollTop).toBe(37);
 
-  const renewed = { ...conversation, session_started_ms: deadline, last_activity_ms: deadline };
+  // The anchor stays older than Zulu's, so the order shows the group change.
+  const renewed = { ...conversation, last_activity_ms: deadline };
   await modules.cache.writeCached(address("feed"), { items: [renewed], runs: [] });
   await vi.waitFor(() => expect(blockKeys()).toEqual([alpha.projectKey, zulu.projectKey]), WAIT);
   expect(alphaBlock.querySelector(".inbox-project-rows").querySelector(alphaAgent)).not.toBeNull();
@@ -267,6 +269,34 @@ it("moves a mounted project below undated standing work at cutoff and back on ne
   expect(quietRow()).toBe(oldRow);
   expect(document.activeElement).toBe(heading);
   expect(list.scrollTop).toBe(37);
+});
+
+it("sinks a project whose conversation has no dated activity below dated work, and orders by streak at the cutoff", async () => {
+  const deadline = NOW + 10_000;
+  const [alpha, zulu] = projects;
+  // An old streak start with no activity time: the row stands, but it is no
+  // evidence the project is active (#1210).
+  const conversation = { kind: "branch", run_id: "alpha-run", project_id: alpha.id, deviceId: DEVICE,
+    projectKey: alpha.projectKey, anchor: new Date(NOW - 2 * DAY).toISOString() };
+  await modules.cache.writeCached(address("projects"), [{ ...alpha, entity_id: conversation.run_id }, zulu]);
+  await boot("projects", [workspace("busy", zulu.id, deadline - DAY - HOUR, deadline - DAY)], [conversation]);
+  const list = document.querySelector("#inbox-list");
+  const block = (project) => list.querySelector(`[data-project="${project.projectKey}"]`);
+  const alphaAgent = `[data-key="project-agent:${alpha.projectKey}"]`;
+  await vi.waitFor(() => expect(block(alpha)?.querySelector(alphaAgent)).toBeTruthy(), WAIT);
+  expect(blockKeys()).toEqual([zulu.projectKey, alpha.projectKey]);
+  const [alphaBlock, zuluBlock] = [block(alpha), block(zulu)];
+  expect(alphaBlock.querySelector(".inbox-recent")?.querySelector(alphaAgent) ?? null).toBeNull();
+  const heading = zuluBlock.querySelector(".inbox-project-name");
+  heading.focus();
+
+  await vi.advanceTimersByTimeAsync(deadline - Date.now() - 1);
+  expect(blockKeys()).toEqual([zulu.projectKey, alpha.projectKey]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(blockKeys()).toEqual([alpha.projectKey, zulu.projectKey]);
+  expect(block(alpha)).toBe(alphaBlock);
+  expect(block(zulu)).toBe(zuluBlock);
+  expect(document.activeElement).toBe(heading);
 });
 
 it.each(["inbox", "projects"])("rechecks suspended time when the page becomes visible in %s", async (view) => {

@@ -6176,15 +6176,22 @@ When only descendant news lights a coordinator's dot, its tooltip says
 "A worker has unread messages"; its own unread retains "Unread activity".
 The head offers Hide and New workspace directly.
 
-The Projects face lists projects with standing rows before projects with only
-Recent rows or no rows, within each environment and among legacy projects.
-A row with no dated activity still counts as standing if it is outside Recent.
-Standing projects are ordered by their oldest dated active streak, including
-the project's own conversation, with undated projects following dated ones.
-Case-insensitive name, device name and project key break ties. The same
-partition supplies each block's Recent rows and its place in the list, so the
-cutoff clock moves the existing block as soon as its last standing row folds.
-A cache update that restores a standing row moves the block back. The
+The Projects face puts every active project before every quiet one, across
+all environments and legacy projects (#1210). A project is active while one of
+its rows is working (a running task in it counts), has unread (descendant
+unread included), or has dated activity inside the Recent threshold. A row with
+no dated activity never holds its project up on its own: it still stands inside
+its block, but the block sinks. Dismissed rows and the row a mounted editor
+holds in place do not count either; the hold keeps only that row's partition.
+Legacy bridges without session summaries date their rows "now" on every paint
+(`sessionTimes`), so on those bridges such rows stay active; current bridges
+always send the summary, and an empty one dates the row by creation. Inside
+each group, environments stay together by name and key ahead of legacy blocks,
+then blocks are ordered by their oldest dated active streak, including the
+project's own conversation, with undated projects following dated ones.
+Case-insensitive name, device name and project key break ties. The cutoff clock
+moves the existing block as soon as its last fresh row ages out, and a cache
+update that makes a row qualify moves it back. The
 toolbar's project picker retains alphabetical order.
 Project blocks have transparent backgrounds; only the active head has an accent
 tint. Every block starts open unless the user saved a fold, with its live rows

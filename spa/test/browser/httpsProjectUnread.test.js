@@ -116,9 +116,10 @@ async function mountProject({ page, basePath }, fixture) {
     endpoint: "src/core/httpBrowserEndpoint.js", routes: "src/core/httpRoutes.js", session: "src/core/httpSession.js",
     contexts: "src/core/deviceContexts.js", api: "src/core/bridgeApi/index.js", rosters: "src/core/projectAgentsCache.js",
     inbox: "src/core/inbox.js", projectAgent: "src/core/inboxProjectAgent.js",
+    ui: "src/core/localUiStore.js", uiState: "src/core/localUiState.js",
   });
   await page.evaluate(async ({ origin, manifest }) => {
-    const { app, cache, contexts, api, endpoint, routes, session, rosters, feed, inbox, projectAgent, rail } = window.__layoutModules;
+    const { app, cache, contexts, api, endpoint, routes, session, rosters, feed, inbox, projectAgent, rail, ui, uiState } = window.__layoutModules;
     const deviceId = "https-device", projectId = "project", entityId = "project-owner";
     const address = (kind, entityId = "") => ({ deviceId, entityId, kind });
     app.App.devices = [{ id: deviceId, name: "Fixture computer" }];
@@ -141,6 +142,11 @@ async function mountProject({ page, basePath }, fixture) {
       document.querySelector("#inbox-rail").innerHTML = entries.map((entry) => inbox.inboxRowHtml(entry)).join("");
     });
     await feed.startFeed();
+    // A wide window docks the rail, and a docked rail opens the pinned agent's
+    // conversation by itself; the click below would then close it. Undocked,
+    // the rail holds its first paint until it has read this choice, so the
+    // thread is unseen until the click opens it.
+    await ui.writeUiRecord(uiState.uiAddress({ view: "agent-rail", kind: "fold", sub: "pinned" }), { pinned: false });
     rail.mountAgentRail(document.querySelector("#agent-rail"), {
       kind: "project", deviceId, projectId, entityId, cacheScope: context.cacheScope, chatRepository: context.chatRepository,
     });

@@ -3011,7 +3011,11 @@ function mountRailOnContext(host, context, swap) {
 
   // The marker's clock starts when the newest agent message has been read;
   // trailing user messages and activity do not delay it until scroll bottom.
+  // A window that does not reach the read cursor cannot rule New: its oldest
+  // unread row is not the first unread message (#1211). No line until a page
+  // covers the cursor, whether the opening still holds or the reader took over.
   const unreadLineFor = (thread, readThrough = 0) => {
+    if (openingNeedsHistory(thread)) return null;
     const agent = agentInFocus();
     return unreadMarker?.update({
       cursor: agentReadCursor(agent) ?? undefined,
@@ -3111,25 +3115,18 @@ function mountRailOnContext(host, context, swap) {
   /// — is about the agent rather than about what it said, so a skipped timeline
   /// never skips those.
   const prepareChatLanding = (body, thread) => {
-    // A partial history window only offers a provisional unread anchor. Move
-    // it back as pages arrive until the cached window covers the read cursor.
+    // Until a page covers the read cursor the opening lands at the end with
+    // no line, and moves to the line when coverage arrives unless the reader
+    // has taken over (#1211).
     const waitingForHistory = openingNeedsHistory(thread);
-    // Recompute on the paint that completes coverage too: its first unread
-    // message can precede the provisional line held by the partial window.
+    // Recompute on the paint that completes coverage too.
     if (chatLanding.active()) unreadMarker?.leave();
     unreadFrom = unreadLineFor(thread);
-    const landing = chatLanding.prepare(body, {
+    return chatLanding.prepare(body, {
       hasItems: threadItems(thread).length > 0,
-      // A moving cached floor is the provisional target until New is known.
-      target: unreadFrom ?? (waitingForHistory ? threadCache.windowFloorSequence() : null),
+      target: unreadFrom,
       waitingForHistory,
     });
-    // An unknown cursor must not skip cached messages at either the slice or
-    // the scroller. Keep the oldest held row available until New can be ruled.
-    if (waitingForHistory && unreadFrom === null && landing.opening) {
-      timelineSlice.reachDown(threadCache.windowFloorSequence());
-    }
-    return { ...landing, fallbackToStart: waitingForHistory };
   };
 
   const paintTimeline = (body, thread, olderItemsPrepended) => {

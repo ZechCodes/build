@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { expectNewHeadroom } from "./chatLandingAssertions.mjs";
 import { mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { OPENING_READ_WAIT_MS } from "../../src/core/openingPosition.js";
 
 const shell = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const viewport = { width: 1180, height: 840 };
@@ -193,5 +194,137 @@ it.each([
     await page.waitForSelector('#rail-body .thread-message[data-sequence="32"]');
     await frames(page);
     expect((await currentPosition(page)).scrollTop).toBe(readerTop);
+  }, viewport);
+}, 30_000);
+
+// #1211 review: a long thread whose read cursor sits below the cached window.
+// The cache holds 98961–99000 and more history remains on the bridge.
+const LONG_FLOOR = 98961, LONG_NEWEST = 99000, LONG_CURSOR = 98900;
+const longAddress = { deviceId: "opening-device", entityId: "project-run", kind: "thread", sub: "coordinator" };
+
+async function seedLongChat({ cursor }) {
+  const { cache } = window.__layoutModules;
+  const deviceId = "opening-device", projectId = "opening-project", entityId = "project-run";
+  const now = new Date().toISOString();
+  const agent = { id: "coordinator", name: "Build", topic: "Chat landing", ordinal: 1, provider: "codex",
+    watched: true, unread_count: 100, ...(cursor === undefined ? {} : { read_through_sequence: cursor }) };
+  const row = { kind: "project", entity_id: entityId, project_id: projectId, pinned_agent_id: agent.id,
+    anchor: now, last_activity: now, agents: [agent] };
+  const items = Array.from({ length: 40 }, (_, index) =>
+    ({ type: "message", data: { sequence: 98961 + index, role: "agent", body: `Chat message ${98961 + index}` } }));
+  await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Cached computer" }]);
+  await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, [{ id: projectId, project_id: projectId,
+    deviceId, projectKey: `${deviceId}/${projectId}`, name: "Build", entity_id: entityId }]);
+  await cache.writeCached({ deviceId, entityId: "", kind: "feed" }, { items: [], runs: [row] });
+  await cache.writeCached({ deviceId, entityId, kind: "row" }, row);
+  await cache.writeCached({ deviceId, entityId, kind: "thread", sub: agent.id },
+    { items, deliveredSequence: 99000, olderItemsRemain: true });
+}
+
+// The page the bridge would serve below the window, written as a pull would.
+async function publishOlderLongPage(page) {
+  await page.evaluate(async (address) => {
+    const { readCached, writeCached } = window.__layoutModules.cache;
+    const held = (await readCached(address)).value;
+    const older = Array.from({ length: 81 }, (_, index) =>
+      ({ type: "message", data: { sequence: 98880 + index, role: "agent", body: `Older message ${98880 + index}` } }));
+    await writeCached(address, { ...held, items: [...older, ...held.items], olderItemsRemain: true });
+  }, longAddress);
+}
+
+async function recordFirstLongFrame(page) {
+  await page.evaluate((newest) => {
+    window.__firstChatFrame = new Promise((resolve) => {
+      const sample = () => {
+        const scroller = document.querySelector("#rail-body");
+        const panel = document.querySelector("#rail-panel");
+        if (!scroller?.querySelector(".thread-message") || getComputedStyle(panel).visibility === "hidden" || Number(getComputedStyle(panel).opacity) === 0) {
+          requestAnimationFrame(sample);
+          return;
+        }
+        resolve({
+          scrollTop: scroller.scrollTop,
+          bottomGap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+          hasNewest: Boolean(scroller.querySelector(`.thread-message[data-sequence="${newest}"]`)),
+          lines: scroller.querySelectorAll(".thread-unread-line").length,
+        });
+      };
+      requestAnimationFrame(sample);
+    });
+  }, LONG_NEWEST);
+}
+
+async function reloadLongChat(page, basePath, cursor) {
+  await loadShell(page, basePath);
+  await page.evaluate(seedLongChat, { cursor });
+  await page.evaluate((hash) => history.replaceState(null, "", hash), chatHash);
+  await page.reload();
+  await loadShell(page, basePath);
+  await recordFirstLongFrame(page);
+  await page.evaluate(startCachedShell);
+  await page.waitForSelector(`#rail-body .thread-message[data-sequence="${LONG_NEWEST}"]`);
+  const first = await page.evaluate(() => window.__firstChatFrame);
+  expect(first.hasNewest).toBe(true);
+  expect(first.bottomGap).toBeLessThanOrEqual(1);
+  expect(first.lines).toBe(0);
+}
+
+const longPosition = (page) => page.locator("#rail-body").evaluate((scroller) => ({
+  bottomGap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+  lines: scroller.querySelectorAll(".thread-unread-line").length,
+  lineBefore: Number(scroller.querySelector(".thread-unread-line")?.nextElementSibling?.dataset.sequence),
+}));
+
+it.each([
+  { cursor: String(LONG_CURSOR), label: "journal string" },
+  { cursor: LONG_CURSOR, label: "number" },
+  { cursor: undefined, label: "absent" },
+])("lands at the bottom with no New line while the $label cursor is below the cached window, and stays there", async ({ cursor }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await reloadLongChat(page, basePath, cursor);
+    await page.waitForTimeout(OPENING_READ_WAIT_MS + 500);
+    const settled = await longPosition(page);
+    expect(settled.bottomGap).toBeLessThanOrEqual(1);
+    expect(settled.lines).toBe(0);
+  }, viewport);
+}, 30_000);
+
+it.each([
+  { cursor: String(LONG_CURSOR), scrolled: false },
+  { cursor: LONG_CURSOR, scrolled: false },
+  { cursor: String(LONG_CURSOR), scrolled: true },
+  { cursor: LONG_CURSOR, scrolled: true },
+])("moves to the true New line once a page covers the cursor (cursor=$cursor, reader scrolled=$scrolled)", async ({ cursor, scrolled }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await reloadLongChat(page, basePath, cursor);
+    await frames(page);
+    const marker = '#rail-body .thread-message[data-sequence="98990"]';
+    if (scrolled) {
+      await page.locator("#rail-body").hover();
+      await page.mouse.wheel(0, -600);
+      await page.waitForFunction(() => {
+        const scroller = document.querySelector("#rail-body");
+        return scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 300;
+      });
+      // A reader at rest: past paintKeepingPlace's scroll-settle window.
+      await page.waitForTimeout(400);
+      await frames(page);
+    }
+    const offsetOf = () => page.locator(marker).evaluate((message) =>
+      message.getBoundingClientRect().top - document.querySelector("#rail-body").getBoundingClientRect().top);
+    const before = await offsetOf();
+    await publishOlderLongPage(page);
+    await page.waitForSelector('#rail-body .thread-unread-line');
+    await frames(page);
+    const after = await longPosition(page);
+    expect(after.lines).toBe(1);
+    expect(after.lineBefore).toBe(LONG_CURSOR + 1);
+    if (scrolled) {
+      expect(Math.abs((await offsetOf()) - before)).toBeLessThanOrEqual(1);
+    } else {
+      expectNewHeadroom((await currentPosition(page)).lineOffset, JSON.stringify(after));
+    }
   }, viewport);
 }, 30_000);

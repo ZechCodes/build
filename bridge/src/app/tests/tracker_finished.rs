@@ -248,6 +248,7 @@ fn a_write_that_finishes_a_task_does_not_start_tracking_it() {
             track: None,
             notify_user: None,
             mention_user: None,
+            placement: Default::default(),
         },
     )
     .expect("filed in Done");

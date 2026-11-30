@@ -290,6 +290,7 @@ mod tracker_inbox_wire;
 mod tracker_list_pages;
 mod tracker_list_reads;
 mod tracker_observation_purity;
+mod tracker_placement;
 mod tracker_query_reads;
 mod tracker_summary_identity_availability;
 mod tracker_summary_identity_bounds;

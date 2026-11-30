@@ -118,6 +118,7 @@ fn action_slug(write: &TaskWrite) -> Option<&'static str> {
         _ if has(TaskEventKind::Reopened) => "reopened",
         _ if has(TaskEventKind::Moved) => "moved",
         _ if has(TaskEventKind::Linked) => "linked",
+        _ if has(TaskEventKind::Placed) => "placed",
         _ if has(TaskEventKind::Labelled) => "updated",
         // Tracking is not something a reader of the agent's conversation needs
         // a line about: the agent asked to hear about a task, which is about
@@ -138,6 +139,7 @@ fn label(action: &str) -> &'static str {
         "reopened" => "Reopened",
         "commented_on" => "Commented on",
         "linked" => "Linked",
+        "placed" => "Placed",
         _ => "Updated",
     }
 }
@@ -254,6 +256,7 @@ mod tests {
             (TaskEventKind::Closed, "closed"),
             (TaskEventKind::Reopened, "reopened"),
             (TaskEventKind::Linked, "linked"),
+            (TaskEventKind::Placed, "placed"),
             (TaskEventKind::Labelled, "updated"),
             (TaskEventKind::Unassigned, "unassigned"),
         ] {

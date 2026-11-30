@@ -9,7 +9,9 @@
 //! and nothing else. Everything here is namespaced `tracker_*` in the store and
 //! `tasks.*` on the wire so the two can never be reached for each other.
 
+pub mod placement;
 pub(crate) mod summary;
+pub use placement::{ParentChange, Placement};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -338,6 +340,15 @@ pub struct Task {
     /// another agent must not put a row in front of the user.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watched: bool,
+    /// Non-essential: backlog kept for later rather than work the task (or
+    /// its parent) needs before it is done (#1217). A Later task with no
+    /// parent sits in the project's Later list, off the board.
+    ///
+    /// `default` false: every task filed before Later existed is required,
+    /// and a required task writes no key, so old readers see the record they
+    /// always did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub later: bool,
     /// The timeline entry before this watch's unread news starts. Kept apart
     /// from the read cursor: starting a watch does not claim history was read.
     /// Tasks watched from creation have no lower bound. Older records recover
@@ -506,6 +517,7 @@ impl Task {
             identities: std::collections::BTreeMap::new(),
             attachments: Vec::new(),
             watched: false,
+            later: false,
             watch_started_after: None,
             read_through: None,
             dismissed_through: None,
@@ -704,6 +716,11 @@ pub enum TaskEventKind {
     /// A review was explicitly completed, with the actor and action taken in
     /// its payload. This is distinct from task closure.
     ReviewCompleted,
+    /// The task was put somewhere else: under a parent, back to the top, or
+    /// in or out of Later (#1217). The payload carries only what changed:
+    /// `parent_task_id` (an id, or null for top-level) with
+    /// `from_parent_task_id` when it left a parent, and `later`.
+    Placed,
 }
 
 impl TaskEventKind {
@@ -733,6 +750,7 @@ impl TaskEventKind {
             TaskEventKind::WorkspacePruned => "workspace_pruned",
             TaskEventKind::WorkspaceReclaimed => "workspace_reclaimed",
             TaskEventKind::ReviewCompleted => "review_completed",
+            TaskEventKind::Placed => "placed",
         }
     }
 }

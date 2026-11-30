@@ -396,6 +396,11 @@ pub enum BridgeAction {
         notify_user: Option<bool>,
         /// File this task as a question for the user.
         mention_user: Option<bool>,
+        /// Where it goes: under a parent, and in or out of Later (#1217).
+        /// `default` so an action serialised before placement existed reads
+        /// as one that asked nothing.
+        #[serde(default)]
+        placement: crate::tracker::Placement,
     },
     TrackerWithWaitingOn {
         wrapped: Box<BridgeAction>,
@@ -491,6 +496,16 @@ pub enum BridgeAction {
         conversation_id: Option<String>,
         parent_task_id: Option<String>,
         track: Option<bool>,
+    },
+    /// Put one under another, back at the top, or in or out of Later
+    /// (#1217).
+    TrackerPlaceTask {
+        task_id: String,
+        #[serde(default)]
+        placement: crate::tracker::Placement,
+        track: Option<bool>,
+        /// Watch the top-level task this one is part of for the user.
+        notify_user: Option<bool>,
     },
     /// Review metadata and its saved directory snapshots.
     TrackerGetReview {
@@ -618,6 +633,7 @@ impl BridgeAction {
             BridgeAction::TrackerTaskDependents { .. } => "list_task_dependents",
             BridgeAction::TrackerRetryTaskDelivery { .. } => "assign_task",
             BridgeAction::TrackerLinkTask { .. } => "link_task",
+            BridgeAction::TrackerPlaceTask { .. } => "place_task",
             BridgeAction::TrackerTrackTask { .. } => "track_task",
             BridgeAction::TrackerUntrackTask { .. } => "untrack_task",
             BridgeAction::TrackerGetReview { .. } => "get_review",
@@ -701,6 +717,7 @@ impl BridgeAction {
             | BridgeAction::TrackerLabelTask { .. }
             | BridgeAction::TrackerCloseTask { .. }
             | BridgeAction::TrackerLinkTask { .. }
+            | BridgeAction::TrackerPlaceTask { .. }
             | BridgeAction::TrackerTrackTask { .. }
             | BridgeAction::TrackerUntrackTask { .. }
             | BridgeAction::TrackerGetReview { .. }
@@ -1152,6 +1169,11 @@ impl DoneServer {
             "type": "boolean",
             "description": "And follow this task from now on: every later change to it arrives as a message here. Defaults to false; asking twice is not two trackers."
         });
+        // Where a task sits (#1217), on the filing and on `place_task`.
+        let later = json!({
+            "type": "boolean",
+            "description": "Non-essential: the parent can be Done without it, and it waits in the project's Later list. Without a parent, keeps it off the main board. With no parent and no later, a task filed by the project's coordinator is top-level and one filed by any other agent goes to Later; the answer says where it went."
+        });
         let attachments = Self::agent_attachments_input_schema();
         let mut tools = vec![
             json!({
@@ -1211,7 +1233,12 @@ impl DoneServer {
                         "mention_user": {
                             "type": "boolean",
                             "description": "Put this new task in the user's Needs you until they read it, and watch it for them. Off by default: use it only when the body asks the user for a decision or feedback; leave it off for bookkeeping."
-                        }
+                        },
+                        "parent_task_id": {
+                            "type": "string",
+                            "description": "The task this one is part of. Work for an ask goes under the ask; a cycle is refused."
+                        },
+                        "later": later
                     },
                     "required": ["title"]
                 }
@@ -1343,8 +1370,29 @@ impl DoneServer {
                         "branch": { "type": "string", "description": "Spelled exactly as it is." },
                         "commit": { "type": "string", "description": "A full 40-character sha." },
                         "conversation_id": { "type": "string", "description": "A conversation owner id of your project." },
-                        "parent_task_id": { "type": "string", "description": "The task this one is part of. A cycle is refused." },
+                        "parent_task_id": { "type": "string", "description": "The task this one is part of. A cycle is refused. `parent_task_id` here is the older spelling of `place_task`." },
                         "track": track
+                    },
+                    "required": ["task_id"]
+                }
+            }),
+            json!({
+                "name": "place_task",
+                "description": "Change where a task sits. `parent_task_id` makes it a sub-task of that task; `null` makes it top-level again. `later: true` marks it non-essential (the parent can be Done without it); `later: false` promotes it. Use it when you filed something in the wrong place or the user changes what is required. Name at least one.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "task_id": task_id,
+                        "parent_task_id": {
+                            "type": ["string", "null"],
+                            "description": "The task this one is part of, or null to make it top-level. Work for an ask goes under the ask; a cycle is refused."
+                        },
+                        "later": later,
+                        "track": track,
+                        "notify_user": {
+                            "type": "boolean",
+                            "description": "Watch the top-level task this one is part of for the user (this task itself when it has no parent). Off by default: pass true only when the user asked to follow it."
+                        }
                     },
                     "required": ["task_id"]
                 }
@@ -1382,13 +1430,15 @@ impl DoneServer {
         if let Some(handled) = reviews::handle_call(id, name, params) {
             return Some(handled);
         }
+        if let Some(action) = built_task_action(name, params) {
+            return Some(match action {
+                Ok(action) => acted(id.clone(), action),
+                Err(message) => refused(id.clone(), message),
+            });
+        }
         // An id an agent read before the rename (#190) names the same task.
         let task = || required_argument(params, "task_id").map(|id| current_id(&id));
         Some(match name {
-            "list_tasks" => match task_list_action(params) {
-                Ok(action) => acted(id.clone(), action),
-                Err(error) => refused(id.clone(), error),
-            },
             "read_comment" => match required_argument(params, "comment_id") {
                 Ok(comment_id) => {
                     let comment_id = current_id(&comment_id);
@@ -1398,27 +1448,6 @@ impl DoneServer {
             },
             "get_task" => match task() {
                 Ok(task_id) => acted(id.clone(), BridgeAction::TrackerGetTask { task_id }),
-                Err(message) => refused(id.clone(), message),
-            },
-            "create_task" => match required_argument(params, "title") {
-                Ok(title) => acted(
-                    id.clone(),
-                    BridgeAction::TrackerCreateTask {
-                        title,
-                        body: optional_argument(params, "body"),
-                        status: optional_argument(params, "status"),
-                        labels: string_list_argument(params, "labels"),
-                        priority: optional_argument(params, "priority"),
-                        attachments: value_list_argument(params, "attachments"),
-                        track: optional_flag(params, "track"),
-                        notify_user: optional_flag(params, "notify_user"),
-                        mention_user: optional_flag(params, "mention_user"),
-                    },
-                ),
-                Err(message) => refused(id.clone(), message),
-            },
-            "comment_task" => match comment_task_action(params) {
-                Ok(action) => acted(id.clone(), action),
                 Err(message) => refused(id.clone(), message),
             },
             "assign_task" => match task().and_then(|task_id| {
@@ -2544,6 +2573,54 @@ fn task_list_action(params: Option<&Value>) -> Result<BridgeAction, String> {
 }
 
 // ------------------------------------------------------ task tracker ---
+/// The task tools whose arguments are read whole by one builder; `None` for
+/// every other tool.
+fn built_task_action(name: &str, params: Option<&Value>) -> Option<Result<BridgeAction, String>> {
+    let build: fn(Option<&Value>) -> Result<BridgeAction, String> = match name {
+        "list_tasks" => task_list_action,
+        "create_task" => create_task_action,
+        "place_task" => place_task_action,
+        "comment_task" => comment_task_action,
+        _ => return None,
+    };
+    Some(build(params))
+}
+
+/// `create_task`'s arguments as the action that files the task.
+fn create_task_action(params: Option<&Value>) -> Result<BridgeAction, String> {
+    Ok(BridgeAction::TrackerCreateTask {
+        title: required_argument(params, "title")?,
+        body: optional_argument(params, "body"),
+        status: optional_argument(params, "status"),
+        labels: string_list_argument(params, "labels"),
+        priority: optional_argument(params, "priority"),
+        attachments: value_list_argument(params, "attachments"),
+        track: optional_flag(params, "track"),
+        notify_user: optional_flag(params, "notify_user"),
+        mention_user: optional_flag(params, "mention_user"),
+        placement: placement_argument(params)?,
+    })
+}
+
+/// `place_task`'s arguments as the action that moves the task.
+fn place_task_action(params: Option<&Value>) -> Result<BridgeAction, String> {
+    Ok(BridgeAction::TrackerPlaceTask {
+        task_id: current_id(&required_argument(params, "task_id")?),
+        placement: placement_argument(params)?,
+        track: optional_flag(params, "track"),
+        notify_user: optional_flag(params, "notify_user"),
+    })
+}
+
+/// `parent_task_id` and `later`, read the way every entry reads them (#1217).
+fn placement_argument(params: Option<&Value>) -> Result<crate::tracker::Placement, String> {
+    let arguments = params
+        .and_then(|p| p.get("arguments"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    crate::tracker::Placement::from_params(&arguments)
+}
+
 // Three argument readers the tracker's tools need and the ones above do not:
 // a whole value, a list of words, and a list of typed references.
 
@@ -3501,7 +3578,7 @@ mod tests {
     /// The task tracker and review inventory shared between the two
     /// working surfaces — and for the same reason: both agents are bound to a
     /// project, and a project has one board.
-    const TASK_TOOLS: [&str; 24] = [
+    const TASK_TOOLS: [&str; 25] = [
         "list_tasks",
         "get_task",
         "read_comment",
@@ -3512,6 +3589,7 @@ mod tests {
         "label_task",
         "close_task",
         "link_task",
+        "place_task",
         "track_task",
         "untrack_task",
         "unlink_task",
@@ -3800,6 +3878,7 @@ mod tests {
             "label_task",
             "close_task",
             "link_task",
+            "place_task",
         ] {
             let tool = named(name);
             assert_eq!(

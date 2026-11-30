@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.42.0");
+    expect(versions.current).toBe("3.43.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -47,7 +47,7 @@ describe("the v1 adapter against fixtures/api/v1", () => {
 
   it("announces terminal WebSocket implementation support independently of the wire minor", () => {
     const greeting = methodFixtures.find(({ body }) => body.method === "session.hello").body;
-    expect(greeting.terminal_websocket).toEqual({ since: versions.current, capabilities: ["term.websocket"] });
+    expect(greeting.terminal_websocket).toEqual({ since: "3.42.0", capabilities: ["term.websocket"] });
     expect(v1.supportsTerminalWebSocket(greeting.result)).toBe(true);
     const { api_version } = greeting.result;
     expect(v1.supportsTerminalWebSocket({ api_version, capabilities: [] })).toBe(false);

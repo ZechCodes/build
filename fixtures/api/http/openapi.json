@@ -15462,7 +15462,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.42.0",
+                        "api_version": "3.43.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",

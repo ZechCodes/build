@@ -521,6 +521,18 @@ pub struct TasksCreateParams {
     /// Extra instruction delivered under the task, when it is assigned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Since 3.43.0 (`tasks.subtasks`): the task this one is part of, or
+    /// null for top-level. Checked like every parent: same project, never
+    /// itself, never a loop.
+    #[serde(
+        default,
+        deserialize_with = "provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parent_task_id: Option<Option<String>>,
+    /// Since 3.43.0: non-essential, kept for later. Absent leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<bool>,
 }
 
 /// Only the fields present are applied. An absent field is not "set this to
@@ -546,6 +558,18 @@ pub struct TasksUpdateParams {
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// Since 3.43.0 (`tasks.subtasks`): the task this one is part of, or
+    /// null for top-level. Checked like every parent: same project, never
+    /// itself, never a loop.
+    #[serde(
+        default,
+        deserialize_with = "provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parent_task_id: Option<Option<String>>,
+    /// Since 3.43.0: non-essential, kept for later. Absent leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

@@ -431,6 +431,7 @@ fn the_users_own_change_and_a_filing_push_nothing() {
             attachments: Vec::new(),
             notify_user: Some(true),
             mention_user: None,
+            placement: Default::default(),
         },
     );
 
@@ -458,6 +459,7 @@ fn an_agent_filing_a_task_that_asks_the_user_pushes() {
             attachments: Vec::new(),
             notify_user: None,
             mention_user: Some(true),
+            placement: Default::default(),
         },
     );
     let asked = filed["task"]["id"].as_str().unwrap().to_string();

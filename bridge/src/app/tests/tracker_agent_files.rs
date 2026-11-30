@@ -230,6 +230,7 @@ fn an_agent_files_a_task_with_a_file_it_made() {
             track: None,
             notify_user: None,
             mention_user: None,
+            placement: Default::default(),
         },
     )
     .unwrap();

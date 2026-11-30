@@ -1,7 +1,7 @@
 # Task implementation security checklist
 
-**Status:** 100/100 (10/10 controls verified)
-**Verified:** 2026-07-30
+**Status:** 100/100 (11/11 controls verified)
+**Verified:** 2026-07-30; row 11 2026-11-30 (#1218)
 
 Task body checklist edits re-verified 2026-10-03 (#347): the SPA uses the existing
 authenticated `tasks.update` body write with optional `expected_body_hash`,
@@ -35,8 +35,9 @@ This checklist covers the security boundary changed by the Task final-repair wor
 | 8 | Agent-supplied typed references are shape checked and Task-owner scoped; `expected_body_hash` requires `body`, otherwise `invalid_params` | 10/10 | MCP typed-link ownership and canonical-link round-trip tests; `a_task_body_precondition_requires_a_body_and_a_lowercase_sha256_hash` |
 | 9 | File references remain traversal fenced and commit references are recorded immutable boundaries | 10/10 | thread-link validation tests and boundary ownership checks |
 | 10 | Repository scanners are clean | 10/10 | `semgrep --config auto .` (0 blocking findings); Gitleaks full-history scan (0 leaks) |
+| 11 | `parent_task_id` from `tasks.create`, `tasks.update`, `create_task`, `place_task` and `link_task` goes through the one `link_parent` check (same project, not itself, no cycle, depth ≤ 20) inside the app-locked task write; `null` detaches only a task the caller may already write (MCP: the caller's project) | 10/10 | `tracker_placement::every_entry_refuses_self_cycle_foreign_and_unknown_parents` (self, cycle, foreign-project and unknown parents through RPC create/update and MCP `create_task`/`place_task`/`link_task`; a foreign `place_task` target reads as unknown); `rpc_update_places_moves_detaches_and_marks_later` |
 
-**Total: 100/100.**
+**Total: 110/110 (100%).**
 
 
 ## #522 extension — verified by C10 / #538

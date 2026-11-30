@@ -1011,7 +1011,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.42.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.43.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.43.0 registers `tasks.subtasks` unadvertised (`UNADVERTISED_CAPABILITIES`)
+  while sub-tasks land bridge-first: `tasks.create` and `tasks.update` take
+  `parent_task_id` (an id, or `null` to detach) and `later`, and a task
+  carries `later` when set (see Placement below).
   3.42.0 announces `term.websocket` as implementation support. The default
   HTTP Opening advertises the matching v1 descriptor for WSS selection.
   3.37.0 advertises `environments` for the M1 list, journaled project/first
@@ -3954,6 +3958,21 @@ waking its holder. Comments still arrive; Complete reminders and automatic
 moves exclude blocked or undelivered assignments. A blocked user assignment
 is not an assignment-only ask; explicit questions and existing watch/read/
 dismissal marks remain effective, and unblock makes the assignment actionable.
+
+**Placement.** Where a task sits is its parent and its `later` flag
+(`bridge/src/tracker/placement.rs`; writes in
+`bridge/src/app/tracker/placement.rs`). Every entry point — `tasks.create`,
+`tasks.update`, MCP `create_task`, `place_task` and `link_task`'s older
+`parent_task_id` spelling — parses one `Placement` and applies it through
+`apply_placement`, which runs the existing `link_parent` checks (same
+project, not itself, no cycle, bounded depth) inside the locked task write
+and records one `placed` event (`parent_task_id`, `from_parent_task_id`,
+`later`; only what changed). `placed` tells trackers like `linked` and never
+counts as unread. A parentless `create_task` from an agent other than the
+project's coordinator goes to Later unless it says `later`; the answer names
+where the task went (`placed`: `top_level`, `later` or `sub_task`).
+`notify_user` on a sub-task watches its top-level ancestor instead
+(`watched_task_id` in the answer); `mention_user` stays on the sub-task.
 
 **Tracking.** A task's `trackers` are the agents told about each change to it
 (`bridge/src/app/tracker/notices.rs`; never the agent that made the change).

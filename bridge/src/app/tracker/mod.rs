@@ -44,6 +44,7 @@ mod notice_words;
 mod notices;
 mod observed_identities;
 mod pages;
+mod placement;
 mod push;
 mod read;
 mod read_identities;
@@ -236,6 +237,7 @@ impl AppState {
         let note = crate::app::optional_nonempty_string(params, "note")?.map(str::to_string);
         let waiting_on = waiting_on_api::waiting_ids(params)?;
         self.validate_task_waiting_ids(&project_path, &waiting_on)?;
+        let placement = crate::tracker::Placement::from_params(params)?;
         let created = TaskEvent::new(
             &draft.id,
             actor.clone(),
@@ -243,13 +245,10 @@ impl AppState {
             json!({ "title": draft.title }),
             &now,
         );
-        self.capture_task_identities(
-            &mut draft,
-            &[crate::tracker::TimelineEntry::Event(created.clone())],
-        );
+        let (draft, events) = self.placed_draft(draft, created, &placement, &now)?;
         let publication = self
             .tracker_store()?
-            .create_tracker_task_waiting_on_observed(draft, &[created], &waiting_on)
+            .create_tracker_task_waiting_on_observed(draft, &events, &waiting_on)
             .stored()?;
         self.note_observed_tasks_changed(&project_id, &publication);
         let Some(target) = target else {
@@ -287,6 +286,8 @@ impl AppState {
         edits::check_body_precondition(&task.body, params)?;
         let mut write = TaskWrite::by(Actor::User, task);
         edits::apply_update(&mut write, params, &Actor::User, now)?;
+        let placement = crate::tracker::Placement::from_params(params)?;
+        self.apply_placement(&mut write, &placement, now)?;
         self.commit_task_write(&project_id, write, now)
     }
 
@@ -586,6 +587,12 @@ impl AppState {
         now: &str,
     ) -> Result<(), String> {
         for (kind, value) in asked.entries() {
+            // A parent is a placement, and says so with the event every
+            // other way of placing a task writes (#1217).
+            if kind == "parent_task_id" {
+                self.apply_placement(write, &crate::tracker::Placement::under(value), now)?;
+                continue;
+            }
             self.refuse_foreign_link(project_id, kind, value)?;
             let added = match kind {
                 "workspace_id" => {
@@ -593,10 +600,7 @@ impl AppState {
                 }
                 "branch" => crate::tracker::TaskLinks::add(&mut write.task.links.branches, value),
                 "commit" => crate::tracker::TaskLinks::add(&mut write.task.links.commits, value),
-                "conversation_id" => {
-                    crate::tracker::TaskLinks::add(&mut write.task.links.conversation_ids, value)
-                }
-                _ => self.link_parent(write, value)?,
+                _ => crate::tracker::TaskLinks::add(&mut write.task.links.conversation_ids, value),
             };
             if added {
                 write.event(actor, TaskEventKind::Linked, json!({ kind: value }), now);

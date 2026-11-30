@@ -135,7 +135,12 @@ A task's links are what it is about in the repository and in Build:
 
 The four repository/conversation lists are ordered by when each was added, deduped, and capped at 20
 entries each. `parent_task_id` is a single task of the **same project**; a
-task may not be its own parent, and a cycle is refused.
+task may not be its own parent, and a cycle is refused. `tasks.create` and
+`tasks.update` also take `parent_task_id` (`null` detaches) and `later`
+(`true` parks the task in the Later list); each change writes one `placed`
+timeline event. MCP agents place tasks with `create_task` and `place_task`
+(`link_task.parent_task_id` is the older spelling). See the
+[Sub-tasks Plan](<Sub-tasks Plan.md>).
 
 `conversation_ids` holds conversation owner ids (`run-…`), which is what
 `agent.list`, `thread.page` and the rail are addressed by. A dispatch records
@@ -241,8 +246,8 @@ move together, and the new fixtures' `since` equals that number.
 | --- | --- | --- |
 | `tasks.list` | `{project_id, state?, status?, assignee?, label?, limit?, cursor?}` | `{tasks: [Task], user_session, next_cursor?}` — see [The user's session](#the-users-session) |
 | `tasks.get` | `{task_id}` | `{task, timeline: [TimelineEntry]}` |
-| `tasks.create` | `{project_id, title, body?, status?, labels?, priority?, assignee?, links?}` | `{task, dispatch}` |
-| `tasks.update` | `{task_id, title?, body?, labels?, priority?, status?, state?}` | `{task}` |
+| `tasks.create` | `{project_id, title, body?, status?, labels?, priority?, assignee?, links?, parent_task_id?, later?}` | `{task, dispatch}` |
+| `tasks.update` | `{task_id, title?, body?, labels?, priority?, status?, state?, parent_task_id?, later?}` | `{task}` |
 | `tasks.assign` | `{task_id, assignee, note?}` | `{task, dispatch}` |
 | `tasks.comment` | `{task_id, body, refs?}` | `{task, comment}` |
 | `tasks.link` | `{task_id, workspace_id?, branch?, commit?, conversation_id?, parent_task_id?}` | `{task}` |

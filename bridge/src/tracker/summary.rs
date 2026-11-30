@@ -135,6 +135,7 @@ pub(crate) fn event_counts_as_unread(event: &crate::tracker::TaskEvent) -> bool 
         Kind::Created => event.mentions_user && matches!(&event.actor, Actor::Agent { .. }),
         Kind::Labelled
         | Kind::Linked
+        | Kind::Placed
         | Kind::Unlinked
         | Kind::Blocked
         | Kind::Unblocked

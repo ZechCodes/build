@@ -37,7 +37,7 @@ pub(super) fn call(
 }
 
 /// The twelve the tracker adds, by name.
-const TASK_TOOLS: [&str; 14] = [
+const TASK_TOOLS: [&str; 15] = [
     "list_tasks",
     "get_task",
     "read_comment",
@@ -48,6 +48,7 @@ const TASK_TOOLS: [&str; 14] = [
     "label_task",
     "close_task",
     "link_task",
+    "place_task",
     "track_task",
     "untrack_task",
     "unlink_task",
@@ -123,6 +124,7 @@ fn a_coding_agent_files_a_task_signed_by_itself() {
             attachments: Vec::new(),
             notify_user: None,
             mention_user: None,
+            placement: Default::default(),
         },
     )
     .expect("an agent files a task in its own project");
@@ -394,6 +396,7 @@ fn mcp_comment_mention_round_trips_through_the_bridge() {
             track: None,
             notify_user: None,
             mention_user: None,
+            placement: Default::default(),
         },
     )
     .unwrap();
@@ -499,6 +502,7 @@ fn mcp_comment_notify_user_is_kept_on_the_comment() {
             track: None,
             notify_user: None,
             mention_user: None,
+            placement: Default::default(),
         },
     )
     .unwrap();
@@ -679,6 +683,7 @@ fn a_project_agent_runs_the_same_board_the_client_reads() {
             attachments: Vec::new(),
             notify_user: None,
             mention_user: None,
+            placement: Default::default(),
         },
     )
     .expect("the project agent files a task");

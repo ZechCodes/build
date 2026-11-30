@@ -15,7 +15,7 @@
 use super::{edits, AssignTarget, StoredAnswer, TaskWrite};
 use crate::app::AppState;
 use crate::mcp::BridgeAction;
-use crate::tracker::{Actor, MAX_BODY_BYTES};
+use crate::tracker::{Actor, Placement, Task, MAX_BODY_BYTES};
 use serde_json::{json, Value};
 
 impl AppState {
@@ -92,6 +92,7 @@ impl AppState {
                 attachments,
                 notify_user,
                 mention_user,
+                placement,
                 ..
             } => self.create_task_as_agent(
                 &scope,
@@ -103,6 +104,7 @@ impl AppState {
                 attachments,
                 notify_user,
                 mention_user,
+                placement,
                 waiting_on,
             ),
             BridgeAction::TrackerCommentTask {
@@ -243,6 +245,9 @@ impl AppState {
                 ]),
                 waiting_on,
             ),
+            BridgeAction::TrackerPlaceTask {
+                task_id, placement, ..
+            } => self.place_task_as_agent(&scope, task_id, placement),
             _ => return None,
         };
         let answered = self.also_track(&scope, action, answered);
@@ -298,7 +303,8 @@ impl AppState {
         baseline: Option<&str>,
     ) -> Result<Value, String> {
         let mut answered = answered?;
-        if !wants_the_user_told(action) {
+        let to_the_top = watches_the_top(action);
+        if !to_the_top && !wants_the_user_told(action) {
             return Ok(answered);
         }
         let Some(task_id) = answered["task"]["id"].as_str().map(str::to_string) else {
@@ -307,11 +313,67 @@ impl AppState {
         let Ok((project_id, task)) = self.tracker_task(&task_id) else {
             return Ok(answered);
         };
+        if to_the_top && task.links.parent_task_id.is_some() {
+            self.watch_the_top_instead(scope, &project_id, task, &mut answered);
+            return Ok(answered);
+        }
+        if !wants_the_user_told(action) {
+            return Ok(answered);
+        }
         match self.set_watching_after(&project_id, task, true, scope.actor.clone(), baseline) {
             Ok(watched) => answered["task"] = watched["task"].clone(),
             Err(why) => eprintln!("show {task_id} to the user alongside the write: {why}"),
         }
         Ok(answered)
+    }
+
+    /// Watch the top-level task a sub-task is part of, rather than the piece
+    /// (#1217): the user follows their ask, and the piece's news reaches them
+    /// from there. The answer names the task watched, because it is not the
+    /// one the call was about.
+    ///
+    /// The watch starts after the ancestor's latest entry: the write that
+    /// asked landed on the piece, so nothing on the ancestor is news yet.
+    fn watch_the_top_instead(
+        &mut self,
+        scope: &TaskScope,
+        project_id: &str,
+        task: Task,
+        answered: &mut Value,
+    ) {
+        let watched = self.top_level_ancestor(task).and_then(|top| {
+            let baseline = self.latest_timeline_entry(&top)?;
+            let top_id = top.id.clone();
+            self.set_watching_after(
+                project_id,
+                top,
+                true,
+                scope.actor.clone(),
+                baseline.as_deref(),
+            )
+            .map(|_| top_id)
+        });
+        match watched {
+            Ok(top_id) => answered["watched_task_id"] = json!(top_id),
+            Err(why) => eprintln!("show the top-level task to the user alongside the write: {why}"),
+        }
+    }
+
+    /// The newest entry on an unwatched task's timeline: where a watch that
+    /// starts now begins counting news. `None` for a task already watched.
+    fn latest_timeline_entry(&mut self, task: &Task) -> Result<Option<String>, String> {
+        if task.watched {
+            return Ok(None);
+        }
+        let timeline = self
+            .tracker_store()?
+            .load_tracker_timeline(&task.id)
+            .stored()?;
+        Ok(timeline
+            .iter()
+            .map(super::inbox::entry_id)
+            .max_by_key(|id| super::inbox::when(id))
+            .map(str::to_string))
     }
 
     /// Capture the actual timeline cursor before a notifying write lands.
@@ -328,22 +390,12 @@ impl AppState {
             BridgeAction::TrackerCommentTask { task_id, .. }
             | BridgeAction::TrackerReviewCommentTask { task_id, .. }
             | BridgeAction::TrackerAssignTask { task_id, .. }
-            | BridgeAction::TrackerRetryTaskDelivery { task_id, .. } => task_id,
+            | BridgeAction::TrackerRetryTaskDelivery { task_id, .. }
+            | BridgeAction::TrackerPlaceTask { task_id, .. } => task_id,
             _ => return Ok(None),
         };
         let task = self.task_of_this_agents_project(scope, task_id)?;
-        if task.watched {
-            return Ok(None);
-        }
-        let timeline = self
-            .tracker_store()?
-            .load_tracker_timeline(task_id)
-            .stored()?;
-        Ok(timeline
-            .iter()
-            .map(super::inbox::entry_id)
-            .max_by_key(|id| super::inbox::when(id))
-            .map(str::to_string))
+        self.latest_timeline_entry(&task)
     }
 
     /// Which project's tasks this agent reaches, and whose name goes on what
@@ -496,9 +548,11 @@ impl AppState {
         attachments: &[Value],
         notify_user: &Option<bool>,
         mention_user: &Option<bool>,
+        placement: &Placement,
         waiting_on: &[String],
     ) -> Result<Value, String> {
         self.check_scoped_waiting_ids(scope, waiting_on)?;
+        let placement = self.agent_placement(scope, placement);
         let project_path = self.tracker_project_path(&scope.project_id)?;
         let now = crate::store::now_rfc3339();
         let mut params = asked(&[("body", body), ("status", status), ("priority", priority)]);
@@ -518,9 +572,13 @@ impl AppState {
         // worth seeing, which is the default. An agent filing for another
         // agent, on a device that has turned that off, is not the user's
         // business until somebody says it is.
-        draft.watched = mention_user.unwrap_or(false)
-            || notify_user_asked(&params)
-            || self.watch_agent_filed_tasks;
+        //
+        // A sub-task is part of an ask the user is already on: `notify_user`
+        // there watches the top-level task instead (#1217, `also_watch`), so
+        // the piece itself is watched only when it asks the user something.
+        let notify_here = notify_user_asked(&params) && !placement.names_a_parent();
+        draft.watched =
+            mention_user.unwrap_or(false) || notify_here || self.watch_agent_filed_tasks;
         let mut created = crate::tracker::TaskEvent::new(
             &draft.id,
             scope.actor.clone(),
@@ -529,17 +587,10 @@ impl AppState {
             &now,
         );
         created.mentions_user = mention_user.unwrap_or(false);
-        self.capture_task_identities(
-            &mut draft,
-            &[crate::tracker::TimelineEntry::Event(created.clone())],
-        );
+        let (draft, events) = self.placed_draft(draft, created, &placement, &now)?;
         let publication = self
             .tracker_store()?
-            .create_tracker_task_waiting_on_observed(
-                draft,
-                std::slice::from_ref(&created),
-                waiting_on,
-            )
+            .create_tracker_task_waiting_on_observed(draft, &events, waiting_on)
             .stored()?;
         self.note_observed_tasks_changed(&scope.project_id, &publication);
         // A create does not pass through `commit_task_write` — the number is
@@ -547,12 +598,54 @@ impl AppState {
         // for an agent is done here by hand: the push when the filing asks the
         // user to read it (#189, #191), and the agent's own account of it.
         let mut write = TaskWrite::by(scope.actor.clone(), publication.current.task.clone());
-        write.events.push(created);
+        write.events = events;
         self.push_task_news(&write);
         self.say_what_the_agent_did(&write);
         Ok(json!({
             "task": self.observed_task_json(&scope.project_id, &publication.current),
+            "placed": placed_word(&publication.current.task),
         }))
+    }
+
+    /// Where an agent's filing goes when it did not say (#1217): under the
+    /// parent it named; otherwise top-level when the project's coordinator
+    /// filed it, because the coordinator files the user's asks; otherwise
+    /// Later, because a task an agent noticed for itself is backlog until
+    /// somebody says it is not.
+    fn agent_placement(&self, scope: &TaskScope, asked: &Placement) -> Placement {
+        let mut placement = asked.clone();
+        if placement.later.is_none() && !placement.names_a_parent() {
+            let coordinator = match &scope.actor {
+                Actor::Agent { agent_id } => {
+                    self.is_project_coordinator(&scope.entity_id, agent_id)
+                }
+                _ => false,
+            };
+            placement.later = Some(!coordinator);
+        }
+        placement
+    }
+
+    /// `place_task` — put a task under another, back at the top, or in or out
+    /// of Later.
+    fn place_task_as_agent(
+        &mut self,
+        scope: &TaskScope,
+        task_id: &str,
+        placement: &Placement,
+    ) -> Result<Value, String> {
+        let task = self.task_of_this_agents_project(scope, task_id)?;
+        if placement.is_empty() {
+            return Err("place_task: Name at least one of parent_task_id or later".to_string());
+        }
+        let now = crate::store::now_rfc3339();
+        let mut write = TaskWrite::by(scope.actor.clone(), task);
+        self.apply_placement(&mut write, placement, &now)?;
+        let mut answered = self.commit_task_write(&scope.project_id, write, &now)?;
+        if let Ok((_, task)) = self.tracker_task(task_id) {
+            answered["placed"] = json!(placed_word(&task));
+        }
+        Ok(answered)
     }
 
     fn comment_task_as_agent(
@@ -831,6 +924,17 @@ pub(in crate::app) fn notify_user_asked(params: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// Where a task now sits, in the one word an agent's answer carries.
+fn placed_word(task: &Task) -> &'static str {
+    if task.links.parent_task_id.is_some() {
+        "sub_task"
+    } else if task.later {
+        "later"
+    } else {
+        "top_level"
+    }
+}
+
 fn asked(fields: &[(&str, &Option<String>)]) -> Value {
     let mut params = json!({});
     for (key, value) in fields {
@@ -864,10 +968,34 @@ fn wants_the_user_told(action: &BridgeAction) -> bool {
             ..
         } => notify_user.unwrap_or(false) || mention_user.unwrap_or(false),
         BridgeAction::TrackerAssignTask { notify_user, .. }
-        | BridgeAction::TrackerRetryTaskDelivery { notify_user, .. } => {
-            notify_user.unwrap_or(false)
-        }
+        | BridgeAction::TrackerRetryTaskDelivery { notify_user, .. }
+        | BridgeAction::TrackerPlaceTask { notify_user, .. } => notify_user.unwrap_or(false),
         _ => false,
+    }
+}
+
+/// Whether this write's `notify_user` is about the ask rather than the piece
+/// (#1217): on a sub-task it watches the top-level task instead. A question
+/// (`mention_user` on a comment) stays on the task it asks about; a filing
+/// that asks either way watches its top-level task too.
+fn watches_the_top(action: &BridgeAction) -> bool {
+    match action {
+        BridgeAction::TrackerCreateTask {
+            notify_user,
+            mention_user,
+            ..
+        } => notify_user.unwrap_or(false) || mention_user.unwrap_or(false),
+        BridgeAction::TrackerCommentTask {
+            notify_user,
+            mention_user,
+            ..
+        }
+        | BridgeAction::TrackerReviewCommentTask {
+            notify_user,
+            mention_user,
+            ..
+        } => notify_user.unwrap_or(false) && !mention_user.unwrap_or(false),
+        action => wants_the_user_told(action),
     }
 }
 
@@ -889,6 +1017,7 @@ fn wants_tracking(action: &BridgeAction) -> bool {
         | BridgeAction::TrackerCloseTask { track, .. }
         | BridgeAction::TrackerLinkTask { track, .. }
         | BridgeAction::TrackerUnlinkWaitingOn { track, .. }
+        | BridgeAction::TrackerPlaceTask { track, .. }
         | BridgeAction::TrackerRetryTaskDelivery { track, .. } => track.unwrap_or(false),
         _ => false,
     }
@@ -927,6 +1056,7 @@ fn is_a_task_tool(action: &BridgeAction) -> bool {
             | BridgeAction::TrackerRetryTaskDelivery { .. }
             | BridgeAction::TrackerTaskDependents { .. }
             | BridgeAction::TrackerUnlinkWaitingOn { .. }
+            | BridgeAction::TrackerPlaceTask { .. }
     )
 }
 

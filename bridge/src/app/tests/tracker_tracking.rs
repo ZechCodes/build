@@ -1066,6 +1066,7 @@ fn each_tool_posts_one_message_saying_what_the_agent_did() {
                 attachments: Vec::new(),
                 notify_user: None,
                 mention_user: None,
+                placement: Default::default(),
             },
         )
         .expect("an agent files a task");
@@ -1254,6 +1255,7 @@ fn a_task_an_agent_files_tracks_it_unless_it_says_otherwise() {
                 attachments: Vec::new(),
                 notify_user: None,
                 mention_user: None,
+                placement: Default::default(),
             },
         )
         .expect("an agent may file a task");
@@ -1280,6 +1282,7 @@ fn a_task_an_agent_files_tracks_it_unless_it_says_otherwise() {
                 attachments: Vec::new(),
                 notify_user: None,
                 mention_user: None,
+                placement: Default::default(),
             },
         )
         .expect("an agent may file one it does not want to hear about");

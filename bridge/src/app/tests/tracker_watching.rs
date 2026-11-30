@@ -332,6 +332,7 @@ fn agent_files(
                 attachments: Vec::new(),
                 notify_user,
                 mention_user: None,
+                placement: Default::default(),
             },
         )
         .expect("an agent may file a task");

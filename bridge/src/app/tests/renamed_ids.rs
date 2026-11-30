@@ -29,6 +29,7 @@ fn filed(state: &mut AppState, who: &(String, String), title: &str) -> String {
             track: None,
             notify_user: None,
             mention_user: None,
+            placement: Default::default(),
         },
     )
     .unwrap();

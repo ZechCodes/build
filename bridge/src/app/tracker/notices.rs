@@ -388,6 +388,7 @@ fn notice_of(write: &TaskWrite, actor_name: Option<String>) -> Option<TaskNotice
         TaskEventKind::Unassigned => Some(plain("unassigned")),
         TaskEventKind::Labelled => Some(plain("edited")),
         TaskEventKind::Linked => Some(plain("linked")),
+        TaskEventKind::Placed => Some(plain("placed")),
         TaskEventKind::Closed => Some(plain("closed")),
         TaskEventKind::Reopened => Some(plain("reopened")),
         TaskEventKind::Dispatched => Some(plain("assigned")),
@@ -486,6 +487,7 @@ pub(in crate::app) fn notice_of_entry(entry: &crate::tracker::TimelineEntry) -> 
                 TaskEventKind::Unassigned => Some(plain("unassigned")),
                 TaskEventKind::Labelled => Some(plain("edited")),
                 TaskEventKind::Linked => Some(plain("linked")),
+                TaskEventKind::Placed => Some(plain("placed")),
                 TaskEventKind::Closed => Some(plain("closed")),
                 TaskEventKind::Reopened => Some(plain("reopened")),
                 TaskEventKind::Blocked
@@ -597,7 +599,9 @@ fn change_phrase(notice: &TaskNotice, holds_it: bool) -> String {
             Some(to) => format!("assigned to {to}"),
             None => "assigned".into(),
         },
-        action @ ("unassigned" | "created" | "closed" | "reopened" | "linked") => action.into(),
+        action @ ("unassigned" | "created" | "closed" | "reopened" | "linked" | "placed") => {
+            action.into()
+        }
         _ => "edited".into(),
     }
 }
@@ -623,6 +627,7 @@ fn reader_line(notice: &TaskNotice, who: &str) -> String {
         "closed" => format!("Closed by {who}"),
         "reopened" => format!("Reopened by {who}"),
         "linked" => format!("Linked by {who}"),
+        "placed" => format!("Placed by {who}"),
         _ => format!("Edited by {who}"),
     }
 }

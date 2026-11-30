@@ -339,6 +339,7 @@ async fn control_agent(
                 track: Some(false),
                 notify_user: Some(false),
                 mention_user: Some(false),
+                placement: Default::default(),
             },
             BridgeAction::TrackerMoveTask {
                 task_id: task.clone(),

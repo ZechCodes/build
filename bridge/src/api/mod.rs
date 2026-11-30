@@ -81,7 +81,8 @@ use std::collections::BTreeSet;
 /// 3.40.0 releases environment-scoped secrets with the settings/composer consumer.
 /// 3.41.0 releases environment and project/task deletion in settings.
 /// 3.42.0 adds capability negotiation for the gated HTTP terminal WebSocket.
-pub const API_VERSION: &str = "3.42.0";
+/// 3.43.0 adds task placement: `later`, `parent_task_id` on tasks.create/update (#1217).
+pub const API_VERSION: &str = "3.43.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -215,8 +216,11 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
 
 /// Environment grants and their SPA consumer ship together in wire 3.40.0.
 pub const SECRETS_ENVIRONMENT_SCOPE_CAPABILITY: &str = "secrets.environmentScope";
+/// Since 3.43.0: `later` and `parent_task_id` on tasks.create/update (#1217).
+/// Held out until the SPA shows sub-tasks and the Later list.
+pub const TASKS_SUBTASKS_CAPABILITY: &str = "tasks.subtasks";
 /// Registered methods awaiting a matching SPA consumer.
-pub const UNADVERTISED_CAPABILITIES: &[&str] = &[];
+pub const UNADVERTISED_CAPABILITIES: &[&str] = &[TASKS_SUBTASKS_CAPABILITY];
 
 /// Everything this bridge can serve on a session, as exact method names and
 /// explicit feature names. Sorting and deduplication make the greeting stable.

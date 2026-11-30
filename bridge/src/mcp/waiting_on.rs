@@ -25,7 +25,12 @@ pub(super) fn extend_tools(tools: &mut Vec<Value>) {
 pub(super) fn handle_call(id: &Value, name: &str, params: Option<&Value>) -> Option<Handled> {
     if !matches!(
         name,
-        "create_task" | "link_task" | "unlink_task" | "list_task_dependents" | "assign_task"
+        "create_task"
+            | "link_task"
+            | "unlink_task"
+            | "list_task_dependents"
+            | "assign_task"
+            | "place_task"
     ) {
         return None;
     }
@@ -33,6 +38,9 @@ pub(super) fn handle_call(id: &Value, name: &str, params: Option<&Value>) -> Opt
         return Some(refused(id.clone(), error));
     }
     if matches!(name, "create_task" | "link_task") && argument(params, "waiting_on").is_none() {
+        return None;
+    }
+    if name == "place_task" {
         return None;
     }
     if name == "assign_task" && argument(params, "retry_deferred_id").is_none() {
@@ -57,6 +65,8 @@ fn refuse_authority(name: &str, params: Option<&Value>) -> Result<(), String> {
             "attachments",
             "mention_user",
             "waiting_on",
+            "parent_task_id",
+            "later",
         ],
         "link_task" => &[
             "task_id",
@@ -70,6 +80,7 @@ fn refuse_authority(name: &str, params: Option<&Value>) -> Result<(), String> {
             "waiting_on",
         ],
         "unlink_task" => &["task_id", "waiting_on", "track"],
+        "place_task" => &["task_id", "parent_task_id", "later", "track", "notify_user"],
         "list_task_dependents" => &["task_id", "limit", "cursor"],
         "assign_task" => &[
             "task_id",

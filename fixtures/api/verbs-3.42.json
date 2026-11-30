@@ -1,6 +1,6 @@
 {
-  "api_version": "3.41.0",
-  "commit": "1f4d5a9d",
+  "api_version": "3.42.0",
+  "commit": "07a115e1",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -421,6 +421,7 @@
     "term.list",
     "term.projectSources",
     "term.resize",
+    "term.websocket",
     "thread.activity",
     "thread.attach",
     "thread.attachment",

@@ -401,7 +401,8 @@ const sourceFingerprintParts = {
   // #997 runtime-board inboxView.js:193,206,320: scoped pending display and cached branch choices; existing RPC and mutation dispatch unchanged.
   // #1051: cached environment identity and wizard entry points; existing RPC methods, producers and assignment edges are unchanged.
   // #1205: Keep focus on project controls when blocks move.
-  "core/inboxView.js": ["1d39d647", "bb675dc2", "e94e5c01", "aa4ea52e", "7105c9f7", "8a68ea7d", "651ecdbf", "6ae80756"],
+  // #1215 inboxView.js chatInBlock: the head Chat button reuses openEntry (markSeen + navigation); no RPC or mutation dispatch.
+  "core/inboxView.js": ["78651a61", "b8fe0f1a", "67c72b04", "1d9c9134", "117ff605", "9aa9a1dc", "857308c9", "0e8a006a"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   "core/isolation.js": ["3ccd3f81", "a4eb1eaa", "73e246dd", "8d2d19d8", "a3386e0b", "2e7bae06", "0cff87d2", "655ef105"],
   "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],

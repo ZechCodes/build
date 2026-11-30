@@ -429,6 +429,7 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
    right-hand dot slot so names and control columns keep their existing space. */
 .inbox-entry, .inbox-project { --inbox-actions-inset:4px;
   --inbox-status-room:12px; /* the dot's slot stays reserved when read and idle */ }
+.inbox-project, .inbox-project .inbox-entry { --inbox-status-room:8px; }
 .inbox-entry { position:relative;
   --inbox-actions-fade:6px;   /* the fade it stands on, before its first control */
   --inbox-menu-width:24px;    /* the ⋯ */
@@ -521,9 +522,13 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
 /* One block bleeds to the rail edges and owns the inset and active fill.
    Children stand full width inside it; their padding keeps the content columns. */
 .inbox-projects { display:flex; flex-direction:column; gap:8px; }
+/* Side insets (#1215): the head's chevron starts 1px past the band's bleed, and
+   the right-most controls end 12px from the rail edge. The dots stand in the
+   left gutter (#646), so the right keeps a narrower slot than the ungrouped
+   Inbox; head and rows read the same slot, so their controls stay one column. */
 .inbox-project { position:relative; border:0; border-radius:0; background:transparent; box-shadow:none;
   --inbox-band-bleed:calc(10px + env(safe-area-inset-left, 0px));
-  --inbox-row-inset-left:calc(var(--inbox-band-bleed) + 5px); --inbox-row-inset-right:15px;
+  --inbox-row-inset-left:calc(var(--inbox-band-bleed) + 1px); --inbox-row-inset-right:0px;
   --inbox-content-indent:26px;
   margin:0 -10px 0 calc(var(--inbox-band-bleed) * -1); padding:1px 0 6px; }
 .inbox-project.active { --inbox-rest-fill:var(--accent-soft); --inbox-row-fill:var(--accent-soft);
@@ -535,7 +540,7 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
   padding:5px calc(var(--inbox-actions-inset) + var(--inbox-status-room) + var(--inbox-row-inset-right)) 5px var(--inbox-row-inset-left); }
 .inbox-project-head:hover { background-image:linear-gradient(var(--inbox-hover-shade), var(--inbox-hover-shade)); }
 .inbox-fold svg, .inbox-recent-caret svg, .inbox-project-create svg,
-.inbox-project-hide svg { width:16px; height:16px; display:block; }
+.inbox-project-hide svg, .inbox-project-chat svg { width:16px; height:16px; display:block; }
 /* The fold chevron centers 12px into the band. */
 .inbox-fold { flex:none; padding:3px 4px; }
 /* Nothing to fold: no chevron at all. A dimmed "open" chevron said the block
@@ -547,8 +552,9 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
   border-radius:6px; cursor:pointer; font:inherit; font-size:12.5px; font-weight:650;
   color:var(--ink2); }
 .inbox-project-name:hover { color:var(--ink); }
+/* A folded head's dot fills the gutter left of the chevron, 2px clear of it. */
 .inbox-project-head > .inbox-status-dot { position:absolute;
-  left:calc(var(--inbox-row-inset-left) - 12px); top:50%; transform:translateY(-50%); }
+  left:calc(var(--inbox-row-inset-left) - 10px); top:50%; transform:translateY(-50%); }
 .inbox-project-tools { flex:none; display:grid; align-items:center; justify-items:end; margin-left:auto; }
 .inbox-project-device, .inbox-project-actions { grid-area:1 / 1; }
 /* Which machine a block is on is a secondary tag, not a second name: it reads
@@ -565,7 +571,7 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
 .inbox-project-head:focus-within .inbox-project-device { opacity:0; }
 .inbox-project-head:hover .inbox-project-actions,
 .inbox-project-head:focus-within .inbox-project-actions { opacity:1; pointer-events:auto; }
-.inbox-project-create, .inbox-project-hide { flex:none; }
+.inbox-project-chat, .inbox-project-create, .inbox-project-hide { flex:none; }
 @media (hover:none) {
   .inbox-project-device { opacity:0; }
   .inbox-project-actions { opacity:1; pointer-events:auto; }

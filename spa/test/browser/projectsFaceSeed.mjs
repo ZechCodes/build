@@ -5,14 +5,14 @@ const html = await readFile(new URL("../../index.html", import.meta.url), "utf8"
 const body = html.match(/<body>([\s\S]*)<\/body>/)[1];
 
 // Cached fixtures and an in-memory device session; no bridge or account.
-export async function mountProjectsFace(page, basePath, { standing = false, emptyLive = false } = {}) {
+export async function mountProjectsFace(page, basePath, { standing = false, emptyLive = false, buildName = "Build" } = {}) {
   await mountLayout(page, body, { basePath });
   await loadBrowserModules(page, {
     app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
     inbox: "src/core/inboxShell.js", view: "src/core/inboxView.js", contexts: "src/core/deviceContexts.js",
     tracker: "src/core/trackerCache.js",
   }, basePath);
-  await page.evaluate(async ({ standing, emptyLive }) => {
+  await page.evaluate(async ({ standing, emptyLive, buildName }) => {
     const { app, cache, feed, inbox, view, contexts, tracker } = window.__layoutModules;
     const deviceId = "projects-review";
     app.App.devices = [{ id: deviceId, name: "Workshop", status: "online" }];
@@ -24,7 +24,7 @@ export async function mountProjectsFace(page, basePath, { standing = false, empt
     const hour = 3_600_000;
     const project = (id, name, age) => ({ id, name, deviceId, projectKey: `${deviceId}/${id}`,
       session_started_ms: now - age, last_activity_ms: now - age });
-    const projects = [project("zulu", "Zulu", hour * 3), project("build", "Build", hour),
+    const projects = [project("zulu", "Zulu", hour * 3), project("build", buildName, hour),
       project("alpha", "Alpha", hour * 24 * 30), project("bravo", "Bravo", 0)];
     const workspace = (id, name, projectId, age) => ({ id, name, project_id: projectId, deviceId,
       projectKey: `${deviceId}/${projectId}`, workspaceKey: `${deviceId}/${id}`,
@@ -38,14 +38,15 @@ export async function mountProjectsFace(page, basePath, { standing = false, empt
       project_id: workspace.project_id, deviceId, projectKey: workspace.projectKey,
       agents: [{ id: `${workspace.id}-agent`, watched: true, working: workspace.id === "zulu-live",
         unread_count: workspace.id === "build-live" && !emptyLive ? 2 : 0 }] }));
-    if (emptyLive) {
-      // The project agent is now an ordinary row too. Age its conversation
-      // alongside its workspaces to keep this an actually empty live section.
-      projects.find((project) => project.id === "build").entity_id = "build-project-run";
-      items.push({ kind: "branch", run_id: "build-project-run", project_id: "build", deviceId,
-        projectKey: `${deviceId}/build`, session_started_ms: now - hour * 48,
-        last_activity_ms: now - hour * 48, agents: [] });
-    }
+    // Build's project agent was talked to an hour ago, so it stands as a row
+    // (#1215 drops a quiet one); emptyLive ages it with the workspaces so the
+    // live section is actually empty. The other projects' agents are untouched
+    // and so not listed.
+    const agentAge = emptyLive ? hour * 48 : hour;
+    projects.find((project) => project.id === "build").entity_id = "build-project-run";
+    items.push({ kind: "branch", run_id: "build-project-run", project_id: "build", deviceId,
+      projectKey: `${deviceId}/build`, session_started_ms: now - agentAge,
+      last_activity_ms: now - agentAge, agents: [] });
     await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, projects);
     await cache.writeCached({ deviceId, entityId: "", kind: "workspaces" }, workspaces);
     await cache.writeCached({ deviceId, entityId: "", kind: "feed" }, { projects, workspaces, items, runs: items });
@@ -63,7 +64,7 @@ export async function mountProjectsFace(page, basePath, { standing = false, empt
     await feed.startFeed();
     view.setInboxView("projects");
     if (innerWidth <= 900) document.body.classList.add("inbox-collapsed", "inbox-popover-open");
-  }, { standing, emptyLive });
+  }, { standing, emptyLive, buildName });
   await page.locator('.inbox-project[data-project="projects-review/build"]').waitFor();
   await page.evaluate(() => document.fonts.ready);
   await page.mouse.move(0, 0);

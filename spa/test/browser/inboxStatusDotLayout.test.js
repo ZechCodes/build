@@ -240,9 +240,9 @@ for (const { label, width, height } of [
 }
 
 for (const { label, width, floating, nameX, groupedNameX } of [
-  { label: "pinned desktop", width: 1280, floating: false, nameX: 33, groupedNameX: 51 },
-  { label: "floating desktop", width: 1280, floating: true, nameX: 46, groupedNameX: 64 },
-  { label: "touch mobile", width: 390, floating: true, nameX: 46, groupedNameX: 64 },
+  { label: "pinned desktop", width: 1280, floating: false, nameX: 33, groupedNameX: 47 },
+  { label: "floating desktop", width: 1280, floating: true, nameX: 46, groupedNameX: 60 },
+  { label: "touch mobile", width: 390, floating: true, nameX: 46, groupedNameX: 60 },
 ]) {
   it(`preserves main's dotted and dotless name columns on ${label}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
@@ -253,7 +253,8 @@ for (const { label, width, floating, nameX, groupedNameX } of [
         const dotted = page.locator('[data-key="workspace:layout-device/attention"]');
         const dotless = await rowLayout(page.locator('[data-key="workspace:layout-device/read"]'));
         expect(dotless.dot).toBeNull();
-        // Measured in Chromium on main 403fadaba, with the same production fixture.
+        // Measured in Chromium on main 403fadaba, with the same production fixture;
+        // the grouped column moved 4px left with #1215's tighter Projects-face inset.
         expect(dotless.name.left).toBe(grouped ? groupedNameX : nameX);
         for (const active of [false, true]) {
           await dotted.evaluate((row, active) => row.classList.toggle("active", active), active);

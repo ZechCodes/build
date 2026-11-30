@@ -6174,7 +6174,7 @@ summarizes watched activity, including tasks without a Needs you reason; an
 expanded head leaves status on the project agent’s own row.
 When only descendant news lights a coordinator's dot, its tooltip says
 "A worker has unread messages"; its own unread retains "Unread activity".
-The head offers Hide and New workspace directly.
+The head offers Chat, Hide and New workspace directly.
 
 The Projects face puts every active project before every quiet one, across
 all environments and legacy projects (#1210). A project is active while one of
@@ -6200,7 +6200,26 @@ closed with a quiet-row count, even when the block has only quiet rows; opening
 it paints quiet workspaces and project agents on one compact line, with facts
 floating to the right of the name; watched tasks retain title and reason
 lines. The project agent is an ordinary entry inside its block, using the same
-order and Recent cutoff as its workspace siblings. The block name and chevron only fold the
+order as its workspace siblings, but on the Projects face it is listed only
+while it is working, has unread (descendant unread included) or has activity
+inside the Recent threshold (#1215). A quiet or never-used agent is in neither
+the rows nor Recent nor Recent's count, and a Recent that would hold only it is
+not drawn; an old agent with unread stays in Recent. It leaves at the cutoff
+clock and comes back on the cache update that makes it qualify, with the other
+rows' nodes and focus kept. A project whose only row was its quiet agent draws
+a bare head: the same height as a folded block, its chevron disabled. If the
+agent's conversation is open when it goes quiet, its row leaves and the block
+keeps its active fill. The ungrouped Inbox face still lists every project agent.
+Every project head carries a Chat button (a thought bubble, accessible name and
+tooltip "Chat") first in its hover-revealed actions, before Hide and New
+workspace. It opens the project agent's conversation through the same
+`openEntry` path as pressing the agent's row, falling back to the project route
+when the cache holds no agent entry, and it carries no connection, unread or
+working state. The Projects face's side insets are its own variables on
+`.inbox-project` (`shell.css`): the head chevron starts 1px past the band
+bleed, leaving the left gutter for the folded head's dot (#646), and the
+right-most head and row controls end 12px from the band edge with an 8px status
+slot. The ungrouped Inbox face keeps the root insets. The block name and chevron only fold the
 whole block independently of its saved Recent state. Projects never enter a
 top-level Recent. The ungrouped Inbox face keeps its own Recent disclosure.
 Every Inbox workspace, project-agent and task entry, including Recent, has a

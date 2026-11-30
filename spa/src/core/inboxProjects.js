@@ -5,12 +5,15 @@ import { projectIsArchived, visibleProjectRows } from "./archivedProjectModel.js
 // where two machines use that name.
 //
 // The block's name and chevron fold its rows. The project agent has an
-// ordinary row among its workspaces. The head's dot summarizes everything
+// ordinary row among its workspaces only while it is working, has unread or
+// has fresh activity (#1215); quiet, it is in neither the rows nor Recent, and
+// the head's Chat button is the way to it. The head's dot summarizes everything
 // the block holds only while folded, Recent included. Numeric unread totals
 // retain every project's
 // watched task and workspace count (#183); a Needs-you task row adds no
-// duplicate count. The head offers the create surface behind a + and a direct
-// Hide control that puts the block away.
+// duplicate count. The head offers Chat, which opens the project agent's
+// conversation, the create surface behind a + and a direct Hide control that
+// puts the block away.
 // Blocks start open; each block's Recent starts closed, including when all its
 // rows are quiet. The chevron folds the whole block and remembers that choice.
 // A block with no rows has nothing to fold, so its chevron is disabled.

@@ -1617,3 +1617,6 @@ mod query_timestamp_sources;
 
 #[path = "task_summaries/query_choices.rs"]
 mod query_choices;
+
+#[path = "task_summaries/query_subtasks.rs"]
+mod query_subtasks;

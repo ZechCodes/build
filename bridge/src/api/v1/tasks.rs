@@ -165,6 +165,12 @@ struct TasksListInput {
     undelivered: Option<bool>,
     #[serde(default, deserialize_with = "nonnull_provided")]
     exclude_assignee: Option<Value>,
+    #[serde(default, deserialize_with = "nonnull_provided")]
+    top_level: Option<bool>,
+    #[serde(default, deserialize_with = "nonnull_provided")]
+    parent_task_id: Option<String>,
+    #[serde(default, deserialize_with = "nonnull_provided")]
+    later: Option<bool>,
 
     project_id: String,
     #[serde(default)]
@@ -223,6 +229,9 @@ impl TryFrom<TasksListInput> for TasksListParams {
                 input.held.is_some(),
                 input.undelivered.is_some(),
                 input.exclude_assignee.is_some(),
+                input.top_level.is_some(),
+                input.parent_task_id.is_some(),
+                input.later.is_some(),
             ]
             .into_iter()
             .any(|present| present)
@@ -283,6 +292,9 @@ impl TryFrom<TasksListInput> for TasksListParams {
                 held: input.held,
                 undelivered: input.undelivered,
                 exclude_assignee: input.exclude_assignee,
+                top_level: input.top_level,
+                parent_task_id: input.parent_task_id,
+                later: input.later,
 
                 project_id: input.project_id,
                 summary: input.summary,
@@ -327,6 +339,18 @@ pub struct TasksListFilters {
     pub undelivered: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude_assignee: Option<Value>,
+    /// Since 3.43.0 (`tasks.listSubtasks`): `true` keeps tasks with no parent
+    /// that are not later (the board); `false` keeps the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_level: Option<bool>,
+    /// Since 3.43.0: direct children of this task, in the same project only.
+    /// A task of another project lists nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_task_id: Option<String>,
+    /// Since 3.43.0: `true` keeps later items (later, open and not Done),
+    /// parented or not; `false` keeps the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<bool>,
 
     pub project_id: String,
     /// Lightweight, bounded pages (3.26.0, `tasks.listSummaries`). Defaults
@@ -810,6 +834,14 @@ pub struct TaskView {
     /// `null` when nobody holds it.
     pub assignee: Option<Value>,
     pub links: TaskLinks,
+    /// Since 3.43.0: non-essential, kept for later. Absent means no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub later: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtasks: Option<TaskSubtaskCounts>,
+    /// The parent `links.parent_task_id` names, while it is in this project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<TaskParentDigest>,
     /// The agents watching this task. Always present; `[]` for a task
     /// nobody watches, so a client tells "nobody" from "this bridge is too old
     /// to answer it".
@@ -998,6 +1030,34 @@ pub struct TaskSummaryLinks {
     pub parent_task_id: Option<String>,
 }
 
+/// Since 3.43.0 (`tasks.subtasks`): a task's direct children, counted.
+/// Absent on a task with no children.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSubtaskCounts {
+    /// Children that are not later and not reviews, less any closed short of Done.
+    pub required: u64,
+    /// Required children in Done.
+    pub required_done: u64,
+    /// Later children still open and not Done.
+    pub later_open: u64,
+    /// Review children still open and not Done.
+    pub reviews_open: u64,
+    /// Children whose own Needs you rule holds now.
+    pub asks_open: u64,
+}
+
+/// Since 3.43.0 (`tasks.subtasks`): the parent a task page names in its
+/// breadcrumb, so the page paints it from its own cached detail.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskParentDigest {
+    pub id: String,
+    pub number: u64,
+    pub title: String,
+    pub status: String,
+}
+
 /// Counts only: graph details use the bounded dependency detail APIs.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskSummaryDependencies {
@@ -1054,6 +1114,11 @@ pub struct TaskSummaryView {
     pub attachment_count: u64,
     pub summary_truncated: bool,
     pub dependencies: TaskSummaryDependencies,
+    /// Since 3.43.0: non-essential, kept for later. Absent means no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub later: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtasks: Option<TaskSubtaskCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_through: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

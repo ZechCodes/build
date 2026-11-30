@@ -88,6 +88,13 @@ pub struct ProjectTaskFilters {
     pub done_since: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude_assignee: Option<Value>,
+    /// Since 3.43.0 (`tasks.listSubtasks`), as on `tasks.list`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_level: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

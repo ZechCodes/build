@@ -28,6 +28,9 @@ impl QuerySelections {
             "exclude_review_mode",
             "done_since",
             "exclude_assignee",
+            "top_level",
+            "parent_task_id",
+            "later",
         ] {
             if let Some(value) = params.get(name) {
                 selected.insert(name.into(), value.clone());
@@ -51,9 +54,13 @@ impl QuerySelections {
                 return Err(format!("{name} must be {}", allowed.join(" or ")));
             }
         }
-        for value in [&filter.linked_workspace_id, &filter.tracker_agent_id]
-            .into_iter()
-            .flatten()
+        for value in [
+            &filter.linked_workspace_id,
+            &filter.tracker_agent_id,
+            &filter.parent_task_id,
+        ]
+        .into_iter()
+        .flatten()
         {
             if value.is_empty() || value.len() > 128 {
                 return Err("membership id must contain 1 to 128 bytes".into());
@@ -80,6 +87,9 @@ impl QuerySelections {
             || self.filter.exclude_review_mode.is_some()
             || self.filter.done_since.is_some()
             || self.filter.exclude_assignee.is_some()
+            || self.filter.top_level.is_some()
+            || self.filter.parent_task_id.is_some()
+            || self.filter.later.is_some()
     }
     pub fn provenance(&self) -> Value {
         json!({"linked_workspace_id":self.filter.linked_workspace_id,"tracker_agent_id":self.filter.tracker_agent_id})
@@ -130,6 +140,10 @@ mod tests {
             json!({"watched":"true"}),
             json!({"attention_rule":"other"}),
             json!({"linked_workspace_id":""}),
+            json!({"parent_task_id":""}),
+            json!({"parent_task_id":"x".repeat(129)}),
+            json!({"top_level":"yes"}),
+            json!({"later":1}),
             json!({"exclude_assignee":{"kind":"unknown"}}),
         ] {
             assert!(QuerySelections::parse(&params).is_err());
@@ -151,8 +165,27 @@ mod tests {
         assert!(!QuerySelections::parse(&json!({}))
             .unwrap()
             .needs_index_match());
-        assert!(QuerySelections::parse(&json!({"watched":true}))
-            .unwrap()
-            .needs_index_match());
+        for selector in [
+            json!({"watched":true}),
+            json!({"top_level":true}),
+            json!({"parent_task_id":"task-1"}),
+            json!({"later":false}),
+        ] {
+            assert!(QuerySelections::parse(&selector)
+                .unwrap()
+                .needs_index_match());
+        }
+        // Scopes bound before the sub-task selectors keep their canonical form.
+        assert_eq!(
+            QuerySelections::parse(&json!({"watched":true}))
+                .unwrap()
+                .canonical()[1]
+                .as_object()
+                .unwrap()
+                .keys()
+                .filter(|key| ["top_level", "parent_task_id", "later"].contains(&key.as_str()))
+                .count(),
+            0
+        );
     }
 }

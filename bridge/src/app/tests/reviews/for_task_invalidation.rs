@@ -140,3 +140,44 @@ async fn relink_opinion_and_close_refresh_both_parent_chips_and_canonical_worksp
         "closed"
     );
 }
+
+/// #1220: a child's `later` toggle changes its parent's counts, so the parent
+/// refreshes with it (the previous and current parent are noted on every
+/// task write).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_later_toggle_refreshes_its_parent_counts() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let parent = filed(&mut app, &project, "the ask");
+    let parent = parent["id"].as_str().unwrap().to_owned();
+    let created = app.handle(req(
+        "tasks.create",
+        json!({"project_id":project,"title":"piece","parent_task_id":parent}),
+    ));
+    assert_eq!(created["ok"], true, "{created}");
+    let child = created["result"]["task"]["id"].clone();
+    let state = app.shared();
+    let handler = AppState::handler(Arc::clone(&state));
+    let (sender, mut rx, key) = SessionSender::observable("later-toggle-reader");
+    assert_eq!(
+        handler.call(sender.clone(), req("session.hello", json!({})))["ok"],
+        true
+    );
+    assert_eq!(handler.call(sender.clone(), req("changes.subscribe", json!({
+        "subscription_id":"later-toggle", "scope":{"kind":"entity","id":project}, "kinds":["tasks"]
+    })))["ok"], true);
+    let bus = state.lock().unwrap().changes();
+    bus.settle_for_test().await;
+    while rx.try_recv().is_ok() {}
+    let moved = handler.call(
+        sender.clone(),
+        req("tasks.update", json!({"task_id":child,"later":true})),
+    );
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert_parents_invalidated(&bus, &mut rx, &key, &[&parent]).await;
+    let detail = handler.call(sender, req("tasks.get", json!({"task_id":parent})));
+    assert_eq!(
+        detail["result"]["task"]["subtasks"],
+        json!({"required":0,"required_done":0,"later_open":1,"reviews_open":0,"asks_open":0})
+    );
+}

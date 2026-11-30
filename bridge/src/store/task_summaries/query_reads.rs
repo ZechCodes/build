@@ -30,6 +30,21 @@ pub struct TaskQueryFilter {
     pub exclude_review_mode: Option<String>,
     pub done_since: Option<i64>,
     pub exclude_assignee: Option<Value>,
+    /// Since 3.43.0 (`tasks.listSubtasks`). Omitted from the canonical form
+    /// when unset, so scopes bound before these selectors keep their identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_level: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<bool>,
+}
+/// A task page's sub-task reads: its own children's counts and the parent it
+/// names, each one primary-key seek in the task's own project.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubtaskDigest {
+    pub subtasks: Option<Value>,
+    pub parent: Option<Value>,
 }
 impl TaskQueryOrder {
     fn column(self) -> &'static str {
@@ -89,8 +104,40 @@ impl Store {
     ) -> Result<bool, StoreError> {
         ReadTransaction::new(&self.connection()).task_query_matches(id, filter)
     }
+    pub fn task_subtask_digest(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> Result<SubtaskDigest, StoreError> {
+        ReadTransaction::new(&self.connection()).task_subtask_digest(project, id)
+    }
 }
 impl ReadTransaction<'_> {
+    pub fn task_subtask_digest(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> Result<SubtaskDigest, StoreError> {
+        let sql = "SELECT json_extract(s.record,'$.subtasks'),(SELECT json_object('id',p.task_id,'number',p.number,'title',json_extract(p.record,'$.title'),'status',q.status) FROM tracker_task_summaries p JOIN tracker_task_query_sources q ON q.task_id=p.task_id WHERE p.task_id=json_extract(s.record,'$.links.parent_task_id') AND p.project_key=s.project_key) FROM tracker_task_summaries s WHERE s.task_id=?1 AND s.project_key=?2";
+        let raw = self
+            .connection()
+            .query_row(sql, params![id, project], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            })
+            .optional()?;
+        let decode = |raw: Option<String>| {
+            raw.map(|raw| super::super::tracker::decode(&raw, "tracker_task_summaries", id))
+                .transpose()
+        };
+        let (subtasks, parent) = raw.unwrap_or_default();
+        Ok(SubtaskDigest {
+            subtasks: decode(subtasks)?,
+            parent: decode(parent)?,
+        })
+    }
     pub fn task_query_markers_unsupported(&self, project: &str) -> Result<bool, StoreError> {
         let sql="SELECT EXISTS(SELECT 1 FROM tracker_task_query_facts INDEXED BY tracker_task_query_invalid_markers WHERE project_key=?1 AND invalid_markers=1)";
         Ok(self
@@ -229,7 +276,7 @@ impl ReadTransaction<'_> {
         filter: &TaskQueryFilter,
     ) -> Result<bool, StoreError> {
         let attention = filter.attention_rule.as_deref();
-        let sql = "SELECT (?2 IS NULL OR watched=?2) AND (?3 IS NULL OR unfinished=?3) AND (?4 IS NULL OR blocked=?4) AND (?5 IS NULL OR held=?5) AND (?6 IS NULL OR undelivered=?6) AND (?7 IS NULL OR CASE ?7 WHEN 'asked' THEN attention_asked ELSE attention_legacy END) AND (?8 IS NULL OR EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='workspace' AND m.value=?8)) AND (?9 IS NULL OR EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='tracker' AND m.value=?9)) AND (?10 IS NULL OR review_mode IS NULL OR review_mode<>?10) AND (?11 IS NULL OR done_ms>=?11) AND (?12 IS NULL OR NOT(assignee_kind IS ?12 AND (?12<>'agent' OR assignee_agent_id IS ?13))) FROM tracker_task_query_facts f WHERE task_id=?1";
+        let sql = "SELECT (?2 IS NULL OR watched=?2) AND (?3 IS NULL OR unfinished=?3) AND (?4 IS NULL OR blocked=?4) AND (?5 IS NULL OR held=?5) AND (?6 IS NULL OR undelivered=?6) AND (?7 IS NULL OR CASE ?7 WHEN 'asked' THEN attention_asked ELSE attention_legacy END) AND (?8 IS NULL OR EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='workspace' AND m.value=?8)) AND (?9 IS NULL OR EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='tracker' AND m.value=?9)) AND (?10 IS NULL OR review_mode IS NULL OR review_mode<>?10) AND (?11 IS NULL OR done_ms>=?11) AND (?12 IS NULL OR NOT(assignee_kind IS ?12 AND (?12<>'agent' OR assignee_agent_id IS ?13))) AND (?14 IS NULL OR EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='placement' AND m.value='top_level')=?14) AND (?15 IS NULL OR (EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='placement' AND m.value='parent:'||?15 AND m.project_key=f.project_key) AND EXISTS(SELECT 1 FROM tracker_task_query_facts p WHERE p.task_id=?15 AND p.project_key=f.project_key))) AND (?16 IS NULL OR EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='placement' AND m.value='later')=?16) FROM tracker_task_query_facts f WHERE task_id=?1";
         Ok(self
             .connection()
             .query_row(
@@ -253,7 +300,10 @@ impl ReadTransaction<'_> {
                     filter
                         .exclude_assignee
                         .as_ref()
-                        .and_then(|value| value["agent_id"].as_str())
+                        .and_then(|value| value["agent_id"].as_str()),
+                    filter.top_level,
+                    filter.parent_task_id,
+                    filter.later
                 ],
                 |row| row.get::<_, Option<bool>>(0),
             )?

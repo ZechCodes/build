@@ -117,6 +117,9 @@ impl AppState {
         if let Some(summary) = &observation.review {
             row["review_summary"] = json!(summary);
         }
+        if let Some(parent) = &observation.parent {
+            row["parent"] = json!({ "id": parent.id, "number": parent.number, "title": parent.title });
+        }
         extend_observed_waiting_summary(observation, &mut row);
         Some(row)
     }

@@ -98,6 +98,7 @@ pub(crate) use reviews::{RevisionDispatch, RevisionFailureNotice};
 mod schema;
 pub mod secrets;
 mod source_sync;
+mod subtask_events;
 pub mod sync;
 mod task_observation;
 mod task_rename;

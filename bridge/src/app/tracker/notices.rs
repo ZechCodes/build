@@ -337,7 +337,7 @@ fn finishes(event: &TaskEvent) -> bool {
                 == Some(crate::tracker::DONE_STATUS))
 }
 
-fn notice_envelope(task: &Task) -> TaskEnvelope {
+pub(super) fn notice_envelope(task: &Task) -> TaskEnvelope {
     TaskEnvelope {
         task_id: task.id.clone(),
         number: task.number,
@@ -412,7 +412,9 @@ fn notice_of(write: &TaskWrite, actor_name: Option<String>) -> Option<TaskNotice
         | TaskEventKind::BranchKept
         | TaskEventKind::WorkspaceIdle
         | TaskEventKind::WorkspacePruned
-        | TaskEventKind::WorkspaceReclaimed => None,
+        | TaskEventKind::WorkspaceReclaimed
+        | TaskEventKind::SubtaskAdded
+        | TaskEventKind::SubtaskFinished => None,
         TaskEventKind::ReviewCompleted => Some(plain("completed the review")),
     };
     // A write that ended tracking is the last thing its former trackers
@@ -505,7 +507,9 @@ pub(in crate::app) fn notice_of_entry(entry: &crate::tracker::TimelineEntry) -> 
                 | TaskEventKind::BranchKept
                 | TaskEventKind::WorkspaceIdle
                 | TaskEventKind::WorkspacePruned
-                | TaskEventKind::WorkspaceReclaimed => None,
+                | TaskEventKind::WorkspaceReclaimed
+                | TaskEventKind::SubtaskAdded
+                | TaskEventKind::SubtaskFinished => None,
                 TaskEventKind::ReviewCompleted => Some(plain("completed the review")),
             }
         }

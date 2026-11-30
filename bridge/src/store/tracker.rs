@@ -571,6 +571,7 @@ pub(super) fn write_tracker_task(tx: &Transaction, task: &Task) -> Result<(), St
             sync_visible_task_changed(before.as_ref(), task),
         )?;
         super::task_summaries::task_written(tx, task)?;
+        super::subtask_events::note_child_write(tx, before.as_ref(), task)?;
         let after = (task.state.as_str(), task.status.as_str());
         if before
             .as_ref()

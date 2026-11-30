@@ -22,13 +22,14 @@ pub(crate) fn task_activity_session(task: &Task, timeline: &[TimelineEntry]) -> 
     times.into_iter().fold(saved, SessionSummary::updated)
 }
 
-/// Reclaim facts describe a linked workspace, not activity on the task.
+/// Reclaim facts describe a linked workspace, not activity on the task, and
+/// sub-task facts on a parent describe its children (#1217).
 /// `record_quiet_event` preserves the task record for the same reason.
 fn workspace_bookkeeping(entry: &TimelineEntry) -> bool {
     use crate::tracker::TaskEventKind as Kind;
     matches!(entry, TimelineEntry::Event(event) if matches!(event.kind,
         Kind::WorkspaceIdle | Kind::WorkspacePruned | Kind::WorkspaceReclaimed
-        | Kind::BranchDeleted | Kind::BranchKept))
+        | Kind::BranchDeleted | Kind::BranchKept | Kind::SubtaskAdded | Kind::SubtaskFinished))
 }
 
 /// Whether an entry is Build ending tracking because the task finished
@@ -150,7 +151,9 @@ pub(crate) fn event_counts_as_unread(event: &crate::tracker::TaskEvent) -> bool 
         | Kind::BranchKept
         | Kind::WorkspaceIdle
         | Kind::WorkspacePruned
-        | Kind::WorkspaceReclaimed => false,
+        | Kind::WorkspaceReclaimed
+        | Kind::SubtaskAdded
+        | Kind::SubtaskFinished => false,
     }
 }
 

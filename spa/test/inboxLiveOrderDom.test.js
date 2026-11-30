@@ -186,15 +186,16 @@ it.each(["inbox", "projects"])("keeps every node when a project agent reorders a
   const agentKey = `project-agent:${ownedProject.projectKey}`;
   const allRows = () => [...document.querySelectorAll("#inbox-list .inbox-entry")];
   const keys = () => allRows().map((row) => row.dataset.key);
+  // Alpha's agent was never talked to: the Projects face does not list it (#1215).
   const firstKeys = view === "inbox"
     ? [agentKey, rowKey("early"), rowKey("other"), rowKey("late"), `project-agent:${projects[0].projectKey}`]
-    : [agentKey, rowKey("early"), rowKey("late"), rowKey("other"), `project-agent:${projects[0].projectKey}`];
+    : [agentKey, rowKey("early"), rowKey("late"), rowKey("other")];
   await vi.waitFor(() => expect(keys()).toEqual(firstKeys), WAIT);
   const kept = new Map(allRows().map((row) => [row.dataset.key, row]));
   const keptBlocks = new Map([...document.querySelectorAll(".inbox-project")].map((block) => [block.dataset.project, block]));
   await modules.cache.writeCached(address("workspaces"), [{ ...early, session_started_ms: NOW, last_activity_ms: NOW }, late, other]);
   await modules.cache.writeCached(address("feed"), { items: [{ ...conversation, session_started_ms: NOW - HOUR }], runs: [] });
-  const expected = [rowKey("other"), `project-agent:${projects[0].projectKey}`, rowKey("late"), agentKey, rowKey("early")];
+  const expected = [rowKey("other"), rowKey("late"), agentKey, rowKey("early")];
   await vi.waitFor(() => expect(keys()).toEqual(view === "projects" ? expected : [rowKey("other"), rowKey("late"), agentKey, rowKey("early"), `project-agent:${projects[0].projectKey}`]), WAIT);
   for (const row of allRows()) expect(row).toBe(kept.get(row.dataset.key));
   for (const block of document.querySelectorAll(".inbox-project")) expect(block).toBe(keptBlocks.get(block.dataset.project));
@@ -227,11 +228,14 @@ it("moves a mounted project below dated standing work at cutoff and back on new 
   const list = document.querySelector("#inbox-list");
   const block = (project) => list.querySelector(`[data-project="${project.projectKey}"]`);
   const agentSelector = (project) => `[data-key="project-agent:${project.projectKey}"]`;
-  await vi.waitFor(() => expect(block(zulu)?.querySelector(agentSelector(zulu))).toBeTruthy(), WAIT);
+  const alphaAgent = agentSelector(alpha);
+  await vi.waitFor(() => expect(block(zulu)?.querySelector(`[data-key="${rowKey(busy.id)}"]`)).toBeTruthy(), WAIT);
+  await vi.waitFor(() => expect(block(alpha)?.querySelector(alphaAgent)).toBeTruthy(), WAIT);
   const alphaBlock = block(alpha);
   const zuluBlock = block(zulu);
-  const zuluRow = zuluBlock.querySelector(agentSelector(zulu));
-  const alphaAgent = agentSelector(alpha);
+  // Zulu's agent was never talked to, so the Projects face does not list it (#1215).
+  expect(zuluBlock.querySelector(agentSelector(zulu))).toBeNull();
+  const zuluRow = zuluBlock.querySelector(`[data-key="${rowKey(busy.id)}"]`);
   const recentToggle = () => alphaBlock.querySelector("[data-recent-toggle]");
   await vi.waitFor(() => expect(recentToggle()).not.toBeNull(), WAIT);
   const toggle = recentToggle();
@@ -249,9 +253,15 @@ it("moves a mounted project below dated standing work at cutoff and back on new 
   await vi.advanceTimersByTimeAsync(deadline - Date.now() - 1);
   expect(blockKeys()).toEqual([alpha.projectKey, zulu.projectKey]);
   expect(alphaBlock.querySelector(".inbox-project-rows").querySelector(alphaAgent)).not.toBeNull();
+  expect(toggle.querySelector(".inbox-recent-count").textContent).toBe("1");
   await vi.advanceTimersByTimeAsync(1);
   expect(blockKeys()).toEqual([zulu.projectKey, alpha.projectKey]);
-  expect(alphaBlock.querySelector(".inbox-recent").querySelector(alphaAgent)).not.toBeNull();
+  // Quiet, the agent leaves the block entirely: not a row, not in Recent or its count (#1215).
+  expect(alphaBlock.querySelector(alphaAgent)).toBeNull();
+  expect(recentToggle()).toBe(toggle);
+  expect(toggle.querySelector(".inbox-recent-count").textContent).toBe("1");
+  expect(quietRow()).toBe(oldRow);
+  expect(alphaBlock.querySelector("[data-project-chat]")).not.toBeNull();
   expect(document.activeElement).toBe(heading);
   expect(list.scrollTop).toBe(37);
 
@@ -262,7 +272,7 @@ it("moves a mounted project below dated standing work at cutoff and back on new 
   expect(alphaBlock.querySelector(".inbox-project-rows").querySelector(alphaAgent)).not.toBeNull();
   expect(block(alpha)).toBe(alphaBlock);
   expect(block(zulu)).toBe(zuluBlock);
-  expect(zuluBlock.querySelector(agentSelector(zulu))).toBe(zuluRow);
+  expect(zuluBlock.querySelector(`[data-key="${rowKey(busy.id)}"]`)).toBe(zuluRow);
   expect(alphaBlock.classList.contains("inbox-folded")).toBe(true);
   expect(recentToggle()).toBe(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -283,10 +293,12 @@ it("sinks a project whose conversation has no dated activity below dated work, a
   const list = document.querySelector("#inbox-list");
   const block = (project) => list.querySelector(`[data-project="${project.projectKey}"]`);
   const alphaAgent = `[data-key="project-agent:${alpha.projectKey}"]`;
-  await vi.waitFor(() => expect(block(alpha)?.querySelector(alphaAgent)).toBeTruthy(), WAIT);
+  await vi.waitFor(() => expect(block(alpha)?.querySelector("[data-project-chat]")).toBeTruthy(), WAIT);
   expect(blockKeys()).toEqual([zulu.projectKey, alpha.projectKey]);
   const [alphaBlock, zuluBlock] = [block(alpha), block(zulu)];
-  expect(alphaBlock.querySelector(".inbox-recent")?.querySelector(alphaAgent) ?? null).toBeNull();
+  // Undated, the agent is not listed at all (#1215): Alpha is a bare head.
+  expect(alphaBlock.querySelector(alphaAgent)).toBeNull();
+  expect(alphaBlock.querySelector(".inbox-recent")).toBeNull();
   const heading = zuluBlock.querySelector(".inbox-project-name");
   heading.focus();
 
@@ -319,4 +331,25 @@ it("reschedules from the newest cached activity and cancels the clock on unmount
   vi.setSystemTime(NOW + DAY);
   document.dispatchEvent(new Event("visibilitychange"));
   expect(activeKeys()).toEqual([rowKey("aging")]);
+});
+
+it("keeps the block selected when the open project conversation goes quiet (#1215)", async () => {
+  const deadline = NOW + 10_000;
+  const [alpha, zulu] = projects;
+  const conversation = { kind: "branch", run_id: "alpha-run", project_id: alpha.id, deviceId: DEVICE,
+    projectKey: alpha.projectKey, session_started_ms: deadline - DAY - HOUR, last_activity_ms: deadline - DAY };
+  await modules.cache.writeCached(address("projects"), [{ ...alpha, entity_id: conversation.run_id }, zulu]);
+  const { App } = await import("../src/app.js");
+  App.route = { name: "project", deviceId: DEVICE, projectId: alpha.id };
+  await boot("projects", [workspace("busy", zulu.id, NOW - HOUR, NOW)], [conversation]);
+  const alphaBlock = document.querySelector(`[data-project="${alpha.projectKey}"]`);
+  const agent = () => alphaBlock.querySelector(`[data-key="project-agent:${alpha.projectKey}"]`);
+  await vi.waitFor(() => expect(agent()?.classList.contains("active")).toBe(true), WAIT);
+  expect(alphaBlock.classList.contains("active")).toBe(true);
+  await vi.advanceTimersByTimeAsync(deadline - Date.now());
+  expect(agent()).toBeNull();
+  // The block itself stays the selection; its head's Chat goes back in.
+  expect(alphaBlock.isConnected).toBe(true);
+  expect(alphaBlock.classList.contains("active")).toBe(true);
+  expect(alphaBlock.querySelector(".inbox-entry.active")).toBeNull();
 });

@@ -1,0 +1,17 @@
+<!-- Build's own thought bubble, drawn on lucide's grid and stroke (ISC-style 24x24, stroke 2). -->
+<svg
+  class="lucide inbox-chat-icon"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M18.85 12.8H12.9a4.9 4.9 0 1 1 4.697-6.3h1.253a3.15 3.15 0 1 1 0 6.3Z" />
+  <circle cx="7" cy="17" r="1.75" />
+  <circle cx="3.75" cy="20.75" r="1" />
+</svg>

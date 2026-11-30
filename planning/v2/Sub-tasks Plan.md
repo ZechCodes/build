@@ -279,24 +279,28 @@ parent as a stage, because the PR flow already models it that way
 
 ### 3.7 Who a user comment wakes
 
-Smallest change: **non-waking delivery to non-holders.**
+Zech's rule (2026-11-30): "Probably should wake but if there's an assigned
+agent only it gets the full notification with all other watching agents being
+notified that there's a new comment that isn't directed to them."
 
 1. When the **user** comments on a task whose assignee is an agent, the
-   holder is told and woken as today (`task_comment_on_yours.md`).
-2. Every other tracker gets the line written to its conversation **without
-   starting a turn**, in new words (`task_comment_user_to_holder.md`):
-   "The user commented {comment_id} on #{number}; {holder} answers it.
-   Read it only if you need it." It is read on that agent's next turn.
+   holder gets the full notice and is woken as today
+   (`task_comment_on_yours.md`).
+2. Every other tracking agent is **still woken**, but its notice says a new
+   comment arrived that is not directed to it, in new words
+   (`task_comment_not_for_you.md`): "The user commented {comment_id} on
+   #{number}; it is for {holder}, not you. Read it only if you need it; do not
+   answer it." No non-waking delivery path is added.
 3. Exception: when the user's comment is a `reply_to` of a comment written by
-   a tracker, that tracker is woken too (it was spoken to).
+   a tracker, it is directed to that tracker, which gets the full notice.
 4. When the task's assignee is the user, nobody, or a pending
-   `project_agent`, every tracker is woken as today: there is no holder to
-   answer.
+   `project_agent`, every tracker gets the full notice as today: there is no
+   holder to answer.
 5. Agent-authored comments are unchanged.
 
-Implementation: a `post_from_build_quietly` beside `post_from_build_and_wake`
-(`notices.rs:247`) that runs `edit_agent_conversation` and enqueues nothing.
-Delivery keeps the "never to the actor" and "one notice per write" rules.
+Implementation: the existing `post_from_build_and_wake` path
+(`notices.rs:247`) with the template chosen per recipient. Delivery keeps the
+"never to the actor" and "one notice per write" rules.
 
 ### 3.8 Existing tasks
 
@@ -412,7 +416,7 @@ them:
 | --- | --- | --- |
 | 11 | `parent_task_id` from `tasks.create`, `tasks.update`, `create_task` and `place_task` goes through the one `link_parent` check: same project, not itself, no cycle, depth ≤ 20; `null` detaches only the caller-project task | bridge tests per entry point, including a foreign-project parent and a cycle through a detach/re-attach race under the app lock |
 | 12 | Aggregates and list selectors are scoped by `project_key` and the child index; a `parent_task_id` selector naming another project's task returns an empty page, not its children | store tests |
-| 13 | Non-waking notices keep the existing actor exclusion and session-generation checks (`current_service_agent`) | notice tests with a reset conversation |
+| 13 | Choosing full vs not-for-you words per recipient keeps the existing actor exclusion and session-generation checks (`current_service_agent`); only the holder, or the tracker a `reply_to` names, gets the full notice | notice tests with a reset conversation, a reply_to naming a tracker, and a reply_to naming the user's own comment |
 | 14 | Triage writes only `later` and one `placed` event, by Build, and is idempotent across restarts | store maintenance test |
 
 No new secrets, transport or filesystem surface.
@@ -461,17 +465,18 @@ and `Tasks Spec.md` for what it lands.
 
 - **Scope:** `subtask_added`/`subtask_finished` on the parent in the child's
   transaction (not unread, no notice); "all required sub-tasks done" notice to
-  the parent's agent assignee (3.3.2); non-waking delivery of user comments to
-  non-holder trackers with the `reply_to` exception (3.7); new message
-  template; inbox row `parent` digest (3.6.3).
+  the parent's agent assignee (3.3.2); user comments give the holder the full
+  notice and every other tracker a waking not-for-you notice, with the
+  `reply_to` exception (3.7); new message template; inbox row `parent` digest (3.6.3).
 - **Files:** `app/tracker/{notices.rs,notice_words.rs,activity.rs,inbox.rs}`,
   `tracker/summary.rs`, `templates/messages/`, `templates.rs`,
   `agent_message/golden/*`.
-- **Tests:** a user comment wakes only the holder; coordinator tracker gets
-  the line and no queued turn; reply_to wakes the replied-to tracker;
-  user-assigned task wakes all; last required child Done notifies the parent
+- **Tests:** a user comment gives the holder the full notice; the
+  coordinator tracker is woken with the not-for-you words; a reply_to gives
+  the replied-to tracker the full notice; a user-assigned or unassigned task
+  gives every tracker the full notice; last required child Done notifies the parent
   assignee once; parent unread unchanged by child events; row 13.
-- **Visible after:** the assigner stops jumping in on user comments (live
+- **Visible after:** the assigner is told user comments for the holder are not its to answer (live
   once rolled). Parent timelines show sub-task lines once the SPA names the
   new kinds (until then `trackerTimeline.js:173` prints the bare kind).
 - **Waits on:** S1.

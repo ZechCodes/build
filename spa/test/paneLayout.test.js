@@ -1473,9 +1473,13 @@ describe("the inbox row's actions", () => {
       "calc(var(--inbox-actions-inset) + var(--inbox-actions-fade) + var(--inbox-control-width) + var(--inbox-status-room))",
     );
     // The dot's slot is the project head's too, so it lives where the inset does (#516).
+    // The Projects face narrows it for its head and rows together, beside its
+    // own tighter right inset (#1215); nothing else restates it.
     const statusRoom = cssRules().filter((rule) => declaration(rule.body, "--inbox-status-room"));
-    expect(statusRoom.map((rule) => rule.selector)).toEqual([".inbox-entry, .inbox-project"]);
-    expect(declaration(statusRoom[0].body, "--inbox-status-room")).toBe("12px");
+    expect(statusRoom.map((rule) => [rule.selector, declaration(rule.body, "--inbox-status-room")])).toEqual([
+      [".inbox-entry, .inbox-project", "12px"],
+      [".inbox-project, .inbox-project .inbox-entry", "8px"],
+    ]);
     expect(declaration(withMenu.body, "--inbox-control-width")).toBe("var(--inbox-menu-width)");
     expect(declaration(withDone.body, "--inbox-control-width")).toBe("var(--inbox-done-width)");
 

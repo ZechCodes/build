@@ -358,8 +358,8 @@ New properties:
 **`comment_task`**: add after the first sentence:
 
 > When the user comments on a task, its assignee answers. If you only track
-> it, you are told without being woken; leave the answer to the assignee
-> unless the user replied to you.
+> it, you are woken with a short notice that the comment is not for you;
+> leave the answer to the assignee unless the user replied to you.
 
 and replace the notify sentence with:
 
@@ -375,8 +375,8 @@ and replace the notify sentence with:
 
 **`track_task`**: add:
 
-> A comment from the user on a task you track but do not hold arrives without
-> starting your turn; the assignee answers it.
+> A comment from the user on a task you track but do not hold arrives as a
+> short notice that it is not for you; the assignee answers it.
 
 **`open_review`**: add "Pass `for_task_id` naming the task this work is for:
 the review then shows as that task's review stage instead of a separate card."
@@ -395,8 +395,8 @@ work you find…" with one section:
 > ask, it is a sub-task or later.
 >
 > **Who answers.** When the user comments on a task, its assignee answers.
-> Trackers are told without being woken and do not reply unless the user
-> replied to them.
+> Trackers get a short notice that the comment is not for them and do not
+> reply unless the user replied to them.
 >
 > **Reaching the user.** The user follows top-level asks. Leave
 > `notify_user` off for sub-tasks; a question on a sub-task uses

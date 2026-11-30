@@ -97,7 +97,9 @@ describe("workspace project blocks", () => {
     ];
     const { blocks } = workspaceProjectBlocks(rows, projects, [], null, now);
     expect(blocks.map((block) => block.id)).toEqual(["busy", "quiet"]);
-    expect(blocks[1].entries.map((row) => row.workspaceId)).toEqual(["agent"]);
+    // Never talked to, the agent is not listed at all (#1215); its head stays.
+    expect(blocks[1].entries).toEqual([]);
+    expect(blocks[1].agentEntry.workspaceId).toBe("agent");
   });
 
   it("keeps a block up while its newest dated row is inside the Recent threshold and sinks it at the cutoff", () => {
@@ -503,4 +505,84 @@ it("archived projects and their entries are absent from inbox blocks", () => {
   const project = { id: "p1", projectKey: "d1/p1", deviceId: "d1", name: "Old", archived_at: 1 };
   const result = workspaceProjectBlocks([{ kind: "workspace", projectKey: "d1/p1", key: "d1/w1" }], [project]);
   expect(result.blocks).toHaveLength(0); expect(result.unsorted).toHaveLength(0);
+});
+
+describe("the project agent leaves the Projects face once it is quiet (#1215)", () => {
+  const now = 100 * 3600_000;
+  const projects = [on("dev-1", { id: "p1", name: "Build" }), on("dev-1", { id: "p2", name: "Zulu" })];
+  const agent = (over = {}) => entry("agent", "p1", "Build", 0, {
+    key: "project-agent:dev-1/p1", kind: "project_agent", state: "inactive", route: { name: "project", deviceId: "dev-1", projectId: "p1" }, ...over,
+  });
+  const busy = entry("busy", "p2", "Zulu", 0, { anchorMs: now - 10, lastActivityMs: now - 10 });
+  const blockOf = (rows, at = now) => workspaceProjectBlocks(rows, projects, [], null, at).blocks.find((block) => block.id === "p1");
+  const listed = (block) => keys([...block.entries, ...block.recent]);
+
+  it("drops a project agent whose activity is past the Recent threshold from rows, Recent and its count", () => {
+    const quietWorkspace = entry("old", "p1", "Build", 0, { anchorMs: 1, lastActivityMs: 1 });
+    const block = blockOf([agent({ anchorMs: 1, lastActivityMs: 2 }), quietWorkspace, busy]);
+    expect(listed(block)).toEqual(["workspace:dev-1/old"]);
+    expect(block.recent).toHaveLength(1);
+    expect(block.agentEntry.key).toBe("project-agent:dev-1/p1");
+  });
+
+  it("drops a project agent nobody has talked to", () => {
+    expect(listed(blockOf([agent({ anchorMs: null, lastActivityMs: null }), busy]))).toEqual([]);
+  });
+
+  it.each([
+    ["fresh activity", { anchorMs: now - 10, lastActivityMs: now - 10 }],
+    ["working", { anchorMs: 1, lastActivityMs: 1, working: true, state: "working" }],
+    ["unread", { anchorMs: 1, lastActivityMs: 1, unreadCount: 2, state: "unread" }],
+    ["descendant unread", { anchorMs: 1, lastActivityMs: 1, descendantUnread: true, state: "unread" }],
+  ])("keeps the project agent listed exactly as today while it has %s", (_, over) => {
+    const block = blockOf([agent(over), busy]);
+    expect(listed(block)).toEqual(["project-agent:dev-1/p1"]);
+    // Placement is today's rule: working or fresh rows stand; unread on an
+    // old conversation keeps today's Recent place, and counts there.
+    expect(keys(block.recent)).toEqual(over.working || over.lastActivityMs > 2 ? [] : ["project-agent:dev-1/p1"]);
+  });
+
+  it("leaves at the cutoff clock and sinks a block that held only that row, head intact", () => {
+    const fresh = agent({ anchorMs: now - RECENT_AFTER_MS, lastActivityMs: now - RECENT_AFTER_MS + 1 });
+    const order = (at) => workspaceProjectBlocks([fresh, busy], projects, [], null, at).blocks.map((block) => block.id);
+    expect(listed(blockOf([fresh, busy], now))).toEqual(["project-agent:dev-1/p1"]);
+    expect(order(now)).toEqual(["p1", "p2"]);
+    const quiet = blockOf([fresh, busy], now + 1);
+    expect(listed(quiet)).toEqual([]);
+    expect(quiet.standing).toBe(false);
+    expect(order(now + 1)).toEqual(["p2", "p1"]);
+    const head = projectHeadHtml(quiet);
+    expect(head).toContain('data-project-chat="dev-1/p1"');
+    expect(head).toMatch(/data-project-fold="dev-1\/p1"[^>]* disabled/);
+  });
+});
+
+describe("the project head's Chat button (#1215)", () => {
+  const project = on("dev-1", { id: "p1", name: "Build" });
+  const headFor = (rows, ui) => projectHeadHtml(workspaceProjectBlocks(rows, [project], [], null, Date.now()).blocks[0], ui);
+
+  it("stands before the hover-revealed actions, outside them, named Chat, with no state of its own", () => {
+    const html = headFor([]);
+    const tools = html.slice(html.indexOf('class="inbox-project-tools"'));
+    const actions = tools.slice(tools.indexOf('class="inbox-project-actions"'));
+    const chat = tools.indexOf("data-project-chat");
+    expect(chat).toBeGreaterThan(-1);
+    // Always shown, so it is not inside the actions that only hover reveals.
+    expect(actions).not.toContain("data-project-chat");
+    expect(chat).toBeLessThan(tools.indexOf('class="inbox-project-device"'));
+    expect(chat).toBeLessThan(tools.indexOf('class="inbox-project-actions"'));
+    expect(actions.indexOf("data-project-hide")).toBeLessThan(actions.indexOf("data-project-create"));
+    const button = html.match(/<button[^>]*data-project-chat[^>]*>/)[0];
+    expect(button).toContain('class="iconbtn inbox-project-chat"');
+    expect(button).toContain('aria-label="Chat"');
+    expect(button).toContain('title="Chat"');
+    expect(button).toContain('data-project-chat="dev-1/p1"');
+    expect(button).not.toMatch(/unread|working|status|aria-current|disabled/);
+    expect(html).toContain("inbox-chat-icon");
+  });
+
+  it("is the same whether the head is folded or not", () => {
+    const chatOf = (html) => html.match(/<button[^>]*data-project-chat[^>]*>[\s\S]*?<\/button>/)[0];
+    expect(chatOf(headFor([], { folded: new Set([project.projectKey]) }))).toBe(chatOf(headFor([])));
+  });
 });

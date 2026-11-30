@@ -522,6 +522,7 @@ function pressed(controls, target) {
  *  name they sit beside. Each is handed the element that was pressed. */
 const BLOCK_CONTROLS = [
   ["data-project-fold", (control) => toggleFold(control.dataset.projectFold)],
+  ["data-project-chat", (control) => chatInBlock(control.dataset.projectChat)],
   ["data-project-create", (control) => createInBlock(control.dataset.projectCreate)],
   ["data-project-hide", (control) => hideBlock(control.dataset.projectHide)],
   ["data-new-project", () => openNewProject()],
@@ -634,10 +635,18 @@ function onListKeydown(event) {
 
 // ---- project blocks -----------------------------------------------------------
 //
-// What a block's head can do: fold, create a
+// What a block's head can do: fold, open its project agent's chat, create a
 // workspace on the create surface scoped to its project, and hide it directly.
 // The control above every block creates a new project. Which press is which
 // is the table BLOCK_CONTROLS, up with the other control tables.
+
+/** Chat opens the project agent's conversation by its row's own path, listed
+ *  or not (#1215). A block no project listing names has no agent entry; its
+ *  route is the same project destination. */
+function chatInBlock(projectKey) {
+  const block = blockOf(projectKey);
+  if (block) openEntry(block.agentEntry || { route: block.route });
+}
 
 /** The + opens the create surface on this block's project, with the block
  *  unfolded so the new row has somewhere visible to land. The create surface

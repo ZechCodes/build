@@ -3,9 +3,9 @@ import { writeFile } from "node:fs/promises";
 import { withLayoutPage } from "./layoutHarness.mjs";
 import { inspectProjectsFace, inspectActiveBlock, mountProjectsFace, openRecent, settleTheme, hoverRecentRow, useProductionStyles } from "./projectsFaceSeed.mjs";
 
-// The project name's left edge, as #514 measured it: every child of a block
+// The project name's left edge, as #514 measured it less #1215's 4px: every child of a block
 // stands on it (#516).
-const CONTENT_X = { desktop: 51, phone: 64 };
+const CONTENT_X = { desktop: 47, phone: 60 };
 
 
 /** Decode real screenshot pixels at the fold and project-name columns. */
@@ -120,9 +120,9 @@ for (const { label, width, height, hasTouch } of [
         expect(await page.locator('[data-recent-toggle="projects-review/build"]').count()).toBe(1);
         expect(await page.locator('.inbox-fold[aria-expanded="true"]').count()).toBe(4);
         expect(await page.locator('.inbox-project .inbox-recent-toggle[aria-expanded="false"]').count()).toBe(2);
-        expect(await page.locator('.inbox-project[data-project="projects-review/alpha"] .inbox-entry').count()).toBe(1);
-        expect(await page.locator('.inbox-project[data-project="projects-review/alpha"] .inbox-entry').getAttribute("data-key"))
-          .toBe("project-agent:projects-review/alpha");
+        // Alpha's untouched project agent is not listed (#1215): its Recent
+        // holds only the quiet workspace.
+        expect(await page.locator('.inbox-project[data-project="projects-review/alpha"] .inbox-entry').count()).toBe(0);
         expect(await page.locator('[data-recent-toggle="projects-review/alpha"] .inbox-recent-count').textContent()).toBe("1");
       }
       await page.locator('[data-recent-toggle="projects-review/alpha"]').click();
@@ -422,7 +422,7 @@ it("includes the phone safe area in the block's single inset (#540)", async () =
     const block = await inspectActiveBlock(page);
     const list = await page.locator("#inbox-list").boundingBox();
     // The safe area shifts the floating rail as well as its content inset.
-    expect(block.name.x - list.x).toBe(41 + 20);
+    expect(block.name.x - list.x).toBe(37 + 20);
     expect(block.caret.x).toBe(block.name.x);
     for (const row of block.rows) expect(row.title.x).toBe(block.name.x);
     expect(block.head.x).toBe(list.x);

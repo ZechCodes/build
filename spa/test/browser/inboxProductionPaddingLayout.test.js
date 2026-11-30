@@ -56,10 +56,12 @@ for (const { label, width, floating } of [
         // Main's fill spans the panel; its text and entire status dot are inset.
         expect.soft([row.left, row.right], row.key).toEqual([0, 0]);
         expect.soft(row.radius, row.key).toBe("0px");
-        expect.soft(row.name, row.key).toBe(grouped ? 41 : row.quiet ? 36 : 23);
+        // Grouped rows take #1215's tighter Projects-face insets: 4px less on
+        // the left, 15px (19px quiet) less padding on the right.
+        expect.soft(row.name, row.key).toBe(grouped ? 37 : row.quiet ? 36 : 23);
         expect.soft(row.padding[0], row.key).toBe(row.quiet ? "8px" : "10px");
         expect.soft(row.padding[2], row.key).toBe(row.quiet ? "8px" : "10px");
-        expect.soft(row.padding[1], row.key).toBe(row.quiet ? grouped ? "55px" : "50px" : grouped ? "28px" : "23px");
+        expect.soft(row.padding[1], row.key).toBe(row.quiet ? grouped ? "36px" : "50px" : grouped ? "13px" : "23px");
         if (row.dot) {
           expect.soft(row.dot.left, row.key).toBeGreaterThanOrEqual(10);
           expect.soft(row.dot.right, row.key).toBeLessThan(row.name);

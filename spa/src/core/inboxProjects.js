@@ -5,12 +5,15 @@ import { projectIsArchived, visibleProjectRows } from "./archivedProjectModel.js
 // where two machines use that name.
 //
 // The block's name and chevron fold its rows. The project agent has an
-// ordinary row among its workspaces. The head's dot summarizes everything
+// ordinary row among its workspaces only while it is working, has unread or
+// has fresh activity (#1215); quiet, it is in neither the rows nor Recent, and
+// the head's Chat button is the way to it. The head's dot summarizes everything
 // the block holds only while folded, Recent included. Numeric unread totals
 // retain every project's
 // watched task and workspace count (#183); a Needs-you task row adds no
-// duplicate count. The head offers the create surface behind a + and a direct
-// Hide control that puts the block away.
+// duplicate count. The head offers Chat, which opens the project agent's
+// conversation, the create surface behind a + and a direct Hide control that
+// puts the block away.
 // Blocks start open; each block's Recent starts closed, including when all its
 // rows are quiet. The chevron folds the whole block and remembers that choice.
 // A block with no rows has nothing to fold, so its chevron is disabled.
@@ -27,7 +30,7 @@ import { projectIsArchived, visibleProjectRows } from "./archivedProjectModel.js
 
 import { projectEnvironmentIdentity, projectIdentityHtml } from "./environmentIdentity.js";
 import { esc } from "./text.js";
-import { ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_EYE_OFF, ICON_PLUS } from "./icons.js";
+import { ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_EYE_OFF, ICON_PLUS, ICON_THOUGHT_BUBBLE } from "./icons.js";
 import {
   PROJECT_AGENT,
   TRACKER_TASK,
@@ -89,11 +92,18 @@ const rowHasFreshActivity = (entry, nowMs) => !entry.dismissed
 const blockStands = (block, rows, nowMs) => block.running || block.unread
   || rows.some((entry) => entryIsRunning(entry) || rowHasFreshActivity(entry, nowMs));
 
-/** One project's block: every entry shares the anchor ordering and Recent
- * partition, including its project-agent conversation. */
+/** The project agent is listed here only while it has something to say:
+ *  working, unread, or activity inside the Recent threshold (#1215). Quiet or
+ *  never talked to, it leaves the block entirely — the head's Chat is the way
+ *  in — and where it is listed it keeps the ordinary rows' place and partition. */
+const listedOnProjectsFace = (nowMs) => (entry) => entry.kind !== PROJECT_AGENT
+  || entryIsRunning(entry) || entry.unreadCount > 0 || !!entry.descendantUnread || rowHasFreshActivity(entry, nowMs);
+
+/** One project's block: every listed entry shares the anchor ordering and
+ * Recent partition, including a project-agent conversation with news. */
 function workspaceBlockFor(project, rows, tag, nowMs, runningTaskProjectKeys, heldActiveKey) {
   const agentEntry = rows.find((entry) => entry.kind === PROJECT_AGENT) || null;
-  const grouped = [...rows].sort(byAnchor);
+  const grouped = rows.filter(listedOnProjectsFace(nowMs)).sort(byAnchor);
   const entries = [];
   const recent = [];
   for (const entry of grouped) {
@@ -282,7 +292,13 @@ function foldButtonHtml(block, folded) {
 const blockHideHtml = (block) =>
   `<button class="iconbtn inbox-project-hide" type="button" data-project-hide="${esc(block.projectKey)}" aria-label="Hide project ${esc(block.name)}" title="Hide project ${esc(block.name)}">${ICON_EYE_OFF}</button>`;
 
-/** The block's head: the chevron and name that fold its rows,
+/** Chat opens the project agent's conversation, the same destination its row
+ *  opens (#1215). It stands on every head, listed agent or not, and carries no
+ *  state: the agent's news is on its row, which is listed while it has any. */
+const blockChatHtml = (block) =>
+  `<button class="iconbtn inbox-project-chat" type="button" data-project-chat="${esc(block.projectKey)}" aria-label="Chat" title="Chat">${ICON_THOUGHT_BUBBLE}</button>`;
+
+/** The block's head: the chevron and name that fold its rows, Chat,
  *  Hide, the + that starts another workspace, and a folded status dot.
  *  Expanded blocks leave status on their rows; folded blocks summarize
  *  their hidden entries. `ui.folded` is the set of folded project keys. */
@@ -295,7 +311,7 @@ export function projectHeadHtml(block, ui = {}) {
   return `<div class="inbox-project-head">
     ${foldButtonHtml(block, folded)}
     <button class="inbox-project-name" ${foldAttributes(block, folded)}>${name}</button>
-    <span class="inbox-project-tools"><span class="inbox-project-device">${device}</span><span class="inbox-project-actions">${blockHideHtml(block)}${create}</span></span>
+    <span class="inbox-project-tools">${blockChatHtml(block)}<span class="inbox-project-device">${device}</span><span class="inbox-project-actions">${blockHideHtml(block)}${create}</span></span>
     ${dot}
   </div>`;
 }

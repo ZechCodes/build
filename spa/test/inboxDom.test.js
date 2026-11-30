@@ -129,6 +129,15 @@ const feed = (
 const rows = () => [...document.querySelectorAll("#inbox-list .inbox-entry:not(.inbox-project-agent)")];
 const blocks = () => [...document.querySelectorAll("#inbox-list .inbox-project")];
 
+/** Payments with one workspace, and Website whose project agent talked a
+ *  minute ago — so the Projects face lists it (#1215). */
+const feedTalkingWebsite = () => {
+  const now = Date.now();
+  feed([workspace()], [project("project-1", "Payments"), project("project-2", "Website", "dev-1", { entity_id: "website-run" })],
+    [{ kind: "branch", run_id: "website-run", project_id: "project-2", deviceId: "dev-1", projectKey: key("dev-1", "project-2"),
+      session_started_ms: now - 60_000, last_activity_ms: now - 60_000 }]);
+};
+
 let App;
 let mountInboxList;
 let unmountInboxList;
@@ -563,12 +572,14 @@ describe("the projects face", () => {
     expect(navigate).not.toHaveBeenCalled();
     heading.click();
     await vi.waitFor(() => expect(block.classList.contains("inbox-folded")).toBe(false));
-    block.querySelector('.inbox-project-agent').click();
+    // Never talked to, Website's agent is not listed (#1215); Chat opens it.
+    expect(block.querySelector(".inbox-project-agent")).toBeNull();
+    block.querySelector('[data-project-chat="dev-1/project-2"]').click();
     expect(navigate).toHaveBeenCalledWith({ name: "project", deviceId: "dev-1", projectId: "project-2" });
   });
 
   it.each(["inbox", "projects"])("opens a focused project-agent row with Enter in %s, matching click", (face) => {
-    feed([workspace()]);
+    feedTalkingWebsite();
     setInboxView(face);
     const agent = document.querySelector('.inbox-project-agent[data-key="project-agent:dev-1/project-2"]');
     expect(agent.getAttribute("role")).toBe("link");
@@ -584,15 +595,15 @@ describe("the projects face", () => {
   });
 
   it("keeps a project with no workspaces foldable around its own agent row", async () => {
-    feed([workspace()]);
+    feedTalkingWebsite();
     setInboxView("projects");
 
-    expect(blocks().map((block) => block.dataset.project)).toEqual(["dev-1/project-1", "dev-1/project-2"]);
-    const empty = blocks()[1];
+    // Its fresh conversation stands Website ahead of Payments' undated row (#1210).
+    expect(blocks().map((block) => block.dataset.project)).toEqual(["dev-1/project-2", "dev-1/project-1"]);
+    const empty = blocks()[0];
     expect(empty.querySelectorAll(".inbox-entry")).toHaveLength(1);
     const agent = empty.querySelector(".inbox-project-agent");
     expect(agent.querySelector(".stitle").textContent).toBe("Website");
-    expect(agent.querySelector(".inbox-facts").textContent).toBe("Getting started");
     expect(agent.querySelector(".inbox-project-line")).toBeNull();
     expect(empty.querySelector(".inbox-fold").disabled).toBe(false);
     empty.querySelector(".inbox-project-name").click();
@@ -600,6 +611,39 @@ describe("the projects face", () => {
     expect(navigate).not.toHaveBeenCalled();
     expect(empty.querySelector(".inbox-project-agent")).toBe(agent);
   });
+
+  it("draws a block whose only row was its quiet agent as a bare head with Chat (#1215)", () => {
+    feed([workspace()]);
+    setInboxView("projects");
+    const empty = blocks()[1];
+    expect(empty.dataset.project).toBe("dev-1/project-2");
+    expect(empty.querySelectorAll(".inbox-entry")).toHaveLength(0);
+    expect(empty.querySelector(".inbox-recent")).toBeNull();
+    expect(empty.querySelector(".inbox-project-rows").children).toHaveLength(0);
+    expect(empty.querySelector(".inbox-fold").disabled).toBe(true);
+    expect(empty.querySelector(".inbox-project-chat").getAttribute("aria-label")).toBe("Chat");
+    // The ungrouped Inbox keeps listing the same agent.
+    setInboxView("inbox");
+    expect(document.querySelector('[data-key="project-agent:dev-1/project-2"]')).not.toBeNull();
+  });
+
+  it.each([["listed", true], ["not listed", false]])(
+    "opens the project agent from the head's Chat exactly as its row does when %s (#1215)", (_, talking) => {
+      if (talking) feedTalkingWebsite();
+      else feed([workspace()]);
+      setInboxView("inbox");
+      document.querySelector('[data-key="project-agent:dev-1/project-2"]').click();
+      const destination = navigate.mock.calls.at(-1)[0];
+      navigate.mockClear();
+      setInboxView("projects");
+      const block = document.querySelector('[data-project="dev-1/project-2"]');
+      expect(Boolean(block.querySelector(".inbox-project-agent"))).toBe(talking);
+      block.querySelector("[data-project-chat]").click();
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
+      expect(destination).toEqual({ name: "project", deviceId: "dev-1", projectId: "project-2" });
+      expect(block.classList.contains("inbox-folded")).toBe(false);
+    },
+  );
 
   it("creates a workspace in the project named by its group, on that project's machine", () => {
     feed([workspace()]);

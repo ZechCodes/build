@@ -5,7 +5,8 @@
 // the workspace rows on both faces, ordered by its own conversation (the
 // bridge's session summary on that conversation's feed row, since wire 1.28.0),
 // and after a day without activity it moves to Recent the way a workspace row
-// does. The inbox tally carries the project's
+// does on the Inbox face; the Projects face drops it instead unless it has
+// unread (#1215). The inbox tally carries the project's
 // watched tasks too, the ones no workspace row wears (#104). A folded project
 // head summarizes its hidden rows; expanded heads leave status on each row.
 //

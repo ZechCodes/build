@@ -279,6 +279,7 @@ mod tracker;
 mod tracker_activity;
 mod tracker_agent_files;
 mod tracker_closure_context;
+mod tracker_comment_voice;
 mod tracker_completion_fences;
 mod tracker_deferred_delivery;
 mod tracker_deferred_evidence;

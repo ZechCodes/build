@@ -149,6 +149,10 @@ pub(crate) const MESSAGE_TASK_COMMENT: &str = template!("messages/task_comment.m
 pub(crate) const MESSAGE_TASK_COMMENT_ON_YOURS: &str =
     template!("messages/task_comment_on_yours.md");
 
+/// A user comment on a task another agent holds, to a tracker it is not for.
+pub(crate) const MESSAGE_TASK_COMMENT_NOT_FOR_YOU: &str =
+    template!("messages/task_comment_not_for_you.md");
+
 /// Any other change to a watched task: `{change}` is what happened.
 pub(crate) const MESSAGE_TASK_CHANGED: &str = template!("messages/task_changed.md");
 

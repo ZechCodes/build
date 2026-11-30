@@ -22,6 +22,7 @@ pub(crate) mod sync_scopes;
 mod sync_tests;
 pub(in crate::app) use attachments::read_task_attachment;
 mod closure_context;
+mod comment_addressee;
 mod comments;
 mod completion_authority;
 pub(in crate::app) use completion_authority::{

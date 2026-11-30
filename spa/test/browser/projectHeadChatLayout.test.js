@@ -2,9 +2,9 @@ import { expect, it } from "vitest";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { mountProjectsFace } from "./projectsFaceSeed.mjs";
 
-// #1215: Chat stands first in the project head's actions, the Projects face's
-// side insets are about half of #514's, and a narrow rail truncates the name
-// rather than wrapping or overflowing the buttons.
+// #1215: Chat stands first of the project head's buttons and is always shown,
+// the Projects face's side insets are about half of #514's, and a narrow rail
+// truncates the name rather than wrapping or overflowing the buttons.
 const BUILD = '.inbox-project[data-project="projects-review/build"]';
 
 async function headGeometry(page) {
@@ -13,10 +13,18 @@ async function headGeometry(page) {
       const { x, y, width, height, right, bottom } = node.getBoundingClientRect();
       return { x, y, width, height, right, bottom };
     };
+    // Painted and clickable: no ancestor fades it out or turns off its pointer.
+    const shown = (node) => {
+      for (let at = node; at && at !== block; at = at.parentElement) {
+        const style = getComputedStyle(at);
+        if (style.opacity !== "1" || style.visibility !== "visible" || style.display === "none") return false;
+      }
+      return getComputedStyle(node).pointerEvents !== "none";
+    };
     const head = block.querySelector(".inbox-project-head");
     const name = head.querySelector(".inbox-project-name");
     const list = document.querySelector("#inbox-list");
-    const actions = [...head.querySelector(".inbox-project-actions").children];
+    const actions = [...head.querySelectorAll(".inbox-project-chat, .inbox-project-hide, .inbox-project-create")];
     const row = block.querySelector(".inbox-entry.active");
     const bar = getComputedStyle(row, "::before");
     return {
@@ -25,7 +33,7 @@ async function headGeometry(page) {
       name: box(name), nameTruncated: name.scrollWidth > name.clientWidth,
       foldGlyph: box(head.querySelector(".inbox-fold svg")),
       actions: actions.map((button) => ({ className: button.className, label: button.getAttribute("aria-label"),
-        ...box(button), glyph: box(button.querySelector("svg")) })),
+        ...box(button), glyph: box(button.querySelector("svg")), shown: shown(button) })),
       bar: { row: box(row), left: bar.left, width: bar.width },
     };
   });
@@ -37,7 +45,31 @@ async function revealHeadActions(page) {
     getComputedStyle(document.querySelector(`${selector} .inbox-project-actions`)).opacity === "1", BUILD);
 }
 
-it("puts Chat first in the head's actions at the halved side insets (#1215)", async () => {
+it("keeps Chat shown and in place with and without hover, on every head (#1215)", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountProjectsFace(page, basePath);
+    const resting = await headGeometry(page);
+    const [chat, hide, create] = resting.actions;
+    expect(chat.className).toContain("inbox-project-chat");
+    expect(chat.shown).toBe(true);
+    expect([hide.shown, create.shown]).toEqual([false, false]);
+    const chats = await page.locator(".inbox-project-chat").evaluateAll((buttons) => buttons.map((button) =>
+      getComputedStyle(button.closest(".inbox-project-actions") || button).opacity));
+    expect(chats).toEqual(["1", "1", "1", "1"]);
+    await revealHeadActions(page);
+    const hovered = await headGeometry(page);
+    expect(hovered.actions.map((action) => action.shown)).toEqual([true, true, true]);
+    // Hide and + keep their space reserved while hidden, so nothing moves.
+    expect(hovered.actions.map(({ x, y }) => ({ x, y }))).toEqual(resting.actions.map(({ x, y }) => ({ x, y })));
+    expect(hovered.name).toEqual(resting.name);
+    await page.mouse.move(0, 0);
+    await page.waitForFunction((selector) =>
+      getComputedStyle(document.querySelector(`${selector} .inbox-project-actions`)).opacity === "0", BUILD);
+    expect((await headGeometry(page)).actions[0]).toMatchObject({ x: chat.x, shown: true });
+  }, { width: 1280, height: 800 });
+}, 60_000);
+
+it("puts Chat first of the head's buttons at the halved side insets (#1215)", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountProjectsFace(page, basePath);
     await revealHeadActions(page);
@@ -71,6 +103,10 @@ it("truncates a long project name in a 320px inbox without wrapping the head's b
     await mountProjectsFace(page, basePath,
       { buildName: "An exceptionally long project name that cannot possibly fit the rail" });
     await page.evaluate(() => document.documentElement.style.setProperty("--inbox-rail", "320px"));
+    const resting = await headGeometry(page);
+    expect(resting.actions[0].shown).toBe(true);
+    expect(resting.nameTruncated).toBe(true);
+    expect(resting.headOverflow).toBe(0);
     await revealHeadActions(page);
     const geometry = await headGeometry(page);
     expect(Math.round(geometry.list.width)).toBe(320);
@@ -85,6 +121,8 @@ it("truncates a long project name in a 320px inbox without wrapping the head's b
     }
     expect(chat.right).toBeLessThanOrEqual(hide.x);
     expect(hide.right).toBeLessThanOrEqual(create.x);
+    expect(chat.x).toBe(resting.actions[0].x);
+    expect(geometry.name).toEqual(resting.name);
     expect(geometry.head.height).toBeLessThan(40);
     await captureLayout(page, "project-head-chat-320.png");
   }, { width: 1280, height: 800 });

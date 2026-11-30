@@ -561,12 +561,16 @@ describe("the project head's Chat button (#1215)", () => {
   const project = on("dev-1", { id: "p1", name: "Build" });
   const headFor = (rows, ui) => projectHeadHtml(workspaceProjectBlocks(rows, [project], [], null, Date.now()).blocks[0], ui);
 
-  it("stands first among the head actions, named Chat, with no state of its own", () => {
+  it("stands before the hover-revealed actions, outside them, named Chat, with no state of its own", () => {
     const html = headFor([]);
-    const actions = html.slice(html.indexOf('class="inbox-project-actions"'));
-    const chat = actions.indexOf("data-project-chat");
+    const tools = html.slice(html.indexOf('class="inbox-project-tools"'));
+    const actions = tools.slice(tools.indexOf('class="inbox-project-actions"'));
+    const chat = tools.indexOf("data-project-chat");
     expect(chat).toBeGreaterThan(-1);
-    expect(chat).toBeLessThan(actions.indexOf("data-project-hide"));
+    // Always shown, so it is not inside the actions that only hover reveals.
+    expect(actions).not.toContain("data-project-chat");
+    expect(chat).toBeLessThan(tools.indexOf('class="inbox-project-device"'));
+    expect(chat).toBeLessThan(tools.indexOf('class="inbox-project-actions"'));
     expect(actions.indexOf("data-project-hide")).toBeLessThan(actions.indexOf("data-project-create"));
     const button = html.match(/<button[^>]*data-project-chat[^>]*>/)[0];
     expect(button).toContain('class="iconbtn inbox-project-chat"');

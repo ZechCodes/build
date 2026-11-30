@@ -311,7 +311,7 @@ export function projectHeadHtml(block, ui = {}) {
   return `<div class="inbox-project-head">
     ${foldButtonHtml(block, folded)}
     <button class="inbox-project-name" ${foldAttributes(block, folded)}>${name}</button>
-    <span class="inbox-project-tools"><span class="inbox-project-device">${device}</span><span class="inbox-project-actions">${blockChatHtml(block)}${blockHideHtml(block)}${create}</span></span>
+    <span class="inbox-project-tools">${blockChatHtml(block)}<span class="inbox-project-device">${device}</span><span class="inbox-project-actions">${blockHideHtml(block)}${create}</span></span>
     ${dot}
   </div>`;
 }

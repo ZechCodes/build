@@ -556,7 +556,11 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
 .inbox-project-head > .inbox-status-dot { position:absolute;
   left:calc(var(--inbox-row-inset-left) - 10px); top:50%; transform:translateY(-50%); }
 .inbox-project-tools { flex:none; display:grid; align-items:center; justify-items:end; margin-left:auto; }
-.inbox-project-device, .inbox-project-actions { grid-area:1 / 1; }
+/* Chat is always shown (#1215): it is the way to a quiet project agent, so it
+   stands in its own column ahead of the device tag and the hover-revealed Hide
+   and +. Those two keep their space while faded, so Chat never moves. */
+.inbox-project-chat { grid-area:1 / 1; }
+.inbox-project-device, .inbox-project-actions { grid-area:1 / 2; }
 /* Which machine a block is on is a secondary tag, not a second name: it reads
    once, when the reader wonders which of two `relaydb`s this is (or why a block
    is inert — an offline machine says "Offline" here). Smaller, lighter and

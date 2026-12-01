@@ -112,6 +112,12 @@ describe("a bridge that lists sub-tasks", () => {
     await seed({ saved: { view: "board", expandedCards: ["p-1"] } });
     await mount();
     expect(childTitles("p-1")).toEqual(["First piece", "Someday"]);
+
+    const landed = task({ id: "c-5", number: 5, title: "From the scope", links: { parent_task_id: "p-1" } });
+    await cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", childParams),
+      trackerCache.tasksRecord([landed], columns(), 100));
+    await flush();
+    expect(childTitles("p-1")).toEqual(["From the scope"]);
   });
 
   it("opens and closes a card in place, keeping the other cards and saving the choice at once", async () => {

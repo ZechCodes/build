@@ -24,7 +24,7 @@ export function createSubtaskPaneFeed({ deviceId, projectId, wholeList, onChange
   let showSubtasks = false;
   let expanded = [];
   let disposed = false;
-  const scoped = new Map(); // parent id -> { release, sub, tasks }
+  const scoped = new Map(); // parent id -> { release, tasks }
 
   async function readSupport() {
     const next = await readSubtaskSupport(deviceId);
@@ -44,9 +44,11 @@ export function createSubtaskPaneFeed({ deviceId, projectId, wholeList, onChange
 
   function openScope(parentId) {
     const params = childParams(projectId, parentId);
-    const release = registerScopedSync({ deviceId, projectId,
+    const unscope = registerScopedSync({ deviceId, projectId,
       scope: projectSyncScope(projectId, { parent_task_id: parentId }), queryParams: params });
-    const entry = { release, sub: tasksQueryAddress(deviceId, projectId, params).sub, tasks: null };
+    const entry = { tasks: null };
+    const unwatch = subscribeCache(tasksQueryAddress(deviceId, projectId, params), () => void readChildren(parentId, entry));
+    entry.release = () => { unwatch(); unscope(); };
     scoped.set(parentId, entry);
     void readChildren(parentId, entry);
   }
@@ -61,9 +63,6 @@ export function createSubtaskPaneFeed({ deviceId, projectId, wholeList, onChange
     for (const parentId of wanted) if (!scoped.has(parentId)) openScope(parentId);
   }
 
-  const queryWatcher = subscribeCache({ ...tasksQueryAddress(deviceId, projectId), sub: undefined }, (changed) => {
-    for (const [parentId, entry] of scoped) if (!changed.sub || changed.sub === entry.sub) void readChildren(parentId, entry);
-  });
   const supportWatcher = subscribeCache(subtaskSupportAddress(deviceId), () => {
     void readSupport().then((changed) => changed && onChange());
   });
@@ -96,7 +95,6 @@ export function createSubtaskPaneFeed({ deviceId, projectId, wholeList, onChange
     },
     dispose() {
       disposed = true;
-      queryWatcher();
       supportWatcher();
       for (const entry of scoped.values()) entry.release();
       scoped.clear();

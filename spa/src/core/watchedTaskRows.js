@@ -10,7 +10,7 @@ import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 // No DOM, no app imports — the wiring (core/watchedTaskFollower.js) reads the
 // cache and core/inboxView.js paints these beside the workspace rows.
 
-import { TRACKER_TASK, byAnchor, entryKeyOf, entryRoute } from "./inbox.js";
+import { TRACKER_TASK, byAnchor, entryKeyOf, entryRoute, taskRowName } from "./inbox.js";
 import { isFinished } from "./trackerAgentTasks.js";
 import { taskUnreadCount } from "./taskUnread.js";
 import { ATTENTION_REASONS, askParentOf, watchedTaskReasons } from "./trackerAttentionModel.js";
@@ -33,13 +33,6 @@ const ms = (iso) => {
 };
 
 const titleOf = (task) => task.title || "(untitled)";
-
-/** "#7 Title", and "#1217 › #1220 Title" for a sub-task whose parent is
- *  cached, so a question on a sub-task reads from the ask it serves. */
-function rowName(task, parent) {
-  const own = task.number ? `#${task.number} ${titleOf(task)}` : titleOf(task);
-  return parent ? `#${parent.number} › ${own}` : own;
-}
 
 /** Detail reads and list pushes arrive independently. The newer task owns
  * activity; the list settles equal update stamps, as it does assignment. */
@@ -112,7 +105,7 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     projectId: project.id,
     projectKey: project.projectKey,
     project: project.name || project.id,
-    name: rowName(task, parent),
+    name: taskRowName(task, parent),
     title: titleOf(task),
     parent,
     reviewSummary: summaryFor(task, reviewFacts),

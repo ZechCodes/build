@@ -543,6 +543,22 @@ and `Tasks Spec.md` for what it lands.
 - **Tests:** row text from cache; parent link opens the child.
 - **Visible after:** a sub-task question is legible from the ask.
 - **Waits on:** S3, S5.
+- **As built (#1229), departures:**
+  - Summary list rows carry `links.parent_task_id`, not the `parent` digest
+    (only `tasks.get` and the bridge's watched-task feed rows have it). Watched
+    inbox rows therefore resolve the parent from the cache: the cached
+    detail's digest when it matches the list's `parent_task_id`, else the
+    parent's own row in the same cached list. Neither cached, no prefix.
+    Feed `tracker_task` rows use their `parent` digest directly; one
+    `taskRowName` rule names both.
+  - `inboxView.js` is unchanged: the name flows through `entry.name`.
+  - The parent-page links live in a stable-keyed rail slot
+    (`[data-task-subtask-asks]`), filled by `taskSubtaskAsks.js` from a scoped
+    sync of `{parent_task_id, attention_rule: "asked"}` — the same bridge fact
+    `asks_open` counts. It touches two S6 files: `trackerTaskRender.js` (the
+    slot, as the first rail part of the task and review pages) and
+    `trackerTaskPage.js` (one mount, `sync` per paint, `dispose`).
+  - The Dashboard's Needs you rows are unchanged.
 
 ### S8 — Bridge: one-time triage of open parentless tasks
 

@@ -175,6 +175,12 @@ itself is not Done, and "N question(s) for you". Its Sub-tasks disclosure
 opens the children in place from the cache, remembered per pane. An older
 bridge keeps the flat board.
 
+A sub-task's inbox row reads "#parent › #child" whenever its parent is known
+from the cache. A parent's task page lists, in its rail, "N question(s) for
+you" with a link to each sub-task that is asking; the link opens that
+sub-task, where the question is answered. A task with no parent, or with no
+asking sub-task, looks as it did.
+
 `conversation_ids` holds conversation owner ids (`run-…`), which is what
 `agent.list`, `thread.page` and the rail are addressed by. A dispatch records
 the conversation it delivered into here, so a task page can open the

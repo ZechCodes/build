@@ -5145,6 +5145,19 @@ push content or chip markup.
   cards keep their nodes and focus) and writes `showSubtasks`/`expandedCards`
   to the pane's UI record at once. Without the capability (older bridge) the
   board is today's flat board and cards carry no sub-task block.
+- **Sub-task asks** (#1229). A sub-task's inbox row reads "#parent › #child"
+  (`inbox.js` `taskRowName`). Watched rows (`watchedTaskRows.js`) resolve the
+  parent from the cache only (`trackerAttentionModel.js` `askParentOf`): the
+  cached detail's `parent` digest when it matches `links.parent_task_id`, else
+  the parent's row in the same cached list; neither cached, no prefix. Feed
+  `tracker_task` rows use the bridge's own `parent` digest. A parent's task
+  page (and review page) rail shows "N question(s) for you" from its
+  `subtasks.asks_open`, with links that open each asking child
+  (`taskSubtaskAsks.js`, one mount in `trackerTaskPage.js`, a stable-keyed
+  `[data-task-subtask-asks]` rail slot in `trackerTaskRender.js`). The links
+  come from a scoped sync of `{parent_task_id, attention_rule: "asked"}`,
+  held only while `listSubtasks` is advertised and the parent has asks; until
+  that list is cached the section shows the count alone.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own
   database, `build-ui` (`spa/src/core/localUiStore.js`), versioned apart from

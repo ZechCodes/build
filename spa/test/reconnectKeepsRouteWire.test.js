@@ -166,16 +166,18 @@ beforeEach(async () => {
     gate: await import("../src/views/gate.js"),
     feed: await import("../src/core/taskFeed.js"),
     sync: await import("../src/core/cacheSync.js"),
+    toolbar: await import("../src/core/toolbar.js"),
   };
 });
 
 afterEach(async () => {
   if (!modules) return;
-  const { App, devices, feed, sync, connection } = modules;
+  const { App, devices, feed, sync, connection, toolbar } = modules;
   clearInterval(App._watch);
   App._watch = null;
   devices.stopWatchingPresence();
   connection.stopWatchingForWake();
+  await toolbar.stopToolbar();
   sync.stopCacheSync();
   feed.stopFeed();
   (await import("../src/core/inboxView.js")).unmountInboxList();

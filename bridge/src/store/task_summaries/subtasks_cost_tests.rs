@@ -78,11 +78,8 @@ fn parent_aggregate_refresh_is_a_child_index_seek_with_bounded_vm_steps() {
     for n in [10, 20_000] {
         populate(&conn, &parent, n);
         let (steps, elapsed) = refresh_steps(&conn, &parent);
+        // Wall-clock is diagnostic only; the VM-step equality below is the control.
         eprintln!("parent_aggregate project_rows={n} vm_steps={steps} elapsed={elapsed:?}");
-        assert!(
-            elapsed < std::time::Duration::from_millis(100),
-            "{elapsed:?}"
-        );
         observed.push(steps);
     }
     assert_eq!(

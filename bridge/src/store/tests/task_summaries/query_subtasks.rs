@@ -61,6 +61,12 @@ fn aggregate_counts_required_later_review_and_asking_children() {
     });
     let review = child(&store, &parent, "review", |_| {});
     attach_review(&store, &review);
+    // Read before any other child write: the review record alone moves the
+    // parent (the refresh in `metadata_refresh`).
+    assert_eq!(
+        counts(&store, &parent),
+        json!({"required":2,"required_done":1,"later_open":1,"reviews_open":1,"asks_open":0})
+    );
     let mut asking = child(&store, &parent, "asks", |task| {
         task.assignee = Some(Assignee::User)
     });
@@ -100,6 +106,26 @@ fn aggregate_counts_required_later_review_and_asking_children() {
         .save_tracker_task_activity(&finished, &[], &[])
         .unwrap();
     assert!(row(&store, &other).get("subtasks").is_none());
+}
+
+/// The refresh in `projection_refresh`: an asking comment is the only write.
+#[test]
+fn an_asking_comment_on_a_child_moves_the_parents_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let parent = create(&store, "/p", "parent", |_| {});
+    let kid = child(&store, &parent, "kid", |task| task.watched = true);
+    assert_eq!(counts(&store, &parent)["asks_open"], 0);
+    let mut note = said(
+        &kid,
+        "tc-00000000000000000000000001",
+        "2026-01-01T00:30:00Z",
+    );
+    note.mentions_user = true;
+    store
+        .save_tracker_task_activity(&kid, &[note], &[])
+        .unwrap();
+    assert_eq!(counts(&store, &parent)["asks_open"], 1);
 }
 
 #[test]

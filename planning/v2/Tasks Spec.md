@@ -149,8 +149,9 @@ absent on a task with no children. Required children are direct, not later
 and not reviews; one closed short of Done leaves both required numbers.
 `later_open` counts later children still open and not Done, `reviews_open`
 review children still open and not Done, `asks_open` children whose asked
-Needs-you rule holds. `tasks.get` also carries
-`parent: {id, number, title, status}` when the parent is in the same project.
+Needs-you rule holds. `tasks.get` (whole or `timeline_paged`) also carries
+`parent: {id, number, title, status}` when the parent is in the same project;
+`tasks.list` rows do not (they carry `links.parent_task_id`).
 Summary lists (`tasks.list` with `summary: true`) and project sync scopes
 take three selectors: `top_level` (no parent and not later), `parent_task_id`
 (direct children; another project's task selects nothing) and `later`

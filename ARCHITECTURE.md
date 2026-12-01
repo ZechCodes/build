@@ -3988,9 +3988,10 @@ child only in `later_open` while open and not Done; a required child closed
 short of Done leaves both required numbers; `asks_open` counts children whose
 asked Needs-you rule holds. The producer hooks in `maintenance.rs` refresh
 the old and new parent on every child write, removal, review attach and
-`attention_asked` change. `tasks.get` adds a `parent` digest
-(`id`, `number`, `title`, `status`) when the parent is in the same project
-(`task_subtask_digest`). The `top_level` (no parent, not later),
+`attention_asked` change. `tasks.get`, whole or `timeline_paged`, adds a
+`parent` digest (`id`, `number`, `title`, `status`) when the parent is in the
+same project (`task_subtask_digest`); `tasks.list` rows leave it out
+(`read::Parent::Omit`). The `top_level` (no parent, not later),
 `parent_task_id` (direct children) and `later` (later, open, not Done)
 selectors are `placement` membership rows written by
 `query_projection::refresh_relations` and matched in `task_query_matches`

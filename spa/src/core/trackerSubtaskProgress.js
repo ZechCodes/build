@@ -20,6 +20,11 @@ function doneNote(requiredOpen, laterOpen) {
  *  The row carries how many are open, not their verdicts. */
 const reviewWords = (reviews) => (reviews === 1 ? "Review open" : reviews ? `${reviews} reviews open` : "");
 
+/** Every required child is Done and the parent is not yet (3.3.2). */
+const hintWords = (finished, required, done) => (!finished && required && done === required ? "Sub-tasks done" : "");
+
+const asksWords = (asks) => (asks ? `${plural(asks, "question", "questions")} for you` : "");
+
 /**
  * The card's progress, or null for a task with no children. Every field is
  * the words or numbers the card draws, empty when it draws nothing:
@@ -36,14 +41,13 @@ export function subtaskProgress(task) {
   const required = count(counts.required);
   const done = Math.min(count(counts.required_done), required);
   const finished = task.status === "done";
-  const asks = count(counts.asks_open);
   return {
     bar: required ? { done, required } : null,
     count: required ? `${done} of ${required}` : "",
     doneNote: finished ? doneNote(required - done, count(counts.later_open)) : "",
-    hint: !finished && required && done === required ? "Sub-tasks done" : "",
+    hint: hintWords(finished, required, done),
     review: reviewWords(count(counts.reviews_open)),
-    asks: asks ? `${plural(asks, "question", "questions")} for you` : "",
+    asks: asksWords(count(counts.asks_open)),
   };
 }
 

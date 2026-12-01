@@ -110,6 +110,16 @@ describe("a parent's questions for you", () => {
     expect(durable.register).not.toHaveBeenCalled();
   });
 
+  it("releases the scoped sync when the page goes away", async () => {
+    await seed({ children: [asking] });
+    await mount(parent(1));
+    expect(durable.register).toHaveBeenCalledTimes(1);
+    expect(durable.release).not.toHaveBeenCalled();
+    asks.dispose();
+    asks = null;
+    expect(durable.release).toHaveBeenCalledTimes(1);
+  });
+
   it("fills a slot a reframe stood up again", async () => {
     await seed({ children: [asking] });
     await mount(parent(1));

@@ -15,6 +15,9 @@
 import { columnName } from "./trackerModel.js";
 import { actorName } from "./trackerLineWords.js";
 import { humanBytes } from "./workspaceLifecycle.js";
+import { placedSentence, subtaskAddedSentence, subtaskFinishedSentence } from "./trackerSubtaskWords.js";
+
+export { eventTaskLink } from "./trackerSubtaskWords.js";
 
 const COMMENT = "comment";
 const EVENT = "event";
@@ -164,6 +167,9 @@ const SENTENCES = Object.freeze({
     `dropped ${humanBytes(payload.pruned_bytes)} of build output from ${workspaceNamed(payload)}`,
   workspace_reclaimed: reclaimedSentence,
   untracked: untrackedSentence,
+  placed: placedSentence,
+  subtask_added: subtaskAddedSentence,
+  subtask_finished: subtaskFinishedSentence,
 });
 
 /**

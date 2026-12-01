@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { buffer } from "node:stream/consumers";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { mountPagedAgentAttachments } from "./agentAttachmentPagesSeed.mjs";
@@ -44,7 +45,7 @@ async function verifyDownload(page, file) {
     page.getByTitle(`Download ${file.name}`).first().click(),
   ]);
   expect(download.suggestedFilename()).toBe(file.name);
-  const bytes = await readFile(await download.path());
+  const bytes = await buffer(await download.createReadStream());
   expect(bytes.length).toBe(file.size);
   expect(sha256(bytes)).toBe(file.sha256);
 }

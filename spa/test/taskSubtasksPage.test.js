@@ -102,6 +102,26 @@ describe("a cold paint", () => {
     expect(wire.register).toHaveBeenCalledWith(expect.objectContaining({ queryParams: childParams }));
   });
 
+  it("keeps the detail's counts while only the project's whole list is read, as the board card does", async () => {
+    await seed({ scopedChildren: null });
+    await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
+      trackerCache.tasksRecord([parent, childDone, childLater, loose], columns(), 100));
+    await mount();
+    expect(ids("[data-subtasks-required]")).toEqual(["c-2"]);
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1 of 3");
+  });
+
+  it("counts the whole list's rows when the bridge lists no sub-task scope", async () => {
+    await seed({ scopedChildren: null, support: false });
+    const { rememberSubtaskSupport } = await import("../src/core/taskSubtaskSupport.js");
+    await rememberSubtaskSupport("dev-1", { tasks: { subtasks: true, listSubtasks: false } });
+    await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
+      trackerCache.tasksRecord([parent, childDone, childOpen, childLater, loose], columns(), 100));
+    await mount();
+    expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3"]);
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1 of 2");
+  });
+
   it("says so when a parent has none yet", async () => {
     await seed({ scopedChildren: [] });
     await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"), trackerCache.tasksRecord([parent], columns(), 100));

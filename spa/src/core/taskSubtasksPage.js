@@ -47,8 +47,11 @@ function sectionParts(section) {
   };
 }
 
-/** The bar counts the rows drawn under it once a list is read, so a
- *  placement moves it with the rows; the detail's own counts before that. */
+/** The bar counts the rows drawn under it once the list that owns them is
+ *  read (the parent's scoped list, or the whole list on a bridge with no
+ *  such scope), so a placement moves it with the rows. Before that, and
+ *  while the whole list stands in for the scope, it shows the detail's own
+ *  counts, as the board card does. */
 const progressHtml = (task, lists) => {
   const counts = lists && {
     ...task?.subtasks,
@@ -80,6 +83,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
 
   const columns = () => state.scoped?.columns?.length ? state.scoped.columns : (state.whole?.columns || []);
   const children = () => childrenOf(state.scoped?.tasks || state.whole?.tasks || [], taskId);
+  const countsRows = () => Boolean(state.scoped || (state.whole && state.support.listSubtasks !== true));
 
   function paintList(container, rows, list) {
     patchList(container, rows, {
@@ -94,7 +98,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
     if (host.hidden) return;
     const lists = subtaskLists(children());
     const { required, later } = lists;
-    setHtml(parts.progress, progressHtml(state.task, state.scoped || state.whole ? lists : null));
+    setHtml(parts.progress, progressHtml(state.task, countsRows() ? lists : null));
     paintList(parts.required, required, "required");
     parts.empty.hidden = required.length > 0 || later.length > 0;
     paintList(parts.laterList, later, "later");

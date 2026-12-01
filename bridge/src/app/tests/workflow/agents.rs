@@ -1,5 +1,118 @@
 use super::*;
 use crate::mcp::BridgeAction;
+use crate::thread::{MessageOutcome, ThreadItem};
+
+fn plain_folder_agent() -> (tempfile::TempDir, AppState, String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("plain");
+    std::fs::create_dir(&folder).unwrap();
+    let mut state = qa_state(&folder, dir.path());
+    let project = state.project_at(0);
+    assert!(!project.is_git);
+    let project_id = project.id.clone();
+    let workspace = crate::app::tests::project_agent::workspace(&mut state, &project_id, "draft");
+    let ensured = state.handle(req(
+        "workspace.ensure_conversation",
+        json!({ "workspace_id": workspace }),
+    ));
+    assert_eq!(ensured["ok"], true, "{ensured}");
+    let run_id = run_id_of(&ensured);
+    let added = state.handle(req("agent.add", json!({ "entity_id": run_id })));
+    assert_eq!(added["ok"], true, "{added}");
+    let agent_id = primary_agent_id(&state, &run_id);
+    (dir, state, run_id, agent_id)
+}
+
+fn assert_run_report(active: &ActiveRun, expected: MessageOutcome, body: &str) {
+    let thread = &active.agents.primary().unwrap().thread;
+    let report = thread.items.iter().rev().find_map(|item| match item {
+        ThreadItem::Message(message) if message.outcome.is_some() => Some(message),
+        _ => None,
+    });
+    let report = report.expect("the report is recorded in the agent's conversation");
+    assert_eq!(report.body, body);
+    assert_eq!(report.outcome, Some(expected));
+}
+
+#[test]
+fn plain_folder_run_reports_are_recorded_and_advance_the_run() {
+    let (_dir, mut state, run_id, agent_id) = plain_folder_agent();
+
+    for (report, outcome, expected_state) in [
+        (DoneStatus::Failed, MessageOutcome::Failed, RunState::Failed),
+        (
+            DoneStatus::Blocked,
+            MessageOutcome::Blocked,
+            RunState::Blocked,
+        ),
+        (
+            DoneStatus::Completed,
+            MessageOutcome::Completed,
+            RunState::Review,
+        ),
+    ] {
+        state.runs.get_mut(&run_id).unwrap().run.state = RunState::Building;
+        state.done_deferring_for_agent(&run_id, &agent_id, DoneReport::new(report, "Agent report"));
+
+        let active = &state.runs[&run_id];
+        assert_run_report(active, outcome, "Agent report");
+        assert_eq!(active.run.state, expected_state);
+        assert_eq!(active.last_summary.as_deref(), Some("Agent report"));
+        assert!(active.agents.primary().unwrap().thread.revisions.is_empty());
+    }
+}
+
+#[test]
+fn plain_folder_workspace_records_a_report_at_the_review_gate() {
+    let (_dir, mut state, run_id, agent_id) = plain_folder_agent();
+    state.done_deferring_for_agent(
+        &run_id,
+        &agent_id,
+        DoneReport::new(DoneStatus::Failed, "Provider rejected the turn"),
+    );
+
+    let active = &state.runs[&run_id];
+    assert_run_report(active, MessageOutcome::Failed, "Provider rejected the turn");
+    assert_eq!(active.run.state, RunState::Review);
+    assert_eq!(active.last_summary, None);
+}
+
+#[test]
+fn plain_folder_run_idle_sweep_advances_the_run() {
+    let (_dir, mut state, run_id, _) = plain_folder_agent();
+    state.runs.get_mut(&run_id).unwrap().run.state = RunState::Building;
+
+    assert_eq!(state.mark_idle_tasks(QUIET_THRESHOLD), vec![run_id.clone()]);
+    assert_eq!(state.runs[&run_id].run.state, RunState::IdleUnreported);
+}
+
+#[test]
+fn git_run_report_still_records_a_diff_revision() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let run_id = adopted_run(&mut state, &repo, dir.path(), "report-diff");
+    let agent_id = primary_agent_id(&state, &run_id);
+    let active = state.runs.get_mut(&run_id).unwrap();
+    active.run.state = RunState::Building;
+    std::fs::write(
+        active.worktree.path.join("report.txt"),
+        "work from the agent\n",
+    )
+    .unwrap();
+
+    state.done_deferring_for_agent(
+        &run_id,
+        &agent_id,
+        DoneReport::new(DoneStatus::Completed, "Agent report"),
+    );
+
+    let active = &state.runs[&run_id];
+    assert_run_report(active, MessageOutcome::Completed, "Agent report");
+    assert_eq!(active.run.state, RunState::Review);
+    let revisions = &active.agents.primary().unwrap().thread.revisions;
+    assert_eq!(revisions.len(), 1);
+    assert_eq!(revisions[0].artifact, crate::thread::ArtifactKind::Diff);
+}
 
 /// A bubble is named twice over: by the topic the agent set, and — until it
 /// sets one — by the first line the human opened with. A client painting a

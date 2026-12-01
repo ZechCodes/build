@@ -3580,6 +3580,9 @@ so the transport and the wire are untouched.
 Stored thread bodies (tracker, dependency and runtime notices) name tools
 bare, because they are thread content any harness may later read; the
 harness-exact name travels on the attachment of the turn that delivers them.
+A standalone dependency notice composes as `DependencyNotice`. Its task
+envelope identifies the task, and the delivery attaches the `get_task` tool
+hint for harnesses that load tools on demand.
 The nudge that sends an agent to its unread thread
 (`new_thread_messages_prompt(provider)`, `TurnText::reading_unread`) is
 rendered for the harness that will hear it. A turn's kind is a provider

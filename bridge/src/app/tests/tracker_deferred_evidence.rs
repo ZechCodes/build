@@ -371,7 +371,8 @@ fn reblocked_admitted_holder_notice(tracking: bool) {
     assert_eq!(fixture.load(&intent.id).state, "delivered");
     assert_eq!(fixture.event_count(TaskEventKind::Dispatched), 1);
     let messages = fixture.messages(&fixture.owner.clone(), &fixture.pin.clone());
-    assert_reblocked_holder_messages(&messages, &intent.operation_id);
+    let notice_operation = assert_reblocked_holder_messages(&messages, &intent.operation_id);
+    assert_dependency_notice_prompt(&fixture.app, notice_operation);
     restart_waiting_delivery(&mut fixture, &config);
     fixture.pump();
     assert_eq!(
@@ -392,7 +393,7 @@ fn restart_waiting_delivery(fixture: &mut WaitingDelivery, config: &Path) {
         .unwrap();
 }
 
-fn assert_reblocked_holder_messages(messages: &[Value], assignment: &str) {
+fn assert_reblocked_holder_messages<'a>(messages: &'a [Value], assignment: &str) -> &'a str {
     assert_eq!(messages.len(), 2, "{messages:?}");
     assert_eq!(
         messages
@@ -406,10 +407,28 @@ fn assert_reblocked_holder_messages(messages: &[Value], assignment: &str) {
         .filter(|message| message["body"].as_str().unwrap().contains("blocked again"))
         .collect();
     assert_eq!(notices.len(), 1, "{messages:?}");
-    assert!(notices[0]["operation_id"]
-        .as_str()
-        .unwrap()
-        .starts_with("task-dependency-notice-"));
+    let operation = notices[0]["operation_id"].as_str().unwrap();
+    assert!(operation.starts_with("task-dependency-notice-"));
+    operation
+}
+
+fn assert_dependency_notice_prompt(app: &AppState, operation: &str) {
+    use crate::agent_message::{BuildTool, MessageKind};
+
+    let receipt = app.operation_receipt(operation).unwrap().unwrap();
+    let delivery = receipt.delivery.unwrap();
+    let payload = delivery.payload.unwrap();
+    let provider = delivery.model_choice.provider;
+    assert_eq!(
+        payload.message_kind(provider),
+        MessageKind::DependencyNotice
+    );
+    let attachments = payload.turn_attachments();
+    assert!(attachments.replies.is_empty());
+    assert_eq!(attachments.tools, vec![BuildTool::GetTask]);
+    let prompt = payload.delivery_prompt(operation, false, provider);
+    assert!(prompt.contains("blocked again"), "{prompt}");
+    assert!(!prompt.contains("before you start"), "{prompt}");
 }
 
 #[test]

@@ -684,13 +684,27 @@ impl AppState {
             .ok_or_else(|| format!("unknown project_id: {project_id}"))
     }
 
-    /// The orchestrator for a project id.
+    /// The orchestrator for operations that require a Git project.
     pub(in crate::app) fn orch_for(&self, project_id: &str) -> Result<&Orchestrator, String> {
         let project = self.project_for(project_id)?;
         if !project.is_git {
             return Err("project is not a git repository; initialize Git first".to_string());
         }
         Ok(&project.orch)
+    }
+
+    pub(in crate::app) fn run_lifecycle_for(
+        &self,
+        project_id: &str,
+    ) -> Result<crate::orchestrator::RunLifecycle<'_>, String> {
+        use crate::orchestrator::RunLifecycle;
+
+        let project = self.project_for(project_id)?;
+        Ok(if project.is_git {
+            RunLifecycle::Git(&project.orch)
+        } else {
+            RunLifecycle::PlainFolder(&project.orch)
+        })
     }
 
     /// How a project's agents are launched. An agent needs a folder, not a

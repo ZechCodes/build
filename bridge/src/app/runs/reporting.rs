@@ -434,10 +434,9 @@ impl AppState {
         let diff_revision = if outcome.is_ok() && report_for_thread.status == DoneStatus::Completed
         {
             self.project_of(run_id).ok().and_then(|project_id| {
-                self.orch_for(&project_id)
-                    .and_then(|orch| orch.run_diff(&active).map_err(err))
+                self.run_lifecycle_for(&project_id)
                     .ok()
-                    .map(|diff| diff.patch().to_string())
+                    .and_then(|lifecycle| lifecycle.diff_revision(&active))
             })
         } else {
             None
@@ -510,7 +509,7 @@ impl AppState {
         report: DoneReport,
     ) -> Result<ReportOutcome, String> {
         let outcome = self.project_of(run_id).and_then(|project_id| {
-            self.orch_for(&project_id)?
+            self.run_lifecycle_for(&project_id)?
                 .on_run_done(active, plan_docs, report)
                 .map_err(err)
         });
@@ -544,7 +543,8 @@ impl AppState {
                 .ok_or_else(|| "run stage revision: owning plan is gone".to_string())?;
             let project_id = self.project_of(run_id)?;
             let store = self.require_store()?;
-            self.orch_for(&project_id)?
+            self.project_for(&project_id)?
+                .orch
                 .consume_run_stage_revision(&mut active, plan, store, &report)
                 .map_err(err)
         })();

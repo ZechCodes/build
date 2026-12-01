@@ -168,7 +168,75 @@ pub enum ReportOutcome {
 use super::workspace::conversation_prompt;
 use super::{ActiveRun, Orchestrator};
 
+/// Drive the same run state machine with or without Git history.
+pub(crate) enum RunLifecycle<'a> {
+    Git(&'a Orchestrator),
+    PlainFolder(&'a Orchestrator),
+}
+
+impl<'a> RunLifecycle<'a> {
+    pub(super) fn orchestrator(&self) -> &'a Orchestrator {
+        match self {
+            Self::Git(orch) | Self::PlainFolder(orch) => orch,
+        }
+    }
+
+    fn git(&self) -> Option<&'a Orchestrator> {
+        match self {
+            Self::Git(orch) => Some(orch),
+            Self::PlainFolder(_) => None,
+        }
+    }
+
+    pub(crate) fn diff_revision(&self, active: &ActiveRun) -> Option<String> {
+        let diff = self.git()?.run_diff(active).ok()?;
+        Some(diff.patch().to_string())
+    }
+
+    pub(super) fn head_sha(&self, active: &ActiveRun) -> Result<Option<String>, OrchestratorError> {
+        self.git()
+            .map(|_| {
+                Ok(run_git(&active.worktree.path, &["rev-parse", "HEAD"])?
+                    .trim()
+                    .to_string())
+            })
+            .transpose()
+    }
+
+    fn checkpoint_stage(
+        &self,
+        active: &ActiveRun,
+        stage_id: &str,
+    ) -> Result<Option<String>, OrchestratorError> {
+        if let Some(git) = self.git() {
+            // Preserve a committed boundary for the next stage's start SHA.
+            git.commit_all_with_message(
+                &active.worktree.path,
+                &format!("Build: stage {stage_id} — checkpoint (swept by Build)"),
+            )?;
+        }
+        self.head_sha(active)
+    }
+}
+
 impl Orchestrator {
+    pub fn on_run_done(
+        &self,
+        active: &mut ActiveRun,
+        plan_stage_docs: &[StageDoc],
+        report: DoneReport,
+    ) -> Result<ReportOutcome, OrchestratorError> {
+        RunLifecycle::Git(self).on_run_done(active, plan_stage_docs, report)
+    }
+
+    /// The quiescence timer fired without a `done`: demote to `idle_unreported`.
+    pub fn on_run_idle(&self, active: &mut ActiveRun) -> Result<(), OrchestratorError> {
+        active.run.apply(RunEvent::WentIdle)?;
+        Ok(())
+    }
+}
+
+impl RunLifecycle<'_> {
     /// Consume a build-side agent's `done` report for a run. `plan_stage_docs`
     /// is the owning plan's stage-doc manifest (the caller joins by `plan_id`;
     /// empty for adopted runs and single-doc plans), which routes multi-stage
@@ -183,7 +251,7 @@ impl Orchestrator {
     /// so it reports whenever it finishes a turn — including turns the human
     /// started at a review gate. Such a report moves nothing and leaves no
     /// trace on the run; the caller records it on the conversation.
-    pub fn on_run_done(
+    pub(crate) fn on_run_done(
         &self,
         active: &mut ActiveRun,
         plan_stage_docs: &[StageDoc],
@@ -284,31 +352,15 @@ impl Orchestrator {
         if let Err(illegal) = run_transition(&active.run.state, completed) {
             return Ok(ReportOutcome::OutOfPhase(illegal));
         }
-        // The agent authors the stage's atomic commits; this is only a safety
-        // net (a no-op on a clean tree) — but it stays load-bearing: it
-        // GUARANTEES a committed boundary before the next stage captures HEAD.
-        self.commit_all_with_message(
-            &active.worktree.path,
-            &format!("Build: stage {stage_id} — checkpoint (swept by Build)"),
-        )?;
-        let built_sha = run_git(&active.worktree.path, &["rev-parse", "HEAD"])?
-            .trim()
-            .to_string();
-        // Commit/rev-parse are fallible. Only complete the stage after both
-        // succeeded, otherwise the caller could persist a complete stage with
-        // no durable boundary.
+        let built_sha = self.checkpoint_stage(active, &stage_id)?;
+        // For a Git checkout, persist the stage only after its boundary exists.
         let progress = &mut active.stages[progress_index];
         progress.apply(StageProgressEvent::BuildDone)?;
-        progress.built_sha = Some(built_sha.clone());
-        progress.completion_sha = Some(built_sha);
+        progress.built_sha.clone_from(&built_sha);
+        progress.completion_sha = built_sha;
         progress.invalidation_reason = None;
         progress.publication = crate::run::StagePublication::Local;
         active.run.apply(completed)?;
         Ok(ReportOutcome::Applied)
-    }
-    /// The quiescence timer fired without a `done`: demote to `idle_unreported`.
-    pub fn on_run_idle(&self, active: &mut ActiveRun) -> Result<(), OrchestratorError> {
-        active.run.apply(RunEvent::WentIdle)?;
-        Ok(())
     }
 }

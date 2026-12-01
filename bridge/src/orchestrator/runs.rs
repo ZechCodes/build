@@ -235,7 +235,7 @@ impl ImplementableTask {
     }
 }
 
-use super::reporting::as_merge_failure;
+use super::reporting::{as_merge_failure, RunLifecycle};
 use super::workspace::append_stage_catalog;
 use super::{ActivePlan, Agent, AgentLaunch, AgentTurn, Orchestrator, OrchestratorError};
 
@@ -369,6 +369,23 @@ impl Orchestrator {
             )?),
         }
     }
+    pub fn dispatch_run_stage(
+        &self,
+        active: &mut ActiveRun,
+        plan_stage_docs: &[StageDoc],
+        stage_id: &str,
+        model_override: Option<ModelChoice>,
+    ) -> Result<AgentTurn, OrchestratorError> {
+        RunLifecycle::Git(self).dispatch_run_stage(
+            active,
+            plan_stage_docs,
+            stage_id,
+            model_override,
+        )
+    }
+}
+
+impl RunLifecycle<'_> {
     /// Dispatch one stage's build in a fresh cold session from the between-
     /// stages gate — the run-side successor of the fused `dispatch_stage`. The
     /// sequential gate lives here and is deliberately cross-entity without any
@@ -376,7 +393,7 @@ impl Orchestrator {
     /// checks (1) the plan marks THIS stage `Approved`, and (2) every earlier
     /// stage completed ON THIS RUN (its `StageProgress` is `Completed`). Only
     /// then does it capture `start_sha` and spawn.
-    pub fn dispatch_run_stage(
+    pub(crate) fn dispatch_run_stage(
         &self,
         active: &mut ActiveRun,
         plan_stage_docs: &[StageDoc],
@@ -417,9 +434,7 @@ impl Orchestrator {
 
         // Probe the candidate boundary before mutating the run machine. A
         // vanished/corrupt checkout must leave StageGate intact for recovery.
-        let start_sha = run_git(&active.worktree.path, &["rev-parse", "HEAD"])?
-            .trim()
-            .to_string();
+        let start_sha = self.head_sha(active)?;
         active.run.apply(RunEvent::Dispatch)?;
         // A fresh next stage has no progress record yet; create one (`Building`,
         // pinned to the current HEAD). A record already present keeps its
@@ -427,12 +442,12 @@ impl Orchestrator {
         match active.stage_progress_index(stage_id) {
             Some(existing) => {
                 if active.stages[existing].start_sha.is_none() {
-                    active.stages[existing].start_sha = Some(start_sha);
+                    active.stages[existing].start_sha = start_sha;
                 }
             }
             None => {
                 let mut progress = StageProgress::dispatched(stage_id);
-                progress.start_sha = Some(start_sha);
+                progress.start_sha = start_sha;
                 active.stages.push(progress);
             }
         }
@@ -441,8 +456,9 @@ impl Orchestrator {
             active.model_choice = choice;
         }
         active.last_error = None;
-        let prompt = self.render_run_stage(
-            &self.templates.build_stage,
+        let orch = self.orchestrator();
+        let prompt = orch.render_run_stage(
+            &orch.templates.build_stage,
             active,
             plan_stage_docs,
             doc_index,
@@ -450,6 +466,9 @@ impl Orchestrator {
         );
         Ok(AgentTurn::dispatched(prompt, "build"))
     }
+}
+
+impl Orchestrator {
     /// Submit a batch of diff comments (the run-side `request_changes`): put the
     /// run back to work and hand the caller the turn to deliver. Valid both from
     /// `Review` (agent parked) and `Building` (agent still working).

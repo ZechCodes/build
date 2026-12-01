@@ -3,9 +3,9 @@ use super::runs::{dispatch_single_stage_run, last_commit_subject, orchestrator, 
 use super::workspace::worktree_head;
 use crate::git_fixture::init_repo;
 use crate::mcp::{DoneReport, DoneStatus};
-use crate::orchestrator::{OrchestratorError, ReportOutcome};
+use crate::orchestrator::{ActiveRun, OrchestratorError, ReportOutcome, RunLifecycle};
 use crate::plan::PlanState;
-use crate::run::{RunState, StageProgressState};
+use crate::run::{RunId, RunState, StageProgressState};
 
 pub(super) fn done(status: DoneStatus) -> DoneReport {
     DoneReport::new(status, "summary")
@@ -57,6 +57,43 @@ async fn a_stage_complete_commits_and_completes_the_stage_at_the_gate() {
     );
     assert_eq!(run.last_summary.as_deref(), Some("summary"));
 }
+#[test]
+fn plain_folder_stages_advance_without_commit_boundaries() {
+    let (dir, repo) = init_repo();
+    let orch = orchestrator(&dir, &repo);
+    let store = split_store(&dir);
+    let plan = approved_multi_stage_plan(&orch, &store, "plan-1", 2);
+    let folder = dir.path().join("plain");
+    std::fs::create_dir(&folder).unwrap();
+    let mut run = ActiveRun::workspace_conversation(
+        RunId::new("run-plain"),
+        "plain".to_string(),
+        folder,
+        plan.model_choice.clone(),
+    );
+    run.run.state = RunState::StageGate;
+    let lifecycle = RunLifecycle::PlainFolder(&orch);
+
+    for stage in &plan.stages {
+        lifecycle
+            .dispatch_run_stage(&mut run, &plan.stages, &stage.id, None)
+            .unwrap();
+        assert_eq!(run.run.state, RunState::Building);
+        assert_eq!(
+            lifecycle
+                .on_run_done(&mut run, &plan.stages, done(DoneStatus::Completed))
+                .unwrap(),
+            ReportOutcome::Applied
+        );
+        let progress = run.stage_progress(&stage.id).unwrap();
+        assert_eq!(progress.state, StageProgressState::Completed);
+        assert_eq!(progress.start_sha, None);
+        assert_eq!(progress.built_sha, None);
+        assert_eq!(progress.completion_sha, None);
+    }
+    assert_eq!(run.run.state, RunState::Review);
+}
+
 /// The last stage's Complete opens merge review instead of a stage gate.
 #[tokio::test]
 async fn the_last_stage_complete_opens_review() {

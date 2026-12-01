@@ -1,0 +1,113 @@
+// What the task page's Sub-tasks section asks of the bridge (#1228): Mark
+// later, Promote, Detach and Add sub-task. Each owns its cache writes; the
+// section paints the cache.
+//
+// A placement is optimistic: the child's row in the parent's scoped list,
+// in the project's whole list and in the shared summary changes before the
+// call, and a refusal writes back what those lists held. A detached child
+// keeps its row with its parent cleared, so the section (which reads
+// `childrenOf`) drops it without the list's membership changing under a
+// write that does not own membership.
+//
+// Add sub-task cannot be drawn before the bridge numbers it, so the answer is
+// what lands in the lists, at once and before any read confirms it.
+//
+// Every send rechecks, on the greeting it goes out on, that the bridge has
+// sub-tasks: the section is drawn from the cached record, which can be older
+// than the machine it is speaking to.
+
+import { readCached } from "./localCache.js";
+import { bridgeCapabilities } from "./changeEvents.js";
+import { contextFor, whenGreeted } from "./deviceContexts.js";
+import { tasksAddress, tasksQueryAddress, tasksRecord, writeTasksQueryRecord, writeTasksRecord } from "./trackerCache.js";
+import { nextTaskRead, noteWritten } from "./taskReadOrder.js";
+import { retireTaskContent } from "./taskContentAuthority.js";
+import { writeSummaryTask } from "./taskSummaryCache.js";
+import { wrapTaskMutationCall } from "./taskMutationFence.js";
+
+export const SUBTASK_UPDATE = "Build on this machine does not have sub-tasks yet. Update it to arrange them.";
+export const SUBTASK_UNAVAILABLE = "This machine is unavailable. Try again when it returns.";
+
+const withParent = (task, parentId) => ({ ...task, links: { ...(task.links || {}), parent_task_id: parentId } });
+
+/** What each press asks, and how the child's row reads once it is asked. */
+const PLACEMENTS = Object.freeze({
+  later: { params: { later: true }, patch: (task) => ({ ...task, later: true }) },
+  promote: { params: { later: false }, patch: (task) => ({ ...task, later: false }) },
+  detach: { params: { parent_task_id: null }, patch: (task) => withParent(task, null) },
+});
+
+export const childListParams = (projectId, parentId) => ({ project_id: projectId, parent_task_id: parentId });
+
+export function createSubtaskActions({ deviceId, projectId, parentId, call }) {
+  const scope = { deviceId, projectId };
+  const params = childListParams(projectId, parentId);
+  const lists = [
+    { address: tasksQueryAddress(deviceId, projectId, params), write: (record) => writeTasksQueryRecord(deviceId, projectId, params, record) },
+    { address: tasksAddress(deviceId, projectId), write: (record) => writeTasksRecord(deviceId, projectId, record) },
+  ];
+
+  const readLists = () => Promise.all(lists.map(async (list) => ({ ...list, held: (await readCached(list.address))?.value || null })));
+
+  /** Write `rowsOf(held)` to every list this device holds, and the summary. */
+  function writeLists(held, taskId, rowsOf, summary, as, options) {
+    return Promise.all([
+      ...held.filter((list) => Array.isArray(list.held?.tasks))
+        .map((list) => list.write(tasksRecord(rowsOf(list.held.tasks), list.held.columns, as))),
+      writeSummaryTask(scope, summary, as, options),
+    ]);
+  }
+
+  async function send(method, sent) {
+    const context = contextFor(deviceId);
+    const request = context && await whenGreeted(context, () => {
+      if (bridgeCapabilities(deviceId)?.tasks?.subtasks !== true) throw new Error(SUBTASK_UPDATE);
+      return call(method, sent);
+    });
+    if (!request) throw new Error(SUBTASK_UNAVAILABLE);
+    const answer = await request.sent;
+    if (!request.stands()) throw new Error("This machine's greeting changed while the request was running. Try again.");
+    return answer;
+  }
+
+  const retired = (rows, taskId) => rows.map((task) => (task.id === taskId ? retireTaskContent(task, "header") : task));
+
+  async function place(childId, action) {
+    const placement = PLACEMENTS[action];
+    if (!placement) throw new Error(`Unknown placement: ${action}`);
+    const held = await readLists();
+    const child = held.flatMap((list) => list.held?.tasks || []).find((task) => task.id === childId);
+    if (!child) throw new Error("This sub-task is not in the list any more.");
+    const moved = (rows) => retired(rows.map((task) => (task.id === childId ? placement.patch(task) : task)), childId);
+    const addresses = lists.map((list) => list.address);
+    await writeLists(held, childId, moved, { id: childId, ...placement.patch(child) }, await noteWritten(addresses, [childId]));
+    try {
+      return await send("tasks.update", { task_id: childId, ...placement.params });
+    } catch (error) {
+      const restoredAs = await noteWritten(addresses, [childId]);
+      const was = { id: childId, later: child.later === true, links: child.links || {} };
+      await writeLists(held, childId, (rows) => retired(rows, childId), was, restoredAs);
+      throw error;
+    }
+  }
+
+  async function add(title) {
+    const answer = await send("tasks.create", { project_id: projectId, title, parent_task_id: parentId });
+    const task = answer?.task;
+    if (!task?.id) return answer;
+    const filed = retireTaskContent(withParent(task, task.links?.parent_task_id ?? parentId), "full");
+    const filedAs = await nextTaskRead();
+    const appended = (rows) => [...rows.filter((row) => row.id !== filed.id), filed];
+    await writeLists(await readLists(), filed.id, appended, filed, filedAs, { fullTask: true });
+    return answer;
+  }
+
+  return {
+    /** Mark later, Promote, or Detach one child: `action` is the row's
+     *  `data-subtask-place`. Rejects with the bridge's refusal after putting
+     *  the row back. */
+    place: (childId, action) => wrapTaskMutationCall(deviceId, "tasks.update", () => place(childId, action),
+      { projectId, taskId: childId }),
+    add: (title) => wrapTaskMutationCall(deviceId, "tasks.create", () => add(title)),
+  };
+}

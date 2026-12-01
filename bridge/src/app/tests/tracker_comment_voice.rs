@@ -314,3 +314,23 @@ fn an_agents_comment_keeps_todays_words() {
     assert!(coordinator.ends_with(WATCHER_TAIL), "{coordinator}");
     assert!(!coordinator.contains("not you"), "{coordinator}");
 }
+
+#[test]
+fn a_holder_that_stopped_tracking_leaves_every_tracker_the_full_notice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut held = held(&state_root);
+    let untracked = set_task_tracking(&mut held.state, &held.id, &held.holder.1, false);
+    assert_eq!(untracked["ok"], true, "{untracked:?}");
+
+    let comment = user_comment(&mut held.state, &held.id, None);
+
+    for tracker in [held.watcher.clone(), held.coordinator.clone()] {
+        let body = last_notice(&mut held.state, &tracker).unwrap();
+        assert_eq!(
+            body,
+            format!("New comment {comment} on #1 from the user — {WATCHER_TAIL}"),
+            "nobody tracking holds it, so nobody is told it is someone else's"
+        );
+    }
+}

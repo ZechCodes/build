@@ -7,7 +7,9 @@
 //! The user's comment on a task an agent holds is that agent's to answer. A
 //! `reply_to` naming a comment a tracker wrote makes it that tracker's. With no
 //! agent holding the task there is nobody to answer for the others, so every
-//! tracker keeps the full notice, and an agent's comment is unchanged.
+//! tracker keeps the full notice, and an agent's comment is unchanged. A
+//! holder that stopped tracking hears nothing, so it cannot be the one the
+//! others are told the comment is for.
 //!
 //! Only the WORDS differ per recipient. Who is told, the actor exclusion and
 //! the session-generation check stay in `notify_trackers` and
@@ -34,7 +36,12 @@ impl AppState {
         if write.actor != Actor::User || notice.action != "commented" {
             return None;
         }
-        let holder = write.task.assignee.as_ref()?.agent_id()?;
+        let holder = write
+            .task
+            .assignee
+            .as_ref()?
+            .agent_id()
+            .filter(|holder| write.task.trackers.iter().any(|tracker| tracker == holder))?;
         let comment = write
             .comments
             .iter()

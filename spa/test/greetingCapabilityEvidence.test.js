@@ -5,6 +5,7 @@ import greetingFixture from "../../fixtures/api/v1/session.hello.json";
 import { greetBridge, resetChangeEvents } from "../src/core/changeEvents.js";
 import { readCached, wipeCache } from "../src/core/localCache.js";
 import { compactionSupportAddress } from "../src/core/compactionSupport.js";
+import { subtaskSupportAddress } from "../src/core/taskSubtaskSupport.js";
 import { reviewSupportAddress } from "../src/core/taskReviewSupport.js";
 import { taskWaitingOnSupportAddress, readTaskWaitingOnEverSupported, resetTaskWaitingOnHistory } from "../src/core/taskWaitingOnSupport.js";
 
@@ -13,10 +14,11 @@ const facts = [
   ["compaction", compactionSupportAddress(deviceId), "harnessThresholds"],
   ["reviews", reviewSupportAddress(deviceId), "get"],
   ["prerequisites", taskWaitingOnSupportAddress(deviceId), "waitingOn"],
+  ["sub-tasks", subtaskSupportAddress(deviceId), "listSubtasks"],
 ];
 const greet = (capabilities, api_version = greetingFixture.result.api_version) => greetBridge(async method => method === "session.hello"
   ? { ...greetingFixture.result, api_version, capabilities } : {}, { deviceId, strict: true });
-const capable = () => greet(["compaction.harnessThresholds", "tasks.review.get", "tasks.waitingOn"]);
+const capable = () => greet(["compaction.harnessThresholds", "tasks.review.get", "tasks.waitingOn", "tasks.listSubtasks"]);
 
 beforeEach(async () => {
   resetChangeEvents();

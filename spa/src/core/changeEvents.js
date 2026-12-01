@@ -75,6 +75,7 @@ import { rememberConversationResetSupport } from "./conversationReset.js";
 import { rememberAgentLineageSupport } from "./agentLineageSupport.js";
 import { rememberTaskChecklistSupport } from "./taskChecklistSupport.js";
 import { rememberTaskWaitingOnSupport } from "./taskWaitingOnSupport.js";
+import { rememberSubtaskSupport } from "./taskSubtaskSupport.js";
 import { invalidateTaskWaitingOnBlocks } from "./taskWaitingOnCache.js";
 import { rememberSourceEditSupport } from "./sourceEditSupport.js";
 import { rememberProjectAgentsSupport } from "./projectAgentsCache.js";
@@ -1093,6 +1094,7 @@ function rememberGreetingEvidence(deviceId, greeting, adapter, isCurrent, isHist
   const current = () => isCurrent() && bridgeFor(deviceId)?.adapter === adapter;
   void rememberEnvironmentSupport(deviceId, adapter.capabilities, current, greeting.bridge_epoch ?? null);
   void rememberCompactionSupport(deviceId, adapter.capabilities, current);
+  void rememberSubtaskSupport(deviceId, adapter.capabilities, current);
 }
 
 function acceptCurrentGreeting(current, isCurrent, acceptGreeting, greeting) {

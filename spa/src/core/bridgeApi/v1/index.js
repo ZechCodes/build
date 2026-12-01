@@ -233,6 +233,8 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
       listExcludeAssignee: names.has("tasks.listExcludeAssignee"),
       bodyPrecondition: names.has("tasks.bodyPrecondition"),
       waitingOn: names.has("tasks.waitingOn"),
+      subtasks: names.has("tasks.subtasks"),
+      listSubtasks: names.has("tasks.listSubtasks"),
     },
     secrets: secretCapabilities(names, version),
     compaction: { harnessThresholds: names.has("compaction.harnessThresholds") },

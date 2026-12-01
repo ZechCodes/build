@@ -3991,6 +3991,17 @@ and records one `placed` event (`parent_task_id`, `from_parent_task_id`,
 counts as unread. A parentless `create_task` from an agent other than the
 project's coordinator goes to Later unless it says `later`; the answer names
 where the task went (`placed`: `top_level`, `later` or `sub_task`).
+Tasks filed before that rule get it once: at boot,
+`Store::triage_parentless_into_later` (`bridge/src/store/tracker.rs`, marker
+`tracker_triaged_parentless_into_later` in `meta`, beside
+`end_tracking_on_finished_tasks`) moves into Later every open, parentless,
+required task an agent filed that `Task::is_stray_agent_filing` keeps: not by
+the coordinator (a stored pin, or the coordinator role the task recorded in
+`identities`), not in progress or in review, not assigned to or watched by
+the user, with no unfinished sub-task, and with no unread ask
+(`attention_asked` in the query facts). Each gets `later` and one `placed`
+event by Build with `by: "triage"`; nothing else changes, `updated_at`
+included, so Promote (`later: false`) undoes it.
 `notify_user` on a sub-task watches its top-level ancestor instead
 (`watched_task_id` in the answer); `mention_user` stays on the sub-task, so a
 comment with both watches the ancestor and the sub-task. A Done or closed

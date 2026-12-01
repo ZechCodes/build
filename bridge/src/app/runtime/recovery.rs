@@ -166,6 +166,12 @@ pub(in crate::app) fn load_stored_tasks(
         // Bookkeeping: a store that could not drop them still serves.
         Err(error) => eprintln!("store: ending tracking on finished tasks: {error}"),
     }
+    match store.triage_parentless_into_later() {
+        Ok(0) => {}
+        Ok(triaged) => eprintln!("store: moved {triaged} parentless agent tasks into Later"),
+        // Bookkeeping too: a store that could not triage still serves.
+        Err(error) => eprintln!("store: triaging parentless tasks into Later: {error}"),
+    }
     for source in store
         .review_action_source_paths()
         .map_err(|error| error.to_string())?

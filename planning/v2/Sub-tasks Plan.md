@@ -317,7 +317,9 @@ Implementation: the existing `post_from_build_and_wake` path
 3. Open parentless tasks stay top-level by default. A one-time, reversible
    triage (slice 8) marks as `later` every open, parentless task that was
    created by an agent other than the coordinator, is not assigned to the
-   user, is not watched, and has no unread ask. Each gets one `placed`
+   user, is not watched, and has no unread ask. As built (#1232, review
+   #1233), it also leaves a task in progress or in review, and a task with
+   an unfinished sub-task. Each gets one `placed`
    event by Build with `by: "triage"`, so Promote undoes it and the timeline
    says why. Nothing else is rewritten.
 
@@ -630,6 +632,30 @@ and `Tasks Spec.md` for what it lands.
   are in Later.
 - **Waits on:** S5 (so the Later list exists when items move there), and
   Zech's yes (decision 3).
+- **As built (#1232), departures:**
+  - The event shaping is on `Task` in `src/tracker.rs`
+    (`is_stray_agent_filing`, `triage_into_later`, `TRIAGE_PLACEMENT`),
+    beside `end_tracking`, not in `app/tracker/activity.rs`: the store step
+    runs off the app lock and cannot reach app code. The step itself is
+    `Store::triage_parentless_into_later`, called from `load_stored_tasks`
+    right after `end_tracking_on_finished_tasks`; both now share one
+    `once_per_store` marker helper.
+  - "The coordinator" is read from the store alone: any stored owner's
+    `pinned_agent_id`, or a creator the task's `identities` record with
+    `project_role: coordinator`. Either keeps the task on the board. A pin is
+    matched by id, not by project, so one project's coordinator filing in
+    another is not triaged.
+  - "No unread ask" is `attention_asked` in `tracker_task_query_facts`, the
+    fact S7's `asks_open` counts. In practice it implies watched or assigned
+    to the user, so it adds a safety check rather than new exclusions; the
+    test sets it directly to hold each check on its own.
+  - Tasks filed by Build, and tasks already in Later, are left alone, with
+    no event.
+  - Review #1233: the triage takes only true backlog. A task in progress or
+    in review stays on the board, and so does a task with an unfinished
+    sub-task (open and not Done; read from every open child's
+    `links.parent_task_id`). A parent whose sub-tasks are all finished is
+    backlog like any other.
 
 ## 7. Zech's decisions
 

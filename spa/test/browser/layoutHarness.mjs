@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { createServer } from "vite";
+import { createServer, searchForWorkspaceRoot } from "vite";
 import { chromiumExecutable } from "./chromiumExecutable.mjs";
 
 const spaRoot = fileURLToPath(new URL("../../", import.meta.url));
+const transportSource = fileURLToPath(new URL("../../../transport/js/src/", import.meta.url));
 // The fonts every check measures in, whatever the machine's defaults (fonts.conf).
 const pinnedFonts = fileURLToPath(new URL("./fonts.conf", import.meta.url));
 
@@ -79,8 +80,13 @@ export async function openLayoutSession({
         // import; the dependency optimizer bypasses that shim.
         exclude: ["libsodium-wrappers"],
       },
-      // A test fixture serves a fixed module graph for its lifetime.
-      server: { host: "127.0.0.1", port: 0, watch: null, hmr: false, ws: false },
+      server: {
+        host: "127.0.0.1", port: 0,
+        // A test fixture serves a fixed module graph for its lifetime.
+        watch: null, hmr: false, ws: false,
+        // The linked transport lives outside the SPA's default workspace root.
+        fs: { allow: [searchForWorkspaceRoot(spaRoot), transportSource] },
+      },
     });
     await server.listen();
     browser = browserEndpoint

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { loadBrowserModules, openLayoutSession, withLayoutPage } from "./layoutHarness.mjs";
@@ -68,4 +69,13 @@ it("starts each page with empty storage even at the same layout origin", async (
   } finally {
     await session.close();
   }
+}, 30_000);
+
+it("can load the linked transport even before the SPA module graph", async () => {
+  const entry = fileURLToPath(import.meta.resolve("@build/secure-transport")).replaceAll("\\", "/");
+  const transport = `@fs/${entry.replace(/^\//, "")}`;
+  await withLayoutPage(async ({ page, basePath }) => {
+    await loadBrowserModules(page, { transport }, basePath);
+    expect(await page.evaluate(() => typeof window.__layoutModules.transport.sealSecretUpload)).toBe("function");
+  });
 }, 30_000);

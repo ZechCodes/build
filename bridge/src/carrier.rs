@@ -2178,7 +2178,7 @@ mod intake_tests {
         let dispatched = Arc::new(Mutex::new(Vec::new()));
         let witnessed = Arc::clone(&dispatched);
         let (entered, first_entered) = std::sync::mpsc::channel();
-        let (release, released) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
         let released = Mutex::new(released);
         let clock = crate::timing::FrameClock::new();
         let intake = FrameIntake::with_pool_and_admission(

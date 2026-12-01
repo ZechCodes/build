@@ -255,8 +255,14 @@ parent as a stage, because the PR flow already models it that way
 1. `open_review` should always name `for_task_id`; its description says so.
 2. A coordinator wanting review of a task that is not a PR (a plan, a doc)
    files a sub-task with label `review` under it instead of a top-level task.
-3. Review children are excluded from progress counts and shown as the
-   parent's stage chip ("In review · Review #N approved").
+   As built (S2), such a child counts as a **required** sub-task: the
+   aggregate treats a child as a review only when it has a `review_summary`
+   or `legacy_review` (`bridge/src/store/task_summaries/sql.rs`), so it shows
+   in `required_done/required` and holds back the all-required-done notice.
+   The project agent's prompt says so.
+3. Review children (opened with `open_review` and `for_task_id`) are excluded
+   from progress counts and shown as the parent's stage chip ("In review ·
+   Review #N approved").
 4. A parentless review task (opened without `for_task_id`) stays top-level,
    as a direct ask would.
 
@@ -317,96 +323,122 @@ Implementation: the existing `post_from_build_and_wake` path
 
 ## 4. MCP description text
 
-Replacements, in full, for the parts that change. Wording tests already pin
-descriptions against `notes/task_tools.md` and the delivery templates; the
-slice updates both and the goldens.
+The text as shipped in S4 (#1225, amended after review #1227). Where the
+first draft of this section and the code disagreed, the code won; the
+departures are listed at the end. Wording tests pin descriptions against
+`notes/task_tools.md` and the delivery templates.
 
 **`create_task`**
 
 > File a Build task: a card on your project's board, not an entry in your
-> harness's own todo list. Choose where it goes. A **top-level task** is one
-> direct ask from the user: file one when the user asked for something and no
-> task holds it yet. Work that serves an existing ask is a **sub-task**: pass
-> `parent_task_id`. Something you noticed that nobody needs now is a **later**
-> item: pass `later: true`, with `parent_task_id` when it belongs to a task.
-> File nothing for a step you will finish in this turn; your own todo list is
-> for that. With no parent, a task filed by the project's coordinator is
-> top-level and one filed by any other agent goes to Later unless you pass
-> `later: false`; the answer says where it went. It is filed, not started;
-> assign it to start anyone on it, yourself included. `mention_user` asks the
-> user; `notify_user` is only for a task the user asked to follow, and on a
-> sub-task it watches the top-level task instead.
+> harness's own task or todo list. Choose where it goes. A top-level task is
+> one direct ask from the user: file one when the user asked for something
+> and no task holds it yet. Work that serves an existing ask is a sub-task:
+> pass `parent_task_id`. Something you noticed that nobody needs now is a
+> later item: pass `later: true`, with `parent_task_id` when it belongs to a
+> task. File nothing for a step you will finish in this turn; your own todo
+> list is for that. With no parent, a task filed by the project's
+> coordinator is top-level and one filed by any other agent goes to Later
+> unless you pass `later: false`; the answer says where it went. It is
+> filed, not started; assign it to start anyone on it, yourself included. On
+> a sub-task, notify_user watches the top-level task instead, unless that
+> task is finished. A question in the body alone does not ask the user; pass
+> mention_user: true.
 
-New properties:
+Properties:
 
-> `parent_task_id`: The task this one is part of. Work for an ask goes under
-> the ask; a cycle is refused.
+> `parent_task_id`: The task this one is part of. Work for an ask goes under the ask; a cycle is refused.
 >
-> `later`: Non-essential: the parent can be Done without it, and it waits in
-> the project's Later list. Without a parent, keeps it off the main board.
+> `later` (shared with `place_task`): Non-essential: the parent can be Done without it. It stays out of the board's top-level view until someone promotes it with `place_task`.
 
-**`place_task`** (new)
+**`place_task`**
 
 > Change where a task sits. `parent_task_id` makes it a sub-task of that
-> task; `null` makes it top-level again. `later: true` marks it non-essential
-> (the parent can be Done without it); `later: false` promotes it. Use it when
-> you filed something in the wrong place or the user changes what is
-> required. Name at least one.
+> task; `null` makes it top-level again. `later: true` marks it
+> non-essential (the parent can be Done without it); `later: false` promotes it.
+> Use it when you filed something in the wrong place or the user changes
+> what is required. Name at least one.
 
-**`link_task`**: append "`parent_task_id` here is the older spelling of
-`place_task`."
+**`link_task`**: `parent_task_id` adds "`parent_task_id` here is the older
+spelling of `place_task`."
 
-**`comment_task`**: add after the first sentence:
+**`comment_task`**: after the first sentence:
 
-> When the user comments on a task, its assignee answers. If you only track
-> it, you are woken with a short notice that the comment is not for you;
-> leave the answer to the assignee unless the user replied to you.
+> When the user comments on a task an agent holds, that agent answers. If
+> you only track it, you are woken with a short notice that the comment is
+> not for you; leave the answer to the holder unless the user replied to
+> your comment.
 
-and replace the notify sentence with:
+and after the comment `notify_user` sentence:
 
-> `notify_user` is only for feedback you need from the user; on a sub-task it
-> watches the top-level task. Ask questions about a sub-task on that
-> sub-task with `mention_user`: the user sees it from the parent.
+> On a sub-task, notify_user watches the top-level task instead, unless that
+> task is finished.
 
-**`assign_task`**: add:
+**`assign_task`**: adds "Assigning a sub-task to an agent does not put it in front of the user." Its `notify_user` adds "On a sub-task it watches the top-level task instead, unless that task is finished."
 
-> Assigning a sub-task does not put it in front of the user. The user follows
-> the top-level ask; leave `notify_user` off unless they asked to follow this
-> piece.
+**`track_task`**: adds:
 
-**`track_task`**: add:
+> A comment from the user on a task another agent holds arrives as a short
+> notice that it is not for you; the holder answers it unless the user
+> replied to your comment.
 
-> A comment from the user on a task you track but do not hold arrives as a
-> short notice that it is not for you; the assignee answers it.
+**`open_review`**: "Pass for_task_id naming the open, non-review task this work is for: the review becomes its sub-task, not a separate top-level task."
 
-**`open_review`**: add "Pass `for_task_id` naming the task this work is for:
-the review then shows as that task's review stage instead of a separate card."
-
-**Standing instructions** (`templates/notes/task_tools.md`): replace "Use
+**Standing instructions** (`templates/notes/task_tools.md`) replace "Use
 Build tasks to plan your OWN work too…" and "File a Build task for follow-up
-work you find…" with one section:
+work you find…" with:
 
 > **Where tasks go.** One direct ask from the user is one top-level task.
-> Everything that serves it is a sub-task under it (`parent_task_id`), so the
-> user sees one card with its progress. Something non-essential is `later`:
-> under its task when it belongs to one, parentless otherwise; it waits in
-> the Later list until someone promotes it. Plan your own multi-step work as
-> sub-tasks of the task you hold, assigned to yourself. File nothing for a
-> step you finish this turn. When you are not sure whether something is an
-> ask, it is a sub-task or later.
+> Everything that serves it is a sub-task under it (`parent_task_id`).
+> Something non-essential is `later`: under its task when it belongs to one,
+> parentless otherwise; it stays out of the board's top-level view until
+> someone promotes it with `place_task`. Plan your own multi-step work as
+> sub-tasks of the task you hold, assigned to yourself. File nothing for a step
+> you finish this turn. When you are not sure whether something is an ask, it is
+> a sub-task or later. A
+> parentless task filed by an agent other than the project's coordinator goes to
+> Later: when the user asks you directly in your thread and no task holds it
+> yet, file it with `later: false`. Assign yourself any task you pick up that
+> nobody handed you, too: assigning records the workspace and conversation you
+> are working in onto the task, so what the work is and where it is happening
+> stay together.
 >
-> **Who answers.** When the user comments on a task, its assignee answers.
-> Trackers get a short notice that the comment is not for them and do not
-> reply unless the user replied to them.
+> **Who answers.** When the user comments on a task an agent holds, that agent
+> answers. Other trackers get a short notice that the comment is not for them
+> and do not reply unless the user replied to their comment.
 >
-> **Reaching the user.** The user follows top-level asks. Leave
-> `notify_user` off for sub-tasks; a question on a sub-task uses
-> `mention_user` there and shows on its parent.
+> **Reaching the user.** The user follows top-level asks. Leave `notify_user`
+> off for sub-tasks: `notify_user` on a sub-task watches its top-level task
+> instead, unless that task is finished. A question on a sub-task uses
+> `mention_user` on that sub-task.
 
-`templates/project_agent.md` gains one paragraph: "File one top-level task
-per direct ask the user gives you; break it into sub-tasks you assign. A
-review of a task is its sub-task (`open_review` with `for_task_id`, or a
-sub-task labelled `review`), never a separate top-level task."
+`templates/project_agent.md` gains one paragraph:
+
+> File one top-level task per direct ask the user gives you; break it into
+> sub-tasks you assign. A review of a task is its sub-task: open it with
+> `open_review` and `for_task_id`, never as a separate top-level task. A
+> sub-task that only carries the `review` label counts as a required
+> sub-task.
+
+Departures from the first draft, and why (code at `239b3e908`):
+
+- "Its assignee answers" became "an agent holds … that agent answers": with
+  no agent holding and tracking the task, every tracker gets the full notice,
+  and a `reply_to` naming a tracker's comment makes it that tracker's
+  ("replied to your comment").
+- `notify_user` on a sub-task watches the top-level task "unless that task is
+  finished": a Done or closed ask the user is not already watching is not
+  re-watched; the sub-task is.
+- `open_review` names an "open, non-review task": `for_task_id` is refused
+  otherwise.
+- `create_task` keeps "harness's own task or todo list" (pinned by #190) and
+  the shared `FLAG_SPLIT` wording stays on the templates.
+- Nothing promises UI before it ships: no "Later list" (S6), no "shows on
+  its parent" (S7); later work "stays out of the board's top-level view"
+  (S5).
+- A review filed only by the `review` label is a required sub-task (see 3.5).
+- The note tells a non-coordinator agent to pass `later: false` when the user
+  asked it directly (3.4.5).
 
 ## 5. Security checklist delta
 

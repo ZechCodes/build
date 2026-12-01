@@ -837,8 +837,11 @@ overrides only that one. It says:
 - hand work off by **assigning** the task, not by messaging: an assignment
   delivers the task and starts the agent, and leaves a record on the task that
   a message does not;
-- file a task for follow-up work you find and do not do. A task is cheap and
-  the thing you noticed is otherwise only in your conversation.
+- where tasks go (#1217): one direct ask from the user is one top-level task;
+  work serving it is a sub-task (`parent_task_id`); something non-essential is
+  `later`; a step finished this turn gets no task. A user comment on a task an
+  agent holds is that agent's to answer, and other trackers are told it is not
+  for them. `notify_user` on a sub-task watches its top-level task.
 
 ## Tracking
 

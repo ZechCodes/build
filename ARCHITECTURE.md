@@ -3821,6 +3821,16 @@ just to say they are still working. The shared task-tools note and conversation
 protocol carry this rule; wording tests keep them consistent with the tool
 descriptions and assignment prompts.
 
+The same note (`bridge/templates/notes/task_tools.md`) and the `create_task`,
+`comment_task`, `assign_task`, `track_task` and `open_review` descriptions say
+where a task goes (#1217): one direct ask from the user is one top-level task,
+work serving it is a sub-task, non-essential work is `later`, and a step
+finished this turn gets no task. They say a user comment on a task an agent
+holds is that agent's to answer, and that `notify_user` on a sub-task watches
+its top-level task. The project agent's prompt adds one top-level task per
+ask, with reviews filed under the work they review. Wording only: nothing is
+refused for filing elsewhere.
+
 **A project's agents.** A project's conversation owner (the run
 `project.ensure_conversation` mints over the project's scratch directory)
 holds exactly one pinned coordinator and any number of workers

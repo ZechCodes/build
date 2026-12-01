@@ -1010,7 +1010,7 @@ fn real_claude_session_receives_the_whole_multiline_prompt() {
          \n\
          So the file contains exactly: BUILD-DELIVERED\n";
 
-    let Agent::WarmBuilder(build) = test_build_agent("/tmp/unused-e2e.sock") else {
+    let Agent::WarmBuilder(build) = test_build_agent("/tmp/unused-e2e.sock", dir.path()) else {
         panic!("real agent should be a provider-aware warm TUI");
     };
     let choice = ModelChoice {

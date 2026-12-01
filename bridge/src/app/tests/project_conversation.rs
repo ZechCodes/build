@@ -36,6 +36,41 @@ fn added_project(state: &mut AppState, repo: &Path) -> String {
 }
 
 #[test]
+fn default_app_fixtures_keep_project_scratch_out_of_home_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let draft = dir.path().join("draft");
+    std::fs::create_dir(&draft).unwrap();
+    let worktrees = dir.path().join("worktrees");
+    let rooted = AppState::new(&draft, &worktrees, "main", true, "unused.sock");
+    let mut unrooted = AppState::new_unrooted(&worktrees, "main", true, "unused.sock");
+    let home = std::env::home_dir().unwrap();
+    for state in [&rooted, &unrooted] {
+        assert!(
+            !state.state_root.starts_with(home.join(".build")),
+            "default fixture resolved live state at {}",
+            state.state_root.display()
+        );
+    }
+    assert_ne!(rooted.state_root, unrooted.state_root);
+
+    let rooted_project = rooted.project_at(0).id.clone();
+    let unrooted_project = added_project(&mut unrooted, &draft);
+    for (mut state, project) in [(rooted, rooted_project), (unrooted, unrooted_project)] {
+        let ensured = ensure(&mut state, &project);
+        assert_eq!(ensured["ok"], true, "{ensured:?}");
+        let run_id = ensured["result"]["run_id"].as_str().unwrap();
+        let scratch = state.runs[run_id].worktree.path.clone();
+        assert_eq!(
+            scratch.parent(),
+            Some(state.state_root.join("project-scratch").as_path())
+        );
+        assert!(scratch.is_dir(), "{}", scratch.display());
+        drop(state);
+        assert!(!scratch.exists(), "{}", scratch.display());
+    }
+}
+
+#[test]
 fn project_conversation_owns_a_bridge_scratch_root_and_is_idempotent() {
     let (_repo_home, repo) = init_repo();
     let repo = std::fs::canonicalize(&repo).unwrap();

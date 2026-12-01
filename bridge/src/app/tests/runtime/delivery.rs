@@ -1029,7 +1029,7 @@ fn prepared_agent_spec_carries_the_done_mcp_server_and_the_owner_id() {
     let orch = Orchestrator::new(
         repo,
         directory.path().join("worktrees"),
-        test_build_agent("/tmp/build mcp.sock"),
+        test_build_agent("/tmp/build mcp.sock", directory.path()),
         Templates::default(),
         test_bridge_exe(),
     );

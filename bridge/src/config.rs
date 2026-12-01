@@ -221,6 +221,27 @@ fn validate_dev_path(name: &str, path: &Path, prod: &Path) -> Result<(), String>
     Ok(())
 }
 
+#[cfg(test)]
+pub(crate) fn assert_test_state_path(path: &Path) {
+    if let Some(home) = std::env::home_dir() {
+        assert_state_path_outside_home(path, &home);
+    }
+}
+
+#[cfg(test)]
+fn assert_state_path_outside_home(path: &Path, home: &Path) {
+    let path = canonicalize_state_path(path).expect("resolve test state path");
+    for root in [home.join(".build"), home.join(".local/state/build-dev")] {
+        let root = canonicalize_state_path(&root).expect("resolve home state root");
+        assert!(
+            !path.starts_with(&root),
+            "bridge test state path {} is inside home state root {}",
+            path.display(),
+            root.display()
+        );
+    }
+}
+
 /// Resolve existing symlinks in order, retaining missing components for a fresh
 /// installation. Resolving `..` only after symlinks prevents alias/../ escapes.
 fn canonicalize_state_path(path: &Path) -> io::Result<PathBuf> {
@@ -281,6 +302,22 @@ fn symlink_target(path: &Path) -> io::Result<Option<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn test_state_guard_rejects_symlinks_into_home_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        for (leaf, alias) in [(".build", "prod"), (".local/state/build-dev", "dev")] {
+            let alias = dir.path().join(alias);
+            std::os::unix::fs::symlink(home.join(leaf), &alias).unwrap();
+            let path = alias.join("project-scratch");
+            let panic = std::panic::catch_unwind(|| assert_state_path_outside_home(&path, &home))
+                .expect_err("the test guard must reject a path into home state");
+            let message = panic.downcast_ref::<String>().unwrap();
+            assert!(message.contains("is inside home state root"), "{message}");
+        }
+    }
 
     fn no_env(_: &str) -> Option<String> {
         None

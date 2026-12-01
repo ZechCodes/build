@@ -413,6 +413,7 @@ pub(crate) fn expand_tilde(path: &str) -> std::path::PathBuf {
 /// The default state root for constructors without an explicit
 /// [`HarnessContext`]. A task store must share this parent; attaching one never
 /// changes the root.
+#[cfg(not(test))]
 pub(in crate::app) fn default_state_root() -> std::path::PathBuf {
     expand_tilde("~/.build")
 }

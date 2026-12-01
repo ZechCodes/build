@@ -188,8 +188,8 @@ use crate::templates::Templates;
 use captures::RouteRecorded;
 pub use captures::RoutedCapture;
 pub use config::ConfigError;
+use config::DEFAULT_HARNESS;
 pub(crate) use config::{announce_isolation_downgrade, expand_tilde};
-use config::{default_state_root, DEFAULT_HARNESS};
 #[cfg(test)]
 use config::{read_config, ConfigPersistStep};
 pub(crate) use fs::MOVED_SOURCE;
@@ -677,6 +677,9 @@ pub struct AppState {
     /// this mutex is exactly when the counters are needed, so the frame reads
     /// them off the clock its own timer holds.
     frame_clock: Arc<FrameClock>,
+    /// Keeps the default fixture's state alive for the app's lifetime.
+    #[cfg(test)]
+    _test_state_dir: Option<tempfile::TempDir>,
 }
 
 impl AppState {
@@ -687,14 +690,39 @@ impl AppState {
         qa_agent: bool,
         mcp_socket: impl Into<String>,
     ) -> Self {
-        let context = HarnessContext::resolved(mcp_socket.into().into(), default_state_root())
-            .expect("resolve the default harness context");
-        Self::new_with_context(
+        Self::new_with_default_context(
             Some(repo_path.into()),
             worktrees_root.into(),
             base_branch.into(),
             qa_agent,
+            mcp_socket.into(),
+        )
+    }
+
+    fn new_with_default_context(
+        repo_path: Option<std::path::PathBuf>,
+        worktrees_root: std::path::PathBuf,
+        base_branch: String,
+        qa_agent: bool,
+        mcp_socket: String,
+    ) -> Self {
+        #[cfg(test)]
+        let test_state_dir = tempfile::tempdir().expect("create isolated app state");
+        #[cfg(test)]
+        let state_root = test_state_dir.path().to_path_buf();
+        #[cfg(not(test))]
+        let state_root = config::default_state_root();
+
+        let context = HarnessContext::resolved(mcp_socket.into(), state_root)
+            .expect("resolve the default harness context");
+        Self::new_with_context(
+            repo_path,
+            worktrees_root,
+            base_branch,
+            qa_agent,
             context,
+            #[cfg(test)]
+            Some(test_state_dir),
         )
     }
 
@@ -711,6 +739,8 @@ impl AppState {
             base_branch.into(),
             qa_agent,
             context,
+            #[cfg(test)]
+            None,
         )
     }
 
@@ -720,7 +750,11 @@ impl AppState {
         base_branch: String,
         qa_agent: bool,
         context: HarnessContext,
+        #[cfg(test)] test_state_dir: Option<tempfile::TempDir>,
     ) -> Self {
+        #[cfg(test)]
+        crate::config::assert_test_state_path(&context.state_root);
+
         let harness = if qa_agent { "QA agent" } else { "Claude Code" }.to_string();
         let session_locator_factory: SessionLocatorFactory = if qa_agent {
             Arc::new(|_, _| None)
@@ -904,6 +938,8 @@ impl AppState {
             watchers,
             facts_handle,
             frame_clock: FrameClock::new(),
+            #[cfg(test)]
+            _test_state_dir: test_state_dir,
         };
         if let Some(repo_path) = repo_path {
             state.add_project(repo_path, base_branch);
@@ -921,14 +957,12 @@ impl AppState {
         qa_agent: bool,
         mcp_socket: impl Into<String>,
     ) -> Self {
-        let context = HarnessContext::resolved(mcp_socket.into().into(), default_state_root())
-            .expect("resolve the default harness context");
-        Self::new_with_context(
+        Self::new_with_default_context(
             None,
             worktrees_root.into(),
             base_branch.into(),
             qa_agent,
-            context,
+            mcp_socket.into(),
         )
     }
 
@@ -944,6 +978,8 @@ impl AppState {
             base_branch.into(),
             qa_agent,
             context,
+            #[cfg(test)]
+            None,
         )
     }
 

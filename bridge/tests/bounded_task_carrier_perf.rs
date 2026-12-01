@@ -1,10 +1,9 @@
 //! Serial production-profile task-read gate through encrypted carrier admission.
 #![cfg(feature = "testing")]
-mod project_bridge;
 use build_bridge::app::AppState;
 use build_bridge::carrier::testing::{client_request, session_init, ChannelWire};
 use build_bridge::carrier::{FrameIntake, SessionSender};
-use build_bridge::harness::HarnessContext;
+use build_bridge::harness::{installed::Readings, HarnessContext};
 use build_bridge::tracker::{Actor, Task};
 use build_bridge::transport;
 use rusqlite::Connection;
@@ -12,6 +11,8 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+// Two replies cover both the first and the repeated request.
+const CONTENT_SAMPLES: usize = 2;
 const SAMPLES: usize = 100;
 const CEILING: Duration = Duration::from_millis(100);
 
@@ -31,7 +32,7 @@ fn repository(root: &Path) -> std::path::PathBuf {
     std::fs::canonicalize(path).unwrap()
 }
 fn seed(store: &build_bridge::store::Store, project: &str, count: usize) {
-    for number in 1..=count {
+    let drafts = (1..=count).map(|number| {
         let mut task = Task::drafted(
             project,
             &format!("Task {number}"),
@@ -41,8 +42,12 @@ fn seed(store: &build_bridge::store::Store, project: &str, count: usize) {
         task.number = number as u64;
         task.labels = vec!["duplicate".into(), format!("label-{:03}", number % 130)];
         task.body = "body omitted from every summary".repeat(200);
-        let saved = store.create_tracker_task(task, &[]).unwrap();
-        assert_eq!(saved.number, number as u64);
+        task
+    });
+    let saved = store.seed_tracker_tasks_for_test(drafts).unwrap();
+    assert_eq!(saved.len(), count);
+    for (index, task) in saved.iter().enumerate() {
+        assert_eq!(task.number, (index + 1) as u64);
     }
 }
 
@@ -141,6 +146,7 @@ impl Fixture {
                 .unwrap();
         let mut app =
             AppState::new_unrooted_configured(root.path().join("worktrees"), "main", true, context)
+                .with_cli_readings(Readings::inert())
                 .with_config(root.path().join("config.json"))
                 .unwrap()
                 .with_task_store(root.path().join("store"))
@@ -237,15 +243,16 @@ impl Fixture {
         scenario: usize,
         method: &str,
         params: Value,
+        sample_count: usize,
     ) -> Result<(Vec<Duration>, usize, usize), String> {
         let mut times = Vec::new();
         let mut max_bytes = 0;
         let mut rows = 0;
-        for sample in 0..SAMPLES {
+        for sample in 0..sample_count {
             let started = Instant::now();
             let response = tokio::time::timeout(
                 Duration::from_secs(5),
-                self.read(scenario * SAMPLES + sample, method, params.clone()),
+                self.read(scenario * sample_count + sample, method, params.clone()),
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -469,8 +476,6 @@ fn reports_and_accepts_exact_latency_and_byte_limits() {
 
 #[tokio::test]
 async fn rejects_early_oversized_sample_when_final_sample_is_small() {
-    let tools = tempfile::tempdir().unwrap();
-    std::env::set_var("PATH", project_bridge::private_path(tools.path()));
     let mut fixture = Fixture::new(1);
     let oversized = json!({"tasks":[{"number":1}],"padding":"x".repeat(1_048_576)});
     let expected_bytes = serde_json::to_vec(&oversized).unwrap().len();
@@ -498,10 +503,10 @@ async fn rejects_early_oversized_sample_when_final_sample_is_small() {
         .unwrap();
     fixture.wire.outbound.try_recv().unwrap();
     let samples = fixture
-        .samples(0, "carrier.syntheticBytes", json!({}))
+        .samples(0, "carrier.syntheticBytes", json!({}), CONTENT_SAMPLES)
         .await
         .unwrap();
-    assert_eq!(samples.0.len(), SAMPLES);
+    assert_eq!(samples.0.len(), CONTENT_SAMPLES);
     assert_eq!(
         samples.1, expected_bytes,
         "retain the largest sample, not the last"
@@ -556,8 +561,6 @@ fn rejects_empty_or_out_of_order_carrier_results_before_timing_aggregation() {
 
 #[tokio::test]
 async fn seeded_carrier_fixture_has_materialized_tasks_and_choices() {
-    let tools = tempfile::tempdir().unwrap();
-    std::env::set_var("PATH", project_bridge::private_path(tools.path()));
     let fixture = Fixture::new(3);
     let project = std::fs::canonicalize(fixture.root.path().join("repo")).unwrap();
     let rows = fixture
@@ -586,10 +589,7 @@ async fn seeded_carrier_fixture_has_materialized_tasks_and_choices() {
     );
 }
 
-async fn collect_carrier_results() -> Vec<ScenarioResult> {
-    let tools = tempfile::tempdir().unwrap();
-    // This standalone test process must never discover installed provider CLIs.
-    std::env::set_var("PATH", project_bridge::private_path(tools.path()));
+async fn collect_carrier_results(sample_count: usize) -> Vec<ScenarioResult> {
     let mut results = Vec::new();
     for count in [1, 100, 5000] {
         let mut fixture = Fixture::new(count);
@@ -607,7 +607,9 @@ async fn collect_carrier_results() -> Vec<ScenarioResult> {
                 tasks: count,
                 scenario,
                 method,
-                result: fixture.samples(scenario, method, params).await,
+                result: fixture
+                    .samples(scenario, method, params, sample_count)
+                    .await,
             });
         }
         release.send(()).unwrap();
@@ -618,11 +620,15 @@ async fn collect_carrier_results() -> Vec<ScenarioResult> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bounded_reads_carrier_contents_and_bytes_with_both_locks_held() {
-    report_results(collect_carrier_results().await, |line| println!("{line}"));
+    report_results(collect_carrier_results(CONTENT_SAMPLES).await, |line| {
+        println!("{line}")
+    });
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "timing: release-profile isolated latency gate; see timing.yml"]
 async fn bounded_reads_carrier_max_and_p99_with_both_locks_held() {
-    report_latency_results(collect_carrier_results().await, |line| println!("{line}"));
+    report_latency_results(collect_carrier_results(SAMPLES).await, |line| {
+        println!("{line}")
+    });
 }

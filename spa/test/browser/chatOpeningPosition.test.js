@@ -282,8 +282,9 @@ it.each([
 ])("lands at the bottom with no New line while the $label cursor is below the cached window, and stays there", async ({ cursor }) => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
+    await page.clock.install();
     await reloadLongChat(page, basePath, cursor);
-    await page.waitForTimeout(OPENING_READ_WAIT_MS + 500);
+    await page.clock.fastForward(OPENING_READ_WAIT_MS + 500);
     const settled = await longPosition(page);
     expect(settled.bottomGap).toBeLessThanOrEqual(1);
     expect(settled.lines).toBe(0);

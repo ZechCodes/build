@@ -214,16 +214,27 @@ fn verify_lowered_hard_policy(scratch: &Path, hard: libc::rlim_t) {
 
 fn verify_child_limits(scratch: &Path, soft: libc::rlim_t, hard: libc::rlim_t) {
     let report = scratch.join("changed-limits");
-    assert!(command("/bin/sh").args(["-c", REPORT, "fixture"]).arg(&report).status().unwrap().success());
+    assert!(command("/bin/sh")
+        .args(["-c", REPORT, "fixture"])
+        .arg(&report)
+        .status()
+        .unwrap()
+        .success());
     let text = fs::read_to_string(report).unwrap();
-    let row = text.lines().find(|line| line.starts_with("Max core file size")).unwrap();
+    let row = text
+        .lines()
+        .find(|line| line.starts_with("Max core file size"))
+        .unwrap();
     let values: Vec<_> = row.split_whitespace().collect();
     assert_eq!(&values[4..6], &[soft.to_string(), hard.to_string()]);
     assert_eq!(text.lines().last().unwrap(), FILTER);
 }
 
 fn set_limits(soft: libc::rlim_t, hard: libc::rlim_t) {
-    let limit = libc::rlimit { rlim_cur: soft, rlim_max: hard };
+    let limit = libc::rlimit {
+        rlim_cur: soft,
+        rlim_max: hard,
+    };
     // SAFETY: only this disposable test actor's limits change; the structure is valid.
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) }, 0);
 }

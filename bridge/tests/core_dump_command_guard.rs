@@ -14,14 +14,22 @@ fn rust_sources(root: &Path, files: &mut Vec<std::path::PathBuf>) {
 }
 
 fn test_only_source(path: &Path) -> bool {
-    path.components().any(|part| { let name = part.as_os_str().to_string_lossy(); name == "tests" || name == "tests.rs" || name.ends_with("_tests.rs") || name == "test_fixture.rs" })
-        || path.starts_with("git_fixture")
+    path.components().any(|part| {
+        let name = part.as_os_str().to_string_lossy();
+        name == "tests"
+            || name == "tests.rs"
+            || name.ends_with("_tests.rs")
+            || name == "test_fixture.rs"
+    }) || path.starts_with("git_fixture")
         || path == Path::new("git_fixture.rs")
         || path == Path::new("harness/claude_compaction/children.rs")
 }
 
 fn raw_constructors(source: &str) -> usize {
-    let compact: String = source.chars().filter(|character| !character.is_whitespace()).collect();
+    let compact: String = source
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
     compact.matches("Command::new(").count()
 }
 
@@ -44,7 +52,10 @@ fn bridge_commands_cannot_bypass_core_policy_restoration() {
         }
     }
     violations.sort();
-    assert!(violations.is_empty(), "use core_dump::command, including Command::from for tokio: {violations:?}");
+    assert!(
+        violations.is_empty(),
+        "use core_dump::command, including Command::from for tokio: {violations:?}"
+    );
 }
 
 #[test]

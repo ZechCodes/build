@@ -1190,7 +1190,7 @@ mod tests {
         // Negative control: the same executable must be unavailable without
         // its directory on the daemon's PATH.
         for (mode, path) in [("present", with_fixture.as_str()), ("missing", &inherited)] {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = crate::core_dump::command(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
                     "pty::tests::resolves_the_binary_through_the_daemon_path",

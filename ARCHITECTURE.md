@@ -134,34 +134,52 @@ CLI version probes: they drop a parent agent's session markers
 
 On Linux, `core_dump.rs` captures the launcher's core limit and dump filter
 before the main runtime starts, then sets the daemon's soft `RLIMIT_CORE` to
-zero and `/proc/self/coredump_filter` to zero. The hard limit and dumpability
-stay unchanged: deploy verification and self-update must still open the running
-bridge through `/proc/<pid>/exe`. Startup fails before reading credentials if
-the policy cannot be installed. Ordinary command constructors force fork, and
-an allocation-free `pthread_atfork` child hook restores the captured limit and
-filter (opening its proc descriptor before clearing dumpability changes its
-ownership). This also covers portable-pty's existing pre-exec fork and libgit2's
-fork without modifying either dependency. The hook first makes the child
-non-dumpable while it still holds inherited daemon memory; exec resets that
-flag. A child that never execs keeps its inherited memory protected and its
-original limits, without running Rust cleanup in the hook.
+`min(1, hard)` and `/proc/self/coredump_filter` to zero. The hard limit and
+dumpability stay unchanged: deploy verification and self-update must still
+open the running bridge through `/proc/<pid>/exe`. A launch hard limit of zero
+keeps the soft limit at zero and produces a startup warning, rather than
+failing with `EINVAL`. Other policy installation errors fail startup before
+credential reads.
 
-Connector spawns use a scoped, const thread-local marker to skip ordinary-child
-restoration, keeping the daemon's restricted policy across fork. Their own
-pre-exec hook sets both core limits and the dump filter to zero. The marker is
-reset even when spawn fails, and concurrent ordinary spawns keep their own
-thread's policy. File-based kernel cores are disabled by the limit;
-Linux piped collectors bypass that limit, but the zero filter excludes memory
-mappings from their ELF cores. ELF notes, including registers and process
-metadata, remain possible; this is not a guarantee against register fragments,
-privileged memory capture, a same-user debugger or operator-created archives.
-The connector credential is zeroized on drop and lives only in the owner-only
-runtime file and private assignment state; SQLite backups exclude runtime files.
-Hosted capability is Linux x86_64/aarch64 only (`http/hosted.rs::CAPABLE`).
-macOS and Windows cannot acquire hosted credentials or start a connector; no
-platform-wide dump policy is added there. A future macOS implementation needs
-`RLIMIT_CORE=0` and child restoration; Windows needs a separately tested crash
-reporting policy before advertising hosted capability.
+Ordinary command constructors force fork, and an allocation-free
+`pthread_atfork` child hook restores the captured limit/filter. It opens its
+proc filter before clearing child dumpability changes ownership, then uses raw
+`getrlimit` to clamp both restored limits to the current hard limit. This also
+handles an operator lowering the bridge's hard limit after startup. Existing
+portable-pty and libgit2 fork paths need no dependency changes. The child stays
+non-dumpable while it holds inherited daemon memory; exec resets that flag. A
+child that never execs keeps that memory protected and its restored limits,
+without allocation, locks or logging in the hook. The committed
+`core_dump_command_guard` test prevents raw command construction outside the
+protected factory in production sources.
+
+Connector spawns use a scoped const-TLS marker to skip ordinary restoration,
+keeping the daemon policy across fork. Their own pre-exec hook sets both core
+limits to `min(1, current hard)` and the dump filter to zero. Marker cleanup
+runs even when spawn fails; concurrent ordinary forks use their own thread's
+policy.
+
+Exactly 1 is Linux's recursion sentinel: the kernel aborts a piped dump before
+writing any ELF bytes. For file cores, 1 is below the ELF minimum, so no core
+is written. For pipes the kernel otherwise ignores the size limit and passes
+it to the collector as `%c`; systemd-coredump honours the soft limit. Filter
+zero remains a second layer excluding normal memory mappings. Residuals are:
+
+1. Same-user ptrace, `gcore` or `/proc/<pid>/mem` against the still-dumpable
+   bridge, depending on Yama policy.
+2. Root or operator capture.
+3. A launch hard limit of zero: soft can only be zero, so a collector ignoring
+   `%c` may still receive ELF notes containing register-held credential bytes.
+4. Kernel socket-mode collectors (`core_pattern=@…`), where the limit-1 abort
+   remains unconfirmed; systemd-coredump honours the limit, and filter zero
+   still excludes normal memory mappings.
+
+The connector credential and serialized inputs are zeroized on drop; the
+owner-only runtime file holds the current credential while needed. SQLite
+backups exclude runtime files. Hosted capability remains Linux x86_64/aarch64
+only (`http/hosted.rs::CAPABLE`). macOS/Windows have no legitimate hosted
+assignment or connector path; equivalent platform-specific crash protection
+and child-inheritance evidence are required before enabling that capability.
 
 ### Secret runtime command
 

@@ -54,7 +54,10 @@ async fn run_core_policy_fixture(zero_hard: bool) {
             "--nocapture",
         ])
         .env("CONNECTOR_CORE_FIXTURE", temp.path())
-        .env("CONNECTOR_CORE_ZERO_HARD", if zero_hard { "1" } else { "0" })
+        .env(
+            "CONNECTOR_CORE_ZERO_HARD",
+            if zero_hard { "1" } else { "0" },
+        )
         .output()
         .await
         .unwrap();
@@ -70,7 +73,10 @@ async fn run_core_policy_fixture(zero_hard: bool) {
 async fn connector_core_policy_fixture() {
     let zero_hard = std::env::var("CONNECTOR_CORE_ZERO_HARD").unwrap() == "1";
     if zero_hard {
-        let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        let limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         // SAFETY: only this disposable test actor's limits change; limit is valid.
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) }, 0);
     }

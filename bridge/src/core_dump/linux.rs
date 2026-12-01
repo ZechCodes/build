@@ -57,12 +57,16 @@ fn install_once() -> Result<(), ()> {
         return Err(());
     }
     let restricted = libc::rlimit {
-        rlim_cur: 0,
+        // Linux aborts piped cores at exactly 1; zero alone only restricts file cores.
+        rlim_cur: 1.min(limit.rlim_max),
         rlim_max: limit.rlim_max,
     };
     // SAFETY: setrlimit reads the valid structure; the hard limit is unchanged.
     if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &restricted) } != 0 || !set_filter(b"0") {
         return Err(());
+    }
+    if limit.rlim_max == 0 {
+        crate::logline::say("credential core-dump protection: hard RLIMIT_CORE is 0; pipe collectors ignoring %c may retain ELF notes");
     }
     Ok(())
 }
@@ -81,8 +85,8 @@ extern "C" fn restore_child() {
     // SAFETY: raw syscalls only, with immutable data. No allocation, locks or logging.
     let restored = unsafe {
         fd >= 0
-            && libc::prctl(libc::PR_SET_DUMPABLE, 0) == 0
-            && libc::setrlimit(libc::RLIMIT_CORE, &inherited.limit) == 0
+            && libc::prctl(libc::PR_SET_DUMPABLE, 0 as libc::c_ulong) == 0
+            && restore_limit(&inherited.limit)
     } && write_filter(fd, &inherited.filter[..inherited.filter_len]);
     if !restored {
         // SAFETY: fail closed without Rust cleanup or returning to the fork caller.
@@ -92,12 +96,35 @@ extern "C" fn restore_child() {
     }
 }
 
-/// Called only from the connector's pre-exec hook, with the daemon policy inherited.
-pub(crate) fn protect_connector() -> bool {
-    let limit = libc::rlimit {
+fn restore_limit(original: &libc::rlimit) -> bool {
+    let mut current = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
     };
+    // SAFETY: getrlimit writes only to the valid local structure; no allocation or locks.
+    if unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut current) } != 0 {
+        return false;
+    }
+    let limit = libc::rlimit {
+        rlim_cur: original.rlim_cur.min(current.rlim_max),
+        rlim_max: original.rlim_max.min(current.rlim_max),
+    };
+    // SAFETY: setrlimit reads the valid local limit and never raises the current hard limit.
+    unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) == 0 }
+}
+
+/// Called only from the connector's pre-exec hook, with the daemon policy inherited.
+pub(crate) fn protect_connector() -> bool {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes only to the valid local structure; no allocation or locks.
+    if unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) } != 0 {
+        return false;
+    }
+    limit.rlim_max = 1.min(limit.rlim_max);
+    limit.rlim_cur = limit.rlim_max;
     // SAFETY: setrlimit reads only the valid local structure; no allocation or locks.
     unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) == 0 && set_filter(b"0") }
 }

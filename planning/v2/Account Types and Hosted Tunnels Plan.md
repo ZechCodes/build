@@ -80,28 +80,34 @@ Slice 6 must prove the pinned binary honors **local** ingress with `--token-file
 
 The Linux implementation selects the loopback TLS fallback. The pinned 2026.11.2 binary loaded the local Unix rules with a synthetic token file and forwarded REST and SSE, but its HTTP/2 WebSocket path lacked an origin URL host. With a JSON credential file and a bridge-local TLS CA, the same binary forwarded REST, incremental SSE and bidirectional WebSocket data, preserved the exact Host and verified origin SNI. The loopback mock edge uses no Cloudflare account.
 
-**Core policy (#1235).** Before runtime startup on Linux, capture the original
-core limit/filter, set the bridge's soft `RLIMIT_CORE=0`, preserve its hard limit
-and dumpability, and set `coredump_filter=0`. Keeping dumpability preserves
-`buildctl`'s executable hash verification and self-update's `/proc/<pid>/exe`
-backup. Bridge-owned ordinary command constructors force fork. An
-async-signal-safe atfork child hook first clears child dumpability, then
-restores the captured limits/filter; exec resets dumpability after discarding
-the inherited bridge memory. The existing portable-pty and libgit2 fork paths
-use that hook without dependency patches. A fork that never execs retains
-non-dumpability and the original core limits/filter. A scoped const-TLS marker
-exempts connector forks from restoration, preserving the daemon policy until
-connector pre-exec sets hard+soft zero core limits and filter zero. Ordinary
-restoration opens its proc filter before changing its ownership with the
-dumpability flag; it closes the descriptor before returning. Any setup error
-fails startup/spawn before credential use. The limit prevents file-based kernel
-cores; piped collectors bypass it, but filter zero excludes memory mappings.
-ELF notes (registers/metadata) remain possible. Same-user/privileged capture and
-operator archives are outside this control. Credentials and serialized buffers
-are zeroized on drop; Build's SQLite backup does not copy hosted runtime inputs.
-Hosted capability remains false on macOS/Windows (`bridge/src/http/hosted.rs`,
-`CAPABLE`); neither can acquire a legitimate hosted credential or launch this
-Linux-only connector. Future support must supply equivalent platform evidence.
+**Core policy (#1235, gating correction #1238).** Before runtime startup on
+Linux, capture the original core limit/filter, set bridge soft
+`RLIMIT_CORE=min(1, hard)`, preserve hard limit/dumpability, and set
+`coredump_filter=0`. Keeping dumpability preserves executable hash verification
+and self-update's `/proc/<pid>/exe` backup. A zero launch hard limit retains
+soft zero and emits a startup warning. Ordinary command constructors force
+fork; the committed constructor guard prevents new bypasses. The
+async-signal-safe atfork hook opens its proc filter, clears child dumpability,
+then restores captured limits clamped to the current hard limit and restores
+the filter. This handles a hard limit lowered after startup. Exec discards
+inherited daemon memory and resets dumpability; a fork without exec retains
+non-dumpability. Existing portable-pty and libgit2 fork paths need no patches.
+A scoped const-TLS marker exempts connector forks from restoration, keeping the
+daemon policy until connector pre-exec sets both core limits to
+`min(1, current hard)` and filter zero. The marker resets after failed spawns.
+
+Linux aborts piped cores at exactly 1 (the recursion sentinel), before writing
+any ELF bytes. A file core with limit 1 is below the ELF minimum and writes
+nothing. For pipes, the kernel otherwise ignores the size limit and passes it
+as `%c`; systemd-coredump honours the soft limit. Filter zero is the second
+layer. The residuals are same-user ptrace/gcore/proc-memory capture against the
+still-dumpable bridge (Yama-dependent), root/operator capture, launch hard
+limit zero with a collector ignoring `%c`, and unconfirmed sentinel behaviour
+for kernel socket-mode collectors (`core_pattern=@…`). See the checklist for
+the exact scope and #1238's conditional 10/10 row-3 assessment. Credentials and
+serialized inputs are zeroized on drop; SQLite backup excludes runtime inputs.
+Hosted capability stays false on macOS/Windows (`bridge/src/http/hosted.rs`,
+`CAPABLE`); enabling it requires equivalent platform evidence.
 
 The official binary can apply an edge configuration push even when the connector starts with the local credential file and bridge-written rules. The supervisor consumes the pinned binary's structured configuration-applied message privately, kills and reaps the child, withdraws the endpoint, and quarantines that assignment generation across daemon restarts. The mock-edge exercise pushes replacement ingress, waits for the supervised edge transport to close, and checks the replacement origin receives no connection. A request can race between the connector applying a push and the bridge observing the message and killing the child. That window is subject to process and pipe scheduling. Confining the child's outbound destinations is a follow-up.
 

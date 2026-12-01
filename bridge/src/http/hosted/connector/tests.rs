@@ -36,6 +36,15 @@ fn hosted_credential_marker_is_absent_from_backup_and_retired_runtime() {
 
 #[tokio::test]
 async fn hosted_connector_core_policy_survives_exec_and_cannot_be_raised() {
+    run_core_policy_fixture(false).await;
+}
+
+#[tokio::test]
+async fn hosted_connector_core_policy_accepts_zero_launch_hard_limit() {
+    run_core_policy_fixture(true).await;
+}
+
+async fn run_core_policy_fixture(zero_hard: bool) {
     let temp = tempfile::tempdir().unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
@@ -45,6 +54,7 @@ async fn hosted_connector_core_policy_survives_exec_and_cannot_be_raised() {
             "--nocapture",
         ])
         .env("CONNECTOR_CORE_FIXTURE", temp.path())
+        .env("CONNECTOR_CORE_ZERO_HARD", if zero_hard { "1" } else { "0" })
         .output()
         .await
         .unwrap();
@@ -58,6 +68,12 @@ async fn hosted_connector_core_policy_survives_exec_and_cannot_be_raised() {
 #[tokio::test]
 #[ignore = "isolated child of hosted_connector_core_policy_survives_exec_and_cannot_be_raised"]
 async fn connector_core_policy_fixture() {
+    let zero_hard = std::env::var("CONNECTOR_CORE_ZERO_HARD").unwrap() == "1";
+    if zero_hard {
+        let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: only this disposable test actor's limits change; limit is valid.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) }, 0);
+    }
     let directory = std::env::var_os("CONNECTOR_CORE_FIXTURE").unwrap();
     let temp = Path::new(&directory);
     let ordinary_before = crate::core_dump::command("/bin/sh")
@@ -76,7 +92,7 @@ async fn connector_core_policy_fixture() {
             r#"
         cat /proc/self/limits > "$1"
         cat /proc/self/coredump_filter >> "$1"
-        if ulimit -c 1 2>/dev/null; then printf 'raised\n' >> "$1"; fi
+        if ulimit -c 2 2>/dev/null; then printf 'raised\n' >> "$1"; fi
         printf '%s\n' '{"message":"Registered tunnel connection"}' >&2
         exec /bin/sleep 3600
     "#,
@@ -92,7 +108,8 @@ async fn connector_core_policy_fixture() {
         .find(|line| line.starts_with("Max core file size"))
         .unwrap();
     let values: Vec<_> = row.split_whitespace().collect();
-    assert_eq!(&values[4..6], &["0", "0"]);
+    let expected = if zero_hard { "0" } else { "1" };
+    assert_eq!(&values[4..6], &[expected, expected]);
     assert_eq!(text.lines().last().unwrap(), "00000000");
     assert!(!text.contains("raised"));
     assert!(RunningConnector::start(Command::new(temp.join("missing-connector"))).is_err());

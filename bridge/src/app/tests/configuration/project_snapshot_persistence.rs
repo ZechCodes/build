@@ -63,6 +63,25 @@ fn assert_committed_after_later_success(state: &mut AppState, before: &Value) {
 
 #[test]
 fn failed_project_configuration_edits_never_reappear_after_later_success() {
+    let (directory, repository) = init_repo();
+    let second = init_repo_named(directory.path(), "second");
+    let mut state = configured_project(directory.path(), &repository);
+    let id = state.project_at(0).id.clone();
+    state
+        .append_project_sources(
+            &id,
+            vec![crate::app::projects::ProjectSource::added(
+                "source-2".into(),
+                "Second".into(),
+                "second".into(),
+                second,
+                true,
+                "main".into(),
+            )],
+            vec![],
+        )
+        .unwrap();
+    let before = state.project_list();
     for failure in [ConfigPersistStep::Write, ConfigPersistStep::Rename] {
         for (method, change) in [
             ("project.remove_source", json!({"source_id": "source-2"})),
@@ -76,25 +95,6 @@ fn failed_project_configuration_edits_never_reappear_after_later_success() {
             ),
             ("project.set_isolation", json!({"isolation": "worktree"})),
         ] {
-            let (directory, repository) = init_repo();
-            let second = init_repo_named(directory.path(), "second");
-            let mut state = configured_project(directory.path(), &repository);
-            let id = state.project_at(0).id.clone();
-            state
-                .append_project_sources(
-                    &id,
-                    vec![crate::app::projects::ProjectSource::added(
-                        "source-2".into(),
-                        "Second".into(),
-                        "second".into(),
-                        second,
-                        true,
-                        "main".into(),
-                    )],
-                    vec![],
-                )
-                .unwrap();
-            let before = state.project_list();
             let mut params = change;
             params["project_id"] = json!(id);
             state.config_persist_failure = Some(failure);

@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+// The task page's sub-task pieces as HTML (#1228): the section's lists and
+// rows, the parent breadcrumb, where the reviews row goes, and the `#N` a
+// sub-task timeline sentence links.
+import { describe, expect, it } from "vitest";
+import {
+  isReviewChild, parentBreadcrumbHtml, subtaskLists, subtaskRowHtml, subtaskSectionFrameHtml,
+} from "../src/core/taskSubtaskSectionRender.js";
+import { taskPageParts } from "../src/core/trackerTaskRender.js";
+
+const place = { deviceId: "d1", projectId: "p1" };
+const columns = [{ id: "todo", name: "To do" }, { id: "done", name: "Done" }];
+const child = (id, number, extra = {}) => ({ id, number, title: `Child ${number}`, state: "open", status: "todo", ...extra });
+const host = (html) => {
+  const div = document.createElement("div");
+  div.innerHTML = html;
+  return div;
+};
+
+describe("subtaskLists", () => {
+  it("splits steps into required and later, leaving reviews to the reviews row", () => {
+    const children = [
+      child("a", 2),
+      child("b", 3, { later: true }),
+      child("c", 4, { review_summary: { status: "open" } }),
+      child("d", 5, { legacy_review: true }),
+      child("e", 6, { labels: ["review"] }),
+    ];
+    const { required, later } = subtaskLists(children);
+    expect(required.map((task) => task.id)).toEqual(["a", "e"]);
+    expect(later.map((task) => task.id)).toEqual(["b"]);
+    expect(isReviewChild(children[2])).toBe(true);
+    expect(isReviewChild(children[4])).toBe(false);
+  });
+});
+
+describe("subtaskRowHtml", () => {
+  it("links the child and offers Mark later and Detach on a required row", () => {
+    const row = host(subtaskRowHtml(child("a", 2), { place, columns, list: "required" })).firstElementChild;
+    expect(row.dataset.subtaskRow).toBe("a");
+    expect(row.querySelector("a").getAttribute("href")).toContain("a");
+    expect(row.querySelector("a").textContent).toContain("Child 2");
+    expect([...row.querySelectorAll("[data-subtask-place]")].map((button) => button.dataset.subtaskPlace)).toEqual(["later", "detach"]);
+  });
+
+  it("offers Promote and Detach on a later row, disabled while it is moving", () => {
+    const row = host(subtaskRowHtml(child("b", 3, { later: true }), { place, columns, list: "later", pending: true })).firstElementChild;
+    const buttons = [...row.querySelectorAll("[data-subtask-place]")];
+    expect(buttons.map((button) => button.dataset.subtaskPlace)).toEqual(["promote", "detach"]);
+    expect(buttons.every((button) => button.disabled)).toBe(true);
+  });
+
+  it("escapes the title", () => {
+    const html = subtaskRowHtml(child("a", 2, { title: "<b>x</b>" }), { place, columns, list: "required" });
+    expect(html).not.toContain("<b>x</b>");
+  });
+});
+
+describe("the section frame", () => {
+  it("holds the lists, Later collapsed, the reviews row and the Add form", () => {
+    const section = host(subtaskSectionFrameHtml()).firstElementChild;
+    expect(section.querySelector("[data-subtasks-required]")).not.toBeNull();
+    const later = section.querySelector("details[data-subtasks-later]");
+    expect(later.open).toBe(false);
+    expect(section.querySelector("[data-subtasks-reviews]")).not.toBeNull();
+    expect(section.querySelector("form[data-subtask-add] input[data-subtask-title]")).not.toBeNull();
+    expect(section.querySelector("[data-subtask-submit]").textContent).toBe("Add sub-task");
+  });
+});
+
+describe("parentBreadcrumbHtml", () => {
+  const task = child("s", 9, { parent: { id: "p", number: 4, title: "Parent <one>", status: "todo" } });
+
+  it("names the parent when the bridge says it has sub-tasks", () => {
+    const nav = host(parentBreadcrumbHtml(task, { ...place, subtaskSupport: { subtasks: true } })).firstElementChild;
+    expect(nav.querySelector("a").textContent).toContain("Parent <one>");
+    expect(nav.querySelector("a").getAttribute("href")).toContain("p");
+  });
+
+  it("says nothing without the capability or a parent", () => {
+    expect(parentBreadcrumbHtml(task, { ...place, subtaskSupport: {} })).toBe("");
+    expect(parentBreadcrumbHtml(task, place)).toBe("");
+    expect(parentBreadcrumbHtml(child("s", 9), { ...place, subtaskSupport: { subtasks: true } })).toBe("");
+  });
+});
+
+describe("taskPageParts with sub-tasks", () => {
+  const base = { ...place, rows: [], links: [], columns, draft: "", busy: false, sending: false, forTask: true };
+  const reviewed = child("t", 1, {
+    linked_reviews: [{ task_id: "r", number: 7, status: "open" }],
+    parent: { id: "p", number: 4, title: "Parent", status: "todo" },
+  });
+  const names = (parts) => parts.main.map((part) => part.name);
+  const head = (parts) => parts.main.find((part) => part.name === "head").html;
+
+  it("is unchanged against a bridge without sub-tasks", () => {
+    const parts = taskPageParts(reviewed, base);
+    expect(names(parts)).not.toContain("subtasks");
+    expect(head(parts)).not.toContain("task-page-breadcrumb");
+  });
+
+  it("adds the section after the attachments and the breadcrumb at the head", () => {
+    const parts = taskPageParts(reviewed, { ...base, subtaskSupport: { subtasks: true } });
+    expect(names(parts)).toEqual(["head", "body", "attachments", "subtasks", "review", "timeline", "composer"]);
+    expect(parts.main.find((part) => part.name === "subtasks").key).toBe("subtasks");
+    expect(head(parts)).toContain("task-page-breadcrumb");
+  });
+
+  it("moves the reviews row out of the head into the section", () => {
+    const without = head(taskPageParts(reviewed, base));
+    const withSupport = head(taskPageParts(reviewed, { ...base, subtaskSupport: { subtasks: true } }));
+    expect(without).toContain("#7");
+    expect(withSupport).not.toContain("#7");
+  });
+});
+
+describe("sub-task timeline rows", () => {
+  const event = (kind, payload) => ({ key: `e:${kind}`, type: "event", kind, payload, actor: { kind: "build" }, at: "2026-11-30T00:00:00Z" });
+  const rowHtml = (task, row, extra = {}) => taskPageParts(task, { ...place, rows: [row], links: [], columns, draft: "", forTask: true, ...extra }).timeline
+    .map((part) => part.html).join("");
+
+  it("links the child a parent's event names", () => {
+    const row = host(rowHtml(child("t", 1), event("subtask_added", { task_id: "c9", number: 9, later: true })));
+    const link = row.querySelector(".task-event-text a.task-event-task");
+    expect(link.textContent).toBe("#9");
+    expect(link.getAttribute("href")).toContain("c9");
+    expect(row.querySelector(".task-event-text").textContent).toContain("noted #9 was added as a sub-task for later");
+  });
+
+  it("links the parent a placed event names, from the page's cached parent", () => {
+    const task = child("t", 1, { parent: { id: "p", number: 4, title: "Parent" } });
+    const row = host(rowHtml(task, event("placed", { parent_task_id: "p" })));
+    expect(row.querySelector("a.task-event-task").textContent).toBe("#4");
+    expect(row.querySelector(".task-event-text").textContent).toContain("made this a sub-task of #4");
+  });
+
+  it("names an unknown parent without a link", () => {
+    const row = host(rowHtml(child("t", 1), event("placed", { parent_task_id: "x" })));
+    expect(row.querySelector("a.task-event-task")).toBeNull();
+    expect(row.querySelector(".task-event-text").textContent).toContain("made this a sub-task of another task");
+  });
+});

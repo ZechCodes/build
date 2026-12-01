@@ -185,6 +185,16 @@ fn moved_notice() -> ThreadMessage {
     }))
 }
 
+/// Build telling an agent that a task was blocked again.
+fn dependency_notice(operation_id: &str) -> ThreadMessage {
+    message(serde_json::json!({
+        "body": "Task #42 — Fix the parser (task-42) is blocked again by prerequisites [\"task-7\"]. This is informational; it does not dispatch another assignment. Read the current task with get_task.",
+        "from_task": task_envelope(),
+        "operation_id": operation_id,
+        "delivery_status": "queued",
+    }))
+}
+
 /// Another agent reporting to the project agent, with how full its context
 /// was when it wrote.
 fn agent_report() -> ThreadMessage {
@@ -227,6 +237,7 @@ fn secret_message() -> ThreadMessage {
 }
 
 pub(crate) fn scenarios() -> Vec<Scenario> {
+    const DEPENDENCY_NOTICE_OPERATION: &str = "task-dependency-notice-te-1-agent-1";
     let native = |name, messages, cold| Scenario {
         name,
         payload: payload(messages),
@@ -277,6 +288,14 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
             )],
         ),
         legacy("task_moved", vec![moved_notice()]),
+        Scenario {
+            scope: Scope::Native(DEPENDENCY_NOTICE_OPERATION),
+            ..native(
+                "dependency_notice",
+                vec![dependency_notice(DEPENDENCY_NOTICE_OPERATION)],
+                false,
+            )
+        },
         native("user_assignment", vec![user_assignment()], false),
         native("attachment_only", vec![attachment_only()], false),
         Scenario {

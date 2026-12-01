@@ -46,7 +46,7 @@ pub enum MessageKind {
     TaskNotice,
     /// A task handed to the agent to work on.
     TaskAssignment,
-    /// A task the agent holds was unblocked, released or re-blocked.
+    /// A task was unblocked, reblocked, or could not be dispatched.
     DependencyNotice,
     /// Tasks the agent holds that have gone quiet.
     TaskReminder,

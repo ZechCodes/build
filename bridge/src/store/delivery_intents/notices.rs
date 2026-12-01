@@ -1,4 +1,5 @@
 use super::*;
+use crate::operation::DEPENDENCY_NOTICE_OPERATION_PREFIX;
 use crate::tracker::TaskEvent;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,7 +22,7 @@ pub(super) fn enqueue(
         id: event.id.clone(),
         task_id: event.task_id.clone(),
         project_path: project.into(),
-        operation_id: format!("task-dependency-notice-{}", event.id),
+        operation_id: format!("{DEPENDENCY_NOTICE_OPERATION_PREFIX}{}", event.id),
         payload: serde_json::to_value(event).expect("event serializes"),
         admitted: None,
         state: "queued".into(),

@@ -23,6 +23,7 @@ use crate::thread::ThreadMessage;
 
 pub const THREAD_POST_METHOD: &str = "thread.post";
 pub const NATIVE_REVIEWER_MESSAGES_HEADING: &str = "Exact accepted messages:";
+pub(crate) const DEPENDENCY_NOTICE_OPERATION_PREFIX: &str = "task-dependency-notice-";
 
 /// The request an unnamed agent hears on its first turn, on its own lines.
 pub(crate) fn agent_name_note(provider: AgentProvider) -> String {
@@ -235,12 +236,8 @@ impl OperationPayload {
     /// What to do about the task this turn was handed, when being HANDED one
     /// is what sent it. Empty for every other message.
     ///
-    /// Only for an assignment, and the check is `from_build`: a tracking
-    /// notice wears a task too, and it is Build telling a watcher that
-    /// somebody else changed something. Telling that watcher to read the task
-    /// before it starts, comment what changed and move the card to In review
-    /// is telling it to take over work nobody gave it — which is what a
-    /// tracker was being told until #35.
+    /// Tracking and dependency notices carry a task envelope for the link.
+    /// Only a hand-off needs the instructions to start work and report on it.
     ///
     /// The body already says who assigned what — it is the notice — so this
     /// does not say it again. What it adds is the id, which the notice has no
@@ -355,7 +352,7 @@ impl OperationPayload {
                 BuildTool::MoveTask,
             ]);
         }
-        if self.viewed_task().is_some() {
+        if self.viewed_task().is_some() || self.messages.iter().any(is_dependency_notice) {
             tools.push(BuildTool::GetTask);
         }
         if self.ask_to_name {
@@ -373,7 +370,7 @@ impl OperationPayload {
     fn handed_task(&self) -> Option<&crate::thread::TaskEnvelope> {
         self.messages
             .iter()
-            .filter(|message| !message.from_build)
+            .filter(|message| !message.from_build && !is_dependency_notice(message))
             .find_map(|message| message.from_task.as_deref())
     }
 
@@ -405,19 +402,36 @@ impl OperationPayload {
     }
 
     /// What delivering this payload to `provider` sends: its one provider
-    /// command bare, or a delivery. Read from the messages, not the rendered
-    /// text, whose first word is the first message's.
+    /// command bare, a standalone dependency notice, or a general delivery.
     pub fn message_kind(&self, provider: AgentProvider) -> MessageKind {
         if self.requires_unadorned_delivery(provider) {
             MessageKind::ProviderCommand
+        } else if matches!(self.messages.as_slice(), [message] if is_dependency_notice(message)) {
+            MessageKind::DependencyNotice
         } else {
             MessageKind::Delivery
         }
     }
 }
 
+/// Native dependency notices bind the outbox's operation ID to the message.
+/// The task's envelope and the opening shared by the notice templates
+/// distinguish them from ordinary posts and hand-offs with caller-chosen IDs.
+fn is_dependency_notice(message: &ThreadMessage) -> bool {
+    message.from_task.is_some()
+        && message.from_agent.is_none()
+        && message.body.starts_with("Task #")
+        && message
+            .operation_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with(DEPENDENCY_NOTICE_OPERATION_PREFIX))
+}
+
 /// Where `message` is answered: see [`OperationPayload::turn_attachments`].
 fn reply_channel(message: &crate::thread::ThreadMessage) -> Option<ReplyChannel> {
+    if is_dependency_notice(message) {
+        return None;
+    }
     let on_task = |task: &crate::thread::TaskEnvelope| ReplyChannel::Task {
         task_id: task.task_id.clone(),
     };
@@ -982,7 +996,10 @@ mod tests {
             links: crate::tracker::TaskLinks::default(),
         };
         let from_user = ThreadMessage {
+            body: "The user assigned you Build task #42 — Fix the parser".into(),
             from_task: Some(Box::new(envelope)),
+            // Assignment callers can choose an ID that resembles a notice ID.
+            operation_id: Some("task-dependency-notice-te-1-agent-1".into()),
             ..payload().messages[0].clone()
         };
         let from_agent = ThreadMessage {

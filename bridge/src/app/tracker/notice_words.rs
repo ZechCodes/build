@@ -100,6 +100,9 @@ pub(super) fn prerequisites_closed(closed: &[ClosedPrerequisite], task: &Task) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_message::{BuildTool, MessageKind, TurnAttachments};
+    use crate::models::AgentProvider;
+    use crate::operation::{OperationPayload, DEPENDENCY_NOTICE_OPERATION_PREFIX};
     use crate::tracker::Actor;
     use serde_json::json;
 
@@ -171,6 +174,63 @@ mod tests {
              This is informational; it does not dispatch another assignment. Read the \
              current task with get_task."
         );
+    }
+
+    #[test]
+    fn each_dependency_notice_composes_with_only_the_get_task_hint() {
+        let task = task();
+        let unblocked = event(TaskEventKind::Unblocked, json!({}));
+        let dispatch_failed = event(
+            TaskEventKind::DispatchFailed,
+            json!({"error": "agent gone"}),
+        );
+        let reblocked = event(
+            TaskEventKind::Blocked,
+            json!({"unresolved_task_ids": ["task-7"]}),
+        );
+        let envelope = super::super::dispatch::envelope_of(&task);
+        for (event, coordinator_release) in [
+            (&unblocked, false),
+            (&unblocked, true),
+            (&dispatch_failed, false),
+            (&reblocked, false),
+        ] {
+            let body = dependency_line(&task, event, coordinator_release);
+            let operation_id = format!("{DEPENDENCY_NOTICE_OPERATION_PREFIX}{}-agent-1", event.id);
+            let message = serde_json::from_value(json!({
+                "id": "message-1",
+                "sequence": 1,
+                "updated_sequence": 1,
+                "role": "user",
+                "body": body,
+                "from_task": envelope,
+                "operation_id": operation_id,
+                "created_at": event.at,
+            }))
+            .unwrap();
+            let payload = OperationPayload {
+                start_sequence: 1,
+                end_sequence: 1,
+                messages: vec![message],
+                prior_context: String::new(),
+                ask_to_name: false,
+                tells_sender_context: false,
+                secret_environment: None,
+            };
+            assert_eq!(
+                payload.message_kind(AgentProvider::Claude),
+                MessageKind::DependencyNotice,
+                "{body}"
+            );
+            assert_eq!(
+                payload.turn_attachments(),
+                TurnAttachments {
+                    replies: Vec::new(),
+                    tools: vec![BuildTool::GetTask],
+                },
+                "{body}"
+            );
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 name: Bridge timing tests
 
-# Opt-in timing tests the default run ignores (#280, #289, #709, #738, #741, #751, #890, #902):
+# Opt-in timing tests the default run ignores (#280, #289, #709, #738, #741, #751, #890, #902, #1239):
 # a_git_child_costs_what_the_child_costs (src/git_process.rs),
 # the_daemon_answers_reads_and_writes_while_three_ptys_flood
 # (tests/concurrency_load.rs), busy_writers_keep_app_lock_holds_below_budget,
@@ -11,8 +11,9 @@ name: Bridge timing tests
 # large_recovery_reads_finish_under_100ms_while_the_app_lock_is_held
 # (src/app/tracker/sync_tests.rs),
 # bounded_reads_carrier_max_and_p99_with_both_locks_held
-# (tests/bounded_task_carrier_perf.rs),
-# Short read and teardown timing regressions for #1239 also run here.
+# (tests/bounded_task_carrier_perf.rs), aggregate task query latency
+# (tests/bounded_task_query_perf.rs), guard-free MCP catalog and review reads,
+# retained history and long task open, maintenance guard and terminal teardown,
 # stalled_stream_leaves_push_latency_p50_p95
 # (src/http/runtime/tests/subscriptions/stream_bounds.rs), and the terminal
 # witnesses in src/http/runtime/terminal/tests/snapshot_slots.rs:
@@ -202,8 +203,10 @@ jobs:
 
       - name: Release task carrier latency
         run: >-
-          nice -n 10 cargo test --release --locked --features testing
-          --test bounded_task_carrier_perf --
+          nice -n 10 cargo test --release --locked --features testing --no-fail-fast
+          --test bounded_task_carrier_perf --test bounded_task_query_perf --
           --ignored
           --test-threads=1
           --nocapture
+          bounded_reads_carrier_max_and_p99_with_both_locks_held
+          aggregate_lookup_carrier_release_latency_gate

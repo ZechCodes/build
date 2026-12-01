@@ -4672,9 +4672,12 @@ run in debug. Terminal timing covers the SPA's lost-Close retry,
 trickling TLS readers, a near-limit TLS snapshot at 100 KiB/s, an unread
 terminal socket, and two bare TCP pacing controls. The corresponding
 real-browser lost-Close and maximal-snapshot witnesses remain manual.
-Busy app-lock holds, MCP reads, SSE push latency beside a stalled stream and
-bounded-task carrier latency run in release. Carrier content, protocol,
-reporting and byte-bound checks stay in default tests. See the
+Pending terminal admission and contended maintenance guard timing also run in
+debug. Busy app-lock holds, MCP reads, retained task history, long task open,
+SSE push latency beside a stalled stream and task carrier latency run in release.
+Default tests still verify progress with locks held, task history, protocol,
+reporting and byte bounds. Each carrier scenario executes two requests by
+default and 100 in the nightly latency run. See the
 [timing workflow](.github/workflows/timing.yml) and
 [qualification runner](scripts/bridge-http-qualification/README.md).
 
@@ -4690,10 +4693,10 @@ fail the actual Rust/Python round trip; the test does not silently skip. JS/Pyth
 interop and Python/JS vectors run in the dedicated transport CI job. These
 are JS/Python and Rust/Python checks, not a direct JS/Rust runtime exchange.
 
-Git fixtures set a local test identity and `commit.gpgsign=false` through
-`git_fixture::configure_repo`, so product commits in the repository and its
-linked worktrees cannot use the developer's signing key. Configure clones and
-unborn fixtures too. Tests that call product code which creates and commits a
+Git fixtures initialize repositories in process and set a local test identity
+and `commit.gpgsign=false`. Product commits in the repository and its linked
+worktrees use that identity. Use `git_fixture::configure_repo` for clones and
+unborn fixtures. Tests that call product code which creates and commits a
 repository in one step use `git_fixture::environment::isolated_git_test!`: it
 re-runs that exact test in a child with a cleared environment, temporary HOME
 and identity file, and private Git config. Success requires the child's

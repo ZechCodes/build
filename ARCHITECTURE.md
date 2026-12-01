@@ -3587,6 +3587,12 @@ command in the thread it reads, else the kind its own text was rendered as
 (the idle-workspaces digest, #958), else the thread's delivery
 (`turn_kind` in `bridge/src/app/runtime/delivery/preflight.rs`).
 
+A task notice's words can differ per recipient for the same write: a user
+comment reads in full to the agent it is for and as not-for-you to the other
+trackers ("Tracking" under [MCP tools](#mcp-tools)). Sub-task bookkeeping on a parent
+(`subtask_added`, `subtask_finished`) tells no one; the parent's agent hears
+only "all required sub-tasks of #N are done".
+
 The words live in `bridge/templates/messages/`, beside the role prompts, as
 `MESSAGE_*` constants in `bridge/src/templates.rs` filled by
 `templates::fill`: one pass, a value is never rescanned, an unknown
@@ -3976,7 +3982,28 @@ counts as unread. A parentless `create_task` from an agent other than the
 project's coordinator goes to Later unless it says `later`; the answer names
 where the task went (`placed`: `top_level`, `later` or `sub_task`).
 `notify_user` on a sub-task watches its top-level ancestor instead
-(`watched_task_id` in the answer); `mention_user` stays on the sub-task.
+(`watched_task_id` in the answer); `mention_user` stays on the sub-task, so a
+comment with both watches the ancestor and the sub-task. A Done or closed
+ancestor the user is not already watching is not newly watched; the sub-task
+is watched instead. `open_review` with `for_task_id` goes through the same
+placement check before anything is reserved (`check_new_child_placement`;
+a too-deep chain is refused), and the published review's timeline says
+`created` then `placed`.
+
+**Sub-task events and the parent's notice.** Every child row write adds the
+parent's events in the same transaction (`bridge/src/store/subtask_events.rs`,
+called from `write_tracker_task`, so tools, review merges and dispatch reports
+all write them): `subtask_added` (`task_id`, `number`, `later`) when the child
+comes to sit under the parent, and `subtask_finished` (`task_id`, `number`,
+`outcome`: `done` or `closed`) once per finish. Build is the actor. They are
+bookkeeping: not unread, not activity, and no tracker is told. When a
+`TaskWrite` moves a required child (not Later, not a review) to Done and the
+parent's summary counts then read `required == required_done`, the parent's
+agent assignee, if it is not the writer, gets one
+`messages/subtasks_required_done.md` notice
+(`bridge/src/app/tracker/subtask_notices.rs`). The parent's column stays
+manual. A watched child's inbox row carries `parent` (`id`, `number`,
+`title`) when the parent is in the same project (`TrackerTaskObservation`).
 
 **Sub-task counts and selectors.** A parent's summary row stores
 `subtasks: {required, required_done, later_open, reviews_open, asks_open}`
@@ -4000,6 +4027,13 @@ share them, and a parent in another project selects nothing.
 
 **Tracking.** A task's `trackers` are the agents told about each change to it
 (`bridge/src/app/tracker/notices.rs`; never the agent that made the change).
+A user comment on a task an agent holds is that agent's to answer: the holder
+gets the full notice and every other tracker gets the not-for-you words
+naming the holder (`comment_addressee`, `recipient_line`). A `reply_to` naming
+a current tracker's comment makes it that tracker's instead; a reply to the
+user's own comment stays the holder's. With the task user-held or unassigned,
+every tracker gets the full notice. Each recipient still gets one notice per
+write through `post_from_build_and_wake`, with its session-generation check.
 `create_task` tracks by default, assignment tracks the assignee, and every
 other write tracks with `track: true` (`also_track` in
 `bridge/src/app/tracker/tools.rs`). Tracking ends with the work (#444): the

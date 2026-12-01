@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { availableParallelism } from "node:os";
 import { defineConfig } from "vite";
 import { channelIconsPlugin } from "./channelIcons.js";
+import { SuiteSequencer } from "./test/setup/suiteSequencer.js";
 
 // libsodium-wrappers' ESM build imports "./libsodium.mjs", which actually lives
 // in its sibling `libsodium` package — point the bundler at the real file.
@@ -72,9 +73,11 @@ export default defineConfig({
     target: "es2022",
   },
   test: {
-    // Leave room for cargo and other workspaces. More workers multiply jsdom
-    // startup and app-graph imports rather than making those suites faster.
+    // Unit and layout files share one worker budget. Layout workers share a
+    // Chromium process, so the browser suite can overlap units without a
+    // separate set of browser process trees competing for the host.
     maxWorkers: testWorkers,
+    sequence: { sequencer: SuiteSequencer },
     projects: [
       {
         extends: true,
@@ -89,11 +92,8 @@ export default defineConfig({
         test: {
           name: "layout",
           include: ["test/browser/*.test.js"],
-          // Each check owns Chromium and a Vite server. Bound those process
-          // trees and run them after the node/jsdom workers.
-          maxWorkers: Math.min(2, testWorkers),
-          sequence: { groupOrder: 1 },
           globalSetup: ["./test/setup/warmLayoutHarness.js"],
+          setupFiles: ["./test/setup/useLayoutBrowser.js"],
         },
       },
     ],

@@ -1118,8 +1118,9 @@ describe("the list", () => {
     call = vi.fn((method) => method === "tasks.list" ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve({}));
     await mount();
     host.querySelector("[data-task-more]").click();
+    await painted(() => titles().length === 30, host);
     answer({ tasks: [...tasks, task({ id: "task-31", number: 31, title: "New task" })] });
-    await flush();
+    await painted(() => titles()[0] === "New task", host);
     expect(titles()).toHaveLength(31);
     expect(titles()[0]).toBe("New task");
   });

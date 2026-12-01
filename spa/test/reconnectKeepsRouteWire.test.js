@@ -24,7 +24,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { painted } from "./waits.js";
+import { announced, painted, passesSettled } from "./waits.js";
 
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
@@ -166,16 +166,18 @@ beforeEach(async () => {
     gate: await import("../src/views/gate.js"),
     feed: await import("../src/core/taskFeed.js"),
     sync: await import("../src/core/cacheSync.js"),
+    toolbar: await import("../src/core/toolbar.js"),
   };
 });
 
 afterEach(async () => {
   if (!modules) return;
-  const { App, devices, feed, sync, connection } = modules;
+  const { App, devices, feed, sync, connection, toolbar } = modules;
   clearInterval(App._watch);
   App._watch = null;
   devices.stopWatchingPresence();
   connection.stopWatchingForWake();
+  await toolbar.stopToolbar();
   sync.stopCacheSync();
   feed.stopFeed();
   (await import("../src/core/inboxView.js")).unmountInboxList();
@@ -245,8 +247,7 @@ async function connectedOnRoute() {
   const { land, booted } = await reloadOntoRoute();
   land();
   await booted;
-  await vi.waitFor(() => expect(modules.contexts.liveContexts()).toHaveLength(1));
-  await settle();
+  await sessionReady();
 }
 
 /** The machine goes away and comes back as the account says so, and a new
@@ -256,16 +257,24 @@ async function replaceSessionThroughPresence() {
   const before = wire.sessions.length;
   wire.listed = [offline];
   await devices.readPresence();
-  await vi.waitFor(() => expect(contexts.liveContexts()).toHaveLength(0));
+  await announced(contexts.onDeviceStateChanged, () => contexts.liveContexts().length === 0);
   wire.listed = [online];
   await devices.readPresence();
-  await vi.waitFor(() => expect(contexts.liveContexts()).toHaveLength(1));
+  await sessionReady();
   expect(wire.sessions).toHaveLength(before + 1);
 }
 
-const settle = async () => {
-  for (let turn = 0; turn < 20; turn += 1) await new Promise((done) => setTimeout(done, 0));
-};
+async function sessionReady() {
+  const { contexts, sync } = modules;
+  await announced(contexts.onDeviceStateChanged, () => contexts.liveContexts().length === 1);
+  await contexts.contextFor(DEVICE).greeted;
+  await passesSettled(sync, DEVICE);
+}
+
+const replacementPainted = (previous) => painted((root) => {
+  const mounted = root.querySelector("#tabbody");
+  return mounted && mounted !== previous;
+});
 
 it("keeps the cache-painted route when the first session lands under it", async () => {
   const { land, booted } = await reloadOntoRoute();
@@ -273,8 +282,7 @@ it("keeps the cache-painted route when the first session lands under it", async 
 
   land();
   await booted;
-  await vi.waitFor(() => expect(modules.contexts.liveContexts()).toHaveLength(1));
-  await settle();
+  await sessionReady();
 
   expect(mountedPage()).toBe(page);
   expect(page.isConnected).toBe(true);
@@ -291,7 +299,6 @@ it("keeps the route when the machine goes away and a new session replaces the ol
   const { page, focused, teardown } = standOnPage();
 
   await replaceSessionThroughPresence();
-  await settle();
 
   expect(replaced.closed).toBe(true);
   expect(modules.contexts.contextFor(DEVICE).session).toBe(wire.sessions.at(-1));
@@ -315,8 +322,8 @@ it("builds the route again after an account change", async () => {
   modules.app.resetApplication();
   await warmCache();
   await modules.gate.boot();
-  await vi.waitFor(() => expect(modules.contexts.liveContexts()).toHaveLength(1));
-  await settle();
+  await sessionReady();
+  await replacementPainted(page);
 
   expect(mountedPage()).not.toBe(page);
   expect(mountedPage()).not.toBeNull();
@@ -328,10 +335,9 @@ it("builds the route again when its machine was retired and lands anew", async (
   const { page, teardown } = standOnPage();
 
   modules.connection.retireDevice(DEVICE);
-  await settle();
-  modules.connection.openDeviceSessions();
-  await vi.waitFor(() => expect(modules.contexts.liveContexts()).toHaveLength(1));
-  await settle();
+  await modules.connection.openDeviceSessions().settled;
+  await sessionReady();
+  await replacementPainted(page);
 
   expect(mountedPage()).not.toBe(page);
   expect(mountedPage()).not.toBeNull();
@@ -345,16 +351,16 @@ it("builds the route again when the app-behind version gate lets the app back in
   // The machine's bridge was updated past this build: the next session greets
   // with a major nothing here speaks, and the gate takes the page.
   wire.greeting = { api_version: "4.0.0" };
-  modules.connection.connectDevice(DEVICE).catch(() => {});
-  await vi.waitFor(() => expect(document.querySelector("#root h1")?.textContent).toContain("This app is behind the bridge"));
+  await modules.connection.connectDevice(DEVICE).catch(() => {});
+  await painted(() => document.querySelector("#root h1")?.textContent.includes("This app is behind the bridge"));
   expect(teardown).toHaveBeenCalled();
 
   // This tab is updated to meet it (a greeting an adapter here claims), and
   // the reader gets their route back — built again, since the gate had #root.
   wire.greeting = { api_version: "3.24.0" };
-  modules.connection.connectDevice(DEVICE).catch(() => {});
-  await vi.waitFor(() => expect(mountedPage()).not.toBeNull());
-  await settle();
+  await modules.connection.connectDevice(DEVICE).catch(() => {});
+  await replacementPainted(page);
+  await painted(workspaceRow);
 
   expect(modules.App.gated).toBe(false);
   expect(mountedPage()).not.toBe(page);

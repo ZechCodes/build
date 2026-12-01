@@ -1,6 +1,7 @@
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { deviceShim } from "./taskIdentityHarness.mjs";
-import { loadBrowserModules, withLayoutPage } from "./layoutHarness.mjs";
+import { loadBrowserModules, openLayoutSession, withLayoutPage } from "./layoutHarness.mjs";
 
 it.each(["modules", "error"])("waits for this import when a previous %s result is present", async (stale) => {
   const plugin = {
@@ -57,3 +58,24 @@ it("isolates concurrent layout servers' dependency caches", async () => {
   expect(cacheDirs).toHaveLength(2);
   expect(new Set(cacheDirs).size).toBe(2);
 }, 60_000);
+
+it("starts each page with empty storage even at the same layout origin", async () => {
+  const session = await openLayoutSession();
+  try {
+    await session.withPage(({ page }) => page.evaluate(() => localStorage.setItem("layout-fixture", "previous page")));
+    await session.withPage(async ({ page }) => {
+      expect(await page.evaluate(() => localStorage.getItem("layout-fixture"))).toBeNull();
+    });
+  } finally {
+    await session.close();
+  }
+}, 30_000);
+
+it("can load the linked transport even before the SPA module graph", async () => {
+  const entry = fileURLToPath(import.meta.resolve("@build/secure-transport")).replaceAll("\\", "/");
+  const transport = `@fs/${entry.replace(/^\//, "")}`;
+  await withLayoutPage(async ({ page, basePath }) => {
+    await loadBrowserModules(page, { transport }, basePath);
+    expect(await page.evaluate(() => typeof window.__layoutModules.transport.sealSecretUpload)).toBe("function");
+  });
+}, 30_000);

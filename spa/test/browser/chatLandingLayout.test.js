@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { expectNewHeadroom } from "./chatLandingAssertions.mjs";
+import { OPENING_READ_WAIT_MS } from "../../src/core/openingPosition.js";
 
 it("lands delayed New at 12px before reporting and preserves reader control", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
@@ -125,9 +126,10 @@ it("keeps a missing-cursor opening at the cached start and reports only visible 
       styles: 'body{display:block;height:auto} #scroller{width:640px;height:300px;margin:20px;overflow:auto} .thread-message{min-height:160px}',
     });
     await loadBrowserModules(page, { thread: "src/core/thread.js", landing: "src/core/openingPosition.js" }, basePath);
+    await page.clock.install();
     const result = await page.evaluate(async () => {
       const { threadHtml, paintThreadKeepingPlace, readThroughSequence } = window.__layoutModules.thread;
-      const { createOpeningPosition, OPENING_READ_WAIT_MS } = window.__layoutModules.landing;
+      const { createOpeningPosition } = window.__layoutModules.landing;
       const body = document.querySelector("#scroller");
       const reports = [];
       const landing = createOpeningPosition(() => reports.push(readThroughSequence(body)));
@@ -144,14 +146,18 @@ it("keeps a missing-cursor opening at the cached start and reports only visible 
         const box = row.getBoundingClientRect();
         return box.top >= viewport.top && box.bottom <= viewport.bottom;
       }).map((row) => Number(row.dataset.sequence));
-      const earlyReports = [...reports];
-      await new Promise((done) => setTimeout(done, OPENING_READ_WAIT_MS + 100));
-      landing.dispose();
-      return { openingTop, fullyVisible, earlyReports, reports };
+      window.__openingExpiry = { landing, reports };
+      return { openingTop, fullyVisible, earlyReports: [...reports] };
     });
     expect(result.openingTop).toBe(0);
     expect(result.fullyVisible).toEqual([1]);
     expect(result.earlyReports).toEqual([]);
-    expect(result.reports).toEqual([1]);
+    await page.clock.fastForward(OPENING_READ_WAIT_MS + 100);
+    const reports = await page.evaluate(() => {
+      const { landing, reports } = window.__openingExpiry;
+      landing.dispose();
+      return reports;
+    });
+    expect(reports).toEqual([1]);
   });
 }, 30_000);

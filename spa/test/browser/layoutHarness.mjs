@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { createServer } from "vite";
+import { createServer, searchForWorkspaceRoot } from "vite";
 import { chromiumExecutable } from "./chromiumExecutable.mjs";
 
 const spaRoot = fileURLToPath(new URL("../../", import.meta.url));
+const transportSource = fileURLToPath(new URL("../../../transport/js/src/", import.meta.url));
 // The fonts every check measures in, whatever the machine's defaults (fonts.conf).
 const pinnedFonts = fileURLToPath(new URL("./fonts.conf", import.meta.url));
 
@@ -18,8 +19,18 @@ function moduleRequestUrl(requestUrl, basePath) {
   return normalized.startsWith("/@id/") ? normalized.slice(5) : normalized;
 }
 
-/** Run a real Chromium layout check against the SPA's production renderers and
- * styles. Each call owns its Vite server and browser, so failures also clean up. */
+async function chromiumOptions() {
+  const env = { ...process.env, FONTCONFIG_FILE: pinnedFonts };
+  // An inherited Wayland display can stall headless frame callbacks and native actions.
+  delete env.WAYLAND_DISPLAY;
+  return { executablePath: await chromiumExecutable(), headless: true, args: ["--no-sandbox"], env };
+}
+
+export async function launchLayoutBrowserServer() {
+  return chromium.launchServer({ ...await chromiumOptions(), host: "127.0.0.1" });
+}
+
+/** Run a real Chromium layout check with a fresh browser context. */
 export async function withLayoutPage(check, options = {}) {
   const session = await openLayoutSession(options);
   try {
@@ -29,12 +40,13 @@ export async function withLayoutPage(check, options = {}) {
   }
 }
 
-/** One Vite server and Chromium for several checks, each on its own page in
- * its own browser context (so its own storage and module instances). The
- * server keeps what it has transformed, so a file's later checks do not pay
- * again for compiling the client graph; open it in `beforeAll`. */
-export async function openLayoutSession({ plugins = [] } = {}) {
-  const chromiumPath = await chromiumExecutable();
+/** Reuse transformed modules across checks in a file. Each page still has
+ * its own context, storage and instances of the client modules. The Vitest
+ * layout project shares a Chromium process; standalone captures launch one. */
+export async function openLayoutSession({
+  plugins = [],
+  browserEndpoint = process.env.BUILD_TEST_LAYOUT_BROWSER_ENDPOINT,
+} = {}) {
   // Browser suites start Vite servers in parallel. Each optimizer must own its
   // cache or another server can replace dependency files mid-import.
   const cacheDir = await mkdtemp(join(tmpdir(), "build-layout-vite-"));
@@ -68,17 +80,18 @@ export async function openLayoutSession({ plugins = [] } = {}) {
         // import; the dependency optimizer bypasses that shim.
         exclude: ["libsodium-wrappers"],
       },
-      server: { host: "127.0.0.1", port: 0 },
+      server: {
+        host: "127.0.0.1", port: 0,
+        // A test fixture serves a fixed module graph for its lifetime.
+        watch: null, hmr: false, ws: false,
+        // The linked transport lives outside the SPA's default workspace root.
+        fs: { allow: [searchForWorkspaceRoot(spaRoot), transportSource] },
+      },
     });
     await server.listen();
-    const browserEnvironment = { ...process.env, FONTCONFIG_FILE: pinnedFonts };
-    // An inherited Wayland display can stall headless frame callbacks and
-    // native actions. Keep this change local to the browser child process.
-    delete browserEnvironment.WAYLAND_DISPLAY;
-    browser = await chromium.launch({
-      executablePath: chromiumPath, headless: true, args: ["--no-sandbox"],
-      env: browserEnvironment,
-    });
+    browser = browserEndpoint
+      ? await chromium.connect(browserEndpoint, { timeout: 30_000 })
+      : await chromium.launch(await chromiumOptions());
   } catch (error) {
     await close();
     throw error;

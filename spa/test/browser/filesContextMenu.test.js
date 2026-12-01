@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { text } from "node:stream/consumers";
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
@@ -37,7 +37,7 @@ it("opens file and directory context menus and reuses scoped upload and mkdir ac
     await page.getByRole("menuitem", { name: "Download", exact: true }).click();
     const download = await saved;
     expect(download.suggestedFilename()).toBe("guide.md");
-    expect(await readFile(await download.path(), "utf8")).toBe("complete downloaded file");
+    expect(await text(await download.createReadStream())).toBe("complete downloaded file");
     expect(await page.evaluate(() => window.__calls)).toEqual([["fs.read", { workspace_id: "workspace", source_id: "code", path: "guide.md" }]]);
     await page.evaluate(() => { window.__calls = []; });
     await file.click({ button: "right" });

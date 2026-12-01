@@ -29,6 +29,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { columns, comment, task as wireTask } from "./trackerWireFixture.js";
+import { called, painted } from "./waits.js";
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
 
 vi.mock("../src/core/deviceReconnect.js", () => ({
@@ -64,10 +65,6 @@ const greet = (capabilities, { deviceId = "dev-1", states } = {}) =>
     { deviceId },
   );
 
-const flush = async () => {
-  for (let i = 0; i < 20; i++) await new Promise((done) => setTimeout(done, 0));
-};
-
 let host, call, page;
 const answer = () => ({
   task: task({ id: "task-1", number: 65, watched: false, trackers: ["agent-1"] }),
@@ -83,11 +80,17 @@ const mount = async (deviceId = "dev-1") => {
     feed: () => ({ workspaces: [], items: [], projects: [] }),
     navigate: vi.fn(),
   });
-  await vi.waitFor(() => expect(host.querySelector(".task-page-title")).not.toBeNull());
+  await painted(() => host.querySelector(".task-page-title"), host);
   return page;
 };
 
 const listed = (method) => call.mock.calls.filter(([name]) => name === method);
+async function waitForRpc(method) {
+  await called(call, () => listed(method).length > 0);
+  const matches = listed(method);
+  expect(matches).toHaveLength(1);
+  return matches[0][1];
+}
 
 beforeEach(async () => {
   resetChangeEvents();
@@ -164,15 +167,15 @@ describe("the page, on top of that gate", () => {
     expect(listed("tasks.read_through")).toHaveLength(0);
     // The cached frame can paint before the read has acquired its task lock
     // and cache snapshot. Await the request itself before testing the greeting.
-    await vi.waitFor(() => expect(listed("tasks.get")).toHaveLength(1));
+    await waitForRpc("tasks.get");
 
     await greet(WATCHING);
-    await vi.waitFor(() => expect(listed("tasks.read_through")).toHaveLength(1));
+    await waitForRpc("tasks.read_through");
     expect(listed("tasks.read_through")[0][1]).toEqual({ task_id: "task-1", event_id: "tc-1" });
     expect(host.querySelector("#task-comment")).toBe(field);
     expect(document.activeElement).toBe(field);
     host.querySelector(".rail-watch").click();
-    await vi.waitFor(() => expect(listed("tasks.watch")).toHaveLength(1));
+    await waitForRpc("tasks.watch");
   });
 
   it("keeps a cached unread divider and caret through greeting and re-greeting", async () => {
@@ -197,7 +200,7 @@ describe("the page, on top of that gate", () => {
     field.setSelectionRange(5, 5);
 
     await greet(WATCHING);
-    await vi.waitFor(() => expect(listed("tasks.read_through")).toHaveLength(1));
+    await waitForRpc("tasks.read_through");
     await greet(NO_WATCHING);
     expect(host.querySelector(".task-unread-line")).toBe(divider);
     expect(host.querySelector(".new-messages-pill")).toBe(pill);
@@ -225,7 +228,7 @@ describe("the page, on top of that gate", () => {
     await greet(WATCHING, { deviceId: "dev-2" });
     expect(listed("tasks.read_through")).toHaveLength(0);
     await greet(WATCHING);
-    await vi.waitFor(() => expect(listed("tasks.read_through")).toHaveLength(1));
+    await waitForRpc("tasks.read_through");
   });
 
   it("does not react to a greeting after the page is disposed", async () => {
@@ -243,15 +246,14 @@ describe("the page, on top of that gate", () => {
     await greet(WATCHING);
     await mount();
     expect(host.querySelector(".rail-watch")).not.toBeNull();
-    await vi.waitFor(() => expect(listed("tasks.read_through")[0]?.[1]).toEqual({ task_id: "task-1", event_id: "tc-1" }));
+    expect(await waitForRpc("tasks.read_through")).toEqual({ task_id: "task-1", event_id: "tc-1" });
   });
 
   it("and presses through to the verb itself", async () => {
     await greet(WATCHING);
     await mount();
     host.querySelector(".rail-watch").click();
-    await flush();
-    expect(listed("tasks.watch")[0][1]).toEqual({ task_id: "task-1" });
+    expect(await waitForRpc("tasks.watch")).toEqual({ task_id: "task-1" });
   });
 
   it("offers the switch without starting read-through for an unsupported greeting", async () => {

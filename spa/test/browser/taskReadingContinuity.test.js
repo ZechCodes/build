@@ -1,10 +1,14 @@
 // #410: metadata and cache repainting must leave a reader inside a long
 // comment. These checks run production mounts, cache subscribers and styles
 // in Chromium; a row which was detached and reinserted also fails identity.
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import answer from "../../../fixtures/api/v1/tasks.get.json";
-import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
+
+let session;
+beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
+afterAll(async () => { await session?.close(); });
 
 const READING_ROW = "comment-tc-reading18";
 const SHELL = '<div id="tabbody" class="flush"><div id="task-pane" class="task-surface"></div></div>';
@@ -240,7 +244,7 @@ async function updateMetadata(page, action) {
 
 for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
   it(`keeps the ${label} reader and existing comment nodes when the first review arrives`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountReadingPage(page, basePath, null, false, { review: false });
       expect(await page.locator(".review-task-template").count()).toBe(0);
       const before = await parkReader(page);
@@ -273,12 +277,12 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       expect(await page.locator('button[data-review-view="changes"]').isVisible()).toBe(true);
       expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
       await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-    }, { width, height, plugins: [deviceShim] });
+    }, { width, height });
   }, 45_000);
 }
 
 it("keeps the reader at exact scroll zero after jumping to the task header and late header growth", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountReadingPage(page, basePath, null, false, { review: false });
     await page.getByRole("button", { name: "Jump to top" }).click();
     const before = await page.locator(".task-page-head").evaluate((node) => node.getBoundingClientRect().height);
@@ -295,12 +299,12 @@ it("keeps the reader at exact scroll zero after jumping to the task header and l
     expect(await page.evaluate(() => window.__reading.scrollCalls)).toEqual([]);
     expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
     await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-  }, { plugins: [deviceShim] });
+  });
 }, 30_000);
 
 for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
   it(`keeps the ${label} reader inside a long comment through cache and metadata changes`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountReadingPage(page, basePath);
       for (const action of ["tokens", "append", "references", "review", "review-label", "metadata-remove", "metadata-add", "draft", "age"]) {
         const before = await parkReader(page);
@@ -314,12 +318,12 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       }
       expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
       await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-    }, { width, height, plugins: [deviceShim] });
+    }, { width, height });
   }, 60_000);
 }
 
 it.each([false, true])("scrolls to a routed task comment once (late arrival: %s)", async (late) => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountReadingPage(page, basePath, "tc-reading18", late);
     if (late) {
       expect(await page.locator("#task-pane").evaluate((host) => host.scrollTop)).toBe(0);
@@ -353,11 +357,11 @@ it.each([false, true])("scrolls to a routed task comment once (late arrival: %s)
     }
     expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
     await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-  }, { plugins: [deviceShim] });
+  });
 }, 60_000);
 
 it("shows unread appended activity without moving history until the reader presses the pill", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountReadingPage(page, basePath);
     const before = await parkReader(page);
     await updateRecord(page, "append");
@@ -372,11 +376,11 @@ it("shows unread appended activity without moving history until the reader press
     expect(after).toBeGreaterThan(before + 1000);
     expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
     await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-  }, { plugins: [deviceShim] });
+  });
 }, 60_000);
 
 it("keeps history still after scrolling away from a focused composer", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountReadingPage(page, basePath);
     await page.locator("#task-comment").evaluate((field) => field.focus({ preventScroll: true }));
     const before = await parkReader(page);
@@ -385,11 +389,11 @@ it("keeps history still after scrolling away from a focused composer", async () 
     expect(await page.locator("#task-comment").evaluate((field) => document.activeElement === field)).toBe(true);
     expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
     await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-  }, { plugins: [deviceShim] });
+  });
 }, 60_000);
 
 it("leaves scroll writes to the reader during touch motion", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountReadingPage(page, basePath);
     const before = await parkReader(page);
     await page.evaluate(() => {
@@ -411,11 +415,11 @@ it("leaves scroll writes to the reader during touch motion", async () => {
       delete host.scrollTop;
       window.__reading.mounted.dispose(); window.__reading.stopIndex();
     });
-  }, { plugins: [deviceShim] });
+  });
 }, 60_000);
 
 it("keeps the reader at the bottom when a task comment is appended there", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountReadingPage(page, basePath);
     await page.locator("#task-pane").evaluate((host) => { host.scrollTop = host.scrollHeight; });
     await settle(page);
@@ -425,7 +429,7 @@ it("keeps the reader at the bottom when a task comment is appended there", async
     console.log(`bottom/append: ${JSON.stringify({ gap })}`);
     expect(gap).toBeLessThanOrEqual(1);
     await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-  }, { plugins: [deviceShim] });
+  });
 }, 60_000);
 
 
@@ -512,7 +516,7 @@ async function writeDelayedReview(page, action) {
 }
 
 it("measures real phone Changes growth and zero contribution from the same pane on Comments", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountReadingPage(page, basePath);
     await mountDelayedReview(page);
     await page.locator('[data-review-view="changes"]').evaluate((button) => button.click());
@@ -532,12 +536,12 @@ it("measures real phone Changes growth and zero contribution from the same pane 
     expect(await page.locator("[data-review-content]").evaluate((node) => node === window.__reading.visiblePane)).toBe(true);
     expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
     await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-  }, { width: 390, height: 844, plugins: [deviceShim] });
+  }, { width: 390, height: 844 });
 }, 45_000);
 
 for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
   it(`keeps visible ${label} task text still through delayed saved-review child cache paints`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountReadingPage(page, basePath);
       await mountDelayedReview(page);
       await page.locator("#task-comment").evaluate((field) => field.focus({ preventScroll: true }));
@@ -607,13 +611,13 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       expect(await page.locator('[data-review-path="file0.js"] [data-review-expand]').getAttribute("aria-expanded")).toBe("true");
       expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
       await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-    }, { width, height, plugins: [deviceShim] });
+    }, { width, height });
   }, 90_000);
 }
 
 for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
   it(`keeps visible ${label} long-comment table cells still when metadata grows above the table`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountReadingPage(page, basePath);
       await page.evaluate(async () => {
         const { record, scope } = window.__reading;
@@ -634,13 +638,13 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       await measure(page, before, `${label}/table-metadata-remove`);
       expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
       await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-    }, { width, height, plugins: [deviceShim] });
+    }, { width, height });
   }, 30_000);
 }
 
 for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
   it(`keeps visible ${label} loaded attachment still when metadata grows above it`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountReadingPage(page, basePath);
       await updateMetadata(page, "metadata-remove");
       await page.addStyleTag({ content: `#${READING_ROW} .thread-attachment-image { height:1200px; max-height:none; }` });
@@ -657,21 +661,31 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       })).toBe(true);
       expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
       await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-    }, { width, height, plugins: [deviceShim] });
+    }, { width, height });
   }, 30_000);
+}
+
+async function restoreMergeBranch(page, branch) {
+  await page.evaluate(async (branch) => {
+    const { ui, uiStore } = window.__layoutModules;
+    const { scope } = window.__reading;
+    await uiStore.writeUiRecord(ui.uiAddress({ deviceId: scope.deviceId, entityId: scope.projectId,
+      view: "task-review-action", kind: "draft", sub: JSON.stringify([scope.taskId, "merge", "snapshot-async"]) }), {
+      selected: { "dir-async": { push: true, remote: "origin", branch } }, submitted: null,
+    });
+  }, branch);
+  await page.waitForFunction((branch) => document.querySelector('[data-pr-merge-branch="dir-async"]')?.value === branch, branch);
 }
 
 for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
   it(`keeps visible ${label} task history still through review draft painters and delayed control failure`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountReadingPage(page, basePath);
       await mountDelayedReview(page, { pullRequests: true, merge: true, close: true, comments: true });
       await page.locator("[data-review-more]").evaluate((sheet) => { sheet.open = true; });
       await page.locator("[data-pr-merge-sheet]").evaluate((sheet) => { sheet.open = true; });
       await page.locator("[data-review-close-sheet]").evaluate((sheet) => { sheet.open = true; });
-      await page.locator('[data-pr-merge-push="dir-async"]').check();
-      await page.locator('[data-pr-merge-branch="dir-async"]').fill("build/scroll");
-      await settle(page);
+      await restoreMergeBranch(page, "build/scroll");
       await page.locator('[data-pr-merge-branch="dir-async"]').evaluate((input) => {
         input.focus({ preventScroll: true });
         input.setSelectionRange(2, 6);
@@ -685,15 +699,7 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
           window.__reading.focusSamples.push(document.querySelector("#task-pane").scrollTop);
         };
       });
-      await page.evaluate(async () => {
-        const { ui, uiStore } = window.__layoutModules;
-        const { scope } = window.__reading;
-        await uiStore.writeUiRecord(ui.uiAddress({ deviceId: scope.deviceId, entityId: scope.projectId,
-          view: "task-review-action", kind: "draft", sub: JSON.stringify([scope.taskId, "merge", "snapshot-async"]) }), {
-          selected: { "dir-async": { push: true, remote: "origin", branch: "build/restored" } }, submitted: null,
-        });
-      });
-      await page.waitForFunction(() => document.querySelector('[data-pr-merge-branch="dir-async"]').value === "build/restored");
+      await restoreMergeBranch(page, "build/restored");
       await measure(page, before, `${label}/actions-draft`);
       expect.soft(await page.evaluate((before) => window.__reading.focusSamples.every((top) => top > before - 1000), before), "restored focus must never scroll back to the review form").toBe(true);
       expect.soft(await page.locator('[data-pr-merge-branch="dir-async"]').evaluate((input) => [document.activeElement === input, input.selectionStart, input.selectionEnd])).toEqual([true, 2, 6]);
@@ -738,6 +744,6 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       console.log(`${label}/intentional-reply: feedback composer focused and visible`);
       expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
       await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-    }, { width, height, plugins: [deviceShim] });
+    }, { width, height });
   }, 45_000);
 }

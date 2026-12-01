@@ -57,6 +57,7 @@ pub mod carrier;
 pub mod changes;
 pub mod compaction;
 pub mod config;
+pub mod core_dump;
 pub mod delivery;
 pub mod diff;
 pub(crate) mod encoding;

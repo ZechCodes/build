@@ -2,6 +2,53 @@ use super::*;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 #[test]
+fn hosted_credential_marker_is_absent_from_backup_and_retired_runtime() {
+    const MARKER: &str = "HOSTED-CREDENTIAL-MARKER-1235-NOT-A-REAL-SECRET";
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("state");
+    let store = crate::store::Store::new(&state).unwrap();
+    let runtime_path = state.join("hosted-runtime");
+    let runtime = PrivateRuntime::open(runtime_path.clone()).unwrap();
+    let assignment: Assignment = serde_json::from_value(serde_json::json!({
+        "hostname": "b-aaaa.hosted.example", "generation": 5,
+        "credentials": {"AccountTag":"test", "TunnelID":"fixture", "TunnelSecret":MARKER}
+    })).unwrap();
+    runtime.prepare(&assignment, "127.0.0.1:3210".parse().unwrap(), "ca").unwrap();
+    let contains_marker = |bytes: &[u8]| bytes.windows(MARKER.len()).any(|window| window == MARKER.as_bytes());
+    assert!(contains_marker(&fs::read(runtime_path.join(CREDENTIALS)).unwrap()));
+    let backup = temp.path().join("backup.sqlite3");
+    store.backup_to(&backup).unwrap();
+    assert!(!contains_marker(&fs::read(backup).unwrap()));
+    drop(runtime);
+    for entry in fs::read_dir(runtime_path).unwrap() {
+        assert!(!contains_marker(&fs::read(entry.unwrap().path()).unwrap()));
+    }
+}
+
+#[tokio::test]
+async fn hosted_connector_core_policy_survives_exec_and_cannot_be_raised() {
+    let temp = tempfile::tempdir().unwrap();
+    let report = temp.path().join("core-policy");
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", r#"
+        cat /proc/self/limits > "$1"
+        cat /proc/self/coredump_filter >> "$1"
+        if ulimit -c 1 2>/dev/null; then printf 'raised\n' >> "$1"; fi
+        printf '%s\n' '{"message":"Registered tunnel connection"}' >&2
+        exec /bin/sleep 3600
+    "#, "fixture"]).arg(&report);
+    let connector = RunningConnector::start(command).unwrap();
+    wait_connected(&connector).await;
+    let text = fs::read_to_string(report).unwrap();
+    connector.stop().await;
+    let row = text.lines().find(|line| line.starts_with("Max core file size")).unwrap();
+    let values: Vec<_> = row.split_whitespace().collect();
+    assert_eq!(&values[4..6], &["0", "0"]);
+    assert_eq!(text.lines().last().unwrap(), "00000000");
+    assert!(!text.contains("raised"));
+}
+
+#[test]
 fn hosted_connector_private_files_and_exact_host_rule() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("runtime");

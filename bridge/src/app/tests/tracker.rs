@@ -265,6 +265,26 @@ pub(super) fn tracked_with_origin(state_root: &Path) -> (AppState, String) {
     (state, project_id)
 }
 
+pub(super) fn seed_waiting_task(
+    state: &AppState,
+    project_path: &str,
+    title: &str,
+    blockers: &[String],
+) -> String {
+    let draft = crate::tracker::Task::drafted(
+        project_path,
+        title,
+        crate::tracker::Actor::User,
+        &crate::store::now_rfc3339(),
+    );
+    state
+        .tracker_store()
+        .unwrap()
+        .create_tracker_task_waiting_on(draft, &[], blockers)
+        .unwrap()
+        .id
+}
+
 pub(super) fn filed(state: &mut AppState, project_id: &str, title: &str) -> Value {
     let created = state.handle(req(
         "tasks.create",

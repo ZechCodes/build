@@ -113,23 +113,25 @@ fn unblock_fan_in_and_fan_out() {
         .as_str()
         .unwrap()
         .to_owned();
-    let mut dependents = Vec::new();
-    for _ in 0..103 {
-        let (id, other) = waiting_task(&mut app, &project);
-        app.tracker_store()
-            .unwrap()
-            .edit_waiting_on(
+    let store = app.tracker_store().unwrap();
+    let blockers = store
+        .seed_tracker_tasks_for_test((0..103).map(|_| {
+            crate::tracker::Task::drafted(
                 &path,
-                &id,
-                std::slice::from_ref(&shared_blocker),
-                &[],
-                &Actor::User,
+                "prerequisite",
+                Actor::User,
                 &crate::store::now_rfc3339(),
             )
-            .unwrap();
+        }))
+        .unwrap();
+    assert_eq!(blockers.len(), 103);
+    let mut dependents = Vec::new();
+    for other in blockers {
+        let blockers = [other.id.clone(), shared_blocker.clone()];
+        let id = super::tracker::seed_waiting_task(&app, &path, "dependent", &blockers);
         let answer = assign_waiting(&mut app, &id, json!({"kind":"agent","agent_id":pin}));
         assert!(answer["dispatch"].is_null(), "{answer}");
-        finish(&mut app, &other);
+        finish(&mut app, &other.id);
         dependents.push(id);
     }
     pump(&mut app);

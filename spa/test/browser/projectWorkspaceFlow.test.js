@@ -192,7 +192,9 @@ for (const width of [390, 1280]) {
       expect(sameStrip).toBe(true);
       expect(await page.locator(CREATED).count()).toBe(1);
       await page.evaluate(() => window.__flowNavigate({ name: "project", deviceId: "flow-device", projectId: "p", tab: "changes", sourceId: "docs", agent: "project-created" }));
-      await page.locator(INPUT).waitFor();
+      // Changing pages can collapse the phone chat when the same agent stays
+      // selected. The rail keeps the worker and can reopen it after navigation.
+      await page.locator(CREATED).waitFor();
       await settled(page);
       // The shared Git pane holds async repaints while a commit draft exists.
       // Explicitly revisit Docs to paint its retained body with that draft.

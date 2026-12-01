@@ -26,6 +26,7 @@ import {
 import { columnNote } from "./trackerModel.js";
 import { taskBubbleHtml } from "./taskUnread.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
+import { subtaskCardHtml } from "./trackerSubtaskCardRender.js";
 
 /** What the keyboard is told, once per board rather than once per card. */
 export const MOVE_HINT = "Use the left and right arrow keys to move this task between columns.";
@@ -58,6 +59,7 @@ export const taskCardHtml = (task, { columns, href, unreadOf, ...context }) => {
     <div class="task-card-head">${stateMarkHtml(task)}${numberHtml(task)}${priorityChipHtml(task.priority)}${taskBubbleHtml(task, unreadOf)}</div>
     <a class="task-card-title" href="${esc(href(task))}">${esc(task.title)}</a>
     ${cardStatusHtml(task, columns, reading)}
+    ${subtaskCardHtml(task, { columns, href, ...context })}
     ${taskWaitingHtml(task, context)}
     ${task.labels?.length ? `<div class="task-card-labels">${labelsHtml(task.labels)}</div>` : ""}
     ${assigneeHref

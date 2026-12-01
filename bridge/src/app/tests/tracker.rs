@@ -180,6 +180,20 @@ fn assert_invalid_task_paging_selectors(app: &mut AppState, id: &str) {
 
 #[test]
 fn long_task_open_reports_bounded_bytes_and_preserves_all_history_unread_counts() {
+    let _ = long_task_open_with_history();
+}
+
+#[test]
+#[ignore = "timing: isolated long task open latency; see timing.yml"]
+fn long_task_open_meets_latency_budget() {
+    let elapsed = long_task_open_with_history();
+    assert!(
+        elapsed < std::time::Duration::from_millis(100),
+        "bounded task read took {elapsed:?}"
+    );
+}
+
+fn long_task_open_with_history() -> std::time::Duration {
     let dir = tempfile::tempdir().unwrap();
     let (_repo, mut app, project_id) = tracked(dir.path());
     let task = filed(&mut app, &project_id, "long task open");
@@ -191,9 +205,8 @@ fn long_task_open_reports_bounded_bytes_and_preserves_all_history_unread_counts(
         "id":crate::tracker::new_comment_id(), "task_id":id, "author":{"kind":"agent","agent_id":"synthetic-perf-agent"},
         "body":"synthetic timeline body ".repeat(16), "created_at":"2026-11-01T00:00:00Z"
     })).unwrap()).collect::<Vec<_>>();
-    store
-        .save_tracker_task_activity(&record, &comments, &[])
-        .unwrap();
+    store.save_tracker_task_activity(&record, &[], &[]).unwrap();
+    seed_long_task_history(store, &id, &comments);
     let started = std::time::Instant::now();
     let legacy = app.handle(req("tasks.get", json!({"task_id":id})));
     let legacy_micros = started.elapsed().as_micros();
@@ -215,10 +228,37 @@ fn long_task_open_reports_bounded_bytes_and_preserves_all_history_unread_counts(
     let bounded_bytes = serde_json::to_vec(&bounded).unwrap().len();
     eprintln!("task_open entries=4096 legacy_bytes={legacy_bytes} bounded_bytes={bounded_bytes} legacy_rpc=1 bounded_rpc=1 legacy_micros={legacy_micros} bounded_micros={}", bounded_elapsed.as_micros());
     assert!(bounded_bytes < legacy_bytes / 10);
-    assert!(
-        bounded_elapsed < std::time::Duration::from_millis(100),
-        "bounded task read took {bounded_elapsed:?}"
-    );
+    bounded_elapsed
+}
+
+/// Model imported history, then build its materialized view once.
+fn seed_long_task_history(
+    store: &crate::store::Store,
+    id: &str,
+    comments: &[crate::tracker::TaskComment],
+) {
+    let mut writer = store.writer_for_test();
+    let transaction = writer.transaction().unwrap();
+    {
+        let mut insert = transaction
+            .prepare(
+                "INSERT INTO tracker_comments(id,task_id,created_at,record) VALUES(?1,?2,?3,?4)",
+            )
+            .unwrap();
+        for comment in comments {
+            insert
+                .execute(rusqlite::params![
+                    comment.id,
+                    comment.task_id,
+                    comment.created_at,
+                    serde_json::to_string(comment).unwrap()
+                ])
+                .unwrap();
+        }
+    }
+    transaction.commit().unwrap();
+    drop(writer);
+    store.repair_task_summaries(&[id.to_string()]).unwrap();
 }
 
 /// A project with a store behind it — a tracker needs one, and a bridge

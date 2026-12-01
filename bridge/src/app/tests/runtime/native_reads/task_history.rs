@@ -2,6 +2,16 @@ use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_snapshot_full_keeps_reloaded_resident_tail_and_complete_windows() {
+    assert_retained_task_history(Duration::from_secs(5)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "timing: isolated retained task history latency; see timing.yml"]
+async fn task_snapshot_retained_history_meets_latency_budget() {
+    assert_retained_task_history(Duration::from_millis(100)).await;
+}
+
+async fn assert_retained_task_history(budget: Duration) {
     let mut reads = NativeReads::new();
     let (agent, conversation, retained, resident) = {
         let mut app = reads.state.lock().unwrap();
@@ -75,7 +85,9 @@ async fn task_snapshot_full_keeps_reloaded_resident_tail_and_complete_windows() 
                 "unwindowed legacy detail ships its resident tail"
             );
         }
-        let answer = reads.held_read("task.get", params.clone()).await;
+        let answer = reads
+            .held_read_with_budget("task.get", params.clone(), budget)
+            .await;
         assert_eq!(answer["ok"], true, "{params}: {answer}");
         assert_eq!(answer["result"], expected, "{params}");
     }

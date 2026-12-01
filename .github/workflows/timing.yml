@@ -12,6 +12,7 @@ name: Bridge timing tests
 # (src/app/tracker/sync_tests.rs),
 # bounded_reads_carrier_max_and_p99_with_both_locks_held
 # (tests/bounded_task_carrier_perf.rs),
+# Short read and teardown timing regressions for #1239 also run here.
 # stalled_stream_leaves_push_latency_p50_p95
 # (src/http/runtime/tests/subscriptions/stream_bounds.rs), and the terminal
 # witnesses in src/http/runtime/terminal/tests/snapshot_slots.rs:
@@ -74,8 +75,8 @@ jobs:
       - name: Build the tests
         run: nice -n 10 cargo test --no-run
 
-      # Two filters, each matching one test; --no-fail-fast so a failure in
-      # the lib binary still runs the flood test in its own.
+      # Run each selected timing test serially. Keep the integration test
+      # running even when a lib timing test fails.
       - name: Timing tests
         run: >-
           nice -n 10 cargo test --no-fail-fast --
@@ -83,6 +84,8 @@ jobs:
           --test-threads=1
           a_git_child_costs_what_the_child_costs
           the_daemon_answers_reads_and_writes_while_three_ptys_flood
+          shutdown_bounds_the_join_of_a_pending_admission_that_never_resumes
+          maintenance_guard_drop_meets_latency_budget
 
       # This ignored witness runs the SPA pane against the mounted bridge.
       - name: Install terminal qualification clients
@@ -159,6 +162,10 @@ jobs:
           six_mcp_reads_with_busy_writers
           six_mcp_reads_with_busy_writers_and_task_lists
           large_recovery_reads_finish_under_100ms_while_the_app_lock_is_held
+          mcp_guardfree_catalog_rosters_meet_latency_budget
+          mcp_guardfree_review_reads_meet_latency_budget
+          task_snapshot_retained_history_meets_latency_budget
+          long_task_open_meets_latency_budget
           stalled_stream_leaves_push_latency_p50_p95
 
   bounded-task-carrier:
@@ -189,7 +196,9 @@ jobs:
 
       # Build first; the isolated timing run must not overlap compilation.
       - name: Build release task carrier test
-        run: nice -n 10 cargo test --release --locked --features testing --test bounded_task_carrier_perf --no-run
+        run: >-
+          nice -n 10 cargo test --release --locked --features testing
+          --test bounded_task_carrier_perf --test bounded_task_query_perf --no-run
 
       - name: Release task carrier latency
         run: >-

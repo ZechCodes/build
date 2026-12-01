@@ -52,7 +52,7 @@ import { columnsOf } from "./trackerModel.js";
 import { actorName } from "./trackerLineWords.js";
 import { boardColumns, moveParams, nextColumn, withMovedTask } from "./trackerBoardModel.js";
 import { agentLabels, assigneeOptions, projectName, selectedOptionId, assignableAgents } from "./trackerAssignee.js";
-import { BOARD_VIEW, DASHBOARD_VIEW, LIST_VIEW, mountTasksChrome } from "./trackerPaneChrome.js";
+import { BOARD_VIEW, DASHBOARD_VIEW, LATER_VIEW, LIST_VIEW, mountTasksChrome } from "./trackerPaneChrome.js";
 import { paintGroupedTaskRows, paintTaskBoard } from "./trackerTasksBody.js";
 import { attentionGroups, NEEDS_YOU_GROUP, REST_GROUP, WORKING_GROUP } from "./trackerAttentionModel.js";
 import { dashboardSections, doneSessionStart, doneSinceCutoff } from "./trackerDashboardModel.js";
@@ -73,9 +73,10 @@ import { createTaskPaneChoiceReads } from "./taskPaneSummaryReads.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { writeSummaryTask } from "./taskSummaryCache.js";
 import { createSubtaskPaneFeed } from "./trackerSubtaskPaneFeed.js";
+import { createLaterView } from "./trackerLaterView.js";
 
 export const TASK_PAGE_SIZE = 25;
-const VIEW_IDS = new Set([DASHBOARD_VIEW, LIST_VIEW, BOARD_VIEW]);
+const VIEW_IDS = new Set([DASHBOARD_VIEW, LIST_VIEW, BOARD_VIEW, LATER_VIEW]);
 /** The control under a press inside `element` matching `selector`, the
  *  press claimed for it; null when the press was elsewhere. */
 function pressedIn(element, event, selector) {
@@ -201,6 +202,14 @@ export function mountTasksPane(host, options) {
     onChange: () => paint(), onSave: () => saveUi(),
   });
   const listed = () => subtasks.listed(state.shown);
+  // The project's Later list (#1228), drawn where the bridge has sub-tasks.
+  const later = createLaterView({
+    deviceId: state.deviceId, projectId: state.projectId, call: (...args) => state.callRpc(...args),
+    support: () => subtasks.support(), narrowed: Boolean(state.only), onChange: () => paint(),
+  });
+  /** The view drawn: a saved Later falls back to the List where it is not
+   *  offered. */
+  const drawnView = () => (state.view === LATER_VIEW && !later.available() ? LIST_VIEW : state.view);
   const previewQuery = () => {
     state.unscopedShown = filterTasks(state.unscoped, shownFilters());
     rescope();
@@ -385,25 +394,28 @@ export function mountTasksPane(host, options) {
     },
     [LIST_VIEW]: { paint: paintGroupedTaskRows, entries: groupedRows, wire: wireRow },
     [BOARD_VIEW]: { paint: paintTaskBoard, entries: () => boardColumns(state.columns, listed()), wire: wireCard },
+    [LATER_VIEW]: { paint: (body, _entries, context) => later.paint(body, context), entries: () => null },
   };
 
   const paint = () => {
     if (state.disposed) return;
+    const shown = drawnView();
+    later.showing(shown === LATER_VIEW);
     chrome.update({
-      view: state.view,
+      view: shown,
       // The menus are built from the project's WHOLE list and from the feed:
       // the labels its tasks wear, and every agent standing on one of its
       // workspaces, grouped the way the assignee picker groups them (#44).
       options: remoteChoices.options(filterOptions(state.all, state.columns, nameActor, groups()),
         filterOptions([], state.columns, nameActor, groups()), state.filters, nameActor),
       filters: state.filters,
-      subtasks: { offered: subtasks.support().listSubtasks, shown: subtasks.showingSubtasks() },
+      subtasks: { offered: subtasks.support().listSubtasks, shown: subtasks.showingSubtasks(), later: later.available() },
     });
     remoteChoices.paintContinuation();
     // Keep the previous task frame until its next rows' retained display
     // notes are ready. Independent metadata paints may finish first.
     if (unreadDisplay.hydrating()) return;
-    const view = VIEWS[state.view] || VIEWS[LIST_VIEW];
+    const view = VIEWS[shown] || VIEWS[LIST_VIEW];
     paintedUnread.clear();
     subtasks.drawing(listed());
     view.paint(chrome.body, view.entries(), paintContext(), view.wire);
@@ -957,7 +969,7 @@ export function mountTasksPane(host, options) {
 
   // ---- lifecycle -----------------------------------------------------------
 
-  void Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready]).then(() => {
+  void Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready, later.ready]).then(() => {
     if (state.disposed) return;
     paint();
     watchQuery();
@@ -1001,6 +1013,7 @@ export function mountTasksPane(host, options) {
       reviewFactsWatcher();
       reviewSupportWatcher();
       subtasks.dispose();
+      later.dispose();
       details.dispose();
       unreadDisplay.dispose();
       activity.dispose();

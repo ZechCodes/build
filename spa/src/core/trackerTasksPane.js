@@ -72,9 +72,19 @@ import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { createTaskPaneChoiceReads } from "./taskPaneSummaryReads.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { writeSummaryTask } from "./taskSummaryCache.js";
+import { createSubtaskPaneFeed } from "./trackerSubtaskPaneFeed.js";
 
 export const TASK_PAGE_SIZE = 25;
 const VIEW_IDS = new Set([DASHBOARD_VIEW, LIST_VIEW, BOARD_VIEW]);
+/** The control under a press inside `element` matching `selector`, the
+ *  press claimed for it; null when the press was elsewhere. */
+function pressedIn(element, event, selector) {
+  const control = event.target.closest(selector);
+  if (!control || !element.contains(control)) return null;
+  event.preventDefault();
+  return control;
+}
+
 const retireTaskRowHeader = (tasks, taskId) => (tasks || []).map((task) =>
   task.id === taskId ? retireTaskContent(task, "header") : task);
 const LEGACY_QUERY_FIELDS = new Set(["project_id", "state", "status", "label", "assignee"]);
@@ -156,6 +166,7 @@ export function mountTasksPane(host, options) {
     collapsedGroups: [...state.collapsedGroups],
     dashboardTab: state.dashboardTab,
     visibleCount: state.visibleCount,
+    ...subtasks.snapshot(),
   });
   let uiRecord;
   const saveUi = () => { if (uiRecord) void uiRecord.write(uiSnapshot()); };
@@ -183,6 +194,13 @@ export function mountTasksPane(host, options) {
     state.all = kept(state.unscoped);
     state.shown = kept(state.unscopedShown);
   };
+  // Top-level tasks on the Board and List, a parent's progress on its card,
+  // and the children a card was opened on (#1224).
+  const subtasks = createSubtaskPaneFeed({
+    deviceId: state.deviceId, projectId: state.projectId,
+    wholeList: () => state.unscoped, onChange: () => paint(), onSave: () => saveUi(),
+  });
+  const listed = () => subtasks.listed(state.shown);
   const previewQuery = () => {
     state.unscopedShown = filterTasks(state.unscoped, shownFilters());
     rescope();
@@ -227,6 +245,10 @@ export function mountTasksPane(host, options) {
       saveUi();
     },
     onNew: () => fileTask(),
+    onShowSubtasks: (shown) => {
+      state.visibleCount = TASK_PAGE_SIZE;
+      subtasks.setShowSubtasks(shown);
+    },
     onFilter: (name, chosen) => {
       state.filters = { ...state.filters, [name]: chosen };
       if (name === "state") state.stateFilterTouched = true;
@@ -265,8 +287,11 @@ export function mountTasksPane(host, options) {
     ...reading(),
     filters: state.filters,
     href: hrefOf,
+    subtaskSupport: subtasks.support(),
+    subtasksExpanded: subtasks.isExpanded,
+    subtaskChildren: subtasks.children,
     paging: {
-      total: state.shown.length,
+      total: listed().length,
       more: () => {
         state.visibleCount += TASK_PAGE_SIZE;
         saveUi();
@@ -331,7 +356,7 @@ export function mountTasksPane(host, options) {
     }
   }
   const groupedRows = () => {
-    const attention = attentionGroups(state.shown, {
+    const attention = attentionGroups(listed(), {
       feed: state.feed(), projectKey: state.projectKey, detailById: details?.read(), askedOnly: state.askedOnly, reviewSupport: state.reviewSupport,
     });
     let remaining = state.visibleCount;
@@ -359,7 +384,7 @@ export function mountTasksPane(host, options) {
       }),
     },
     [LIST_VIEW]: { paint: paintGroupedTaskRows, entries: groupedRows, wire: wireRow },
-    [BOARD_VIEW]: { paint: paintTaskBoard, entries: () => boardColumns(state.columns, state.shown), wire: wireCard },
+    [BOARD_VIEW]: { paint: paintTaskBoard, entries: () => boardColumns(state.columns, listed()), wire: wireCard },
   };
 
   const paint = () => {
@@ -372,6 +397,7 @@ export function mountTasksPane(host, options) {
       options: remoteChoices.options(filterOptions(state.all, state.columns, nameActor, groups()),
         filterOptions([], state.columns, nameActor, groups()), state.filters, nameActor),
       filters: state.filters,
+      subtasks: { offered: subtasks.support().listSubtasks, shown: subtasks.showingSubtasks() },
     });
     remoteChoices.paintContinuation();
     // Keep the previous task frame until its next rows' retained display
@@ -394,6 +420,7 @@ export function mountTasksPane(host, options) {
     state.collapsedGroups = new Set(saved.collapsedGroups || []);
     state.dashboardTab = dashboardTabIds.includes(saved.dashboardTab) ? saved.dashboardTab : DEFAULT_DASHBOARD_TAB;
     state.visibleCount = Number(saved.visibleCount) || TASK_PAGE_SIZE;
+    subtasks.restore(saved);
     if (priorView !== state.view) state.onViewChange?.(state.view);
     previewQuery();
     void hydrateUnreadTasks().finally(paint);
@@ -889,10 +916,10 @@ export function mountTasksPane(host, options) {
    *  the button's surrounding markup, so a patch can replace the button. */
   function wireRow(element) {
     element.onclick = (event) => {
-      const assign = event.target.closest("[data-task-assign]");
-      if (!assign || !element.contains(assign)) return;
-      event.preventDefault();
-      openPicker(assign.dataset.taskAssign);
+      const assign = pressedIn(element, event, "[data-task-assign]");
+      if (assign) openPicker(assign.dataset.taskAssign);
+      const disclosure = pressedIn(element, event, "[data-subtasks-toggle]");
+      if (disclosure) subtasks.toggleExpanded(disclosure.dataset.subtasksToggle);
     };
   }
 
@@ -903,6 +930,9 @@ export function mountTasksPane(host, options) {
     wireRow(card);
     card.ondragstart = (event) => event.dataTransfer?.setData("text/plain", card.dataset.task);
     card.onkeydown = (event) => {
+      // The card's own keys: an arrow on a child's link or the disclosure
+      // inside it (#1224) is that control's, not a move.
+      if (event.target !== card) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
       moveByKey(card, event.key);
@@ -926,7 +956,7 @@ export function mountTasksPane(host, options) {
 
   // ---- lifecycle -----------------------------------------------------------
 
-  void Promise.all([uiRecord.ready, readRule(), readReviewFacts()]).then(() => {
+  void Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready]).then(() => {
     if (state.disposed) return;
     paint();
     watchQuery();
@@ -969,6 +999,7 @@ export function mountTasksPane(host, options) {
       ruleWatcher?.();
       reviewFactsWatcher();
       reviewSupportWatcher();
+      subtasks.dispose();
       details.dispose();
       unreadDisplay.dispose();
       activity.dispose();

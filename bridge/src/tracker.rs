@@ -474,9 +474,9 @@ impl Task {
     }
 
     /// Whether the one-time triage (#1217 S8, Sub-tasks Plan 3.8.3) moves this
-    /// task into Later: open, parentless, still required, filed by an agent
-    /// that is not the project's coordinator, and neither held by nor watched
-    /// by the user. `is_coordinator` answers for the pins the store knows; the
+    /// task into Later: open backlog (not in progress, in review or Done),
+    /// parentless, still required, filed by an agent that is not the
+    /// project's coordinator, and neither held by nor watched by the user. `is_coordinator` answers for the pins the store knows; the
     /// identity the task recorded at filing answers too, so either is enough
     /// to keep a coordinator's filing on the board.
     pub fn is_stray_agent_filing(&self, is_coordinator: impl Fn(&str) -> bool) -> bool {
@@ -484,12 +484,17 @@ impl Task {
             return false;
         };
         !self.is_finished()
+            && !self.is_being_worked()
             && !self.later
             && !self.watched
             && self.links.parent_task_id.is_none()
             && self.assignee != Some(Assignee::User)
             && !self.recorded_as_coordinator(agent_id)
             && !is_coordinator(agent_id)
+    }
+
+    fn is_being_worked(&self) -> bool {
+        [IN_PROGRESS_STATUS, IN_REVIEW_STATUS].contains(&self.status.as_str())
     }
 
     fn recorded_as_coordinator(&self, agent_id: &str) -> bool {

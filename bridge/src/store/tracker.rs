@@ -205,8 +205,9 @@ impl Store {
     /// the marker in `meta` makes every later run a no-op, so a task an agent
     /// files top-level on purpose afterwards stays there.
     ///
-    /// "Nobody is waiting on" is the user not holding or watching it and no
-    /// unread ask on it (`attention_asked`, the fact a parent's `asks_open`
+    /// "Backlog" is not in progress or in review and with no unfinished
+    /// sub-task. "Nobody is waiting on" is the user not holding or watching
+    /// it and no unread ask on it (`attention_asked`, the fact a parent's `asks_open`
     /// counts). The coordinator is known from the stored pins and from the
     /// identity the task recorded, so this needs nothing from the app.
     ///
@@ -585,9 +586,11 @@ fn finished_tracked_tasks(tx: &Transaction) -> Result<Vec<Task>, StoreError> {
 }
 
 /// The tasks [`Store::triage_parentless_into_later`] moves: open ones with
-/// no unread ask, kept when [`Task::is_stray_agent_filing`] says so.
+/// no unread ask and no unfinished sub-task, kept when
+/// [`Task::is_stray_agent_filing`] says so.
 fn stray_agent_filings(tx: &Transaction) -> Result<Vec<Task>, StoreError> {
     let coordinators = pinned_coordinators(tx)?;
+    let parents = parents_of_unfinished_tasks(tx)?;
     let mut statement = tx.prepare(
         "SELECT id, record FROM tracker_tasks t \
          WHERE state = 'open' AND status <> ?1 \
@@ -601,11 +604,26 @@ fn stray_agent_filings(tx: &Transaction) -> Result<Vec<Task>, StoreError> {
     for row in rows {
         let (id, raw) = row?;
         let task: Task = decode(&raw, "tracker_tasks", &id)?;
-        if task.is_stray_agent_filing(|agent| coordinators.contains(agent)) {
+        if !parents.contains(&task.id)
+            && task.is_stray_agent_filing(|agent| coordinators.contains(agent))
+        {
             tasks.push(task);
         }
     }
     Ok(tasks)
+}
+
+/// The parents of every unfinished task: a parent with open sub-tasks is
+/// work under way, not backlog.
+fn parents_of_unfinished_tasks(tx: &Transaction) -> Result<HashSet<String>, StoreError> {
+    let mut statement = tx.prepare(
+        "SELECT DISTINCT json_extract(record, '$.links.parent_task_id') FROM tracker_tasks \
+         WHERE state = 'open' AND status <> ?1 \
+         AND json_extract(record, '$.links.parent_task_id') IS NOT NULL",
+    )?;
+    let parents =
+        statement.query_map([crate::tracker::DONE_STATUS], |row| row.get::<_, String>(0))?;
+    Ok(parents.collect::<Result<_, _>>()?)
 }
 
 /// Every project's pinned coordinator, by agent id, from the stored owners.

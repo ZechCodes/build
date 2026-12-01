@@ -123,15 +123,16 @@ impl Fixture {
     }
 }
 
-/// The selection rule, each exclusion on its own task beside one the rule
-/// takes: the count is derived from this fixture alone.
+/// The selection rule, each exclusion on its own task beside the ones the
+/// rule takes: the count is derived from this fixture alone.
 #[test]
-fn triage_takes_only_open_parentless_agent_tasks_nobody_is_waiting_on() {
+fn triage_takes_only_open_parentless_agent_backlog_nobody_is_waiting_on() {
     let mut f = fixture();
     let worker = f.worker.clone();
     let coordinator = f.coordinator.clone();
     let stray = f.stage(&worker, |_| {});
     let parent = f.stage("agent-parent-filer", |_| {});
+    let finished_parent = f.stage(&worker, |_| {});
 
     let closed = f.stage(&worker, |task| {
         task.state = crate::tracker::TaskState::Closed;
@@ -143,6 +144,18 @@ fn triage_takes_only_open_parentless_agent_tasks_nobody_is_waiting_on() {
     });
     let child = f.stage(&worker, |task| {
         task.links.parent_task_id = Some(parent.clone());
+    });
+    // A parent whose only sub-task is finished is backlog like any other.
+    let finished_child = f.stage(&worker, |task| {
+        task.links.parent_task_id = Some(finished_parent.clone());
+        task.status = crate::tracker::DONE_STATUS.into();
+        task.done_at = Some(task.updated_at.clone());
+    });
+    let in_progress = f.stage(&worker, |task| {
+        task.status = crate::tracker::IN_PROGRESS_STATUS.into();
+    });
+    let in_review = f.stage(&worker, |task| {
+        task.status = crate::tracker::IN_REVIEW_STATUS.into();
     });
     let by_coordinator = f.stage(&coordinator, |_| {});
     let by_user = f.stage(&worker, |task| task.created_by = Actor::User);
@@ -156,13 +169,17 @@ fn triage_takes_only_open_parentless_agent_tasks_nobody_is_waiting_on() {
     f.store.set_asked_for_test(&assigned_to_user, false);
     let already_later = f.stage(&worker, |task| task.later = true);
 
-    assert_eq!(f.triage(), 2, "the stray and the parent's own filing");
+    assert_eq!(f.triage(), 2, "the stray and the finished work's parent");
     assert!(f.later(&stray));
-    assert!(f.later(&parent));
+    assert!(f.later(&finished_parent));
     for (case, id) in [
         ("closed", &closed),
         ("done", &done),
         ("has a parent", &child),
+        ("has an open sub-task", &parent),
+        ("a finished sub-task", &finished_child),
+        ("in progress", &in_progress),
+        ("in review", &in_review),
         ("filed by the coordinator", &by_coordinator),
         ("filed by the user", &by_user),
         ("filed by Build", &by_build),

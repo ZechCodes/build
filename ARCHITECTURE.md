@@ -3997,7 +3997,8 @@ Tasks filed before that rule get it once: at boot,
 `end_tracking_on_finished_tasks`) moves into Later every open, parentless,
 required task an agent filed that `Task::is_stray_agent_filing` keeps: not by
 the coordinator (a stored pin, or the coordinator role the task recorded in
-`identities`), not assigned to or watched by the user, and with no unread ask
+`identities`), not in progress or in review, not assigned to or watched by
+the user, with no unfinished sub-task, and with no unread ask
 (`attention_asked` in the query facts). Each gets `later` and one `placed`
 event by Build with `by: "triage"`; nothing else changes, `updated_at`
 included, so Promote (`later: false`) undoes it.

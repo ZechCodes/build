@@ -317,7 +317,9 @@ Implementation: the existing `post_from_build_and_wake` path
 3. Open parentless tasks stay top-level by default. A one-time, reversible
    triage (slice 8) marks as `later` every open, parentless task that was
    created by an agent other than the coordinator, is not assigned to the
-   user, is not watched, and has no unread ask. Each gets one `placed`
+   user, is not watched, and has no unread ask. As built (#1232, review
+   #1233), it also leaves a task in progress or in review, and a task with
+   an unfinished sub-task. Each gets one `placed`
    event by Build with `by: "triage"`, so Promote undoes it and the timeline
    says why. Nothing else is rewritten.
 
@@ -649,6 +651,11 @@ and `Tasks Spec.md` for what it lands.
     test sets it directly to hold each check on its own.
   - Tasks filed by Build, and tasks already in Later, are left alone, with
     no event.
+  - Review #1233: the triage takes only true backlog. A task in progress or
+    in review stays on the board, and so does a task with an unfinished
+    sub-task (open and not Done; read from every open child's
+    `links.parent_task_id`). A parent whose sub-tasks are all finished is
+    backlog like any other.
 
 ## 7. Zech's decisions
 

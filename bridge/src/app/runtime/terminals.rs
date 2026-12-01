@@ -654,13 +654,12 @@ impl AppState {
             let Some(mut active) = self.runs.remove(&run_id) else {
                 continue;
             };
-            let outcome = match self.project_of(&run_id).and_then(|pid| {
-                self.orch_for(&pid)
-                    .and_then(|orch| orch.on_run_idle(&mut active).map_err(err))
-            }) {
-                Ok(()) => Ok(()),
-                Err(e) => Err(e),
-            };
+            let outcome = self.project_of(&run_id).and_then(|pid| {
+                self.project_for(&pid)?
+                    .orch
+                    .on_run_idle(&mut active)
+                    .map_err(err)
+            });
             if let Err(e) = outcome {
                 eprintln!("idle monitor {run_id}: {e}");
             }

@@ -94,7 +94,7 @@ impl AppState {
     ) -> Result<(), String> {
         let content = format!("Implemented: {}\n", active.run.goal);
         write_in_dir(&active.worktree.path, "result.txt", &content)?;
-        self.orch_for(project_id)?
+        self.run_lifecycle_for(project_id)?
             .on_run_done(
                 active,
                 plan_docs,
@@ -122,7 +122,7 @@ impl AppState {
             &format!("result-{stage_id}.txt"),
             &content,
         )?;
-        self.orch_for(project_id)?
+        self.run_lifecycle_for(project_id)?
             .on_run_done(
                 active,
                 plan_docs,

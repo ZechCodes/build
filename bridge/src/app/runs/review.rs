@@ -204,7 +204,7 @@ impl AppState {
             };
             let outcome = (|| -> Result<(), String> {
                 let turn = self
-                    .orch_for(&project_id)?
+                    .run_lifecycle_for(&project_id)?
                     .dispatch_run_stage(&mut active, &plan_docs, &next, None)
                     .map_err(err)?;
                 self.delivery_queue

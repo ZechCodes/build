@@ -5,6 +5,7 @@ mod runs;
 mod workspace;
 
 pub use plans::{ActivePlan, PlanWorkspace};
+pub(crate) use reporting::RunLifecycle;
 pub use reporting::{AgentTurn, OrchestratorError, ReportOutcome};
 pub use runs::{ActiveRun, ImplementableTask, PreparedImplementation, RunSource};
 #[cfg(test)]

@@ -3367,6 +3367,11 @@ durable notice use the captured cause; a later failure cannot relabel it.
 An exhausted provider notification logs `terminal_error` with `scope: turn`;
 it does not request process shutdown.
 
+Run reports use the same lifecycle transitions for Git and plain-folder
+projects. The bridge records the report on the agent's conversation and applies
+the usual idle and stage transitions. Completed reports can also record a
+Git diff revision, and staged Git runs pin their boundaries to commits.
+
 Capture routers own no canonical conversation or session lineage, so their
 startup omits conversation recovery context. Delivery accepts their missing
 session instance only after validating the registered router target and tab

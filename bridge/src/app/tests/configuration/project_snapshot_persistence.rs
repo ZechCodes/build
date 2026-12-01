@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+fn default_projects_dir_is_inside_the_fixture_state_root() {
+    let (directory, repository) = init_repo();
+    let mut state = qa_state(&repository, directory.path());
+    let projects_dir = state.state_root.join("projects");
+
+    assert_eq!(state.projects_dir, projects_dir);
+    state
+        .settings_set(&json!({ "projects_dir": state.projects_dir }))
+        .unwrap();
+    assert!(projects_dir.is_dir());
+}
+
 fn configured_project(root: &Path, repository: &Path) -> AppState {
     let mut state = qa_state(repository, root)
         .with_config(root.join("config.json"))

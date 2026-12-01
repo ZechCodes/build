@@ -43,10 +43,11 @@ fn default_app_fixtures_keep_project_scratch_out_of_home_state() {
     let worktrees = dir.path().join("worktrees");
     let rooted = AppState::new(&draft, &worktrees, "main", true, "unused.sock");
     let mut unrooted = AppState::new_unrooted(&worktrees, "main", true, "unused.sock");
-    let home = std::env::home_dir().unwrap();
+    let home_state = std::env::home_dir().unwrap().join(".build");
+    let home_state = home_state.canonicalize().unwrap_or(home_state);
     for state in [&rooted, &unrooted] {
         assert!(
-            !state.state_root.starts_with(home.join(".build")),
+            !state.state_root.starts_with(&home_state),
             "default fixture resolved live state at {}",
             state.state_root.display()
         );

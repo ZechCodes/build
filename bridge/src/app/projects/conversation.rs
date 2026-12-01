@@ -55,7 +55,7 @@ fn scratch_dir_for_identity(state_root: &Path, identity: &Path) -> PathBuf {
 /// finds the scratch missing — a boot, the vanished-run sweep — cuts it
 /// instead, and one that cannot leaves the owner standing with the reason.
 pub(in crate::app) fn recut_project_scratch(root: &Path) -> Result<(), String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     crate::config::assert_test_state_path(root);
 
     if root.is_dir() {

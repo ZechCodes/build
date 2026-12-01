@@ -102,8 +102,8 @@ zeroize = "=1.8.2"
 cognitive_complexity = "warn"
 
 [features]
-# `carrier::testing`: the browser-side frame fixtures the crate's tests and the
-# integration tests both build from. Never compiled into the daemon.
+# Test fixtures and state guards shared with integration tests through the
+# self dev-dependency. Shipped daemon builds leave this feature off.
 testing = []
 # `release-portable`: how the published binaries are built (see
 # .github/workflows/release.yml). git2's default features link the build

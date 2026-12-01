@@ -171,6 +171,7 @@ pub(in crate::app) struct Project {
 }
 
 /// The default folder cloned repos land in, `~/.build/projects`.
+#[cfg(not(any(test, feature = "testing")))]
 pub(in crate::app) fn default_projects_dir() -> std::path::PathBuf {
     expand_tilde("~/.build/projects")
 }

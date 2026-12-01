@@ -196,8 +196,8 @@ pub(crate) use fs::MOVED_SOURCE;
 pub use projects::base_sync::{SourceSyncPolicy, SyncPass};
 pub(crate) use projects::PINNED_AGENT_STAYS;
 use projects::{
-    default_projects_dir, AgentChoiceArgs, Project, ProjectRegistry, ProjectSourceArgs,
-    WorkspaceAgentAddress, WorkspaceDirectoryArgs,
+    AgentChoiceArgs, Project, ProjectRegistry, ProjectSourceArgs, WorkspaceAgentAddress,
+    WorkspaceDirectoryArgs,
 };
 pub(crate) use projects::{MOVED_GIT_SOURCE, NOT_GIT_SOURCE};
 pub use push_keys::PushKeyRefusal;
@@ -752,8 +752,15 @@ impl AppState {
         context: HarnessContext,
         #[cfg(test)] test_state_dir: Option<tempfile::TempDir>,
     ) -> Self {
-        #[cfg(test)]
-        crate::config::assert_test_state_path(&context.state_root);
+        #[cfg(any(test, feature = "testing"))]
+        let projects_dir = {
+            crate::config::assert_test_state_path(&context.state_root);
+            let projects_dir = context.state_root.join("projects");
+            crate::config::assert_test_state_path(&projects_dir);
+            projects_dir
+        };
+        #[cfg(not(any(test, feature = "testing")))]
+        let projects_dir = projects::default_projects_dir();
 
         let harness = if qa_agent { "QA agent" } else { "Claude Code" }.to_string();
         let session_locator_factory: SessionLocatorFactory = if qa_agent {
@@ -801,7 +808,7 @@ impl AppState {
             active_device_registry_jobs: 0,
             worktrees_root,
             workspaces,
-            projects_dir: default_projects_dir(),
+            projects_dir,
             default_harness: DEFAULT_HARNESS,
             project_agent: crate::models::ProjectAgentChoice::default(),
             role_models: crate::models::RoleModels::default(),

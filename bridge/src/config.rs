@@ -221,14 +221,14 @@ fn validate_dev_path(name: &str, path: &Path, prod: &Path) -> Result<(), String>
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn assert_test_state_path(path: &Path) {
     if let Some(home) = std::env::home_dir() {
         assert_state_path_outside_home(path, &home);
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 fn assert_state_path_outside_home(path: &Path, home: &Path) {
     let path = canonicalize_state_path(path).expect("resolve test state path");
     for root in [home.join(".build"), home.join(".local/state/build-dev")] {

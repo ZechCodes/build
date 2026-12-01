@@ -33,8 +33,7 @@ fn last_notice(state: &mut AppState, agent: &(String, String)) -> Option<String>
         .into_iter()
         .filter(|item| item["type"] == "message")
         .map(|item| item["data"].clone())
-        .filter(|message| message["from_build"] == true && message["task_notice"].is_object())
-        .last()
+        .rfind(|message| message["from_build"] == true && message["task_notice"].is_object())
         .and_then(|message| message["body"].as_str().map(str::to_string))
 }
 

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { railBubbles, projectAgentBubble } from "../src/core/agentRailModel.js";
 import { overviewRows, overviewSnippet, overviewState } from "../src/core/agentOverview.js";

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { expect, it } from 'vitest';
 import { taskPageParts, isReviewTask, taskPageFrame } from '../src/core/trackerTaskRender.js';
 import { reviewRailHtml, reviewBaseline } from '../src/core/taskReviewRender.js';

@@ -49,7 +49,7 @@ Cloudflare terminates TLS and can read or change ordinary application traffic, b
 | --- | --- | --- | --- |
 | 1 | 10/10 | P1 `test_account_policy_migration_upgrade_constraints_and_downgrade` (existing users become free/false; constraints; reversible), `…_independent_updates_revision_audit_and_offline_pairing` (all type/entitlement combinations, audit actor, promotion revision, promotion with the paired bridge offline), `…_dry_run_and_default_noop_do_not_persist`, `…_concurrent_independent_updates_are_both_kept`, `…_refuses_wrong_environment_before_connecting`, `…_refuses_unknown_and_suspended_promotions`; claim refusals `test_cross_account_assignment_and_stale_owner_are_refused`, `test_suspended_account_cannot_claim_or_keep_resources`; P4 CLI parsing and environment guard. | Already applied on dev at 15:00 UTC (`promotion_revision` 1); R0 dry run reported `changed: false` at 15:07. R8/R10 exercise off and on again. |
 | 2 | 10/10 | P1 provisioner: `test_uncertain_create_survives_restart_and_adopts_exact_resources[TUNNELS,DNS]` (row with generation, label and encrypted secret written before the provider POST; lost reply; fresh worker adopts exactly one tunnel and one CNAME), `test_missed_nudge_and_signed_report_requirement`, `test_recreated_device_cannot_claim_previous_pairings_assignment` (re-pair), `test_different_zones_have_distinct_resource_names_and_comments`, `test_shared_zone_scopes_capacity_and_cleanup`, `test_quota_counts_existing_environment_tunnels` (environment budget), `test_account_limit_counts_unrelated_tunnels_and_requires_complete_inventory` (account ceiling), `test_exact_tunnel_name_without_prior_create_is_an_ownership_collision`, `test_ambiguous_ownership_leaves_colliding_dns_and_tunnel`, `test_incomplete_inventory_or_desired_read_preserves_orphans`, **`test_dangling_cname_holds_tunnel_deletion`**, `test_acknowledged_dns_delete_must_be_confirmed_by_inventory`, `test_late_dns_orphan_only_removed_with_exact_ownership`, `test_provider_does_not_follow_redirects`, `test_rate_limits_and_server_errors_back_off_with_bounded_jitter`; P2 PostgreSQL election and notifications. **Transient provider failures** (dev logged seven `Hosted tunnel reconcile deferred: Cloudflare transport failure` lines between 12:27 and 13:36 UTC): an httpx error or 15 s timeout is `ProviderError("transport failure", retryable=True)`; the pass stops and retries after jittered doubling (0.5–1 s up to 30–60 s), not at the next 30 s sweep, and success resets the backoff. A failure before any write changes nothing; a lost create is adopted next pass; a failed DNS delete leaves the tunnel in place. | R3 (first real allocation), R8 (audit log shows DNS delete before tunnel delete), R12 (inventory). |
-| 3 | 9/10 | P1 claim: `test_replay_expiry_and_wrong_audience_or_purpose_are_refused`, `test_fresh_proof_cannot_spend_an_expired_challenge`, `test_separate_workers_cannot_spend_one_challenge_with_distinct_proofs`, `test_stale_generation_and_rotation_during_materialization_never_release`, `test_cross_account_assignment_and_stale_owner_are_refused`, `test_suspension_and_newer_personal_mode_fence_outstanding_challenges`, `test_claim_http_cache_bounds_and_secret_redaction`, `test_signed_fixture_has_expected_proof_fields`; provisioner `test_at_rest_credentials_and_redacted_errors` (token, tunnel secret and wrapping key absent from row reprs, provider, worker, errors and logs; secret encrypted at rest), `test_assignment_ciphertext_cannot_be_replayed_with_different_binding`; P3 conditional spend and nonce atomicity on real PostgreSQL; B1 `hosted_claim_proofs_match_issuer_fixture`, `hosted_claim_rejects_cross_generation_and_unexpected_assignments`, `hosted_connector_private_files_and_exact_host_rule` (0700 directory, 0600 files), `hosted_connector_shutdown_reaps_child_and_clears_environment` (child gets a cleared environment; argv names only the credentials file). **#1235 amendment:** startup soft core limit zero and dump filter zero; connector hard+soft zero and filter zero; ordinary PTY/pipe/Git children restore launch settings. See [core-dump evidence and residuals](#core-dump-amendment-1235) before re-scoring this row. The original 9/10 is retained pending that review. | R3: inspect `hosted-runtime` modes on the live bridge. |
+| 3 | 10/10 | P1 claim: `test_replay_expiry_and_wrong_audience_or_purpose_are_refused`, `test_fresh_proof_cannot_spend_an_expired_challenge`, `test_separate_workers_cannot_spend_one_challenge_with_distinct_proofs`, `test_stale_generation_and_rotation_during_materialization_never_release`, `test_cross_account_assignment_and_stale_owner_are_refused`, `test_suspension_and_newer_personal_mode_fence_outstanding_challenges`, `test_claim_http_cache_bounds_and_secret_redaction`, `test_signed_fixture_has_expected_proof_fields`; provisioner `test_at_rest_credentials_and_redacted_errors` (token, tunnel secret and wrapping key absent from row reprs, provider, worker, errors and logs; secret encrypted at rest), `test_assignment_ciphertext_cannot_be_replayed_with_different_binding`; P3 conditional spend and nonce atomicity on real PostgreSQL; B1 `hosted_claim_proofs_match_issuer_fixture`, `hosted_claim_rejects_cross_generation_and_unexpected_assignments`, `hosted_connector_private_files_and_exact_host_rule` (0700 directory, 0600 files), `hosted_connector_shutdown_reaps_child_and_clears_environment` (child gets a cleared environment; argv names only the credentials file). **#1235 / #1238 B1 amendment:** bridge soft core limit `min(1, hard)` and connector hard+soft `min(1, current hard)`; the default limit 1 aborts file/piped kernel cores, with hard-zero and socket-mode exceptions below. Filter zero remains the second layer. Ordinary PTY/pipe/Git children restore launch settings, clamped to a subsequently lowered hard limit. **10/10 per #1238/c/tc-01M8S5TEBQ82Z8QF191P92CFJ5 with B1 implemented.** See [evidence and the four residuals](#core-dump-amendment-1235). | R3: inspect `hosted-runtime` modes on the live bridge. |
 | 4 | 10/10 | B1 `hosted_connector_rejects_wrong_platform_and_tampered_payload` (signed manifest, platform name, digest, tampered bytes), `hosted_connector_is_never_installed_for_free_or_personal_claims` (zero downloads), `hosted_connector_private_files_and_exact_host_rule`, `hosted_connector_kills_and_reaps_on_edge_config_change`, `hosted_connector_drains_partial_config_record_when_exit_wins`, `hosted_session_persists_fatal_quarantine_before_withdrawal`, `hosted_session_restart_withdraws_quarantined_generation_without_starting_child` (quarantine across daemon restart), `hosted_connector_shutdown_reaps_child_and_clears_environment`, `hosted_connector_bridge_crash_ends_child` (`PR_SET_PDEATHSIG` SIGKILL; no serving orphan). **B2 with the real pinned binary:** REST reaches the TLS origin with exact Host and SNI; SSE flushes the first event before the second is produced; WebSocket upgrade and bidirectional bytes reach the origin; an unrelated hostname hits the final 404; *the production monitor closed the edge transport 4.3 ms after the test push*; *the replacement origin received zero connections*. The fallback in use is verified loopback TLS with local credentials. Operator override (`BRIDGE_CLOUDFLARED_EXECUTABLE`): by inspection of `update/release/connector.rs:39-49`, the override must be an absolute unaliased executable and is digest-checked against the signed manifest like the managed copy; no test drives `install()` with an override, because it fetches the manifest over the network. Hosted code is `cfg(target_os = "linux")`; other platforms report "hosted HTTPS requires a supported bridge platform", so hosted bridges release on Linux only. Outbound confinement remains the stated follow-up. | R3: one `cloudflared-2026.11.2-linux-amd64` child of the new bridge pid. The live edge push in R7 was declined by the coordinator; B2 is the kill evidence. |
 | 5 | 10/10 | B1 `http::settings::hosted_settings_tests::a_present_personal_origin_wins_even_with_invalid_listener_settings`, `…::absence_of_a_personal_origin_requests_hosted_setup`, `hosted_endpoint_preserves_old_tcp_records_and_latches_only_on_enabled_ack`, `registration_predecessor_conflict_is_classified_after_authenticated_challenge`, `only_a_complete_hosted_binding_can_mint_a_grant`, `invalid_bearers_are_refused_before_any_request`, `discovery_policy_checks_authority_and_origin_without_account_authentication`; P1 `test_personal_switch_withdraws_hosted_authority_and_survives_stale_cleanup`, `test_hosted_labels_cannot_be_personal_endpoints`, `test_device_transport_entitlement_does_not_grant_membership`; P3 `test_postgres_endpoint_predecessor_cas_rejects_the_losing_registration`, `…_competing_discovery_workers_mint_only_one_family`; D1 hosted origin discovery, issuer binding and refusals. | R1 (personal precedence: done by the coordinator at 15:07, `personal-ready`, generation `None`), R3 (to hosted), R4 (unauthenticated probes), R11 (back to personal). |
 | 6 | 10/10 | B1 `revalidation_refused_by_hosted_revokes_grants_from_that_token`, `revalidation_asks_hosted_again_and_moves_the_deadline`, `independent_monotonic_deadline_fences_long_lived_tokens_and_old_cache_entries`, `response_delay_does_not_extend_freshness`, `hung_network_is_bounded_and_cached_grants_keep_their_original_deadline`, `terminal_ticket_expires_at_fixture_deadline`, `terminal_ticket_observed_revocation_fences_pending_and_live`, `terminal_ticket_default_gate_and_shutdown_refuse_old_tickets`; P1 `test_obsolete_hosted_authority_refuses_all_paths`, `test_membership_loss_withdraws_exact_origin_and_preserves_personal_endpoint`, `test_repair_and_rotation_replace_credentials_and_preserve_current_first_ready`, `test_stale_generation_and_rotation_during_materialization_never_release`; B4 terminal WSS contract. | R7 rotation (new UUID and credential; the old connector cannot join), which waits on Zech's yes for the `kubectl exec`; R11 (the newer personal endpoint survives stale hosted cleanup). |
@@ -58,51 +58,66 @@ Cloudflare terminates TLS and can read or change ordinary application traffic, b
 | 9 | 10/10 | B2 (synthetic REST, SSE and WSS observed at the test TLS terminator; exact Host and SNI; final 404); B1 `tls_malformed_upgrades_and_wrong_host_never_reach_admission`, `redirect_never_forwards_a_token_or_assertion`, `registration_rejects_redirect_and_oversized_body_without_forwarding`, `origins_are_https_and_canonical_without_url_aliases`, `hosted_claim_accepts_only_supported_host_prefixes`, terminal origin-vector tests; P1 `test_bridge_zone_requires_a_short_lowercase_host_prefix`, `test_provider_requires_an_explicit_host_prefix`; D1 native credentials stay in main (`IPC rejects subframes, other windows and nonhosted frames before requests`; the hosted origin binds the exact credential issuer). | R4 (`*.builduser.net` wildcard SAN, no per-host certificate, unauthenticated refusal), R5/R6 (SSE idle and reconnect, WSS on the hosted address). Only the dev `bd-` prefix exists until #1182 adds production `b-`. |
 | 10 | 10/10 | S1 `hostedTransportNotice` (acknowledged once per account and promotion; survives sign-out wipe and remount; cleared when access is withdrawn; Electron acknowledgement restored before paint), `settingsDownloadsDom` (all three path explanations, even before pairing); D1 `hosted acknowledgement survives a renderer reset and belongs to one signed-in account`; L1 landing copy; P1 `test_device_listing_discloses_promotion_even_without_any_paired_devices`. | R2 (notice in browser and desktop), R10 (shown once more at `promotion_revision` 2), R1/R11 (personal precedence), R9 (free continuity), R8 (rollback), R12 (final inventory; with the chosen end state, exactly one tunnel and one CNAME), R3 (installed binary and fresh `hosted-ready` evidence for the new invocation). |
 
-**Original #1181 offline score: 99/100.** The #1235 amendment below supplies the previously missing core-dump controls and backup marker coverage. The gating reviewer re-scores row 3 with its explicit residuals; this amendment does not self-award 100/100 or close the separate dev pilot/live runbook.
+**Offline score: 100/100.** Row 3 moves from 9/10 to 10/10 under #1238's gating assessment with B1 implemented. This does not close the separate dev pilot/live runbook or grant production authorization.
 
 
 ## Core-dump amendment (#1235)
 
-Implementation commit: `811bd9ac39d95022bd060c742a672639947d236c`. Evidence platform: Linux x86_64;
-macOS/Windows were inspected in code, not executed. This file starts from
-`origin/task/1181-tunnel-acceptance` at
-`1b062b8b6e54a03aed55f41ab081910c791df9d2`; other rows retain that acceptance evidence.
+Implementation commit: `dbb0fca0b634ffa7b99027b88e0c51aec5a268fa`. Evidence platform: Linux
+x86_64; macOS/Windows were inspected in code, not executed. This file starts
+from `origin/task/1181-tunnel-acceptance` at
+`1b062b8b6e54a03aed55f41ab081910c791df9d2`; other rows retain that evidence.
+The gating review is #1238/c/tc-01M8S5TEBQ82Z8QF191P92CFJ5. Its B1 correction
+uses the kernel's limit-1 recursion sentinel and assigns row 3 **10/10** once
+that correction is implemented. The original zero-limit implementation did
+not close notes emitted to collectors that ignore the soft limit.
 
 Before runtime threads or credential reads, `bridge/src/main.rs` installs
-`core_dump.rs`'s Linux policy. The bridge's soft `RLIMIT_CORE` becomes zero;
-its hard limit and dumpability stay unchanged so deploy verification and
-self-update can still open/hash `/proc/<pid>/exe`. An unprivileged process
-cannot restore a hard limit after lowering it to zero, which is why the bridge
-preserves that limit. Startup fails closed if policy installation fails.
+`core_dump.rs`'s Linux policy: soft `RLIMIT_CORE=min(1, hard)`, hard limit and
+dumpability unchanged, filter zero. Deploy verification and self-update can
+still open/hash `/proc/<pid>/exe`. Hard zero cannot be raised unprivileged:
+startup therefore retains soft zero and emits a fixed warning that a collector
+ignoring `%c` may retain notes. Other setup failures fail closed.
 
-The bridge also writes `0` to `/proc/self/coredump_filter`. Ordinary bridge-owned
-command constructors force fork. The atfork hook opens its proc filter before
-clearing child dumpability, then restores the startup limit and filter through
-that descriptor and closes it. It uses const native TLS, an atomic pointer to
-immutable startup data, and raw `open/prctl/setrlimit/write/close/_exit` only:
-no allocation, locking or logging. Until exec replaces inherited daemon memory,
-that ordinary child is non-dumpable. A fork that never execs retains its original
-limits/filter and non-dumpability, without retaining a new descriptor. Existing
-portable-pty and libgit2 1.9.4 fork paths require no dependency patches.
+Ordinary bridge-owned command constructors force fork; a committed source guard
+(`bridge/tests/core_dump_command_guard.rs`) rejects new raw constructors outside
+`core_dump::command` in production sources. The connector constructs its Tokio
+command from that protected standard command. The atfork hook opens its proc
+filter before clearing child dumpability with `0 as libc::c_ulong`, then reads
+the current hard limit with raw `getrlimit` and clamps both restored limits to
+it. Captured startup limits/filter remain immutable. It writes the original
+filter through the descriptor and closes it. Const native TLS, the immutable
+snapshot pointer and raw `open/prctl/getrlimit/setrlimit/write/close/_exit` are
+the only hook operations: no allocation, locks or logging. An ordinary child
+is non-dumpable until exec discards inherited daemon memory; a fork without
+exec retains that protection. portable-pty/libgit2 need no patches.
 
-Connector spawn uses a scoped const-TLS marker to skip ordinary restoration,
-keeping the bridge's restricted policy until its own pre-exec applies **hard
-and soft `RLIMIT_CORE=0`, filter zero**. The hard zero cannot be raised by the
-unprivileged connector after exec. Marker cleanup also runs after a failed
-spawn, and the marker is local to the spawning thread.
+A scoped const-TLS marker keeps connector forks on the bridge policy until
+connector pre-exec sets **hard and soft `RLIMIT_CORE=min(1, current hard)`,
+filter zero**. Neither normal nor hard-zero launches fail because of a limit
+increase. The hard cap cannot be raised by the unprivileged connector. Marker
+cleanup runs after successful/failed spawns and is local to the spawning thread.
 
-**Collector boundary and residuals:** zero soft core limits prevent ordinary
-file-based kernel cores. Linux piped collectors may ignore `RLIMIT_CORE`;
-filter zero excludes normal anonymous/file-backed memory mappings, including
-credential-bearing heap and stack mappings, from their ELF cores. ELF notes
-(registers, extended register state and process metadata) can still be emitted
-and can contain register-held credential bytes. These controls therefore do
-**not** prove universal credential absence from piped cores. A same-user
-debugger, privileged capture, a process deliberately changing its own policy,
-and an operator-created archive are outside this control. No live collector
-was reconfigured or crashed for this test. Existing credential strings and
-serialized input buffers are zeroized on drop; the owner-only runtime file
-intentionally holds the current credential while the connector needs it.
+**Kernel/collector boundary:** exactly 1 is Linux's recursion sentinel, which
+aborts a piped core before writing any ELF bytes. For a file core, 1 is below
+the ELF minimum and writes nothing. The kernel otherwise ignores the limit
+for pipes and passes it to the collector as `%c`; **systemd-coredump honours
+the soft limit**. It does not ignore zero. Filter zero remains the second layer
+excluding normal memory mappings. #1238 records the running-kernel sentinel
+string and a throwaway file-core test (soft 1: no file; unlimited control: file).
+This revision tests policy settings/inheritance, without changing or crashing
+a live collector.
+
+**Residuals accepted in #1238's 10/10 assessment:**
+
+1. Same-user ptrace, `gcore` or `/proc/<pid>/mem` against the still-dumpable
+   bridge; access depends on Yama policy.
+2. Root or operator capture.
+3. A launch hard limit of zero, where soft can only be zero: a collector
+   ignoring `%c` may receive ELF notes containing register-held credential bytes.
+4. Kernel socket-mode collectors (`core_pattern=@…`), where the limit-1 abort
+   is unconfirmed. systemd-coredump still honours the soft limit; filter zero
+   still excludes normal memory mappings.
 
 **Build archive boundary:** `hosted_credential_marker_is_absent_from_backup_and_retired_runtime`
 places a known synthetic marker in a real connector credential file, checks
@@ -123,31 +138,45 @@ process-wide macOS core limit or Windows WER policy is introduced. Shipping
 hosted capability there requires equivalent platform-specific protection and
 child-inheritance evidence first.
 
-Passing build/test checks ran with `CARGO_TARGET_DIR=$HOME/Projects/.agent-scratch/1235/target`,
+Passing build/test checks use `CARGO_TARGET_DIR=$HOME/Projects/.agent-scratch/1235/target`,
 `TMPDIR=$HOME/Projects/.agent-scratch/1235/tmp`, and `XDG_RUNTIME_DIR=$TMPDIR`.
-Commands below are from `bridge/` unless noted, on Linux x86_64; the full suite stays in the
-merge gate.
+Commands are from `bridge/` unless noted. Only targeted tests run here; the full
+suite stays in the merge gate.
 
 | Command | Exit | Result |
 | --- | --- | --- |
-| `nice -n 10 cargo test --offline --locked --lib core_ -- --nocapture` (before implementation) | 101 | Both new policy regressions failed: bridge retained soft 131072; connector retained unlimited hard/soft limits. |
-| `nice -n 10 cargo test --offline --locked --lib hosted_ -- --nocapture` | 0 | 37 passed, 1 existing real-cloudflared exercise ignored. Includes all new core/connector/backup-marker tests and hosted lifecycle tests. |
-| `nice -n 10 cargo test --offline --locked --lib hosted_core_dump_policy_preserves_ordinary_children_and_proc_access -- --nocapture` | 0 | 1 passed after splitting the fixture into focused helpers for the complexity gate. |
-| `nice -n 10 cargo clippy --offline --locked --all-targets -- -D warnings` | 0 | Clean, including the test-fixture refactor; no added complexity annotations. |
+| `nice -n 10 cargo test --offline --locked --lib core_policy -- --nocapture` (before B1 implementation) | 101 | Connector expected 1/1 but observed 0/0. |
+| Cargo-built `build_bridge-b9063b1f5028be75 hosted_core_dump_policy --nocapture`, under `nice -n 10` (before implementation) | 101 | Three bridge regressions failed on soft 0 instead of 1 or the missing hard-zero warning. |
+| `nice -n 10 cargo test --offline --locked --test core_dump_command_guard -- --nocapture` (before migration) | 101 | Guard identified the connector and five inline test constructors bypassing the protected factory. |
+| `nice -n 10 cargo test --offline --locked --lib hosted_ -- --nocapture` | 0 | 40 passed, 1 existing real-cloudflared exercise ignored. Includes normal/hard-zero bridge and connector launches, warning, hard-limit reductions, inheritance, executable hashing and backup marker. |
+| `nice -n 10 cargo test --offline --locked --test core_dump_command_guard -- --nocapture` | 0 | 2 passed: source inventory and qualified/whitespace-split constructor recognition. |
+| `nice -n 10 cargo clippy --offline --locked --all-targets -- -D warnings` | 0 | Clean; no new dependencies or complexity suppressions. |
 | `nice -n 10 cargo fmt --manifest-path bridge/Cargo.toml --check` (repository root) | 0 | Clean. |
 
-`hosted_core_dump_policy_preserves_ordinary_children_and_proc_access` runs an
-isolated test actor with nonzero soft/hard limits (131072/262144) and custom
-filter `0x13`. It checks bridge soft zero/hard unchanged/filter zero and preserved
-dumpability; repeats installation to catch recapturing zero; verifies direct,
-Git-factory, pipe-agent/terminal and actual PTY agent/terminal children retain
-both original limits and the exact filter; hashes the actor's executable from
-another process through `/proc/<pid>/exe`; and forks without exec, checking the
-child's restored limits/non-dumpability and normal exit without deadlock.
+The supplementary offline Semgrep constructor audit scanned 869 Rust targets
+under `bridge/src` with one local rule: exit 0, no findings. The committed
+constructor guard is the durable enforcement; the local audit rule and its
+exclusions are attached to #1235. No remote rules were fetched.
 
-`hosted_connector_core_policy_survives_exec_and_cannot_be_raised` runs an isolated
-actor with the bridge policy installed, drives the actual `RunningConnector`
-spawn hook through exec, checks hard+soft zero and filter zero, and tries/refuses
-a limit increase. It compares an ordinary child's complete limit/filter report
-before policy installation and after successful and failed connector spawns.
-The backup-marker test and unsupported-capability refusal are described above.
+
+`hosted_core_dump_policy_preserves_ordinary_children_and_proc_access` runs an
+isolated actor with launch limits 131072/262144 and custom filter `0x13`. It
+checks bridge soft 1/hard unchanged/filter zero and preserved dumpability;
+repeats installation; checks exact restoration for direct, Git, pipe-agent/
+terminal and actual PTY agent/terminal children; hashes the actor's executable
+from another process through `/proc/<pid>/exe`; and verifies normal fork-without-
+exec exit with restored limits and non-dumpability.
+
+`hosted_core_dump_policy_clamps_children_to_a_lowered_hard_limit` lowers the hard
+limit after startup to 65536 and, separately, zero. Ordinary children start and
+receive the captured soft/hard limits clamped to the new hard cap, with the
+original filter. `hosted_core_dump_policy_accepts_zero_launch_hard_limit_and_warns`
+checks successful hard-zero startup/child spawn and the startup warning.
+
+The connector actor checks exact hard/soft 1/1 and filter zero after exec,
+refuses a limit increase, and compares ordinary-child settings before startup
+and after successful/failed connector spawns. A separate hard-zero launch case
+starts the connector with 0/0 and filter zero. The marker test and capability
+refusal remain as described above. The constructor guard was observed failing
+on six bypasses before they were routed through the factory; its scanner also
+detects qualified and whitespace-split constructors.

@@ -31,11 +31,15 @@ import { scopeLinkHtml } from "./scopeLink.js";
 export const LIST_VIEW = "list";
 export const BOARD_VIEW = "board";
 export const DASHBOARD_VIEW = "dashboard";
+/** The project's Later list (#1228): offered only where the bridge has
+ *  sub-tasks, and drawn without the filter bar, which it does not read. */
+export const LATER_VIEW = "later";
 
 const VIEWS = [
   { id: DASHBOARD_VIEW, label: "Dashboard" },
   { id: LIST_VIEW, label: "List" },
   { id: BOARD_VIEW, label: "Board" },
+  { id: LATER_VIEW, label: "Later" },
 ];
 
 /**
@@ -62,7 +66,7 @@ const FILTERS = [
 ];
 
 const viewButtonHtml = (view) =>
-  `<button class="btn mini task-view" type="button" data-task-view="${view.id}">${view.label}</button>`;
+  `<button class="btn mini task-view" type="button" data-task-view="${view.id}"${view.id === LATER_VIEW ? " hidden" : ""}>${view.label}</button>`;
 
 const chromeHtml = (scopeLink) => `<div class="task-head">
     <div class="task-views" role="group" aria-label="How to lay the tasks out">${VIEWS.map(viewButtonHtml).join("")}</div>
@@ -107,6 +111,7 @@ export function mountTasksChrome(host, {
   const bar = host.querySelector(".task-filters");
   const clear = host.querySelector("[data-task-filter-clear]");
   const showSubtasks = host.querySelector("[data-task-show-subtasks]");
+  const laterButton = host.querySelector(`[data-task-view="${LATER_VIEW}"]`);
 
   // The menus are mounted ahead of the Clear press, which the frame already
   // holds: a bar built once is a bar whose order is the markup's, not the
@@ -134,8 +139,10 @@ export function mountTasksChrome(host, {
   return {
     body,
     composeSlot,
-    update({ view, options, filters, subtasks = { offered: false, shown: false } }) {
+    update({ view, options, filters, subtasks = { offered: false, shown: false, later: false } }) {
       viewButtons.forEach((button) => showView(button, view));
+      laterButton.hidden = subtasks.later !== true;
+      bar.hidden = view === LATER_VIEW;
       // Offered once the cached greeting says the bridge lists sub-tasks
       // (#1224), and only where the Board and List draw top-level tasks.
       showSubtasks.hidden = !subtasks.offered || view === DASHBOARD_VIEW;

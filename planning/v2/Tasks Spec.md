@@ -175,6 +175,16 @@ itself is not Done, and "N question(s) for you". Its Sub-tasks disclosure
 opens the children in place from the cache, remembered per pane. An older
 bridge keeps the flat board.
 
+A task page has a Sub-tasks section: required children with a progress bar,
+"Later" collapsed, the task's reviews, and *Add sub-task*. Each row has *Mark
+later* or *Promote*, and *Detach*; each press shows at once and is put back,
+with the bridge's reason, if refused. A sub-task's page shows its parent
+above the title. The timeline names placements ("made this a sub-task of #41",
+"marked this for later") and the parent's sub-task lines ("noted #44 was added
+as a sub-task for later", "noted sub-task #42 is done"). The Tasks pane's
+**Later** tab lists the project's later items, parented or not, newest first,
+each with its parent and *Promote*. It is on the project's Tasks pane only, not
+a workspace's tab. An older bridge shows none of these.
 A sub-task's inbox row reads "#parent › #child" whenever its parent is known
 from the cache. A parent's task page lists, in its rail, "N question(s) for
 you" with a link to each sub-task that is asking; the link opens that

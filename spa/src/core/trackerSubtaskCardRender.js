@@ -8,7 +8,7 @@ import { esc } from "./text.js";
 import { numberHtml, statusChipHtml } from "./trackerChips.js";
 import { subtaskProgress } from "./trackerSubtaskProgress.js";
 
-const barHtml = ({ done, required }) =>
+export const barHtml = ({ done, required }) =>
   `<div class="task-progress"><span class="task-progress-track" role="progressbar"
       aria-valuemin="0" aria-valuemax="${required}" aria-valuenow="${done}"
       aria-valuetext="${done} of ${required} sub-tasks done"><span class="task-progress-fill"

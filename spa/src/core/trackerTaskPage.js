@@ -80,6 +80,8 @@ import { createTaskChecklist } from "./taskChecklist.js";
 import { readTaskChecklistSupport, taskChecklistSupportAddress } from "./taskChecklistSupport.js";
 import { createTaskReplyNavigation } from "./taskCommentReplies.js";
 import { mountTaskWaitingOn } from "./taskWaitingOnPage.js";
+import { createTaskSubtaskRegion } from "./taskSubtasksPage.js";
+import { taskWorkReviewHtml } from "./taskWorkReview.js";
 import { mountTaskSubtaskAsks } from "./taskSubtaskAsks.js";
 import { readTaskWaitingOnSupport, taskWaitingOnSupportAddress } from "./taskWaitingOnSupport.js";
 import { mountMeasuredHeight } from "./measuredInset.js";
@@ -232,6 +234,11 @@ export function mountTaskPage(host, options) {
   let admittingRepairRead = null;
   let contentHeader = null;
   let checklistFocus = null;
+  const subtasks = createTaskSubtaskRegion({
+    deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId,
+    call: (method, params) => state.callRpc(method, params),
+    onSupport: () => paint(),
+  });
   const checklist = createTaskChecklist({
     deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId,
     call: (method, params) => state.callRpc(method, params),
@@ -461,6 +468,7 @@ export function mountTaskPage(host, options) {
     reviewSnapshots: state.reviewSnapshots,
     review: state.review,
     reviewSupport: state.reviewSupport,
+    subtaskSupport: subtasks.support(),
     reviewAssignee: state.task.assignee,
     forTask: state.reviewForTaskSupported,
     unreadFrom,
@@ -647,8 +655,16 @@ export function mountTaskPage(host, options) {
     syncCommentBox();
     commentRecovery?.sync();
     syncWaitingEditor();
+    syncSubtasks();
     subtaskAsks.sync(state.task);
     restoreField(typing);
+  }
+
+  /** The Sub-tasks section (#1228): kept, and told the cached detail and the
+   *  reviews row the head no longer draws once it is offered. */
+  function syncSubtasks() {
+    const region = host.querySelector("[data-task-subtasks]");
+    subtasks.sync(region, state.task, region ? taskWorkReviewHtml(state.task, pageContext()) : "");
   }
 
   function syncWaitingEditor() {
@@ -842,6 +858,7 @@ export function mountTaskPage(host, options) {
       taskRecordAt(state.deviceId, state.projectId, state.taskId),
       readTaskChecklistSupport(state.deviceId),
       readTaskWaitingOnSupport(state.deviceId),
+      subtasks.ready,
     ]);
     if (state.disposed) return;
     state.checklistSupported = checklistSupported;
@@ -1576,6 +1593,7 @@ export function mountTaskPage(host, options) {
       waitingEditor?.dispose();
       subtaskAsks.dispose();
       waitingOnSupportWatcher();
+      subtasks.dispose();
       reviewPage?.dispose();
       commentDraft.dispose();
       commentRecovery.dispose();

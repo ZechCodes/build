@@ -14,7 +14,7 @@ import { columnsOf, PRIORITIES, stateLabel } from "./trackerModel.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { actorIdentityHtml, actorHref } from "./trackerIdentity.js";
 import { watchButtonHtml } from "./watchToggle.js";
-import { eventSentence } from "./trackerTimeline.js";
+import { eventSentence, eventTaskLink } from "./trackerTimeline.js";
 import { advisoryReviewHtml, reviewNoticeText } from "./taskReviewOpinion.js";
 import { taskUnreadKey } from "./trackerUnread.js";
 import { ageHtml, ageText, assigneeHtml, labelsHtml, numberHtml, stateMarkHtml } from "./trackerChips.js";
@@ -25,6 +25,11 @@ import { fieldTraits } from "./fieldTraits.js";
 import { commentReplyIndex, commentReplyHtml, commentRepliesHtml } from "./taskCommentReplies.js";
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
+import { parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
+
+/** Whether the cached greeting says this bridge has sub-tasks (#1228): the
+ *  section, the breadcrumb, and the reviews row moving into the section. */
+export const hasSubtasks = (context = {}) => context.subtaskSupport?.subtasks === true;
 
 /** The head: what the task is called, and the two facts that are independent
  *  of each other — is it still open, and where does it stand on the board.
@@ -32,6 +37,7 @@ import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummary
  *  `watch` comes from the cached task. A cold page offers the control before
  *  this device has greeted. */
 export const taskHeadHtml = (task, context = {}) => `<header class="task-page-head">
+    ${parentBreadcrumbHtml(task, context)}
     <div class="task-page-marks">
       ${stateMarkHtml(task)}<span class="task-page-state">${esc(stateLabel(task.state))}</span>
       ${numberHtml(task)}
@@ -40,7 +46,7 @@ export const taskHeadHtml = (task, context = {}) => `<header class="task-page-he
       ${context.watch ? watchButtonHtml(context.watch) : ""}
     </div>
     <h1 class="task-page-title">${esc(task.title)}</h1>
-    ${taskWorkReviewHtml(task, context)}
+    ${hasSubtasks(context) ? "" : taskWorkReviewHtml(task, context)}
     ${task.labels?.length ? `<div class="task-page-labels">${labelsHtml(task.labels)}</div>` : ""}
   </header>`;
 
@@ -148,8 +154,19 @@ const eventDetailHtml = (row, context) => {
   if (row.kind === "assigned") return assignedDetailHtml(row, context);
   if (row.kind === "dispatched" && row.payload?.agent_id) return dispatchedDetailHtml(row, context);
   if (row.kind === "linked" && row.payload?.workspace_id) return linkedWorkspaceHtml(row, context);
-  return esc(eventSentence(row, context));
+  return eventSentenceHtml(row, context);
 };
+
+/** The sentence, with the `#N` it names (a sub-task, or a parent) opening
+ *  that task (#1228). */
+function eventSentenceHtml(row, context) {
+  const sentence = eventSentence(row, context);
+  const link = eventTaskLink(row, context);
+  const at = link ? sentence.indexOf(link.text) : -1;
+  if (at < 0) return esc(sentence);
+  const href = hashFromRoute({ name: "trackerTask", deviceId: context.deviceId, projectId: context.projectId, taskId: link.taskId });
+  return `${esc(sentence.slice(0, at))}<a class="task-event-task" href="${esc(href)}">${esc(link.text)}</a>${esc(sentence.slice(at + link.text.length))}`;
+}
 
 const eventHtml = (row, context) => `<li class="task-entry task-event">
     <span class="task-event-dot" aria-hidden="true"></span>
@@ -383,14 +400,20 @@ function reviewPageParts(task, context) {
   };
 }
 
+/** Where the page's Sub-tasks section mounts (core/taskSubtasksPage.js):
+ *  kept, and filled in place. */
+export const SUBTASKS_REGION = '<div class="task-subtasks-host" data-task-subtasks></div>';
+const subtaskParts = (context) => (hasSubtasks(context) ? [{ name: "subtasks", html: SUBTASKS_REGION, key: "subtasks" }] : []);
+
 export function taskPageParts(task, context) {
   if (isReviewTask(task, context)) return reviewPageParts(task, context);
-  const timeline = timelineParts(context.rows, context);
+  const timeline = timelineParts(context.rows, { ...context, parent: task.parent });
   return {
     main: [
       { name: "head", html: taskHeadHtml(task, context) },
       { name: "body", html: taskBodyHtml(task, context) },
       { name: "attachments", html: taskAttachmentsHtml(task.attachments) },
+      ...subtaskParts(context),
       { name: "review", html: '<section data-task-review hidden></section>', key: "review" },
       { name: "timeline", html: timeline.frame },
       {
@@ -421,8 +444,9 @@ export function taskPageHtml(task, context) {
       ${taskHeadHtml(task, context)}
       ${taskBodyHtml(task, context)}
       ${taskAttachmentsHtml(task.attachments)}
+      ${subtaskParts(context).map((part) => part.html).join("")}
       <section data-task-review hidden></section>
-      ${timelineHtml(context.rows, context)}
+      ${timelineHtml(context.rows, { ...context, parent: task.parent })}
       ${composerHtml(context.draft, context.sending, context.hasFiles)}
     </div>
     ${taskRailHtml(task, context)}

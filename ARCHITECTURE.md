@@ -5155,6 +5155,37 @@ push content or chip markup.
   cards keep their nodes and focus) and writes `showSubtasks`/`expandedCards`
   to the pane's UI record at once. Without the capability (older bridge) the
   board is today's flat board and cards carry no sub-task block.
+- **Sub-tasks on the task page and the Later tab** (#1228). The task page
+  mounts its Sub-tasks section once (`taskSubtasksPage.js`, HTML in
+  `taskSubtaskSectionRender.js`) into a region the page's parts hold, and
+  fills it in place: required children, then a collapsed "Later", then the
+  page's reviews row (`taskWorkReviewHtml`, moved out of the head when the
+  bridge has sub-tasks), then an Add sub-task field. Rows are keyed and the
+  field is one node for the mount, so a push or a placement never takes focus,
+  caret or scroll. Children come from the parent's `parent_task_id` scoped
+  list once it lands and from the project's whole cached list before it;
+  review children are left out of both lists. The progress bar counts the
+  drawn rows from the parent's scoped list (or the whole list on a bridge with
+  no such scope), and the detail's `subtasks` counts otherwise. Mark later / Promote / Detach (`taskSubtaskActions.js`) write the
+  child's row in every list this device holds and in the summary before
+  `tasks.update`. On a refusal they re-read the lists and the summary and put
+  back only the placed field, only on a row still holding the placed value, so
+  a pull or a later accepted placement stands. Detach and
+  Promote keep the row and change its fields, because a positive-only write
+  does not own list membership; the views filter. Add sub-task
+  (`tasks.create`) is not optimistic: the bridge's answer is written into the
+  lists at once. A sub-task's header shows a breadcrumb to its parent from the
+  detail's cached `parent` digest. The timeline names `placed`,
+  `subtask_added` and `subtask_finished` (`trackerSubtaskWords.js`), linking
+  the child, or the parent when the detail knows it. The Tasks pane's Later
+  tab (`trackerLaterView.js`, `trackerLaterRender.js`) lists the project's
+  later items (`later`, open, not Done) newest first, each with its parent and
+  a Promote that uses the same actions. It reads the `later: true` scoped list
+  once that lands and the whole cached list before it. The scope is held only
+  while the tab is drawn. The tab is offered only on the project route, not on
+  a workspace's narrowed tab, and the filter bar is hidden on it. Without the
+  cached `tasks.subtasks` support, the section, the breadcrumb and
+  the Later tab are not drawn, and a saved Later view paints the List.
 - **Sub-task asks** (#1229). A sub-task's inbox row reads "#parent › #child"
   (`inbox.js` `taskRowName`). Watched rows (`watchedTaskRows.js`) resolve the
   parent from the cache only (`trackerAttentionModel.js` `askParentOf`): the

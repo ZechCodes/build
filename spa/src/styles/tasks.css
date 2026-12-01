@@ -423,6 +423,70 @@
 .task-subtask-later { flex:none; font-size:10px; color:var(--dim); }
 .task-subtask-empty { color:var(--dim); }
 
+/* The Later tab (#1228) draws without the filter bar, and offers its press
+   only where the bridge has sub-tasks; `[hidden]` is restated because the
+   displays above would beat it. */
+.task-filters[hidden], .task-view[hidden] { display:none; }
+
+/* ---- a task page's Sub-tasks section (#1228) -------------------------------
+
+   Between the attachments and the timeline: the required children, Later
+   folded under them, the reviews row, and Add sub-task. Rows are a hairline
+   list like the Tasks tab's, each with its column and its two presses. */
+.task-subtasks-host[hidden] { display:none; }
+.task-subtasks { margin:0 0 20px; padding:12px 14px; border:1px solid var(--line2); border-radius:10px; }
+.task-subtasks-head { display:flex; align-items:center; gap:12px; margin-bottom:6px; }
+.task-subtasks-head h2 { margin:0; font-size:14px; color:var(--ink); }
+.task-subtasks-progress { flex:1; min-width:0; }
+.task-subtask-list { list-style:none; margin:0; padding:0; }
+.task-subtask-row {
+  display:flex; align-items:center; gap:8px; min-width:0;
+  padding:6px 0; border-bottom:1px solid var(--line2); font-size:13px;
+}
+.task-subtask-row:last-child { border-bottom:0; }
+.task-subtask-row .task-status { flex:none; }
+.task-subtask-actions { flex:none; display:flex; gap:4px; }
+.task-subtasks-empty { margin:4px 0; color:var(--dim); font-size:12px; }
+.task-subtasks-empty[hidden], .task-subtasks-later[hidden], .task-subtasks-error[hidden] { display:none; }
+.task-subtasks-later { margin-top:6px; }
+.task-subtasks-later > summary { cursor:pointer; padding:4px 0; color:var(--ink2); font-size:12px; font-weight:650; }
+.task-subtasks-later > summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.task-subtasks-later-count { color:var(--dim); font-weight:500; }
+.task-subtasks-reviews:empty { display:none; }
+.task-subtask-add { display:flex; gap:6px; margin-top:10px; }
+.task-subtask-add input { flex:1; min-width:0; }
+.task-subtasks-error { margin:8px 0 0; color:var(--red); font-size:12px; }
+
+/* A sub-task's page names its parent above its title. */
+.task-page-breadcrumb { display:flex; align-items:center; gap:6px; margin-bottom:4px; font-size:12px; }
+.task-page-breadcrumb a { display:flex; gap:5px; min-width:0; color:var(--ink2); text-decoration:none; }
+.task-page-breadcrumb a:hover .task-breadcrumb-title { text-decoration:underline; }
+.task-breadcrumb-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.task-breadcrumb-sep { color:var(--dim); }
+/* The `#N` a sub-task sentence on the timeline names. */
+.task-event-task { color:var(--accent); text-decoration:none; }
+.task-event-task:hover { text-decoration:underline; }
+
+/* ---- the Tasks tab's Later list (#1228) ----------------------------------- */
+.task-later { padding:0 0 12px; }
+.task-later-lede { margin:4px 0 10px; color:var(--ink2); font-size:12px; }
+.task-later-rows { list-style:none; margin:0; padding:0; }
+.task-later-row {
+  display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-width:0;
+  padding:8px 10px; border-bottom:1px solid var(--line2);
+}
+.task-later-row:last-child { border-bottom:0; }
+.task-later-link { display:flex; gap:7px; flex:1 1 240px; min-width:0; color:var(--ink); text-decoration:none; }
+.task-later-link:hover .task-later-title { text-decoration:underline; }
+.task-later-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.task-later-parent { display:flex; gap:4px; min-width:0; max-width:40%; color:var(--ink2); font-size:12px; text-decoration:none; }
+.task-later-parent:hover .task-later-parent-title { text-decoration:underline; }
+.task-later-parent-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.task-later-row .task-status { flex:none; }
+.task-later-empty { color:var(--dim); font-size:12px; }
+.task-later-error { margin:8px 0 0; color:var(--red); font-size:12px; }
+.task-later-error[hidden] { display:none; }
+
 /* ---- one task's page ---------------------------------------------------- */
 
 /* The page is the one scroll container under a flush tab body, the way the

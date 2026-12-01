@@ -47,8 +47,15 @@ function sectionParts(section) {
   };
 }
 
-const progressHtml = (task) => {
-  const progress = subtaskProgress(task);
+/** The bar counts the rows drawn under it once a list is read, so a
+ *  placement moves it with the rows; the detail's own counts before that. */
+const progressHtml = (task, lists) => {
+  const counts = lists && {
+    ...task?.subtasks,
+    required: lists.required.length,
+    required_done: lists.required.filter((child) => child.status === "done").length,
+  };
+  const progress = subtaskProgress(counts ? { ...task, subtasks: counts } : task);
   return progress?.bar ? barHtml(progress.bar) : "";
 };
 
@@ -85,8 +92,9 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
     if (state.disposed) return;
     host.hidden = state.support.subtasks !== true;
     if (host.hidden) return;
-    const { required, later } = subtaskLists(children());
-    setHtml(parts.progress, progressHtml(state.task));
+    const lists = subtaskLists(children());
+    const { required, later } = lists;
+    setHtml(parts.progress, progressHtml(state.task, state.scoped || state.whole ? lists : null));
     paintList(parts.required, required, "required");
     parts.empty.hidden = required.length > 0 || later.length > 0;
     paintList(parts.laterList, later, "later");

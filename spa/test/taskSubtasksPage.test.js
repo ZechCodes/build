@@ -27,7 +27,7 @@ import { columns, task as wireTask } from "./trackerWireFixture.js";
 
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
 const parent = task({ id: "p-1", number: 1, title: "The ask", status: "in_progress",
-  subtasks: { required: 2, required_done: 1, later_open: 1, reviews_open: 1, asks_open: 0 } });
+  subtasks: { required: 3, required_done: 1, later_open: 1, reviews_open: 1, asks_open: 0 } });
 const childDone = task({ id: "c-2", number: 2, title: "First piece", status: "done", links: { parent_task_id: "p-1" } });
 const childOpen = task({ id: "c-3", number: 3, title: "Second piece", links: { parent_task_id: "p-1" } });
 const childLater = task({ id: "c-4", number: 4, title: "Someday", later: true, links: { parent_task_id: "p-1" } });
@@ -91,7 +91,7 @@ describe("a cold paint", () => {
     expect(host.querySelector("[data-subtasks-later]").open).toBe(false);
     expect(host.querySelector("[data-subtasks-later-count]").textContent).toBe("(1)");
     expect(host.querySelector("[data-subtasks-reviews]").textContent).toContain("Review #5");
-    expect(host.querySelector(".task-progress-count").textContent).toBe("1 of 2");
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1 of 3");
     expect(call).not.toHaveBeenCalled();
   });
 
@@ -136,6 +136,7 @@ describe("placing a child", () => {
     expect(host.querySelector("[data-subtask-title]")).toBe(field);
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("half typed");
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1 of 2");
   });
 
   it("puts a refused promotion back and says why", async () => {

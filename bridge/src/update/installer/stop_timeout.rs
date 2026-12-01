@@ -21,7 +21,6 @@ use crate::resume::disk::{self, RealDisk};
 use crate::resume::STOP_TIMEOUT_SECS;
 use crate::service::systemd::UNIT_NAME;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 /// The drop-in's file name.
@@ -140,7 +139,7 @@ pub(super) struct Systemctl;
 
 impl Manager for Systemctl {
     fn stop_timeout(&mut self) -> Option<String> {
-        let mut command = Command::new("systemctl");
+        let mut command = crate::core_dump::command("systemctl");
         command.args([
             "--user",
             "show",
@@ -157,7 +156,7 @@ impl Manager for Systemctl {
     }
 
     fn reload(&mut self) -> Result<(), String> {
-        let mut command = Command::new("systemctl");
+        let mut command = crate::core_dump::command("systemctl");
         command.args(["--user", "daemon-reload"]);
         let status = super::run_command(&mut command, Duration::from_secs(30))?;
         status

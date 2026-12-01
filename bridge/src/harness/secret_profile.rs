@@ -408,7 +408,7 @@ mod tests {
             std::process::exit(0);
         }
         let fixture = Fixture::new();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = crate::core_dump::command(std::env::current_exe().unwrap())
             .args(["--exact", "harness::secret_profile::tests::crashed_profile_is_reaped_from_its_record_even_with_a_different_home", "--nocapture"])
             .env(CHILD, "1").env("BUILD_PROFILE_TEST_HOME", &fixture.home)
             .env("BUILD_PROFILE_TEST_REGISTRY", &fixture.registry).env("CODEX_HOME", "/different-user-home")

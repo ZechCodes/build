@@ -279,7 +279,7 @@ for line in sys.stdin:
         std::fs::create_dir(&bin).unwrap();
         std::fs::create_dir(&home).unwrap();
         crate::isolation::test_fixture::write_executable(&bin.join("codex"), POLICY_CLI);
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = crate::core_dump::command(std::env::current_exe().unwrap())
             .args(["--exact", "delivery::tests::secret_policy_preparation_runs_through_delivery_and_only_tui_writes_a_profile", "--nocapture"])
             .env(marker, "1").env("CODEX_HOME", home)
             .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))

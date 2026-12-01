@@ -2,6 +2,138 @@ use super::*;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 #[test]
+fn hosted_credential_marker_is_absent_from_backup_and_retired_runtime() {
+    const MARKER: &str = "HOSTED-CREDENTIAL-MARKER-1235-NOT-A-REAL-SECRET";
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("state");
+    let store = crate::store::Store::new(&state).unwrap();
+    let runtime_path = state.join("hosted-runtime");
+    let runtime = PrivateRuntime::open(runtime_path.clone()).unwrap();
+    let assignment: Assignment = serde_json::from_value(serde_json::json!({
+        "hostname": "b-aaaa.hosted.example", "generation": 5,
+        "credentials": {"AccountTag":"test", "TunnelID":"fixture", "TunnelSecret":MARKER}
+    }))
+    .unwrap();
+    runtime
+        .prepare(&assignment, "127.0.0.1:3210".parse().unwrap(), "ca")
+        .unwrap();
+    let contains_marker = |bytes: &[u8]| {
+        bytes
+            .windows(MARKER.len())
+            .any(|window| window == MARKER.as_bytes())
+    };
+    assert!(contains_marker(
+        &fs::read(runtime_path.join(CREDENTIALS)).unwrap()
+    ));
+    let backup = temp.path().join("backup.sqlite3");
+    store.backup_to(&backup).unwrap();
+    assert!(!contains_marker(&fs::read(backup).unwrap()));
+    drop(runtime);
+    for entry in fs::read_dir(runtime_path).unwrap() {
+        assert!(!contains_marker(&fs::read(entry.unwrap().path()).unwrap()));
+    }
+}
+
+#[tokio::test]
+async fn hosted_connector_core_policy_survives_exec_and_cannot_be_raised() {
+    run_core_policy_fixture(false).await;
+}
+
+#[tokio::test]
+async fn hosted_connector_core_policy_accepts_zero_launch_hard_limit() {
+    run_core_policy_fixture(true).await;
+}
+
+async fn run_core_policy_fixture(zero_hard: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "http::hosted::connector::tests::connector_core_policy_fixture",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("CONNECTOR_CORE_FIXTURE", temp.path())
+        .env(
+            "CONNECTOR_CORE_ZERO_HARD",
+            if zero_hard { "1" } else { "0" },
+        )
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+#[ignore = "isolated child of hosted_connector_core_policy_survives_exec_and_cannot_be_raised"]
+async fn connector_core_policy_fixture() {
+    let zero_hard = std::env::var("CONNECTOR_CORE_ZERO_HARD").unwrap() == "1";
+    if zero_hard {
+        let limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: only this disposable test actor's limits change; limit is valid.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) }, 0);
+    }
+    let directory = std::env::var_os("CONNECTOR_CORE_FIXTURE").unwrap();
+    let temp = Path::new(&directory);
+    let ordinary_before = crate::core_dump::command("/bin/sh")
+        .args([
+            "-c",
+            "cat /proc/self/limits; cat /proc/self/coredump_filter",
+        ])
+        .output()
+        .unwrap();
+    crate::core_dump::protect_credentials().unwrap();
+    let report = temp.join("core-policy");
+    let mut command = Command::new("/bin/sh");
+    command
+        .args([
+            "-c",
+            r#"
+        cat /proc/self/limits > "$1"
+        cat /proc/self/coredump_filter >> "$1"
+        if ulimit -c 2 2>/dev/null; then printf 'raised\n' >> "$1"; fi
+        printf '%s\n' '{"message":"Registered tunnel connection"}' >&2
+        exec /bin/sleep 3600
+    "#,
+            "fixture",
+        ])
+        .arg(&report);
+    let connector = RunningConnector::start(command).unwrap();
+    wait_connected(&connector).await;
+    let text = fs::read_to_string(report).unwrap();
+    connector.stop().await;
+    let row = text
+        .lines()
+        .find(|line| line.starts_with("Max core file size"))
+        .unwrap();
+    let values: Vec<_> = row.split_whitespace().collect();
+    let expected = if zero_hard { "0" } else { "1" };
+    assert_eq!(&values[4..6], &[expected, expected]);
+    assert_eq!(text.lines().last().unwrap(), "00000000");
+    assert!(!text.contains("raised"));
+    assert!(RunningConnector::start(Command::new(temp.join("missing-connector"))).is_err());
+    let ordinary_after = crate::core_dump::command("/bin/sh")
+        .args([
+            "-c",
+            "cat /proc/self/limits; cat /proc/self/coredump_filter",
+        ])
+        .output()
+        .unwrap();
+    assert!(ordinary_before.status.success() && ordinary_after.status.success());
+    assert_eq!(
+        ordinary_before.stdout, ordinary_after.stdout,
+        "connector policy must not leak to the next ordinary spawn"
+    );
+}
+
+#[test]
 fn hosted_connector_private_files_and_exact_host_rule() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("runtime");

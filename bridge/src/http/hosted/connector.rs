@@ -134,7 +134,7 @@ impl PrivateRuntime {
 }
 
 fn tunnel_command(binary: &Path) -> Command {
-    let mut command = Command::new(binary);
+    let mut command = Command::from(crate::core_dump::command(binary));
     command.args([
         "tunnel",
         "--no-autoupdate",
@@ -243,7 +243,8 @@ pub(super) struct RunningConnector {
 impl RunningConnector {
     pub fn start(mut command: Command) -> Result<Self, String> {
         configure_child(&mut command);
-        let child = command.spawn().map_err(|_| "connector failed to start")?;
+        let child = crate::core_dump::spawn_connector(|| command.spawn())
+            .map_err(|_| "connector failed to start")?;
         let (status, receiver) = watch::channel(ChildStatus::Starting);
         let (stop, stopped) = watch::channel(false);
         let task = tokio::spawn(watch_child(child, status, stopped));
@@ -282,6 +283,9 @@ fn configure_child(command: &mut Command) {
     // copied data. The parent check closes the fork-to-prctl race.
     unsafe {
         command.as_std_mut().pre_exec(move || {
+            if !crate::core_dump::protect_connector() {
+                return Err(io::Error::from_raw_os_error(libc::EPERM));
+            }
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 || libc::getppid() != parent
             {
                 return Err(io::Error::from_raw_os_error(libc::ECHILD));

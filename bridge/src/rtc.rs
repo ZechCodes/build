@@ -3103,7 +3103,7 @@ mod ice_diagnostic_tests {
 
     #[test]
     fn allocation_diagnostics_are_not_folded_by_the_global_throttle() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = crate::core_dump::command(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "rtc::ice_diagnostic_tests::emit_allocation_diagnostics",

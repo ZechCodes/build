@@ -148,7 +148,7 @@ pub fn create_job(
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     sync_parent(&dir)?;
-    let uid = Command::new("id")
+    let uid = crate::core_dump::command("id")
         .arg("-u")
         .output()
         .map_err(|e| e.to_string())?;
@@ -305,7 +305,7 @@ fn installable_binary(job: &Job) -> Result<PathBuf, String> {
 fn launch_systemd(helper: &Path, dir: &Path, _job: &Job) -> Result<(), String> {
     let unit = format!("build-bridge-update-{}", uuid::Uuid::new_v4());
     let status = run_command(
-        Command::new("systemd-run")
+        crate::core_dump::command("systemd-run")
             .args([
                 "--user",
                 "--collect",
@@ -337,7 +337,7 @@ fn launch_launchd(helper: &Path, dir: &Path, job: &Job) -> Result<(), String> {
     sync_file(&path)?;
     sync_parent(&path)?;
     let status = run_command(
-        Command::new("launchctl")
+        crate::core_dump::command("launchctl")
             .arg("bootstrap")
             .arg(format!("gui/{}", job.uid))
             .arg(&path),
@@ -735,7 +735,7 @@ fn rollback_with(
 }
 
 fn verify_staged_version(binary: &Path, version: &str) -> Result<(), String> {
-    let mut command = Command::new(binary);
+    let mut command = crate::core_dump::command(binary);
     command.arg("--version");
     let output = bounded_version_output(&mut command, Duration::from_secs(10))
         .map_err(|error| format!("staged bridge version probe failed: {error}"))?;
@@ -876,12 +876,12 @@ fn service_command(job: &Job, action: &str) -> Result<(), String> {
                     eprintln!("bridge update: {said}");
                 }
             }
-            let mut c = Command::new("systemctl");
+            let mut c = crate::core_dump::command("systemctl");
             c.args(["--user", action, "build-bridge.service"]);
             c
         }
         "macos" => {
-            let mut c = Command::new("launchctl");
+            let mut c = crate::core_dump::command("launchctl");
             let target = format!("gui/{}/ing.getbuild.bridge", job.uid);
             match action {
                 "stop" => {
@@ -927,7 +927,7 @@ fn planned_http_restart(
 }
 
 fn systemd_invocation() -> Option<String> {
-    let mut command = Command::new("systemctl");
+    let mut command = crate::core_dump::command("systemctl");
     command.args([
         "--user",
         "show",
@@ -958,7 +958,7 @@ fn validate_manager_pid(job: &Job) -> Result<(), String> {
 fn manager_current_pid(job: &Job) -> Result<Option<u32>, String> {
     let mut command = match std::env::consts::OS {
         "linux" => {
-            let mut c = Command::new("systemctl");
+            let mut c = crate::core_dump::command("systemctl");
             c.args([
                 "--user",
                 "show",
@@ -970,7 +970,7 @@ fn manager_current_pid(job: &Job) -> Result<Option<u32>, String> {
             c
         }
         "macos" => {
-            let mut c = Command::new("launchctl");
+            let mut c = crate::core_dump::command("launchctl");
             c.arg("print")
                 .arg(format!("gui/{}/ing.getbuild.bridge", job.uid));
             c

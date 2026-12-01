@@ -266,7 +266,7 @@ impl ChildPlacement {
         configure: impl FnOnce(&mut Command),
     ) -> io::Result<std::process::Child> {
         let launch = Launch::gated(binary, args)?;
-        let mut command = Command::new(&launch.program);
+        let mut command = crate::core_dump::command(&launch.program);
         command.args(&launch.args);
         configure(&mut command);
         let mut child = command.spawn()?;
@@ -330,7 +330,7 @@ impl ChildPlacement {
         };
         let name = next_scope_name(kind);
         let argv = start_transient_unit_arguments(&name, kind, pid, bound_to.as_deref());
-        let mut command = Command::new(busctl);
+        let mut command = crate::core_dump::command(busctl);
         command
             .args(&argv)
             .stdin(Stdio::null())
@@ -353,7 +353,7 @@ impl ChildPlacement {
     /// cannot answer is found out here, at startup, rather than by the first
     /// agent.
     fn probe(&self) -> Result<(), String> {
-        let mut child = Command::new(GATE_SHELL)
+        let mut child = crate::core_dump::command(GATE_SHELL)
             .args(["-c", "sleep 5"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -679,7 +679,7 @@ pub fn stop_children() -> Option<String> {
             scopes.len()
         ));
     };
-    let mut command = Command::new(systemctl);
+    let mut command = crate::core_dump::command(systemctl);
     command
         .args(["--user", "stop", "--no-block"])
         .args(&scopes)
@@ -833,7 +833,7 @@ pub fn apply_slice_properties_for_this_boot(
     let systemctl = find_on_path("systemctl", lookup("PATH").as_deref())
         .ok_or_else(|| "no systemctl on PATH".to_string())?;
     let argv = slice_property_arguments(physical_memory_bytes(), true);
-    let mut command = Command::new(&systemctl);
+    let mut command = crate::core_dump::command(&systemctl);
     command
         .args(&argv)
         .stdin(Stdio::null())
@@ -1265,7 +1265,7 @@ mod tests {
         let gate = Gate::open().unwrap();
         let fifo = gate.path().to_path_buf();
         // Not the gate script: this child never opens the FIFO.
-        let mut child = Command::new("/bin/sh")
+        let mut child = crate::core_dump::command("/bin/sh")
             .args(["-c", "exit 3"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

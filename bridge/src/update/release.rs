@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -198,7 +198,7 @@ fn verify_signature_with_identity(
     identity: &str,
     issuer: &str,
 ) -> Result<(), String> {
-    let mut child = Command::new(cosign)
+    let mut child = crate::core_dump::command(cosign)
         .arg("verify-blob")
         .arg("--bundle")
         .arg(bundle)

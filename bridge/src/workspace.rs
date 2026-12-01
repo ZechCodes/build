@@ -30,8 +30,6 @@ pub(crate) use file_reopen::FileReopen;
 mod changes_tests;
 mod naming;
 mod reservation;
-#[cfg(test)]
-use std::process::Command;
 
 pub const LOCKED_REFUSAL: &str = "Workspace is locked. Unlock it to delete it.";
 
@@ -1581,7 +1579,7 @@ mod tests {
     #[test]
     fn adopts_git_root_without_writing_a_manifest() {
         let temp = tempfile::tempdir().unwrap();
-        Command::new("git")
+        crate::core_dump::command("git")
             .args(["init", "-q"])
             .arg(temp.path())
             .status()

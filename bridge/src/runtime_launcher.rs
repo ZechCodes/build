@@ -4,7 +4,7 @@ use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub const SOURCE: &str = include_str!("../runtime/buildctl");
@@ -120,7 +120,7 @@ fn sync_directory(path: &Path) -> io::Result<()> {
 
 fn ready_to_execute(path: &Path, mut on_busy: impl FnMut()) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(1);
-    let mut probe = Command::new(path);
+    let mut probe = crate::core_dump::command(path);
     // With no arguments SOURCE exits 2 before resolving a bridge or reading
     // launch authority. A successful exec proves no writable description of
     // this inode remains, including descriptions retained by fork children.
@@ -221,7 +221,7 @@ mod tests {
             return;
         }
         for mode in ["timeout", "release"] {
-            let output = Command::new(std::env::current_exe().unwrap())
+            let output = crate::core_dump::command(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
                     "runtime_launcher::tests::retained_writer_is_not_published_as_an_executable_launcher",
@@ -272,7 +272,13 @@ mod tests {
             assert_eq!((metadata.dev(), metadata.ino()), identity);
         } else {
             result.unwrap();
-            assert_eq!(Command::new(&launcher).status().unwrap().code(), Some(2));
+            assert_eq!(
+                crate::core_dump::command(&launcher)
+                    .status()
+                    .unwrap()
+                    .code(),
+                Some(2)
+            );
             assert_eq!(fs::read_to_string(&launcher).unwrap(), SOURCE);
         }
         assert!(observed_busy.get());
@@ -288,7 +294,7 @@ mod tests {
             return;
         }
         for mode in ["warning", "broken-stderr"] {
-            let output = Command::new(std::env::current_exe().unwrap())
+            let output = crate::core_dump::command(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
                     "runtime_launcher::tests::published_launcher_survives_directory_sync_and_warning_failures",

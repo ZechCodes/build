@@ -20,7 +20,7 @@ pub(super) fn stageable_paths(paths: &[String]) -> Result<Vec<String>, String> {
 /// stdout. A non-zero exit joins stderr and stdout into the error — git
 /// splits its story across both streams.
 pub(super) fn run_git(repo_path: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
+    let out = crate::core_dump::command("git")
         .arg("-C")
         .arg(repo_path)
         .args(args)

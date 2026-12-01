@@ -63,7 +63,7 @@ pub(super) fn run_with_timeout(
 /// (fail fast on a credential prompt, never block on stdin) under the
 /// [`GIT_NETWORK_TIMEOUT_SECS`] wall-clock cap.
 fn run_git_network(repo_path: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("git");
+    let mut command = crate::core_dump::command("git");
     command
         .arg("-C")
         .arg(repo_path)

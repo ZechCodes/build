@@ -43,7 +43,7 @@ pub fn capture_login_path(shell: &str, timeout: std::time::Duration) -> Option<S
     let (tx, rx) = std::sync::mpsc::channel();
     let shell = shell.to_string();
     std::thread::spawn(move || {
-        let out = std::process::Command::new(&shell)
+        let out = crate::core_dump::command(&shell)
             .args(["-ilc", "printf %s \"$PATH\""])
             .stdin(std::process::Stdio::null())
             .output();

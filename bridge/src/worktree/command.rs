@@ -12,7 +12,7 @@ pub(crate) fn unix_now() -> i64 {
 
 /// Run a git subcommand in `dir`, mapping a non-zero exit to a readable error.
 pub(crate) fn git_in(dir: &Path, args: &[&str]) -> Result<(), String> {
-    let out = std::process::Command::new("git")
+    let out = crate::core_dump::command("git")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -30,7 +30,7 @@ pub(crate) fn git_in(dir: &Path, args: &[&str]) -> Result<(), String> {
 
 /// The `origin` remote URL of a repo, if it has one.
 pub(crate) fn git_remote_origin(dir: &Path) -> Option<String> {
-    let out = std::process::Command::new("git")
+    let out = crate::core_dump::command("git")
         .arg("-C")
         .arg(dir)
         .args(["remote", "get-url", "origin"])
@@ -78,7 +78,7 @@ pub(crate) fn remotes_match(a: &str, b: &str) -> bool {
 
 /// The checked-out branch name of a freshly cloned repo (its default branch).
 pub(crate) fn git_default_branch(dir: &Path) -> Option<String> {
-    let out = std::process::Command::new("git")
+    let out = crate::core_dump::command("git")
         .arg("-C")
         .arg(dir)
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
@@ -94,7 +94,7 @@ pub(crate) fn git_default_branch(dir: &Path) -> Option<String> {
 /// Run a git subcommand in `dir` and hand back its stdout; a non-zero exit
 /// becomes an error carrying whatever git said on either stream.
 pub(crate) fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = std::process::Command::new("git")
+    let output = crate::core_dump::command("git")
         .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")

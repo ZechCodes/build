@@ -60,7 +60,7 @@ pub fn default_device_name() -> String {
 /// A human-recognizable device name. Falls back to `bridge` when the host
 /// name can't be determined.
 fn hostname() -> String {
-    std::process::Command::new("hostname")
+    crate::core_dump::command("hostname")
         .output()
         .ok()
         .and_then(|out| String::from_utf8(out.stdout).ok())

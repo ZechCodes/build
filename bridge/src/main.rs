@@ -80,6 +80,7 @@ use build_bridge::update::{UpdateConfig, UpdateService};
 use build_bridge::{identity, pairing, service, transport};
 
 fn main() {
+    build_bridge::core_dump::protect_credentials().unwrap_or_else(|error| exit_startup(error));
     run_main_runtime(dispatch());
 }
 
@@ -1489,7 +1490,7 @@ fn service_context(home: std::path::PathBuf) -> service::ServiceContext {
 /// The installing user's numeric id — launchd addresses their gui domain by it.
 fn current_uid() -> String {
     String::from_utf8(
-        std::process::Command::new("id")
+        build_bridge::core_dump::command("id")
             .arg("-u")
             .output()
             .expect("id -u")
@@ -1503,7 +1504,7 @@ fn current_uid() -> String {
 /// The one place the bridge spawns a service-manager command. `Ok(false)` is
 /// "it ran and said no"; `Err` is "it could not be run at all".
 fn run_shell(command: &service::ShellCommand) -> std::io::Result<bool> {
-    std::process::Command::new(command.program)
+    build_bridge::core_dump::command(command.program)
         .args(&command.args)
         .status()
         .map(|status| status.success())

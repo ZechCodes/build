@@ -80,6 +80,35 @@ Slice 6 must prove the pinned binary honors **local** ingress with `--token-file
 
 The Linux implementation selects the loopback TLS fallback. The pinned 2026.11.2 binary loaded the local Unix rules with a synthetic token file and forwarded REST and SSE, but its HTTP/2 WebSocket path lacked an origin URL host. With a JSON credential file and a bridge-local TLS CA, the same binary forwarded REST, incremental SSE and bidirectional WebSocket data, preserved the exact Host and verified origin SNI. The loopback mock edge uses no Cloudflare account.
 
+**Core policy (#1235, gating correction #1238).** Before runtime startup on
+Linux, capture the original core limit/filter, set bridge soft
+`RLIMIT_CORE=min(1, hard)`, preserve hard limit/dumpability, and set
+`coredump_filter=0`. Keeping dumpability preserves executable hash verification
+and self-update's `/proc/<pid>/exe` backup. A zero launch hard limit retains
+soft zero and emits a startup warning. Ordinary command constructors force
+fork; the committed constructor guard prevents new bypasses. The
+async-signal-safe atfork hook opens its proc filter, clears child dumpability,
+then restores captured limits clamped to the current hard limit and restores
+the filter. This handles a hard limit lowered after startup. Exec discards
+inherited daemon memory and resets dumpability; a fork without exec retains
+non-dumpability. Existing portable-pty and libgit2 fork paths need no patches.
+A scoped const-TLS marker exempts connector forks from restoration, keeping the
+daemon policy until connector pre-exec sets both core limits to
+`min(1, current hard)` and filter zero. The marker resets after failed spawns.
+
+Linux aborts piped cores at exactly 1 (the recursion sentinel), before writing
+any ELF bytes. A file core with limit 1 is below the ELF minimum and writes
+nothing. For pipes, the kernel otherwise ignores the size limit and passes it
+as `%c`; systemd-coredump honours the soft limit. Filter zero is the second
+layer. The residuals are same-user ptrace/gcore/proc-memory capture against the
+still-dumpable bridge (Yama-dependent), root/operator capture, launch hard
+limit zero with a collector ignoring `%c`, and unconfirmed sentinel behaviour
+for kernel socket-mode collectors (`core_pattern=@…`). See the checklist for
+the exact scope and #1238's conditional 10/10 row-3 assessment. Credentials and
+serialized inputs are zeroized on drop; SQLite backup excludes runtime inputs.
+Hosted capability stays false on macOS/Windows (`bridge/src/http/hosted.rs`,
+`CAPABLE`); enabling it requires equivalent platform evidence.
+
 The official binary can apply an edge configuration push even when the connector starts with the local credential file and bridge-written rules. The supervisor consumes the pinned binary's structured configuration-applied message privately, kills and reaps the child, withdraws the endpoint, and quarantines that assignment generation across daemon restarts. The mock-edge exercise pushes replacement ingress, waits for the supervised edge transport to close, and checks the replacement origin receives no connection. A request can race between the connector applying a push and the bridge observing the message and killing the child. That window is subject to process and pipe scheduling. Confining the child's outbound destinations is a follow-up.
 
 **Operator recovery.** A quarantined assignment can recover only through an issuer generation rotation. Use the rotation procedure above to withdraw the old origin, delete its DNS and tunnel, and provision a new generation. Daemon restart retains the quarantine for the rejected generation.

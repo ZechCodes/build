@@ -19,7 +19,7 @@ use std::io::{self, Read};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -256,7 +256,7 @@ impl GitProbe {
         if request.len() > MAX_CANDIDATE_REQUEST_BYTES {
             return Err(Unfinished);
         }
-        let mut command = Command::new(&self.program);
+        let mut command = crate::core_dump::command(&self.program);
         command
             .args(&self.args)
             .env(REPOSITORY_VAR, repository)

@@ -194,7 +194,7 @@ impl WorktreeMutation for CloneRepo {
         let url = usable_remote_url(&self.url)?;
         std::fs::create_dir_all(&self.projects_dir)
             .map_err(|error| format!("cannot create projects folder: {error}"))?;
-        let cloned = std::process::Command::new("git")
+        let cloned = crate::core_dump::command("git")
             .args(["clone", "--"])
             .arg(&url)
             .arg(&self.dest)
@@ -298,7 +298,7 @@ impl WorktreeMutation for SetRemote {
             git_remote_origin(&self.repo_path).is_some(),
         ) {
             (true, _) => {
-                let _ = std::process::Command::new("git")
+                let _ = crate::core_dump::command("git")
                     .arg("-C")
                     .arg(&self.repo_path)
                     .args(["remote", "remove", "origin"])

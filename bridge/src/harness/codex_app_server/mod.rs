@@ -2,7 +2,6 @@ use crate::agent_message::{BuildTool, Framing, MessageKind, ToolLoading};
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::harness::codex::{self, CodexHarness, CodexMcpConfig, EFFORT_LEVELS};
@@ -77,7 +76,7 @@ pub(crate) fn version_probe_for_test(binary: &Path) -> Result<String, String> {
 }
 
 fn run_version_probe(binary: &Path) -> Result<String, String> {
-    let mut command = Command::new(binary);
+    let mut command = crate::core_dump::command(binary);
     for name in DAEMON_IDENTITY_VARS {
         command.env_remove(name);
     }

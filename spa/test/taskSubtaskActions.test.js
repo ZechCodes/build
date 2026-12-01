@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 // A refused placement (#1228) puts back only the field it changed, on the
 // child's row as the lists hold it when the refusal comes, and only where
 // that row still holds this placement's value: a pull that landed meanwhile

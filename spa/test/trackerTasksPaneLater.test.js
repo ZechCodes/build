@@ -35,6 +35,7 @@ vi.mock("../src/core/deviceReconnect.js", () => ({
 }));
 
 import { columns, task as wireTask } from "./trackerWireFixture.js";
+import { called, painted } from "./waits.js";
 
 const PROJECT_KEY = "dev-1|proj-1";
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
@@ -53,7 +54,9 @@ const flush = async () => {
 const filtersAddress = () => ui.uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
 const laterIds = () => [...host.querySelectorAll("[data-later-row]")].map((row) => row.dataset.laterRow);
 const laterPress = () => host.querySelector('[data-task-view="later"]');
-const promote = (id) => host.querySelector(`[data-later-promote="${id}"]`).click();
+/** Press Promote on `id` once its row is painted. */
+const promote = async (id) => (await painted(() => host.querySelector(`[data-later-promote="${id}"]`), host)).click();
+const updateSent = () => called(callRpc, (mock) => mock.mock.calls.some(([method]) => method === "tasks.update"));
 const wholeRow = async (id) => (await cache.readCached(trackerCache.tasksAddress("dev-1", "proj-1")))?.value?.tasks.find((one) => one.id === id);
 const laterScopes = () => wire.register.mock.calls.filter(([one]) => one.queryParams?.later === true);
 
@@ -119,8 +122,7 @@ describe("the Later tab", () => {
     const landed = task({ id: "t-9", number: 9, title: "From the scope", later: true });
     await cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", laterParams),
       trackerCache.tasksRecord([landed, childLater], columns(), 200));
-    await flush();
-    expect(laterIds()).toEqual(["t-9", "c-3"]);
+    await painted(() => laterIds().join() === "t-9,c-3", host);
   });
 
   it("says so when nothing is set aside", async () => {
@@ -133,10 +135,11 @@ describe("the Later tab", () => {
   it("promotes an item in the cache before the bridge answers, keeping the other rows", async () => {
     await seed();
     await mount();
-    const other = host.querySelector('[data-later-row="c-3"]');
-    promote("t-6");
-    await flush();
-    expect(laterIds()).toEqual(["c-3"]);
+    const other = await painted(() => host.querySelector('[data-later-row="c-3"]'), host);
+    const sent = updateSent();
+    await promote("t-6");
+    // The row goes before the call is sent (optimistic): wait for both.
+    await Promise.all([sent, painted(() => laterIds().join() === "c-3", host)]);
     expect(host.querySelector('[data-later-row="c-3"]')).toBe(other);
     expect((await wholeRow("t-6")).later).toBe(false);
     expect(callRpc).toHaveBeenCalledWith("tasks.update", { task_id: "t-6", later: false });
@@ -146,21 +149,39 @@ describe("the Later tab", () => {
     callRpc = vi.fn(async () => { throw new Error("no such task"); });
     await seed();
     await mount();
-    promote("c-3");
-    await flush();
-    expect(laterIds()).toEqual(["t-6", "c-3"]);
+    await promote("c-3");
+    const error = () => host.querySelector("[data-later-error]");
+    // The reason is set once the put-back's cache writes settle, and the
+    // restored row repaints from the cache watcher: either can land first, so
+    // wait for both rather than a count of turns.
+    const back = () => error().textContent.includes("no such task") && laterIds().join() === "t-6,c-3";
+    await painted(back, host);
+    expect(error().hidden).toBe(false);
     expect((await wholeRow("c-3")).later).toBe(true);
-    expect(host.querySelector("[data-later-error]").textContent).toContain("no such task");
+  });
+
+  it("keeps the reason through a later repaint", async () => {
+    callRpc = vi.fn(async () => { throw new Error("no such task"); });
+    await seed();
+    await mount();
+    await promote("c-3");
+    const error = () => host.querySelector("[data-later-error]");
+    await painted(() => error().textContent.includes("no such task"), host);
+    const landed = task({ id: "t-9", number: 9, title: "From the scope", later: true });
+    await cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", laterParams),
+      trackerCache.tasksRecord([landed, childLater], columns(), 10_000_000_000_000));
+    await painted(() => host.querySelector('[data-later-row="t-9"]'), host);
+    expect(error().textContent).toContain("no such task");
   });
 
   it("switches back to the List, giving its scope up", async () => {
     await seed();
     await mount();
+    await painted(() => host.querySelector("[data-later-row]"), host);
+    const released = called(wire.release);
     host.querySelector('[data-task-view="list"]').click();
-    await flush();
-    expect(host.querySelector("[data-later-row]")).toBeNull();
-    expect(host.querySelector(".task-filters").hidden).toBe(false);
-    expect(wire.release).toHaveBeenCalled();
+    await Promise.all([released,
+      painted(() => !host.querySelector("[data-later-row]") && !host.querySelector(".task-filters").hidden, host)]);
   });
 
   it("is not offered on a workspace's narrowed tab", async () => {

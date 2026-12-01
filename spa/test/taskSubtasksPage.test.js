@@ -24,6 +24,7 @@ vi.mock("../src/core/deviceContexts.js", async (original) => ({
 }));
 
 import { columns, task as wireTask } from "./trackerWireFixture.js";
+import { called, painted } from "./waits.js";
 
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
 const parent = task({ id: "p-1", number: 1, title: "The ask", status: "in_progress",
@@ -147,9 +148,10 @@ describe("placing a child", () => {
     const field = host.querySelector("[data-subtask-title]");
     field.value = "half typed";
     field.focus();
+    const sent = called(call);
     press("c-3", "later");
-    await flush();
-    expect(ids("[data-subtasks-later-list]")).toEqual(["c-3", "c-4"]);
+    // The row moves before the call goes out (optimistic): wait for both.
+    await Promise.all([sent, painted(() => ids("[data-subtasks-later-list]").join() === "c-3,c-4", host)]);
     expect(rowOf(await scoped(), "c-3").later).toBe(true);
     expect(rowOf(await whole(), "c-3").later).toBe(true);
     expect(call).toHaveBeenCalledWith("tasks.update", { task_id: "c-3", later: true });
@@ -164,21 +166,21 @@ describe("placing a child", () => {
     await seed();
     await mount();
     press("c-4", "promote");
-    await flush();
-    expect(ids("[data-subtasks-later-list]")).toEqual(["c-4"]);
+    // The reason and the restored row can paint in either order: wait for both.
+    await painted(() => host.querySelector("[data-subtasks-error]").textContent.includes("no such task")
+      && ids("[data-subtasks-later-list]").join() === "c-4", host);
     expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3", "c-6"]);
     expect(rowOf(await scoped(), "c-4").later).toBe(true);
     expect(rowOf(await whole(), "c-4").later).toBe(true);
-    expect(host.querySelector("[data-subtasks-error]").textContent).toContain("no such task");
   });
 
   it("promotes it and keeps it promoted once the bridge agrees", async () => {
     call = vi.fn(async () => ({}));
     await seed();
     await mount();
+    const sent = called(call);
     press("c-4", "promote");
-    await flush();
-    expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3", "c-4", "c-6"]);
+    await Promise.all([sent, painted(() => ids("[data-subtasks-required]").join() === "c-2,c-3,c-4,c-6", host)]);
     expect(host.querySelector("[data-subtasks-later]").hidden).toBe(true);
     expect(rowOf(await scoped(), "c-4").later).toBe(false);
   });
@@ -187,9 +189,9 @@ describe("placing a child", () => {
     call = vi.fn(async () => ({}));
     await seed();
     await mount();
+    const sent = called(call);
     press("c-3", "detach");
-    await flush();
-    expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-6"]);
+    await Promise.all([sent, painted(() => ids("[data-subtasks-required]").join() === "c-2,c-6", host)]);
     expect(call).toHaveBeenCalledWith("tasks.update", { task_id: "c-3", parent_task_id: null });
   });
 
@@ -198,7 +200,8 @@ describe("placing a child", () => {
     await seed();
     await mount();
     press("c-3", "later");
-    await flush();
+    await painted(() => host.querySelector("[data-subtasks-error]").textContent.includes("Update it")
+      && ids("[data-subtasks-required]").join() === "c-2,c-3,c-6", host);
     expect(call).not.toHaveBeenCalled();
     expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3", "c-6"]);
     expect(rowOf(await scoped(), "c-3").later).not.toBe(true);
@@ -215,7 +218,7 @@ describe("Add sub-task", () => {
     const field = host.querySelector("[data-subtask-title]");
     field.value = "Third piece";
     host.querySelector("[data-subtask-add]").dispatchEvent(new Event("submit", { cancelable: true }));
-    await flush();
+    await painted(() => ids("[data-subtasks-required]").includes("c-7"), host);
     expect(call).toHaveBeenCalledWith("tasks.create", { project_id: "proj-1", title: "Third piece", parent_task_id: "p-1" });
     expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3", "c-6", "c-7"]);
     expect(field.value).toBe("");
@@ -229,7 +232,7 @@ describe("Add sub-task", () => {
     const field = host.querySelector("[data-subtask-title]");
     field.value = "Third piece";
     host.querySelector("[data-subtask-add]").dispatchEvent(new Event("submit", { cancelable: true }));
-    await flush();
+    await painted(() => host.querySelector("[data-subtasks-error]").textContent.includes("title too long"), host);
     expect(field.value).toBe("Third piece");
     expect(host.querySelector("[data-subtasks-error]").textContent).toContain("title too long");
   });

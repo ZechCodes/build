@@ -19,6 +19,13 @@ pub fn protect_credentials() -> Result<(), String> {
 /// that would otherwise use posix_spawn (which bypasses atfork handlers).
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let command = Command::new(program);
+
+    #[cfg(all(test, target_os = "linux"))]
+    if !linux::test_restore_needed() {
+        // The ordinary lib harness has no core policy to restore. Tests that
+        // install it still exercise the daemon's fork and atfork path.
+        return command;
+    }
     #[cfg(target_os = "linux")]
     let mut command = command;
     #[cfg(target_os = "linux")]

@@ -211,15 +211,10 @@ fn publication_supersedes_legacy_review_atomically_and_retry_is_idempotent() {
     assert_eq!(store.load_tracker_timeline(&work.id).unwrap(), timeline);
     assert_eq!(store.load_tracker_task(&work.id).unwrap(), Some(work));
     assert_eq!(timeline.iter().filter(|entry| matches!(entry, crate::tracker::TimelineEntry::Event(event) if event.kind == crate::tracker::TaskEventKind::ReviewCompleted)).count(),1);
-    let added: Vec<_> = timeline[before.len()..]
-        .iter()
-        .filter(|entry| !matches!(entry, crate::tracker::TimelineEntry::Event(event) if event.kind == crate::tracker::TaskEventKind::ReviewCompleted))
-        .cloned()
-        .collect();
-    assert_eq!(
-        added_children(&added),
-        vec![(opening.task.id.clone(), opening.task.number)],
-        "superseding adds the review child once, beside the completion (#1217)"
+    // Superseding adds the review child once, beside the completion (#1217).
+    assert_only_child_added(
+        &without_completions(&timeline[before.len()..]),
+        &opening.task,
     );
 }
 
@@ -254,11 +249,29 @@ fn publication_preserves_a_legacy_review_that_was_already_completed() {
         timeline[..],
         "the completed legacy review's history is untouched"
     );
+    // The replacement review only joins its work task as a child (#1217).
+    assert_only_child_added(&after[timeline.len()..], &opening.task);
+}
+
+fn assert_only_child_added(
+    entries: &[crate::tracker::TimelineEntry],
+    child: &crate::tracker::Task,
+) {
     assert_eq!(
-        added_children(&after[timeline.len()..]),
-        vec![(opening.task.id.clone(), opening.task.number)],
-        "the replacement review only joins its work task as a child (#1217)"
+        added_children(entries),
+        vec![(child.id.clone(), child.number)],
+        "the review child's subtask_added and nothing else"
     );
+}
+
+fn without_completions(
+    entries: &[crate::tracker::TimelineEntry],
+) -> Vec<crate::tracker::TimelineEntry> {
+    entries
+        .iter()
+        .filter(|entry| !matches!(entry, crate::tracker::TimelineEntry::Event(event) if event.kind == crate::tracker::TaskEventKind::ReviewCompleted))
+        .cloned()
+        .collect()
 }
 
 /// The `subtask_added` events among `entries`, as (child id, number); fails

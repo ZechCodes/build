@@ -15,9 +15,11 @@ import manifest from "../../fixtures/api/http/resource-manifest.json";
 import { fakeSession } from "./deviceSessionFixture.js";
 import { tasksRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { columns, task } from "./trackerWireFixture.js";
+import { called, holds, painted } from "./waits.js";
 
 let pane;
 let host;
+const awaitPaint = (assertion) => painted(holds(assertion), host);
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -47,19 +49,19 @@ it("wires a mounted tasks pane to cached dashboard tabs and live counts", async 
     feed: () => ({ items: [], workspaces: [] }),
   });
 
-  await vi.waitFor(() => expect(host.querySelector('[role="tabpanel"]')?.dataset.dashboardSection).toBe("needsYou"));
-  await vi.waitFor(() => expect(host.querySelector(".task-dashboard-title")?.textContent).toBe("Review changes"));
+  await awaitPaint(() => expect(host.querySelector('[role="tabpanel"]')?.dataset.dashboardSection).toBe("needsYou"));
+  await awaitPaint(() => expect(host.querySelector(".task-dashboard-title")?.textContent).toBe("Review changes"));
   expect(host.querySelector('[data-dashboard-tab="needsYou"] .task-dashboard-count').textContent).toBe("1");
 
   host.querySelector('[data-dashboard-tab="active"]').click();
-  await vi.waitFor(() => expect(host.querySelector('[role="tabpanel"]')?.dataset.dashboardSection).toBe("active"));
+  await awaitPaint(() => expect(host.querySelector('[role="tabpanel"]')?.dataset.dashboardSection).toBe("active"));
   expect(host.querySelector(".task-dashboard-empty")?.textContent).toBe("No one holds a task right now.");
 
   const assigned = task({ id: "assigned", number: 8, title: "Take a look", assignee: { kind: "user" } });
   await writeTasksRecord("dashboard-device", "dashboard-project", tasksRecord([assigned, review], columns()));
-  await vi.waitFor(() => expect(host.querySelector('[data-dashboard-tab="needsYou"] .task-dashboard-count')?.textContent).toBe("2"));
+  await awaitPaint(() => expect(host.querySelector('[data-dashboard-tab="needsYou"] .task-dashboard-count')?.textContent).toBe("2"));
   host.querySelector('[data-dashboard-tab="needsYou"]').click();
-  await vi.waitFor(() => expect([...host.querySelectorAll(".task-dashboard-title")].map((one) => one.textContent))
+  await awaitPaint(() => expect([...host.querySelectorAll(".task-dashboard-title")].map((one) => one.textContent))
     .toEqual(["Take a look", "Review changes"]));
   expect(host.querySelector('[data-dashboard-tab="active"] .task-dashboard-count')?.textContent).toBe("0");
   expect(host.querySelector('[data-dashboard-tab="backlog"] .task-dashboard-count')?.textContent).toBe("1");
@@ -80,19 +82,19 @@ it("moves a mounted task between Active groups when the cached feed changes", as
     feed: () => feed,
   });
 
-  await vi.waitFor(() => expect(host.querySelector('[data-dashboard-tab="active"]')).not.toBeNull());
+  await awaitPaint(() => expect(host.querySelector('[data-dashboard-tab="active"]')).not.toBeNull());
   host.querySelector('[data-dashboard-tab="active"]').click();
-  await vi.waitFor(() => expect(host.querySelector(".task-dashboard-group-title")?.textContent).toBe("Assigned"));
+  await awaitPaint(() => expect(host.querySelector(".task-dashboard-group-title")?.textContent).toBe("Assigned"));
   expect(host.querySelector(".task-dashboard-detail")?.textContent).toContain("Backlog");
 
   feed = { items: [{ projectKey: "dashboard-project", agents: [{ id: "agent-1", working: true }] }] };
   pane.feedMoved();
-  await vi.waitFor(() => expect(host.querySelector(".task-dashboard-group-title")?.textContent).toBe("Working"));
+  await awaitPaint(() => expect(host.querySelector(".task-dashboard-group-title")?.textContent).toBe("Working"));
   expect(host.querySelector(".task-dashboard-detail")?.textContent).toContain("working now");
 
   feed = { items: [{ projectKey: "dashboard-project", agents: [{ id: "agent-1", working: false }] }] };
   pane.feedMoved();
-  await vi.waitFor(() => expect(host.querySelector(".task-dashboard-group-title")?.textContent).toBe("Assigned"));
+  await awaitPaint(() => expect(host.querySelector(".task-dashboard-group-title")?.textContent).toBe("Assigned"));
 });
 
 const offer = {
@@ -176,12 +178,13 @@ it.each(["WebRTC", "HTTPS"])("fills the second project's open New task model and
   title.focus();
 
   adoptBridgeSelection(context, selection, adapter);
-  await vi.waitFor(() => expect(models).toHaveBeenCalledOnce());
+  await called(models);
+  expect(models).toHaveBeenCalledOnce();
   expect(models.mock.calls[0][0]).toEqual(transport === "HTTPS"
     ? expect.objectContaining({ method: "GET", path: "/v1/models" })
     : undefined);
   resolve(offer);
-  await vi.waitFor(() => expect(values("model")).toEqual(["", "opus", "sonnet"]));
+  await awaitPaint(() => expect(values("model")).toEqual(["", "opus", "sonnet"]));
   expect((await readCached(deviceModelsAddress(deviceId)))?.value).toEqual(offer);
   expect(values("effort")).toEqual(["", "low", "high"]);
   expect(selectField("summary")).toBe(title);
@@ -210,6 +213,6 @@ it("shows the cached harness catalog when the device has no session", async () =
   const context = knownDeviceContext("menu-device");
   await writeCached(deviceModelsAddress(context.deviceId), offer);
   openSecondProjectComposer(context);
-  await vi.waitFor(() => expect(values("model")).toEqual(["", "opus", "sonnet"]));
+  await awaitPaint(() => expect(values("model")).toEqual(["", "opus", "sonnet"]));
   expect(values("effort")).toEqual(["", "low", "high"]);
 });

@@ -2779,20 +2779,31 @@ fn secrets_contract_includes_environment_scope() {
     assert!(handler.parse_params(&params).is_err());
 }
 
-/// Sub-task placement lands bridge-first (#1217 S1): 3.43.0 serves `later`
-/// and `parent_task_id` on tasks.create/update but withholds the feature
-/// name until the SPA shows sub-tasks and the Later list.
+/// Sub-task placement (#1217 S1) and the sub-task selectors (#1220 S2) are
+/// announced once the board shows sub-tasks (#1224 S5), in the greeting
+/// fixture's `subtasks` block as well as its capability list.
 #[test]
-fn subtask_placement_is_served_but_withheld_from_the_greeting() {
+fn subtask_capabilities_are_announced_in_the_greeting() {
     assert_eq!(API_VERSION, "3.43.0");
-    assert!(UNADVERTISED_CAPABILITIES.contains(&"tasks.subtasks"));
-    assert!(!capabilities(false).contains(&"tasks.subtasks"));
-    assert!(!capabilities(true).contains(&"tasks.subtasks"));
+    let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
+    assert_eq!(greeting["subtasks"]["since"], API_VERSION);
+    for name in ["tasks.subtasks", "tasks.listSubtasks"] {
+        assert!(!UNADVERTISED_CAPABILITIES.contains(&name), "{name}");
+        assert!(FEATURE_CAPABILITIES.contains(&name), "{name}");
+        assert!(capabilities(false).contains(&name), "{name}");
+        assert!(capabilities(true).contains(&name), "{name}");
+        assert!(
+            greeting["subtasks"]["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!(name)),
+            "{name}"
+        );
+    }
 }
 
 /// S2 (#1220): sub-task counts, the parent digest and the list selectors are
-/// served under their own feature name, also withheld from the greeting.
-/// The sub-task selectors parse as the fixture pins them, need `summary`,
+/// served under their own feature name. The sub-task selectors parse as the fixture pins them, need `summary`,
 /// and refuse null like every exact selector.
 #[test]
 fn subtask_selector_fixture_parses_and_needs_a_summary_list() {
@@ -2800,6 +2811,7 @@ fn subtask_selector_fixture_parses_and_needs_a_summary_list() {
     let pinned = &fixture["subtask_queries"];
     assert_eq!(pinned["since"], API_VERSION);
     assert_eq!(pinned["capability"], "tasks.listSubtasks");
+    assert_eq!(pinned["advertised"], true);
     let (_, handler) = v1::methods()
         .iter()
         .find(|(name, _)| *name == "tasks.list")
@@ -2819,12 +2831,4 @@ fn subtask_selector_fixture_parses_and_needs_a_summary_list() {
         let null = serde_json::json!({"project_id":"proj-1","summary":true, name.as_str(): null});
         assert!(handler.parse_params(&null).is_err(), "{name} refuses null");
     }
-}
-
-#[test]
-fn subtask_lists_are_served_but_withheld_from_the_greeting() {
-    assert!(UNADVERTISED_CAPABILITIES.contains(&"tasks.listSubtasks"));
-    assert!(!FEATURE_CAPABILITIES.contains(&"tasks.listSubtasks"));
-    assert!(!capabilities(false).contains(&"tasks.listSubtasks"));
-    assert!(!capabilities(true).contains(&"tasks.listSubtasks"));
 }

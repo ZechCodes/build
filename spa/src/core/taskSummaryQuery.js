@@ -64,6 +64,9 @@ const exactSelectors = {
   held: ["listReadiness", booleanSelector],
   undelivered: ["listReadiness", booleanSelector],
   exclude_assignee: ["listExcludeAssignee", excludedActor],
+  top_level: ["listSubtasks", booleanSelector],
+  parent_task_id: ["listSubtasks", opaqueId],
+  later: ["listSubtasks", booleanSelector],
 };
 
 /** Unrestricted UI selections are omitted. Actor IDs keep their exact case;

@@ -8,6 +8,7 @@ const selectors = {
   watched: false, attention_rule: "asked", linked_workspace_id: " Workspace\u0000É ", tracker_agent_id: "AgentA",
   exclude_review_mode: "snapshot", order: "anchor", done_since: 0, unfinished: false, blocked: false,
   held: false, undelivered: false, exclude_assignee: { agent_id: "AgentA", kind: "agent" },
+  top_level: false, parent_task_id: "Task\u0000É", later: false,
 };
 const taskCaps = (...names) => capabilitiesOf({ api_version: "3.27.0", capabilities: names }).tasks;
 
@@ -34,7 +35,7 @@ describe("canonical exact summary selectors", () => {
       for (const value of [null, undefined]) expect(() => canonicalSummaryFilters({ [name]: value })).toThrow();
     });
   }
-  for (const name of ["watched", "unfinished", "blocked", "held", "undelivered"]) {
+  for (const name of ["watched", "unfinished", "blocked", "held", "undelivered", "top_level", "later"]) {
     it(`requires strict booleans for ${name}`, () => {
       expect(canonicalSummaryFilters({ [name]: true })).toEqual({ [name]: true });
       for (const value of [0, 1, "false", [], {}]) expect(() => canonicalSummaryFilters({ [name]: value })).toThrow();
@@ -50,7 +51,7 @@ describe("canonical exact summary selectors", () => {
     for (const done_since of [0, -1, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]) expect(canonicalSummaryFilters({ done_since })).toEqual({ done_since });
     for (const done_since of [1.1, Infinity, NaN, "0", Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1]) expect(() => canonicalSummaryFilters({ done_since })).toThrow();
   });
-  for (const name of ["linked_workspace_id", "tracker_agent_id"]) {
+  for (const name of ["linked_workspace_id", "tracker_agent_id", "parent_task_id"]) {
     it(`preserves exact ${name} with raw UTF-8/NUL byte boundaries`, () => {
       for (const value of ["é".repeat(64), "\u0000".repeat(128), " A ", "a", "A"]) expect(canonicalSummaryFilters({ [name]: value })).toEqual({ [name]: value });
       for (const value of ["", "a".repeat(129), "é".repeat(64) + "a", "\u0000".repeat(129), 1, {}]) expect(() => canonicalSummaryFilters({ [name]: value })).toThrow();

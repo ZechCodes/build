@@ -111,6 +111,8 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    TASKS_SUBTASKS_CAPABILITY,      // Since 3.43.0: sub-task placement (#1217).
+    TASKS_LIST_SUBTASKS_CAPABILITY, // Since 3.43.0: sub-task selectors and counts (#1220).
     // Since 3.42.0: HTTP Opening also needs the WSS descriptor.
     "term.websocket",
     "environments.delete", // Since 3.41.0: delete empty environments from settings.
@@ -217,14 +219,14 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
 /// Environment grants and their SPA consumer ship together in wire 3.40.0.
 pub const SECRETS_ENVIRONMENT_SCOPE_CAPABILITY: &str = "secrets.environmentScope";
 /// Since 3.43.0: `later` and `parent_task_id` on tasks.create/update (#1217).
-/// Held out until the SPA shows sub-tasks and the Later list.
 pub const TASKS_SUBTASKS_CAPABILITY: &str = "tasks.subtasks";
 /// Since 3.43.0: `top_level`, `parent_task_id` and `later` selectors on summary
 /// lists and sync scopes, and `subtasks`/`parent` on rows and tasks.get (#1220).
 pub const TASKS_LIST_SUBTASKS_CAPABILITY: &str = "tasks.listSubtasks";
-/// Registered methods awaiting a matching SPA consumer.
-pub const UNADVERTISED_CAPABILITIES: &[&str] =
-    &[TASKS_SUBTASKS_CAPABILITY, TASKS_LIST_SUBTASKS_CAPABILITY];
+/// Registered methods awaiting a matching SPA consumer. Empty since the
+/// board shows sub-tasks (#1224); kept so the next bridge-first verb has a
+/// place to wait.
+pub const UNADVERTISED_CAPABILITIES: &[&str] = &[];
 
 /// Everything this bridge can serve on a session, as exact method names and
 /// explicit feature names. Sorting and deduplication make the greeting stable.

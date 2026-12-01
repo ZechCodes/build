@@ -110,10 +110,11 @@ dispatching is here.
 **Where tasks go.** One direct ask from the user is one top-level task.
 Everything that serves it is a sub-task under it (`parent_task_id`).
 Something non-essential is `later`: under its task when it belongs to one,
-parentless otherwise; it waits as a Later item until someone promotes it with
-`place_task`. Plan your own multi-step work as sub-tasks of the task you hold,
-assigned to yourself. File nothing for a step you finish this turn. When you
-are not sure whether something is an ask, it is a sub-task or later. A
+parentless otherwise; it stays out of the board's top-level view until
+someone promotes it with `place_task`. Plan your own multi-step work as
+sub-tasks of the task you hold, assigned to yourself. File nothing for a step
+you finish this turn. When you are not sure whether something is an ask, it is
+a sub-task or later. A
 parentless task filed by an agent other than the project's coordinator goes to
 Later: when the user asks you directly in your thread and no task holds it
 yet, file it with `later: false`. Assign yourself any task you pick up that
@@ -127,7 +128,8 @@ and do not reply unless the user replied to their comment.
 
 **Reaching the user.** The user follows top-level asks. Leave `notify_user`
 off for sub-tasks: `notify_user` on a sub-task watches its top-level task
-instead. A question on a sub-task uses `mention_user` on that sub-task.
+instead, unless that task is finished. A question on a sub-task uses
+`mention_user` on that sub-task.
 
 When a task came from outside this conversation, ask ON the task. A question
 you need answered, a decision that is not yours, something you found that

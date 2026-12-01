@@ -1248,14 +1248,14 @@ mod tests {
                 // Rule 2: where a task goes (#1217 S4).
                 "**Where tasks go.** One direct ask from the user is one top-level task.",
                 "Everything that serves it is a sub-task under it (`parent_task_id`).",
-                "Something non-essential is `later`: under its task when it belongs to one, parentless otherwise",
+                "Something non-essential is `later`: under its task when it belongs to one, parentless otherwise; it stays out of the board's top-level view until someone promotes it with `place_task`.",
                 "Plan your own multi-step work as sub-tasks of the task you hold, assigned to yourself.",
                 "File nothing for a step you finish this turn.",
                 "When you are not sure whether something is an ask, it is a sub-task or later.",
                 "when the user asks you directly in your thread and no task holds it yet, file it with `later: false`",
                 "**Who answers.** When the user comments on a task an agent holds, that agent answers.",
                 "**Reaching the user.** The user follows top-level asks.",
-                "`notify_user` on a sub-task watches its top-level task instead",
+                "`notify_user` on a sub-task watches its top-level task instead, unless that task is finished.",
                 // Rule 3: ask where both readers are.
                 "When a task came from outside this conversation, ask ON the task.",
                 "not this thread and not a message to whoever assigned it",
@@ -1291,7 +1291,8 @@ mod tests {
         let text = collapse_whitespace(&Templates::default().project_agent);
         for sentence in [
             "File one top-level task per direct ask the user gives you; break it into sub-tasks you assign.",
-            "A review of a task is its sub-task (`open_review` with `for_task_id`, or a sub-task labelled `review`), never a separate top-level task.",
+            "A review of a task is its sub-task: open it with `open_review` and `for_task_id`, never as a separate top-level task.",
+            "A sub-task that only carries the `review` label counts as a required sub-task.",
         ] {
             assert!(text.contains(sentence), "{sentence:?}: {text}");
         }

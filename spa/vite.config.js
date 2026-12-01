@@ -97,6 +97,7 @@ export default defineConfig({
           maxWorkers: layoutWorkers,
           sequence: { groupOrder: 1 },
           globalSetup: ["./test/setup/warmLayoutHarness.js"],
+          setupFiles: ["./test/setup/useLayoutBrowser.js"],
         },
       },
     ],

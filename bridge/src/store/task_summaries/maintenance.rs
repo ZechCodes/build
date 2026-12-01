@@ -16,6 +16,7 @@ struct Statements {
     card: String,
     metadata: String,
     dependencies: String,
+    subtasks: String,
     comment: String,
     event: String,
     identity: String,
@@ -32,6 +33,7 @@ fn statements() -> &'static Statements {
         card: sql::patch_card("?1"),
         metadata: sql::refresh_metadata("?1"),
         dependencies: sql::refresh_dependencies("?1"),
+        subtasks: sql::refresh_subtasks("?1"),
         comment: sql::insert_facts("tracker_comments", "id=?1"),
         event: sql::insert_facts("tracker_events", "id=?1"),
         identity: sql::refresh_identities("a.id=?1"),
@@ -77,6 +79,7 @@ pub(crate) fn task_written(conn: &Connection, task: &Task) -> Result<(), StoreEr
 
 pub(super) fn task_written_unchecked(conn: &Connection, task: &Task) -> Result<(), StoreError> {
     super::super::sync::touch_task(conn, &task.id, false)?;
+    let previous_parent = parent_of(conn, &task.id)?;
     query_sources::task_written(conn, task)?;
     let number = i64::try_from(task.number).unwrap_or(i64::MAX);
     let record = compact_task(task).to_string();
@@ -100,7 +103,40 @@ pub(super) fn task_written_unchecked(conn: &Connection, task: &Task) -> Result<(
     sql::refresh_choices(conn, &task.id)?;
     query_projection::refresh(conn, &task.id)?;
     query_projection::refresh_relations(conn, task)?;
-    query_projection::refresh_review_mode(conn, &task.id)
+    query_projection::refresh_review_mode(conn, &task.id)?;
+    keyed(conn, &statements().subtasks, &task.id)?;
+    let current = task.links.parent_task_id.as_deref();
+    if previous_parent.as_deref() != current {
+        parent_subtasks_refresh(conn, previous_parent.as_deref())?;
+    }
+    parent_subtasks_refresh(conn, current)
+}
+
+/// The parent this task's summary named before the current write.
+fn parent_of(conn: &Connection, id: &str) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .prepare_cached("SELECT json_extract(record,'$.links.parent_task_id') FROM tracker_task_summaries WHERE task_id=?1")?
+        .query_row([id], |row| row.get::<_, Option<String>>(0))
+        .optional()?
+        .flatten())
+}
+
+/// A child's write, removal, review or attention change moves its parent's
+/// sub-task counts. Direct parent only: views read direct children.
+fn parent_subtasks_refresh(conn: &Connection, parent: Option<&str>) -> Result<(), StoreError> {
+    if let Some(parent) = parent {
+        super::super::sync::touch_task(conn, parent, false)?;
+        keyed(conn, &statements().subtasks, parent)?;
+    }
+    Ok(())
+}
+
+/// Query facts, then the parent's counts when this task's Needs you answer moved.
+fn projection_refresh(conn: &Connection, id: &str) -> Result<(), StoreError> {
+    if query_projection::refresh(conn, id)? {
+        parent_subtasks_refresh(conn, parent_of(conn, id)?.as_deref())?;
+    }
+    Ok(())
 }
 
 fn compact_task(task: &Task) -> Value {
@@ -114,7 +150,7 @@ fn compact_task(task: &Task) -> Value {
     .collect();
     json!({"title":task.title,"labels":task.labels,"priority":task.priority,
         "assignee":task.assignee,"created_by":task.created_by,"trackers":task.trackers,
-        "links":{"parent_task_id":task.links.parent_task_id,"workspace_ids":task.links.workspace_ids},
+        "links":{"parent_task_id":task.links.parent_task_id,"workspace_ids":task.links.workspace_ids},"later":task.later,
         "attachment_count":task.attachments.len(),"identities":identities,
         "watched":task.watched,"read_through":task.read_through,"watch_started_after":task.watch_started_after,
         "dismissed_through":task.dismissed_through,"activity_session":task.activity_session,
@@ -126,6 +162,7 @@ pub(crate) fn task_remove(conn: &Connection, id: &str) -> Result<(), StoreError>
         return Ok(());
     }
     super::super::sync::touch_task(conn, id, false)?;
+    let parent = parent_of(conn, id)?;
     task_dependents_refresh(conn, id)?;
     query_projection::remove(conn, id)?;
     keyed(
@@ -143,7 +180,8 @@ pub(crate) fn task_remove(conn: &Connection, id: &str) -> Result<(), StoreError>
         "DELETE FROM tracker_task_summary_facts WHERE task_id=?1",
         id,
     )?;
-    sql::refresh_choices(conn, id)
+    sql::refresh_choices(conn, id)?;
+    parent_subtasks_refresh(conn, parent.as_deref())
 }
 
 pub(crate) fn task_dependents_refresh(conn: &Connection, id: &str) -> Result<(), StoreError> {
@@ -159,7 +197,7 @@ pub(crate) fn task_dependents_refresh(conn: &Connection, id: &str) -> Result<(),
     for dependent in ids {
         super::super::sync::touch_task(conn, &dependent, false)?;
         keyed(conn, &statements().dependencies, &dependent)?;
-        query_projection::refresh(conn, &dependent)?;
+        projection_refresh(conn, &dependent)?;
     }
     Ok(())
 }
@@ -172,6 +210,8 @@ pub(crate) fn metadata_refresh(conn: &Connection, id: &str) -> Result<(), StoreE
         sql::refresh_choices(conn, id)?;
         query_projection::refresh(conn, id)?;
         query_projection::refresh_review_mode(conn, id)?;
+        // A review record makes a child a review child, whatever its attention.
+        parent_subtasks_refresh(conn, parent_of(conn, id)?.as_deref())?;
     }
     Ok(())
 }
@@ -180,7 +220,7 @@ pub(crate) fn dependency_refresh(conn: &Connection, id: &str) -> Result<(), Stor
     if ready(conn)? {
         super::super::sync::touch_task(conn, id, false)?;
         keyed(conn, &statements().dependencies, id)?;
-        query_projection::refresh(conn, id)?;
+        projection_refresh(conn, id)?;
     }
     Ok(())
 }
@@ -221,8 +261,7 @@ pub(crate) fn history_append(
         keyed(conn, &statements().activity, task_id)?;
     }
     keyed(conn, &statements().card, task_id)?;
-    query_projection::refresh(conn, task_id)?;
-    Ok(())
+    projection_refresh(conn, task_id)
 }
 
 pub(crate) fn history_repair(conn: &Connection, task_id: &str) -> Result<(), StoreError> {
@@ -246,8 +285,7 @@ pub(crate) fn history_repair(conn: &Connection, task_id: &str) -> Result<(), Sto
     }
     keyed(conn, &statements().activity, task_id)?;
     keyed(conn, &statements().card, task_id)?;
-    query_projection::refresh(conn, task_id)?;
-    Ok(())
+    projection_refresh(conn, task_id)
 }
 
 pub(crate) fn identity_refresh(conn: &Connection, id: &str) -> Result<(), StoreError> {
@@ -274,3 +312,7 @@ pub(crate) fn owner_refresh(conn: &Connection, id: &str) -> Result<(), StoreErro
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "subtasks_cost_tests.rs"]
+mod subtasks_cost_tests;

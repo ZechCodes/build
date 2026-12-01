@@ -508,7 +508,26 @@ pub(super) fn extend_task_summary(
     if let Some(cursor) = page.next_cursor {
         row["dependencies"]["blocks_next_cursor"] = json!(cursor);
     }
+    extend_subtasks(source, task, row)?;
     extend_assignment(source, &task.id, row)
+}
+
+/// The child counts and the same-project parent digest (Tasks Spec §3.7).
+fn extend_subtasks(
+    source: &impl TaskReadSource,
+    task: &Task,
+    row: &mut Value,
+) -> Result<(), String> {
+    let digest = source
+        .task_subtask_digest(&task.project_path, &task.id)
+        .stored()?;
+    if let Some(subtasks) = digest.subtasks {
+        row["subtasks"] = subtasks;
+    }
+    if let Some(parent) = digest.parent {
+        row["parent"] = parent;
+    }
+    Ok(())
 }
 
 fn extend_assignment(

@@ -2789,3 +2789,42 @@ fn subtask_placement_is_served_but_withheld_from_the_greeting() {
     assert!(!capabilities(false).contains(&"tasks.subtasks"));
     assert!(!capabilities(true).contains(&"tasks.subtasks"));
 }
+
+/// S2 (#1220): sub-task counts, the parent digest and the list selectors are
+/// served under their own feature name, also withheld from the greeting.
+/// The sub-task selectors parse as the fixture pins them, need `summary`,
+/// and refuse null like every exact selector.
+#[test]
+fn subtask_selector_fixture_parses_and_needs_a_summary_list() {
+    let fixture = read_json(&fixtures_root().join("v1/tasks.list.json"));
+    let pinned = &fixture["subtask_queries"];
+    assert_eq!(pinned["since"], API_VERSION);
+    assert_eq!(pinned["capability"], "tasks.listSubtasks");
+    let (_, handler) = v1::methods()
+        .iter()
+        .find(|(name, _)| *name == "tasks.list")
+        .unwrap();
+    assert!(handler.parse_params(&pinned["example"]).is_ok());
+    for name in pinned["selectors"].as_object().unwrap().keys() {
+        let value = if name == "parent_task_id" {
+            serde_json::json!("task-parent")
+        } else {
+            serde_json::json!(true)
+        };
+        let listed =
+            serde_json::json!({"project_id":"proj-1","summary":true, name.as_str(): value});
+        assert!(handler.parse_params(&listed).is_ok(), "{name}");
+        let bare = serde_json::json!({"project_id":"proj-1", name.as_str(): value});
+        assert!(handler.parse_params(&bare).is_err(), "{name} needs summary");
+        let null = serde_json::json!({"project_id":"proj-1","summary":true, name.as_str(): null});
+        assert!(handler.parse_params(&null).is_err(), "{name} refuses null");
+    }
+}
+
+#[test]
+fn subtask_lists_are_served_but_withheld_from_the_greeting() {
+    assert!(UNADVERTISED_CAPABILITIES.contains(&"tasks.listSubtasks"));
+    assert!(!FEATURE_CAPABILITIES.contains(&"tasks.listSubtasks"));
+    assert!(!capabilities(false).contains(&"tasks.listSubtasks"));
+    assert!(!capabilities(true).contains(&"tasks.listSubtasks"));
+}

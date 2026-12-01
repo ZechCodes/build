@@ -1656,5 +1656,30 @@
         "now_ms": 1758277020000
       }
     }
+  },
+  "subtask_queries": {
+    "since": "3.43.0",
+    "capability": "tasks.listSubtasks",
+    "advertised": false,
+    "summary_required": true,
+    "null_selectors": "invalid_params",
+    "selectors": {
+      "top_level": "boolean; true = no parent and not later",
+      "parent_task_id": "nonempty string <=128 bytes; direct children in the same project only, another project's task selects nothing",
+      "later": "boolean; true = later, open and not Done"
+    },
+    "example": {
+      "project_id": "proj-1",
+      "summary": true,
+      "parent_task_id": "task-parent",
+      "limit": 50
+    },
+    "row_subtasks": {
+      "required": 3,
+      "required_done": 1,
+      "later_open": 1,
+      "reviews_open": 1,
+      "asks_open": 0
+    }
   }
 }

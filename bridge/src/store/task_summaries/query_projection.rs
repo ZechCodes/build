@@ -184,7 +184,9 @@ const QUERY_FACT_REFRESH: &str = r#"INSERT INTO tracker_task_query_facts
  ?14 undelivered
  FROM tracker_task_summaries WHERE task_id=?1) s"#;
 
-pub(super) fn refresh(conn: &Connection, id: &str) -> Result<(), StoreError> {
+/// Answers whether the task's Needs you rule (`attention_asked`) changed, so
+/// the producer refreshes the parent's `asks_open` only when it moved.
+pub(super) fn refresh(conn: &Connection, id: &str) -> Result<bool, StoreError> {
     let record: Option<String> = conn
         .query_row(
             "SELECT record FROM tracker_task_summaries WHERE task_id=?1",
@@ -204,14 +206,14 @@ pub(super) fn refresh(conn: &Connection, id: &str) -> Result<(), StoreError> {
         updated,
     );
     let done = query_sources::done(conn, id, &source)?;
-    let review_mode: Option<String> = conn
+    let (review_mode, asked_before): (Option<String>, Option<bool>) = conn
         .query_row(
-            "SELECT review_mode FROM tracker_task_query_facts WHERE task_id=?1",
+            "SELECT review_mode,attention_asked FROM tracker_task_query_facts WHERE task_id=?1",
             [id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?
-        .flatten();
+        .unwrap_or((None, None));
     // The old contribution stays available until all subtracts have landed.
     contribute(conn, id, -1)?;
     conn.execute(
@@ -237,7 +239,15 @@ pub(super) fn refresh(conn: &Connection, id: &str) -> Result<(), StoreError> {
         source.invalid_markers
     ])?;
     contribute(conn, id, 1)?;
-    advance(conn)
+    advance(conn)?;
+    let asked_after: Option<bool> = conn
+        .query_row(
+            "SELECT attention_asked FROM tracker_task_query_facts WHERE task_id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(asked_before != asked_after)
 }
 
 /// Canonical relations are reduced only on task writes, using the typed task
@@ -251,9 +261,11 @@ pub(super) fn refresh_relations(
         [&task.id],
     )?;
     let mut statement=conn.prepare_cached("INSERT OR IGNORE INTO tracker_task_query_memberships(task_id,kind,value,project_key,number) VALUES(?1,?2,?3,?4,?5)")?;
+    let placement = placement_memberships(task);
     for (kind, values) in [
         ("workspace", &task.links.workspace_ids),
         ("tracker", &task.trackers),
+        ("placement", &placement),
     ] {
         for value in values {
             statement.execute(params![
@@ -267,6 +279,23 @@ pub(super) fn refresh_relations(
     }
     Ok(())
 }
+/// Sub-task selector facts, derived from the typed task on its own writes:
+/// `parent:<id>` for a direct child, `top_level` for a parentless task that is
+/// not later, `later` for a later item that is still open and not Done.
+fn placement_memberships(task: &crate::tracker::Task) -> Vec<String> {
+    let parent = task.links.parent_task_id.as_ref();
+    let later_item =
+        task.later && task.state == crate::tracker::TaskState::Open && task.status != "done";
+    parent
+        .map(|id| format!("{PARENT_MEMBERSHIP}{id}"))
+        .into_iter()
+        .chain((parent.is_none() && !task.later).then(|| TOP_LEVEL_MEMBERSHIP.to_string()))
+        .chain(later_item.then(|| LATER_MEMBERSHIP.to_string()))
+        .collect()
+}
+pub(super) const PARENT_MEMBERSHIP: &str = "parent:";
+pub(super) const TOP_LEVEL_MEMBERSHIP: &str = "top_level";
+pub(super) const LATER_MEMBERSHIP: &str = "later";
 pub(super) fn refresh_review_mode(conn: &Connection, id: &str) -> Result<(), StoreError> {
     conn.execute("UPDATE tracker_task_query_facts SET review_mode=(SELECT COALESCE(json_extract(record,'$.mode'),'snapshot') FROM reviews WHERE task_id=?1) WHERE task_id=?1",[id])?;
     Ok(())

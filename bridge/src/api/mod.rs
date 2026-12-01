@@ -219,8 +219,12 @@ pub const SECRETS_ENVIRONMENT_SCOPE_CAPABILITY: &str = "secrets.environmentScope
 /// Since 3.43.0: `later` and `parent_task_id` on tasks.create/update (#1217).
 /// Held out until the SPA shows sub-tasks and the Later list.
 pub const TASKS_SUBTASKS_CAPABILITY: &str = "tasks.subtasks";
+/// Since 3.43.0: `top_level`, `parent_task_id` and `later` selectors on summary
+/// lists and sync scopes, and `subtasks`/`parent` on rows and tasks.get (#1220).
+pub const TASKS_LIST_SUBTASKS_CAPABILITY: &str = "tasks.listSubtasks";
 /// Registered methods awaiting a matching SPA consumer.
-pub const UNADVERTISED_CAPABILITIES: &[&str] = &[TASKS_SUBTASKS_CAPABILITY];
+pub const UNADVERTISED_CAPABILITIES: &[&str] =
+    &[TASKS_SUBTASKS_CAPABILITY, TASKS_LIST_SUBTASKS_CAPABILITY];
 
 /// Everything this bridge can serve on a session, as exact method names and
 /// explicit feature names. Sorting and deduplication make the greeting stable.

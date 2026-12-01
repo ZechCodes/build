@@ -142,6 +142,20 @@ timeline event. MCP agents place tasks with `create_task` and `place_task`
 (`link_task.parent_task_id` is the older spelling). See the
 [Sub-tasks Plan](<Sub-tasks Plan.md>).
 
+Since wire 3.43.0 (`tasks.listSubtasks`, unadvertised until the SPA ships
+sub-tasks) a parent's summary row and `tasks.get` carry
+`subtasks: {required, required_done, later_open, reviews_open, asks_open}`,
+absent on a task with no children. Required children are direct, not later
+and not reviews; one closed short of Done leaves both required numbers.
+`later_open` counts later children still open and not Done, `reviews_open`
+review children still open and not Done, `asks_open` children whose asked
+Needs-you rule holds. `tasks.get` also carries
+`parent: {id, number, title, status}` when the parent is in the same project.
+Summary lists (`tasks.list` with `summary: true`) and project sync scopes
+take three selectors: `top_level` (no parent and not later), `parent_task_id`
+(direct children; another project's task selects nothing) and `later`
+(later, open and not Done, parented or not).
+
 `conversation_ids` holds conversation owner ids (`run-…`), which is what
 `agent.list`, `thread.page` and the rail are addressed by. A dispatch records
 the conversation it delivered into here, so a task page can open the
@@ -244,7 +258,7 @@ move together, and the new fixtures' `since` equals that number.
 
 | Verb | Params | Result |
 | --- | --- | --- |
-| `tasks.list` | `{project_id, state?, status?, assignee?, label?, limit?, cursor?}` | `{tasks: [Task], user_session, next_cursor?}` — see [The user's session](#the-users-session) |
+| `tasks.list` | `{project_id, state?, status?, assignee?, label?, limit?, cursor?}` (summary lists also take `top_level?`, `parent_task_id?`, `later?`) | `{tasks: [Task], user_session, next_cursor?}` — see [The user's session](#the-users-session) |
 | `tasks.get` | `{task_id}` | `{task, timeline: [TimelineEntry]}` |
 | `tasks.create` | `{project_id, title, body?, status?, labels?, priority?, assignee?, links?, parent_task_id?, later?}` | `{task, dispatch}` |
 | `tasks.update` | `{task_id, title?, body?, labels?, priority?, status?, state?, parent_task_id?, later?}` | `{task}` |

@@ -298,6 +298,9 @@ fn validate_fields(filters: &Value) -> Result<(), String> {
         "exclude_review_mode",
         "done_since",
         "exclude_assignee",
+        "top_level",
+        "parent_task_id",
+        "later",
     ];
     let object = filters
         .as_object()

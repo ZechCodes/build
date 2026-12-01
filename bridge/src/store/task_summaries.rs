@@ -14,7 +14,7 @@ mod query_sources;
 mod query_timestamps;
 pub use query_projection::TaskCounts;
 mod query_reads;
-pub use query_reads::{TaskQueryFilter, TaskQueryOrder, TaskQueryPosition};
+pub use query_reads::{SubtaskDigest, TaskQueryFilter, TaskQueryOrder, TaskQueryPosition};
 mod sql;
 pub(super) use maintenance::{
     dependency_refresh, history_append, history_repair, identity_refresh, identity_remove,

@@ -63,6 +63,7 @@ task_queries! {
     task_query_unsupported_domain(project: &str, order: TaskQueryOrder, done_since: bool) -> Option<String>;
     list_task_query_candidates(project: &str, order: TaskQueryOrder, after: Option<TaskQueryPosition>, limit: usize) -> Vec<(TaskSummaryCandidate, TaskQueryPosition)>;
     task_query_matches(id: &str, filter: &TaskQueryFilter) -> bool;
+    task_subtask_digest(project: &str, id: &str) -> crate::store::SubtaskDigest;
     task_summary_identity_with_owner(id: &str) -> Option<(crate::tracker::TaskAgentIdentity, Option<String>)>;
     list_task_filter_choices(project: &str, dimension: &str, after: Option<&str>, limit: usize) -> Vec<TaskFilterChoice>;
     load_tracker_task(id: &str) -> Option<Task>;

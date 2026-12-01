@@ -1016,6 +1016,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   while sub-tasks land bridge-first: `tasks.create` and `tasks.update` take
   `parent_task_id` (an id, or `null` to detach) and `later`, and a task
   carries `later` when set (see Placement below).
+  It also registers `tasks.listSubtasks` unadvertised: summary rows carry
+  `later` and a `subtasks` count, `tasks.get` adds `parent`, and summary
+  lists and sync scopes take `top_level`, `parent_task_id` and `later`
+  selectors (see Placement below).
   3.42.0 announces `term.websocket` as implementation support. The default
   HTTP Opening advertises the matching v1 descriptor for WSS selection.
   3.37.0 advertises `environments` for the M1 list, journaled project/first
@@ -3973,6 +3977,25 @@ project's coordinator goes to Later unless it says `later`; the answer names
 where the task went (`placed`: `top_level`, `later` or `sub_task`).
 `notify_user` on a sub-task watches its top-level ancestor instead
 (`watched_task_id` in the answer); `mention_user` stays on the sub-task.
+
+**Sub-task counts and selectors.** A parent's summary row stores
+`subtasks: {required, required_done, later_open, reviews_open, asks_open}`
+(absent with no children), computed at write time by one seek down
+`tracker_tasks_by_parent` inside the parent's project
+(`bridge/src/store/task_summaries/sql.rs` `subtasks`). A review child (one with
+`review_summary` or `legacy_review`) counts only in `reviews_open`; a later
+child only in `later_open` while open and not Done; a required child closed
+short of Done leaves both required numbers; `asks_open` counts children whose
+asked Needs-you rule holds. The producer hooks in `maintenance.rs` refresh
+the old and new parent on every child write, removal, review attach and
+`attention_asked` change. `tasks.get` adds a `parent` digest
+(`id`, `number`, `title`, `status`) when the parent is in the same project
+(`task_subtask_digest`). The `top_level` (no parent, not later),
+`parent_task_id` (direct children) and `later` (later, open, not Done)
+selectors are `placement` membership rows written by
+`query_projection::refresh_relations` and matched in `task_query_matches`
+with the project key, so `tasks.list` (`summary: true`) and sync scopes
+share them, and a parent in another project selects nothing.
 
 **Tracking.** A task's `trackers` are the agents told about each change to it
 (`bridge/src/app/tracker/notices.rs`; never the agent that made the change).

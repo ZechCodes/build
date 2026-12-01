@@ -247,7 +247,7 @@ pub(super) fn insert_facts(table: &str, predicate: &str) -> String {
 
 pub(super) fn refresh_task() -> String {
     format!("INSERT INTO tracker_task_summaries(task_id,project_key,number,record,assignment_target,identities,context)
-        SELECT t.id,t.project_key,t.number,{base},NULL,{identities},{context}
+        SELECT t.id,t.project_key,t.number,json_patch({base},CASE WHEN json_extract(t.record,'$.later')=1 THEN json_object('later',json('true')) ELSE json_object() END),NULL,{identities},{context}
         FROM (SELECT ?1 id,?2 project_key,?3 number,?4 state,?5 status,?6 created_at,?7 updated_at,jsonb(?8) record) t WHERE true
         ON CONFLICT(task_id) DO UPDATE SET project_key=excluded.project_key,number=excluded.number,
             record=excluded.record,assignment_target=NULL,identities=excluded.identities,context=excluded.context;",
@@ -312,6 +312,31 @@ fn dependencies(id: &str) -> String {
 
 pub(super) fn refresh_dependencies(id: &str) -> String {
     format!("UPDATE tracker_task_summaries SET record=json_set(record,'$.dependencies',json({})) WHERE task_id={id}",dependencies(id))
+}
+
+/// Direct children only, seeked through `tracker_tasks_by_parent` within the
+/// parent's own project. A review child counts as a review, never as required;
+/// a required child closed short of Done leaves both required numbers.
+fn subtasks(id: &str) -> String {
+    format!("(SELECT CASE WHEN COUNT(*)>0 THEN json_object(
+        'required',COALESCE(SUM(NOT later AND NOT review AND (state<>'closed' OR status='done')),0),
+        'required_done',COALESCE(SUM(NOT later AND NOT review AND status='done'),0),
+        'later_open',COALESCE(SUM(later AND NOT review AND state='open' AND status<>'done'),0),
+        'reviews_open',COALESCE(SUM(review AND state='open' AND status<>'done'),0),
+        'asks_open',COALESCE(SUM(asked),0)) END
+    FROM (SELECT c.state,c.status,COALESCE(json_extract(c.record,'$.later'),0)=1 later,
+        COALESCE((SELECT json_type(s.record,'$.review_summary')='object' OR json_extract(s.record,'$.legacy_review')=1
+            FROM tracker_task_summaries s WHERE s.task_id=c.id),0) review,
+        COALESCE((SELECT f.attention_asked FROM tracker_task_query_facts f WHERE f.task_id=c.id),0) asked
+        FROM tracker_tasks c INDEXED BY tracker_tasks_by_parent
+        WHERE c.project_key=(SELECT project_key FROM tracker_task_summaries WHERE task_id={id})
+            AND CASE WHEN json_valid(c.record) THEN json_extract(c.record,'$.links.parent_task_id') END={id}))")
+}
+
+/// Absent when the task has no children, so leaf rows keep their old shape.
+pub(super) fn refresh_subtasks(id: &str) -> String {
+    format!("UPDATE tracker_task_summaries SET record=CASE WHEN a.value IS NULL THEN json_remove(record,'$.subtasks')
+        ELSE json_set(record,'$.subtasks',json(a.value)) END FROM (SELECT {} value) a WHERE task_id={id}",subtasks(id))
 }
 
 fn identity_rows() -> &'static str {

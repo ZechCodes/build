@@ -1148,3 +1148,60 @@ async fn large_recovery_reads_finish_under_100ms_while_the_app_lock_is_held() {
     }
     eprintln!("sync_large_read components={phases}");
 }
+
+/// #1220: the sub-task selectors are scope membership like any other filter,
+/// and synced rows carry `later` and the parent's `subtasks` counts.
+#[tokio::test]
+async fn subtask_selectors_scope_sync_membership_and_rows_carry_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let parent = create(&store, "parent");
+    let draft = |title: &str| Task::drafted("/synthetic-project", title, Actor::User, NOW);
+    let mut piece = draft("piece");
+    piece.links.parent_task_id = Some(parent.id.clone());
+    let mut piece = store.create_tracker_task(piece, &[]).unwrap();
+    let mut backlog = draft("backlog");
+    backlog.later = true;
+    let backlog = store.create_tracker_task(backlog, &[]).unwrap();
+    let scope = |filters: Value| {
+        TaskSyncScope::project("synthetic-project", "/synthetic-project", &filters).unwrap()
+    };
+    let ids = |page: &Value| -> Vec<String> {
+        page["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| record["row"]["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let mut read = store.read_pool().acquire_sync().await;
+    let board = snapshot(&mut read, &scope(json!({"top_level":true})), None, 10);
+    assert_eq!(ids(&board), vec![parent.id.clone()]);
+    assert_eq!(
+        board["records"][0]["row"]["subtasks"],
+        json!({"required":1,"required_done":0,"later_open":0,"reviews_open":0,"asks_open":0})
+    );
+    let children = scope(json!({"parent_task_id":parent.id}));
+    let under = snapshot(&mut read, &children, None, 10);
+    assert_eq!(ids(&under), vec![piece.id.clone()]);
+    let later = scope(json!({"later":true}));
+    let listed = snapshot(&mut read, &later, None, 10);
+    assert_eq!(ids(&listed), vec![backlog.id.clone()]);
+    assert_eq!(listed["records"][0]["row"]["later"], true);
+    assert!(TaskSyncScope::project("p", "/p", &json!({"parent_task_id":""})).is_err());
+    assert!(TaskSyncScope::project("p", "/p", &json!({"later":"yes"})).is_err());
+
+    // Marking the piece Later moves it into the Later scope's changes.
+    let cursor = listed["cursor"].as_str().unwrap().to_string();
+    piece.later = true;
+    store.save_tracker_task_activity(&piece, &[], &[]).unwrap();
+    let moved = changes(&mut read, &later, &cursor, None, 10);
+    let entered: Vec<&Value> = moved["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["row"]["id"] == piece.id.as_str())
+        .collect();
+    assert_eq!(entered.len(), 1, "{moved}");
+    assert_eq!(entered[0]["row"]["later"], true);
+}

@@ -142,8 +142,8 @@ timeline event. MCP agents place tasks with `create_task` and `place_task`
 (`link_task.parent_task_id` is the older spelling). See the
 [Sub-tasks Plan](<Sub-tasks Plan.md>).
 
-Since wire 3.43.0 (`tasks.listSubtasks`, unadvertised until the SPA ships
-sub-tasks) a parent's summary row and `tasks.get` carry
+Since wire 3.43.0 (`tasks.listSubtasks`, advertised since the SPA board
+consumed it in #1224) a parent's summary row and `tasks.get` carry
 `subtasks: {required, required_done, later_open, reviews_open, asks_open}`,
 absent on a task with no children. Required children are direct, not later
 and not reviews; one closed short of Done leaves both required numbers.
@@ -165,6 +165,15 @@ inbox row's last event, and no tracker is told. When a required child's move
 to Done leaves every required child Done, the parent's agent assignee (unless
 it made the move) gets one notice, "All required sub-tasks of #N are done —
 move it on when it is."; the parent's column stays manual.
+
+The Board and List show top-level tasks when the bridge advertises
+`tasks.listSubtasks`; "Show sub-tasks" brings children back (not on the
+Dashboard). A parent's Board card shows a progress bar and "N of M" (required
+children Done), "Done · K left for later" once all required are Done and Later
+children are open, a review count, a "Sub-tasks done" hint while the parent
+itself is not Done, and "N question(s) for you". Its Sub-tasks disclosure
+opens the children in place from the cache, remembered per pane. An older
+bridge keeps the flat board.
 
 `conversation_ids` holds conversation owner ids (`run-…`), which is what
 `agent.list`, `thread.page` and the rail are addressed by. A dispatch records

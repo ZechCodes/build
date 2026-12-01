@@ -1012,11 +1012,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
   `3.43.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.43.0 registers `tasks.subtasks` unadvertised (`UNADVERTISED_CAPABILITIES`)
-  while sub-tasks land bridge-first: `tasks.create` and `tasks.update` take
+  3.43.0 adds `tasks.subtasks` (in `FEATURE_CAPABILITIES`, advertised since
+  the SPA board consumed it, #1224): `tasks.create` and `tasks.update` take
   `parent_task_id` (an id, or `null` to detach) and `later`, and a task
   carries `later` when set (see Placement below).
-  It also registers `tasks.listSubtasks` unadvertised: summary rows carry
+  It also advertises `tasks.listSubtasks`: summary rows carry
   `later` and a `subtasks` count, `tasks.get` adds `parent`, and summary
   lists and sync scopes take `top_level`, `parent_task_id` and `later`
   selectors (see Placement below).
@@ -5125,6 +5125,23 @@ push content or chip markup.
   what the browser will not persist. Retrying on every authenticated capable
   greeting and sharing over the existing channel mitigate this limitation;
   there is no new channel or durable fallback.
+- **Sub-task board** (#1224). `taskSubtaskSupport.js` writes the per-device
+  `task-subtask-support` record (`subtasks`, `listSubtasks`) from each greeting
+  in `changeEvents.js`; it describes the latest greeting only. With
+  `listSubtasks`, Board and List show top-level tasks (no parent, not Later):
+  `trackerSubtaskPaneFeed.js` filters the cached whole list, so the wire
+  `top_level` selector is not used and the cached project scope stays one list.
+  A "Show sub-tasks" chrome toggle (Board and List, not Dashboard) brings
+  children back. A parent's Board card draws the `subtasks` counts
+  (`trackerSubtaskProgress.js` → `trackerSubtaskCardRender.js`): a progress bar
+  with "N of M", "Done · K left for later", a review count, a "Sub-tasks done"
+  hint and "1 question for you". Its Sub-tasks disclosure lists the children
+  from a scoped sync per open card (`parent_task_id` scope, newest 4 open
+  cards) and falls back to the cached whole list's children, so a cold paint
+  draws them before any pull. The disclosure patches the card in place (other
+  cards keep their nodes and focus) and writes `showSubtasks`/`expandedCards`
+  to the pane's UI record at once. Without the capability (older bridge) the
+  board is today's flat board and cards carry no sub-task block.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own
   database, `build-ui` (`spa/src/core/localUiStore.js`), versioned apart from
@@ -6082,6 +6099,9 @@ HTTP cache.
   cached rendering support cannot authorize a request. A capable greeting
   enables a change subscription before refreshing authoritative policy and
   held agent records. Editors and menu changes belong to the next slice.
+  `tasks.listSubtasks` is persisted by `taskSubtaskSupport.js` and read by the
+  tasks pane from cache: present, Board/List go top-level with sub-task
+  progress; absent or unknown, they stay flat (see Sub-task board).
   `tasks.waitingOn` is persisted by `taskWaitingOnSupport.js` for task-page
   Waiting on and Blocks controls, together with the highest support seen on
   that device. `taskWaitingOnActions.js` waits for the current greeting before
@@ -6166,7 +6186,7 @@ open as a modal (`spa/src/views/settingsModal.js`).
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
 | Conversation and agent rail | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
-| Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/` |
+| Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Workspace navigation | linked project ancestry, the local workspace selector and global project/workspace switcher in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |

@@ -156,7 +156,8 @@ Capabilities, both added to `LEGACY_METHODS`-style feature names:
 
 Both land first in `UNADVERTISED_CAPABILITIES` (bridge slices), and the SPA
 slice that consumes them removes them from that list (the existing pattern
-for "registered, awaiting a SPA consumer"). `fixtures/api/versions.json`
+for "registered, awaiting a SPA consumer"; done in #1224, which moved both
+to `FEATURE_CAPABILITIES`). `fixtures/api/versions.json`
 moves to `3.43.0` with the first slice that changes a verb's params.
 
 **Old clients on a new bridge.** They ignore unknown fields and never send

@@ -254,3 +254,40 @@ fn a_childs_inbox_row_names_its_parent() {
         "{top:?}"
     );
 }
+
+#[test]
+fn a_childs_events_leave_a_cleared_parent_row_where_it_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let (_home, mut state, project) = tracked(&root);
+    let parent = id_of(&filed(&mut state, &project, "the ask"));
+    assert_eq!(
+        state.handle(req("tasks.watch", json!({ "task_id": parent })))["ok"],
+        true
+    );
+    let store = state.tracker_store().unwrap();
+    let mut saved = store.load_tracker_task(&parent).unwrap().unwrap();
+    let last = match store
+        .load_tracker_timeline(&parent)
+        .unwrap()
+        .last()
+        .unwrap()
+    {
+        crate::tracker::TimelineEntry::Comment(comment) => comment.id.clone(),
+        crate::tracker::TimelineEntry::Event(event) => event.id.clone(),
+    };
+    saved.read_through = Some(last.clone());
+    saved.dismissed_through = Some(last);
+    store.save_tracker_task_activity(&saved, &[], &[]).unwrap();
+    let before = inbox_row(&mut state, &parent);
+    assert_eq!(before["done_until_next"], true, "{before:?}");
+
+    let piece = child(&mut state, &project, &parent, "piece", false);
+    move_to(&mut state, &piece, "done");
+
+    assert_eq!(parent_events(&mut state, &parent).len(), 2);
+    let after = inbox_row(&mut state, &parent);
+    for field in ["done_until_next", "anchor", "last_event"] {
+        assert_eq!(after[field], before[field], "{field}: {after:?}");
+    }
+}

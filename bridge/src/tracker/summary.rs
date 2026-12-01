@@ -47,7 +47,9 @@ pub(crate) fn attention_bookkeeping(entry: &TimelineEntry) -> bool {
         | Kind::Unblocked
         | Kind::DispatchDeferred
         | Kind::DispatchFailed
-        | Kind::Dispatched => true,
+        | Kind::Dispatched
+        | Kind::SubtaskAdded
+        | Kind::SubtaskFinished => true,
         Kind::Linked | Kind::Unlinked => event.payload.get("waiting_on").is_some(),
         Kind::Tracked => event.payload["by"] == "assignment",
         Kind::Moved => matches!(event.payload["by"].as_str(), Some("dispatch" | "report")),

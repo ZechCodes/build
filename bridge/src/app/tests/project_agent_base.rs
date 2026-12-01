@@ -10,11 +10,14 @@ use super::*;
 /// Put the project's agents on a harness that prints where it was started and
 /// stays up, and keep every [`SpawnOptions`] a spawn was built from.
 pub(super) fn record_spawns(state: &Arc<Mutex<AppState>>) -> Arc<Mutex<Vec<SpawnOptions>>> {
-    record_spawns_of(state, || {
-        HarnessSpec::new("bash")
-            .arg("-c")
-            .arg("printf 'started in %s\\n' \"$PWD\"; exec sleep 60")
-    })
+    record_spawns_of(state, ready_project_harness)
+}
+
+pub(super) fn ready_project_harness() -> HarnessSpec {
+    // Announce the same bracketed-paste readiness as an interactive harness.
+    HarnessSpec::new("bash")
+        .arg("-c")
+        .arg("printf 'started in %s\\n\\033[?2004h' \"$PWD\"; exec sleep 60")
 }
 
 /// The same, on the harness `spec` makes.

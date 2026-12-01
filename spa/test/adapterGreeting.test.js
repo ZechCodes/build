@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 // The greeting picks the adapter (wire spec step 2.5): every greeting selects
 // one and installs it, so a reconnect or a device switch onto another bridge
 // version re-selects, and a bridge nobody here speaks to installs nothing.

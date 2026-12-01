@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 // Telling the project agent which task the reader has open — and the gate
 // that decides whether it may be told at all.
 //

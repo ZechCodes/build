@@ -562,6 +562,21 @@ describe("a pass racing the wire", () => {
     return head;
   };
   const headOf = async (entityId) => (await read(entityId, "status"))?.value.head;
+
+  // Keep short fixture timers running while advancing the product's bounded
+  // subscription wait. IndexedDB keeps its own immediate-task scheduler.
+  async function startWithExpiredSubscriptionWait(beforeExpiry = () => {}) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      sync.startCacheSync();
+      await settle();
+      beforeExpiry();
+      await vi.advanceTimersByTimeAsync(sync.GREETING_WAIT_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+    await settle();
+  }
   const cacheSomething = () => cache.writeCached({ deviceId: "dev-1", entityId: "", kind: "feed" }, { items: [branchItem()] });
 
   const agentsOf = async (entityId) => (await read(entityId, "row"))?.value.agents.map((agent) => agent.id);
@@ -669,12 +684,7 @@ describe("a pass racing the wire", () => {
     await greet();
     board = [branchItem()];
     const answerInbox = wire.hold("changes.subscribe", (params) => params.subscription_id === "s-inbox");
-    sync.startCacheSync();
-    await settle();
-    expect(calls("board.list")).toHaveLength(0);
-
-    await new Promise((done) => setTimeout(done, sync.GREETING_WAIT_MS + 300));
-    await settle();
+    await startWithExpiredSubscriptionWait(() => expect(calls("board.list")).toHaveLength(0));
     expect(calls("board.list")).toHaveLength(1);
     // The git subscription is still queued behind the inbox's: nobody records this.
     head.now = "after";
@@ -1036,10 +1046,14 @@ describe("a pass racing the wire", () => {
     await cacheBodies(1);
     board = [branchItem()];
     const answerSubscribe = wire.hold("changes.subscribe", ({ subscription_id }) => subscription_id === "s-background");
-    sync.startCacheSync();
-    // The warm baseline uses the real bounded subscription wait.
-    await vi.waitFor(() => expect(calls("fs.read")).toHaveLength(1), { timeout: sync.GREETING_WAIT_MS + 10_000 });
-    await settle();
+    if (baseline === "warm") {
+      await startWithExpiredSubscriptionWait(() => expect(calls("fs.read")).toHaveLength(0));
+    } else {
+      sync.startCacheSync();
+      await called(bridge.call, () => calls("fs.read").length > 0);
+    }
+    await passesSettled(sync, "dev-1");
+    expect(calls("fs.read")).toHaveLength(1);
     expect((await read("run-1", "file", "src/0.js")).value.file.content_b64).toBe("b2xk");
 
     body = "bmV3";

@@ -488,8 +488,8 @@ const sourceFingerprintParts = {
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   "core/trackerTaskPage.js": ["1648bdf3", "fc2fc91a", "e5f0b14c", "3d861508", "7b1f00a9", "ab038587", "0d56a618", "a0173955"],
-  // #1224: sub-task support record and top-level board; no new resources.
-  "core/trackerTasksPane.js": ["02a2a232", "77c3947e", "16242159", "d3560303", "6abc9d07", "b125e035", "0e6eb124", "05f8ca65"],
+  // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
+  "core/trackerTasksPane.js": ["6d4fbd79", "cc367f0c", "54c56241", "fc345bd5", "c0c25e6f", "bb52aec5", "5735b9d3", "3971f248"],
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/watchedTaskFollower.js": ["d08812f3", "b1c71fd1", "c45cc354", "8e0d2495", "ad2f20de", "f54548b0", "89d31f41", "17aa347f"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],

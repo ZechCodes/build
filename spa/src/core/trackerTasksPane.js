@@ -198,7 +198,7 @@ export function mountTasksPane(host, options) {
   // and the children a card was opened on (#1224).
   const subtasks = createSubtaskPaneFeed({
     deviceId: state.deviceId, projectId: state.projectId,
-    wholeList: () => state.unscoped, onChange: () => paint(), onSave: () => saveUi(),
+    onChange: () => paint(), onSave: () => saveUi(),
   });
   const listed = () => subtasks.listed(state.shown);
   const previewQuery = () => {
@@ -405,6 +405,7 @@ export function mountTasksPane(host, options) {
     if (unreadDisplay.hydrating()) return;
     const view = VIEWS[state.view] || VIEWS[LIST_VIEW];
     paintedUnread.clear();
+    subtasks.drawing(listed());
     view.paint(chrome.body, view.entries(), paintContext(), view.wire);
     rememberPaintedUnread();
     wireColumnDrops();

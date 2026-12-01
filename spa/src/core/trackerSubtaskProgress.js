@@ -34,6 +34,8 @@ const asksWords = (asks) => (asks ? `${plural(asks, "question", "questions")} fo
  *   hint       every required child is Done and the parent is not yet (3.3.2)
  *   review     the review children still open
  *   asks       children waiting on the user's answer (3.6.3)
+ *   counted    the counts name at least one child, so an empty cached list
+ *              is one not read yet rather than a parent with none
  */
 export function subtaskProgress(task) {
   const counts = task?.subtasks;
@@ -48,6 +50,7 @@ export function subtaskProgress(task) {
     hint: hintWords(finished, required, done),
     review: reviewWords(count(counts.reviews_open)),
     asks: asksWords(count(counts.asks_open)),
+    counted: [required, counts.later_open, counts.reviews_open, counts.asks_open].some((n) => count(n) > 0),
   };
 }
 

@@ -509,6 +509,16 @@ and `Tasks Spec.md` for what it lands.
   disclosure.
 - **Visible after:** the board is the user's asks, each with progress.
 - **Waits on:** S2.
+- **As built (#1224), two departures from 3.3.2 and 3.5.3:**
+  - The card shows how many review children are open ("Review open",
+    "2 reviews open"), not a stage chip like "In review · Review #N
+    approved". The parent's row carries `reviews_open`, not the children's
+    verdicts, so the chip would need a read the board does not make. It
+    can come later as a task-page or per-card read.
+  - The "Sub-tasks done" hint stays until the parent is Done, not until it
+    leaves its column. The row says only that every required child is
+    Done; it does not say which column the parent was in then, so "left
+    its column" cannot be told apart from a move it made before.
 
 ### S6 — SPA: task page sub-tasks and the Later list
 

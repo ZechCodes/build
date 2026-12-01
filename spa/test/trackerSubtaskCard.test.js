@@ -74,8 +74,19 @@ describe("a parent's card", () => {
     ]);
   });
 
-  it("says so when an open disclosure has no children cached", () => {
-    const drawn = card(parent({ subtasks: counts() }), { subtasksExpanded: () => true });
+  it("never says there are none while the counts say there are", () => {
+    for (const one of [counts(), counts({ required: 0, required_done: 0, later_open: 1 }),
+      counts({ required: 0, required_done: 0, reviews_open: 1 })]) {
+      const drawn = card(parent({ subtasks: one }), { subtasksExpanded: () => true });
+      const list = drawn.querySelector(".task-card-children");
+      expect(list.textContent.trim()).toBe("");
+      expect(drawn.querySelector("[data-subtasks-toggle]").getAttribute("aria-controls")).toBe(list.id);
+    }
+  });
+
+  it("says so when an open disclosure has no children and the counts name none", () => {
+    const none = counts({ required: 0, required_done: 0 });
+    const drawn = card(parent({ subtasks: none }), { subtasksExpanded: () => true });
     expect(drawn.querySelector(".task-card-children").textContent.trim()).toBe("No sub-tasks yet");
   });
 });

@@ -12,13 +12,18 @@ describe("a card's sub-task progress", () => {
 
   it("counts required children done out of required, with a bar", () => {
     expect(subtaskProgress(task({ subtasks: counts() }))).toEqual({
-      bar: { done: 3, required: 5 }, count: "3 of 5", doneNote: "", hint: "", review: "", asks: "",
+      bar: { done: 3, required: 5 }, count: "3 of 5", doneNote: "", hint: "", review: "", asks: "", counted: true,
     });
   });
 
   it("draws no bar or count when every child is later or a review", () => {
     const progress = subtaskProgress(task({ subtasks: counts({ required: 0, required_done: 0, later_open: 2, reviews_open: 1 }) }));
-    expect(progress).toMatchObject({ bar: null, count: "", review: "Review open" });
+    expect(progress).toMatchObject({ bar: null, count: "", review: "Review open", counted: true });
+  });
+
+  it("knows whether its counts name any child at all", () => {
+    expect(subtaskProgress(task({ subtasks: counts({ required: 0, required_done: 0 }) })).counted).toBe(false);
+    expect(subtaskProgress(task({ subtasks: counts({ required: 0, required_done: 0, asks_open: 1 }) })).counted).toBe(true);
   });
 
   it("says Done with the later children still open", () => {
@@ -49,7 +54,7 @@ describe("a card's sub-task progress", () => {
 
   it("reads malformed counts as nothing rather than as NaN", () => {
     expect(subtaskProgress(task({ subtasks: { required: "x", required_done: 9, later_open: -1 } }))).toEqual({
-      bar: null, count: "", doneNote: "", hint: "", review: "", asks: "",
+      bar: null, count: "", doneNote: "", hint: "", review: "", asks: "", counted: false,
     });
     expect(subtaskProgress(task({ subtasks: counts({ required: 2, required_done: 7 }) })).count).toBe("2 of 2");
   });

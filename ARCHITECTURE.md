@@ -5137,8 +5137,11 @@ push content or chip markup.
   with "N of M", "Done · K left for later", a review count, a "Sub-tasks done"
   hint and "1 question for you". Its Sub-tasks disclosure lists the children
   from a scoped sync per open card (`parent_task_id` scope, newest 4 open
-  cards) and falls back to the cached whole list's children, so a cold paint
-  draws them before any pull. The disclosure patches the card in place (other
+  cards among those drawn) and falls back to the children in the project's
+  unfiltered cached record, never the pane's filtered list, so a cold paint
+  draws them before any pull. While the counts name children and neither
+  record has them, the list stays empty rather than saying "No sub-tasks
+  yet". The disclosure patches the card in place (other
   cards keep their nodes and focus) and writes `showSubtasks`/`expandedCards`
   to the pane's UI record at once. Without the capability (older bridge) the
   board is today's flat board and cards carry no sub-task block.

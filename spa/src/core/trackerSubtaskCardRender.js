@@ -24,10 +24,13 @@ const factsHtml = (progress) => {
 const childHtml = (child, { columns, href }) =>
   `<li><a class="task-subtask-link" href="${esc(href(child))}">${numberHtml(child)}<span class="task-subtask-title">${esc(child.title)}</span></a>${statusChipHtml(columns, child.status)}${child.later === true ? `<span class="task-subtask-later">Later</span>` : ""}</li>`;
 
-const childrenHtml = (listId, children, context) =>
+// No rows while the counts name children: the list just has not been read.
+const noChildrenHtml = (progress) => (progress.counted ? "" : `<li class="task-subtask-empty">No sub-tasks yet</li>`);
+
+const childrenHtml = (listId, children, progress, context) =>
   `<ul class="task-card-children" id="${esc(listId)}">${children.length
     ? children.map((child) => childHtml(child, context)).join("")
-    : `<li class="task-subtask-empty">No sub-tasks yet</li>`}</ul>`;
+    : noChildrenHtml(progress)}</ul>`;
 
 const disclosureHtml = (task, expanded, listId) =>
   `<button class="task-subtask-toggle" type="button" data-subtasks-toggle="${esc(task.id)}"
@@ -41,5 +44,5 @@ export function subtaskCardHtml(task, context) {
   if (!progress) return "";
   const expanded = context.subtasksExpanded?.(task.id) === true;
   const listId = `task-subtasks-${task.id}`;
-  return `<div class="task-card-subtasks">${progress.bar ? barHtml(progress.bar) : ""}${factHtml("note", progress.doneNote)}${factsHtml(progress)}${disclosureHtml(task, expanded, listId)}${expanded ? childrenHtml(listId, context.subtaskChildren?.(task.id) || [], context) : ""}</div>`;
+  return `<div class="task-card-subtasks">${progress.bar ? barHtml(progress.bar) : ""}${factHtml("note", progress.doneNote)}${factsHtml(progress)}${disclosureHtml(task, expanded, listId)}${expanded ? childrenHtml(listId, context.subtaskChildren?.(task.id) || [], progress, context) : ""}</div>`;
 }

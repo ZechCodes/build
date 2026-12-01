@@ -45,9 +45,15 @@ const flush = async () => {
 };
 const filtersAddress = () => ui.uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
 
-async function seed({ support = true, saved = { view: "board" }, scopedChildren = null } = {}) {
-  await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
-    trackerCache.tasksRecord([parent, childDone, childLater, loose], columns(), 100));
+async function seed({ support = true, saved = { view: "board" }, scopedChildren = null, whole = true, query = null } = {}) {
+  if (whole) {
+    await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
+      trackerCache.tasksRecord([parent, childDone, childLater, loose], columns(), 100));
+  }
+  if (query) {
+    await cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", query.params),
+      trackerCache.tasksRecord(query.tasks, columns(), 200));
+  }
   if (support) {
     const { rememberSubtaskSupport } = await import("../src/core/taskSubtaskSupport.js");
     await rememberSubtaskSupport("dev-1", { tasks: { subtasks: true, listSubtasks: true } });
@@ -68,6 +74,26 @@ async function mount() {
   });
   await flush();
 }
+
+/** Every frame the pane draws with a card on it, as it was drawn. */
+function watchFrames() {
+  const frames = [];
+  const observer = new MutationObserver(() => {
+    if (!host.querySelector(".task-card")) return;
+    frames.push({ cards: cards().sort(), children: card("p-1") ? childTitles("p-1") : null,
+      empty: Boolean(host.querySelector(".task-subtask-empty")) });
+  });
+  observer.observe(host, { childList: true, subtree: true });
+  return frames;
+}
+
+// The Board under a label only the parent and one child wear: the pane's own
+// query answers that narrowed list.
+const labelled = (one) => ({ ...one, labels: ["x"] });
+const labelQuery = async () => {
+  const { taskListCacheParams, taskListParams } = await import("../src/core/trackerFilters.js");
+  return taskListCacheParams(taskListParams("proj-1", { state: "open", label: "x" }));
+};
 
 const cards = () => [...host.querySelectorAll(".task-card")].map((card) => card.dataset.task);
 const card = (id) => host.querySelector(`.task-card[data-task="${id}"]`);
@@ -118,6 +144,61 @@ describe("a bridge that lists sub-tasks", () => {
       trackerCache.tasksRecord([landed], columns(), 100));
     await flush();
     expect(childTitles("p-1")).toEqual(["From the scope"]);
+  });
+
+  it("opens a card under a filter from the whole project list, from the first frame", async () => {
+    await seed({
+      saved: { view: "board", filters: { label: "x" }, expandedCards: ["p-1"] },
+      query: { params: await labelQuery(), tasks: [labelled(parent), labelled(childDone)] },
+    });
+    const frames = watchFrames();
+    await mount();
+    expect(frames.length).toBeGreaterThan(0);
+    for (const frame of frames) {
+      expect(frame.children).toEqual(["First piece", "Someday"]);
+      expect(frame.empty).toBe(false);
+    }
+  });
+
+  it("draws no children, and no 'none yet', while no unfiltered list is cached", async () => {
+    await seed({
+      whole: false,
+      saved: { view: "board", filters: { label: "x" }, expandedCards: ["p-1"] },
+      query: { params: await labelQuery(), tasks: [labelled(parent), labelled(childDone)] },
+    });
+    await mount();
+    expect(card("p-1").querySelector(".task-card-children")).not.toBeNull();
+    expect(childTitles("p-1")).toEqual([]);
+    expect(host.querySelector(".task-subtask-empty")).toBeNull();
+  });
+
+  it("gives the child scopes to open cards on the board, not to cards nobody can see", async () => {
+    const gone = ["g-1", "g-2", "g-3", "g-4"];
+    await seed({ saved: { view: "board", expandedCards: ["p-1", ...gone] } });
+    await mount();
+    const scoped = durable.register.mock.calls.map(([one]) => one.queryParams?.parent_task_id).filter(Boolean);
+    expect(scoped).toContain("p-1");
+    for (const id of gone) expect(scoped).not.toContain(id);
+    expect(childTitles("p-1")).toEqual(["First piece", "Someday"]);
+  });
+
+  it("paints its first frame already top-level, even when the cached greeting is slow to read", async () => {
+    await seed({ saved: { view: "board" } });
+    let release;
+    const slow = new Promise((done) => { release = done; });
+    vi.doMock("../src/core/taskSubtaskSupport.js", async (actual) => {
+      const real = await actual();
+      return { ...real, readSubtaskSupport: async (...args) => { await slow; return real.readSubtaskSupport(...args); } };
+    });
+    vi.resetModules();
+    ({ mountTasksPane } = await import("../src/core/trackerTasksPane.js"));
+    const frames = watchFrames();
+    await mount();
+    release();
+    await flush();
+    vi.doUnmock("../src/core/taskSubtaskSupport.js");
+    expect(frames.length).toBeGreaterThan(0);
+    for (const frame of frames) expect(frame.cards).toEqual(["p-1", "t-4"]);
   });
 
   it("opens and closes a card in place, keeping the other cards and saving the choice at once", async () => {

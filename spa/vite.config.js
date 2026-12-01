@@ -23,10 +23,7 @@ const libsodiumShim = {
 // One env var feeds both sides of the comparison: import.meta.env in the
 // bundle, and the version.json the plugin below emits beside it.
 const buildVersion = process.env.VITE_BUILD_VERSION || "dev";
-const testCpus = availableParallelism();
-const testWorkers = Math.max(1, Math.min(12, Math.floor(testCpus / 2)));
-// A layout worker drives both Vite and Chromium, which also have their own threads.
-const layoutWorkers = Math.max(1, Math.min(8, Math.floor(testCpus / 4)));
+const testWorkers = Math.max(1, Math.min(12, Math.floor(availableParallelism() / 2)));
 
 /** A versioned bundle is deployable, so it must never inherit the browser-only
  * local relay fallback. Development builds keep the zero-config localhost
@@ -75,8 +72,9 @@ export default defineConfig({
     target: "es2022",
   },
   test: {
-    // Leave room for cargo and other workspaces. More workers multiply jsdom
-    // startup and app-graph imports rather than making those suites faster.
+    // Unit and layout files share one worker budget. Layout workers share a
+    // Chromium process, so the browser suite can overlap units without a
+    // separate set of browser process trees competing for the host.
     maxWorkers: testWorkers,
     projects: [
       {
@@ -92,10 +90,6 @@ export default defineConfig({
         test: {
           name: "layout",
           include: ["test/browser/*.test.js"],
-          // Run the browser workload after the node/jsdom workers so their
-          // process trees do not compete for the same worker budget.
-          maxWorkers: layoutWorkers,
-          sequence: { groupOrder: 1 },
           globalSetup: ["./test/setup/warmLayoutHarness.js"],
           setupFiles: ["./test/setup/useLayoutBrowser.js"],
         },

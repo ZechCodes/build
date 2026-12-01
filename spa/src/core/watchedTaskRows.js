@@ -10,10 +10,10 @@ import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 // No DOM, no app imports — the wiring (core/watchedTaskFollower.js) reads the
 // cache and core/inboxView.js paints these beside the workspace rows.
 
-import { TRACKER_TASK, byAnchor, entryKeyOf, entryRoute } from "./inbox.js";
+import { TRACKER_TASK, byAnchor, entryKeyOf, entryRoute, taskRowName } from "./inbox.js";
 import { isFinished } from "./trackerAgentTasks.js";
 import { taskUnreadCount } from "./taskUnread.js";
-import { ATTENTION_REASONS, watchedTaskReasons } from "./trackerAttentionModel.js";
+import { ATTENTION_REASONS, askParentOf, watchedTaskReasons } from "./trackerAttentionModel.js";
 import { taskActivityGroup, taskHasReadiness, taskIsHeld, taskWaitingText, unresolvedTaskBlockers } from "./trackerTaskReadiness.js";
 import { changedSince } from "./trackerModel.js";
 import { hasSessionSummary, sessionTimes } from "./sessionSpans.js";
@@ -86,7 +86,7 @@ function inboxTaskRoute(project, task, detail, workspaces) {
 
 const summaryFor = (task, reviewFacts) => taskReviewSummaryFor(task, reviewFacts.get(task.id));
 
-function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf, reviewSupport, reviewFacts) {
+function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf, reviewSupport, reviewFacts, parent) {
   const group = taskIsHeld(task) ? taskActivityGroup(task, taskAgentIsRunning(task, runningAgentIds, projectAgentId)) : "backlog";
   const activity = taskHasReadiness(task) ? { working: "Working", assigned: "Assigned", blocked: "Blocked" }[group] : "";
   const facts = [activity, taskWaitingText(task), ...reasons.map((reason) => reasonWord(reason, askedOnly))].filter(Boolean).join(" · ");
@@ -105,8 +105,9 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     projectId: project.id,
     projectKey: project.projectKey,
     project: project.name || project.id,
-    name: task.number ? `#${task.number} ${titleOf(task)}` : titleOf(task),
+    name: taskRowName(task, parent),
     title: titleOf(task),
+    parent,
     reviewSummary: summaryFor(task, reviewFacts),
     reviewSupport,
     // Attention, running, and unread are independent facts about a watched task.
@@ -137,7 +138,8 @@ function entriesFromSource(source) {
     const detail = details.get(task.id) || null;
     const reasons = watchedTaskReasons(task, detail, askedOnly, reviewSupport);
     if (isFinished(task) && reasons.length === 0) continue;
-    entries.push(toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf, reviewSupport, reviewFacts));
+    entries.push(toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf,
+      reviewSupport, reviewFacts, askParentOf(task, detail, tasks)));
   }
   return entries;
 }

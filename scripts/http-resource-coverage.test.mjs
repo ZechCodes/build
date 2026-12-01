@@ -488,7 +488,7 @@ const sourceFingerprintParts = {
   "core/threadAttachmentPages.js": ["df0b246c", "a850af5a", "c612aeac", "414feaa5", "03db6170", "9511cd9c", "372279a6", "9c417822"],
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
-  "core/trackerTaskPage.js": ["1648bdf3", "fc2fc91a", "e5f0b14c", "3d861508", "7b1f00a9", "ab038587", "0d56a618", "a0173955"],
+  "core/trackerTaskPage.js": ["deb0b329", "6770ffac", "57fe2193", "78b5ce68", "005dde32", "32ff3626", "2c945735", "b5520aa9"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["6d4fbd79", "cc367f0c", "54c56241", "fc345bd5", "c0c25e6f", "bb52aec5", "5735b9d3", "3971f248"],
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],

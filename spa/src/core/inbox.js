@@ -583,8 +583,13 @@ function toCaptureEntry(item, projects) {
  */
 const taskTitleOf = (item) => item.title || "(untitled)";
 
-/** The number is how a person says which task, so it leads the line. */
-const taskNameOf = (item) => (item.number ? `#${item.number} ${taskTitleOf(item)}` : taskTitleOf(item));
+/** The number is how a person says which task, so it leads the line; a
+ *  sub-task leads with its parent's ("#1217 › #1220 Title", #1229), so a
+ *  question on a sub-task reads from the ask it serves. */
+export function taskRowName(task, parent = task.parent) {
+  const own = task.number ? `#${task.number} ${taskTitleOf(task)}` : taskTitleOf(task);
+  return Number.isSafeInteger(parent?.number) ? `#${parent.number} › ${own}` : own;
+}
 
 /** Where the row is, which every kind of row says the same way. */
 const taskPlaceOf = (item) => ({
@@ -633,7 +638,7 @@ function toTrackerTaskEntry(item) {
     kind: TRACKER_TASK,
     taskId: item.task_id || null,
     number: item.number ?? null,
-    name: taskNameOf(item),
+    name: taskRowName(item),
     title: taskTitleOf(item),
     status: item.status || null,
     // Assignment explains attention but never changes the row's position.

@@ -3,13 +3,37 @@
 use std::ffi::OsStr;
 use std::process::Command;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
+/// Install before runtime threads or credentials exist. Other platforms do not
+/// advertise hosted capability and cannot receive a legitimate assignment.
 pub fn protect_credentials() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    linux::install().map_err(|()| "cannot install credential core-dump policy".to_owned())?;
     Ok(())
 }
 
+/// Ordinary children retain the launcher's core policy. A pre-exec hook forces
+/// Rust's fork path, so the atfork restoration also runs for simple commands
+/// that would otherwise use posix_spawn (which bypasses atfork handlers).
 pub fn command(program: impl AsRef<OsStr>) -> Command {
-    Command::new(program)
+    let command = Command::new(program);
+    #[cfg(target_os = "linux")]
+    let mut command = command;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: the hook does nothing; the registered atfork handler restores policy.
+        unsafe {
+            command.pre_exec(|| Ok(()));
+        }
+    }
+    command
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{protect_connector, spawn_connector};
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

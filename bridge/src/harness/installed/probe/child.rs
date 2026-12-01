@@ -160,7 +160,7 @@ impl ProbeChild {
 /// finishes it; offline, mise runs what is installed or fails at once, and a
 /// probe that fails reads as knowing nothing.
 pub(super) fn command(binary: &str, args: &[&str], talks: bool) -> Command {
-    let mut command = Command::new(binary);
+    let mut command = crate::core_dump::command(binary);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

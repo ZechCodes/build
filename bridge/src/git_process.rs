@@ -8,7 +8,7 @@
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::process::{Child, ExitStatus, Output, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -141,7 +141,7 @@ fn spawn_with_environment(
     args: &[&OsStr],
     environment: &[(&str, &str)],
 ) -> std::io::Result<Child> {
-    let mut command = Command::new(executable);
+    let mut command = crate::core_dump::command(executable);
     command.envs(environment.iter().copied());
     #[cfg(unix)]
     {
@@ -351,7 +351,7 @@ mod tests {
     use super::*;
     use std::ffi::OsStr;
     use std::net::TcpListener;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -466,7 +466,7 @@ mod tests {
     /// instead of them.
     #[test]
     fn a_child_that_closes_its_pipes_and_lingers_is_killed_at_the_deadline() {
-        let child = Command::new("sh")
+        let child = crate::core_dump::command("sh")
             .args(["-c", "exec 1>&- 2>&-; sleep 30"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -547,7 +547,7 @@ mod tests {
         let mut ours = Duration::ZERO;
         for _ in 0..10 {
             let started = Instant::now();
-            Command::new("git")
+            crate::core_dump::command("git")
                 .args(args)
                 .stdin(Stdio::null())
                 .current_dir(dir.path())

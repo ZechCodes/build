@@ -87,6 +87,15 @@ fn hosted_claim_rejects_cross_generation_and_unexpected_assignments() {
     assert!(read()
         .validate(
             Report {
+                hosted_capable: false,
+                ..report
+            },
+            Some(2251799813685265)
+        )
+        .is_err());
+    assert!(read()
+        .validate(
+            Report {
                 mode: OriginMode::Personal,
                 ..report
             },

@@ -47,6 +47,10 @@ pub const MAX_TRACKERS: usize = 50;
 /// tracker off (#444), rather than the agent asking.
 pub const FINISHED_UNTRACK: &str = "finished";
 
+/// The `by` a `placed` event carries when the one-time triage moved the task
+/// into Later (#1217 S8), rather than anybody placing it.
+pub const TRIAGE_PLACEMENT: &str = "triage";
+
 /// A fresh id: the ULID rule every other Build id uses, under this record's
 /// own prefix, and **monotonic within this process**.
 ///
@@ -467,6 +471,44 @@ impl Task {
                 )
             })
             .collect()
+    }
+
+    /// Whether the one-time triage (#1217 S8, Sub-tasks Plan 3.8.3) moves this
+    /// task into Later: open, parentless, still required, filed by an agent
+    /// that is not the project's coordinator, and neither held by nor watched
+    /// by the user. `is_coordinator` answers for the pins the store knows; the
+    /// identity the task recorded at filing answers too, so either is enough
+    /// to keep a coordinator's filing on the board.
+    pub fn is_stray_agent_filing(&self, is_coordinator: impl Fn(&str) -> bool) -> bool {
+        let Actor::Agent { agent_id } = &self.created_by else {
+            return false;
+        };
+        !self.is_finished()
+            && !self.later
+            && !self.watched
+            && self.links.parent_task_id.is_none()
+            && self.assignee != Some(Assignee::User)
+            && !self.recorded_as_coordinator(agent_id)
+            && !is_coordinator(agent_id)
+    }
+
+    fn recorded_as_coordinator(&self, agent_id: &str) -> bool {
+        self.identities.get(agent_id).and_then(|identity| identity.project_role)
+            == Some(crate::project_roster::ProjectRole::Coordinator)
+    }
+
+    /// Move this task into Later for the triage, answering the one `placed`
+    /// event that says so: by Build, because nobody asked, and `by: "triage"`,
+    /// so the timeline says why and Promote reads as undoing it.
+    pub fn triage_into_later(&mut self, now: &str) -> TaskEvent {
+        self.later = true;
+        TaskEvent::new(
+            &self.id,
+            Actor::Build,
+            TaskEventKind::Placed,
+            serde_json::json!({ "later": true, "by": TRIAGE_PLACEMENT }),
+            now,
+        )
     }
 
     /// Start or stop the user watching. Answers whether anything changed, so

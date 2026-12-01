@@ -14,7 +14,7 @@ use super::{Store, StoreError};
 use crate::store::ReadTransaction;
 use crate::tracker::{Task, TaskComment, TaskEvent, TaskState, TimelineEntry};
 use rusqlite::{OptionalExtension, Transaction};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// The most task ids one timeline read binds. SQLite refuses a statement with
@@ -43,6 +43,9 @@ const LIST_KEY: &str = "tracker_list_key";
 
 /// Set once [`Store::end_tracking_on_finished_tasks`] has run (#444).
 const ENDED_TRACKING_KEY: &str = "tracker_tracking_ended_on_finished";
+
+/// Set once [`Store::triage_parentless_into_later`] has run (#1217 S8).
+const TRIAGED_KEY: &str = "tracker_triaged_parentless_into_later";
 
 /// Where a list read starts and how much of it to read: the tasks numbered
 /// below `below`, at most `take` of them, out of at most `scan` rows read.
@@ -183,29 +186,66 @@ impl Store {
     /// `updated_at` stays where it was: this is bookkeeping, not a change to
     /// the task, and must not reorder anybody's list.
     pub fn end_tracking_on_finished_tasks(&self) -> Result<usize, StoreError> {
-        self.in_waiting_on_transaction(|tx| {
-            let done: Option<String> = tx
-                .query_row(
-                    "SELECT value FROM meta WHERE key = ?1",
-                    [ENDED_TRACKING_KEY],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if done.is_some() {
-                return Ok(0);
-            }
-            let now = super::now_rfc3339();
+        self.once_per_store(ENDED_TRACKING_KEY, |tx, now| {
             let tasks = finished_tracked_tasks(tx)?;
             for mut task in tasks.iter().cloned() {
-                let events = task.end_tracking(&now);
+                let events = task.end_tracking(now);
                 write_tracker_task(tx, &task)?;
                 append_activity(tx, &[], &events)?;
             }
+            Ok(tasks.len())
+        })
+    }
+
+    /// Move every open parentless task an agent other than the project's
+    /// coordinator filed, that nobody is waiting on, into Later (#1217 S8,
+    /// Sub-tasks Plan 3.8.3): what filing does for such a task now, done once
+    /// for the ones filed before it did. Each gets `later` and one `placed`
+    /// event, by Build, `by: "triage"`, so Promote undoes it. Run at boot;
+    /// the marker in `meta` makes every later run a no-op, so a task an agent
+    /// files top-level on purpose afterwards stays there.
+    ///
+    /// "Nobody is waiting on" is the user not holding or watching it and no
+    /// unread ask on it (`attention_asked`, the fact a parent's `asks_open`
+    /// counts). The coordinator is known from the stored pins and from the
+    /// identity the task recorded, so this needs nothing from the app.
+    ///
+    /// `updated_at` stays where it was, as for the pass above.
+    pub fn triage_parentless_into_later(&self) -> Result<usize, StoreError> {
+        self.once_per_store(TRIAGED_KEY, |tx, now| {
+            let tasks = stray_agent_filings(tx)?;
+            for mut task in tasks.iter().cloned() {
+                let event = task.triage_into_later(now);
+                write_tracker_task(tx, &task)?;
+                append_activity(tx, &[], &[event])?;
+            }
+            Ok(tasks.len())
+        })
+    }
+
+    /// Run `pass` once per store, in one transaction with the `meta` marker
+    /// `key` that records it ran; every later call answers 0.
+    fn once_per_store(
+        &self,
+        key: &str,
+        pass: impl FnOnce(&Transaction, &str) -> Result<usize, StoreError>,
+    ) -> Result<usize, StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            let ran: Option<String> = tx
+                .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            if ran.is_some() {
+                return Ok(0);
+            }
+            let now = super::now_rfc3339();
+            let changed = pass(tx, &now)?;
             tx.execute(
                 "INSERT INTO meta (key, value) VALUES (?1, ?2)",
-                rusqlite::params![ENDED_TRACKING_KEY, now],
+                rusqlite::params![key, now],
             )?;
-            Ok(tasks.len())
+            Ok(changed)
         })
     }
 
@@ -216,6 +256,29 @@ impl Store {
         self.connection()
             .execute("DELETE FROM meta WHERE key = ?1", [ENDED_TRACKING_KEY])
             .expect("the marker is cleared");
+    }
+
+    /// Test-only: forget that the triage ran, as for the pass above.
+    #[cfg(test)]
+    pub fn forget_triage(&self) {
+        self.connection()
+            .execute("DELETE FROM meta WHERE key = ?1", [TRIAGED_KEY])
+            .expect("the marker is cleared");
+    }
+
+    /// Test-only: set whether a task has an unread ask apart from the watch
+    /// or assignment that carries one in practice, so each of the triage's
+    /// checks can be held on its own.
+    #[cfg(test)]
+    pub fn set_asked_for_test(&self, task_id: &str, asked: bool) {
+        let changed = self
+            .connection()
+            .execute(
+                "UPDATE tracker_task_query_facts SET attention_asked = ?2 WHERE task_id = ?1",
+                rusqlite::params![task_id, asked],
+            )
+            .expect("the fact is written");
+        assert_eq!(changed, 1, "the task has query facts");
     }
 
     /// Migrate read-time identity and completion metadata without overwriting
@@ -519,6 +582,40 @@ fn finished_tracked_tasks(tx: &Transaction) -> Result<Vec<Task>, StoreError> {
         decode(&raw, "tracker_tasks", &id)
     })
     .collect()
+}
+
+/// The tasks [`Store::triage_parentless_into_later`] moves: open ones with
+/// no unread ask, kept when [`Task::is_stray_agent_filing`] says so.
+fn stray_agent_filings(tx: &Transaction) -> Result<Vec<Task>, StoreError> {
+    let coordinators = pinned_coordinators(tx)?;
+    let mut statement = tx.prepare(
+        "SELECT id, record FROM tracker_tasks t \
+         WHERE state = 'open' AND status <> ?1 \
+         AND NOT EXISTS (SELECT 1 FROM tracker_task_query_facts f \
+             WHERE f.task_id = t.id AND f.attention_asked = 1)",
+    )?;
+    let rows = statement.query_map([crate::tracker::DONE_STATUS], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut tasks = Vec::new();
+    for row in rows {
+        let (id, raw) = row?;
+        let task: Task = decode(&raw, "tracker_tasks", &id)?;
+        if task.is_stray_agent_filing(|agent| coordinators.contains(agent)) {
+            tasks.push(task);
+        }
+    }
+    Ok(tasks)
+}
+
+/// Every project's pinned coordinator, by agent id, from the stored owners.
+fn pinned_coordinators(tx: &Transaction) -> Result<HashSet<String>, StoreError> {
+    let mut statement = tx.prepare(
+        "SELECT json_extract(record, '$.pinned_agent_id') FROM implementations \
+         WHERE json_extract(record, '$.pinned_agent_id') IS NOT NULL",
+    )?;
+    let pins = statement.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(pins.collect::<Result<_, _>>()?)
 }
 
 const INSERT_TASK: &str = "INSERT INTO tracker_tasks

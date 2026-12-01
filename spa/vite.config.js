@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { availableParallelism } from "node:os";
 import { defineConfig } from "vite";
 import { channelIconsPlugin } from "./channelIcons.js";
+import { SuiteSequencer } from "./test/setup/suiteSequencer.js";
 
 // libsodium-wrappers' ESM build imports "./libsodium.mjs", which actually lives
 // in its sibling `libsodium` package — point the bundler at the real file.
@@ -76,6 +77,7 @@ export default defineConfig({
     // Chromium process, so the browser suite can overlap units without a
     // separate set of browser process trees competing for the host.
     maxWorkers: testWorkers,
+    sequence: { sequencer: SuiteSequencer },
     projects: [
       {
         extends: true,

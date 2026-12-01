@@ -34,7 +34,7 @@ const withParent = (task, parentId) => ({ ...task, links: { ...(task.links || {}
  *  value (`holds`), and that field as it was on the row before (`was`). */
 const laterPlacement = (value) => ({
   params: { later: value },
-  holds: (task) => (task?.later === true) === value,
+  holds: (task) => Boolean(task) && (task.later === true) === value,
   was: (_task, before) => ({ later: before.later === true }),
 });
 const detachPlacement = {

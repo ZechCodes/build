@@ -88,4 +88,20 @@ describe("a refused placement", () => {
     // The shared summary keeps the parent link (it has no `later` field).
     expect((await summaryRow("c-3")).links.parent_task_id).toBeNull();
   });
+
+  it("puts nothing back where the child's row is gone", async () => {
+    const answer = deferred();
+    const actions = createSubtaskActions({ deviceId: "dev-1", projectId: "proj-1", parentId: "p-1", call: () => answer.promise });
+    await cache.writeCached(scopedAddress(), trackerCache.tasksRecord([sibling, { ...child, later: true }], columns(), 100));
+    const promoting = actions.place("c-3", "promote").catch((error) => error);
+    await flush();
+    const address = summary.summaryAddress({ deviceId: "dev-1", projectId: "proj-1" }, "c-3");
+    await cache.mergeCachedRecordsTogether([address], () => [cache.DELETE_CACHED_RECORD]);
+    await cache.writeCached(scopedAddress(), trackerCache.tasksRecord([sibling], columns(), 10_000_000_000_000));
+    const scopedBefore = await cache.readCached(scopedAddress());
+    answer.reject(new Error("refused"));
+    expect((await promoting).message).toBe("refused");
+    expect(await summaryRow("c-3")).toBeUndefined();
+    expect(await cache.readCached(scopedAddress())).toEqual(scopedBefore);
+  });
 });

@@ -1187,7 +1187,10 @@
       "unfinished": "tasks.listReadiness",
       "blocked": "tasks.listReadiness",
       "held": "tasks.listReadiness",
-      "undelivered": "tasks.listReadiness"
+      "undelivered": "tasks.listReadiness",
+      "top_level": "tasks.listSubtasks",
+      "parent_task_id": "tasks.listSubtasks",
+      "later": "tasks.listSubtasks"
     },
     "summary_required": true,
     "null_selectors": "invalid_params",
@@ -1214,7 +1217,10 @@
       "blocked": "boolean",
       "held": "boolean",
       "undelivered": "boolean",
-      "exclude_assignee": "exact agent/user/project_agent assignee object; no extra fields"
+      "exclude_assignee": "exact agent/user/project_agent assignee object; no extra fields",
+      "top_level": "boolean; true = no parent and not later",
+      "parent_task_id": "nonempty string <=128 bytes",
+      "later": "boolean"
     },
     "ordering": {
       "number": "number DESC (default)",
@@ -1660,7 +1666,7 @@
   "subtask_queries": {
     "since": "3.43.0",
     "capability": "tasks.listSubtasks",
-    "advertised": false,
+    "advertised": true,
     "summary_required": true,
     "null_selectors": "invalid_params",
     "selectors": {

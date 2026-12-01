@@ -207,6 +207,7 @@
       "tasks.listPaged",
       "tasks.listReadiness",
       "tasks.listReviewMode",
+      "tasks.listSubtasks",
       "tasks.listSummaries",
       "tasks.listTracked",
       "tasks.listWatched",
@@ -237,6 +238,7 @@
       "tasks.review.update",
       "tasks.review.verdictDelivery",
       "tasks.reviewComments",
+      "tasks.subtasks",
       "tasks.timelinePaged",
       "tasks.unreadCounts",
       "tasks.unwatch",
@@ -421,6 +423,13 @@
     "since": "3.42.0",
     "capabilities": [
       "term.websocket"
+    ]
+  },
+  "subtasks": {
+    "since": "3.43.0",
+    "capabilities": [
+      "tasks.subtasks",
+      "tasks.listSubtasks"
     ]
   }
 }

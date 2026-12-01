@@ -156,7 +156,8 @@ Capabilities, both added to `LEGACY_METHODS`-style feature names:
 
 Both land first in `UNADVERTISED_CAPABILITIES` (bridge slices), and the SPA
 slice that consumes them removes them from that list (the existing pattern
-for "registered, awaiting a SPA consumer"). `fixtures/api/versions.json`
+for "registered, awaiting a SPA consumer"; done in #1224, which moved both
+to `FEATURE_CAPABILITIES`). `fixtures/api/versions.json`
 moves to `3.43.0` with the first slice that changes a verb's params.
 
 **Old clients on a new bridge.** They ignore unknown fields and never send
@@ -508,6 +509,16 @@ and `Tasks Spec.md` for what it lands.
   disclosure.
 - **Visible after:** the board is the user's asks, each with progress.
 - **Waits on:** S2.
+- **As built (#1224), two departures from 3.3.2 and 3.5.3:**
+  - The card shows how many review children are open ("Review open",
+    "2 reviews open"), not a stage chip like "In review · Review #N
+    approved". The parent's row carries `reviews_open`, not the children's
+    verdicts, so the chip would need a read the board does not make. It
+    can come later as a task-page or per-card read.
+  - The "Sub-tasks done" hint stays until the parent is Done, not until it
+    leaves its column. The row says only that every required child is
+    Done; it does not say which column the parent was in then, so "left
+    its column" cannot be told apart from a move it made before.
 
 ### S6 — SPA: task page sub-tasks and the Later list
 

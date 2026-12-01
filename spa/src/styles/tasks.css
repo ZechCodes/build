@@ -385,6 +385,43 @@
 .task-card-status { display:flex; min-width:0; }
 .task-card-status .task-status { overflow:hidden; text-overflow:ellipsis; }
 .task-card .task-assign { margin:0; align-self:flex-start; padding:2px 6px; }
+/* A parent's sub-tasks (#1224): a bar for required children Done, the
+   stage its reviews are at, and a disclosure opening its direct children in
+   place. The fill is the accent; the track is the card's own line. */
+.task-card-subtasks { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.task-progress { display:flex; align-items:center; gap:7px; }
+.task-progress-track {
+  flex:1; height:4px; border-radius:2px; background:var(--line2); overflow:hidden;
+}
+.task-progress-fill { display:block; height:100%; background:var(--accent); }
+.task-progress-count { font-size:11px; color:var(--ink2); font-variant-numeric:tabular-nums; }
+.task-subtask-note { font-size:11px; color:var(--ink2); }
+.task-subtask-facts { display:flex; flex-wrap:wrap; gap:4px 8px; font-size:11px; }
+.task-subtask-hint { color:var(--green); }
+.task-subtask-review { color:var(--violet); }
+.task-subtask-asks { color:var(--amber); }
+.task-subtask-toggle {
+  margin:0; align-self:flex-start; padding:1px 7px; font:inherit; font-size:11px;
+  background:none; border:1px solid transparent; border-radius:7px; cursor:pointer; color:var(--ink2);
+  transition:background var(--motion-fast), border-color var(--motion-fast);
+}
+.task-subtask-toggle:hover { background:var(--panel2); border-color:var(--line2); }
+.task-subtask-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.task-subtask-toggle::before { content:"\25B8"; display:inline-block; margin-right:4px; }
+.task-subtask-toggle[aria-expanded="true"]::before { content:"\25BE"; }
+.task-card-children {
+  list-style:none; margin:0; padding:4px 0 0; border-top:1px solid var(--line2);
+  display:flex; flex-direction:column; gap:4px; font-size:12px;
+}
+.task-card-children li { display:flex; align-items:center; gap:6px; min-width:0; }
+.task-subtask-link {
+  display:flex; gap:5px; min-width:0; flex:1; color:var(--ink); text-decoration:none;
+}
+.task-subtask-link:hover .task-subtask-title { text-decoration:underline; }
+.task-subtask-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.task-card-children .task-status { flex:none; }
+.task-subtask-later { flex:none; font-size:10px; color:var(--dim); }
+.task-subtask-empty { color:var(--dim); }
 
 /* ---- one task's page ---------------------------------------------------- */
 

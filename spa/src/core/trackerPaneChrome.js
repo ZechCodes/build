@@ -70,6 +70,7 @@ const chromeHtml = (scopeLink) => `<div class="task-head">
     <button class="btn mini primary task-new" type="button" data-task-new>${ICON_PLUS}<span>New task</span></button>
   </div>
   <div class="task-filters" role="group" aria-label="Filter tasks">
+    <button class="btn mini" type="button" data-task-show-subtasks aria-pressed="false" hidden>Show sub-tasks</button>
     <button class="btn mini" type="button" data-task-filter-clear hidden>Clear</button>
   </div>
   <div class="task-compose-slot"></div>
@@ -85,14 +86,17 @@ const showView = (button, view) => {
  * Mount the header and the filter bar into `host`, once.
  *
  * Hands back the body they sit above, the slot the inline composer opens into
- * (#57), and an `update` that makes them say what the state says. The four
+ * (#57), and an `update` that makes them say what the state says. The
  * callbacks are the only way anything leaves here:
- * `onFilter` is given the filter's name and its new value, and the rest take
- * nothing — a press is a press. `scopeLink` (`{ label, href }`) is a narrowed
+ * `onFilter` is given the filter's name and its new value, `onShowSubtasks`
+ * whether sub-tasks are now shown, and the rest take nothing — a press is a
+ * press. `scopeLink` (`{ label, href }`) is a narrowed
  * tab's way out to the project's whole list (#117); the project's own tab has
  * none.
  */
-export function mountTasksChrome(host, { onView, onNew, onFilter, onClear, menuAddressOf = () => null, scopeLink = null }) {
+export function mountTasksChrome(host, {
+  onView, onNew, onFilter, onClear, onShowSubtasks = () => {}, menuAddressOf = () => null, scopeLink = null,
+}) {
   host.innerHTML = chromeHtml(scopeLink);
   const body = host.querySelector(".task-body");
   // Between the bar and the rows, and OUTSIDE the body: the body is repainted
@@ -102,6 +106,7 @@ export function mountTasksChrome(host, { onView, onNew, onFilter, onClear, menuA
   const viewButtons = [...host.querySelectorAll("[data-task-view]")];
   const bar = host.querySelector(".task-filters");
   const clear = host.querySelector("[data-task-filter-clear]");
+  const showSubtasks = host.querySelector("[data-task-show-subtasks]");
 
   // The menus are mounted ahead of the Clear press, which the frame already
   // holds: a bar built once is a bar whose order is the markup's, not the
@@ -120,6 +125,7 @@ export function mountTasksChrome(host, { onView, onNew, onFilter, onClear, menuA
     button.onclick = () => onView(button.dataset.taskView);
   });
   host.querySelector("[data-task-new]").onclick = onNew;
+  showSubtasks.onclick = () => onShowSubtasks(showSubtasks.getAttribute("aria-pressed") !== "true");
   clear.onclick = () => {
     menus.forEach(({ control }) => control.close());
     onClear();
@@ -128,8 +134,12 @@ export function mountTasksChrome(host, { onView, onNew, onFilter, onClear, menuA
   return {
     body,
     composeSlot,
-    update({ view, options, filters }) {
+    update({ view, options, filters, subtasks = { offered: false, shown: false } }) {
       viewButtons.forEach((button) => showView(button, view));
+      // Offered once the cached greeting says the bridge lists sub-tasks
+      // (#1224), and only where the Board and List draw top-level tasks.
+      showSubtasks.hidden = !subtasks.offered || view === DASHBOARD_VIEW;
+      showSubtasks.setAttribute("aria-pressed", String(subtasks.shown === true));
       menus.forEach(({ offer, name, control }) => control.update(offer(options), chosenOf(filters[name])));
       clear.hidden = !filtersAreSet(filters, view === DASHBOARD_VIEW ? NO_FILTERS : DEFAULT_FILTERS);
     },

@@ -400,9 +400,13 @@
 .task-subtask-hint { color:var(--green); }
 .task-subtask-review { color:var(--violet); }
 .task-subtask-asks { color:var(--amber); }
-.task-card .task-subtask-toggle {
-  margin:0; align-self:flex-start; padding:2px 6px; font-size:11px;
+.task-subtask-toggle {
+  margin:0; align-self:flex-start; padding:1px 7px; font:inherit; font-size:11px;
+  background:none; border:1px solid transparent; border-radius:7px; cursor:pointer; color:var(--ink2);
+  transition:background var(--motion-fast), border-color var(--motion-fast);
 }
+.task-subtask-toggle:hover { background:var(--panel2); border-color:var(--line2); }
+.task-subtask-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .task-subtask-toggle::before { content:"\25B8"; display:inline-block; margin-right:4px; }
 .task-subtask-toggle[aria-expanded="true"]::before { content:"\25BE"; }
 .task-card-children {

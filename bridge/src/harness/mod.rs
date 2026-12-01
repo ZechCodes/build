@@ -147,6 +147,9 @@ impl HarnessContext {
         state_root: PathBuf,
         channel: crate::config::Channel,
     ) -> Result<Self, HarnessError> {
+        #[cfg(any(test, feature = "testing"))]
+        crate::config::assert_test_state_path(&state_root);
+
         std::fs::create_dir_all(&state_root).map_err(|error| {
             HarnessError::Setup(format!(
                 "create harness state root {}: {error}",

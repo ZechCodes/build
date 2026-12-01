@@ -256,7 +256,8 @@ fn configured_pi_router_is_rejected_and_the_default_stays_claude_adk() {
 /// `--config`, so nothing outside this spawn is touched.
 #[test]
 fn codex_argv_pre_trusts_the_worktree_it_will_run_in() {
-    let Agent::WarmBuilder(build) = test_build_agent("/tmp/m.sock") else {
+    let dir = tempfile::tempdir().unwrap();
+    let Agent::WarmBuilder(build) = test_build_agent("/tmp/m.sock", dir.path()) else {
         panic!("real agent should be a provider-aware warm TUI");
     };
     let choice = ModelChoice {
@@ -286,7 +287,8 @@ fn codex_argv_pre_trusts_the_worktree_it_will_run_in() {
 /// detector must be disabled for every Codex process it owns.
 #[test]
 fn codex_argv_disables_the_fallback_paste_burst_detector() {
-    let Agent::WarmBuilder(build) = test_build_agent("/tmp/m.sock") else {
+    let dir = tempfile::tempdir().unwrap();
+    let Agent::WarmBuilder(build) = test_build_agent("/tmp/m.sock", dir.path()) else {
         panic!("real agent should be a provider-aware warm TUI");
     };
     let choice = ModelChoice {
@@ -306,7 +308,8 @@ fn codex_argv_disables_the_fallback_paste_burst_detector() {
 
 #[test]
 fn real_tui_argv_includes_the_selected_model_and_effort() {
-    let Agent::WarmBuilder(build) = test_build_agent("/tmp/m.sock") else {
+    let dir = tempfile::tempdir().unwrap();
+    let Agent::WarmBuilder(build) = test_build_agent("/tmp/m.sock", dir.path()) else {
         panic!("real agent should be a provider-aware warm TUI");
     };
     let choice = ModelChoice {
@@ -352,7 +355,8 @@ fn real_tui_argv_includes_the_selected_model_and_effort() {
 
 #[test]
 fn codex_tui_argv_wires_done_mcp_and_resumes_by_cwd() {
-    let Agent::WarmBuilder(build) = test_build_agent("/tmp/build mcp.sock") else {
+    let dir = tempfile::tempdir().unwrap();
+    let Agent::WarmBuilder(build) = test_build_agent("/tmp/build mcp.sock", dir.path()) else {
         panic!("real agent should be a provider-aware warm TUI");
     };
     let choice = ModelChoice {

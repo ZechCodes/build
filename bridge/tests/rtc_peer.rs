@@ -19,6 +19,7 @@ use std::time::Duration;
 use build_bridge::app::AppState;
 use build_bridge::carrier::testing::{client_request, reporting, within_patience};
 use build_bridge::carrier::FrameIntake;
+use build_bridge::harness::HarnessContext;
 use build_bridge::rtc::testing::{
     browser_peer, browser_peer_with, orphan_part, past_one_message, BrowserIce, BrowserPeer,
     RelaySignaling,
@@ -217,13 +218,11 @@ fn policy_peer_bridge(
     mpsc::UnboundedReceiver<String>,
     Arc<RecordingLedger>,
 ) {
-    let app = AppState::new_unrooted(
-        state_dir.join("worktrees"),
-        "main",
-        false,
-        state_dir.join("mcp.sock").to_string_lossy().into_owned(),
-    )
-    .shared();
+    let context = HarnessContext::resolved(state_dir.join("mcp.sock"), state_dir.to_path_buf())
+        .expect("resolve the peer fixture state");
+    let app =
+        AppState::new_unrooted_configured(state_dir.join("worktrees"), "main", false, context)
+            .shared();
     let (handler, reports) = reporting(AppState::handler(app.clone()));
     let ledger = RecordingLedger::new();
     let intake = FrameIntake::with_ledger(

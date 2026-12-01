@@ -49,12 +49,15 @@ fn scratch_dir_for_identity(state_root: &Path, identity: &Path) -> PathBuf {
         .join(scratch_key(identity))
 }
 
-/// Cut a project owner's scratch directory at `root` again when it is gone.
+/// Ensure a project owner's scratch directory exists.
 /// The directory is Build's own and the owner is not: retiring the owner
 /// over it would retire its pinned coordinator with it, so every path that
 /// finds the scratch missing — a boot, the vanished-run sweep — cuts it
 /// instead, and one that cannot leaves the owner standing with the reason.
 pub(in crate::app) fn recut_project_scratch(root: &Path) -> Result<(), String> {
+    #[cfg(any(test, feature = "testing"))]
+    crate::config::assert_test_state_path(root);
+
     if root.is_dir() {
         return Ok(());
     }
@@ -120,12 +123,7 @@ impl AppState {
         }
 
         let model_choice = self.asked_project_agent_choice(params)?;
-        std::fs::create_dir_all(&scratch).map_err(|error| {
-            format!(
-                "could not cut project scratch at {}: {error}",
-                scratch.display()
-            )
-        })?;
+        recut_project_scratch(&scratch)?;
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
         let mut active = ActiveRun::workspace_conversation(
             crate::run::RunId::new(&run_id),

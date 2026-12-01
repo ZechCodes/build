@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 // One device's rows in the cache: reading a route's row out of them, and the
 // optimistic writes a verb makes over them.
 //

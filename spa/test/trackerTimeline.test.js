@@ -186,6 +186,8 @@ describe("what an event says", () => {
     expect(sentenceOf("placed", { parent_task_id: null, from_parent_task_id: "task-3" })).toBe("made this a top-level task");
     expect(sentenceOf("placed", { later: true })).toBe("marked this for later");
     expect(sentenceOf("placed", { later: false })).toBe("promoted this from later");
+    // The one-time boot triage (#1232) says why Build moved it.
+    expect(sentenceOf("placed", { later: true, by: "triage" })).toBe("marked this for later in a one-time tidy-up");
     expect(sentenceOf("placed", { parent_task_id: "task-3", later: true }, { parent }))
       .toBe("made this a sub-task of #3 and marked it for later");
     expect(sentenceOf("placed", {})).toBe("placed this");

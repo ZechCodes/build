@@ -28,10 +28,14 @@ const laterClause = (later, subject) => {
   return later === false ? `promoted ${subject} from later` : "";
 };
 
+// Why Build placed it, when Build did: the one-time boot triage (#1232).
+const placedBy = (payload) => (payload.by === "triage" ? " in a one-time tidy-up" : "");
+
 export function placedSentence(payload, _columns, reading) {
   const parent = parentClause(payload, reading);
   const later = laterClause(payload.later, parent ? "it" : "this");
-  return [parent, later].filter(Boolean).join(" and ") || "placed this";
+  const placed = [parent, later].filter(Boolean).join(" and ");
+  return placed ? `${placed}${placedBy(payload)}` : "placed this";
 }
 
 export function subtaskAddedSentence(payload) {

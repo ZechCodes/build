@@ -186,3 +186,42 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
     },
   };
 }
+
+/**
+ * The page's hold on the section: whether the cached greeting offers it
+ * (`support()`, read before the page's first cold paint through `ready`), and
+ * the one mount inside whichever region the page's parts stood up. `sync`
+ * runs after every paint; `onSupport` asks the page to paint again when the
+ * cached greeting changes its answer.
+ */
+export function createTaskSubtaskRegion({ deviceId, projectId, taskId, call, onSupport }) {
+  let support = { subtasks: false, listSubtasks: false };
+  let mounted = null;
+  let disposed = false;
+  const read = async () => {
+    const next = await readSubtaskSupport(deviceId);
+    if (disposed || JSON.stringify(next) === JSON.stringify(support)) return false;
+    support = next;
+    return true;
+  };
+  const unwatch = subscribeCache(subtaskSupportAddress(deviceId), () => void read().then((changed) => changed && onSupport()));
+  const unmount = () => {
+    mounted?.section.dispose();
+    mounted = null;
+  };
+  return {
+    ready: read(),
+    support: () => support,
+    sync(region, task, reviewsHtml) {
+      if (mounted && mounted.region !== region) unmount();
+      if (!region || support.subtasks !== true) return unmount();
+      mounted ||= { region, section: mountTaskSubtasks(region, { deviceId, projectId, taskId, call }) };
+      mounted.section.update(task, { reviewsHtml });
+    },
+    dispose() {
+      disposed = true;
+      unwatch();
+      unmount();
+    },
+  };
+}

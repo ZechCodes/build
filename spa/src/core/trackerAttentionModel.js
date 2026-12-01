@@ -18,6 +18,7 @@ import { isFinished } from "./trackerAgentTasks.js";
 import { changedSince } from "./trackerModel.js";
 import { latestTaskMark } from "./trackerUnread.js";
 import { partialTimelineCount, timelineNeedsCounters } from "./taskTimelineWindow.js";
+import { parentIdOf } from "./trackerSubtaskProgress.js";
 
 /** Tasks held by an agent the feed lists for this project, mid-turn or not
  *  and whatever its job, until they reach Done. The id predates the rule. */
@@ -86,6 +87,19 @@ export function hasUnreadInboxComment(task, detail, inboxRow) {
     if (count !== null) return count > 0;
   }
   return unreadAgentComments(task, detail).length > 0;
+}
+
+/** The ask a sub-task's Needs-you row names (Sub-tasks Plan 3.6.3), from the
+ *  cache: the cached detail's `parent` digest while it names the parent the
+ *  list still says, otherwise that parent's own row in the same cached list.
+ *  The list is the record a move reaches first. Null for a task with no
+ *  parent, or one whose parent's number is not cached yet. */
+export function askParentOf(task, detail, tasks = []) {
+  const parentId = parentIdOf(task);
+  if (!parentId) return null;
+  const digest = detail?.task?.parent;
+  const known = digest?.id === parentId ? digest : tasks.find((candidate) => candidate?.id === parentId);
+  return Number.isSafeInteger(known?.number) ? { id: parentId, number: known.number, title: known.title || "" } : null;
 }
 
 /** Every agent the project's feed rows list, keyed by agent id so a task's

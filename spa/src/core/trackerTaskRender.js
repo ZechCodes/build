@@ -338,9 +338,11 @@ function taskRailDetailsHtml(task, context) {
 }
 
 const waitingOnRegion = '<div class="task-waiting-on" data-task-waiting-on hidden></div>';
+// A parent's asking sub-tasks (core/taskSubtaskAsks.js fills it, #1229).
+const subtaskAsksRegion = '<div data-task-subtask-asks hidden></div>';
 
 export function taskRailHtml(task, context) {
-  return `<aside class="task-rail" aria-label="About this task">${taskRailDetailsHtml(task, context)}${waitingOnRegion}${stateControlHtml(task, context.busy)}</aside>`;
+  return `<aside class="task-rail" aria-label="About this task">${subtaskAsksRegion}${taskRailDetailsHtml(task, context)}${waitingOnRegion}${stateControlHtml(task, context.busy)}</aside>`;
 }
 
 /** The page's frame: the column the task reads down, which the rail follows. */
@@ -371,6 +373,7 @@ function reviewPageParts(task, context) {
       { name: "timeline", key: "review-comments", html: REVIEW_COMMENTS_FRAME },
     ],
     rail: [
+      { name: "asks", html: subtaskAsksRegion, key: "asks" },
       { name: "rail", html: taskRailDetailsHtml(task, context) },
       { name: "waiting", html: waitingOnRegion, key: "waiting" },
       { name: "state", html: stateControlHtml(task, context.busy) },
@@ -397,6 +400,7 @@ export function taskPageParts(task, context) {
       },
     ],
     rail: [
+      { name: "asks", html: subtaskAsksRegion, key: "asks" },
       { name: "rail", html: taskRailDetailsHtml(task, context) },
       { name: "waiting", html: waitingOnRegion, key: "waiting" },
       { name: "state", html: stateControlHtml(task, context.busy) },

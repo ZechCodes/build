@@ -80,6 +80,7 @@ import { createTaskChecklist } from "./taskChecklist.js";
 import { readTaskChecklistSupport, taskChecklistSupportAddress } from "./taskChecklistSupport.js";
 import { createTaskReplyNavigation } from "./taskCommentReplies.js";
 import { mountTaskWaitingOn } from "./taskWaitingOnPage.js";
+import { mountTaskSubtaskAsks } from "./taskSubtaskAsks.js";
 import { readTaskWaitingOnSupport, taskWaitingOnSupportAddress } from "./taskWaitingOnSupport.js";
 import { mountMeasuredHeight } from "./measuredInset.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
@@ -226,6 +227,7 @@ export function mountTaskPage(host, options) {
     files: [],
   };
   const referenceLookups = mountTaskReferenceLookups(host, { deviceId: state.deviceId, projectId: state.projectId });
+  const subtaskAsks = mountTaskSubtaskAsks(host, { deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId });
   let attemptedFullRefresh = null;
   let admittingRepairRead = null;
   let contentHeader = null;
@@ -645,6 +647,7 @@ export function mountTaskPage(host, options) {
     syncCommentBox();
     commentRecovery?.sync();
     syncWaitingEditor();
+    subtaskAsks.sync(state.task);
     restoreField(typing);
   }
 
@@ -1571,6 +1574,7 @@ export function mountTaskPage(host, options) {
       replyNavigation.dispose();
       checklist.dispose();
       waitingEditor?.dispose();
+      subtaskAsks.dispose();
       waitingOnSupportWatcher();
       reviewPage?.dispose();
       commentDraft.dispose();

@@ -79,7 +79,8 @@ export async function openLayoutSession({
         // import; the dependency optimizer bypasses that shim.
         exclude: ["libsodium-wrappers"],
       },
-      server: { host: "127.0.0.1", port: 0 },
+      // A test fixture serves a fixed module graph for its lifetime.
+      server: { host: "127.0.0.1", port: 0, watch: null, hmr: false, ws: false },
     });
     await server.listen();
     browser = browserEndpoint

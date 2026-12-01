@@ -58,6 +58,8 @@ const WORKSPACES_TAB = "workspaces";
 const DASHBOARD_VIEW = "dashboard";
 const LIST_VIEW = "list";
 const BOARD_VIEW = "board";
+/// The project's Later list (#1228): project-wide, so a workspace has none.
+const LATER_VIEW = "later";
 
 const isTermTab = (segment) => /^term-\d+$/.test(segment || "");
 // Tab segments a pre-redesign URL could carry. They are not destinations any
@@ -276,7 +278,7 @@ function railAgent(query) {
 function tasksView(query, route) {
   const view = query ? new URLSearchParams(query).get("view") : "";
   if (view === BOARD_VIEW) return { view: BOARD_VIEW };
-  if (route.name === "project" && view === LIST_VIEW) return { view: LIST_VIEW };
+  if (route.name === "project" && [LIST_VIEW, LATER_VIEW].includes(view)) return { view };
   if (route.name === "workspace" && view === DASHBOARD_VIEW) return { view: DASHBOARD_VIEW };
   return null;
 }
@@ -465,7 +467,7 @@ const railAgentPairs = (route) => [["agent", route.agent || ""], ["newAgent", ro
 const tasksViewPairs = (route, standing = TASKS_TAB) => {
   if (route.tab !== standing) return [["view", ""]];
   if (route.view === BOARD_VIEW) return [["view", BOARD_VIEW]];
-  if (route.name === "project" && route.view === LIST_VIEW) return [["view", LIST_VIEW]];
+  if (route.name === "project" && [LIST_VIEW, LATER_VIEW].includes(route.view)) return [["view", route.view]];
   if (route.name === "workspace" && route.view === DASHBOARD_VIEW) return [["view", DASHBOARD_VIEW]];
   return [["view", ""]];
 };

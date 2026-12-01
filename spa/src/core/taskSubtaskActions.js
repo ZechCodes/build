@@ -39,15 +39,36 @@ const PLACEMENTS = Object.freeze({
 
 export const childListParams = (projectId, parentId) => ({ project_id: projectId, parent_task_id: parentId });
 
-export function createSubtaskActions({ deviceId, projectId, parentId, call }) {
-  const scope = { deviceId, projectId };
-  const params = childListParams(projectId, parentId);
-  const lists = [
-    { address: tasksQueryAddress(deviceId, projectId, params), write: (record) => writeTasksQueryRecord(deviceId, projectId, params, record) },
-    { address: tasksAddress(deviceId, projectId), write: (record) => writeTasksRecord(deviceId, projectId, record) },
-  ];
+/** The later list the Tasks pane's Later tab reads (#1228). */
+export const laterListParams = (projectId) => ({ project_id: projectId, later: true });
 
-  const readLists = () => Promise.all(lists.map(async (list) => ({ ...list, held: (await readCached(list.address))?.value || null })));
+/**
+ * The actions over one project's cached lists. `parentId` is the task the
+ * section is on (Add files under it); `listParams` names narrowed lists to
+ * keep in step beside the project's whole list, and a placed child's own
+ * parent's list is always one of them.
+ */
+export function createSubtaskActions({ deviceId, projectId, parentId = null, listParams = [], call }) {
+  const scope = { deviceId, projectId };
+  const wholeList = { address: tasksAddress(deviceId, projectId), write: (record) => writeTasksRecord(deviceId, projectId, record) };
+  const queryList = (params) => ({ address: tasksQueryAddress(deviceId, projectId, params),
+    write: (record) => writeTasksQueryRecord(deviceId, projectId, params, record) });
+  const narrowed = (extra) => {
+    const byKey = new Map([...listParams, ...extra].map((params) => [JSON.stringify(params), params]));
+    return [...byKey.values()].map(queryList);
+  };
+  const baseParams = parentId ? [childListParams(projectId, parentId)] : [];
+
+  const readLists = (lists) => Promise.all(lists.map(async (list) => ({ ...list, held: (await readCached(list.address))?.value || null })));
+  const findIn = (held, taskId) => held.flatMap((list) => list.held?.tasks || []).find((task) => task.id === taskId);
+
+  /** Every list the child sits in that this device holds, as held now. */
+  async function readListsOf(childId) {
+    const held = await readLists([wholeList, ...narrowed(baseParams)]);
+    const owner = findIn(held, childId)?.links?.parent_task_id;
+    if (!owner || owner === parentId) return held;
+    return readLists([wholeList, ...narrowed([...baseParams, childListParams(projectId, owner)])]);
+  }
 
   /** Write `rowsOf(held)` to every list this device holds, and the summary. */
   function writeLists(held, taskId, rowsOf, summary, as, options) {
@@ -75,11 +96,11 @@ export function createSubtaskActions({ deviceId, projectId, parentId, call }) {
   async function place(childId, action) {
     const placement = PLACEMENTS[action];
     if (!placement) throw new Error(`Unknown placement: ${action}`);
-    const held = await readLists();
-    const child = held.flatMap((list) => list.held?.tasks || []).find((task) => task.id === childId);
-    if (!child) throw new Error("This sub-task is not in the list any more.");
+    const held = await readListsOf(childId);
+    const child = findIn(held, childId);
+    if (!child) throw new Error("This task is not in the list any more.");
     const moved = (rows) => retired(rows.map((task) => (task.id === childId ? placement.patch(task) : task)), childId);
-    const addresses = lists.map((list) => list.address);
+    const addresses = held.map((list) => list.address);
     await writeLists(held, childId, moved, { id: childId, ...placement.patch(child) }, await noteWritten(addresses, [childId]));
     try {
       return await send("tasks.update", { task_id: childId, ...placement.params });
@@ -98,7 +119,7 @@ export function createSubtaskActions({ deviceId, projectId, parentId, call }) {
     const filed = retireTaskContent(withParent(task, task.links?.parent_task_id ?? parentId), "full");
     const filedAs = await nextTaskRead();
     const appended = (rows) => [...rows.filter((row) => row.id !== filed.id), filed];
-    await writeLists(await readLists(), filed.id, appended, filed, filedAs, { fullTask: true });
+    await writeLists(await readLists([wholeList, ...narrowed(baseParams)]), filed.id, appended, filed, filedAs, { fullTask: true });
     return answer;
   }
 

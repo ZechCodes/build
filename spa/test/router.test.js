@@ -167,6 +167,15 @@ describe("routeFromHash", () => {
     });
   });
 
+  it("reads the project's Later list and no workspace's (#1228)", () => {
+    expect(routeFromHash("#/device/d1/project/p?view=later")).toEqual({
+      name: "project", deviceId: "d1", projectId: "p", tab: "tasks", view: "later",
+    });
+    expect(routeFromHash("#/device/d1/project/p/workspace/ws/tasks?view=later")).toEqual({
+      name: "workspace", deviceId: "d1", projectId: "p", workspaceId: "ws", tab: "tasks",
+    });
+  });
+
   // A workspace is one machine's checkout, so a workspace URL with no device in
   // it is the same question a device-less branch URL is, and parks in the same
   // place — carrying the whole workspace route, directory and file included.
@@ -485,6 +494,8 @@ describe("hashFromRoute", () => {
       { name: "workspace", projectId: "a b", workspaceId: "w/s", tab: "tasks", taskId: "task 1" },
       { name: "project", projectId: "p", tab: "tasks" },
       { name: "project", deviceId: "d1", projectId: "p", tab: "tasks" },
+      // #1228: the project's Later list names itself; a workspace has none.
+      { name: "project", deviceId: "d1", projectId: "p", tab: "tasks", view: "later" },
       { name: "project", projectId: "a b", tab: "tasks" },
       { name: "project", projectId: "p", tab: "workspaces" },
       { name: "project", deviceId: "d1", projectId: "a b", tab: "workspaces" },

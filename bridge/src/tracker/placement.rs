@@ -6,7 +6,18 @@
 //! a caller is held to the same words whichever door it came in by.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+/// The parent keys of a `placed` event's payload: where the task went
+/// (`null` for top-level) and, when it was under one before, where from.
+/// Written by every placement, so a review opened under a task reads like a
+/// sub-task filed there.
+pub fn record_parent_move(payload: &mut Map<String, Value>, to: Option<&str>, from: Option<&str>) {
+    payload.insert("parent_task_id".to_string(), to.into());
+    if let Some(from) = from {
+        payload.insert("from_parent_task_id".to_string(), from.into());
+    }
+}
 
 /// What a call asked about a task's parent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

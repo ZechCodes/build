@@ -85,6 +85,9 @@ pub(super) fn prepare(
         serde_json::json!({"title": opening.task.title, "review": {"mode": "pull_request", "snapshot_id": snapshot.id, "cause": "opened"}}),
         &opening.created_at,
     );
+    let events: Vec<TaskEvent> = std::iter::once(event)
+        .chain(placed_under_the_work_task(opening))
+        .collect();
     publication::with_initial_receivers_locked(
         &opening.bindings,
         &opening.task.id,
@@ -96,11 +99,26 @@ pub(super) fn prepare(
                     &opening.request_id,
                     opening.version,
                     snapshot.clone(),
-                    &[event],
+                    &events,
                 )
                 .map_err(errors::opening_store)
         },
     )
+}
+
+/// A review opened `for_task_id` sits under that task from its first entry:
+/// the same `placed` event a sub-task filed there starts with (#1217).
+fn placed_under_the_work_task(opening: &ReviewOpening) -> Option<TaskEvent> {
+    let parent = opening.request.for_task_id.as_deref()?;
+    let mut payload = serde_json::Map::new();
+    crate::tracker::record_parent_move(&mut payload, Some(parent), None);
+    Some(TaskEvent::new(
+        &opening.task.id,
+        opening.request.creator.clone(),
+        TaskEventKind::Placed,
+        serde_json::Value::Object(payload),
+        &opening.created_at,
+    ))
 }
 
 /// Read-only preview uses the same repository, receiver and durable reservation

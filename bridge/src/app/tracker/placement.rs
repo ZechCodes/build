@@ -74,13 +74,29 @@ impl AppState {
             ParentChange::TopLevel => write.task.links.parent_task_id.take().is_some(),
         };
         if moved {
-            let to = write.task.links.parent_task_id.clone();
-            payload.insert("parent_task_id".to_string(), to.into());
-            if let Some(from) = from {
-                payload.insert("from_parent_task_id".to_string(), Value::String(from));
-            }
+            crate::tracker::record_parent_move(
+                payload,
+                write.task.links.parent_task_id.as_deref(),
+                from.as_deref(),
+            );
         }
         Ok(())
+    }
+
+    /// The parent checks a new task filed under `parent_id` meets, for an
+    /// entry that writes the task itself later (a review opened with
+    /// `for_task_id`, whose store publication writes the `placed` event).
+    /// Run before anything is reserved.
+    pub(in crate::app) fn check_new_child_placement(
+        &mut self,
+        project_path: &str,
+        actor: &crate::tracker::Actor,
+        parent_id: &str,
+    ) -> Result<(), String> {
+        let now = crate::store::now_rfc3339();
+        let draft = Task::drafted(project_path, "", actor.clone(), &now);
+        let mut write = TaskWrite::by(actor.clone(), draft);
+        self.apply_placement(&mut write, &Placement::under(parent_id), &now)
     }
 
     /// The top-level task `task` is part of: itself when it has no parent.

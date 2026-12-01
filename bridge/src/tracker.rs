@@ -11,7 +11,7 @@
 
 pub mod placement;
 pub(crate) mod summary;
-pub use placement::{ParentChange, Placement};
+pub use placement::{record_parent_move, ParentChange, Placement};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

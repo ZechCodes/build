@@ -73,9 +73,8 @@ export default defineConfig({
     target: "es2022",
   },
   test: {
-    // Unit and layout files share one worker budget. Layout workers share a
-    // Chromium process, so the browser suite can overlap units without a
-    // separate set of browser process trees competing for the host.
+    // Unit and layout files share one worker budget. Each isolated layout
+    // file reuses a local Chromium driver and starts fresh page contexts.
     maxWorkers: testWorkers,
     sequence: { sequencer: SuiteSequencer },
     projects: [

@@ -26,8 +26,22 @@ async function chromiumOptions() {
   return { executablePath: await chromiumExecutable(), headless: true, args: ["--no-sandbox"], env };
 }
 
-export async function launchLayoutBrowserServer() {
-  return chromium.launchServer({ ...await chromiumOptions(), host: "127.0.0.1" });
+async function launchChromium() {
+  return chromium.launch(await chromiumOptions());
+}
+
+let acquireFileBrowser;
+
+/** An isolated Vitest file can reuse one local driver and browser. Every page
+ * still starts in its own browser context. */
+export function retainLayoutBrowserForFile() {
+  let launched;
+  acquireFileBrowser = () => launched ??= launchChromium();
+  return async () => {
+    acquireFileBrowser = undefined;
+    const browser = await launched?.catch(() => null);
+    await browser?.close();
+  };
 }
 
 /** Run a real Chromium layout check with a fresh browser context. */
@@ -41,12 +55,10 @@ export async function withLayoutPage(check, options = {}) {
 }
 
 /** Reuse transformed modules across checks in a file. Each page still has
- * its own context, storage and instances of the client modules. The Vitest
- * layout project shares a Chromium process; standalone captures launch one. */
-export async function openLayoutSession({
-  plugins = [],
-  browserEndpoint = process.env.BUILD_TEST_LAYOUT_BROWSER_ENDPOINT,
-} = {}) {
+ * its own context, storage and instances of the client modules. Standalone
+ * sessions own their browser. Vitest keeps one local browser per test file. */
+export async function openLayoutSession({ plugins = [] } = {}) {
+  const borrowBrowser = acquireFileBrowser;
   // Browser suites start Vite servers in parallel. Each optimizer must own its
   // cache or another server can replace dependency files mid-import.
   const cacheDir = await mkdtemp(join(tmpdir(), "build-layout-vite-"));
@@ -54,7 +66,7 @@ export async function openLayoutSession({
   let browser;
   const close = async () => {
     try {
-      await browser?.close();
+      if (!borrowBrowser) await browser?.close();
     } finally {
       try {
         await server?.close();
@@ -89,9 +101,7 @@ export async function openLayoutSession({
       },
     });
     await server.listen();
-    browser = browserEndpoint
-      ? await chromium.connect(browserEndpoint, { timeout: 30_000 })
-      : await chromium.launch(await chromiumOptions());
+    browser = await (borrowBrowser || launchChromium)();
   } catch (error) {
     await close();
     throw error;

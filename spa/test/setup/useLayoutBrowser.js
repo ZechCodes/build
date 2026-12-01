@@ -1,3 +1,4 @@
-import { inject } from "vitest";
+import { afterAll } from "vitest";
+import { retainLayoutBrowserForFile } from "../browser/layoutHarness.mjs";
 
-process.env.BUILD_TEST_LAYOUT_BROWSER_ENDPOINT = inject("layoutBrowserEndpoint");
+afterAll(retainLayoutBrowserForFile());

@@ -102,7 +102,12 @@ fn a_child_says_it_was_added_and_finished_on_its_parent_without_making_it_unread
     let events = parent_events(&mut state, &parent);
     let said: Vec<(String, Value)> = events
         .iter()
-        .map(|event| (event["kind"].as_str().unwrap().to_string(), event["payload"].clone()))
+        .map(|event| {
+            (
+                event["kind"].as_str().unwrap().to_string(),
+                event["payload"].clone(),
+            )
+        })
         .collect();
     assert_eq!(
         said,
@@ -126,7 +131,9 @@ fn a_child_says_it_was_added_and_finished_on_its_parent_without_making_it_unread
         ]
     );
     assert!(
-        events.iter().all(|event| event["actor"] == json!({ "kind": "build" })),
+        events
+            .iter()
+            .all(|event| event["actor"] == json!({ "kind": "build" })),
         "{events:?}"
     );
     assert_eq!(
@@ -155,7 +162,11 @@ fn placing_an_existing_task_under_a_parent_adds_it_there() {
         .iter()
         .map(|event| event["kind"].clone())
         .collect();
-    assert_eq!(kinds, vec![json!("subtask_added")], "added, not finished again");
+    assert_eq!(
+        kinds,
+        vec![json!("subtask_added")],
+        "added, not finished again"
+    );
 }
 
 #[test]
@@ -238,5 +249,8 @@ fn a_childs_inbox_row_names_its_parent() {
         json!({ "id": parent, "number": 1, "title": "the ask" })
     );
     let top = inbox_row(&mut state, &parent);
-    assert!(top.get("parent").is_none() || top["parent"].is_null(), "{top:?}");
+    assert!(
+        top.get("parent").is_none() || top["parent"].is_null(),
+        "{top:?}"
+    );
 }

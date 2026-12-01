@@ -43,12 +43,17 @@ impl AppState {
             return;
         };
         let number = parent.number.to_string();
-        let body = fill(MESSAGE_SUBTASKS_REQUIRED_DONE, &[("number", number.as_str())]);
+        let body = fill(
+            MESSAGE_SUBTASKS_REQUIRED_DONE,
+            &[("number", number.as_str())],
+        );
         let envelope = super::notices::notice_envelope(&parent);
-        if let Err(why) = self.post_from_build_and_wake(&entity_id, &agent_id, "task_notice", |thread, now| {
-            thread.post_user_from_build(body, now);
-            thread.wear_task(envelope);
-        }) {
+        if let Err(why) =
+            self.post_from_build_and_wake(&entity_id, &agent_id, "task_notice", |thread, now| {
+                thread.post_user_from_build(body, now);
+                thread.wear_task(envelope);
+            })
+        {
             eprintln!("tell {agent_id} sub-tasks of #{number} are done: {why}");
         }
     }

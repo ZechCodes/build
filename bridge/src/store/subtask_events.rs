@@ -30,7 +30,9 @@ pub(super) fn note_child_write(
     let events: Vec<TaskEvent> = [added(before, task), finished(before, task)]
         .into_iter()
         .flatten()
-        .map(|(kind, payload)| TaskEvent::new(parent, Actor::Build, kind, payload, &task.updated_at))
+        .map(|(kind, payload)| {
+            TaskEvent::new(parent, Actor::Build, kind, payload, &task.updated_at)
+        })
         .collect();
     if events.is_empty() || !parent_exists(tx, parent)? {
         return Ok(());
@@ -96,7 +98,10 @@ const PARENT_ALL_REQUIRED_DONE: &str = "SELECT p.task_id FROM tracker_task_summa
         AND json_extract(p.record,'$.subtasks.required')=json_extract(p.record,'$.subtasks.required_done')";
 
 impl super::Store {
-    pub fn parent_with_all_required_done(&self, child_id: &str) -> Result<Option<String>, StoreError> {
+    pub fn parent_with_all_required_done(
+        &self,
+        child_id: &str,
+    ) -> Result<Option<String>, StoreError> {
         Ok(self
             .connection()
             .prepare_cached(PARENT_ALL_REQUIRED_DONE)?

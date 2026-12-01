@@ -295,6 +295,7 @@ mod tracker_placement;
 mod tracker_query_reads;
 mod tracker_subtask_events;
 mod tracker_subtask_lists;
+mod tracker_subtask_watching;
 mod tracker_summary_identity_availability;
 mod tracker_summary_identity_bounds;
 mod tracker_summary_reads;

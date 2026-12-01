@@ -625,3 +625,66 @@ fn workspace_review_rpc_supersedes_linked_legacy_review_and_preserves_read_histo
         opened["review"]
     );
 }
+
+/// m5 (#1219): `for_task_id` places the review through the one placement
+/// path: its timeline says it was placed under the work task, as a sub-task
+/// filed there would.
+#[test]
+fn a_review_opened_for_a_task_says_it_was_placed_under_it() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut state, project) = tracked(home.path());
+    let workspace_id = workspace(&mut state, &project, "placed review");
+    let work = filed(&mut state, &project, "Implement the feature");
+    let mut value = serde_json::to_value(params(&workspace_id)).unwrap();
+    value["for_task_id"] = work["id"].clone();
+    let opened = open_direct(
+        &mut state,
+        serde_json::from_value(value).unwrap(),
+        Actor::User,
+    );
+    let detail = review_call(
+        &mut state,
+        "tasks.get",
+        json!({"task_id":opened["task"]["id"]}),
+    );
+    let kinds: Vec<&str> = detail["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["kind"].as_str())
+        .collect();
+    assert_eq!(kinds[..2], ["created", "placed"], "{kinds:?}");
+    let placed = detail["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["kind"] == "placed")
+        .unwrap();
+    assert_eq!(placed["payload"], json!({"parent_task_id":work["id"]}));
+    assert_eq!(placed["actor"], json!({"kind":"user"}));
+}
+
+/// m5: and gets the same parent-chain depth check, before any task is
+/// reserved or git touched.
+#[test]
+fn a_review_under_a_too_deep_chain_is_refused_before_reserving() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut state, project) = tracked(home.path());
+    let workspace_id = workspace(&mut state, &project, "deep review");
+    let mut parent = filed(&mut state, &project, "root")["id"].clone();
+    for depth in 1..=crate::tracker::MAX_LINKS_PER_KIND {
+        let created = state.handle(req(
+            "tasks.create",
+            json!({"project_id":project,"title":format!("level {depth}"),"parent_task_id":parent}),
+        ));
+        assert_eq!(created["ok"], true, "{depth}: {created:?}");
+        parent = created["result"]["task"]["id"].clone();
+    }
+    let mut value = serde_json::to_value(params(&workspace_id)).unwrap();
+    value["for_task_id"] = parent;
+    let error = state
+        .review_open(serde_json::from_value(value).unwrap(), Actor::User)
+        .unwrap_err();
+    assert!(error.contains("too deep"), "{error}");
+    assert!(state.deferred_work.is_none());
+}

@@ -21,11 +21,13 @@
 //!    before any of this runs; a conversation that could not be written must
 //!    not turn a landed change into a refused one.
 
+use super::comment_addressee::CommentAddressee;
 use super::TaskWrite;
 use crate::app::runtime::agents::endpoints::AddressedAgent;
 use crate::app::{AppState, PendingAgentTurn, TurnText};
 use crate::templates::{
-    fill, MESSAGE_TASK_CHANGED, MESSAGE_TASK_COMMENT, MESSAGE_TASK_COMMENT_ON_YOURS,
+    fill, MESSAGE_TASK_CHANGED, MESSAGE_TASK_COMMENT, MESSAGE_TASK_COMMENT_NOT_FOR_YOU,
+    MESSAGE_TASK_COMMENT_ON_YOURS,
 };
 use crate::thread::{TaskEnvelope, TaskNotice};
 use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, FINISHED_UNTRACK};
@@ -90,16 +92,16 @@ impl AppState {
             .as_ref()
             .and_then(crate::tracker::Assignee::agent_id)
             .map(str::to_string);
+        let addressee = self.comment_addressee(write, &notice);
         for agent_id in told {
-            // The line differs for the one agent that HOLDS the task: a
-            // comment on your own task is a question, and a comment on one
-            // you are watching is news. Everyone else gets the same words.
-            let body = notice_line(
+            let body = recipient_line(
                 &notice,
                 &write.task,
                 &who,
-                NoticeVoice::Agent {
-                    holds_it: holder.as_deref() == Some(&agent_id),
+                &agent_id,
+                Addressing {
+                    holder: holder.as_deref(),
+                    addressee: addressee.as_ref(),
                 },
             );
             if let Err(why) = self.deliver_notice(&agent_id, &envelope, &notice, &body) {
@@ -335,7 +337,7 @@ fn finishes(event: &TaskEvent) -> bool {
                 == Some(crate::tracker::DONE_STATUS))
 }
 
-fn notice_envelope(task: &Task) -> TaskEnvelope {
+pub(super) fn notice_envelope(task: &Task) -> TaskEnvelope {
     TaskEnvelope {
         task_id: task.id.clone(),
         number: task.number,
@@ -410,7 +412,9 @@ fn notice_of(write: &TaskWrite, actor_name: Option<String>) -> Option<TaskNotice
         | TaskEventKind::BranchKept
         | TaskEventKind::WorkspaceIdle
         | TaskEventKind::WorkspacePruned
-        | TaskEventKind::WorkspaceReclaimed => None,
+        | TaskEventKind::WorkspaceReclaimed
+        | TaskEventKind::SubtaskAdded
+        | TaskEventKind::SubtaskFinished => None,
         TaskEventKind::ReviewCompleted => Some(plain("completed the review")),
     };
     // A write that ended tracking is the last thing its former trackers
@@ -503,7 +507,9 @@ pub(in crate::app) fn notice_of_entry(entry: &crate::tracker::TimelineEntry) -> 
                 | TaskEventKind::BranchKept
                 | TaskEventKind::WorkspaceIdle
                 | TaskEventKind::WorkspacePruned
-                | TaskEventKind::WorkspaceReclaimed => None,
+                | TaskEventKind::WorkspaceReclaimed
+                | TaskEventKind::SubtaskAdded
+                | TaskEventKind::SubtaskFinished => None,
                 TaskEventKind::ReviewCompleted => Some(plain("completed the review")),
             }
         }
@@ -518,6 +524,55 @@ pub(in crate::app) fn notice_of_entry(entry: &crate::tracker::TimelineEntry) -> 
 pub(in crate::app) struct ActorWords {
     pub to_agent: String,
     pub to_reader: String,
+}
+
+/// Who a write's notice is addressed to: the task's holder, and the one
+/// agent a user comment is for (3.7).
+#[derive(Clone, Copy)]
+struct Addressing<'a> {
+    holder: Option<&'a str>,
+    addressee: Option<&'a CommentAddressee>,
+}
+
+/// One recipient's words. The line differs for the agent a comment is FOR:
+/// a comment on your own task is a question, and a comment on one you are
+/// watching is news. A user comment some other agent is to answer tells
+/// everyone else so, and that it is not theirs to answer.
+fn recipient_line(
+    notice: &TaskNotice,
+    task: &Task,
+    who: &ActorWords,
+    agent_id: &str,
+    addressing: Addressing,
+) -> String {
+    match addressing.addressee {
+        Some(addressee) if addressee.agent_id != agent_id => {
+            not_for_you_line(notice, task, &addressee.said_as)
+        }
+        Some(_) => notice_line(notice, task, who, NoticeVoice::Agent { holds_it: true }),
+        None => notice_line(
+            notice,
+            task,
+            who,
+            NoticeVoice::Agent {
+                holds_it: addressing.holder == Some(agent_id),
+            },
+        ),
+    }
+}
+
+/// A user comment told to a tracker it is not for: still woken, told who
+/// answers it.
+fn not_for_you_line(notice: &TaskNotice, task: &Task, addressee: &str) -> String {
+    let number = task.number.to_string();
+    fill(
+        MESSAGE_TASK_COMMENT_NOT_FOR_YOU,
+        &[
+            ("comment_id", notice.comment_id.as_deref().unwrap_or("")),
+            ("number", number.as_str()),
+            ("holder", addressee),
+        ],
+    )
 }
 
 /// Who the line is for.

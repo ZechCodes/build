@@ -135,6 +135,8 @@ fn materialized_counts_sessions_completion_match_pure_history_after_mutations() 
         ),
         (TaskEventKind::ReviewCompleted, serde_json::json!({})),
         (TaskEventKind::WorkspaceIdle, serde_json::json!({})),
+        (TaskEventKind::SubtaskAdded, serde_json::json!({})),
+        (TaskEventKind::SubtaskFinished, serde_json::json!({})),
         (TaskEventKind::Moved, serde_json::json!({"to":"done"})),
     ];
     for (i, (kind, payload)) in events.into_iter().enumerate() {

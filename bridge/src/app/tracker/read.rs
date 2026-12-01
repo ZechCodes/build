@@ -387,7 +387,7 @@ impl TaskReadContext {
                 let timeline = timelines.remove(&task.id).unwrap_or_default();
                 let task = self.read_task(source, task, &timeline, &rosters);
                 let mut row = views::read_task_json(project_id, &task, &timeline);
-                extend_task_summary(source, &task, &mut row)?;
+                extend_task_summary(source, &task, &mut row, Parent::Omit)?;
                 Ok(row)
             })
             .collect()
@@ -406,7 +406,7 @@ impl TaskReadContext {
         let timeline = source.load_tracker_timeline(&task_id).stored()?;
         let task = self.read_task(source, task, &timeline, &Default::default());
         let mut answer = views::task_with_timeline_json(&project, &task, &timeline);
-        extend_task_summary(source, &task, &mut answer["task"])?;
+        extend_task_summary(source, &task, &mut answer["task"], Parent::Include)?;
         let (linked_reviews, truncated) = source
             .load_linked_review_summaries(&task.project_path, &task.id)
             .stored()?;
@@ -488,10 +488,19 @@ impl TaskReadContext {
     }
 }
 
+/// Whether a read carries the parent digest. Task detail does, so the page
+/// paints its breadcrumb from its own cache; list rows do not.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Parent {
+    Include,
+    Omit,
+}
+
 pub(super) fn extend_task_summary(
     source: &impl TaskReadSource,
     task: &Task,
     row: &mut Value,
+    parent: Parent,
 ) -> Result<(), String> {
     #[cfg(test)]
     let _phase = crate::timing::phase_samples::phase("task.summary");
@@ -508,15 +517,17 @@ pub(super) fn extend_task_summary(
     if let Some(cursor) = page.next_cursor {
         row["dependencies"]["blocks_next_cursor"] = json!(cursor);
     }
-    extend_subtasks(source, task, row)?;
+    extend_subtasks(source, task, row, parent)?;
     extend_assignment(source, &task.id, row)
 }
 
-/// The child counts and the same-project parent digest (Tasks Spec §3.7).
+/// The child counts and, on detail, the same-project parent digest (Tasks
+/// Spec §3.7).
 fn extend_subtasks(
     source: &impl TaskReadSource,
     task: &Task,
     row: &mut Value,
+    parent: Parent,
 ) -> Result<(), String> {
     let digest = source
         .task_subtask_digest(&task.project_path, &task.id)
@@ -524,8 +535,8 @@ fn extend_subtasks(
     if let Some(subtasks) = digest.subtasks {
         row["subtasks"] = subtasks;
     }
-    if let Some(parent) = digest.parent {
-        row["parent"] = parent;
+    if let Some(digest) = digest.parent.filter(|_| parent == Parent::Include) {
+        row["parent"] = digest;
     }
     Ok(())
 }

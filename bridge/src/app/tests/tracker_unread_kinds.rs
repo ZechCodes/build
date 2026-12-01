@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 /// Every kind there is. The predicate's match is exhaustive, so a new kind
 /// cannot compile without a decision; this list puts each one in the table.
-const EVERY_KIND: [TaskEventKind; 19] = [
+const EVERY_KIND: [TaskEventKind; 21] = [
     TaskEventKind::Created,
     TaskEventKind::Assigned,
     TaskEventKind::Unassigned,
@@ -33,6 +33,8 @@ const EVERY_KIND: [TaskEventKind; 19] = [
     TaskEventKind::WorkspacePruned,
     TaskEventKind::WorkspaceReclaimed,
     TaskEventKind::ReviewCompleted,
+    TaskEventKind::SubtaskAdded,
+    TaskEventKind::SubtaskFinished,
 ];
 
 const COUNTED: [TaskEventKind; 6] = [

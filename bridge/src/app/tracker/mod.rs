@@ -22,6 +22,7 @@ pub(crate) mod sync_scopes;
 mod sync_tests;
 pub(in crate::app) use attachments::read_task_attachment;
 mod closure_context;
+mod comment_addressee;
 mod comments;
 mod completion_authority;
 pub(in crate::app) use completion_authority::{
@@ -58,6 +59,7 @@ mod reminder;
 mod reviews;
 mod said;
 mod selections;
+mod subtask_notices;
 mod summaries;
 mod tools;
 mod tracking;
@@ -546,6 +548,7 @@ impl AppState {
         // A failed conversation write cannot turn a durable task change into
         // a refusal.
         self.notify_trackers(write);
+        self.tell_parent_when_required_done(write);
         self.push_task_news(write);
         self.say_what_the_agent_did(write);
     }

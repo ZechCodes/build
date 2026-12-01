@@ -109,6 +109,9 @@ impl AppState {
             store
                 .validate_review_for_task(&project_path, params.for_task_id.as_deref())
                 .map_err(errors::opening_selection)?;
+            if let Some(parent_id) = params.for_task_id.as_deref() {
+                self.check_new_child_placement(&project_path, &actor, parent_id)?;
+            }
         }
         // A lost-response retry keeps the author captured on its first opening.
         let author = match &existing {

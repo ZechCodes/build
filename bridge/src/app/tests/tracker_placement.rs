@@ -11,12 +11,17 @@ use super::tracker_tools::{call, coding_agent};
 use super::*;
 use crate::mcp::DoneServer;
 
-type Who = (String, String);
+pub(super) type Who = (String, String);
 
 /// One MCP tool call as a harness frames it, parsed by the server the agent
 /// is shown and run against the app. A frame the parser refuses answers its
 /// reply text as the error.
-fn mcp(state: &mut AppState, who: &Who, tool: &str, arguments: Value) -> Result<Value, String> {
+pub(super) fn mcp(
+    state: &mut AppState,
+    who: &Who,
+    tool: &str,
+    arguments: Value,
+) -> Result<Value, String> {
     let frame = json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": tool, "arguments": arguments }
@@ -55,7 +60,7 @@ fn update(state: &mut AppState, params: Value) -> Value {
     answered["result"]["task"].clone()
 }
 
-fn quiet_device(state: &mut AppState) {
+pub(super) fn quiet_device(state: &mut AppState) {
     let set = state.handle(req(
         "settings.set",
         json!({ "watch_agent_filed_tasks": false }),

@@ -135,3 +135,33 @@ fn task_detail_names_its_parent_and_counts_its_children() {
     assert_eq!(got["result"]["task"]["subtasks"]["required"], 1);
     assert!(got["result"]["task"].get("parent").is_none());
 }
+
+/// The parent digest is a detail field: the breadcrumb paints from the task's
+/// own cached detail, so full list rows do not carry it (S2 review m3).
+#[test]
+fn full_list_rows_leave_the_parent_digest_to_task_detail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let (_home, mut state, project) = tracked(&root);
+    let parent = id_of(&filed(&mut state, &project, "the ask"));
+    let piece = create(
+        &mut state,
+        json!({"project_id":project,"title":"piece","parent_task_id":parent}),
+    );
+    let page = list(&mut state, json!({"project_id":project}));
+    let row = page["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(piece))
+        .cloned()
+        .expect("the child is listed");
+    assert!(row.get("parent").is_none(), "{row:?}");
+    assert_eq!(row["links"]["parent_task_id"], json!(parent));
+    let detail = state.handle(req(
+        "tasks.get",
+        json!({"task_id":piece,"timeline_paged":true,"limit":20}),
+    ));
+    assert_eq!(detail["ok"], true, "{detail:?}");
+    assert_eq!(detail["result"]["task"]["parent"]["id"], json!(parent));
+}

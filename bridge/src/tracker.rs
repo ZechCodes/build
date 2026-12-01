@@ -11,7 +11,7 @@
 
 pub mod placement;
 pub(crate) mod summary;
-pub use placement::{ParentChange, Placement};
+pub use placement::{record_parent_move, ParentChange, Placement};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -721,6 +721,15 @@ pub enum TaskEventKind {
     /// `parent_task_id` (an id, or null for top-level) with
     /// `from_parent_task_id` when it left a parent, and `later`.
     Placed,
+    /// On the parent: a task was put under it (#1217). Payload
+    /// `{task_id, number, later}`. Written in the child's transaction; not
+    /// unread and no tracker notice, so a watched parent does not light up
+    /// for each child.
+    SubtaskAdded,
+    /// On the parent: a child reached Done or was closed (#1217). Payload
+    /// `{task_id, number, outcome: "done"|"closed"}`. Quiet like
+    /// `SubtaskAdded`.
+    SubtaskFinished,
 }
 
 impl TaskEventKind {
@@ -751,6 +760,8 @@ impl TaskEventKind {
             TaskEventKind::WorkspaceReclaimed => "workspace_reclaimed",
             TaskEventKind::ReviewCompleted => "review_completed",
             TaskEventKind::Placed => "placed",
+            TaskEventKind::SubtaskAdded => "subtask_added",
+            TaskEventKind::SubtaskFinished => "subtask_finished",
         }
     }
 }

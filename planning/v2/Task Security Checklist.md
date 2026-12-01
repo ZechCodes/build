@@ -1,7 +1,7 @@
 # Task implementation security checklist
 
-**Status:** 120/120 (12/12 controls verified)
-**Verified:** 2026-07-30; rows 11–12 2026-11-30 (#1218, #1220)
+**Status:** 130/130 (13/13 controls verified)
+**Verified:** 2026-07-30; rows 11–13 2026-11-30 (#1218, #1220, #1222)
 
 Task body checklist edits re-verified 2026-10-03 (#347): the SPA uses the existing
 authenticated `tasks.update` body write with optional `expected_body_hash`,
@@ -37,8 +37,9 @@ This checklist covers the security boundary changed by the Task final-repair wor
 | 10 | Repository scanners are clean | 10/10 | `semgrep --config auto .` (0 blocking findings); Gitleaks full-history scan (0 leaks) |
 | 11 | `parent_task_id` from `tasks.create`, `tasks.update`, `create_task`, `place_task` and `link_task` goes through the one `link_parent` check (same project, not itself, no cycle, depth ≤ 20) inside the app-locked task write; `null` detaches only a task the caller may already write (MCP: the caller's project) | 10/10 | `tracker_placement::every_entry_refuses_self_cycle_foreign_and_unknown_parents` (self, cycle, foreign-project and unknown parents through RPC create/update and MCP `create_task`/`place_task`/`link_task`; a foreign `place_task` target reads as unknown); `rpc_update_places_moves_detaches_and_marks_later` |
 | 12 | Sub-task aggregates and the `top_level`, `parent_task_id` and `later` list selectors are scoped by `project_key` and the child index: a parent counts only its own project's children (a seek down `tracker_tasks_by_parent`), the `parent` digest names only a same-project parent, and a `parent_task_id` selector naming another project's task returns an empty page, not its children | 10/10 | `query_subtasks::parent_selector_and_aggregate_are_scoped_to_the_project`, `subtask_digest_names_the_same_project_parent_only`; `subtasks_cost_tests::parent_aggregate_refresh_is_a_child_index_seek_with_bounded_vm_steps` (other projects' rows naming the parent never count); `tracker_subtask_lists::another_projects_parent_lists_nothing` |
+| 13 | Choosing full vs not-for-you words per recipient keeps the existing actor exclusion and session-generation checks (`current_service_agent`, via `post_from_build_and_wake`): one notice per write, never to the actor; only the agent holder, or the current tracker a `reply_to` names, gets the full notice on a user comment | 10/10 | `tracker_comment_voice::a_reset_tracker_gets_the_not_for_you_notice_on_its_current_conversation` (reset conversation), `a_reply_to_a_trackers_comment_is_that_trackers_to_answer`, `a_reply_to_the_users_own_comment_is_still_the_holders`, `the_holder_gets_the_full_notice_and_other_trackers_are_told_it_is_not_theirs` (one notice per write), `with_no_agent_holding_it_every_tracker_gets_the_full_notice`; `tracker_subtask_events::the_parents_agent_is_not_told_what_it_did_itself` (actor exclusion on the all-required-done notice) |
 
-**Total: 120/120 (100%).**
+**Total: 130/130 (100%).**
 
 
 ## #522 extension — verified by C10 / #538

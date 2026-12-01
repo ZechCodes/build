@@ -20,6 +20,15 @@ pub(crate) struct TrackerTaskObservation {
     pub dependencies: DependencySummary,
     pub delivery: Option<DeliveryIntent>,
     pub blocks: DependentsPage,
+    /// The parent's `{id, number, title}`, for a sub-task's inbox row
+    /// (Sub-tasks Plan 3.6.3). Read in the same transaction as the task.
+    pub parent: Option<ParentDigest>,
+}
+
+pub(crate) struct ParentDigest {
+    pub id: String,
+    pub number: u64,
+    pub title: String,
 }
 
 impl ReadTransaction<'_> {
@@ -51,6 +60,20 @@ impl ReadTransaction<'_> {
         })
     }
 
+    fn parent_digest(&self, task: &Task) -> Result<Option<ParentDigest>, StoreError> {
+        let Some(parent_id) = task.links.parent_task_id.as_deref() else {
+            return Ok(None);
+        };
+        Ok(self
+            .load_tracker_task(parent_id)?
+            .filter(|parent| parent.project_path == task.project_path)
+            .map(|parent| ParentDigest {
+                id: parent.id,
+                number: parent.number,
+                title: parent.title,
+            }))
+    }
+
     fn tracker_task_neighbors(&self, task: &str) -> Result<BTreeSet<String>, StoreError> {
         let mut statement = self.connection().prepare(
             "SELECT task_id FROM tracker_task_dependencies WHERE waiting_on_task_id = ?1
@@ -70,6 +93,7 @@ impl ReadTransaction<'_> {
             dependencies: self.waiting_on_summary(&task.project_path, &task.id)?,
             delivery: self.current_delivery_intent(&task.id)?,
             blocks: self.waiting_on_blocks(&task.project_path, &task.id, 20, None)?,
+            parent: self.parent_digest(&task)?,
             task,
         })
     }

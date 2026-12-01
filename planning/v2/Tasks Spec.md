@@ -149,12 +149,22 @@ absent on a task with no children. Required children are direct, not later
 and not reviews; one closed short of Done leaves both required numbers.
 `later_open` counts later children still open and not Done, `reviews_open`
 review children still open and not Done, `asks_open` children whose asked
-Needs-you rule holds. `tasks.get` also carries
-`parent: {id, number, title, status}` when the parent is in the same project.
+Needs-you rule holds. `tasks.get` (whole or `timeline_paged`) also carries
+`parent: {id, number, title, status}` when the parent is in the same project;
+`tasks.list` rows do not (they carry `links.parent_task_id`).
 Summary lists (`tasks.list` with `summary: true`) and project sync scopes
 take three selectors: `top_level` (no parent and not later), `parent_task_id`
 (direct children; another project's task selects nothing) and `later`
 (later, open and not Done, parented or not).
+
+A child's writes add two events to its parent's timeline, with Build as the
+actor: `subtask_added` (`task_id`, `number`, `later`) when it comes to sit
+under the parent, and `subtask_finished` (`task_id`, `number`, `outcome`:
+`done` or `closed`) once per finish. They are quiet: not unread, not the
+inbox row's last event, and no tracker is told. When a required child's move
+to Done leaves every required child Done, the parent's agent assignee (unless
+it made the move) gets one notice, "All required sub-tasks of #N are done —
+move it on when it is."; the parent's column stays manual.
 
 `conversation_ids` holds conversation owner ids (`run-…`), which is what
 `agent.list`, `thread.page` and the rail are addressed by. A dispatch records
@@ -1283,6 +1293,9 @@ the multi-stage kind, which routes to another page. `anchor` and
 the conversation rows needs no special case. `muted` is always false, for the
 reason above. `unread` is a COUNT here where a work row sends a flag — a
 task's badge is how much has happened.
+
+A sub-task's row also carries `parent: {id, number, title}` when its parent is
+in the same project, and leaves it out otherwise.
 
 `last_event.text` is composed by the bridge, in the reader's voice of the same
 line #61 sends an agent: the same composer, two voices. The agent's line names

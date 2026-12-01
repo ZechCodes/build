@@ -183,6 +183,7 @@ fn publication_supersedes_legacy_review_atomically_and_retry_is_idempotent() {
         .connection()
         .execute_batch("DROP TRIGGER reject_published_opening")
         .unwrap();
+    let before = store.load_tracker_timeline(&work.id).unwrap();
     let published = store
         .publish_review_opening("/repo", "replacement", opening.version, snapshot(), &[])
         .unwrap();
@@ -210,6 +211,11 @@ fn publication_supersedes_legacy_review_atomically_and_retry_is_idempotent() {
     assert_eq!(store.load_tracker_timeline(&work.id).unwrap(), timeline);
     assert_eq!(store.load_tracker_task(&work.id).unwrap(), Some(work));
     assert_eq!(timeline.iter().filter(|entry| matches!(entry, crate::tracker::TimelineEntry::Event(event) if event.kind == crate::tracker::TaskEventKind::ReviewCompleted)).count(),1);
+    // Superseding adds the review child once, beside the completion (#1217).
+    assert_only_child_added(
+        &without_completions(&timeline[before.len()..]),
+        &opening.task,
+    );
 }
 
 #[test]
@@ -237,5 +243,53 @@ fn publication_preserves_a_legacy_review_that_was_already_completed() {
         .publish_review_opening("/repo", "replacement", opening.version, snapshot(), &[])
         .unwrap();
     assert_eq!(store.load_review(&work.id).unwrap().unwrap(), completed);
-    assert_eq!(store.load_tracker_timeline(&work.id).unwrap(), timeline);
+    let after = store.load_tracker_timeline(&work.id).unwrap();
+    assert_eq!(
+        after[..timeline.len()],
+        timeline[..],
+        "the completed legacy review's history is untouched"
+    );
+    // The replacement review only joins its work task as a child (#1217).
+    assert_only_child_added(&after[timeline.len()..], &opening.task);
+}
+
+fn assert_only_child_added(
+    entries: &[crate::tracker::TimelineEntry],
+    child: &crate::tracker::Task,
+) {
+    assert_eq!(
+        added_children(entries),
+        vec![(child.id.clone(), child.number)],
+        "the review child's subtask_added and nothing else"
+    );
+}
+
+fn without_completions(
+    entries: &[crate::tracker::TimelineEntry],
+) -> Vec<crate::tracker::TimelineEntry> {
+    entries
+        .iter()
+        .filter(|entry| !matches!(entry, crate::tracker::TimelineEntry::Event(event) if event.kind == crate::tracker::TaskEventKind::ReviewCompleted))
+        .cloned()
+        .collect()
+}
+
+/// The `subtask_added` events among `entries`, as (child id, number); fails
+/// on any other entry, so a publication adds the child and nothing else.
+fn added_children(entries: &[crate::tracker::TimelineEntry]) -> Vec<(String, u64)> {
+    entries
+        .iter()
+        .map(|entry| match entry {
+            crate::tracker::TimelineEntry::Event(event)
+                if event.kind == crate::tracker::TaskEventKind::SubtaskAdded
+                    && event.actor == Actor::Build =>
+            {
+                (
+                    event.payload["task_id"].as_str().unwrap().to_string(),
+                    event.payload["number"].as_u64().unwrap(),
+                )
+            }
+            other => panic!("only the review child's subtask_added, not {other:?}"),
+        })
+        .collect()
 }

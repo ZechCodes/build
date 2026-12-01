@@ -313,11 +313,13 @@ impl AppState {
         let Ok((project_id, task)) = self.tracker_task(&task_id) else {
             return Ok(answered);
         };
+        let mut watch_the_piece = wants_the_user_told(action);
         if to_the_top && task.links.parent_task_id.is_some() {
-            self.watch_the_top_instead(scope, &project_id, task, &mut answered);
-            return Ok(answered);
+            let watched_the_top =
+                self.watch_the_top_instead(scope, &project_id, task.clone(), &mut answered);
+            watch_the_piece = !watched_the_top || asks_on_the_piece(action);
         }
-        if !wants_the_user_told(action) {
+        if !watch_the_piece {
             return Ok(answered);
         }
         match self.set_watching_after(&project_id, task, true, scope.actor.clone(), baseline) {
@@ -334,14 +336,21 @@ impl AppState {
     ///
     /// The watch starts after the ancestor's latest entry: the write that
     /// asked landed on the piece, so nothing on the ancestor is news yet.
+    ///
+    /// A finished ask (Done or closed) the user is not already watching is
+    /// not reopened in their inbox for a piece's news: the answer is `false`
+    /// and the caller watches the piece itself.
     fn watch_the_top_instead(
         &mut self,
         scope: &TaskScope,
         project_id: &str,
         task: Task,
         answered: &mut Value,
-    ) {
+    ) -> bool {
         let watched = self.top_level_ancestor(task).and_then(|top| {
+            if !top.watched && is_finished(&top) {
+                return Ok(None);
+            }
             let baseline = self.latest_timeline_entry(&top)?;
             let top_id = top.id.clone();
             self.set_watching_after(
@@ -351,11 +360,18 @@ impl AppState {
                 scope.actor.clone(),
                 baseline.as_deref(),
             )
-            .map(|_| top_id)
+            .map(|_| Some(top_id))
         });
         match watched {
-            Ok(top_id) => answered["watched_task_id"] = json!(top_id),
-            Err(why) => eprintln!("show the top-level task to the user alongside the write: {why}"),
+            Ok(Some(top_id)) => {
+                answered["watched_task_id"] = json!(top_id);
+                true
+            }
+            Ok(None) => false,
+            Err(why) => {
+                eprintln!("show the top-level task to the user alongside the write: {why}");
+                true
+            }
         }
     }
 
@@ -974,10 +990,28 @@ fn wants_the_user_told(action: &BridgeAction) -> bool {
     }
 }
 
+/// A Done or closed task: an ask the user has seen finish.
+fn is_finished(task: &Task) -> bool {
+    task.state == crate::tracker::TaskState::Closed || task.status == crate::tracker::DONE_STATUS
+}
+
+/// Whether this write also asks the user something on the piece itself: a
+/// comment's `mention_user`. That watch stays on the piece beside the ask's.
+fn asks_on_the_piece(action: &BridgeAction) -> bool {
+    match action {
+        BridgeAction::TrackerCommentTask { mention_user, .. }
+        | BridgeAction::TrackerReviewCommentTask { mention_user, .. } => {
+            mention_user.unwrap_or(false)
+        }
+        _ => false,
+    }
+}
+
 /// Whether this write's `notify_user` is about the ask rather than the piece
 /// (#1217): on a sub-task it watches the top-level task instead. A question
-/// (`mention_user` on a comment) stays on the task it asks about; a filing
-/// that asks either way watches its top-level task too.
+/// (`mention_user` on a comment) stays on the task it asks about, and a
+/// comment that both tells and asks watches both (`asks_on_the_piece`); a
+/// filing that asks either way watches its top-level task too.
 fn watches_the_top(action: &BridgeAction) -> bool {
     match action {
         BridgeAction::TrackerCreateTask {
@@ -985,16 +1019,10 @@ fn watches_the_top(action: &BridgeAction) -> bool {
             mention_user,
             ..
         } => notify_user.unwrap_or(false) || mention_user.unwrap_or(false),
-        BridgeAction::TrackerCommentTask {
-            notify_user,
-            mention_user,
-            ..
+        BridgeAction::TrackerCommentTask { notify_user, .. }
+        | BridgeAction::TrackerReviewCommentTask { notify_user, .. } => {
+            notify_user.unwrap_or(false)
         }
-        | BridgeAction::TrackerReviewCommentTask {
-            notify_user,
-            mention_user,
-            ..
-        } => notify_user.unwrap_or(false) && !mention_user.unwrap_or(false),
         action => wants_the_user_told(action),
     }
 }

@@ -73,7 +73,8 @@ pub(super) fn fact_rows(table: &str) -> String {
             ({kind} IN ('assigned','unassigned','moved','closed','reopened','review_completed') OR
              ({kind}='created' AND json_extract(record,'$.mentions_user')=1 AND json_extract(record,'$.actor.kind')='agent'))");
         let activity = format!("NOT ({kind} IN ('blocked','unblocked','dispatch_deferred','dispatch_failed','dispatched',
-            'workspace_idle','workspace_pruned','workspace_reclaimed','branch_deleted','branch_kept') OR
+            'workspace_idle','workspace_pruned','workspace_reclaimed','branch_deleted','branch_kept',
+            'subtask_added','subtask_finished') OR
             ({kind} IN ('linked','unlinked') AND json_type(record,'$.payload.waiting_on') IS NOT NULL) OR
             ({kind}='tracked' AND {by}='assignment') OR {dispatch_move} OR
             ({kind}='untracked' AND {by}='finished'))");

@@ -167,8 +167,8 @@ describe("serialized canonical producer facts", () => {
 
   it("pins full list/get serialization of active intent state even for a null target", () => {
     const read = source("app/tracker/read.rs");
-    expect(read).toContain("extend_task_summary(source, &task, &mut row)?");
-    expect(read).toContain('extend_task_summary(source, &task, &mut answer["task"])?');
+    expect(read).toContain("extend_task_summary(source, &task, &mut row, Parent::Omit)?");
+    expect(read).toContain('extend_task_summary(source, &task, &mut answer["task"], Parent::Include)?');
     expect(read).toContain("extend_assignment(source, &task.id, row)");
     expect(read).toContain('"waiting" | "queued" | "provisioning" | "failed"');
     expect(read).toContain('"provisioning" => "queued"');

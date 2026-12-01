@@ -85,7 +85,7 @@ impl TaskReadContext {
             }
         }
         row["last_reviewed_snapshot_id"] = json!(page.last_reviewed_snapshot_id);
-        super::read::extend_task_summary(source, &task, &mut row)?;
+        super::read::extend_task_summary(source, &task, &mut row, super::read::Parent::Include)?;
         let (linked, truncated) = source
             .load_linked_review_summaries(&task.project_path, &id)
             .stored()?;

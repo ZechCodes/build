@@ -493,7 +493,9 @@ impl Task {
     }
 
     fn recorded_as_coordinator(&self, agent_id: &str) -> bool {
-        self.identities.get(agent_id).and_then(|identity| identity.project_role)
+        self.identities
+            .get(agent_id)
+            .and_then(|identity| identity.project_role)
             == Some(crate::project_roster::ProjectRole::Coordinator)
     }
 

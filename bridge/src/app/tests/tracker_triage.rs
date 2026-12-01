@@ -97,7 +97,13 @@ fn fixture() -> Fixture {
 impl Fixture {
     fn stage(&mut self, filer: &str, shape: impl FnOnce(&mut Task)) -> String {
         let filer = filer.to_string();
-        staged(&mut self.state, &self.store, &self.project_id, &filer, shape)
+        staged(
+            &mut self.state,
+            &self.store,
+            &self.project_id,
+            &filer,
+            shape,
+        )
     }
 
     /// Run the boot pass as a fresh store would: the store this fixture

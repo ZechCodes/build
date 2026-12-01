@@ -630,6 +630,25 @@ and `Tasks Spec.md` for what it lands.
   are in Later.
 - **Waits on:** S5 (so the Later list exists when items move there), and
   Zech's yes (decision 3).
+- **As built (#1232), departures:**
+  - The event shaping is on `Task` in `src/tracker.rs`
+    (`is_stray_agent_filing`, `triage_into_later`, `TRIAGE_PLACEMENT`),
+    beside `end_tracking`, not in `app/tracker/activity.rs`: the store step
+    runs off the app lock and cannot reach app code. The step itself is
+    `Store::triage_parentless_into_later`, called from `load_stored_tasks`
+    right after `end_tracking_on_finished_tasks`; both now share one
+    `once_per_store` marker helper.
+  - "The coordinator" is read from the store alone: any stored owner's
+    `pinned_agent_id`, or a creator the task's `identities` record with
+    `project_role: coordinator`. Either keeps the task on the board. A pin is
+    matched by id, not by project, so one project's coordinator filing in
+    another is not triaged.
+  - "No unread ask" is `attention_asked` in `tracker_task_query_facts`, the
+    fact S7's `asks_open` counts. In practice it implies watched or assigned
+    to the user, so it adds a safety check rather than new exclusions; the
+    test sets it directly to hold each check on its own.
+  - Tasks filed by Build, and tasks already in Later, are left alone, with
+    no event.
 
 ## 7. Zech's decisions
 

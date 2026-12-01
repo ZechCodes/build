@@ -534,6 +534,33 @@ and `Tasks Spec.md` for what it lands.
 - **Visible after:** the user can break a task down, see and promote later
   items.
 - **Waits on:** S5 (capability flip), S3 (event kinds).
+- **As built (#1228):**
+  - Files differ from the list above. The section lives in its own modules
+    (`taskSubtasksPage.js`, `taskSubtaskSectionRender.js`,
+    `taskSubtaskActions.js`), and the timeline words are in
+    `trackerSubtaskWords.js`. The Later tab is `trackerLaterView.js` /
+    `trackerLaterRender.js`, with a `later` view in `trackerPaneChrome.js`
+    and `router.js`. `trackerLinks.js`, `taskWorkReview.js` and
+    `taskActions.js` are unchanged.
+  - The section's reviews are the page's existing reviews row (the detail's
+    `linked_reviews`), moved from the header into the section when the
+    bridge has sub-tasks. Review children are left out of the required and
+    Later lists.
+  - Detach and Promote keep the child's row in every cached list and change
+    its fields. A write that is positive-only does not own list membership,
+    so the section and the Later tab drop the row by reading its fields.
+  - Add sub-task is not optimistic. A child cannot be drawn before the bridge
+    numbers it, so the answer is written into the lists as soon as it arrives.
+  - The section's progress bar counts the rows it draws once a child list
+    has been read. Before that it uses the detail's `subtasks` counts. Without
+    this, the bar kept the detail's stale count after each placement until
+    the next `tasks.get`.
+  - The Later tab is offered only on the project's Tasks pane. A workspace's
+    narrowed tab has no Later list of its own. The filter bar is hidden on
+    the tab, because status, label and assignee filters do not apply to the
+    `later` selector. The tab reads the project's whole cached list until
+    the `later: true` scoped list lands, and holds that scope only while it
+    is drawn.
 
 ### S7 — SPA: Needs you and inbox from the parent
 

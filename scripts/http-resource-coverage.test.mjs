@@ -479,8 +479,8 @@ const sourceFingerprintParts = {
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
   "core/taskReviewReclaim.js": ["39f9773b", "9fb74944", "f19e9d44", "8698c30d", "cbd907a0", "bde50825", "b8601ff9", "a2100184"],
   "core/taskReviewSupport.js": ["7662abfe", "2c9571c8", "e80a8333", "664118b2", "8979e6ea", "850fb345", "579648fd", "73103bee"],
-  // #1228: Mark later / Promote / Detach (tasks.update) and Add sub-task (tasks.create).
-  "core/taskSubtaskActions.js": ["47b07eb6", "12819914", "90be51c4", "8a1a6e17", "64fbdf57", "0318b613", "6f80ef20", "1f2aaa3b"],
+  // #1228: Mark later / Promote / Detach (tasks.update) and Add sub-task (tasks.create); a refusal re-reads the cached lists and summary (no RPC).
+  "core/taskSubtaskActions.js": ["ccfdfc3a", "bcf791f9", "7389396f", "7cdc0edf", "c69101b2", "51678b69", "3f98f9f2", "b6ed8c27"],
   "core/taskSummaryReader.js": ["a9ed4098", "48ff6f48", "9c6a8e42", "a99e8210", "e43a6187", "b3795253", "25a4a110", "65591e0c"],
   "core/taskView.js": ["547b447a", "1b089702", "8da986a0", "97cbffed", "86cd8be0", "dfabf680", "23671d54", "6ac7ef11"],
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],

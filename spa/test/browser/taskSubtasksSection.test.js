@@ -103,6 +103,10 @@ async function mountFixture(page, basePath) {
     await support.rememberSubtaskSupport(deviceId, { tasks: { subtasks: true, listSubtasks: true } });
     await reviewSupport.rememberReviewSupport(deviceId, { reviews: { forTask: true } });
     await cache.writeTasksRecord(deviceId, projectId, { tasks: structuredClone(tasks.map(counted)), columns });
+    // The parent's scoped list as its sync would have landed it (this
+    // harness runs no scoped sync): the section counts its rows from it.
+    const childParams = { project_id: projectId, parent_task_id: "p-1" };
+    await cache.writeTasksQueryRecord(deviceId, projectId, childParams, { tasks: structuredClone(listed(childParams).map(counted)), columns });
     for (const id of ["p-1", "c-43"]) {
       await cache.writeTaskRecord(deviceId, projectId, id, { task: structuredClone(detail(byId(id))), timeline: structuredClone(timelines[id]) });
     }

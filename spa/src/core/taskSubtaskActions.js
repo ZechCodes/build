@@ -22,7 +22,7 @@ import { contextFor, whenGreeted } from "./deviceContexts.js";
 import { tasksAddress, tasksQueryAddress, tasksRecord, writeTasksQueryRecord, writeTasksRecord } from "./trackerCache.js";
 import { nextTaskRead, noteWritten } from "./taskReadOrder.js";
 import { retireTaskContent } from "./taskContentAuthority.js";
-import { writeSummaryTask } from "./taskSummaryCache.js";
+import { summaryAddress, writeSummaryTask } from "./taskSummaryCache.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
 
 export const SUBTASK_UPDATE = "Build on this machine does not have sub-tasks yet. Update it to arrange them.";
@@ -30,11 +30,24 @@ export const SUBTASK_UNAVAILABLE = "This machine is unavailable. Try again when 
 
 const withParent = (task, parentId) => ({ ...task, links: { ...(task.links || {}), parent_task_id: parentId } });
 
+/** One field a press changes: what it asks, whether a row holds the press's
+ *  value (`holds`), and that field as it was on the row before (`was`). */
+const laterPlacement = (value) => ({
+  params: { later: value },
+  holds: (task) => (task?.later === true) === value,
+  was: (_task, before) => ({ later: before.later === true }),
+});
+const detachPlacement = {
+  params: { parent_task_id: null },
+  holds: (task) => Boolean(task) && !task.links?.parent_task_id,
+  was: (task, before) => ({ links: { ...(task.links || {}), parent_task_id: before.links?.parent_task_id ?? null } }),
+};
+
 /** What each press asks, and how the child's row reads once it is asked. */
 const PLACEMENTS = Object.freeze({
-  later: { params: { later: true }, patch: (task) => ({ ...task, later: true }) },
-  promote: { params: { later: false }, patch: (task) => ({ ...task, later: false }) },
-  detach: { params: { parent_task_id: null }, patch: (task) => withParent(task, null) },
+  later: { ...laterPlacement(true), patch: (task) => ({ ...task, later: true }) },
+  promote: { ...laterPlacement(false), patch: (task) => ({ ...task, later: false }) },
+  detach: { ...detachPlacement, patch: (task) => withParent(task, null) },
 });
 
 export const childListParams = (projectId, parentId) => ({ project_id: projectId, parent_task_id: parentId });
@@ -75,8 +88,21 @@ export function createSubtaskActions({ deviceId, projectId, parentId = null, lis
     return Promise.all([
       ...held.filter((list) => Array.isArray(list.held?.tasks))
         .map((list) => list.write(tasksRecord(rowsOf(list.held.tasks), list.held.columns, as))),
-      writeSummaryTask(scope, summary, as, options),
+      summary && writeSummaryTask(scope, summary, as, options),
     ]);
+  }
+
+  /** A refusal: re-read the lists and the summary as they are now, and put
+   *  back only the placed field, only on a row still holding the placed
+   *  value, so a pull or a later accepted placement since then stands. */
+  async function putBack(lists, childId, placement, before) {
+    const restoredAs = await noteWritten(lists.map((list) => list.address), [childId]);
+    const holding = (list) => placement.holds(list.held?.tasks?.find((task) => task.id === childId));
+    const current = (await readLists(lists)).filter(holding);
+    const restored = (task) => (task.id === childId ? { ...task, ...placement.was(task, before) } : task);
+    const summaryTask = (await readCached(summaryAddress(scope, childId)))?.value?.task;
+    const summary = placement.holds(summaryTask) ? { id: childId, ...placement.was(summaryTask, before) } : null;
+    await writeLists(current, childId, (rows) => retired(rows.map(restored), childId), summary, restoredAs);
   }
 
   async function send(method, sent) {
@@ -105,9 +131,7 @@ export function createSubtaskActions({ deviceId, projectId, parentId = null, lis
     try {
       return await send("tasks.update", { task_id: childId, ...placement.params });
     } catch (error) {
-      const restoredAs = await noteWritten(addresses, [childId]);
-      const was = { id: childId, later: child.later === true, links: child.links || {} };
-      await writeLists(held, childId, (rows) => retired(rows, childId), was, restoredAs);
+      await putBack(held, childId, placement, child);
       throw error;
     }
   }

@@ -1,9 +1,13 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
-import { captureLayout, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { captureLayout, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { mountSelectSurface, openSelectDisclosures, SELECT_SOURCES, SELECT_SURFACES } from "./selectSurfaces.mjs";
 import { settled } from "./chatMenuSeed.mjs";
+
+let session;
+beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
+afterAll(async () => { await session?.close(); });
 
 it("covers every production module that renders a native select", () => {
   const root = fileURLToPath(new URL("../../src/", import.meta.url));
@@ -153,13 +157,15 @@ async function assertOpenPicker(page, surface) {
 
 for (const theme of ["light", "dark"]) {
   it(`styles every native select surface and its open picker without overflow at 320px in ${theme}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
-      const origin = new URL(page.url()).origin;
+    await session.withPage(async ({ page, basePath }) => {
+      let appRequests = 0;
+      page.on("request", (request) => {
+        if (new URL(request.url()).pathname === `${basePath}src/app.js`) appRequests += 1;
+      });
       const failures = [];
       for (const surface of SELECT_SURFACES) {
         try {
-          await page.goto(`${origin}${basePath}src/styles.css`);
-          await mountSelectSurface(page, basePath, surface.name, theme);
+          await mountSelectSurface(page, basePath, surface.name, theme, { preserveDocument: true });
           // Disclosures must look right both before and after the reader opens them.
           await assertClosedSelects(page, surface.name);
           await openSelectDisclosures(page);
@@ -172,15 +178,24 @@ for (const theme of ["light", "dark"]) {
           await assertOpenPicker(page, surface.name);
         } catch (error) {
           failures.push(`${surface.name}: ${error.message}`);
+        } finally {
+          await page.evaluate(async () => {
+            const { feed } = window.__layoutModules ?? {};
+            await window.__selectDispose?.();
+            delete window.__selectDispose;
+            feed?.stopFeed();
+            for (const deviceId of ["select-device", "menu-device"]) feed?.dropFeedDevice(deviceId);
+          });
         }
       }
       expect(failures).toEqual([]);
+      expect(appRequests, "one app module graph per theme").toBe(1);
     }, { width: 320, height: 844 });
   }, 180_000);
 }
 
 it("keeps a real device mode selection keyboard operated and sends the same change", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountSelectSurface(page, basePath, "device settings", "dark");
     const mode = page.locator('#agentmode-claude');
     await mode.focus();
@@ -199,7 +214,7 @@ it("keeps a real device mode selection keyboard operated and sends the same chan
 }, 30_000);
 
 it("keeps the chevron visible with long selected device and model labels", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountSelectSurface(page, basePath, "local settings", "dark");
     const label = "A very long selected label with workspace, model, provider and capability details that must remain readable in the picker";
     await page.evaluate((label) => {
@@ -217,7 +232,7 @@ it("keeps the chevron visible with long selected device and model labels", async
 }, 30_000);
 
 it("keeps the native fallback themed, keyboard usable, and 16px on a phone", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     // Exercise the same CSS fallback branch in Chromium without relying on a
     // second browser installation. Its native option popup remains native.
     await page.route("**/src/styles.css", async (route) => {

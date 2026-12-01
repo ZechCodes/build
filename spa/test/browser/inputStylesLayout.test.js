@@ -1,15 +1,23 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
-import { captureLayout, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { captureLayout, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { mountInputSurface, INPUT_SURFACES, INPUT_SOURCES, INPUT_NONVISUAL_SOURCES, INPUT_TOGGLE_SOURCES, INPUT_RANGE_SOURCES, INPUT_FILE_SOURCES, INPUT_RADIO_SOURCES } from "./inputSurfaces.mjs";
 import { settled } from "./chatMenuSeed.mjs";
 
+let session;
+beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
+afterAll(async () => { await session?.close(); });
+
 it("inventories every input/textarea source and explicitly lists separate checkbox, radio, range and file controls", () => {
   const root = fileURLToPath(new URL("../../src/", import.meta.url));
-  const sources = readdirSync(root, { recursive: true }).filter((file) => file.endsWith(".js"));
-  const renders = (pattern) => sources.filter((file) => readFileSync(`${root}${file}`, "utf8").split("\n")
-    .some((line) => !/^\s*(?:\/\/|\*)/.test(line) && pattern.test(line))).sort();
+  const sources = readdirSync(root, { recursive: true }).filter((file) => file.endsWith(".js"))
+    .map((file) => ({
+      file,
+      lines: readFileSync(`${root}${file}`, "utf8").split("\n").filter((line) => !/^\s*(?:\/\/|\*)/.test(line)),
+    }));
+  const renders = (pattern) => sources.filter(({ lines }) => lines.some((line) => pattern.test(line)))
+    .map(({ file }) => file).sort();
   const inventory = { ...INPUT_SOURCES, ...INPUT_NONVISUAL_SOURCES, ...INPUT_TOGGLE_SOURCES, ...INPUT_RANGE_SOURCES, ...INPUT_FILE_SOURCES, ...INPUT_RADIO_SOURCES };
   expect(renders(/<(?:input|textarea)\b|createElement\(["'](?:input|textarea)["']\)/)).toEqual(Object.keys(inventory).sort());
   expect(renders(/<input\b[^>]*type=["']checkbox["']/)).toEqual(Object.keys(INPUT_TOGGLE_SOURCES).sort());
@@ -101,7 +109,7 @@ async function assertTextControls(page, surface) {
 for (const width of [320, 1280]) {
   for (const theme of ["light", "dark"]) {
     it(`matches every mounted input and textarea to shared field tokens at ${width}px in ${theme}`, async () => {
-      await withLayoutPage(async ({ page, basePath }) => {
+      await session.withPage(async ({ page, basePath }) => {
         let navigations = 0;
         let appRequests = 0;
         page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations += 1; });
@@ -135,7 +143,7 @@ for (const width of [320, 1280]) {
 }
 
 it("styles text-like types and focus/disabled states while retaining native editing and selection", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     // Compare settled paint, independently of the field transition clock.
     await page.emulateMedia({ reducedMotion: "reduce" });
     const types = ["text", "search", "url", "email", "password", "tel", "number"];
@@ -184,7 +192,7 @@ it("styles text-like types and focus/disabled states while retaining native edit
 }, 30_000);
 
 it("keeps production rail composer growth, capping, shrinkage and parent focus treatment", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountInputSurface(page, basePath, "new conversation", "dark");
     const input = page.locator(".rail-composer textarea");
     await input.fill("Short reply");

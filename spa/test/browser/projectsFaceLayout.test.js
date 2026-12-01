@@ -1,7 +1,11 @@
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { writeFile } from "node:fs/promises";
-import { withLayoutPage } from "./layoutHarness.mjs";
+import { openLayoutSession } from "./layoutHarness.mjs";
 import { inspectProjectsFace, inspectActiveBlock, mountProjectsFace, openRecent, settleTheme, hoverRecentRow, useProductionStyles } from "./projectsFaceSeed.mjs";
+
+let session;
+beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
+afterAll(async () => { await session?.close(); });
 
 // The project name's left edge, as #514 measured it less #1215's 4px: every child of a block
 // stands on it (#516).
@@ -104,7 +108,7 @@ for (const { label, width, height, hasTouch } of [
   { label: "phone", width: 390, height: 844, hasTouch: true },
 ]) {
   it(`orders active project streaks ahead of quiet projects with only the selected block filled on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountProjectsFace(page, basePath);
       for (const theme of ["light", "dark"]) {
         await settleTheme(page, theme);
@@ -132,7 +136,7 @@ for (const { label, width, height, hasTouch } of [
   }, 60_000);
 
   it(`indents each project's Recent into its content column on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountProjectsFace(page, basePath);
       await page.evaluate(() => window.__layoutModules.view.setInboxView("inbox"));
       const ungrouped = page.locator("#inbox-list > .inbox-recent > .inbox-recent-toggle");
@@ -171,7 +175,7 @@ for (const { label, width, height, hasTouch } of [
   }, 60_000);
 
   it(`stands a block's rows and Recent on one content column on ${label} (#516)`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountProjectsFace(page, basePath);
       await openRecent(page, "projects-review/build");
       const block = await inspectActiveBlock(page);
@@ -184,7 +188,7 @@ for (const { label, width, height, hasTouch } of [
   }, 60_000);
 
   it(`keeps a quiet row's name readable beside its facts on ${label} (#516)`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountProjectsFace(page, basePath);
       await openRecent(page, "projects-review/build");
       const quiet = (await inspectActiveBlock(page)).rows.find((row) => row.facts);
@@ -197,7 +201,7 @@ for (const { label, width, height, hasTouch } of [
   }, 60_000);
 
   it(`keeps every right-edge control on one column on ${label} (#516)`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountProjectsFace(page, basePath);
       await openRecent(page, "projects-review/build");
       const block = await inspectActiveBlock(page);
@@ -216,7 +220,7 @@ for (const { label, width, height, hasTouch } of [
   }, 60_000);
 
   it(`lets the active block own its head, Recent and resting rows on ${label} (#516)`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mountProjectsFace(page, basePath);
       await openRecent(page, "projects-review/build");
@@ -254,7 +258,7 @@ for (const { label, width, height, hasTouch } of [
   for (const theme of ["light", "dark"]) {
     for (const emptyLive of [false, true]) {
       it(`has no rail or panel seam through the active and folded block on ${label} ${theme}, empty live=${emptyLive} (#540)`, async () => {
-        await withLayoutPage(async ({ page, basePath }) => {
+        await session.withPage(async ({ page, basePath }) => {
           await page.emulateMedia({ reducedMotion: "reduce" });
           await mountProjectsFace(page, basePath, { standing: true, emptyLive });
           await useProductionStyles(page);
@@ -300,7 +304,7 @@ for (const { label, width, height, hasTouch } of [
 
   for (const theme of ["light", "dark"]) {
     it(`visibly darkens standing, resting, ungrouped and head hover on ${label} ${theme} (#540)`, async () => {
-      await withLayoutPage(async ({ page, basePath }) => {
+      await session.withPage(async ({ page, basePath }) => {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await mountProjectsFace(page, basePath, { standing: true });
         await useProductionStyles(page);
@@ -339,7 +343,7 @@ for (const { label, width, height, hasTouch } of [
   }
 
   it(`keeps all block insets in padding and a folded block filled on ${label} (#540)`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountProjectsFace(page, basePath);
       await openRecent(page, "projects-review/build");
       const margins = await page.locator(".inbox-project.active")
@@ -359,7 +363,7 @@ for (const { label, width, height, hasTouch } of [
   }, 60_000);
 
   it(`keeps standing and hover fills under the production stylesheet order on ${label} (#540)`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mountProjectsFace(page, basePath, { standing: true });
       await openRecent(page, "projects-review/build");
@@ -385,7 +389,7 @@ for (const { label, width, height, hasTouch } of [
   }, 60_000);
 
   it(`keeps the full-width Recent heading's focus ring inside the rail on ${label} (#516)`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountProjectsFace(page, basePath);
       await openRecent(page, "projects-review/build");
       const toggle = page.locator('[data-recent-toggle="projects-review/build"]');
@@ -414,7 +418,7 @@ for (const { label, width, height, hasTouch } of [
 }
 
 it("includes the phone safe area in the block's single inset (#540)", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     const session = await page.context().newCDPSession(page);
     await session.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: 20 } });
     await mountProjectsFace(page, basePath);

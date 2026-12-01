@@ -1232,8 +1232,8 @@ mod tests {
 
     /// Every template that carries the task tools carries the same three rules
     /// about when to reach for them: file and assign rather than message, file
-    /// and self-assign to plan your own work, and ask on the task you were
-    /// handed. One note, appended by `coding_template` and to the project
+    /// each task where it goes (an ask, a sub-task, or later), and ask on the
+    /// task you were handed. One note, appended by `coding_template` and to the project
     /// agent's prompt, so the coding surface and the project surface cannot
     /// come to say different things.
     #[test]
@@ -1245,10 +1245,17 @@ mod tests {
                 // Rule 1: a brief is a task, not a message.
                 "Anything beyond a quick question or a one-line correction gets a task",
                 "a brief sent as a message is a brief only its reader has",
-                // Rule 2: plan your own work on the board.
-                "Use Build tasks to plan your OWN work too.",
-                "file a Build task for it with `create_task`",
-                "assign it to yourself, and update its column and assignee when those change",
+                // Rule 2: where a task goes (#1217 S4).
+                "**Where tasks go.** One direct ask from the user is one top-level task.",
+                "Everything that serves it is a sub-task under it (`parent_task_id`).",
+                "Something non-essential is `later`: under its task when it belongs to one, parentless otherwise; it stays out of the board's top-level view until someone promotes it with `place_task`.",
+                "Plan your own multi-step work as sub-tasks of the task you hold, assigned to yourself.",
+                "File nothing for a step you finish this turn.",
+                "When you are not sure whether something is an ask, it is a sub-task or later.",
+                "when the user asks you directly in your thread and no task holds it yet, file it with `later: false`",
+                "**Who answers.** When the user comments on a task an agent holds, that agent answers.",
+                "**Reaching the user.** The user follows top-level asks.",
+                "`notify_user` on a sub-task watches its top-level task instead, unless that task is finished.",
                 // Rule 3: ask where both readers are.
                 "When a task came from outside this conversation, ask ON the task.",
                 "not this thread and not a message to whoever assigned it",
@@ -1263,10 +1270,31 @@ mod tests {
                 "Move an ordinary finished task to Done with `move_task`; this also closes an open review as",
                 "“Marked done”, attributed to whoever made that move",
                 "Hand work off by ASSIGNING the task, not by messaging.",
-                "File a Build task for follow-up work you find and do not do.",
+                "Assign yourself any task you pick up that nobody handed you, too",
             ] {
                 assert!(text.contains(kept), "{name} dropped an older rule: {text}");
             }
+            // The two rules "Where tasks go" replaced.
+            for replaced in [
+                "Use Build tasks to plan your OWN work too.",
+                "File a Build task for follow-up work you find and do not do.",
+            ] {
+                assert!(!text.contains(replaced), "{name} still says {replaced:?}");
+            }
+        }
+    }
+
+    /// The coordinator files one top-level task per direct ask and puts a
+    /// review under the work it reviews (#1217 S4).
+    #[test]
+    fn the_project_agent_files_one_ask_and_reviews_as_its_sub_tasks() {
+        let text = collapse_whitespace(&Templates::default().project_agent);
+        for sentence in [
+            "File one top-level task per direct ask the user gives you; break it into sub-tasks you assign.",
+            "A review of a task is its sub-task: open it with `open_review` and `for_task_id`, never as a separate top-level task.",
+            "A sub-task that only carries the `review` label counts as a required sub-task.",
+        ] {
+            assert!(text.contains(sentence), "{sentence:?}: {text}");
         }
     }
 

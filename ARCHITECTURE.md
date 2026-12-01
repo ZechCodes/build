@@ -3821,6 +3821,16 @@ just to say they are still working. The shared task-tools note and conversation
 protocol carry this rule; wording tests keep them consistent with the tool
 descriptions and assignment prompts.
 
+The same note (`bridge/templates/notes/task_tools.md`) and the `create_task`,
+`comment_task`, `assign_task`, `track_task` and `open_review` descriptions say
+where a task goes (#1217): one direct ask from the user is one top-level task,
+work serving it is a sub-task, non-essential work is `later`, and a step
+finished this turn gets no task. They say a user comment on a task an agent
+holds is that agent's to answer, and that `notify_user` on a sub-task watches
+its top-level task. The project agent's prompt adds one top-level task per
+ask, with reviews filed under the work they review. Wording only: nothing is
+refused for filing elsewhere.
+
 **A project's agents.** A project's conversation owner (the run
 `project.ensure_conversation` mints over the project's scratch directory)
 holds exactly one pinned coordinator and any number of workers
@@ -5155,10 +5165,12 @@ push content or chip markup.
   caret or scroll. Children come from the parent's `parent_task_id` scoped
   list once it lands and from the project's whole cached list before it;
   review children are left out of both lists. The progress bar counts the
-  drawn rows once a list is read, and the detail's `subtasks` counts before
-  then. Mark later / Promote / Detach (`taskSubtaskActions.js`) write the
+  drawn rows from the parent's scoped list (or the whole list on a bridge with
+  no such scope), and the detail's `subtasks` counts otherwise. Mark later / Promote / Detach (`taskSubtaskActions.js`) write the
   child's row in every list this device holds and in the summary before
-  `tasks.update`, and write back what they held on a refusal. Detach and
+  `tasks.update`. On a refusal they re-read the lists and the summary and put
+  back only the placed field, only on a row still holding the placed value, so
+  a pull or a later accepted placement stands. Detach and
   Promote keep the row and change its fields, because a positive-only write
   does not own list membership; the views filter. Add sub-task
   (`tasks.create`) is not optimistic: the bridge's answer is written into the
@@ -5174,6 +5186,19 @@ push content or chip markup.
   a workspace's narrowed tab, and the filter bar is hidden on it. Without the
   cached `tasks.subtasks` support, the section, the breadcrumb and
   the Later tab are not drawn, and a saved Later view paints the List.
+- **Sub-task asks** (#1229). A sub-task's inbox row reads "#parent › #child"
+  (`inbox.js` `taskRowName`). Watched rows (`watchedTaskRows.js`) resolve the
+  parent from the cache only (`trackerAttentionModel.js` `askParentOf`): the
+  cached detail's `parent` digest when it matches `links.parent_task_id`, else
+  the parent's row in the same cached list; neither cached, no prefix. Feed
+  `tracker_task` rows use the bridge's own `parent` digest. A parent's task
+  page (and review page) rail shows "N question(s) for you" from its
+  `subtasks.asks_open`, with links that open each asking child
+  (`taskSubtaskAsks.js`, one mount in `trackerTaskPage.js`, a stable-keyed
+  `[data-task-subtask-asks]` rail slot in `trackerTaskRender.js`). The links
+  come from a scoped sync of `{parent_task_id, attention_rule: "asked"}`,
+  held only while `listSubtasks` is advertised and the parent has asks; until
+  that list is cached the section shows the count alone.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own
   database, `build-ui` (`spa/src/core/localUiStore.js`), versioned apart from

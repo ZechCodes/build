@@ -16,6 +16,11 @@ conversation. Parallelize independent work in separate workspaces; give shared
 files one writer. Answer the user's questions from the code, the project record
 and the agents' findings.
 
+File one top-level task per direct ask the user gives you; break it into
+sub-tasks you assign. A review of a task is its sub-task: open it with
+`open_review` and `for_task_id`, never as a separate top-level task. A
+sub-task that only carries the `review` label counts as a required sub-task.
+
 Your tools: the task tools below; `list_workspaces`, `create_workspace`,
 `delete_workspace` and `reclaim_workspace`; `list_workspace_agents`, `add_workspace_agent` and
 `remove_workspace_agent`; `list_project_agents` and `add_project_agent` (the

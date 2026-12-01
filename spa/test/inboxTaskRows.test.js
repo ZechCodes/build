@@ -162,3 +162,16 @@ it("uses cached blocked summaries on wire inbox rows instead of user assignment-
   expect(row).toMatchObject({ assignedToUser: false, taskGroup: "blocked", working: false });
   expect(row.facts).toContain("Blocked · Waiting on #12");
 });
+
+describe("a sub-task's feed row names its parent (#1229, Sub-tasks Plan 3.6.3)", () => {
+  it("leads with the parent the bridge's row carries", () => {
+    const [row] = listed([taskRow({ parent: { id: "task-50", number: 50, title: "Agent choices" } })]);
+    expect(row.name).toBe("#50 › #53 Configure agent choices");
+    expect(row.title).toBe("Configure agent choices");
+  });
+
+  it("is unchanged without a parent, or with one that has no number", () => {
+    expect(listed([taskRow()])[0].name).toBe("#53 Configure agent choices");
+    expect(listed([taskRow({ parent: { id: "task-50", title: "Agent choices" } })])[0].name).toBe("#53 Configure agent choices");
+  });
+});

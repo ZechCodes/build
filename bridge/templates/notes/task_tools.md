@@ -1,6 +1,6 @@
 Your project has a task board, and Build's task tools reach it: `list_tasks`,
 `get_task`, `create_task`, `comment_task`, `assign_task`, `move_task`,
-`close_task` and `link_task`. Reviews on those tasks have `get_review`,
+`close_task`, `link_task` and `place_task`. Reviews on those tasks have `get_review`,
 `read_review` and the workspace review tools described below. A Build task is a card on that board. It is not
 your harness's own task or todo list (TaskCreate, TodoWrite, update_plan): that
 one tracks the steps of this conversation, and nothing in it reaches the board.
@@ -107,24 +107,35 @@ conversation and starts it, and leaves a record on the task that a message does
 not: a brief sent as a message is a brief only its reader has. Assigning is what
 dispatching is here.
 
-Use Build tasks to plan your OWN work too. When what you have taken on is more
-than a single step, file a Build task for it with `create_task` — or one for
-each piece that could be worked independently — assign it to yourself, and
-update its column and assignee when those change.
-That is how the user sees what is in progress without opening this conversation,
-and it is how the plan outlives the session: one that lives only here is lost
-with it. Assign yourself any task you pick up that nobody handed you, too:
-assigning records the workspace and conversation you are working in onto the
-task, so what the work is and where it is happening stay together.
+**Where tasks go.** One direct ask from the user is one top-level task.
+Everything that serves it is a sub-task under it (`parent_task_id`).
+Something non-essential is `later`: under its task when it belongs to one,
+parentless otherwise; it stays out of the board's top-level view until
+someone promotes it with `place_task`. Plan your own multi-step work as
+sub-tasks of the task you hold, assigned to yourself. File nothing for a step
+you finish this turn. When you are not sure whether something is an ask, it is
+a sub-task or later. A
+parentless task filed by an agent other than the project's coordinator goes to
+Later: when the user asks you directly in your thread and no task holds it
+yet, file it with `later: false`. Assign yourself any task you pick up that
+nobody handed you, too: assigning records the workspace and conversation you
+are working in onto the task, so what the work is and where it is happening
+stay together.
+
+**Who answers.** When the user comments on a task an agent holds, that agent
+answers. Other trackers get a short notice that the comment is not for them
+and do not reply unless the user replied to their comment.
+
+**Reaching the user.** The user follows top-level asks. Leave `notify_user`
+off for sub-tasks: `notify_user` on a sub-task watches its top-level task
+instead, unless that task is finished. A question on a sub-task uses
+`mention_user` on that sub-task.
 
 When a task came from outside this conversation, ask ON the task. A question
 you need answered, a decision that is not yours, something you found that
 changes what was asked — `comment_task`, not this thread and not a message to
 whoever assigned it. The assigner and the user both read the task and the
 answer comes back there; asked anywhere else it reaches one of them at best.
-
-File a Build task for follow-up work you find and do not do. A task is cheap, and
-something you noticed and did not write down exists only in this conversation.
 
 `track_task` makes a task tell you when it moves: every later change to it
 arrives here as ONE LINE and starts your turn if you are idle. That line is a
@@ -153,8 +164,8 @@ already shows it. Ask when you need the user's decision or feedback, at the
 moment you need it: nothing is watched in advance. A task filed from something
 the user reported is not one they asked to follow. An inbox that fills with
 work nobody needs them on is one they stop reading. `create_task` and
-`comment_task` take both, and `assign_task` takes `notify_user`, so involving
-the user costs no extra call.
+`comment_task` take both, and `assign_task` and `place_task` take
+`notify_user`, so involving the user costs no extra call.
 
 Once the user is on a task (they filed it, commented on it, were asked on it,
 or asked to follow it), talk to them about it on the task with `comment_task`.

@@ -315,3 +315,45 @@ describe("waiting-on watched rows (#563)", () => {
     expect(list({ ...one, dependencies: { ...blocked, blocked: false } })).toMatchObject({ quiet: false, facts: "Assigned · Assigned to you" });
   });
 });
+
+describe("a sub-task's row names its parent (#1229, Sub-tasks Plan 3.6.3)", () => {
+  const agent = { kind: "agent", agent_id: "a1" };
+  const parentDigest = { id: "i-ask", number: 1217, title: "Sub-tasks", status: "in_progress" };
+  const child = (over = {}) => watched({ id: "i-child", number: 1220, title: "Board shows asks", read_through: "te-01",
+    links: { parent_task_id: "i-ask" }, ...over });
+  const asking = (task) => taskDetail({ ...task, parent: parentDigest }, [comment({ id: "tc-02", author: agent, mentions_user: true })]);
+  const narrow = (tasks, details) => watchedTaskEntries([{ ...source(tasks, details), askedOnly: true }]);
+
+  it("reads \"#parent › #child\" from the cached detail's parent", () => {
+    const one = child();
+    const [row] = narrow([one], new Map([[one.id, asking(one)]]));
+    expect(row).toMatchObject({ name: "#1217 › #1220 Board shows asks", title: "Board shows asks",
+      parent: { id: "i-ask", number: 1217, title: "Sub-tasks" }, facts: "Mentioned you",
+      route: { name: "trackerTask", taskId: "i-child" } });
+    expect(inboxRowHtml(row)).toContain("#1217 › #1220 Board shows asks");
+  });
+
+  it("finds the parent in the project's cached list before any detail is read", () => {
+    const ask = task({ id: "i-ask", number: 1217, title: "Sub-tasks" });
+    const [row] = rows([ask, child()]);
+    expect(row).toMatchObject({ taskId: "i-child", name: "#1217 › #1220 Board shows asks" });
+  });
+
+  it("follows the list when it moved the task since the detail was read", () => {
+    const moved = child({ links: { parent_task_id: "i-other" } });
+    const other = task({ id: "i-other", number: 9, title: "Elsewhere" });
+    const [row] = rows([moved, other], new Map([[moved.id, asking(child())]]));
+    expect(row.name).toBe("#9 › #1220 Board shows asks");
+    const detached = child({ links: {} });
+    expect(rows([detached], new Map([[detached.id, asking(child())]]))[0]).toMatchObject({
+      name: "#1220 Board shows asks", parent: null });
+  });
+
+  it("paints a parentless row, or one whose parent is not cached, exactly as before", () => {
+    const plain = watched({ id: "i-7", number: 7, title: "Wire 1.22" });
+    const orphan = child();
+    const listed = rows([plain, orphan]);
+    expect(listed.map((row) => [row.name, row.parent])).toEqual([["#7 Wire 1.22", null], ["#1220 Board shows asks", null]]);
+    expect(inboxRowHtml(listed[0])).toBe(inboxRowHtml({ ...listed[0], parent: undefined }));
+  });
+});

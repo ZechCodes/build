@@ -1172,7 +1172,7 @@ impl DoneServer {
         // Where a task sits (#1217), on the filing and on `place_task`.
         let later = json!({
             "type": "boolean",
-            "description": "Non-essential: the parent can be Done without it, and it waits in the project's Later list. Without a parent, keeps it off the main board. With no parent and no later, a task filed by the project's coordinator is top-level and one filed by any other agent goes to Later; the answer says where it went."
+            "description": "Non-essential: the parent can be Done without it. It stays out of the board's top-level view until someone promotes it with `place_task`."
         });
         let attachments = Self::agent_attachments_input_schema();
         let mut tools = vec![
@@ -1212,7 +1212,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "create_task",
-                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Two things it is for: work you have found and are NOT doing — a task is cheap, and something you noticed and did not write down exists only in this conversation — and work you ARE doing that runs to more than one step, filed and assigned to yourself so the user can see what is in progress without opening your conversation. It is filed, not started; assign it to start anyone on it, yourself included. mention_user asks; notify_user is only for a task the user asked to follow. Pass mention_user: true when the body asks the user for a decision or feedback, so it reaches Needs you until they read it; a question in the body alone does not. A task filed from something the user reported is not one they asked to follow.",
+                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Choose where it goes. A top-level task is one direct ask from the user: file one when the user asked for something and no task holds it yet. Work that serves an existing ask is a sub-task: pass `parent_task_id`. Something you noticed that nobody needs now is a later item: pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn; your own todo list is for that. With no parent, a task filed by the project's coordinator is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. It is filed, not started; assign it to start anyone on it, yourself included. On a sub-task, notify_user watches the top-level task instead, unless that task is finished. A question in the body alone does not ask the user; pass mention_user: true.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1245,7 +1245,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "comment_task",
-                "description": "Say something on a task. The task is where the user and the other agents look. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. When they write on it, reply there. A question asked in your thread is answered in your thread, even when it is about a task. The task is also where you ANSWER: a comment on a task you hold is a question, and it is answered here rather than in your own thread. The same goes for asking: a question about a task that came from outside your conversation goes here, because the assigner and the user both read the task and the answer comes back to you. When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back. Pass mention_user: true for a decision or feedback you need from the user now; it puts the task in Needs you until they read it. On a comment, notify_user is only for feedback you need from the user; leave it off for progress on a task the user follows, since watching already shows it. A question left only in the task body does not ask them.",
+                "description": "Say something on a task. When the user comments on a task an agent holds, that agent answers. If you only track it, you are woken with a short notice that the comment is not for you; leave the answer to the holder unless the user replied to your comment. The task is where the user and the other agents look. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. When they write on it, reply there. A question asked in your thread is answered in your thread, even when it is about a task. The task is also where you ANSWER: a comment on a task you hold is a question, and it is answered here rather than in your own thread. The same goes for asking: a question about a task that came from outside your conversation goes here, because the assigner and the user both read the task and the answer comes back to you. When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back. Pass mention_user: true for a decision or feedback you need from the user now; it puts the task in Needs you until they read it. On a comment, notify_user is only for feedback you need from the user; leave it off for progress on a task the user follows, since watching already shows it. On a sub-task, notify_user watches the top-level task instead, unless that task is finished. A question left only in the task body does not ask them.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1290,7 +1290,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "assign_task",
-                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own.",
+                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1321,7 +1321,7 @@ impl DoneServer {
                         "track": track,
                         "notify_user": {
                             "type": "boolean",
-                            "description": "Watch this task for the user. Off by default: pass true only when the user asked to follow it. A task filed from something the user reported is not one they asked to follow. Watching alone does not put it in Needs you or ask them for an answer. Assign it to kind=user to ask them directly, or use mention_user on create_task or comment_task."
+                            "description": "Watch this task for the user. Off by default: pass true only when the user asked to follow it. A task filed from something the user reported is not one they asked to follow. Watching alone does not put it in Needs you or ask them for an answer. Assign it to kind=user to ask them directly, or use mention_user on create_task or comment_task. On a sub-task it watches the top-level task instead, unless that task is finished."
                         }
                     },
                     "required": ["task_id", "assignee"]
@@ -1399,7 +1399,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "track_task",
-                "description": "Start hearing about a task. Every later change to it — a move, a comment, an assignment, an edit — arrives as a message in your conversation, and starts your turn if you are idle. Use it on a task you depend on or are collaborating around; you are tracked automatically on anything assigned to you. Your own changes are never echoed back to you. Tracking ends on its own when the task reaches Done or is closed: you hear that move or close, then nothing more, and reopening it does not bring you back. Track it again if you still want to hear about it after that.",
+                "description": "Start hearing about a task. Every later change to it — a move, a comment, an assignment, an edit — arrives as a message in your conversation, and starts your turn if you are idle. Use it on a task you depend on or are collaborating around; you are tracked automatically on anything assigned to you. Your own changes are never echoed back to you. Tracking ends on its own when the task reaches Done or is closed: you hear that move or close, then nothing more, and reopening it does not bring you back. Track it again if you still want to hear about it after that. A comment from the user on a task another agent holds arrives as a short notice that it is not for you; the holder answers it unless the user replied to your comment.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id.clone() },
@@ -3728,7 +3728,9 @@ mod tests {
                 (
                     "create_task",
                     text(&create["description"]),
-                    &[FLAG_SPLIT, REPORTED],
+                    // Each flag says its own rule: FLAG_SPLIT is on the
+                    // templates, REPORTED on create_task.notify_user.
+                    &[],
                 ),
                 (
                     "create_task.notify_user",
@@ -3910,6 +3912,112 @@ mod tests {
                 named(name)["inputSchema"]["properties"]["track"].is_null(),
                 "{name} offers a flag it cannot honour"
             );
+        }
+    }
+
+    /// Where a task goes (#1217 S4): an agent reading only the tool
+    /// descriptions knows an ask from a sub-task from a later item, when to
+    /// file nothing, where `notify_user` lands on a sub-task, and who answers
+    /// a user comment.
+    #[test]
+    fn task_descriptions_say_where_a_task_goes_and_who_answers() {
+        use crate::test_support::user_involvement::says;
+        for owner in ["agent-01H", "project-01H"] {
+            let tools = DoneServer::for_owner(owner).tools();
+            let tool = |name: &str| {
+                tools
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|tool| tool["name"] == name)
+                    .unwrap_or_else(|| panic!("{owner} offers {name}"))
+                    .clone()
+            };
+            let text = |value: &Value| value.as_str().unwrap().to_string();
+            let create = tool("create_task");
+            let place = tool("place_task");
+            let expectations: Vec<(&str, String, &[&str])> = vec![
+                (
+                    "create_task",
+                    text(&create["description"]),
+                    &[
+                        "A top-level task is one direct ask from the user",
+                        "Work that serves an existing ask is a sub-task: pass parent_task_id.",
+                        "pass later: true, with parent_task_id when it belongs to a task.",
+                        "File nothing for a step you will finish in this turn",
+                        "one filed by any other agent goes to Later unless you pass later: false; the answer says where it went.",
+                        "On a sub-task, notify_user watches the top-level task instead, unless that task is finished.",
+                    ],
+                ),
+                (
+                    "comment_task",
+                    text(&tool("comment_task")["description"]),
+                    &[
+                        "When the user comments on a task an agent holds, that agent answers.",
+                        "a short notice that the comment is not for you; leave the answer to the holder unless the user replied to your comment.",
+                        "On a sub-task, notify_user watches the top-level task instead",
+                    ],
+                ),
+                (
+                    "assign_task",
+                    text(&tool("assign_task")["description"]),
+                    &["Assigning a sub-task to an agent does not put it in front of the user."],
+                ),
+                (
+                    "assign_task.notify_user",
+                    text(&tool("assign_task")["inputSchema"]["properties"]["notify_user"]["description"]),
+                    &["On a sub-task it watches the top-level task instead, unless that task is finished."],
+                ),
+                (
+                    "track_task",
+                    text(&tool("track_task")["description"]),
+                    &["A comment from the user on a task another agent holds arrives as a short notice that it is not for you; the holder answers it unless the user replied to your comment."],
+                ),
+                (
+                    "open_review",
+                    text(&tool("open_review")["description"]),
+                    &["Pass for_task_id naming the open, non-review task this work is for: the review becomes its sub-task, not a separate top-level task."],
+                ),
+            ];
+            for (name, description, rules) in &expectations {
+                for rule in *rules {
+                    assert!(
+                        says(description, rule),
+                        "{owner} {name} does not say {rule:?}: {description}"
+                    );
+                }
+            }
+            // The filing default is create_task's to state; `later` is
+            // shared with place_task, which applies no default.
+            for later in [&create, &place] {
+                let later = text(&later["inputSchema"]["properties"]["later"]["description"]);
+                assert!(!later.contains("coordinator"), "{owner}: {later}");
+                // The Later list is S6's; until then say what is true.
+                assert!(!later.contains("Later list"), "{owner}: {later}");
+                assert!(
+                    says(&later, "It stays out of the board's top-level view until someone promotes it with place_task."),
+                    "{owner}: {later}"
+                );
+            }
+            let comment = text(&tool("comment_task")["description"]);
+            assert!(
+                !comment.contains("Ask about a sub-task on that sub-task"),
+                "{owner}: {comment}"
+            );
+            let filing = text(&create["description"]);
+            assert!(
+                !says(&filing, "mention_user asks; notify_user is only for"),
+                "{owner}: {filing}"
+            );
+            for stale in ["Two things it is for", "Optionally link this review"] {
+                for name in ["create_task", "open_review"] {
+                    let description = text(&tool(name)["description"]);
+                    assert!(
+                        !description.contains(stale),
+                        "{owner} {name}: {description}"
+                    );
+                }
+            }
         }
     }
 
@@ -4202,10 +4310,10 @@ mod tests {
                     "assign_task",
                     "anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message",
                 ),
-                // Rule 2: your own multi-step work is a task too.
+                // Rule 2: where a task goes (#1217 S4).
                 (
                     "create_task",
-                    "work you ARE doing that runs to more than one step, filed and assigned to yourself",
+                    "Work that serves an existing ask is a sub-task: pass `parent_task_id`.",
                 ),
                 // Rule 3: the task is where you ask, not only where you report.
                 (

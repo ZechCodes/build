@@ -32,6 +32,7 @@ export const INPUT_SOURCES = {
   "core/taskReviewMerge.js": "PR merge",
   "core/taskReviewInlineComposer.js": "review feedback",
   "core/taskReviewVerdictConfirm.js": "reject confirmation",
+  "core/taskSubtaskSectionRender.js": "task controls / Add sub-task title",
   "core/taskWaitingOnRender.js": "task controls / Waiting on prerequisite search",
   "core/toolbar.js": "toolbar projects / toolbar workspaces",
   "core/trackerAssigneeControl.js": "task controls / assignee note",
@@ -87,7 +88,7 @@ export const INPUT_RADIO_SOURCES = {
 
 export const INPUT_SURFACES = [
   { name: "device settings", selectSurface: "device settings", selectors: ['input[name="model"]', "#workspaceidlehours", "#device-bridge-url"] },
-  { name: "task controls", selectSurface: "task controls", selectors: ["#task-labels", "[data-waiting-search]", "#assign-workspace", "#capture-branch", "#capture-answer", "#create-work-input"] },
+  { name: "task controls", selectSurface: "task controls", selectors: ["#task-labels", "[data-waiting-search]", "#task-subtask-title", "#assign-workspace", "#capture-branch", "#capture-answer", "#create-work-input"] },
   { name: "new environment", selectSurface: "new environment", selectors: ["#create-environment-label", "#create-folder-value-0", "#create-folder-label-0", "#create-folder-branch-0", "#create-folder-label-1", "#create-folder-branch-1"] },
   { name: "workspace advanced folders", selectSurface: "workspace advanced folders", selectors: ["#create-work-input", "[data-create-advanced][open]", "#create-folder-value-0", "#create-folder-label-0", "#create-folder-branch-0", "#create-folder-label-1", "#create-folder-branch-1"] },
   { name: "compose", selectSurface: "compose", selectors: ["#compose-text", "#compose-branch"] },

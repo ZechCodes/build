@@ -144,7 +144,7 @@ jobs:
           test=app::tests::runtime::terminals::observations::terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held
           nice -n 10 cargo test --locked --lib -- --ignored --exact --list "$test" |
             grep -Fx -- "$test: test"
-          nice -n 10 cargo test --locked --lib -- --ignored --exact --test-threads=1 "$test"
+          nice -n 10 cargo test --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
 
   busy-lock-holds:
     name: Busy app-lock holds, MCP reads and SSE push latency (release)

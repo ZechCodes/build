@@ -1,4 +1,5 @@
 use super::capture_json;
+use crate::agent_message::{BuildTool, TurnAttachments};
 #[cfg(test)]
 use crate::app::MCP_CONTROL_METHOD;
 use crate::app::{task_session, AppState, DeferredJob, PendingAgentTurn, TabKey, TurnText};
@@ -155,7 +156,17 @@ impl AppState {
             // turn it ever hears is the whole job — and no conversation, so no
             // catch-up packet either.
             say: Some(TurnText {
-                attachments: Default::default(),
+                attachments: TurnAttachments {
+                    replies: Vec::new(),
+                    tools: vec![
+                        BuildTool::ListProjects,
+                        BuildTool::ListWork,
+                        BuildTool::ReadConversation,
+                        BuildTool::DispatchBranch,
+                        BuildTool::AskUser,
+                        BuildTool::PostThreadMessage,
+                    ],
+                },
                 kind: None,
                 cold: prompt.clone(),
                 warm: prompt,

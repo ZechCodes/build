@@ -89,6 +89,14 @@ async fn capture_create_opens_router_and_delivers_its_decision_turn() {
         "a delivered router turn must not fail its capture: {status:?}"
     );
     assert_eq!(status.1, 1, "one capture opens one router");
+    let hint = "call ToolSearch with `select:mcp__build__list_projects,mcp__build__list_work,\
+                mcp__build__read_conversation,mcp__build__dispatch_branch,mcp__build__ask_user,\
+                mcp__build__post_thread_message`";
+    assert!(
+        status.2.iter().any(|turn| turn.contains(hint)),
+        "the Claude router needs all six MCP tools: {:?}",
+        status.2
+    );
     assert_eq!(created["result"]["state"], "routing");
 }
 

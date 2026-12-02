@@ -7958,7 +7958,8 @@ describe("every chat opening lands before reporting read (#472)", () => {
   const openingOlderPages = () => callsTo("thread.page").filter(({ params }) => params.before_sequence === 10);
   const useOpeningReadClock = () => {
     vi.useRealTimers();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"], shouldAdvanceTime: true });
+    // Advance the read timeout without advancing interval-driven polling.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   };
   const openUnknownCursorWithPage = async (page = { items: messageRange(5, 9), has_more: false }) => {
     viewportHeight = 500;

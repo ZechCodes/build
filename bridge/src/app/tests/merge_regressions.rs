@@ -116,7 +116,7 @@ fn merged_provider_spec(provider: AgentProvider, root: &Path, fails: bool) -> Ha
     if provider != AgentProvider::CodexAppServer {
         return HarnessSpec::new("sh")
             .arg("-c")
-            .arg("printf 'ready\\n'; cat");
+            .arg("printf '\\033[?2004hready\\n'; exec cat");
     }
     // The existing app-server fixture protocol: initialize, initialized,
     // thread/start. No installed provider, credentials, or network is used.

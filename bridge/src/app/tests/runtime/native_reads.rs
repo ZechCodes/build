@@ -122,7 +122,7 @@ impl NativeReads {
             .await
     }
 
-    async fn held_read_with_budget(
+    pub(in crate::app::tests::runtime) async fn held_read_with_budget(
         &mut self,
         method: &str,
         params: Value,
@@ -166,7 +166,7 @@ impl NativeReads {
         release.send(()).unwrap();
         holder.join().unwrap();
         let reply = reply.unwrap_or_else(|_| {
-            panic!("{method} did not answer within {budget:?} while AppState was held")
+            panic!("{method} did not answer within {budget:?} before lock release")
         });
         assert!(
             reply_elapsed <= budget,

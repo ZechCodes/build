@@ -137,6 +137,18 @@ async fn terminal_observation_keeps_workspace_container_roots_and_scope_retireme
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_observation_lists_live_shell_while_its_screen_mutex_is_held() {
+    // The lock holders only receive their release signals after the reply.
+    // The watchdog lets a broken read unwind and report the failure.
+    assert_live_shell_list_with_both_locks_held(Duration::from_secs(5)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "timing: isolated debug run in .github/workflows/timing.yml"]
+async fn terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held() {
+    assert_live_shell_list_with_both_locks_held(Duration::from_millis(100)).await;
+}
+
+async fn assert_live_shell_list_with_both_locks_held(budget: Duration) {
     use crate::app::tests::runtime::native_reads::NativeReads;
 
     let mut reads = NativeReads::new();
@@ -167,7 +179,7 @@ async fn terminal_observation_lists_live_shell_while_its_screen_mutex_is_held() 
     // propagating a timed-out carrier assertion from the shared helper.
     let result = tokio::spawn(async move {
         reads
-            .held_read("term.list", json!({"project_id":project}))
+            .held_read_with_budget("term.list", json!({"project_id":project}), budget)
             .await
     })
     .await;

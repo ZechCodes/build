@@ -4672,10 +4672,12 @@ run in debug. Terminal timing covers the SPA's lost-Close retry,
 trickling TLS readers, a near-limit TLS snapshot at 100 KiB/s, an unread
 terminal socket, and two bare TCP pacing controls. The corresponding
 real-browser lost-Close and maximal-snapshot witnesses remain manual.
-The contended maintenance guard drop timing also runs in debug. The virtual-clock
-pending-admission join bound runs in the default suite. Busy app-lock holds,
-MCP reads, retained task history, long task open,
-SSE push latency beside a stalled stream and task carrier latency run in release.
+The contended maintenance guard drop timing and the shared and private
+owner-commit native snapshot scale cases at 16 and 32 agents per run also run
+in debug. The default suite keeps the shared and private owner-commit cases at
+one and four agents per run and the virtual-clock pending-admission join bound.
+Busy app-lock holds, MCP reads, retained task history, long task open, SSE push
+latency beside a stalled stream and task carrier latency run in release.
 Default tests still verify progress with locks held, task history, protocol,
 reporting and byte bounds. Each carrier scenario executes two requests by
 default and 100 in the nightly latency run. See the

@@ -1,10 +1,15 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
+import { navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
 import { assertEdgeInput, mainCornerMisses, mountChevron } from "./chevronHitTargetHarness.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [navigationAppShim] }); }, 30_000);
+beforeAll(async () => {
+  session = await openLayoutSession({
+    plugins: [navigationAppShim],
+    moduleGroups: [Object.values(navigationFixtureModules(true)), ["src/core/agentRail.js"]],
+  });
+}, 30_000);
 afterAll(async () => { await session?.close(); });
 
 for (const width of [390, 1280]) for (const pinned of [false, true]) for (const badge of [false, true])

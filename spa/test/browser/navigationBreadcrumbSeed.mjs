@@ -52,6 +52,16 @@ export const navigationAppShim = {
       export function markRoute() {} export function renderUnlessStanding() {} export function unmountView() {}`;
   },
 };
+
+export function navigationFixtureModules(inboxHeader = false) {
+  return {
+    app: "src/appState.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", toolbar: "src/core/toolbar.js",
+    router: "src/core/router.js", projectState: "src/core/projectRailState.js", lock: "src/core/workspaceLockSupport.js",
+    tracker: "src/core/trackerCache.js", directoryRail: "src/core/directoryRail.js",
+    ...(inboxHeader ? { inbox: "src/core/inboxShell.js" } : {}),
+  };
+}
+
 export async function mountNavigationBreadcrumbs(page, basePath, { theme = "light", longNames = false, kind = "workspace", duplicateNames = false, inboxPinned = false, observeHash = true, inboxHeader = false } = {}) {
   if (await page.evaluate(() => !!window.__navigationHarness)) {
     await page.evaluate(async () => { await window.__layoutModules.toolbar.stopToolbar(); window.__layoutModules.feed.stopFeed(); });
@@ -60,11 +70,7 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
   await page.evaluate(() => {
     if (!document.querySelector('meta[name="viewport"]')) document.head.prepend(Object.assign(document.createElement("meta"), { name: "viewport", content: "width=device-width, initial-scale=1" }));
   });
-  await loadBrowserModules(page, {
-    app: "src/appState.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", toolbar: "src/core/toolbar.js",
-    router: "src/core/router.js", projectState: "src/core/projectRailState.js", lock: "src/core/workspaceLockSupport.js", tracker: "src/core/trackerCache.js", directoryRail: "src/core/directoryRail.js",
-    ...(inboxHeader ? { inbox: "src/core/inboxShell.js" } : {}),
-  }, basePath);
+  await loadBrowserModules(page, navigationFixtureModules(inboxHeader), basePath);
   await page.evaluate(async ({ theme, longNames, kind, duplicateNames, inboxPinned, observeHash, inboxHeader }) => {
     const { app, cache, feed, toolbar, router, projectState, lock, tracker, directoryRail } = window.__layoutModules;
     const deviceId = "nav-device";

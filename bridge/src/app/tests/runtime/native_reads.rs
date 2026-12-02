@@ -118,6 +118,16 @@ impl NativeReads {
     }
 
     pub async fn held_read(&mut self, method: &str, params: Value) -> Value {
+        self.held_read_with_budget(method, params, Duration::from_millis(100))
+            .await
+    }
+
+    async fn held_read_with_budget(
+        &mut self,
+        method: &str,
+        params: Value,
+        budget: Duration,
+    ) -> Value {
         self.marks.lock().unwrap().clear();
         let (ready, arrived) = mpsc::channel();
         let (release, released) = mpsc::channel();
@@ -125,11 +135,11 @@ impl NativeReads {
         let holder = std::thread::spawn(move || {
             let _held = state.lock().unwrap();
             ready.send(()).unwrap();
-            let _ = released.recv_timeout(Duration::from_secs(5));
+            let _ = released.recv();
         });
         arrived.recv_timeout(Duration::from_secs(5)).unwrap();
         let started = Instant::now();
-        let reply = tokio::time::timeout(Duration::from_millis(100), async {
+        let reply = tokio::time::timeout(budget, async {
             self.wire
                 .accept(
                     &self.intake,
@@ -156,10 +166,10 @@ impl NativeReads {
         release.send(()).unwrap();
         holder.join().unwrap();
         let reply = reply.unwrap_or_else(|_| {
-            panic!("{method} did not answer within 100 ms while AppState was held")
+            panic!("{method} did not answer within {budget:?} while AppState was held")
         });
         assert!(
-            reply_elapsed <= Duration::from_millis(100),
+            reply_elapsed <= budget,
             "{method}: reply took {reply_elapsed:?}"
         );
         let marks = self.marks.lock().unwrap();

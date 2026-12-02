@@ -28,6 +28,11 @@ pub(crate) fn spawn_connector<T>(spawn: impl FnOnce() -> T) -> T {
     spawn()
 }
 
+#[cfg(test)]
+pub(super) fn test_restore_needed() -> bool {
+    !INHERITED.load(Ordering::Acquire).is_null()
+}
+
 pub(super) fn install() -> Result<(), ()> {
     *INSTALLED.get_or_init(install_once)
 }

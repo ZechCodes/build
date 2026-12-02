@@ -4,7 +4,7 @@
 //! project, its owner, its pin and its workers answer again with nothing
 //! repaired by hand.
 
-use super::super::project_agent_base::only_spawn;
+use super::super::project_agent_base::{only_spawn, ready_project_harness};
 use super::*;
 
 /// A project with its owner, pin and one worker, written down and closed:
@@ -98,9 +98,7 @@ fn record_spawns_of_projects_to_come(state: &mut AppState) -> Arc<Mutex<Vec<Spaw
     state.agent = Agent::WarmBuilder(Arc::new(
         move |_prompt: &str, _choice: &ModelChoice, options: &SpawnOptions| {
             recorded.lock().unwrap().push(options.clone());
-            Ok(HarnessSpec::new("bash")
-                .arg("-c")
-                .arg("printf 'started in %s\\n' \"$PWD\"; exec sleep 60"))
+            Ok(ready_project_harness())
         },
     ));
     state.resume_id_probe = Arc::new(|_, _, _| false);

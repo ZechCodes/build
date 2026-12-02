@@ -1416,7 +1416,10 @@ fn codex_slash_refusal_rolls_back_and_survives_reload_without_provider_input() {
 
 #[test]
 fn codex_slash_refusal_does_not_intercept_other_text_or_providers() {
-    for (provider, body) in [
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let (_, run_id) = planned_run_in_review(&mut state, "ordinary text");
+    for (index, (provider, body)) in [
         (AgentProvider::CodexAppServer, "/compact"),
         (AgentProvider::CodexAppServer, "/compact focus"),
         (AgentProvider::CodexAppServer, "/compact\nfocus"),
@@ -1426,10 +1429,11 @@ fn codex_slash_refusal_does_not_intercept_other_text_or_providers() {
         (AgentProvider::CodexAppServer, "/tmp/foo"),
         (AgentProvider::CodexAppServer, "explain /daybreak"),
         (AgentProvider::ClaudeAdk, "/daybreak"),
-    ] {
-        let (dir, repo) = init_repo();
-        let mut state = qa_state(&repo, dir.path());
-        let (_, run_id) = planned_run_in_review(&mut state, "ordinary text");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let operation_id = format!("ordinary-text-{index}");
         state
             .runs
             .get_mut(&run_id)
@@ -1440,12 +1444,12 @@ fn codex_slash_refusal_does_not_intercept_other_text_or_providers() {
             .choice
             .provider = provider;
         let answer = state
-            .thread_post(&json!({"entity_id":run_id,"body":body,"operation_id":"ordinary-text"}))
+            .thread_post(&json!({"entity_id":run_id,"body":body,"operation_id":operation_id}))
             .unwrap();
         assert_eq!(answer["operation_status"], "queued", "{body}");
         assert!(answer["operation_error"].is_null(), "{body}");
         assert!(state
-            .operation_receipt("ordinary-text")
+            .operation_receipt(&operation_id)
             .unwrap()
             .unwrap()
             .delivery

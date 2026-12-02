@@ -204,8 +204,8 @@ impl Readings {
     /// Readings that never ask, so every catalog is served whole. What the
     /// unit tests' process-wide instance is: a test that means to probe builds
     /// its own, and no other test starts a real CLI by listing a catalog.
-    #[cfg(test)]
-    fn inert() -> Arc<Self> {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn inert() -> Arc<Self> {
         Self::with(None, Arc::new(Instant::now), READING_TTL)
     }
 

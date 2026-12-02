@@ -4,6 +4,21 @@ use super::tracker::{filed, tracked};
 use super::*;
 use crate::harness::adk::AdkSession;
 
+async fn deliver_settled_coordinator_notice(
+    state: &Arc<Mutex<AppState>>,
+    log: &SessionLog,
+    expected: usize,
+) {
+    state.lock().unwrap().delivery_queue.lapse_settle_windows();
+    DeliveryRunner::drain(state, &a_frame(state));
+    wait_for(Duration::from_secs(5), || {
+        (log.turns().len() >= expected).then_some(())
+    })
+    .await
+    .expect("the coordinator receives the settled failure notice");
+    assert_eq!(log.turns().len(), expected);
+}
+
 #[tokio::test]
 async fn adk_prompt_too_long_reaches_attention_task_and_coordinator_without_a_client() {
     let temp = tempfile::tempdir().unwrap();
@@ -74,12 +89,7 @@ async fn adk_prompt_too_long_reaches_attention_task_and_coordinator_without_a_cl
     })
     .await
     .expect("the surviving refused ADK turn becomes visible attention");
-    wait_for(
-        crate::app::runtime::delivery::queue::NOTICE_SETTLE_WINDOW + Duration::from_secs(5),
-        || (!coordinator_log.turns().is_empty()).then_some(()),
-    )
-    .await
-    .expect("the coordinator receives the failure without a client");
+    deliver_settled_coordinator_notice(&state, &coordinator_log, 1).await;
     assert_eq!(
         worker.status(),
         AgentStatus::Waiting,
@@ -454,14 +464,7 @@ impl ManagedBlockFixture {
                 "repeated due wakes are not replayed"
             );
         }
-        DeliveryRunner::drain(state, &a_frame(state));
-        wait_for(
-            crate::app::runtime::delivery::queue::NOTICE_SETTLE_WINDOW + Duration::from_secs(5),
-            || (!coordinator_log.turns().is_empty()).then_some(()),
-        )
-        .await
-        .expect("the coordinator is notified without a client or recovery loop");
-        assert_eq!(coordinator_log.turns().len(), 1);
+        deliver_settled_coordinator_notice(state, coordinator_log, 1).await;
     }
 
     fn queue_below_threshold(&self) {
@@ -611,13 +614,7 @@ impl ManagedBlockFixture {
     }
 
     async fn assert_second_coordinator_notice(&self) {
-        wait_for(
-            crate::app::runtime::delivery::queue::NOTICE_SETTLE_WINDOW + Duration::from_secs(5),
-            || (self.coordinator_log.turns().len() == 2).then_some(()),
-        )
-        .await
-        .expect("a new blocked cycle produces fresh coordinator attention");
-        assert_eq!(self.coordinator_log.turns().len(), 2);
+        deliver_settled_coordinator_notice(&self.state, &self.coordinator_log, 2).await;
     }
 
     fn assert_reblocked_attention(&self) {

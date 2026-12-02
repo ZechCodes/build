@@ -66,6 +66,15 @@ pub(super) async fn group(
     requests: Vec<Request>,
     release_capacity: impl FnOnce(),
 ) {
+    group_with_budget(fixture, requests, release_capacity, READ_BUDGET).await;
+}
+
+pub(super) async fn group_with_budget(
+    fixture: &Fixture,
+    requests: Vec<Request>,
+    release_capacity: impl FnOnce(),
+    budget: Duration,
+) {
     let turns = fixture.held_turns().await;
     let turn_count = turns.len();
     let holder = HeldApp::new(fixture.state.clone());
@@ -77,7 +86,7 @@ pub(super) async fn group(
             fixture.plane.clone(),
             request.frame.clone(),
         ));
-        let early = tokio::time::timeout(READ_BUDGET, &mut reading).await.ok();
+        let early = tokio::time::timeout(budget, &mut reading).await.ok();
         measured.push(Measured {
             request,
             reading,
@@ -92,7 +101,7 @@ pub(super) async fn group(
     release_capacity();
     let mut answers = Vec::new();
     for row in measured {
-        let timely = row.early.is_some() && row.elapsed <= READ_BUDGET;
+        let timely = row.early.is_some() && row.elapsed <= budget;
         let answer = match row.early {
             Some(answer) => answer.map_err(|error| error.to_string()),
             None => tokio::time::timeout(WATCHDOG, row.reading)
@@ -118,7 +127,7 @@ pub(super) async fn group(
     }
     assert!(
         late.is_empty(),
-        "MCP reads did not reply within100ms while AppState and both writer turns were held: {late:?}"
+        "MCP reads did not reply within {budget:?} while AppState and both writer turns were held: {late:?}"
     );
 }
 

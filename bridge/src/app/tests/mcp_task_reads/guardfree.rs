@@ -10,9 +10,17 @@ fn legacy_request(fixture: &Fixture, action: BridgeAction) -> held::Request {
 }
 
 async fn successful_group(fixture: &Fixture, requests: Vec<held::Request>) {
+    successful_group_with_budget(fixture, requests, held::READ_BUDGET).await;
+}
+
+async fn successful_group_with_budget(
+    fixture: &Fixture,
+    requests: Vec<held::Request>,
+    budget: Duration,
+) {
     history_reviews::sentry(fixture);
     let before = fixture.state.lock().unwrap().read_view.load();
-    held::group(fixture, requests, || {}).await;
+    held::group_with_budget(fixture, requests, || {}, budget).await;
     history_reviews::assert_no_drain(fixture, &before);
 }
 
@@ -42,6 +50,16 @@ async fn mcp_guardfree_sql_reads_complete_with_app_and_both_writer_turns_held() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_guardfree_catalog_rosters_complete_with_app_and_both_writer_turns_held() {
+    catalog_roster_reads(WATCHDOG).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "timing: isolated socket read latency; see timing.yml"]
+async fn mcp_guardfree_catalog_rosters_meet_latency_budget() {
+    catalog_roster_reads(held::READ_BUDGET).await;
+}
+
+async fn catalog_roster_reads(budget: Duration) {
     let fixture = Fixture::new();
     let requests = [
         BridgeAction::ListHarnesses,
@@ -53,7 +71,7 @@ async fn mcp_guardfree_catalog_rosters_complete_with_app_and_both_writer_turns_h
     .into_iter()
     .map(|action| legacy_request(&fixture, action))
     .collect();
-    successful_group(&fixture, requests).await;
+    successful_group_with_budget(&fixture, requests, budget).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -136,6 +154,16 @@ async fn mcp_guardfree_history_reads_complete_with_app_and_both_writer_turns_hel
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_guardfree_review_reads_complete_with_app_and_both_writer_turns_held() {
+    review_reads(WATCHDOG).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "timing: isolated socket read latency; see timing.yml"]
+async fn mcp_guardfree_review_reads_meet_latency_budget() {
+    review_reads(held::READ_BUDGET).await;
+}
+
+async fn review_reads(budget: Duration) {
     let fixture = Fixture::new();
     let mut requests = Vec::new();
     for action in history_reviews::review_actions(&fixture) {
@@ -143,7 +171,7 @@ async fn mcp_guardfree_review_reads_complete_with_app_and_both_writer_turns_held
         assert_eq!(expected["ok"], true, "{}", action.tool_name());
         requests.push(held::Request::new(fixture.frame(action), expected));
     }
-    successful_group(&fixture, requests).await;
+    successful_group_with_budget(&fixture, requests, budget).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

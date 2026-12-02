@@ -1010,7 +1010,9 @@ async fn a_replaced_sessions_late_eof_leaves_the_replacement_tab_alone() {
             agent_open_request(
                 PreparedAgentLaunch {
                     compaction_policy: None,
-                    spec: HarnessSpec::new("cat"),
+                    spec: HarnessSpec::new("sh")
+                        .arg("-c")
+                        .arg("printf '\\033[?2004h'; exec cat"),
                     pty_size: terminal_size(80, 24),
                 },
                 root.clone(),

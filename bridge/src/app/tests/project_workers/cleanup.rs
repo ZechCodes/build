@@ -20,6 +20,24 @@ struct LiveProject {
     second: String,
 }
 
+impl Drop for LiveProject {
+    fn drop(&mut self) {
+        let sessions = {
+            let state = self
+                .shared
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            [&self.pin, &self.first, &self.second]
+                .into_iter()
+                .filter_map(|agent| state.live_agent_session(&self.owner, agent))
+                .collect::<Vec<_>>()
+        };
+        for session in sessions {
+            session.end();
+        }
+    }
+}
+
 impl LiveProject {
     async fn start() -> Self {
         let mut project = WorkerProject::new();

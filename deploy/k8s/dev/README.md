@@ -284,26 +284,28 @@ the verified dev kube context and `APP_IMAGE` to that digest. These commands are
 instructions for the separately authorized operator; validation of this change
 runs offline only. Do not enable shell tracing/session recording or paste the
 invite into task comments, logs, screenshots, CI artifacts or shell arguments.
+The subshell keeps a failed step from exiting the operator's interactive shell.
 
 ```bash
-set -eu
-set +x
-umask 077
-: "${DEV_CONTEXT:?set the verified dev context}"
-: "${APP_IMAGE:?set the reviewed build-app-dev digest}"
-bootstrap_dir="$(mktemp -d)"
-invite_root="$HOME/.build/project-scratch/dev-invite"
-mkdir -p "$invite_root"
-chmod 700 "$invite_root"
-invite_dir="$(mktemp -d "$invite_root/first-boot.XXXXXXXX")"
+(
+  set +x
+  set -eu
+  umask 077
+  : "${DEV_CONTEXT:?set the verified dev context}"
+  : "${APP_IMAGE:?set the reviewed build-app-dev digest}"
+  bootstrap_dir="$(mktemp -d)"
+  invite_root="$HOME/.build/project-scratch/dev-invite"
+  mkdir -p "$invite_root"
+  chmod 700 "$invite_root"
+  invite_dir="$(mktemp -d "$invite_root/first-boot.XXXXXXXX")"
 
-# Offline: pin the reviewed digest and derive a private operator pod from the
-# migration template, so secret refs, security and image cannot drift.
-nice -n 10 kubectl kustomize deploy/k8s/dev > "$bootstrap_dir/resources.yaml"
-nice -n 10 uv run --project skriftapp --frozen python deploy/render_dev.py \
-  --input "$bootstrap_dir/resources.yaml" --output "$bootstrap_dir/phases" \
-  --target app --app-image "$APP_IMAGE"
-nice -n 10 uv run --project skriftapp --frozen python - "$bootstrap_dir" <<'PYTHON'
+  # Offline: pin the reviewed digest and derive a private operator pod from the
+  # migration template, so secret refs, security and image cannot drift.
+  nice -n 10 kubectl kustomize deploy/k8s/dev > "$bootstrap_dir/resources.yaml"
+  nice -n 10 uv run --project skriftapp --frozen python deploy/render_dev.py \
+    --input "$bootstrap_dir/resources.yaml" --output "$bootstrap_dir/phases" \
+    --target app --app-image "$APP_IMAGE"
+  nice -n 10 uv run --project skriftapp --frozen python - "$bootstrap_dir" <<'PYTHON'
 from pathlib import Path
 import sys
 import yaml
@@ -319,29 +321,31 @@ pod = {'apiVersion': 'v1', 'kind': 'Pod',
 (root / 'operator-pod.yaml').write_text(yaml.safe_dump(pod))
 PYTHON
 
-# The role/schema already exist on the shared server. Never apply app.yaml here.
-kubectl --context="$DEV_CONTEXT" -n build-dev create -f "$bootstrap_dir/operator-pod.yaml"
-kubectl --context="$DEV_CONTEXT" -n build-dev wait --for=condition=Ready pod/build-dev-bootstrap --timeout=300s
+  # The role/schema already exist on the shared server. Never apply app.yaml here.
+  kubectl --context="$DEV_CONTEXT" -n build-dev create -f "$bootstrap_dir/operator-pod.yaml"
+  kubectl --context="$DEV_CONTEXT" -n build-dev wait --for=condition=Ready pod/build-dev-bootstrap --timeout=300s
 
-# Required order: migrate -> fresh invite in private file -> setup completion.
-kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
-  python -m buildapp.dev_bootstrap migrate
-# Both the temporary pod copy and operator copy stay under private scratch.
-kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
-  mkdir -p -m 700 /home/appuser/.build/project-scratch/dev-invite
-kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
-  python -m buildapp.dev_bootstrap bootstrap \
-  --invite-file /home/appuser/.build/project-scratch/dev-invite/first-invite.txt
-kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
-  python -m buildapp.dev_bootstrap check
+  # Required order: migrate -> fresh invite in private file -> setup completion.
+  kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
+    python -m buildapp.dev_bootstrap migrate
+  # Both the temporary pod copy and operator copy stay under private scratch.
+  kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
+    mkdir -p -m 700 /home/appuser/.build/project-scratch/dev-invite
+  kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
+    python -m buildapp.dev_bootstrap bootstrap \
+    --invite-file /home/appuser/.build/project-scratch/dev-invite/first-invite.txt
+  kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
+    python -m buildapp.dev_bootstrap check
 
-# Redirect directly to a 0600 file inside the operator's private directory.
-# This is the only raw-link transfer; never use kubectl logs to retrieve it.
-kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
-  cat /home/appuser/.build/project-scratch/dev-invite/first-invite.txt > "$invite_dir/invite.txt"
-test -s "$invite_dir/invite.txt"
-test "$(stat -c %a "$invite_dir/invite.txt")" = 600
-kubectl --context="$DEV_CONTEXT" -n build-dev delete pod build-dev-bootstrap --wait=true
+  # Redirect directly to a 0600 file inside the operator's private directory.
+  # This is the only raw-link transfer; never use kubectl logs to retrieve it.
+  kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
+    cat /home/appuser/.build/project-scratch/dev-invite/first-invite.txt > "$invite_dir/invite.txt"
+  test -s "$invite_dir/invite.txt"
+  test "$(stat -c %a "$invite_dir/invite.txt")" = 600
+  kubectl --context="$DEV_CONTEXT" -n build-dev delete pod build-dev-bootstrap --wait=true
+  printf 'Invite file: %s\n' "$invite_dir/invite.txt"
+)
 ```
 
 The bootstrap command refuses a database with users, invites or completed setup;
@@ -358,12 +362,14 @@ permitted only for disposable offline proof, without a configured schema.
 
 Check every command's exit status. On failure keep the app unexposed and do not
 push another deployable tip. Do not blindly rerun bootstrap or delete the
-pod/private file: invite creation commits before file delivery and setup completion. If DB
-or file persistence fails, setup remains closed and a retry refuses the existing
-invite. An operator must inspect the private file/state and either recover it or
-recreate the **dev schema only** through a separately approved recovery, after
-checking no dev accounts exist, then restart with a new output file. Do not delete prod data or automatically
-reset a populated dev database. If only local transfer failed, retry the transfer
+pod/private file: invite creation commits before file delivery and setup completion.
+If invite issuance raises an error, bootstrap removes the empty file it reserved.
+A retry can reuse that path if the database is still fresh. Once the invite
+commits, a retry refuses the existing invite. An operator must inspect the
+private file and database state. Recover the invite if possible, or recreate
+the **dev schema only** through a separately approved recovery after checking
+no dev accounts exist, then restart with a new output file. Do not delete prod
+data or automatically reset a populated dev database. If only local transfer failed, retry the transfer
 from the still-running pod; the pod expires after one hour. If the link is lost or
 expires, use the existing invite administration service to revoke/reissue under
 operator control; never reset setup on a running stack. A failed first workflow

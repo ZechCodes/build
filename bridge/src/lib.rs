@@ -87,6 +87,7 @@ pub mod pairing;
 pub mod plan;
 pub mod presence;
 pub mod priority;
+mod private_dir;
 pub mod project_roster;
 pub(crate) mod provider_recovery;
 pub mod pty;

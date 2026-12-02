@@ -892,6 +892,32 @@ fn the_sweep_runs_with_no_client_connected() {
 }
 
 #[test]
+fn a_first_sweep_saves_inventory_in_a_fresh_state_root() {
+    for channel in ["dev", "prod"] {
+        let device = Device::new();
+        let config = crate::config::resolve(
+            |key| (key == "BRIDGE_CHANNEL").then(|| channel.to_string()),
+            device.home(),
+        )
+        .unwrap();
+        let saved = config.tasks_dir.join("harness-inventory.json");
+        assert!(!config.tasks_dir.exists());
+
+        let inventory = device.builder().persist_to(saved.clone()).build();
+        inventory.sweep();
+
+        let written = persisted::load(&saved).expect("the first sweep saves the inventory");
+        assert_eq!(written.revision, inventory.snapshot().revision);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let permissions = std::fs::metadata(&config.tasks_dir).unwrap().permissions();
+            assert_eq!(permissions.mode() & 0o777, 0o700);
+        }
+    }
+}
+
+#[test]
 fn a_restart_restores_nonsecret_observations_as_stale() {
     let device = Device::new();
     device.write(".claude/.credentials.json", CLAUDE_SIGNED_IN);

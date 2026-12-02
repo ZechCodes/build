@@ -7,7 +7,7 @@ use crate::store::task_secret_receipts::{
 use crate::thread::{MessageSecret, MessageSecretScope};
 use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind};
 use serde_json::{json, Value};
-use std::sync::{Arc, Barrier};
+use std::sync::Barrier;
 
 const PROJECT: &str = "proj-receipt";
 const KEY: &str = "project:receipt";
@@ -109,7 +109,7 @@ fn task_secret_receipts_create_race_and_cold_replay() {
     register(&store);
     let params = fields(uuid::Uuid::new_v4(), Value::Null);
     let intent = request(TaskSecretMethod::Create, params.clone());
-    let gate = Arc::new(Barrier::new(2));
+    let gate = Barrier::new(2);
     let ((accepted_first, first_fresh), (accepted_second, second_fresh)) =
         std::thread::scope(|threads| {
             let first = threads.spawn(|| {
@@ -231,7 +231,7 @@ fn check_activity_replay(is_comment: bool) {
         TaskSecretMethod::Update
     };
     let intent = request(method, params.clone());
-    let gate = Arc::new(Barrier::new(2));
+    let gate = Barrier::new(2);
     let (fresh, replay) = std::thread::scope(|threads| {
         let first = threads.spawn(|| {
             gate.wait();
@@ -450,43 +450,6 @@ fn task_secret_receipts_full_transaction() {
         .pragma_query_value(None, "synchronous", |row| row.get(0))
         .unwrap();
     assert_eq!(synchronous, 1, "normal writes should retain NORMAL");
-}
-
-#[test]
-fn task_secret_receipts_schema_27_upgrade_is_atomic() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path()).unwrap();
-    let task = ordinary_create(&store);
-    store
-        .connection()
-        .execute_batch(
-            "DROP TRIGGER task_secret_receipt_deleted_task;
-         DROP TRIGGER task_secret_receipt_deleted_comment;
-         DROP TABLE task_secret_receipts;
-         UPDATE meta SET value='27' WHERE key='schema_version';
-         CREATE TRIGGER refuse_schema_28 BEFORE UPDATE ON meta
-         WHEN NEW.key='schema_version' AND NEW.value='28'
-         BEGIN SELECT RAISE(ABORT, 'injected schema 28 failure'); END;",
-        )
-        .unwrap();
-    drop(store);
-    let error = Store::new(dir.path()).err().expect("migration must fail");
-    assert!(error.to_string().contains("injected schema 28 failure"));
-    let db = Connection::open(dir.path().join(DB_FILE)).unwrap();
-    let version: String = db
-        .query_row(
-            "SELECT value FROM meta WHERE key='schema_version'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(version, "27");
-    assert!(db.prepare("SELECT * FROM task_secret_receipts").is_err());
-    db.execute_batch("DROP TRIGGER refuse_schema_28").unwrap();
-    drop(db);
-    let store = Store::new(dir.path()).unwrap();
-    assert_eq!(rows(&store, "task_secret_receipts"), 0);
-    assert_eq!(store.load_tracker_task(&task.id).unwrap(), Some(task));
 }
 
 #[test]

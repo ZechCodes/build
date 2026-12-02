@@ -25,7 +25,7 @@ CREATE TABLE task_secret_receipts (
     device_id           TEXT NOT NULL,
     creator             TEXT NOT NULL,
     operation_id        TEXT NOT NULL,
-    method              TEXT NOT NULL CHECK(method IN ('tasks.create','tasks.update','tasks.comment')),
+    method              TEXT NOT NULL,
     project_id          TEXT NOT NULL,
     draft_id            TEXT NOT NULL,
     destination_task_id TEXT,

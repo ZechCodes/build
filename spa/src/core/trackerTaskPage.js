@@ -64,7 +64,8 @@ import { subscribeTaskMutations, taskMutationsPendingFor, wrapTaskMutationCall }
 import { cacheTaskWaitingOnResponse } from "./taskWaitingOnCache.js";
 import { contextFor, deviceContextIdentity, onDeviceStateChanged } from "./deviceContexts.js";
 import { captureTaskContentRead, taskFullRefreshKey } from "./taskContentAuthority.js";
-import { beginTaskWatchMutation, settleTaskWatchMutation, readTaskWatchState, taskWatchControlAddress } from "./taskWatchAuthority.js";
+import { createTaskReadQueue } from "./serialTaskReads.js";
+import { admitTaskPageWatchDispatch, beginTaskWatchMutation, settleTaskWatchMutation, readTaskWatchState, taskWatchControlAddress } from "./taskWatchAuthority.js";
 import { summaryAddress } from "./taskSummaryCache.js";
 import { syncWatchButton, WATCH_BUTTON_SELECTOR } from "./watchToggle.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
@@ -140,24 +141,49 @@ async function dispatchTaskAction(authority, method, params, readThrough) {
   return answer;
 }
 
-async function dispatchTaskWatchAction(authority, method, params) {
-  const scope = { deviceId: authority.deviceId, projectId: authority.projectId };
-  const owner = await beginTaskWatchMutation(scope, authority.taskId, {
-    watched: method === "tasks.watch", paintReplicas: true, accept: authority.accept,
+const pageWatchQueue = createTaskReadQueue();
+function withPageWatchLock(key, work) {
+  return globalThis.navigator?.locks
+    ? navigator.locks.request(key, work) : pageWatchQueue(key, null, work);
+}
+
+async function dispatchTaskWatchPress(authority) {
+  const { deviceId, projectId, taskId, accept } = authority;
+  const scope = { deviceId, projectId }, key = JSON.stringify([deviceId, projectId, taskId]);
+  let delivery;
+  // Admit the toggle against the latest cache value. Enqueue its RPC before
+  // releasing the cache lock so the next press can paint while the wire waits.
+  await withPageWatchLock(`build.taskPageWatch.cache:${key}`, async () => {
+    const owner = await beginTaskWatchMutation(scope, taskId, { paintReplicas: true, accept });
+    if (!owner) throw new Error("Could not save this task's watch change.");
+    delivery = deliverTaskWatchPress(key, authority, owner);
+    void delivery.catch(() => {});
   });
-  if (!owner) throw new Error("Could not save this task's watch change.");
+  return delivery;
+}
+
+async function deliverTaskWatchPress(key, authority, owner) {
   try {
-    const contentRead = await captureTaskContentRead(scope);
-    if (!authority.accept()) throw new Error("This task's session changed before sending the action.");
-    const answer = await authority.callRpc(method, params);
-    if (!authority.accept()) throw new Error("This task's session changed while the action was running.");
-    validateTaskWatchReply(answer, authority, owner.watched);
-    await settleTaskWatchMutation(owner, { answer, contentRead, accept: authority.accept });
-    return answer;
+    return await withPageWatchLock(`build.taskPageWatch.rpc:${key}`, () => sendTaskWatchPress(authority, owner));
   } catch (error) {
     await settleTaskWatchMutation(owner, { rollback: true, accept: authority.accept });
     throw error;
   }
+}
+
+async function sendTaskWatchPress(authority, owner) {
+  if (!await admitTaskPageWatchDispatch(owner, authority.accept)) {
+    await settleTaskWatchMutation(owner, { rollback: true, accept: authority.accept });
+    return;
+  }
+  const method = owner.watched ? "tasks.watch" : "tasks.unwatch";
+  const contentRead = await captureTaskContentRead(owner.scope);
+  if (!authority.accept()) throw new Error("This task's session changed before sending the action.");
+  const answer = await authority.callRpc(method, { task_id: authority.taskId });
+  if (!authority.accept()) throw new Error("This task's session changed while the action was running.");
+  validateTaskWatchReply(answer, authority, owner.watched);
+  await settleTaskWatchMutation(owner, { answer, contentRead, accept: authority.accept });
+  return answer;
 }
 
 function validateTaskWatchReply(answer, authority, watched) {
@@ -283,7 +309,6 @@ export function mountTaskPage(host, options) {
   /** Only automatic read marks need the bridge's watch capability. The switch
    *  itself draws from the cached task before any greeting has arrived. */
   let canMarkRead = carriesWatching(state.deviceId);
-  let sendingWatch = false;
 
   /** The newest row this reader has been shown, as last told to the bridge.
    *  Held so a scroll that reaches the end twice is one call, not one a frame:
@@ -1527,15 +1552,13 @@ export function mountTaskPage(host, options) {
     if (!button) return;
     paintWatch();
     button.onclick = () => {
-      const watch = watchStateOf(state.task);
-      if (sendingWatch || watch.pending) return;
-      sendingWatch = true;
-      const method = watch.watching ? "tasks.unwatch" : "tasks.watch";
       const authority = captureTaskAction(state);
-      void wrapTaskMutationCall(state.deviceId, method, () =>
-        dispatchTaskWatchAction(authority, method, { task_id: authority.taskId }).catch((error) => notifyCommandFailure(
+      // Watch and unwatch share the mutation fence. The committed toggle
+      // determines which verb to send.
+      void wrapTaskMutationCall(state.deviceId, "tasks.watch", () =>
+        dispatchTaskWatchPress(authority).catch((error) => notifyCommandFailure(
           error, "Could not change whether you are watching this task", "This bridge does not support watching tasks.",
-        )).finally(() => { sendingWatch = false; }));
+        )));
     };
   }
 

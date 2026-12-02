@@ -5277,14 +5277,18 @@ push content or chip markup.
   a workspace's narrowed tab, and the filter bar is hidden on it. Without the
   cached `tasks.subtasks` support, the section, the breadcrumb and
   the Later tab are not drawn, and a saved Later view paints the List.
-- **Task-page watch presses** (#1264). A press commits the pending watch
-  value to the held task detail, normalized summary and list rows in the
-  transaction that registers its shared watch owner, before sending the RPC.
-  Mounted task pages paint the button from the cached detail. Ordinary reads
-  and full read acknowledgments can advance their own fields while the watch
-  intent protects the pending value. A refusal restores the prior watch
-  lineage only on replicas still stamped with that owner. A matching full
-  watch reply uses the existing action and watch authority checks.
+- **Task-page watch presses** (#1264). Each press toggles the held task
+  detail, normalized summary and list rows in a cache transaction. The
+  button paints the cached value and stays available through pending presses.
+  Cache commits enqueue RPCs in press order. The RPC queue runs separately, so
+  a held reply never delays the next cache commit. Web Locks order tabs that
+  support them, and a task note fences older dispatches. Each task uses one
+  page owner slot, so a press can replace a stamp left by a closed tab.
+  Ordinary reads and full read acknowledgments can advance their fields while
+  the current owner protects the pending value. A successful reply keeps the
+  requested value when newer task fields already landed. If a later press is
+  pending, the earlier success only updates its rollback baseline. A refusal
+  restores the baseline on replicas still stamped with the refused owner.
 - **Sub-task asks** (#1229). A sub-task's inbox row reads "#parent › #child"
   (`inbox.js` `taskRowName`). Watched rows (`watchedTaskRows.js`) resolve the
   parent from the cache only (`trackerAttentionModel.js` `askParentOf`): the

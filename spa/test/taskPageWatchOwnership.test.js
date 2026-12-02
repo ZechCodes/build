@@ -94,7 +94,7 @@ it("registers a native page watch before RPC so an independent cache reader obse
   const begin = vi.spyOn(runtime.watch, "beginTaskWatchMutation");
   mounted.button().click();
   await vi.waitFor(() => expect(mounted.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }));
-  expect(begin).toHaveBeenCalledWith(scope, taskId, { watched: true, paintReplicas: true, accept: expect.any(Function) });
+  expect(begin).toHaveBeenCalledWith(scope, taskId, { paintReplicas: true, accept: expect.any(Function) });
   expect(runtime.fence.taskMutationsPending(deviceId)).toBeGreaterThan(0);
   const firstConnections = new Set(databases);
   vi.resetModules();
@@ -113,7 +113,7 @@ it("registers a native page watch before RPC so an independent cache reader obse
 
 it("accepts a press on reopen with an orphaned page watch owner", async () => {
   const mounted = await mountPage();
-  const orphan = await runtime.watch.beginTaskWatchMutation(scope, taskId, { watched: true, paintReplicas: true });
+  const orphan = await runtime.watch.beginTaskWatchMutation(scope, taskId, { paintReplicas: true });
   expect(orphan).not.toBeNull();
   page.dispose();
   vi.resetModules();
@@ -176,7 +176,7 @@ it("does not let a stale native page acknowledgment clear another connection's n
   response.resolve({ task: { ...mounted.row, watched: true } });
   await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
   expect(await outside.readTaskWatchState(scope)).toMatchObject({ pendingCount: 1, uncertain: true, eligible: false });
-  expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(false);
+  expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(true);
   await outside.settleTaskWatchMutation(newer, { rollback: true });
   expect(await outside.readTaskWatchState(scope)).toMatchObject({ pendingCount: 0 });
 });

@@ -169,35 +169,48 @@ it("commits a watch press to the shared cache before RPC and restores it on refu
   expect(otherView.button().disabled).toBe(false);
 });
 
-it("writes a second quick press before the first reply and settles the bridge on the last press", async () => {
+it.each([
+  { firstRefused: false, lastRefused: false, result: false },
+  { firstRefused: false, lastRefused: true, result: true },
+  { firstRefused: true, lastRefused: true, result: false },
+])("writes two quick presses before either reply and settles on the bridge result %#", async ({ firstRefused, lastRefused, result }) => {
   const watch = deferred(), unwatch = deferred();
   let bridgeWatched = false;
   session.call.mockImplementation(async (method) => {
     if (method === "tasks.get") return new Promise(() => {});
     if (method === "tasks.watch") await watch.promise;
-    else if (method === "tasks.unwatch") await unwatch.promise;
+    else await unwatch.promise;
     bridgeWatched = method === "tasks.watch";
     return { task: full({ watched: bridgeWatched }) };
   });
   const mounted = await mount();
-  mounted.button().click();
+  const button = mounted.button();
+  button.click();
+  button.click();
   await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
-  expect((await cachedSummary()).task.watched).toBe(true);
 
-  mounted.button().click();
-  await vi.waitFor(async () => expect((await cachedSummary()).task.watched).toBe(false));
+  await vi.waitFor(async () => {
+    const task = (await cachedSummary()).task;
+    expect(task.watched).toBe(false);
+    expect(task.__task_watch_intent).toEqual(expect.any(String));
+  });
   expect(count("tasks.unwatch")).toBe(0);
-  await vi.waitFor(() => expect(mounted.button().getAttribute("aria-pressed")).toBe("false"));
 
-  watch.resolve();
+  if (firstRefused) watch.reject(new Error("Watch refused"));
+  else watch.resolve();
   await vi.waitFor(() => expect(count("tasks.unwatch")).toBe(1));
-  expect(bridgeWatched).toBe(true);
+  expect(bridgeWatched).toBe(!firstRefused);
   expect((await cachedSummary()).task.watched).toBe(false);
-  unwatch.resolve();
+
+  if (lastRefused) unwatch.reject(new Error("Unwatch refused"));
+  else unwatch.resolve();
   await settle();
-  expect(bridgeWatched).toBe(false);
-  expect((await cachedSummary()).task.watched).toBe(false);
-  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(false);
+  expect(bridgeWatched).toBe(result);
+  expect((await cachedSummary()).task.watched).toBe(result);
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(result);
+  await vi.waitFor(() => expect(button.getAttribute("aria-pressed")).toBe(String(result)));
+  expect(count("tasks.watch")).toBe(1);
+  expect(count("tasks.unwatch")).toBe(1);
 });
 
 it("keeps a pending watch toggle when a full read acknowledgment carries older watch state", async () => {

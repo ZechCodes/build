@@ -125,7 +125,8 @@ function actionResponseValues(all, config) {
   if (config.readAcknowledgment) {
     context.localWatchPending = hasPendingTaskMutationBesidesReadThrough(addresses[0].deviceId);
   }
-  const settled = reduceActionSettlement(settlement, all, addresses.length + summary.addresses.length, { context, note, contentRead, accept });
+  const settled = reduceActionSettlement(settlement, all, addresses.length + summary.addresses.length,
+    { context, note, contentRead, accept, watchSuccess: config.task });
   if (settlement && !settled) return null;
   if (settled) records[records.length - 1] = { ...note, value: settled.note };
   const cleanup = () => settled ? actionCleanup(records, shared, settled, config) : null;
@@ -140,8 +141,8 @@ function actionResponseValues(all, config) {
 const reduceActionSettlement = (settlement, records, offset, options) => settlement?.reduce(records.slice(offset), options);
 
 // A rejected full reply can retire its owner without publishing the reply.
-function actionCleanup(records, shared, settled, { addresses, summary, read }) {
-  const restore = settled.owner.paintReplicas && settled.canRestore;
+function actionCleanup(records, shared, settled, { addresses, summary, read, accept }) {
+  const restore = settled.owner.paintReplicas && settled.canRestore && !accept();
   const clean = (record, address) => restore
     ? settledWatchReplica(record?.value, settled.owner, true, read, address)
     : mapWatchReplica(record?.value, (task) => retireTaskWatchOwnerStamp(task, settled.owner));
@@ -182,7 +183,8 @@ export async function cleanupTaskWatchMutation(owner, { rollback, accept }) {
     restored = false;
     const note = records[replicas.length];
     const context = withTaskWatchIntentNote(fragment.context(records.slice(replicas.length + 1)), owner.taskId, note?.value);
-    const settled = settlement.reduce(records.slice(-settlement.addresses.length), { context, note, accept });
+    const watchSuccess = rollback ? null : { watched: owner.watched };
+    const settled = settlement.reduce(records.slice(-settlement.addresses.length), { context, note, accept, watchSuccess });
     if (!settled) return null;
     restored = Boolean(rollback && settled.canRestore);
     const values = replicas.map((address, index) => settledWatchReplica(records[index]?.value, settled.owner, restored, read, address));

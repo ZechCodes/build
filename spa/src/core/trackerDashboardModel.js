@@ -9,6 +9,8 @@ import { firstLine } from "./activityDigest.js";
 import { columnName } from "./trackerModel.js";
 import { taskActivityGroup, taskHasReadiness, taskIsHeld, taskReadinessGroups, tasksByPriority } from "./trackerTaskReadiness.js";
 import { isFinished } from "./trackerAgentTasks.js";
+import { parentIdOf, subtaskProgress } from "./trackerSubtaskProgress.js";
+import { taskUnreadCount } from "./taskUnread.js";
 import { markdownHtml } from "./markdown.js";
 import { splitDeviceKey } from "./deviceKey.js";
 
@@ -192,29 +194,142 @@ const holderOf = (task, reading) => {
 const belongsInActiveOrBacklog = (task) => task && !isFinished(task) &&
   (task.assignee?.kind !== "user" || taskHasReadiness(task));
 
-/** One stable priority pass uses cached readiness before holder activity. */
-function activeAndBacklog(tasks, grouped, reading, activityOf, columns) {
-  const buckets = { working: [], assigned: [], blocked: [] };
-  const backlog = [];
-  for (const task of tasksByPriority((tasks || []).filter(belongsInActiveOrBacklog))) {
-    const column = columnName(columns, task.status);
-    if (!taskIsHeld(task)) {
-      backlog.push({ task, columnName: column });
-      continue;
-    }
-    const holding = grouped.attentionById.get(task.id)?.holdingAgent;
-    const group = taskActivityGroup(task, holding?.working);
-    const entry = group === "working" ? {
-      task,
-      agentName: actorName({ kind: "agent", agent_id: holding.agent.id }, reading),
-      activity: activityOf(holding.agent.id),
-      working: true,
-    } : { task, holder: holderOf(task, reading), columnName: column };
+/** Resolve against the whole cache, including ancestors outside the selection.
+ *  An incomplete chain ends at its highest cached task. */
+function dashboardRoot(task, tasksById, rootsById) {
+  const visited = new Set();
+  let root = task;
+  while (!rootsById.has(root.id)) {
+    if (visited.has(root.id)) return task;
+    visited.add(root.id);
+    const parent = tasksById.get(parentIdOf(root));
+    if (!parent) break;
+    root = parent;
+  }
+  root = rootsById.get(root.id) || root;
+  for (const id of visited) rootsById.set(id, root);
+  return root;
+}
+
+function dashboardRollups(tasks, projectTasks) {
+  // A task drawn from the selected query can be newer than its catalogue row.
+  const tasksById = new Map([...projectTasks, ...tasks].map((task) => [task.id, task]));
+  const rootsById = new Map();
+  const selectedRoots = new Set(tasks.map(({ id }) => dashboardRoot(tasksById.get(id), tasksById, rootsById)));
+  const families = new Map([...tasksById.values()].filter((task) => selectedRoots.has(task)).map((task) => [task, []]));
+  for (const task of tasksById.values()) {
+    const root = dashboardRoot(task, tasksById, rootsById);
+    if (root !== task) families.get(root)?.push(task);
+  }
+  return families;
+}
+
+const ACTIVE_GROUPS = ["working", "assigned", "blocked"];
+const ACTIVITY_GROUPS = [...ACTIVE_GROUPS, "backlog"];
+const hasLiveHolder = (task, holding) => taskActivityGroup(task, holding?.working) === "working";
+
+function ownActivityGroup(task, holding) {
+  if (!belongsInActiveOrBacklog(task)) return null;
+  return taskIsHeld(task) ? taskActivityGroup(task, holding?.working) : "backlog";
+}
+
+function childActivityGroup(task, holding) {
+  if (hasLiveHolder(task, holding) || ["in_progress", "in_review"].includes(task.status)) return "working";
+  return ownActivityGroup(task, holding) || "backlog";
+}
+
+function bestOpenChild(children, attentionById) {
+  let best = null;
+  let bestRank = ACTIVITY_GROUPS.length;
+  for (const task of children) {
+    if (isFinished(task)) continue;
+    const group = childActivityGroup(task, attentionById.get(task.id).holdingAgent);
+    const rank = ACTIVITY_GROUPS.indexOf(group);
+    if (rank === 0) return { task, group };
+    if (rank >= bestRank) continue;
+    bestRank = rank;
+    best = { task, group };
+  }
+  return best;
+}
+
+function rollupRow(task, children, selectedIds, attentionById, unreadOf) {
+  const selectedChildren = children.filter((child) => selectedIds.has(child.id));
+  const childAttention = selectedChildren.flatMap((child) => {
+    const { reasons } = attentionById.get(child.id);
+    return reasons.length ? [{ task: child, labels: reasons.map(attentionReasonLabel) }] : [];
+  });
+  // A filter controls the activity used for placement. Cached, open work
+  // outside it still keeps the parent visible when no selected child is open.
+  const openChild = bestOpenChild(selectedChildren, attentionById) || bestOpenChild(children, attentionById);
+  const unreadSources = [task, ...selectedChildren].map((source) => ({ task: source, total: unreadOf(source) }));
+  const unread = unreadSources.reduce((total, source) => total + source.total, 0);
+  const laterRoot = task.later === true && !parentIdOf(task);
+  return { task, childAttention, openChild, laterRoot, unread, unreadSources, progress: subtaskProgress(task) };
+}
+
+function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewSupport, subtaskSupport, projectTasks = [], unreadOf }) {
+  const selected = tasks || [];
+  const rollups = subtaskSupport?.listSubtasks === true ? dashboardRollups(selected, projectTasks) : null;
+  const attentionTasks = rollups ? [...rollups].flatMap(([task, children]) => [task, ...children]) : selected;
+  const { attentionById } = attentionGroups(attentionTasks, { feed, projectKey, detailById, askedOnly, reviewSupport });
+  const readUnread = unreadOf || ((task) => taskUnreadCount(task, detailById.get(task.id)));
+  const selectedIds = new Set(selected.map((task) => task.id));
+  const rows = rollups ? [...rollups].map(([task, children]) => rollupRow(task, children, selectedIds, attentionById, readUnread))
+    : selected.map((task) => ({ task }));
+  return { rows, attentionById };
+}
+
+function agentWorkingRow(row, holding, reading, activityOf) {
+  const id = holding.agent.id;
+  return {
+    ...row, working: true,
+    agentName: actorName({ kind: "agent", agent_id: id }, reading),
+    activity: activityOf(id),
+  };
+}
+
+function childActivityRow(row, holding, reading, activityOf, columns) {
+  const { task, group } = row.openChild;
+  const label = `Sub-task #${task.number}`;
+  if (hasLiveHolder(task, holding)) {
+    const { agentName, activity } = agentWorkingRow(row, holding, reading, activityOf);
+    const childWork = [label, agentName, "working now", activity].filter(Boolean).join(" · ");
+    return { ...row, working: true, childWork };
+  }
+  const holder = group === "assigned" || group === "blocked" ? holderOf(task, reading) : null;
+  const note = [label, holder && `With ${holder}`, columnName(columns, task.status)].filter(Boolean).join(" · ");
+  return group === "backlog" ? { ...row, columnName: note } : { ...row, working: group === "working", childWork: note };
+}
+
+function activePlacement(row, attentionById, reading, activityOf, columns) {
+  const { task, openChild } = row;
+  const holding = attentionById.get(task.id).holdingAgent;
+  const group = ownActivityGroup(task, holding);
+  if (openChild && (!group || ACTIVITY_GROUPS.indexOf(openChild.group) < ACTIVITY_GROUPS.indexOf(group))) {
+    const childHolder = attentionById.get(openChild.task.id).holdingAgent;
+    return [openChild.group, childActivityRow(row, childHolder, reading, activityOf, columns)];
+  }
+  if (group === "working") return [group, agentWorkingRow(row, holding, reading, activityOf)];
+  const column = columnName(columns, task.status);
+  return group === "backlog" ? [group, { ...row, columnName: column }]
+    : [group, { ...row, holder: holderOf(task, reading), columnName: column }];
+}
+
+/** One stable priority pass uses cached readiness and child activity. */
+function activeAndBacklog(rows, attentionById, reading, activityOf, columns) {
+  const buckets = { working: [], assigned: [], blocked: [], backlog: [] };
+  const tasks = rows.filter(({ task, openChild, laterRoot }) => !laterRoot && (openChild || belongsInActiveOrBacklog(task)))
+    .map(({ task }) => task);
+  const rowById = new Map(rows.map((row) => [row.task.id, row]));
+  for (const task of tasksByPriority(tasks)) {
+    const [group, entry] = activePlacement(rowById.get(task.id), attentionById, reading, activityOf, columns);
     buckets[group].push(entry);
   }
-  const activeGroups = ["working", "assigned", "blocked"].map((id) => ({
+  const activeGroups = ACTIVE_GROUPS.map((id) => ({
     id, title: id[0].toUpperCase() + id.slice(1), entries: buckets[id],
   })).filter((group) => group.entries.length);
+  const { backlog } = buckets;
   const entriesById = new Map(backlog.map((entry) => [entry.task.id, entry]));
   // Older cached task lists retain their flat Backlog presentation.
   const backlogGroups = backlog.some((entry) => taskHasReadiness(entry.task))
@@ -235,42 +350,39 @@ function activeAndBacklog(tasks, grouped, reading, activityOf, columns) {
  * comes with it, and sets apart what finished before this session.
  *
  * `askedOnly` is the machine's cached Needs you rule (core/needsYouRule.js).
- * `columns` are the cached `tasks.columns`, which name rows' board columns. */
-export function dashboardSections(tasks, {
-  feed = null,
-  projectKey = "",
-  detailById = new Map(),
-  nowMs = Date.now(),
-  activityByAgent = new Map(),
-  doneCutoffMs = null,
-  sessionStartedMs = null,
-  askedOnly,
-  reviewSupport,
-  columns,
-} = {}) {
-  const grouped = attentionGroups(tasks, { feed, projectKey, detailById, askedOnly, reviewSupport });
+ * `columns` are the cached `tasks.columns`, which name rows' board columns.
+ * `projectTasks` supplies cached ancestry and open descendants when filtered.
+ * `unreadOf` can supply each task's retained unread display count. */
+export function dashboardSections(tasks, options = {}) {
+  const {
+    feed = null, projectKey = "", detailById = new Map(), nowMs = Date.now(),
+    activityByAgent = new Map(), doneCutoffMs = null, sessionStartedMs = null, columns,
+  } = options;
+  const { rows, attentionById } = dashboardRows(tasks, { ...options, feed, projectKey, detailById });
   const reading = {
     agentLabels: agentLabels(workspaceAgents(feed, projectKey)),
     projectName: projectName(feed, projectKey),
   };
-  const placement = activeAndBacklog(tasks, grouped, reading, activityReader(activityByAgent, projectKey), columns);
-  const needsYou = (tasks || []).flatMap((task) => {
-    const { reasons } = grouped.attentionById.get(task.id);
-    return reasons.length ? [{ task, reasons, reasonLabels: reasons.map(attentionReasonLabel) }] : [];
+  const placement = activeAndBacklog(rows, attentionById, reading, activityReader(activityByAgent, projectKey), columns);
+  const needsYou = rows.flatMap((row) => {
+    const { reasons } = attentionById.get(row.task.id);
+    return reasons.length || row.childAttention?.length ? [{ ...row, reasons, reasonLabels: reasons.map(attentionReasonLabel) }] : [];
   });
-  const done = doneEntries(tasks, { detailById, nowMs, doneCutoffMs });
+  const done = doneEntries(rows, { detailById, nowMs, doneCutoffMs });
   return {
     ...placement, needsYou,
     done, doneGroups: doneGroups(done, { nowMs, sessionStartedMs }),
   };
 }
 
-function doneEntries(tasks, { detailById, nowMs, doneCutoffMs }) {
+function doneEntries(rows, { detailById, nowMs, doneCutoffMs }) {
   const movedAtOf = doneCutoffMs === null
     ? (task) => doneMoveToday(task, detailById.get(task.id), nowMs)
     : (task) => doneSince(task, doneCutoffMs);
-  return (tasks || []).flatMap((task) => {
+  return rows.flatMap((row) => {
+    if (row.laterRoot || row.openChild) return [];
+    const { task } = row;
     const movedAt = movedAtOf(task);
-    return movedAt ? [{ task, movedAt, sha: task.links?.commits?.at(-1) || null }] : [];
+    return movedAt ? [{ ...row, movedAt, sha: task.links?.commits?.at(-1) || null }] : [];
   });
 }

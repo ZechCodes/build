@@ -11,6 +11,7 @@ import { createHttpRoutes } from "../src/core/httpRoutes.js";
 import { openHttpSession } from "../src/core/httpSession.js";
 import { readCached, writeCached } from "../src/core/localCache.js";
 import { deviceModelsAddress } from "../src/core/settingsRecords.js";
+import { rememberSubtaskSupport } from "../src/core/taskSubtaskSupport.js";
 import manifest from "../../fixtures/api/http/resource-manifest.json";
 import { fakeSession } from "./deviceSessionFixture.js";
 import { tasksRecord, writeTasksRecord } from "../src/core/trackerCache.js";
@@ -95,6 +96,48 @@ it("moves a mounted task between Active groups when the cached feed changes", as
   feed = { items: [{ projectKey: "dashboard-project", agents: [{ id: "agent-1", working: false }] }] };
   pane.feedMoved();
   await awaitPaint(() => expect(host.querySelector(".task-dashboard-group-title")?.textContent).toBe("Assigned"));
+});
+
+it("repaints from cached sub-task support, with parent unread, progress and a direct link to the ask", async () => {
+  const deviceId = "rollup-device";
+  const projectId = "rollup-project";
+  const parent = task({ project_id: projectId, id: "parent", number: 1, title: "The ask", subtasks: { required: 2, required_done: 1 } });
+  const child = task({ project_id: projectId, id: "child", number: 2, title: "Review the draft", status: "in_review",
+    links: { parent_task_id: parent.id }, assignee: { kind: "user" }, watched: true, unread_count: 3 });
+  const later = task({ project_id: projectId, id: "later", number: 3, later: true });
+  const writeList = (nextChild) => writeTasksRecord(deviceId, projectId, tasksRecord([parent, nextChild, later], columns()));
+  await writeList(child);
+  pane = mountTasksPane(host, {
+    deviceId, projectId, projectName: "Build", projectKey: projectId, defaultView: "dashboard",
+    callRpc: () => new Promise(() => {}),
+    catalog: () => ({ providers: [] }),
+    feed: () => ({ items: [], workspaces: [] }),
+  });
+
+  const row = () => host.querySelector(".task-dashboard-row");
+  const tab = (id) => host.querySelector(`[data-dashboard-tab="${id}"]`);
+  await awaitPaint(() => expect(row()?.dataset.task).toBe(child.id));
+  const childHref = row().querySelector(".task-dashboard-link").getAttribute("href");
+
+  await rememberSubtaskSupport(deviceId, { tasks: { listSubtasks: true } });
+  await awaitPaint(() => expect(row()?.dataset.task).toBe(parent.id));
+  expect(host.querySelector("[data-task-show-subtasks]").hidden).toBe(true);
+  expect(tab("needsYou").textContent.trim()).toBe("Needs you1");
+  expect(tab("active").textContent.trim()).toBe("Active1");
+  expect(tab("backlog").textContent.trim()).toBe("Backlog0");
+  expect(row().querySelector(".task-unread").textContent).toBe("3");
+  const askLink = [...row().querySelectorAll("a")].find((link) => link.getAttribute("href") === childHref);
+  expect(askLink.textContent).toContain("Sub-task #2 needs you");
+  expect(askLink.parentElement.closest("a")).toBeNull();
+
+  tab("active").click();
+  await awaitPaint(() => expect(row()?.querySelector('[role="progressbar"]')?.getAttribute("aria-valuetext")).toBe("1 of 2 sub-tasks done"));
+  expect(row().dataset.task).toBe(parent.id);
+  await writeList({ ...child, unread_count: 1 });
+  await awaitPaint(() => expect(row()?.querySelector(".task-unread")?.textContent).toBe("1"));
+
+  await rememberSubtaskSupport(deviceId, { tasks: {} });
+  await awaitPaint(() => expect(tab("backlog").textContent.trim()).toBe("Backlog2"));
 });
 
 const offer = {

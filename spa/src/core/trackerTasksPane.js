@@ -364,6 +364,14 @@ export function mountTasksPane(host, options) {
       if (selected) unreadDisplay.rendered(selected.task, selected.detail, selected.total, state.displayAddress);
     }
   }
+  function rememberDashboardUnread(rows) {
+    const detailById = details.read();
+    for (const row of rows) {
+      for (const { task, total } of row.unreadSources || []) {
+        unreadDisplay.rendered(task, detailById.get(task.id) || null, total, state.displayAddress);
+      }
+    }
+  }
   const groupedRows = () => {
     const attention = attentionGroups(listed(), {
       feed: state.feed(), projectKey: state.projectKey, detailById: details?.read(), askedOnly: state.askedOnly, reviewSupport: state.reviewSupport,
@@ -377,20 +385,29 @@ export function mountTasksPane(host, options) {
     });
   };
 
-  /** The two drawings of one read, each as what it paints, what it paints from
+  function dashboardEntries() {
+    const detailById = details.read();
+    return dashboardSections(state.shown, {
+      feed: state.feed(), projectKey: state.projectKey, detailById,
+      activityByAgent: activity?.read(),
+      doneCutoffMs: carriesDoneSinceLeft() ? doneSinceCutoff(state.userSession) : null,
+      sessionStartedMs: carriesDoneSinceLeft() ? doneSessionStart(state.userSession) : null,
+      askedOnly: state.askedOnly, reviewSupport: state.reviewSupport,
+      columns: state.columns, subtaskSupport: subtasks.support(), projectTasks: state.unscoped,
+      unreadOf: (task) => unreadDisplay.preview(task, detailById.get(task.id) || null),
+    });
+  }
+
+  /** The drawings of one read, each as what it paints, what it paints from
    *  and what has to be wired onto an entry it had to make. Chosen by name
    *  rather than asked about: a view is a thing this tab HAS, not a branch. */
   const VIEWS = {
     [DASHBOARD_VIEW]: {
-      paint: paintTaskDashboard,
-      entries: () => dashboardSections(state.shown, {
-        feed: state.feed(), projectKey: state.projectKey, detailById: details.read(),
-        activityByAgent: activity?.read(),
-        doneCutoffMs: carriesDoneSinceLeft() ? doneSinceCutoff(state.userSession) : null,
-        sessionStartedMs: carriesDoneSinceLeft() ? doneSessionStart(state.userSession) : null,
-        askedOnly: state.askedOnly, reviewSupport: state.reviewSupport,
-        columns: state.columns,
-      }),
+      entries: dashboardEntries,
+      paint(body, sections, context) {
+        paintTaskDashboard(body, sections, context);
+        if (!body.closest("[hidden]")) rememberDashboardUnread(sections[context.dashboardTab]);
+      },
     },
     [LIST_VIEW]: { paint: paintGroupedTaskRows, entries: groupedRows, wire: wireRow },
     [BOARD_VIEW]: { paint: paintTaskBoard, entries: () => boardColumns(state.columns, listed()), wire: wireCard },

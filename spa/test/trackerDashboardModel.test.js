@@ -11,6 +11,171 @@ const task = (id, fields = {}) => ({ id, status: "backlog", assignee: null, ...f
 const move = (at, to = "done") => ({ type: "event", kind: "moved", at, payload: { from: "in_review", to } });
 const detail = (timeline) => ({ timeline });
 
+describe("Dashboard sub-task roll-up", () => {
+  const support = { listSubtasks: true };
+  const child = (id, parentId, fields = {}) => task(id, { links: { parent_task_id: parentId }, ...fields });
+  const ids = (entries) => entries.map(({ task }) => task.id);
+
+  it("promotes nested asks and working children to one top-level row per section", () => {
+    const parent = task("parent", { watched: true, unread_count: 1, subtasks: {
+      required: 3, required_done: 1, reviews_open: 1, asks_open: 2,
+    } });
+    const later = child("later", parent.id, { later: true, watched: true, unread_count: 2 });
+    const mention = child("mention", later.id, { watched: true, unread_count: 4, unread_mentions: 1 });
+    const review = child("review", parent.id, { status: "in_review", assignee: { kind: "user" } });
+    const done = child("finished", parent.id, { status: "done", done_at: "2026-09-22T19:00:00Z" });
+    const tasks = [mention, later, review, done, parent];
+    const before = structuredClone(tasks);
+    const sections = dashboardSections(tasks, { subtaskSupport: support, askedOnly: true, doneCutoffMs: NOW - 7_200_000 });
+
+    expect(ids(sections.needsYou)).toEqual([parent.id]);
+    expect(sections.needsYou[0].childAttention.map(({ task, labels }) => [task.id, labels])).toEqual([
+      [mention.id, ["Mentioned you"]], [review.id, ["Assigned to you"]],
+    ]);
+    expect(sections.activeGroups.map(({ id, entries }) => [id, ids(entries)])).toEqual([["working", [parent.id]]]);
+    expect(sections.active[0]).toMatchObject({ unread: 7, progress: { bar: { done: 1, required: 3 }, review: "Review open" } });
+    expect(sections.backlog).toEqual([]);
+    expect(sections.done).toEqual([]);
+    expect(tasks).toEqual(before);
+  });
+
+  it("uses the watched child's current cached timeline for both its ask and its unread", () => {
+    const parent = task("parent");
+    const ask = child("ask", parent.id, { watched: true, unread_count: 8, unread_mentions: 3 });
+    const comment = { id: "tc-01A", type: "comment", author: { kind: "agent" }, mentions_user: true };
+    const after = (read_through) => dashboardSections([parent, ask], {
+      subtaskSupport: support, askedOnly: true,
+      detailById: new Map([[ask.id, { task: { ...ask, read_through }, timeline: [comment] }]]),
+    });
+    expect(after(null).needsYou[0]).toMatchObject({ task: parent, unread: 1 });
+    expect(after(comment.id).needsYou).toEqual([]);
+    expect(after(comment.id).backlog[0].unread).toBe(0);
+  });
+
+  it("uses cached agent activity and in-progress status as independent signs of child work", () => {
+    const parent = task("parent");
+    const agent = child("agent", parent.id, { assignee: { kind: "agent", agent_id: "worker" } });
+    const project = (tasks, working) => dashboardSections(tasks, {
+      subtaskSupport: support, projectKey: PROJECT,
+      feed: { items: [{ projectKey: PROJECT, agents: [{ id: "worker", working }] }] },
+    });
+    expect(ids(project([parent, agent], true).active)).toEqual([parent.id]);
+    expect(project([parent, agent], false).activeGroups.map(({ id, entries }) => [id, ids(entries)]))
+      .toEqual([["assigned", [parent.id]]]);
+    expect(ids(project([parent, { ...agent, status: "in_progress" }], false).active)).toEqual([parent.id]);
+  });
+
+  it("keeps orphan rows and lists only visible roots in Backlog and Done", () => {
+    const parent = task("parent", { status: "done", done_at: "2026-09-22T19:00:00Z", subtasks: { required: 1, required_done: 1 } });
+    const doneChild = child("done-child", parent.id, { status: "done", done_at: parent.done_at });
+    const orphan = child("orphan", "missing");
+    const nested = child("nested", orphan.id, { assignee: { kind: "user" } });
+    const later = task("later", { later: true });
+    const underLater = child("under-later", later.id, { status: "in_progress" });
+    const unattached = task("unattached");
+    const tasks = [doneChild, orphan, nested, later, underLater, parent, unattached];
+    const options = { nowMs: NOW, doneCutoffMs: NOW - 7_200_000 };
+    const sections = dashboardSections(tasks, { ...options, subtaskSupport: support });
+
+    expect(ids(sections.needsYou)).toEqual([orphan.id]);
+    expect(ids(sections.backlog)).toEqual([orphan.id, unattached.id]);
+    expect(ids(sections.done)).toEqual([parent.id]);
+    expect(sections.done[0].progress.bar).toEqual({ done: 1, required: 1 });
+    expect(sections.active).toEqual([]);
+    expect(ids(dashboardSections(tasks, options).done)).toEqual([doneChild.id, parent.id]);
+    expect(ids(dashboardSections(tasks, options).backlog)).toContain(later.id);
+  });
+
+  it("finds a filtered child's real parent in the cached project list", () => {
+    const parent = task("parent");
+    const selected = child("selected", parent.id, { assignee: { kind: "user" } });
+    const outside = child("outside", parent.id, { status: "in_progress" });
+    const sections = dashboardSections([selected], { subtaskSupport: support, projectTasks: [parent, outside, selected] });
+    expect(ids(sections.needsYou)).toEqual([parent.id]);
+    expect(sections.active).toEqual([]);
+  });
+
+  it("keeps a Done parent visible in the highest group of its open descendants", () => {
+    const parent = task("parent", { status: "done", done_at: "2026-09-01T19:00:00Z" });
+    const ready = child("ready", parent.id, { status: "ready" });
+    const blocked = child("blocked", parent.id, {
+      status: "ready", assignee: { kind: "agent", agent_id: "worker" }, dependencies: { blocked: true },
+    });
+    const assigned = child("assigned", parent.id, { status: "ready", assignee: { kind: "agent", agent_id: "worker" } });
+    const working = child("working", assigned.id, { status: "in_progress" });
+    const project = (children) => dashboardSections([parent, ...children], {
+      subtaskSupport: support, projectKey: PROJECT, doneCutoffMs: NOW - 7_200_000,
+      feed: { items: [{ projectKey: PROJECT, agents: [{ id: "worker", working: false }] }] },
+    });
+    const groups = (children) => project(children).activeGroups.map(({ id, entries }) => [id, ids(entries)]);
+
+    expect(groups([assigned])).toEqual([["assigned", [parent.id]]]);
+    expect(groups([ready, blocked, assigned])).toEqual([["assigned", [parent.id]]]);
+    expect(groups([ready, blocked])).toEqual([["blocked", [parent.id]]]);
+    expect(groups([ready, blocked, assigned, working])).toEqual([["working", [parent.id]]]);
+    expect(ids(project([ready]).backlog)).toEqual([parent.id]);
+  });
+
+  it("keeps a working parent in Working when its child is unassigned in Backlog", () => {
+    const parent = task("parent", { status: "in_progress", assignee: { kind: "agent", agent_id: "worker" } });
+    const waiting = child("waiting", parent.id);
+    const sections = dashboardSections([parent, waiting], {
+      subtaskSupport: support, projectKey: PROJECT,
+      feed: { items: [{ projectKey: PROJECT, agents: [{ id: "worker", working: true }] }] },
+      activityByAgent: new Map([["worker", "Checking the draft"]]),
+    });
+
+    expect(sections.activeGroups.map(({ id, entries }) => [id, ids(entries)])).toEqual([["working", [parent.id]]]);
+    expect(sections.active[0]).toMatchObject({ working: true, activity: "Checking the draft" });
+    expect(sections.backlog).toEqual([]);
+  });
+
+  it("shows a Later task's own assignment in Needs you even without a child ask", () => {
+    const later = task("later-root", { later: true, assignee: { kind: "user" } });
+    const sections = dashboardSections([later], { subtaskSupport: support, askedOnly: true });
+
+    expect(ids(sections.needsYou)).toEqual([later.id]);
+    expect(sections.needsYou[0]).toMatchObject({ reasonLabels: ["Assigned to you"], childAttention: [] });
+    expect(sections.active).toEqual([]);
+    expect(sections.backlog).toEqual([]);
+    expect(sections.done).toEqual([]);
+  });
+
+  it.each(["backlog", "done"])("shows a Later root in %s only in Needs you when a descendant asks the user", (status) => {
+    const later = task("later-root", { later: true, status, done_at: "2026-09-22T19:00:00Z" });
+    const ask = child("ask-later", later.id, { assignee: { kind: "user" } });
+    const sections = dashboardSections([later, ask], {
+      subtaskSupport: support, askedOnly: true, doneCutoffMs: NOW - 7_200_000,
+    });
+
+    expect(ids(sections.needsYou)).toEqual([later.id]);
+    expect(sections.needsYou[0].childAttention).toEqual([{ task: ask, labels: ["Assigned to you"] }]);
+    expect(sections.active).toEqual([]);
+    expect(sections.backlog).toEqual([]);
+    expect(sections.done).toEqual([]);
+  });
+
+  it("adds a recently Done parent to Done only after its open descendant finishes", () => {
+    const parent = task("parent", { status: "done", done_at: "2026-09-22T19:00:00Z" });
+    const intermediate = child("intermediate", parent.id, { status: "done" });
+    const grandchild = child("grandchild", intermediate.id, { status: "in_progress" });
+    const options = { subtaskSupport: support, nowMs: NOW, doneCutoffMs: NOW - 7_200_000 };
+    const working = dashboardSections([parent, intermediate, grandchild], options);
+
+    expect(working.activeGroups.map(({ id, entries }) => [id, ids(entries)])).toEqual([["working", [parent.id]]]);
+    expect(working.done).toEqual([]);
+    expect(working.doneGroups).toEqual([]);
+
+    const filtered = dashboardSections([parent], { ...options, projectTasks: [parent, intermediate, grandchild] });
+    expect(ids(filtered.active)).toEqual([parent.id]);
+    expect(filtered.done).toEqual([]);
+
+    const finished = dashboardSections([parent, intermediate, { ...grandchild, status: "done" }], options);
+    expect(finished.active).toEqual([]);
+    expect(ids(finished.done)).toEqual([parent.id]);
+  });
+});
+
 describe("Dashboard cache projection", () => {
   it("takes the latest agent activity line from a cached conversation and falls back to its digest", () => {
     const window = { items: [

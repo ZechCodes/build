@@ -3,9 +3,10 @@
 
 import { KEYED_LIST_ATTRIBUTE, patchInnerHtml } from "./domPatch.js";
 import { patchList } from "./patchList.js";
+import { subtaskProgressHtml } from "./trackerSubtaskCardRender.js";
 import { taskWaitingHtml } from "./trackerTaskReadinessRender.js";
 import { esc } from "./text.js";
-import { taskBubbleHtml } from "./taskUnread.js";
+import { taskBubbleHtml, unreadBubbleHtml } from "./taskUnread.js";
 
 const SECTIONS = [
   { id: "needsYou", title: "Needs you", empty: "Nothing needs your look right now." },
@@ -25,9 +26,9 @@ export const DEFAULT_DASHBOARD_TAB = SECTIONS[0].id;
 export const dashboardTabIds = SECTIONS.map((section) => section.id);
 
 const secondaryText = {
-  active: (entry) => entry.working
+  active: (entry) => entry.childWork || (entry.working
     ? [entry.agentName, "working now", entry.activity].filter(Boolean).join(" · ")
-    : [`With ${entry.holder}`, entry.columnName].filter(Boolean).join(" · "),
+    : [`With ${entry.holder}`, entry.columnName].filter(Boolean).join(" · ")),
   needsYou: (entry) => (entry.reasonLabels || []).join(" · "),
   backlog: (entry) => entry.columnName,
   done: (entry) => entry.sha ? `Commit ${entry.sha.slice(0, 12)}` : "Moved to Done",
@@ -37,17 +38,30 @@ const secondaryText = {
  *  blocks are keyed by. */
 const GROUP_ATTRIBUTES = { backlog: "data-backlog-group", active: "data-active-group", done: "data-done-group" };
 
+function childAttentionHtml(asks, href) {
+  if (!asks?.length) return "";
+  return `<ul class="task-dashboard-asks">${asks.map(({ task, labels }) =>
+    `<li><a href="${esc(href(task))}">${esc([`Sub-task #${task.number} needs you`, ...labels].join(" · "))}</a></li>`).join("")}</ul>`;
+}
+
+function progressHtml(progress) {
+  const content = progress ? subtaskProgressHtml(progress) : "";
+  return content ? `<div class="task-dashboard-progress task-card-subtasks">${content}</div>` : "";
+}
+
 /** A row: the number and title, what the section says of it under them, and
  *  a watched task's unread bubble at the right (#104). */
 const dashboardRowHtml = (entry, context, section) => {
   const task = entry.task;
+  const unread = entry.unread === undefined ? taskBubbleHtml(task, context.unreadOf) : unreadBubbleHtml(entry.unread);
+  const detail = secondaryText[section](entry);
   return `<li class="task-dashboard-row" data-task="${esc(task.id)}">
     <a href="${esc(context.href(task))}" class="task-dashboard-link">
       <span class="task-dashboard-number">#${esc(String(task.number ?? ""))}</span>
-      <span class="task-dashboard-title">${esc(task.title)}</span>${taskBubbleHtml(task, context.unreadOf)}
-      <span class="task-dashboard-detail">${esc(secondaryText[section](entry))}</span>
+      <span class="task-dashboard-title">${esc(task.title)}</span>${unread}
+      ${detail ? `<span class="task-dashboard-detail">${esc(detail)}</span>` : ""}${progressHtml(entry.progress)}
     </a>
-    ${taskWaitingHtml(task, context)}
+    ${section === "needsYou" ? childAttentionHtml(entry.childAttention, context.href) : ""}${taskWaitingHtml(task, context)}
   </li>`;
 };
 

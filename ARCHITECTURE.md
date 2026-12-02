@@ -5216,11 +5216,24 @@ push content or chip markup.
 - **Sub-task board** (#1224). `taskSubtaskSupport.js` writes the per-device
   `task-subtask-support` record (`subtasks`, `listSubtasks`) from each greeting
   in `changeEvents.js`; it describes the latest greeting only. With
-  `listSubtasks`, Board and List show top-level tasks (no parent, not Later):
+  `listSubtasks`, Board and List show top-level tasks outside Later.
   `trackerSubtaskPaneFeed.js` filters the cached whole list, so the wire
   `top_level` selector is not used and the cached project scope stays one list.
-  A "Show sub-tasks" chrome toggle (Board and List, not Dashboard) brings
-  children back. A parent's Board card draws the `subtasks` counts
+  A "Show sub-tasks" chrome toggle on Board and List brings children back.
+  `trackerDashboardModel.js` uses the whole cached project list to resolve
+  selected children to their highest cached ancestor. A child whose parent
+  is missing stays visible. The Dashboard counts each ancestor once per tab.
+  A parent takes the highest placement among its own activity and that of
+  its open descendants, in the order Working, Assigned, Blocked, Backlog.
+  Placement uses selected open descendants first and falls back to the
+  project's cached open descendants.
+  A parent appears in Done only when its own Done move is in the time window
+  and every cached descendant is finished. A top-level Later task appears
+  only in Needs you when it or a selected descendant needs the user. Needs
+  you links directly to each child that needs attention. Parent rows sum the
+  selected family's cached unread and show progress from the parent's
+  `subtasks` summary.
+  A parent's Board card draws the same `subtasks` counts
   (`trackerSubtaskProgress.js` → `trackerSubtaskCardRender.js`): a progress bar
   with "N of M", "Done · K left for later", a review count, a "Sub-tasks done"
   hint and "1 question for you". Its Sub-tasks disclosure lists the children
@@ -5231,8 +5244,8 @@ push content or chip markup.
   record has them, the list stays empty rather than saying "No sub-tasks
   yet". The disclosure patches the card in place (other
   cards keep their nodes and focus) and writes `showSubtasks`/`expandedCards`
-  to the pane's UI record at once. Without the capability (older bridge) the
-  board is today's flat board and cards carry no sub-task block.
+  to the pane's UI record at once. Without the capability (older bridge),
+  Board, List and Dashboard retain their flat task lists.
 - **Sub-tasks on the task page and the Later tab** (#1228). The task page
   mounts its Sub-tasks section once (`taskSubtasksPage.js`, HTML in
   `taskSubtaskSectionRender.js`) into a region the page's parts hold, and

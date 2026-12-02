@@ -190,72 +190,91 @@ impl Fixture {
         let value = &reply["result"];
         match action {
             BridgeAction::TrackerTaskDependents { .. } => {
-                assert!(contains(&value["blocks"], "task_id", &self.dependent))
+                assert_contains(&value["blocks"], "task_id", &self.dependent)
             }
-            BridgeAction::SearchConversation { .. } => assert!(value["hits"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|hit| hit["excerpt"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .contains("Busy request 0:"))),
-            BridgeAction::TrackerReadReview { .. } => assert_eq!(
-                crate::encoding::b64decode(value["content_b64"].as_str().unwrap()).unwrap(),
-                self.blob
-            ),
-            BridgeAction::TrackerReadComment { .. } => {
-                assert_eq!(value["comment_id"], self.comment);
-                assert_eq!(value["body"], COMMENT);
+            BridgeAction::SearchConversation { .. } => assert_search(value),
+            BridgeAction::TrackerReadReview { .. } => self.assert_review_blob(value),
+            BridgeAction::TrackerReadComment { .. } => self.assert_comment(value),
+            BridgeAction::ListWork => assert_contains(&value["work"], "task_id", &self.task),
+            BridgeAction::ListWorkspaces => {
+                assert_contains(&value["workspaces"], "workspace_id", &self.workspace)
             }
-            BridgeAction::ListWork => assert!(contains(&value["work"], "task_id", &self.task)),
-            BridgeAction::ListWorkspaces => assert!(contains(
-                &value["workspaces"],
-                "workspace_id",
-                &self.workspace
-            )),
-            BridgeAction::ReadConversation { .. } => {
-                assert_eq!(value["agent_id"], self.history_agent);
-                assert!(value["transcript"]
-                    .as_str()
-                    .unwrap()
-                    .contains("Busy request 0:"));
+            BridgeAction::ReadConversation { .. } => self.assert_conversation(value),
+            BridgeAction::TrackerGetReview { .. } => {
+                assert_contains(&value["review"]["snapshots"], "id", &self.snapshot)
             }
-            BridgeAction::TrackerGetReview { .. } => assert!(contains(
-                &value["review"]["snapshots"],
-                "id",
-                &self.snapshot,
-            )),
-            BridgeAction::TrackerGetTask { .. } => assert_eq!(value["task"]["id"], self.task),
-            BridgeAction::ListHarnesses => {
-                assert!(!value["harnesses"].as_array().unwrap().is_empty())
-            }
-            BridgeAction::ListWorkspaceAgents { .. } => {
-                assert_eq!(value["workspace_id"], self.workspace);
-                assert!(value["agents"].is_array());
-            }
-            BridgeAction::ListProjectAgents => {
-                assert_eq!(value["project_id"], self.project);
-                assert!(contains(&value["agents"], "id", &self.coordinator));
-            }
+            BridgeAction::TrackerGetTask { .. } => self.assert_task(value),
+            BridgeAction::ListHarnesses => assert_nonempty(&value["harnesses"]),
+            BridgeAction::ListWorkspaceAgents { .. } => self.assert_workspace_agents(value),
+            BridgeAction::ListProjectAgents => self.assert_project_agents(value),
             BridgeAction::ListProjects => {
-                assert!(contains(&value["projects"], "project_id", &self.project));
+                assert_contains(&value["projects"], "project_id", &self.project)
             }
-            BridgeAction::ListProjectSources => {
-                assert_eq!(value["project_id"], self.project);
-                assert!(!value["sources"].as_array().unwrap().is_empty());
-            }
-            BridgeAction::TrackerListTasks { .. } => {
-                assert!(!value["tasks"].as_array().unwrap().is_empty())
-            }
+            BridgeAction::ListProjectSources => self.assert_project_sources(value),
+            BridgeAction::TrackerListTasks { .. } => assert_nonempty(&value["tasks"]),
             _ => panic!("unexpected focused read: {}", action.tool_name()),
         }
     }
+
+    fn assert_review_blob(&self, value: &Value) {
+        assert_eq!(
+            crate::encoding::b64decode(value["content_b64"].as_str().unwrap()).unwrap(),
+            self.blob
+        );
+    }
+
+    fn assert_comment(&self, value: &Value) {
+        assert_eq!(value["comment_id"], self.comment);
+        assert_eq!(value["body"], COMMENT);
+    }
+
+    fn assert_conversation(&self, value: &Value) {
+        assert_eq!(value["agent_id"], self.history_agent);
+        assert!(value["transcript"]
+            .as_str()
+            .unwrap()
+            .contains("Busy request 0:"));
+    }
+
+    fn assert_task(&self, value: &Value) {
+        assert_eq!(value["task"]["id"], self.task);
+    }
+
+    fn assert_workspace_agents(&self, value: &Value) {
+        assert_eq!(value["workspace_id"], self.workspace);
+        assert!(value["agents"].is_array());
+    }
+
+    fn assert_project_agents(&self, value: &Value) {
+        assert_eq!(value["project_id"], self.project);
+        assert_contains(&value["agents"], "id", &self.coordinator);
+    }
+
+    fn assert_project_sources(&self, value: &Value) {
+        assert_eq!(value["project_id"], self.project);
+        assert_nonempty(&value["sources"]);
+    }
 }
 
-fn contains(rows: &Value, field: &str, expected: &str) -> bool {
-    rows.as_array()
+fn assert_search(value: &Value) {
+    assert!(value["hits"]
+        .as_array()
         .unwrap()
         .iter()
-        .any(|row| row[field] == expected)
+        .any(|hit| hit["excerpt"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Busy request 0:")));
+}
+
+fn assert_nonempty(rows: &Value) {
+    assert!(!rows.as_array().unwrap().is_empty());
+}
+
+fn assert_contains(rows: &Value, field: &str, expected: &str) {
+    assert!(rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row[field] == expected));
 }

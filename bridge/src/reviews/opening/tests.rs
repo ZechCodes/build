@@ -227,57 +227,73 @@ fn reclaim_reservation_refuses_before_reserving_a_task_or_creating_refs() {
         .is_none());
 }
 
-#[test]
-fn every_opening_checkpoint_recovers_after_store_reopen_without_an_orphan_task() {
-    for step in [
-        OpeningStep::Reserved,
-        OpeningStep::Planned,
-        OpeningStep::ReceiverCreated,
-        OpeningStep::BranchCreated,
-        OpeningStep::RemoteConfigured,
-        OpeningStep::RefReceived,
-        OpeningStep::SnapshotPinned,
-        OpeningStep::WorkspaceRecorded,
-        OpeningStep::Published,
-    ] {
-        let (home, source) = init_repo();
-        let db = home.path().join("db");
-        let store = Store::new(&db).unwrap();
-        let request = request(home.path(), &source);
-        let mut checks = hooks();
-        checks.panic_at = Some(step);
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open(
-                &store, &request, &checks
-            )))
-            .is_err(),
-            "{step:?}"
-        );
-        let opening = store
-            .load_review_opening(&request.project_path, &request.request_id)
+macro_rules! checkpoint_tests {
+    ($module:ident, $check:ident; $($case:ident => $step:ident),+ $(,)?) => {
+        mod $module {
+            use super::{OpeningStep, $check};
+
+            $(
+                #[test]
+                fn $case() {
+                    $check(OpeningStep::$step);
+                }
+            )+
+        }
+    };
+}
+
+checkpoint_tests!(
+    every_opening_checkpoint_recovers_after_store_reopen_without_an_orphan_task,
+    assert_checkpoint_recovers_after_store_reopen;
+    reserved => Reserved,
+    planned => Planned,
+    receiver_created => ReceiverCreated,
+    branch_created => BranchCreated,
+    remote_configured => RemoteConfigured,
+    ref_received => RefReceived,
+    snapshot_pinned => SnapshotPinned,
+    workspace_recorded => WorkspaceRecorded,
+    published => Published,
+);
+
+fn assert_checkpoint_recovers_after_store_reopen(step: OpeningStep) {
+    let (home, source) = init_repo();
+    let db = home.path().join("db");
+    let store = Store::new(&db).unwrap();
+    let request = request(home.path(), &source);
+    let mut checks = hooks();
+    checks.panic_at = Some(step);
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open(
+            &store, &request, &checks
+        )))
+        .is_err(),
+        "{step:?}"
+    );
+    let opening = store
+        .load_review_opening(&request.project_path, &request.request_id)
+        .unwrap()
+        .unwrap();
+    let published = step == OpeningStep::Published;
+    assert_eq!(
+        store.load_tracker_task(&opening.task.id).unwrap().is_some(),
+        published,
+        "{step:?}"
+    );
+    drop(store);
+    let store = Store::new(&db).unwrap();
+    interrupt_unfinished(&store).unwrap();
+    let resumed =
+        open(&store, &request, &hooks()).unwrap_or_else(|error| panic!("{step:?}: {error}"));
+    assert_eq!(resumed.task.id, opening.task.id, "{step:?}");
+    assert_eq!(resumed.review.snapshots.len(), 1);
+    assert_eq!(
+        store
+            .list_tracker_tasks(&request.project_path, Default::default())
             .unwrap()
-            .unwrap();
-        let published = step == OpeningStep::Published;
-        assert_eq!(
-            store.load_tracker_task(&opening.task.id).unwrap().is_some(),
-            published,
-            "{step:?}"
-        );
-        drop(store);
-        let store = Store::new(&db).unwrap();
-        interrupt_unfinished(&store).unwrap();
-        let resumed =
-            open(&store, &request, &hooks()).unwrap_or_else(|error| panic!("{step:?}: {error}"));
-        assert_eq!(resumed.task.id, opening.task.id, "{step:?}");
-        assert_eq!(resumed.review.snapshots.len(), 1);
-        assert_eq!(
-            store
-                .list_tracker_tasks(&request.project_path, Default::default())
-                .unwrap()
-                .len(),
-            1
-        );
-    }
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -557,43 +573,44 @@ fn database_refusal_after_setup_leaves_no_published_task_and_retry_uses_the_rese
     assert_eq!(saved.task.id, opening.task.id);
 }
 
-#[test]
-fn every_unpublished_checkpoint_can_be_cancelled_and_releases_its_claim() {
-    for step in [
-        OpeningStep::Reserved,
-        OpeningStep::Planned,
-        OpeningStep::ReceiverCreated,
-        OpeningStep::BranchCreated,
-        OpeningStep::RemoteConfigured,
-        OpeningStep::RefReceived,
-        OpeningStep::SnapshotPinned,
-        OpeningStep::WorkspaceRecorded,
-    ] {
-        let (home, source) = init_repo();
-        let store = Store::new(home.path().join("db")).unwrap();
-        let request = request(home.path(), &source);
-        let mut checks = hooks();
-        checks.fail_at = Some(step);
-        assert!(open(&store, &request, &checks).is_err(), "{step:?}");
-        let cancelled =
-            cancel(&store, &request, &hooks()).unwrap_or_else(|error| panic!("{step:?}: {error}"));
-        assert_eq!(cancelled.state, ReviewOpeningState::Cancelled);
-        assert!(store
-            .load_tracker_task(&cancelled.task.id)
-            .unwrap()
-            .is_none());
-        assert!(store
-            .load_workspace_review_summary(&request.workspace.id)
-            .unwrap()
-            .is_none());
-        store
-            .reserve_review_opening(
-                &request.project_path,
-                "after-cancel",
-                request.request.clone(),
-            )
-            .unwrap();
-    }
+checkpoint_tests!(
+    every_unpublished_checkpoint_can_be_cancelled_and_releases_its_claim,
+    assert_unpublished_checkpoint_can_be_cancelled;
+    reserved => Reserved,
+    planned => Planned,
+    receiver_created => ReceiverCreated,
+    branch_created => BranchCreated,
+    remote_configured => RemoteConfigured,
+    ref_received => RefReceived,
+    snapshot_pinned => SnapshotPinned,
+    workspace_recorded => WorkspaceRecorded,
+);
+
+fn assert_unpublished_checkpoint_can_be_cancelled(step: OpeningStep) {
+    let (home, source) = init_repo();
+    let store = Store::new(home.path().join("db")).unwrap();
+    let request = request(home.path(), &source);
+    let mut checks = hooks();
+    checks.fail_at = Some(step);
+    assert!(open(&store, &request, &checks).is_err(), "{step:?}");
+    let cancelled =
+        cancel(&store, &request, &hooks()).unwrap_or_else(|error| panic!("{step:?}: {error}"));
+    assert_eq!(cancelled.state, ReviewOpeningState::Cancelled);
+    assert!(store
+        .load_tracker_task(&cancelled.task.id)
+        .unwrap()
+        .is_none());
+    assert!(store
+        .load_workspace_review_summary(&request.workspace.id)
+        .unwrap()
+        .is_none());
+    store
+        .reserve_review_opening(
+            &request.project_path,
+            "after-cancel",
+            request.request.clone(),
+        )
+        .unwrap();
 }
 
 #[test]

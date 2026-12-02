@@ -56,9 +56,12 @@ fn environment_delete_refused_while_projects_exist() {
 
 #[test]
 fn project_delete_removes_its_tasks_only() {
-    for delete_sibling in [false, true] {
-        check_project_task_deletion(delete_sibling);
-    }
+    check_project_task_deletion(false);
+}
+
+#[test]
+fn project_delete_removes_its_tasks_only_when_deleting_the_sibling() {
+    check_project_task_deletion(true);
 }
 
 fn check_project_task_deletion(delete_sibling: bool) {

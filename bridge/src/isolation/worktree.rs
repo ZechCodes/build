@@ -498,16 +498,32 @@ mod tests {
     use crate::isolation::{record_branch_teardown, BranchTeardown};
 
     #[test]
-    fn concurrent_first_worktrees_share_one_registration_parent() {
+    fn concurrent_first_worktrees_share_one_registration_parent_smoke() {
+        // The barrier aligns the callers. How they reach libgit2's original
+        // check and mkdir still depends on scheduling, so use fresh repos.
+        let failures: Vec<_> = (0..64)
+            .filter_map(|attempt| {
+                create_first_worktrees_concurrently()
+                    .err()
+                    .map(|error| (attempt, error))
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} of 64 fresh repositories failed: {failures:?}",
+            failures.len()
+        );
+    }
+
+    fn create_first_worktrees_concurrently() -> Result<(), WorktreeError> {
         let (dir, project) = init_repo();
-        let registry = git2::Repository::open(&project)
-            .unwrap()
-            .commondir()
-            .join("worktrees");
+        let repo = git2::Repository::open(&project)?;
+        let registry = repo.commondir().join("worktrees");
         let branches = ["first", "second"];
         let ready = std::sync::Barrier::new(branches.len());
+        let commit = repo.head()?.peel_to_commit()?;
         for branch in branches {
-            git_in(&project, &["branch", branch]);
+            repo.branch(branch, &commit, false)?;
         }
 
         let results = std::thread::scope(|scope| {
@@ -525,12 +541,33 @@ mod tests {
         });
 
         for (branch, result) in branches.into_iter().zip(results) {
-            result.unwrap();
+            result?;
             assert!(registry.join(branch).is_dir());
-            WorktreeBackend
-                .verify(&project, &dir.path().join(branch), branch)
-                .unwrap();
+            WorktreeBackend.verify(&project, &dir.path().join(branch), branch)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_at_the_registration_parent_is_refused() {
+        let (dir, project) = init_repo();
+        let repo = git2::Repository::open(&project).unwrap();
+        let commit = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.branch("first", &commit, false).unwrap();
+        let registry = repo.commondir().join("worktrees");
+        let checkout = dir.path().join("first");
+        std::fs::write(&registry, b"keep this file").unwrap();
+
+        let error = WorktreeBackend
+            .materialize(&project, "first", &checkout)
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, WorktreeError::Io(io) if io.kind() == std::io::ErrorKind::AlreadyExists),
+            "expected the existing file error, got {error:?}"
+        );
+        assert_eq!(std::fs::read(&registry).unwrap(), b"keep this file");
+        assert!(!checkout.exists());
     }
 
     /// A linked worktree's record outlives its working directory, because git

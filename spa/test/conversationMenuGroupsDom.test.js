@@ -217,10 +217,11 @@ describe("a pick on the sectioned menu", () => {
 
     menuCaret().click();
     row("detail:agent").click();
-    await vi.waitFor(() => expect(checkedIn(groupNamed("Detail"))).toEqual(["detail:agent"]));
-
-    expect(activityRows()).toBe(0);
-    expect(row("detail:all").getAttribute("aria-checked")).toBe("false");
+    await vi.waitFor(() => {
+      expect(checkedIn(groupNamed("Detail"))).toEqual(["detail:agent"]);
+      expect(activityRows()).toBe(0);
+      expect(row("detail:all").getAttribute("aria-checked")).toBe("false");
+    });
   });
 
   it("opens the overlay when it is a surface", async () => {

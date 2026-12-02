@@ -144,3 +144,22 @@ pass (exit 0), with no new ratchet annotations. The required pre-push Gitleaks
 result and complete changed-path inventory are recorded with the final head on
 #1001. Previously passing config/updater/dev-channel and Python migration gates
 remain recorded above; the full suite is reserved for the serial gate.
+
+## Task-stage authenticated context (#1279, slice 3b)
+
+**Scoped score: 100/100.** These controls qualify the sealed-upload and
+vault context codecs. Registry resolution, schema 29 and carrier admission
+have their own slice evidence.
+
+| Control | Passing evidence |
+|---|---|
+| The legacy vault AAD is byte-identical. | `task_stage_vault_legacy_aad_bytes_and_decryption` compares the complete domain, header and ordered thread JSON to the v1 bytes, then reads a blob encrypted with those frozen bytes. |
+| All three task targets survive sealing and storage at the codec boundary. | The JavaScript task upload vectors check the 32 KiB frame, zero padding and exact 16 KiB value for `new_body`, `body` and `comment`. `task_stage_javascript_vectors_open_in_rust` opens real JavaScript seals in Rust, and `task_stage_vault_round_trips_each_target` pins the task AAD bytes and reads each encrypted blob. |
+| Stage shape and grant are strict. | JavaScript and `task_stage_upload_rejects_malformed_mixed_and_nonmatching_contexts` reject mixed fields, an invalid draft UUID, a missing or unexpected task ID, and any grant other than the exact project. |
+| The sealed upload authenticates each outer field. | `task_stage_upload_compares_every_authenticated_outer_field` refuses each valid changed field, including a different project and grant together, a changed target or task ID, and stage substitution in both directions. |
+| The vault binds every immutable task context field. | `task_stage_vault_binds_every_authenticated_field` changes individually valid metadata against the same encrypted blob, including changing the project and grant together and copying the blob to a different secret ID. Substituting a valid thread stage also fails authentication. |
+
+The JavaScript red run exited 1 and the Rust red run exited 101 on valid task
+stage vectors before codec support. `cargo test --lib secrets::` and the
+targeted JavaScript transport tests passed after implementation (exit 0).
+The reviewed head and remaining gate exits are recorded on #1279.

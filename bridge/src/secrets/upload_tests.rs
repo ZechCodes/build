@@ -1,5 +1,5 @@
 use super::*;
-use crate::secrets::{GrantScope, StageContext};
+use crate::secrets::{GrantScope, StageContext, TaskStageContext};
 use dryoc::classic::crypto_box::crypto_box_seal;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -54,9 +54,14 @@ fn open_javascript(value: &str) -> SecretValue {
 }
 
 fn open_javascript_context(value: &str, expected: &UploadContext) -> SecretValue {
+    let sealed = seal_javascript(value, &serde_json::to_value(expected).unwrap());
+    opener().open(&sealed, expected).unwrap()
+}
+
+fn seal_javascript(value: &str, context: &Value) -> String {
     let mut public = [0; 32];
     crypto_scalarmult_base(&mut public, &[7u8; 32]);
-    let input = json!({"deviceTransportPublicKeyB64": BASE64.encode(public), "context": expected, "value": value});
+    let input = json!({"deviceTransportPublicKeyB64": BASE64.encode(public), "context": context, "value": value});
     let mut child = Command::new("node")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -75,8 +80,7 @@ fn open_javascript_context(value: &str, expected: &UploadContext) -> SecretValue
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "JS sealing helper failed");
-    let sealed = String::from_utf8(output.stdout).unwrap();
-    opener().open(&sealed, expected).unwrap()
+    String::from_utf8(output.stdout).unwrap()
 }
 
 #[test]
@@ -234,5 +238,159 @@ fn javascript_environment_grant_opens_exact_utf8_value() {
             open_javascript_context(&value, &expected).as_bytes(),
             value.as_bytes()
         );
+    }
+}
+
+fn task_upload_vectors() -> [Value; 3] {
+    ["new_body", "body", "comment"].map(|target| {
+        let mut upload = serde_json::to_value(context()).unwrap();
+        upload["stage"] = json!({
+            "kind": "task", "project_id": "project-test", "target": target,
+            "draft_id": "557ab895-85e0-4c94-82ad-f16fcb0dd11e"
+        });
+        if target != "new_body" {
+            upload["stage"]["task_id"] = json!("task-00000000000000000000000001");
+        }
+        upload
+    })
+}
+
+#[test]
+fn task_stage_javascript_vectors_open_in_rust() {
+    let value = " synthetic-é-task\n\u{1} ".repeat(512);
+    for vector in task_upload_vectors() {
+        let expected: UploadContext<TaskStageContext> =
+            serde_json::from_value(vector.clone()).unwrap();
+        let ciphertext = seal_javascript(&value, &vector);
+        assert_eq!(ciphertext.len(), ENCODED_BYTES);
+        assert_eq!(
+            opener().open(&ciphertext, &expected).unwrap().as_bytes(),
+            value.as_bytes()
+        );
+    }
+}
+
+fn changed_task_upload_contexts(original: &Value) -> Vec<(&'static str, Value)> {
+    let changes = [
+        ("/device_id", json!("other-device")),
+        ("/creator", json!("other-creator")),
+        ("/request_id", json!("557ab895-85e0-4c94-82ad-f16fcb0dd11d")),
+        ("/name", json!("OTHER_FIXTURE")),
+        ("/ttl_seconds", Value::Null),
+        (
+            "/stage/draft_id",
+            json!("557ab895-85e0-4c94-82ad-f16fcb0dd112"),
+        ),
+        ("/stage/target", json!("body")),
+        ("/stage/task_id", json!("task-00000000000000000000000002")),
+    ];
+    let mut contexts: Vec<_> = changes
+        .into_iter()
+        .map(|(pointer, change)| {
+            let mut changed = original.clone();
+            *changed.pointer_mut(pointer).unwrap() = change;
+            (pointer, changed)
+        })
+        .collect();
+    let mut different_project = original.clone();
+    different_project["stage"]["project_id"] = json!("other-project");
+    different_project["grant"]["project_id"] = json!("other-project");
+    contexts.push(("project and grant", different_project));
+    contexts.push(("new_body stage", task_upload_vectors()[0].clone()));
+    contexts
+}
+
+#[test]
+fn task_stage_upload_compares_every_authenticated_outer_field() {
+    let original = &task_upload_vectors()[2];
+    let ciphertext = seal_javascript("synthetic fixture", original);
+    for (field, changed) in changed_task_upload_contexts(original) {
+        let expected: UploadContext<TaskStageContext> = serde_json::from_value(changed).unwrap();
+        expected.validate().unwrap();
+        assert!(
+            matches!(
+                opener().open(&ciphertext, &expected),
+                Err(SecretError::Invalid)
+            ),
+            "accepted changed {field}"
+        );
+    }
+    // The exact legacy outer shape is valid on its own.
+    assert!(context().validate().is_ok());
+    assert!(opener().open(&ciphertext, &context()).is_err());
+
+    let task: UploadContext<TaskStageContext> = serde_json::from_value(original.clone()).unwrap();
+    assert!(opener()
+        .open(&sealed_plain(&padded(&envelope())), &task)
+        .is_err());
+}
+
+fn malformed_task_stages() -> Vec<Value> {
+    let [new_body, body, comment] = task_upload_vectors();
+    let new_body = &new_body["stage"];
+    let body = &body["stage"];
+    let comment = &comment["stage"];
+    [
+        (new_body, "kind", json!("thread")),
+        (new_body, "target", json!("unknown")),
+        (new_body, "owner_id", json!("thread-owner")),
+        (body, "conversation_id", json!("thread-conversation")),
+        (comment, "generation", json!("thread-generation")),
+        (new_body, "task_id", Value::Null),
+        (new_body, "task_id", json!("task-00000000000000000000000001")),
+        (body, "task_id", Value::Null),
+        (body, "task_id", json!("")),
+        (comment, "task_id", json!("bad\0id")),
+        (comment, "draft_id", json!("557AB895-85E0-4C94-82AD-F16FCB0DD11E")),
+        (comment, "draft_id", json!("not-a-uuid")),
+        (comment, "draft_id", Value::Null),
+        (new_body, "project_id", json!("")),
+        (body, "project_id", json!("é".repeat(65))),
+    ].into_iter().map(|(source, field, value)| {
+        let mut changed = (*source).clone();
+        changed[field] = value;
+        changed
+    }).chain([
+        json!({"kind":"task", "target":"body", "project_id":"project-test", "draft_id":new_body["draft_id"]}),
+        json!({"kind":"task", "target":"comment", "project_id":"project-test", "task_id":comment["task_id"]}),
+    ]).collect()
+}
+
+fn assert_invalid_task_upload(context: Value, expected: &UploadContext<TaskStageContext>) {
+    if let Ok(decoded) = serde_json::from_value::<UploadContext<TaskStageContext>>(context.clone())
+    {
+        assert!(
+            decoded.validate().is_err(),
+            "invalid task metadata passed validation"
+        );
+    }
+    let mut body = envelope();
+    body["context"] = context;
+    assert!(opener()
+        .open(&sealed_plain(&padded(&body)), expected)
+        .is_err());
+}
+
+#[test]
+fn task_stage_upload_rejects_malformed_mixed_and_nonmatching_contexts() {
+    let original = &task_upload_vectors()[2];
+    let expected = serde_json::from_value(original.clone()).unwrap();
+    for stage in malformed_task_stages() {
+        let mut changed = original.clone();
+        changed["stage"] = stage;
+        if let Some(project) = changed["stage"]["project_id"].as_str() {
+            // A project ID can be malformed even when stage and grant agree.
+            changed["grant"]["project_id"] = json!(project);
+        }
+        assert_invalid_task_upload(changed, &expected);
+    }
+    for grant in [
+        json!({"scope":"project", "project_id":"other-project"}),
+        json!({"scope":"environment", "environment_id":"env-test"}),
+        json!({"scope":"agent", "agent_id":"agent-test", "conversation_id":"conversation-test", "generation":"generation-test"}),
+    ] {
+        let mut changed = original.clone();
+        changed["grant"] = grant;
+        assert_invalid_task_upload(changed, &expected);
     }
 }

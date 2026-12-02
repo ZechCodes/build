@@ -26,10 +26,29 @@ function validateGrant(grant) {
   for (const key of fields) text(grant[key]);
 }
 
-function validateStage(stage) {
+function validateThreadStage(stage) {
   objectFields(stage, ['owner_id', 'conversation_id', 'generation', 'draft_id']);
   for (const key of ['owner_id', 'conversation_id', 'generation']) text(stage[key]);
   if (stage.draft_id !== null) text(stage.draft_id);
+}
+
+function validateTaskStage(stage, grant) {
+  const fields = ['kind', 'project_id', 'target', 'draft_id'];
+  switch (stage.target) {
+    case 'new_body':
+      break;
+    case 'body':
+    case 'comment':
+      fields.push('task_id');
+      break;
+    default:
+      invalid();
+  }
+  objectFields(stage, fields);
+  text(stage.project_id);
+  if (fields.includes('task_id')) text(stage.task_id);
+  if (typeof stage.draft_id !== 'string' || !UUID.test(stage.draft_id)) invalid();
+  if (grant.scope !== 'project' || grant.project_id !== stage.project_id) invalid();
 }
 
 function validateContext(context) {
@@ -39,7 +58,11 @@ function validateContext(context) {
   if (!UUID.test(context.request_id) || !/^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/.test(context.name)) invalid();
   if (context.ttl_seconds !== null && (!Number.isInteger(context.ttl_seconds) || context.ttl_seconds < 60 || context.ttl_seconds > 2592000)) invalid();
   validateGrant(context.grant);
-  validateStage(context.stage);
+  if (context.stage?.kind === 'task') {
+    validateTaskStage(context.stage, context.grant);
+  } else {
+    validateThreadStage(context.stage);
+  }
 }
 
 function encodedValue(sodium, value) {

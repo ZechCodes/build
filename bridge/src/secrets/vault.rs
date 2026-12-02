@@ -1,6 +1,8 @@
 //! Encrypted files behind a pinned private directory descriptor. Plaintext is
 //! never passed to the filesystem; all leaf names are generated identifiers.
-use super::{validate_id, Result, SecretContext, SecretError, SecretValue, MAX_VALUE_BYTES};
+use super::{
+    validate_id, Result, SecretContext, SecretError, SecretStage, SecretValue, MAX_VALUE_BYTES,
+};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use dryoc::types::{Bytes, MutBytes, NewByteArray, StackByteArray};
@@ -128,7 +130,11 @@ impl Vault {
         }
     }
 
-    pub fn write(&self, context: &SecretContext, value: &SecretValue) -> Result<()> {
+    pub fn write<S: SecretStage>(
+        &self,
+        context: &SecretContext<S>,
+        value: &SecretValue,
+    ) -> Result<()> {
         context.validate()?;
         self.validate_key()?;
         validate_existing_blob(&self.directory, &context.id)?;
@@ -149,7 +155,7 @@ impl Vault {
         publish(&self.directory, &context.id, &encrypted, false)
     }
 
-    pub fn read(&self, context: &SecretContext) -> Result<SecretValue> {
+    pub fn read<S: SecretStage>(&self, context: &SecretContext<S>) -> Result<SecretValue> {
         context.validate()?;
         self.validate_key()?;
         let file = private_file(&self.directory, &context.id)?;
@@ -365,7 +371,10 @@ fn validate_existing_blob(directory: &File, name: &str) -> Result<()> {
     }
 }
 
-fn authenticated_context(context: &SecretContext, header: &[u8]) -> Result<Vec<u8>> {
+fn authenticated_context<S: SecretStage>(
+    context: &SecretContext<S>,
+    header: &[u8],
+) -> Result<Vec<u8>> {
     let mut aad = b"build.device.secret.vault.v1\0".to_vec();
     aad.extend_from_slice(header);
     aad.extend(serde_json::to_vec(context).map_err(|_| SecretError::Invalid)?);

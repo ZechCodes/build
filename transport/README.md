@@ -91,6 +91,12 @@ canonical UUID `request_id`, `name`, nullable `ttl_seconds`, `grant` and `stage`
 `secrets.environmentScope`); `stage` contains
 `owner_id`, `conversation_id`, `generation` and nullable `draft_id`.
 
+The codec also accepts a task stage `{ kind: 'task', project_id, target, draft_id }`
+with a canonical lowercase UUID for `draft_id`. Use `target: 'new_body'` for a
+new task. Use `target: 'body'` or `target: 'comment'` with the existing
+`task_id`. Each task stage requires a Project grant with the exact same
+canonical `project_id`. The bridge API currently admits thread stages only.
+
 The plaintext frame is exactly 32 KiB: a four-byte big-endian JSON length,
 UTF-8 JSON (with the exact UTF-8 value encoded as `value_b64`, standard base64
 without padding), then zero padding. Encoding the value separately keeps all

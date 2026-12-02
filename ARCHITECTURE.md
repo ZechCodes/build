@@ -5277,6 +5277,14 @@ push content or chip markup.
   a workspace's narrowed tab, and the filter bar is hidden on it. Without the
   cached `tasks.subtasks` support, the section, the breadcrumb and
   the Later tab are not drawn, and a saved Later view paints the List.
+- **Task-page watch presses** (#1264). A press commits the pending watch
+  value to the held task detail, normalized summary and list rows in the
+  transaction that registers its shared watch owner, before sending the RPC.
+  Mounted task pages paint the button from the cached detail. Ordinary reads
+  and full read acknowledgments can advance their own fields while the watch
+  intent protects the pending value. A refusal restores the prior watch
+  lineage only on replicas still stamped with that owner. A matching full
+  watch reply uses the existing action and watch authority checks.
 - **Sub-task asks** (#1229). A sub-task's inbox row reads "#parent › #child"
   (`inbox.js` `taskRowName`). Watched rows (`watchedTaskRows.js`) resolve the
   parent from the cache only (`trackerAttentionModel.js` `askParentOf`): the

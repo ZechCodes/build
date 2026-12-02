@@ -94,12 +94,14 @@ it("registers a native page watch before RPC so an independent cache reader obse
   const begin = vi.spyOn(runtime.watch, "beginTaskWatchMutation");
   mounted.button().click();
   await vi.waitFor(() => expect(mounted.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }));
-  expect(begin).toHaveBeenCalledWith(scope, taskId, { watched: true, metadataOnly: true, accept: expect.any(Function) });
+  expect(begin).toHaveBeenCalledWith(scope, taskId, { watched: true, paintReplicas: true, accept: expect.any(Function) });
   expect(runtime.fence.taskMutationsPending(deviceId)).toBeGreaterThan(0);
   const firstConnections = new Set(databases);
   vi.resetModules();
   const outsideContent = await import("../src/core/taskContentAuthority.js");
   const outsideFence = await import("../src/core/taskMutationFence.js");
+  const outsideCache = await import("../src/core/localCache.js");
+  expect((await outsideCache.readCached(mounted.address)).value.task.watched).toBe(true);
   expect(outsideFence.taskMutationsPending(deviceId)).toBe(0);
   const contentRead = await outsideContent.captureTaskContentRead(mounted.address, { revalidate: "full" });
   expect([...databases].some((database) => !firstConnections.has(database))).toBe(true);
@@ -109,7 +111,7 @@ it("registers a native page watch before RPC so an independent cache reader obse
   expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.watch")).toHaveLength(1);
 });
 
-it("returns metadata-only cleanup to known zero and requests one covering page read", async () => {
+it("returns watch cleanup to known zero and requests one covering page read", async () => {
   const mounted = await mountPage();
   const read = vi.spyOn(runtime.watch, "readTaskWatchState");
   const before = mounted.call.mock.calls.filter(([method]) => method === "tasks.get").length;
@@ -126,13 +128,16 @@ it("returns metadata-only cleanup to known zero and requests one covering page r
 it("cleans up a native watch owner after session replacement without publishing its obsolete acknowledgment", async () => {
   const mounted = await mountPage();
   const cache = await import("../src/core/localCache.js");
-  const before = await cache.readCanonicalCached(mounted.address);
+  const before = (await cache.readCanonicalCached(mounted.address)).value;
   mounted.button().click();
   await vi.waitFor(() => expect(mounted.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }));
   lifetime.session = "replacement-session";
   response.resolve({ task: { ...mounted.row, watched: true, title: "Obsolete acknowledgment" } });
   await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
-  expect(await cache.readCanonicalCached(mounted.address)).toEqual(before);
+  const after = (await cache.readCanonicalCached(mounted.address)).value;
+  expect(after.task).toMatchObject({ title: before.task.title, body: before.task.body, watched: false });
+  expect(after.task).not.toHaveProperty("__task_watch_intent");
+  expect(after.timeline).toEqual(before.timeline);
   expect(await runtime.watch.readTaskWatchState(scope)).toMatchObject({ pendingCount: 0, uncertain: false, eligible: true });
   expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.watch")).toHaveLength(1);
 });

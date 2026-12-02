@@ -66,7 +66,7 @@ import { contextFor, deviceContextIdentity, onDeviceStateChanged } from "./devic
 import { captureTaskContentRead, taskFullRefreshKey } from "./taskContentAuthority.js";
 import { beginTaskWatchMutation, settleTaskWatchMutation, readTaskWatchState, taskWatchControlAddress } from "./taskWatchAuthority.js";
 import { summaryAddress } from "./taskSummaryCache.js";
-import { createWatchToggle, syncWatchButton, WATCH_BUTTON_SELECTOR } from "./watchToggle.js";
+import { syncWatchButton, WATCH_BUTTON_SELECTOR } from "./watchToggle.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { openAssigneePicker } from "./trackerAssigneePicker.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
@@ -120,7 +120,6 @@ const exactCompactReadTask = (task, through) => Boolean(task) && Object.keys(tas
 /** Acknowledged effects belong to their captured owner even after the page
  * leaves. Rendering disposal does not revoke account/device/session authority. */
 async function dispatchTaskAction(authority, method, params, readThrough) {
-  if (method === "tasks.watch" || method === "tasks.unwatch") return dispatchTaskWatchAction(authority, method, params);
   const contentRead = await captureTaskContentRead(taskAddress(authority.deviceId, authority.projectId, authority.taskId), { revalidate: "full" });
   const issuedRead = contentRead.readOrder;
   if (!authority.accept()) throw new Error("This task's session changed before sending the action.");
@@ -144,7 +143,7 @@ async function dispatchTaskAction(authority, method, params, readThrough) {
 async function dispatchTaskWatchAction(authority, method, params) {
   const scope = { deviceId: authority.deviceId, projectId: authority.projectId };
   const owner = await beginTaskWatchMutation(scope, authority.taskId, {
-    watched: method === "tasks.watch", metadataOnly: true, accept: authority.accept,
+    watched: method === "tasks.watch", paintReplicas: true, accept: authority.accept,
   });
   if (!owner) throw new Error("Could not save this task's watch change.");
   try {
@@ -152,12 +151,20 @@ async function dispatchTaskWatchAction(authority, method, params) {
     if (!authority.accept()) throw new Error("This task's session changed before sending the action.");
     const answer = await authority.callRpc(method, params);
     if (!authority.accept()) throw new Error("This task's session changed while the action was running.");
-    if (answer && Object.hasOwn(answer, "task")) matchingTaskAction(answer.task, authority);
+    validateTaskWatchReply(answer, authority, owner.watched);
     await settleTaskWatchMutation(owner, { answer, contentRead, accept: authority.accept });
     return answer;
   } catch (error) {
     await settleTaskWatchMutation(owner, { rollback: true, accept: authority.accept });
     throw error;
+  }
+}
+
+function validateTaskWatchReply(answer, authority, watched) {
+  if (!Object.hasOwn(answer || {}, "task")) return;
+  matchingTaskAction(answer.task, authority);
+  if (typeof answer.task.body !== "string" || answer.task.watched !== watched) {
+    throw new Error("Expected a matching full task watch response");
   }
 }
 
@@ -276,25 +283,7 @@ export function mountTaskPage(host, options) {
   /** Only automatic read marks need the bridge's watch capability. The switch
    *  itself draws from the cached task before any greeting has arrived. */
   let canMarkRead = carriesWatching(state.deviceId);
-
-  /**
-   * The watch switch, available even before this device greets.
-   *
-   * The rule about how the switch behaves is the shell agent's
-   * (core/watchToggle.js): it moves under the finger and a refusal puts it
-   * back. What is this page's is where the state comes from — the task record
-   * — and that a press repaints the BUTTON rather than the page: a full
-   * repaint here would take the reader's caret out of a half-written comment.
-   */
-  const WATCH_UNSUPPORTED = "This bridge does not support watching tasks.";
-  const watch = createWatchToggle({
-    taskId: state.taskId,
-    call: (method, params) => dispatchTaskAction(captureTaskAction(state), method, params),
-    onChange: (next) => syncWatchButton(host.querySelector(WATCH_BUTTON_SELECTOR), next),
-    onFailure: (error) => notifyCommandFailure(
-      error, "Could not change whether you are watching this task", WATCH_UNSUPPORTED,
-    ),
-  });
+  let sendingWatch = false;
 
   /** The newest row this reader has been shown, as last told to the bridge.
    *  Held so a scroll that reaches the end twice is one call, not one a frame:
@@ -474,7 +463,7 @@ export function mountTaskPage(host, options) {
     forTask: state.reviewForTaskSupported,
     unreadFrom,
     links: taskLinkRows(state.task, place(), state.feed()),
-    watch: watch.state(),
+    watch: {}, // The held head button paints its current cached attributes in place.
     draft: state.draft,
     labelsDraft: state.labelsDraft,
     busy: state.busy,
@@ -771,10 +760,7 @@ export function mountTaskPage(host, options) {
     // mark below advances it, but the held divider must not move with it.
     updateUnread();
     if (!keepDrafts) state.labelsDraft = (record.task.labels || []).join(", ");
-    // A read acknowledgment can repaint the task with watch state from before
-    // a pending press. Keep the press's value until its own request settles.
-    // #1264 tracks moving the pending watch value into the cache.
-    if (!watch.state().pending) watch.settle(watchStateOf(record.task));
+    paintWatch();
     markRead();
   }
 
@@ -1531,11 +1517,25 @@ export function mountTaskPage(host, options) {
     });
   }
 
+  // The head keeps the same button while cache publications update it.
+  function paintWatch() {
+    syncWatchButton(host.querySelector(WATCH_BUTTON_SELECTOR), watchStateOf(state.task));
+  }
+
   function wireWatch() {
     const button = host.querySelector(WATCH_BUTTON_SELECTOR);
-    if (button) button.onclick = () => {
-      const method = watch.state().watching ? "tasks.unwatch" : "tasks.watch";
-      void wrapTaskMutationCall(state.deviceId, method, () => watch.press());
+    if (!button) return;
+    paintWatch();
+    button.onclick = () => {
+      const watch = watchStateOf(state.task);
+      if (sendingWatch || watch.pending) return;
+      sendingWatch = true;
+      const method = watch.watching ? "tasks.unwatch" : "tasks.watch";
+      const authority = captureTaskAction(state);
+      void wrapTaskMutationCall(state.deviceId, method, () =>
+        dispatchTaskWatchAction(authority, method, { task_id: authority.taskId }).catch((error) => notifyCommandFailure(
+          error, "Could not change whether you are watching this task", "This bridge does not support watching tasks.",
+        )).finally(() => { sendingWatch = false; }));
     };
   }
 

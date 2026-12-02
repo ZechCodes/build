@@ -54,10 +54,10 @@ export function carriesWatching(deviceId) {
  */
 export function watchStateOf(task) {
   const trackers = Array.isArray(task?.trackers) ? task.trackers : [];
-  return {
-    watching: Boolean(task?.watched),
-    watchers: task?.watchers === undefined ? trackers.length : Number(task.watchers) || 0,
-  };
+  const watching = Boolean(task?.watched), pending = Boolean(task?.__task_watch_intent);
+  const watchers = task?.watchers === undefined ? trackers.length : Number(task.watchers) || 0;
+  if (!pending) return { watching, watchers };
+  return { watching, pending, watchers: Math.max(0, watchers + (watching ? 1 : -1)) };
 }
 
 /// The key core/trackerTimeline.js invents for a record the bridge wrote

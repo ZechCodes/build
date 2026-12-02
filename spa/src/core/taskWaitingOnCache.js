@@ -1,20 +1,18 @@
 // Successful task actions update every replica already used by task views.
 // Lists and their per-row read fences move in the same cache transaction.
-import { cachedAddresses, mergeCachedAtomically, mergeCachedRecordsTogether, readCached, recordWriteOf } from "./localCache.js";
+import { mergeCachedAtomically, mergeCachedRecordsTogether, readCached, recordWriteOf } from "./localCache.js";
 import { nextTaskRead, readsAddress, withWritten } from "./taskReadOrder.js";
 import {
-  TRACKER_TASKS_KIND, TRACKER_TASKS_QUERY_KIND, TRACKER_TASKS_PAGE_KIND,
-  taskAddress, tasksAddress, preserveTaskFloors, preserveTaskReviewSummary,
+  TRACKER_TASKS_KIND, TRACKER_TASKS_PAGE_KIND, taskAddress, preserveTaskFloors, preserveTaskReviewSummary,
 } from "./trackerCache.js";
 import { filterTasks, sortTasks } from "./trackerFilters.js";
 import { assigneeKey } from "./trackerModel.js";
 import { preserveTaskActionMarks, summaryTaskMutation, summaryAddress, withTaskWatchLineage } from "./taskSummaryCache.js";
 
 import { observeTaskContent, reconcileTaskContent, withTaskContentComponents, taskContentHeaderBaseline, taskContentFragment, withTaskWatchIntentNote } from "./taskContentAuthority.js";
-import { taskWatchSettlementFragment, retireTaskWatchOwnerStamp, terminalWatchNote, retireTaskWatchFacts } from "./taskWatchAuthority.js";
+import { taskWatchLists, taskWatchSettlementFragment, retireTaskWatchOwnerStamp, terminalWatchNote, retireTaskWatchFacts, restorePageWatch } from "./taskWatchAuthority.js";
 import { hasPendingTaskMutationBesidesReadThrough } from "./taskMutationFence.js";
 
-const listKinds = new Set([TRACKER_TASKS_KIND, TRACKER_TASKS_QUERY_KIND, TRACKER_TASKS_PAGE_KIND]);
 const newer = (held, incoming) => Date.parse(held?.updated_at) > Date.parse(incoming?.updated_at);
 
 function actionTask(held, incoming, read, projection, options) {
@@ -95,9 +93,7 @@ export async function cacheTaskWaitingOnResponse(deviceId, projectId, answer, { 
   if (!acceptsActionStart(task, watchOwner, accept)) return false;
   if (!matchingWatchScope(watchOwner, deviceId, projectId, task.id)) return false;
   validateTaskActionOrder(issuedRead);
-  const listed = (await cachedAddresses({ deviceId, entityId: projectId })).filter((address) => listKinds.has(address.kind));
-  const catalogue = tasksAddress(deviceId, projectId);
-  if (!listed.some((address) => address.kind === TRACKER_TASKS_KIND)) listed.push(catalogue);
+  const listed = await taskWatchLists({ deviceId, projectId });
   const addresses = [taskAddress(deviceId, projectId, task.id), ...listed, ...listed.map(readsAddress), taskWaitingOnGenerationAddress(deviceId, projectId), readsAddress(taskAddress(deviceId, projectId, task.id))];
   const read = await nextTaskRead();
   const summary = summaryTaskMutation({ deviceId, projectId }, task, read,
@@ -132,34 +128,29 @@ function actionResponseValues(all, config) {
   const settled = reduceActionSettlement(settlement, all, addresses.length + summary.addresses.length, { context, note, contentRead, accept });
   if (settlement && !settled) return null;
   if (settled) records[records.length - 1] = { ...note, value: settled.note };
-  const cleanup = settled ? actionCleanup(records, shared, settled) : null;
-  if (!actionDataAccepted(config, note, settled)) return cleanup;
+  const cleanup = () => settled ? actionCleanup(records, shared, settled, config) : null;
+  if (!actionDataAccepted(config, note, settled)) return cleanup();
   const after = settled || { context };
   const values = acceptedActionValues(records, shared, config, after.context, after.acknowledgment);
-  if (!values) return cleanup;
+  if (!values) return cleanup();
   config.published = true;
   return [...values, ...(after.values || [])];
 }
 
 const reduceActionSettlement = (settlement, records, offset, options) => settlement?.reduce(records.slice(offset), options);
 
-function actionCleanup(records, shared, settled) {
-  return [...records.map((record, index) => index === records.length - 1 ? settled.note : ownerStampCleanup(record?.value, settled.owner)),
-    ...shared.map((record) => ownerStampCleanup(record?.value, settled.owner)), ...settled.values];
+// A rejected full reply can retire its owner without publishing the reply.
+function actionCleanup(records, shared, settled, { addresses, summary, read }) {
+  const restore = settled.owner.paintReplicas && settled.canRestore;
+  const clean = (record, address) => restore
+    ? settledWatchReplica(record?.value, settled.owner, true, read, address)
+    : mapWatchReplica(record?.value, (task) => retireTaskWatchOwnerStamp(task, settled.owner));
+  return [...records.map((record, index) => index === records.length - 1 ? settled.note : clean(record, addresses[index])),
+    ...shared.map((record, index) => clean(record, summary.addresses[index])), ...settled.values];
 }
 
 const actionDataAccepted = (config, note, settled) => config.accept() && !olderAction(note?.value, config.issuedRead)
   && (!config.settlement || settled.canPublish);
-
-function ownerStampCleanup(value, owner) {
-  if (value?.task) {
-    const task = retireTaskWatchOwnerStamp(value.task, owner);
-    return task === value.task ? null : { ...value, task };
-  }
-  if (!value?.tasks) return null;
-  const tasks = value.tasks.map((task) => retireTaskWatchOwnerStamp(task, owner));
-  return tasks.some((task, index) => task !== value.tasks[index]) ? { ...value, tasks } : null;
-}
 
 function acceptedActionValues(records, shared, config, context, acknowledgment) {
   const { listed, task, summary, contentRead, answer, read, addresses, issuedRead, watchOwner } = config;
@@ -181,9 +172,7 @@ function acceptedActionValues(records, shared, config, context, acknowledgment) 
 // cache. Copies missed by discovery consult the terminal note when admitted.
 export async function cleanupTaskWatchMutation(owner, { rollback, accept }) {
   const scope = owner.scope, { deviceId, projectId } = scope;
-  const listed = (await cachedAddresses({ deviceId, entityId: projectId })).filter((address) => listKinds.has(address.kind));
-  const catalogue = tasksAddress(deviceId, projectId);
-  if (!listed.some((address) => address.kind === TRACKER_TASKS_KIND)) listed.push(catalogue);
+  const listed = await taskWatchLists({ deviceId, projectId });
   const replicas = [taskAddress(deviceId, projectId, owner.taskId), summaryAddress(scope, owner.taskId), ...listed];
   const noteAddress = readsAddress(replicas[0]), fragment = taskContentFragment(scope), settlement = taskWatchSettlementFragment(owner);
   const addresses = [...replicas, noteAddress, ...fragment.addresses, ...settlement.addresses];
@@ -196,29 +185,35 @@ export async function cleanupTaskWatchMutation(owner, { rollback, accept }) {
     const settled = settlement.reduce(records.slice(-settlement.addresses.length), { context, note, accept });
     if (!settled) return null;
     restored = Boolean(rollback && settled.canRestore);
-    const values = records.slice(0, replicas.length).map((record) => settledWatchReplica(record?.value, settled.owner, restored, read));
+    const values = replicas.map((address, index) => settledWatchReplica(records[index]?.value, settled.owner, restored, read, address));
     return [...values, settled.note, ...fragment.finish([]), ...settled.values];
   });
   return written && restored;
 }
 
-function settledWatchReplica(value, owner, restore, read) {
-  const clean = (task) => settledWatchTask(task, owner, restore);
+function mapWatchReplica(value, updateTask) {
   if (value?.task) {
-    const task = clean(value.task);
-    if (task === value.task) return null;
-    if (Object.hasOwn(value, "timeline")) return { ...value, task };
-    return { ...value, task, watch_uncertain: true, basis: undefined, basis_uncertain: true,
-      needs_unread_refresh: task.watched !== false };
+    const task = updateTask(value.task);
+    return task === value.task ? null : { ...value, task };
   }
   if (!value?.tasks) return null;
-  const tasks = value.tasks.map(clean);
-  return tasks.some((task, index) => task !== value.tasks[index]) ? { ...value, tasks, read_order: value.read_order > owner.intentRead ? value.read_order : read } : null;
+  const tasks = value.tasks.map(updateTask);
+  return tasks.some((task, index) => task !== value.tasks[index]) ? { ...value, tasks } : null;
 }
 
-function settledWatchTask(task, owner, restore) {
+function settledWatchReplica(value, owner, restore, read, address) {
+  const next = mapWatchReplica(value, (task) => settledWatchTask(task, owner, restore, address));
+  if (!next) return null;
+  if (next.tasks) return { ...next, read_order: next.read_order > owner.intentRead ? next.read_order : read };
+  if (Object.hasOwn(next, "timeline")) return next;
+  return { ...next, watch_uncertain: true, basis: undefined, basis_uncertain: true, needs_unread_refresh: next.task.watched !== false };
+}
+
+function settledWatchTask(task, owner, restore, address) {
   const clean = retireTaskWatchOwnerStamp(task, owner);
-  if (clean === task || !restore || owner.metadataOnly || owner.beforeWatched === null) return clean;
+  if (clean === task || !restore || owner.metadataOnly) return clean;
+  if (owner.paintReplicas) return restorePageWatch(clean, owner, address);
+  if (owner.beforeWatched === null) return clean;
   const next = retireTaskWatchFacts({ ...clean, watched: owner.beforeWatched });
   for (const field of ["watch_started_after", "unread_count", "unread_mentions", "unread_agent_comments", "session_started_ms", "last_activity_ms"]) delete next[field];
   return next;

@@ -6,6 +6,7 @@ import { readCached, wipeCache } from "../src/core/localCache.js";
 import { readTaskRecord, readTasksRecord, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { beginSummaryQuery, landSummaryPage, readSummaryQuery, summaryAddress } from "../src/core/taskSummaryCache.js";
 import { nextTaskRead } from "../src/core/taskReadOrder.js";
+import { retireTaskWatchFacts } from "../src/core/taskWatchAuthority.js";
 import { taskMutationsPending } from "../src/core/taskMutationFence.js";
 import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts, retireDeviceContext } from "../src/core/deviceContexts.js";
 import { createTaskWaitingOnActions } from "../src/core/taskWaitingOnActions.js";
@@ -133,28 +134,37 @@ it("keeps cached watch fields when a non-watch task mutation overlaps a full rea
 });
 
 it("commits a watch press to the shared cache before RPC and restores it on refusal", async () => {
-  const watch = deferred();
+  const watch = deferred(), earlierRead = deferred(), onTaskRead = vi.fn();
   let atDispatch;
   session.call.mockImplementation((method) => {
-    if (method === "tasks.get") return new Promise(() => {});
+    if (method === "tasks.get") return earlierRead.promise;
     atDispatch = cachedSummary();
     return watch.promise;
   });
   const otherRoot = document.createElement("div");
   document.body.append(otherRoot);
-  const otherView = await mount({ root: otherRoot.attachShadow({ mode: "open" }) }), mounted = await mount();
-  mounted.button().click();
+  const otherView = await mount({ root: otherRoot.attachShadow({ mode: "open" }) }), mounted = await mount({ onTaskRead });
+  await vi.waitFor(() => expect(count("tasks.get")).toBeGreaterThanOrEqual(2));
+  const button = mounted.button();
+  button.click();
+  button.click();
   await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
   expect((await atDispatch).task.watched).toBe(true);
   expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(true);
   expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(true);
   await vi.waitFor(() => expect(otherView.button().getAttribute("aria-pressed")).toBe("true"));
   expect(otherView.button().disabled).toBe(true);
+  expect(mounted.button()).toBe(button);
+
+  earlierRead.resolve({ task: full({ read_through: "tc-03" }), timeline });
+  await vi.waitFor(() => expect(onTaskRead).toHaveBeenLastCalledWith(expect.objectContaining({
+    watched: true, read_through: "tc-03",
+  })));
 
   watch.reject(new Error("Watch refused"));
   await settle();
   expect((await cachedSummary()).task.watched).toBe(false);
-  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(false);
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task).toMatchObject({ watched: false, read_through: "tc-03" });
   expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(false);
   await vi.waitFor(() => expect(otherView.button().getAttribute("aria-pressed")).toBe("false"));
   expect(otherView.button().disabled).toBe(false);
@@ -203,14 +213,13 @@ it("does not let an older same-timestamp watch reply reverse a newer read action
 it.each(["session", "context", "account"])("rejects a full acknowledgment after %s authority replacement", async (kind) => {
   const pending = deferred(); session.call.mockImplementation((method) => method === "tasks.get"
     ? new Promise(() => {}) : pending.promise);
-  const mounted = await mount(); mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
-  const before = await cachedSummary();
+  const mounted = await mount(), before = (await cachedSummary()).task;
+  mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
   if (kind === "context") retireDeviceContext(scope.deviceId);
   if (kind === "account") resetDeviceContexts();
   const replacement = replacementSession(); observation.session = replacement; adoptDeviceSession(replacement);
   pending.resolve({ task: full({ watched: true, title: "Obsolete" }) });
-  await settle();
-  expect(await cachedSummary()).toEqual(before);
+  await vi.waitFor(async () => expect((await cachedSummary()).task).toEqual(retireTaskWatchFacts(before)));
 });
 
 it("keeps acknowledged cache effects after the originating page is disposed", async () => {
@@ -225,8 +234,9 @@ it("keeps acknowledged cache effects after the originating page is disposed", as
 it("rejects a full acknowledgment whose transaction waits through a session retarget", async () => {
   const pending = deferred(); session.call.mockImplementation((method) => method === "tasks.get"
     ? new Promise(() => {}) : pending.promise);
-  const mounted = await mount(); mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
-  const before = await cachedSummary(), original = IDBObjectStore.prototype.get;
+  const mounted = await mount(), before = (await cachedSummary()).task;
+  mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+  const original = IDBObjectStore.prototype.get;
   let retargeted = false;
   vi.spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (key) {
     if (!retargeted && String(key).includes("|tracker-summary|")) {
@@ -236,7 +246,7 @@ it("rejects a full acknowledgment whose transaction waits through a session reta
     return original.call(this, key);
   });
   pending.resolve({ task: full({ watched: true, title: "Rejected in transaction" }) });
-  await settle(); expect(retargeted).toBe(true); expect(await cachedSummary()).toEqual(before);
+  await settle(); expect(retargeted).toBe(true); expect((await cachedSummary()).task).toEqual(retireTaskWatchFacts(before));
 });
 
 it("checks fallback read-floor acceptance inside a delayed cache transaction", async () => {
@@ -282,11 +292,11 @@ it.each([{ id: "foreign-task" }, { project_id: "foreign-project" }, { number: 13
     // publications pending while checking the rejected action's exact effects.
     const pending = deferred(); session.call.mockImplementation((method) => method === "tasks.get"
       ? new Promise(() => {}) : pending.promise);
-    const mounted = await mount(); mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+    const mounted = await mount(), before = (await cachedSummary()).task;
+    mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
     expect(count("tasks.get")).toBeGreaterThan(0);
-    const before = await cachedSummary();
     pending.resolve({ task: full({ watched: true, ...patch }) });
-    await settle(); expect(await cachedSummary()).toEqual(before);
+    await settle(); expect((await cachedSummary()).task).toEqual(retireTaskWatchFacts(before));
   },
 );
 

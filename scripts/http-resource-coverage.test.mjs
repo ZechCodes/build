@@ -491,7 +491,7 @@ const sourceFingerprintParts = {
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
-  "core/trackerTaskPage.js": ["951a2940", "2e5667f1", "7fe95d6d", "c4dc7c35", "bdd5fa65", "c9af99a1", "773ec5c9", "f9f2d247"],
+  "core/trackerTaskPage.js": ["c626ab7c", "82e26a4c", "5528bfdc", "455b6139", "e0a1de9a", "6bd8209d", "1a262df1", "b9707601"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["1fce19a1", "c4a12a1f", "20dc535c", "25d7f590", "a69f7308", "4996eb21", "db55f5e5", "022a169f"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -837,7 +837,7 @@ const dynamicSites = {
   "core/trackerPages.js": [
     "ask ( asked )"
   ],
-  // trackerTaskPage.js:122 forwards task actions/read_through; :147 watches/unwatches; :920 updates tasks.
+  // Task actions forward read_through, watch, unwatch and update through the captured page authority.
   "core/trackerTaskPage.js": [
     "authority . callRpc ( method )",
     "authority . callRpc ( method )",

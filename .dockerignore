@@ -30,3 +30,6 @@ transport/python/src/*.egg-info
 **/.npm
 **/.env
 **/.env.*
+# Cold-runtime test helper and its image context check.
+skriftapp/buildapp/dev_runtime_test_support.py
+skriftapp/buildapp/test_app_image_context.py

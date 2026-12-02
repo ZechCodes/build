@@ -5,7 +5,7 @@ use serde_json::Value;
 #[test]
 fn agent_attachment_messages_round_trip_in_the_thread_page_contract() {
     let fixture: Value =
-        serde_json::from_str(include_str!("../../fixtures/api/v1/thread.page.json")).unwrap();
+        serde_json::from_str(include_str!("../../../fixtures/api/v1/thread.page.json")).unwrap();
     let items = fixture["result"]["items"].as_array().unwrap();
     for direction in ["reply", "sent", "received"] {
         let item = items

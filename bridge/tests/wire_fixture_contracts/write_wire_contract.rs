@@ -83,7 +83,7 @@ fn status_and_subscription_sets_are_bounded_and_cursors_are_decimal() {
 fn successful_confirmation_uses_the_complete_tasks_comment_result() {
     let confirmation = fixture("confirmed-success");
     let method_fixture: Value =
-        serde_json::from_str(include_str!("../../fixtures/api/v1/tasks.comment.json")).unwrap();
+        serde_json::from_str(include_str!("../../../fixtures/api/v1/tasks.comment.json")).unwrap();
     assert_eq!(confirmation["result"], method_fixture["result"]);
     let (_, handler) = build_bridge::api::v1::methods()
         .iter()
@@ -99,7 +99,7 @@ fn successful_confirmation_uses_the_complete_tasks_comment_result() {
 fn status_fixtures_cover_all_recovery_states_and_a_two_page_cursor() {
     let nested = fixture("status");
     let served: Value =
-        serde_json::from_str(include_str!("../../fixtures/api/v1/writes.status.json")).unwrap();
+        serde_json::from_str(include_str!("../../../fixtures/api/v1/writes.status.json")).unwrap();
     for contract in [&nested, &served] {
         roundtrip::<StatusParams>(contract["params"].clone());
         roundtrip::<StatusResult>(contract["result"].clone());

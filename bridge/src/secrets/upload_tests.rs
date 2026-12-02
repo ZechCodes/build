@@ -54,9 +54,14 @@ fn open_javascript(value: &str) -> SecretValue {
 }
 
 fn open_javascript_context(value: &str, expected: &UploadContext) -> SecretValue {
+    let sealed = seal_javascript(value, &serde_json::to_value(expected).unwrap());
+    opener().open(&sealed, expected).unwrap()
+}
+
+fn seal_javascript(value: &str, context: &Value) -> String {
     let mut public = [0; 32];
     crypto_scalarmult_base(&mut public, &[7u8; 32]);
-    let input = json!({"deviceTransportPublicKeyB64": BASE64.encode(public), "context": expected, "value": value});
+    let input = json!({"deviceTransportPublicKeyB64": BASE64.encode(public), "context": context, "value": value});
     let mut child = Command::new("node")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -75,8 +80,7 @@ fn open_javascript_context(value: &str, expected: &UploadContext) -> SecretValue
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "JS sealing helper failed");
-    let sealed = String::from_utf8(output.stdout).unwrap();
-    opener().open(&sealed, expected).unwrap()
+    String::from_utf8(output.stdout).unwrap()
 }
 
 #[test]
@@ -232,6 +236,34 @@ fn javascript_environment_grant_opens_exact_utf8_value() {
     ] {
         assert_eq!(
             open_javascript_context(&value, &expected).as_bytes(),
+            value.as_bytes()
+        );
+    }
+}
+
+fn task_upload_vectors() -> [Value; 3] {
+    ["new_body", "body", "comment"].map(|target| {
+        let mut upload = serde_json::to_value(context()).unwrap();
+        upload["stage"] = json!({
+            "kind": "task", "project_id": "project-test", "target": target,
+            "draft_id": "557ab895-85e0-4c94-82ad-f16fcb0dd11e"
+        });
+        if target != "new_body" {
+            upload["stage"]["task_id"] = json!("task-00000000000000000000000001");
+        }
+        upload
+    })
+}
+
+#[test]
+fn task_stage_javascript_vectors_open_in_rust() {
+    let value = " synthetic-é-task\n\u{1} ".repeat(512);
+    for vector in task_upload_vectors() {
+        let expected: UploadContext = serde_json::from_value(vector.clone()).unwrap();
+        let ciphertext = seal_javascript(&value, &vector);
+        assert_eq!(ciphertext.len(), ENCODED_BYTES);
+        assert_eq!(
+            opener().open(&ciphertext, &expected).unwrap().as_bytes(),
             value.as_bytes()
         );
     }

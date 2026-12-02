@@ -1,5 +1,6 @@
 use super::*;
 use crate::secrets::{GrantScope, StageContext};
+use serde_json::{json, Value};
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 fn fixture() -> tempfile::TempDir {
@@ -706,4 +707,69 @@ fn key_absence_check_refuses_unsafe_paths_and_distinguishes_present_keys() {
     .unwrap();
     assert!(Vault::key_is_absent(root.path()).is_err());
     assert_eq!(std::fs::read(target).unwrap(), b"synthetic target fixture");
+}
+
+#[test]
+fn task_stage_vault_legacy_aad_bytes_and_decryption() {
+    let root = fixture();
+    let vault = Vault::open(root.path(), false).unwrap();
+    let mut context = context();
+    context.id = "sec_00000000-0000-0000-0000-000000000001".into();
+    let nonce = [1u8; NONCE_BYTES];
+    let mut blob = vault.header(&nonce);
+    // Frozen v1 thread AAD, including field order and the untagged stage.
+    let mut original_aad = b"build.device.secret.vault.v1\0".to_vec();
+    original_aad.extend_from_slice(&blob);
+    original_aad.extend_from_slice(concat!(
+        r#"{"id":"sec_00000000-0000-0000-0000-000000000001","device_id":"synthetic-device","creator":"synthetic-creator","name":"SYNTHETIC_TEST_VALUE","ttl_seconds":3600,"#,
+        r#""grant":{"scope":"agent","agent_id":"synthetic-agent","conversation_id":"synthetic-conversation","generation":"synthetic-generation"},"#,
+        r#""stage":{"owner_id":"synthetic-owner","conversation_id":"synthetic-conversation","generation":"synthetic-generation","draft_id":"synthetic-draft"}}"#
+    ).as_bytes());
+    assert_eq!(
+        authenticated_context(&context, &blob).unwrap(),
+        original_aad
+    );
+    let value = b"synthetic legacy fixture";
+    blob.extend(
+        vault
+            .cipher()
+            .unwrap()
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: value,
+                    aad: &original_aad,
+                },
+            )
+            .unwrap(),
+    );
+    publish(&vault.directory, &context.id, &blob, false).unwrap();
+    assert_eq!(vault.read(&context).unwrap().as_bytes(), value);
+}
+
+fn task_vault_vector(target: &str) -> Value {
+    let mut vector = serde_json::to_value(context()).unwrap();
+    vector["grant"] = json!({"scope":"project", "project_id":"project-test"});
+    vector["stage"] = json!({
+        "kind":"task", "project_id":"project-test", "target":target,
+        "draft_id":"557ab895-85e0-4c94-82ad-f16fcb0dd11e"
+    });
+    if target != "new_body" {
+        vector["stage"]["task_id"] = json!("task-00000000000000000000000001");
+    }
+    vector
+}
+
+#[test]
+fn task_stage_vault_round_trips_each_target() {
+    let root = fixture();
+    let vault = Vault::open(root.path(), false).unwrap();
+    let value = SecretValue::new(b"synthetic task fixture".to_vec()).unwrap();
+    for target in ["new_body", "body", "comment"] {
+        let vector = task_vault_vector(target);
+        let context: SecretContext = serde_json::from_value(vector.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&context).unwrap(), vector);
+        vault.write(&context, &value).unwrap();
+        assert_eq!(vault.read(&context).unwrap().as_bytes(), value.as_bytes());
+    }
 }

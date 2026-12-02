@@ -35,7 +35,15 @@ it("opens a parent's sub-tasks in place without moving focus or the other cards"
       const under = (parent) => ({ links: { parent_task_id: parent } });
       const tasks = [
         { ...base, id: "p-1", number: 1, title: "Sub-task progress on the board", status: "in_progress",
-          subtasks: counts({ required: 5, required_done: 3, reviews_open: 1, asks_open: 1 }) },
+          subtasks: counts({ required: 5, required_done: 3, asks_open: 1 }),
+          progress: {
+            subtasks: { done: 3, total: 6, states: ["done", "done", "done", "in_progress", "open", "open"].map((status) => ({ status })) },
+            dependents: { done: 1, total: 5, states: [
+              { status: "done" }, { status: "in_progress" }, { status: "open", blocked: "this" },
+              { status: "open", blocked: "other" }, { status: "open" },
+            ] },
+            blockers: { done: 1, total: 3, states: ["done", "in_progress", "open"].map((status) => ({ status })) },
+          } },
         { ...base, id: "c-2", number: 2, title: "Progress model", status: "done", ...under("p-1") },
         { ...base, id: "c-3", number: 3, title: "Card render", status: "done", ...under("p-1") },
         { ...base, id: "c-4", number: 4, title: "Pane wiring", status: "done", ...under("p-1") },
@@ -62,10 +70,28 @@ it("opens a parent's sub-tasks in place without moving focus or the other cards"
     });
 
     const parent = page.locator('#tasks .task-card[data-task="p-1"]');
-    await parent.locator(".task-progress").waitFor();
+    await parent.locator(".task-progress").first().waitFor();
     const cardIds = () => page.locator("#tasks .task-card").evaluateAll((cards) => cards.map((card) => card.dataset.task).sort());
     expect(await cardIds()).toEqual(["p-1", "p-8", "t-13"]);
-    expect(await parent.locator(".task-progress-count").textContent()).toBe("3 of 5");
+    expect(await parent.locator(".task-progress-count").allTextContents()).toEqual(["3/6", "1/5", "1/3"]);
+    const states = await parent.locator("[data-progress-state]").evaluateAll((dashes) =>
+      dashes.map((dash) => ({
+        color: getComputedStyle(dash).backgroundColor,
+        animation: getComputedStyle(dash).animationName,
+        width: dash.getBoundingClientRect().width,
+      })));
+    const mint = "rgb(81, 255, 180)";
+    const grey = states[4].color;
+    expect(states.map((dash) => dash.color)).toEqual(
+      [mint, mint, mint, mint, grey, grey, mint, mint, "rgb(255, 212, 71)", "rgb(255, 92, 114)", grey, mint, "rgb(88, 166, 255)", grey]);
+    expect(states.every((dash) => dash.width >= 5 && dash.width <= 16)).toBe(true);
+    expect(states[3].animation).not.toBe("none");
+    expect(states[3].animation).toBe(states[7].animation);
+    expect(states[3].animation).toBe(states[12].animation);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await parent.locator('[data-progress-state="in-progress"]').evaluateAll((dashes) =>
+      dashes.map((dash) => getComputedStyle(dash).animationName))).toEqual(["none", "none", "none"]);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     expect(await page.locator('#tasks .task-card[data-task="p-8"] .task-subtask-note').textContent())
       .toBe("Done · 2 left for later");
     await shot(parent, "subtasks-mid-progress.png");

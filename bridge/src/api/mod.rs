@@ -82,7 +82,8 @@ use std::collections::BTreeSet;
 /// 3.41.0 releases environment and project/task deletion in settings.
 /// 3.42.0 adds capability negotiation for the gated HTTP terminal WebSocket.
 /// 3.43.0 adds task placement: `later`, `parent_task_id` on tasks.create/update (#1217).
-pub const API_VERSION: &str = "3.43.0";
+/// 3.44.0 adds bounded relationship progress to task rows (#1309).
+pub const API_VERSION: &str = "3.44.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -111,7 +112,8 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
-    TASKS_SUBTASKS_CAPABILITY,      // Since 3.43.0: sub-task placement (#1217).
+    "tasks.relationshipProgress", // Since 3.44.0: sub-task, dependent and prerequisite progress (#1309).
+    TASKS_SUBTASKS_CAPABILITY,    // Since 3.43.0: sub-task placement (#1217).
     TASKS_LIST_SUBTASKS_CAPABILITY, // Since 3.43.0: sub-task selectors and counts (#1220).
     // Since 3.42.0: HTTP Opening also needs the WSS descriptor.
     "term.websocket",

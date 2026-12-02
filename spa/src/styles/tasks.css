@@ -388,16 +388,31 @@
 .task-card-status { display:flex; min-width:0; }
 .task-card-status .task-status { overflow:hidden; text-overflow:ellipsis; }
 .task-card .task-assign { margin:0; align-self:flex-start; padding:2px 6px; }
-/* A parent's sub-tasks (#1224): a bar for required children Done, the
-   stage its reviews are at, and a disclosure opening its direct children in
-   place. The fill is the accent; the track is the card's own line. */
+/* Task relationships use the same progress rows on cards, Dashboard and detail. */
 .task-card-subtasks { display:flex; flex-direction:column; gap:5px; min-width:0; }
 .task-progress { display:flex; align-items:center; gap:7px; }
-.task-progress-track {
-  flex:1; height:4px; border-radius:2px; background:var(--line2); overflow:hidden;
+.task-progress-count {
+  flex:none; min-width:3ch; font-size:11px; color:var(--ink2); font-variant-numeric:tabular-nums;
 }
-.task-progress-fill { display:block; height:100%; background:var(--accent); }
-.task-progress-count { font-size:11px; color:var(--ink2); font-variant-numeric:tabular-nums; }
+.task-progress-dashes {
+  display:flex; flex:1; flex-wrap:wrap; align-items:center; gap:3px; min-width:0;
+}
+.task-progress-dash {
+  flex:1 1 5px; min-width:5px; max-width:16px; height:4px; border-radius:2px;
+  background:var(--line3);
+}
+.task-progress-dash:is([data-progress-state="done"], [data-progress-state="in-progress"]) {
+  background:var(--accent-fill);
+}
+.task-progress-dash[data-progress-state="blocked-here"] { background:var(--amber); }
+.task-progress-dash[data-progress-state="blocked-elsewhere"] { background:var(--red); }
+[data-progress-kind="blockers"] .task-progress-dash[data-progress-state="in-progress"] {
+  background:var(--progress-blue);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .task-progress-dash[data-progress-state="in-progress"] { animation:task-progress-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes task-progress-pulse { 50% { opacity:.45; } }
 .task-subtask-note { font-size:11px; color:var(--ink2); }
 .task-subtask-facts { display:flex; flex-wrap:wrap; gap:4px 8px; font-size:11px; }
 .task-subtask-hint { color:var(--green); }
@@ -440,7 +455,7 @@
 .task-subtasks { margin:0 0 20px; padding:12px 14px; border:1px solid var(--line2); border-radius:10px; }
 .task-subtasks-head { display:flex; align-items:center; gap:12px; margin-bottom:6px; }
 .task-subtasks-head h2 { margin:0; font-size:14px; color:var(--ink); }
-.task-subtasks-progress { flex:1; min-width:0; }
+.task-subtasks-progress { flex:1; min-width:0; display:flex; flex-direction:column; gap:5px; }
 .task-subtask-list { list-style:none; margin:0; padding:0; }
 .task-subtask-row {
   display:flex; align-items:center; gap:8px; min-width:0;

@@ -5,6 +5,8 @@
 mod activity;
 #[path = "sql/choices.rs"]
 mod choices;
+#[path = "sql/progress.rs"]
+mod progress;
 
 pub(super) const TABLES: &str = r#"
 CREATE TABLE IF NOT EXISTS tracker_task_summary_facts (
@@ -312,7 +314,21 @@ fn dependencies(id: &str) -> String {
 }
 
 pub(super) fn refresh_dependencies(id: &str) -> String {
-    format!("UPDATE tracker_task_summaries SET record=json_set(record,'$.dependencies',json({})) WHERE task_id={id}",dependencies(id))
+    let dependencies = dependencies(id);
+    let blockers = progress::blockers(id);
+    let dependents = progress::dependents(id);
+    format!("UPDATE tracker_task_summaries SET record=json_patch(json_set(record,'$.dependencies',json({dependencies})),
+        json_object('progress',json_object('blockers',json({blockers}),'dependents',json({dependents}))))
+        WHERE task_id={id}")
+}
+
+/// Find changes before the writer captures the prior journal projection.
+pub(super) fn changed_dependents_progress(id: &str) -> String {
+    let dependents = progress::dependents(id);
+    format!(
+        "SELECT a.value FROM tracker_task_summaries, (SELECT {dependents} value) a
+        WHERE task_id={id} AND json_extract(record,'$.progress.dependents') IS NOT a.value"
+    )
 }
 
 /// Direct children only, seeked through `tracker_tasks_by_parent` within the
@@ -336,8 +352,13 @@ fn subtasks(id: &str) -> String {
 
 /// Absent when the task has no children, so leaf rows keep their old shape.
 pub(super) fn refresh_subtasks(id: &str) -> String {
-    format!("UPDATE tracker_task_summaries SET record=CASE WHEN a.value IS NULL THEN json_remove(record,'$.subtasks')
-        ELSE json_set(record,'$.subtasks',json(a.value)) END FROM (SELECT {} value) a WHERE task_id={id}",subtasks(id))
+    let counts = subtasks(id);
+    let progress = progress::subtasks(id);
+    format!(
+        "UPDATE tracker_task_summaries SET record=json_patch(record,
+        json_object('subtasks',json({counts}),'progress',json_object('subtasks',json({progress}))))
+        WHERE task_id={id}"
+    )
 }
 
 fn identity_rows() -> &'static str {

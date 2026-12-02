@@ -839,6 +839,8 @@ pub struct TaskView {
     pub later: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtasks: Option<TaskSubtaskCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<TaskRelationshipProgress>,
     /// The parent `links.parent_task_id` names, while it is in this project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<TaskParentDigest>,
@@ -1047,6 +1049,48 @@ pub struct TaskSubtaskCounts {
     pub asks_open: u64,
 }
 
+/// Since 3.44.0 (`tasks.relationshipProgress`). Each nonempty relation has
+/// exact done/total counts and states for at most 50 tasks, by number.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskRelationshipProgress {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtasks: Option<TaskProgressRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependents: Option<TaskProgressRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blockers: Option<TaskProgressRow>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskProgressRow {
+    pub done: u64,
+    pub total: u64,
+    pub states: Vec<TaskProgressState>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskProgressState {
+    pub status: TaskProgressStatus,
+    /// Present for a blocked dependent. Other unresolved tasks take priority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<TaskProgressBlocker>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskProgressStatus {
+    Done,
+    InProgress,
+    Open,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskProgressBlocker {
+    This,
+    Other,
+}
+
 /// Since 3.43.0 (`tasks.subtasks`): the parent a task page names in its
 /// breadcrumb, so the page paints it from its own cached detail.
 #[derive(Debug, Deserialize, Serialize)]
@@ -1119,6 +1163,8 @@ pub struct TaskSummaryView {
     pub later: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtasks: Option<TaskSubtaskCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<TaskRelationshipProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_through: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

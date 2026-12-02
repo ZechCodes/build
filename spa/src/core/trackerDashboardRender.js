@@ -44,8 +44,8 @@ function childAttentionHtml(asks, href) {
     `<li><a href="${esc(href(task))}">${esc([`Sub-task #${task.number} needs you`, ...labels].join(" · "))}</a></li>`).join("")}</ul>`;
 }
 
-function progressHtml(progress) {
-  const content = progress ? subtaskProgressHtml(progress) : "";
+function progressHtml(task, progress) {
+  const content = subtaskProgressHtml(task, progress);
   return content ? `<div class="task-dashboard-progress task-card-subtasks">${content}</div>` : "";
 }
 
@@ -59,7 +59,7 @@ const dashboardRowHtml = (entry, context, section) => {
     <a href="${esc(context.href(task))}" class="task-dashboard-link">
       <span class="task-dashboard-number">#${esc(String(task.number ?? ""))}</span>
       <span class="task-dashboard-title">${esc(task.title)}</span>${unread}
-      ${detail ? `<span class="task-dashboard-detail">${esc(detail)}</span>` : ""}${progressHtml(entry.progress)}
+      ${detail ? `<span class="task-dashboard-detail">${esc(detail)}</span>` : ""}${progressHtml(task, entry.progress)}
     </a>
     ${section === "needsYou" ? childAttentionHtml(entry.childAttention, context.href) : ""}${taskWaitingHtml(task, context)}
   </li>`;

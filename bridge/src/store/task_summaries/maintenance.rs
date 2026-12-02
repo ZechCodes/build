@@ -16,6 +16,7 @@ struct Statements {
     card: String,
     metadata: String,
     dependencies: String,
+    changed_dependents_progress: String,
     subtasks: String,
     comment: String,
     event: String,
@@ -33,6 +34,7 @@ fn statements() -> &'static Statements {
         card: sql::patch_card("?1"),
         metadata: sql::refresh_metadata("?1"),
         dependencies: sql::refresh_dependencies("?1"),
+        changed_dependents_progress: sql::changed_dependents_progress("?1"),
         subtasks: sql::refresh_subtasks("?1"),
         comment: sql::insert_facts("tracker_comments", "id=?1"),
         event: sql::insert_facts("tracker_events", "id=?1"),
@@ -198,6 +200,48 @@ pub(crate) fn task_dependents_refresh(conn: &Connection, id: &str) -> Result<(),
         super::super::sync::touch_task(conn, &dependent, false)?;
         keyed(conn, &statements().dependencies, &dependent)?;
         projection_refresh(conn, &dependent)?;
+    }
+    // When this task resolves or reopens, the other prerequisites of each
+    // direct dependent can move between "waiting on this" and "waiting on other".
+    let peers = conn
+        .prepare_cached(
+            "SELECT DISTINCT other.waiting_on_task_id
+             FROM tracker_task_dependencies direct JOIN tracker_task_dependencies other
+                 ON other.task_id=direct.task_id
+             WHERE direct.waiting_on_task_id=?1 AND other.waiting_on_task_id<>?1",
+        )?
+        .query_map([id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    refresh_dependents_progress(conn, &peers)
+}
+
+/// Whether a dependent moved or its prerequisites were edited, each retained
+/// prerequisite's reverse row can change. The caller handles removed edges.
+pub(crate) fn task_prerequisites_refresh(conn: &Connection, id: &str) -> Result<(), StoreError> {
+    if !ready(conn)? {
+        return Ok(());
+    }
+    let ids = conn
+        .prepare_cached(
+            "SELECT waiting_on_task_id FROM tracker_task_dependencies WHERE task_id=?1",
+        )?
+        .query_map([id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    refresh_dependents_progress(conn, &ids)
+}
+
+fn refresh_dependents_progress(conn: &Connection, ids: &[String]) -> Result<(), StoreError> {
+    let mut changed = conn.prepare_cached(&statements().changed_dependents_progress)?;
+    let mut write = conn.prepare_cached(
+        "UPDATE tracker_task_summaries SET record=json_patch(record,
+            json_object('progress',json_object('dependents',json(?2)))) WHERE task_id=?1",
+    )?;
+    for id in ids {
+        let value: Option<Option<String>> = changed.query_row([id], |row| row.get(0)).optional()?;
+        if let Some(value) = value {
+            super::super::sync::touch_task(conn, id, false)?;
+            write.execute(params![id, value])?;
+        }
     }
     Ok(())
 }

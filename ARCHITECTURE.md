@@ -1074,7 +1074,13 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.43.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.44.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.44.0 advertises `tasks.relationshipProgress`. Task summaries, task
+  details and synced task rows carry optional `progress` with exact done/total
+  counts and up to 50 states each for direct sub-tasks, dependents and
+  prerequisites. The bridge refreshes related rows on graph and status writes
+  in the same transaction. The SPA paints from the cached row and uses grey
+  dashes for states unavailable on older bridges or beyond the cap.
   3.43.0 adds `tasks.subtasks` (in `FEATURE_CAPABILITIES`, advertised since
   the SPA board consumed it, #1224): `tasks.create` and `tasks.update` take
   `parent_task_id` (an id, or `null` to detach) and `later`, and a task
@@ -6641,8 +6647,11 @@ badges contribute no DOM text or accessible name to neighboring labels.
 
 - `--accent` is the foreground and affordance colour (text, icons, borders). It
   is `#006d43` in light and `#51ffb4` in dark.
-- `--accent-fill` is a background: `#51ffb4` in both themes, always paired with
-  `--accent-ink` text (`.btn.primary`, `.badge`). Never use it as a foreground.
+- `--accent-fill` is a background: `#51ffb4` in both themes. Controls and
+  badges pair it with `--accent-ink` text. Task progress dashes use it as a
+  fill. Never use it as a foreground.
+- `--progress-blue` fills in-progress prerequisite dashes and has a value in
+  each theme.
 
 ### SPA tests
 

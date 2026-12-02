@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.43.0",
+    "api_version": "3.44.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -213,6 +213,7 @@
       "tasks.listWatched",
       "tasks.lookup",
       "tasks.read_through",
+      "tasks.relationshipProgress",
       "tasks.reopen",
       "tasks.review.act",
       "tasks.review.anchorCommit",
@@ -430,6 +431,12 @@
     "capabilities": [
       "tasks.subtasks",
       "tasks.listSubtasks"
+    ]
+  },
+  "relationship_progress": {
+    "since": "3.44.0",
+    "capabilities": [
+      "tasks.relationshipProgress"
     ]
   }
 }

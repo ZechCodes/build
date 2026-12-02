@@ -1,0 +1,140 @@
+use super::*;
+use serde_json::{json, Value};
+
+fn draft(title: &str) -> Task {
+    Task::drafted("/progress", title, Actor::User, support::NOW)
+}
+
+fn progress(store: &Store, task: &Task) -> Value {
+    store
+        .task_summary_by_number(&task.project_path, task.number)
+        .unwrap()
+        .unwrap()
+        .row["progress"]
+        .clone()
+}
+
+fn link(store: &Store, dependent: &Task, blockers: &[String]) {
+    store
+        .edit_waiting_on(
+            &dependent.project_path,
+            &dependent.id,
+            blockers,
+            &[],
+            &Actor::User,
+            support::NOW,
+        )
+        .unwrap();
+}
+
+#[test]
+fn compact_progress_keeps_exact_totals_and_caps_states_in_task_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let parent = store.create_tracker_task(draft("parent"), &[]).unwrap();
+    for index in 0..52 {
+        let mut child = draft("child");
+        child.links.parent_task_id = Some(parent.id.clone());
+        if index == 0 {
+            child.status = "in_progress".into();
+        }
+        let mut child = store.create_tracker_task(child, &[]).unwrap();
+        if index != 0 {
+            link(&store, &child, std::slice::from_ref(&parent.id));
+        }
+        if index >= 50 {
+            child.status = "done".into();
+            store.save_tracker_task_activity(&child, &[], &[]).unwrap();
+        }
+    }
+    let progress = progress(&store, &parent);
+    for kind in ["subtasks", "dependents"] {
+        assert_eq!(progress[kind]["done"], 2);
+        assert_eq!(progress[kind]["states"].as_array().unwrap().len(), 50);
+    }
+    assert_eq!(progress["subtasks"]["total"], 52);
+    assert_eq!(
+        progress["subtasks"]["states"][0],
+        json!({"status":"in_progress"})
+    );
+    assert_eq!(progress["dependents"]["total"], 51);
+    assert_eq!(
+        progress["dependents"]["states"][0],
+        json!({"status":"open","blocked":"this"})
+    );
+}
+
+#[test]
+fn compact_progress_refreshes_prerequisites_and_their_other_dependents_on_graph_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut first = store
+        .create_tracker_task(draft("first blocker"), &[])
+        .unwrap();
+    let mut other = store
+        .create_tracker_task(draft("other blocker"), &[])
+        .unwrap();
+    let mut dependent = store.create_tracker_task(draft("dependent"), &[]).unwrap();
+    link(&store, &dependent, std::slice::from_ref(&first.id));
+    assert_eq!(
+        progress(&store, &first)["dependents"]["states"][0]["blocked"],
+        "this"
+    );
+    link(&store, &dependent, std::slice::from_ref(&other.id));
+    assert_eq!(
+        progress(&store, &first)["dependents"]["states"][0]["blocked"],
+        "other"
+    );
+
+    other.status = "in_progress".into();
+    store.save_tracker_task_activity(&other, &[], &[]).unwrap();
+    assert_eq!(
+        progress(&store, &dependent)["blockers"]["states"],
+        json!([{"status":"open"},{"status":"in_progress"}]),
+    );
+
+    let revision = || {
+        ReadTransaction::new(&store.connection())
+            .sync_task_summary(&first.id)
+            .unwrap()
+            .unwrap()
+            .3
+    };
+    let before = revision();
+    other.status = "done".into();
+    store.save_tracker_task_activity(&other, &[], &[]).unwrap();
+    assert_eq!(
+        progress(&store, &first)["dependents"]["states"][0]["blocked"],
+        "this"
+    );
+    assert_eq!(progress(&store, &dependent)["blockers"]["done"], 1);
+    assert_ne!(
+        revision(),
+        before,
+        "a peer's new progress must be published"
+    );
+
+    first.status = "done".into();
+    store.save_tracker_task_activity(&first, &[], &[]).unwrap();
+    dependent.status = "in_progress".into();
+    store
+        .save_tracker_task_activity(&dependent, &[], &[])
+        .unwrap();
+    assert_eq!(
+        progress(&store, &first)["dependents"]["states"],
+        json!([{"status":"in_progress"}])
+    );
+
+    store
+        .edit_waiting_on(
+            &dependent.project_path,
+            &dependent.id,
+            &[],
+            &[first.id.clone(), other.id.clone()],
+            &Actor::User,
+            support::NOW,
+        )
+        .unwrap();
+    assert_eq!(progress(&store, &first)["dependents"], Value::Null);
+    assert_eq!(progress(&store, &dependent)["blockers"], Value::Null);
+}

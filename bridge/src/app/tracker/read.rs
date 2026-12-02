@@ -521,8 +521,8 @@ pub(super) fn extend_task_summary(
     extend_assignment(source, &task.id, row)
 }
 
-/// The child counts and, on detail, the same-project parent digest (Tasks
-/// Spec §3.7).
+/// The relationship progress, child counts and, on detail, the same-project
+/// parent digest (Tasks Spec §3.7).
 fn extend_subtasks(
     source: &impl TaskReadSource,
     task: &Task,
@@ -534,6 +534,9 @@ fn extend_subtasks(
         .stored()?;
     if let Some(subtasks) = digest.subtasks {
         row["subtasks"] = subtasks;
+    }
+    if let Some(progress) = digest.progress {
+        row["progress"] = progress;
     }
     if let Some(digest) = digest.parent.filter(|_| parent == Parent::Include) {
         row["parent"] = digest;

@@ -87,7 +87,7 @@ describe("a bridge with sub-tasks", () => {
     expect(section.hidden).toBe(false);
     expect([...section.querySelectorAll("[data-subtasks-required] [data-subtask-row]")].map((row) => row.dataset.subtaskRow)).toEqual(["c-2"]);
     expect([...section.querySelectorAll("[data-subtasks-later-list] [data-subtask-row]")].map((row) => row.dataset.subtaskRow)).toEqual(["c-3"]);
-    expect(section.querySelector(".task-progress-count").textContent).toBe("0 of 1");
+    expect(section.querySelector(".task-progress-count").textContent).toBe("0/1");
     expect(host.querySelector(".task-page-breadcrumb a").textContent).toContain("The ask");
     const main = [...host.querySelector(".task-page-main").children];
     expect(main.indexOf(section)).toBeLessThan(main.indexOf(host.querySelector(".task-timeline")));

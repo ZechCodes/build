@@ -39,11 +39,12 @@ pub struct TaskQueryFilter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<bool>,
 }
-/// A task page's sub-task reads: its own children's counts and the parent it
-/// names, each one primary-key seek in the task's own project.
+/// A task page's relationship counts, progress and parent. The current task
+/// and its parent each use a primary-key seek within the same project.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SubtaskDigest {
     pub subtasks: Option<Value>,
+    pub progress: Option<Value>,
     pub parent: Option<Value>,
 }
 impl TaskQueryOrder {
@@ -118,13 +119,14 @@ impl ReadTransaction<'_> {
         project: &str,
         id: &str,
     ) -> Result<SubtaskDigest, StoreError> {
-        let sql = "SELECT json_extract(s.record,'$.subtasks'),(SELECT json_object('id',p.task_id,'number',p.number,'title',json_extract(p.record,'$.title'),'status',q.status) FROM tracker_task_summaries p JOIN tracker_task_query_sources q ON q.task_id=p.task_id WHERE p.task_id=json_extract(s.record,'$.links.parent_task_id') AND p.project_key=s.project_key) FROM tracker_task_summaries s WHERE s.task_id=?1 AND s.project_key=?2";
+        let sql = "SELECT json_extract(s.record,'$.subtasks'),json_extract(s.record,'$.progress'),(SELECT json_object('id',p.task_id,'number',p.number,'title',json_extract(p.record,'$.title'),'status',q.status) FROM tracker_task_summaries p JOIN tracker_task_query_sources q ON q.task_id=p.task_id WHERE p.task_id=json_extract(s.record,'$.links.parent_task_id') AND p.project_key=s.project_key) FROM tracker_task_summaries s WHERE s.task_id=?1 AND s.project_key=?2";
         let raw = self
             .connection()
             .query_row(sql, params![id, project], |row| {
                 Ok((
                     row.get::<_, Option<String>>(0)?,
                     row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
                 ))
             })
             .optional()?;
@@ -132,9 +134,10 @@ impl ReadTransaction<'_> {
             raw.map(|raw| super::super::tracker::decode(&raw, "tracker_task_summaries", id))
                 .transpose()
         };
-        let (subtasks, parent) = raw.unwrap_or_default();
+        let (subtasks, progress, parent) = raw.unwrap_or_default();
         Ok(SubtaskDigest {
             subtasks: decode(subtasks)?,
+            progress: decode(progress)?,
             parent: decode(parent)?,
         })
     }

@@ -20,14 +20,19 @@ const card = (one, over) => {
 };
 const parent = (over = {}) => task({ id: "p-1", number: 1, title: "the ask", ...over });
 
+const dashStates = (row) => [...row.querySelectorAll("[data-progress-state]")].map((dash) => dash.dataset.progressState);
+
 describe("a parent's card", () => {
-  it("draws a bar and 'N of M' for its required children", () => {
-    const drawn = card(parent({ subtasks: counts() }));
+  it("draws a left-hand counter and one dash per cached or counted sub-task", () => {
+    const drawn = card(parent({ subtasks: counts(), progress: { subtasks: { done: 3, total: 6,
+      states: ["done", "in_progress", "done", "done", "open", "open"].map((status) => ({ status })) },
+    } }));
     const bar = drawn.querySelector(".task-progress [role=progressbar]");
     expect(bar.getAttribute("aria-valuenow")).toBe("3");
-    expect(bar.getAttribute("aria-valuemax")).toBe("5");
-    expect(bar.getAttribute("aria-valuetext")).toBe("3 of 5 sub-tasks done");
-    expect(drawn.querySelector(".task-progress-count").textContent).toBe("3 of 5");
+    expect(bar.getAttribute("aria-valuemax")).toBe("6");
+    expect(bar.getAttribute("aria-valuetext")).toBe("3 of 6 sub-tasks done");
+    expect(bar.previousElementSibling.textContent).toBe("3/6");
+    expect(dashStates(bar)).toEqual(["done", "in-progress", "done", "done", "incomplete", "incomplete"]);
   });
 
   it("says Done with what is left for later", () => {
@@ -84,6 +89,15 @@ describe("a parent's card", () => {
     }
   });
 
+  it("keeps the disclosure empty while the summary names children the list has yet to supply", () => {
+    const drawn = card(parent({
+      subtasks: counts({ required: 0, required_done: 0 }),
+      progress: { subtasks: { done: 1, total: 1, states: [{ status: "done" }] } },
+    }), { subtasksExpanded: () => true });
+    expect(drawn.querySelector(".task-progress-count").textContent).toBe("1/1");
+    expect(drawn.querySelector(".task-card-children").textContent.trim()).toBe("");
+  });
+
   it("says so when an open disclosure has no children and the counts name none", () => {
     const none = counts({ required: 0, required_done: 0 });
     const drawn = card(parent({ subtasks: none }), { subtasksExpanded: () => true });
@@ -102,4 +116,30 @@ describe("a card without sub-task facts", () => {
     const absent = card(parent({ subtasks: counts() }), { subtaskSupport: undefined });
     expect(absent.querySelector(".task-card-subtasks")).toBeNull();
   });
+});
+
+it("draws dependents and blockers without sub-task support", () => {
+  const one = parent({ progress: {
+    dependents: { done: 1, total: 5, states: [
+      { status: "done" }, { status: "in_progress" }, { status: "open", blocked: "this" },
+      { status: "open", blocked: "other" }, { status: "open" },
+    ] },
+    blockers: { done: 1, total: 3, states: [{ status: "done" }, { status: "in_progress" }, { status: "open" }] },
+  } });
+  const drawn = card(one, { subtaskSupport: undefined });
+  expect(drawn.querySelector('[data-progress-kind="subtasks"]')).toBeNull();
+  const dependents = drawn.querySelector('[data-progress-kind="dependents"]');
+  expect(dependents.querySelector(".task-progress-count").textContent).toBe("1/5");
+  expect(dashStates(dependents)).toEqual(["done", "in-progress", "blocked-here", "blocked-elsewhere", "incomplete"]);
+  const blockers = dependents.nextElementSibling;
+  expect(blockers.dataset.progressKind).toBe("blockers");
+  expect(blockers.querySelector(".task-progress-count").textContent).toBe("1/3");
+  expect(dashStates(blockers)).toEqual(["done", "in-progress", "incomplete"]);
+});
+
+it("uses older counts with grey dashes when state lists are absent", () => {
+  const drawn = card(parent({ subtasks: counts(), dependencies: { blocks_count: 2, waiting_on_count: 1 } }));
+  expect([...drawn.querySelectorAll(".task-progress-count")].map((counter) => counter.textContent))
+    .toEqual(["3/5", "0/2", "0/1"]);
+  expect(dashStates(drawn)).toEqual(Array(8).fill("unknown"));
 });

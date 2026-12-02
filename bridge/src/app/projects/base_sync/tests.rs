@@ -232,9 +232,9 @@ fn a_remote_that_wanted_a_person_holds_the_timer() {
 }
 
 /// A source cloned from `upstream`, whose next upstream commit adds a file
-/// behind a smudge filter that sleeps `seconds`: the base's own checkout is
-/// slow to fast-forward (git-lfs downloading a large file).
-fn slow_checkout_fixture(seconds: u32) -> (Fixture, PathBuf) {
+/// behind a smudge filter that records when it runs and needs the test to
+/// release it before it can complete the checkout.
+fn checkout_filter_fixture() -> (Fixture, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let upstream = init_repo_named(dir.path(), "upstream");
     let base = dir.path().join("base");
@@ -242,9 +242,16 @@ fn slow_checkout_fixture(seconds: u32) -> (Fixture, PathBuf) {
         dir.path(),
         &["clone", "-q", upstream.to_str().unwrap(), "base"],
     );
-    let smudge = format!("sleep {seconds}; cat");
-    git_in(&base, &["config", "filter.slow.smudge", &smudge]);
+    git_in(
+        &base,
+        &[
+            "config",
+            "filter.slow.smudge",
+            "touch .git/test-smudge-started && test -f .git/test-smudge-release && cat",
+        ],
+    );
     git_in(&base, &["config", "filter.slow.clean", "cat"]);
+    git_in(&base, &["config", "filter.slow.required", "true"]);
     std::fs::write(upstream.join(".gitattributes"), "*.bin filter=slow\n").unwrap();
     std::fs::write(upstream.join("a.bin"), "payload\n").unwrap();
     git_in(&upstream, &["add", "."]);
@@ -278,7 +285,8 @@ fn head_of(repo: &std::path::Path, name: &str) -> String {
 /// with nothing to warn about (#271).
 #[test]
 fn a_cut_leaves_a_slow_checkout_to_the_service() {
-    let (fixture, base) = slow_checkout_fixture(40);
+    let (fixture, base) = checkout_filter_fixture();
+    let smudge_started = base.join(".git/test-smudge-started");
     let project_id = fixture.project_id.clone();
     let before = head_of(&base, "main");
     let state = Arc::new(Mutex::new(fixture.state));
@@ -289,6 +297,7 @@ fn a_cut_leaves_a_slow_checkout_to_the_service() {
     let took = started.elapsed();
 
     assert!(took < CUT_FETCH_DEADLINE, "the cut waited {took:?}");
+    assert!(!smudge_started.exists(), "the cut started the checkout");
     assert_eq!(head_of(&base, "main"), before);
     assert_eq!(cut_warnings(&synced), Vec::<String>::new());
     assert_eq!(
@@ -299,8 +308,13 @@ fn a_cut_leaves_a_slow_checkout_to_the_service() {
     );
     state.lock().unwrap().settle_source_syncs(synced, START_MS);
 
+    std::fs::write(base.join(".git/test-smudge-release"), []).unwrap();
     AppState::sync_sources(&state, SyncPass::Requested, START_MS + MINUTE_MS);
 
+    assert!(
+        smudge_started.is_file(),
+        "the service ran the checkout filter"
+    );
     assert_eq!(head_of(&base, "main"), head_of(&base, "origin/main"));
     assert_ne!(head_of(&base, "main"), before);
     assert_eq!(

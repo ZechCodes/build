@@ -93,14 +93,6 @@ impl Selector {
         }
     }
 
-    pub(super) fn capture_for_tab(&self, app: &mut AppState) -> Result<CapturedScope, String> {
-        self.capture(app, ScopeUse::Existing).inspect_err(|_| {
-            if let Self::Legacy(TermScope::ExternalWorktree { project_id, .. }) = self {
-                app.rescan_external_worktrees(project_id);
-            }
-        })
-    }
-
     pub fn capture_registered(&self, inputs: &impl ScopeInputs) -> Result<CapturedScope, String> {
         match self {
             Self::Workspace(id) => {
@@ -465,7 +457,7 @@ impl ProbeKind {
 }
 
 /// Persist the dirty marker, if needed, before the memory-only commit, then
-/// return its owned job so the caller can reconcile after the reply.
+/// return its owned job so reconciliation can run separately from the reply.
 pub(super) fn commit<T, E: From<String>>(
     state: &Arc<Mutex<AppState>>,
     timer: &FrameTimer,

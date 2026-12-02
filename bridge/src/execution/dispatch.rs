@@ -38,11 +38,14 @@ type GreetingRead = dyn Fn(&str) -> Value + Send + Sync;
 
 type Dispatch = dyn Fn(SessionSender, Frame, FrameTimer, &mut AfterReply) -> Value + Send + Sync;
 
-/// An owned job to start once the dispatcher has enqueued a request's reply.
+/// An owned follow-up that runs on its own thread. The dispatcher can start
+/// it after enqueueing the reply. Payload-only paths start it at extraction.
+/// In both cases the reply proceeds without waiting for the job.
 #[derive(Default)]
 pub(crate) struct AfterReply(Option<Box<dyn FnOnce() + Send>>);
 
 impl AfterReply {
+    /// Each frame may register at most one follow-up.
     pub(crate) fn defer(&mut self, job: impl FnOnce() + Send + 'static) {
         assert!(self.0.replace(Box::new(job)).is_none());
     }

@@ -76,7 +76,7 @@ impl<'a> TabRequest<'a> {
                 return apply(&mut app, &key).map_err(|error| self.refusal(error));
             };
             let captured = selector
-                .capture_for_tab(&mut app)
+                .capture(&app, ScopeUse::Existing)
                 .map_err(|error| self.refusal(error))?;
             (key, selector, captured)
         };
@@ -107,16 +107,9 @@ impl<'a> TabRequest<'a> {
     }
 
     fn selector(&self) -> Result<Option<Selector>, String> {
-        let scoped = ["workspace_id", "source_id", "source_path"]
+        ["workspace_id", "source_id", "source_path"]
             .iter()
-            .any(|field| self.params.get(field).is_some());
-        let external = self.params.get("project_id").is_some()
-            && self
-                .params
-                .get("worktree_id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| !id.is_empty());
-        (scoped || external)
+            .any(|field| self.params.get(field).is_some())
             .then(|| Selector::parse(self.params))
             .transpose()
     }
@@ -139,8 +132,8 @@ impl<'a> TabRequest<'a> {
     }
 }
 
-/// The list has already answered from its publication. Recheck the selected
-/// alias before marking, and again at the memory-only commit.
+/// Adopt the alias resolved by the list. Recheck it before marking and again
+/// at the memory-only commit.
 pub(in crate::app) fn adopt_listed_workspace(
     state: Arc<Mutex<AppState>>,
     selector: Selector,

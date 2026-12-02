@@ -21,6 +21,9 @@ const factsHtml = (progress) => {
   return facts ? `<div class="task-subtask-facts">${facts}</div>` : "";
 };
 
+export const subtaskProgressHtml = (progress) =>
+  `${progress.bar ? barHtml(progress.bar) : ""}${factHtml("note", progress.doneNote)}${factsHtml(progress)}`;
+
 const childHtml = (child, { columns, href }) =>
   `<li><a class="task-subtask-link" href="${esc(href(child))}">${numberHtml(child)}<span class="task-subtask-title">${esc(child.title)}</span></a>${statusChipHtml(columns, child.status)}${child.later === true ? `<span class="task-subtask-later">Later</span>` : ""}</li>`;
 
@@ -44,5 +47,5 @@ export function subtaskCardHtml(task, context) {
   if (!progress) return "";
   const expanded = context.subtasksExpanded?.(task.id) === true;
   const listId = `task-subtasks-${task.id}`;
-  return `<div class="task-card-subtasks">${progress.bar ? barHtml(progress.bar) : ""}${factHtml("note", progress.doneNote)}${factsHtml(progress)}${disclosureHtml(task, expanded, listId)}${expanded ? childrenHtml(listId, context.subtaskChildren?.(task.id) || [], progress, context) : ""}</div>`;
+  return `<div class="task-card-subtasks">${subtaskProgressHtml(progress)}${disclosureHtml(task, expanded, listId)}${expanded ? childrenHtml(listId, context.subtaskChildren?.(task.id) || [], progress, context) : ""}</div>`;
 }

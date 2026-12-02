@@ -336,6 +336,9 @@
 .task-dashboard-number { color:var(--dim); font-size:11px; }
 .task-dashboard-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-size:12px; }
 .task-dashboard-detail { grid-column:2; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink2); font-size:11px; }
+.task-dashboard-progress { grid-column:2; margin-top:2px; }
+.task-dashboard-asks { list-style:none; display:grid; gap:4px; margin:0; padding:0 14px 10px 33px; font-size:12px; }
+.task-dashboard-asks a { color:var(--ink2); text-underline-offset:2px; }
 /* A watched task's unread (#104): a third column, beside the title, only on a
    row that wears one. */
 .task-dashboard-link:has(.task-unread) { grid-template-columns:auto minmax(0,1fr) auto; }

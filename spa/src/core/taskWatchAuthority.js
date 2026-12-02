@@ -253,12 +253,15 @@ function settleExactWatchOwner(trusted, control, { context, note, contentRead, w
 // An earlier RPC can succeed while a later press already paints the task.
 // Its reply only moves the later owner's rollback baseline.
 function advancePageWatchRollback(owner, current, control, { note, watchSuccess, accept = () => true }) {
-  if (watchSuccess?.watched !== owner.watched || !accept() || !samePageWatchLifetime(owner, current)) return null;
-  if (!matchingBlindEpoch(owner, control) || owner.intentRead >= current.intentRead) return null;
+  if (watchSuccess?.watched !== owner.watched || !accept() || !supersededPageWatch(owner, current, control)) return null;
   if (!sameWatchIntent(note?.value?.page_watch_dispatch, watchIntentBinding(owner))) return null;
   const prior = taskWatchLineage(watchSuccess);
   const priorWatch = Object.fromEntries(Object.keys(current.priorWatch).map((key) => [key, prior]));
   return { owner, values: [null, { ...current, priorWatch }] };
+}
+
+function supersededPageWatch(owner, current, control) {
+  return samePageWatchLifetime(owner, current) && matchingBlindEpoch(owner, control) && owner.intentRead < current.intentRead;
 }
 
 function watchSettlementPermissions(owner, control, { context, note, contentRead, accept, after }) {

@@ -14,6 +14,7 @@ name: Bridge timing tests
 # (tests/bounded_task_carrier_perf.rs), aggregate task query latency
 # (tests/bounded_task_query_perf.rs), guard-free MCP catalog and review reads,
 # retained history and long task open, contended maintenance guard drop,
+# the four owner-commit native snapshot scale rows at 16 and 32 agents per run,
 # stalled_stream_leaves_push_latency_p50_p95
 # (src/http/runtime/tests/subscriptions/stream_bounds.rs), term.list with both
 # AppState and the screen mutex held, and the terminal witnesses in
@@ -33,6 +34,7 @@ name: Bridge timing tests
 # the local shipping build uses. Stream order and delivery beside a stalled client
 # stay in default tests. The carrier's content/protocol/reporting/byte checks still run in
 # default tests through the same twelve-scenario fixture.
+# Owner-commit correctness still runs at one and four agents per run in both conversation shapes.
 #
 # Nightly and by hand, never on a push or a PR: a red run here is a performance
 # regression to look at, not a gate on the merge.
@@ -87,6 +89,22 @@ jobs:
           a_git_child_costs_what_the_child_costs
           the_daemon_answers_reads_and_writes_while_three_ptys_flood
           maintenance_guard_drop_meets_latency_budget
+
+      - name: Owner-commit native snapshot scale (16 and 32 agents)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          tests=(
+            app::tests::runtime::native_reads::owner_commit::owner_commit_native_snapshot_scale
+            app::tests::runtime::native_reads::owner_commit::owner_commit_native_snapshot_scale_private_32_agents
+            app::tests::runtime::native_reads::owner_commit::owner_commit_native_snapshot_scale_shared_16_agents
+            app::tests::runtime::native_reads::owner_commit::owner_commit_native_snapshot_scale_private_16_agents
+          )
+          listed=$(nice -n 10 cargo test --locked --lib -- --ignored --exact --list "${tests[@]}")
+          for test in "${tests[@]}"; do
+            grep -Fx -- "$test: test" <<< "$listed"
+          done
+          nice -n 10 cargo test --locked --lib -- --ignored --exact --test-threads=1 --nocapture "${tests[@]}"
 
       # This ignored witness runs the SPA pane against the mounted bridge.
       - name: Install terminal qualification clients

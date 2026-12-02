@@ -93,17 +93,9 @@ pub struct OperationPayload {
     pub messages: Vec<ThreadMessage>,
     /// Bounded conversation context as it stood immediately before acceptance.
     pub prior_context: String,
-    /// Whether this turn also asks the agent to name itself.
-    ///
-    /// Decided where the agent record is readable rather than here — this
-    /// carries the answer to the prompt. Absent on every payload written
-    /// before names existed, which is what `default` is for.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ask_to_name: bool,
     /// Whether this turn tells its reader how full each sending agent's
     /// context was (#68). Only the project agent's are: it is the one that
-    /// decides who takes the next task. Decided where the recipient is known,
-    /// like [`ask_to_name`](Self::ask_to_name).
+    /// decides who takes the next task. Decided where the recipient is known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tells_sender_context: bool,
     /// Actual device channel, frozen with a secret-bearing accepted delivery.
@@ -170,7 +162,6 @@ impl OperationPayload {
         let workspace = self.workspace_note();
         let task = self.task_note(provider);
         let looking = self.viewing_task_note(provider);
-        let naming = self.name_note(provider);
         let secrets = self.secret_note(provider);
         let user_prompt = self
             .messages
@@ -178,7 +169,7 @@ impl OperationPayload {
             .map(|message| message.body.trim())
             .filter(|body| !body.is_empty())
             .unwrap_or(MESSAGE_DELIVERY_EMPTY_BODY);
-        let prompt = format!("{user_prompt}\n\n{scope}{context}{sender_context}{workspace}{task}{looking}{naming}{secrets}\n{MESSAGE_DELIVERY_NATIVE_PAYLOAD}\n{NATIVE_REVIEWER_MESSAGES_HEADING}\n{messages}");
+        let prompt = format!("{user_prompt}\n\n{scope}{context}{sender_context}{workspace}{task}{looking}{secrets}\n{MESSAGE_DELIVERY_NATIVE_PAYLOAD}\n{NATIVE_REVIEWER_MESSAGES_HEADING}\n{messages}");
         if cold {
             crate::orchestrator::conversation_prompt(&prompt)
         } else {
@@ -282,18 +273,6 @@ impl OperationPayload {
             })
     }
 
-    /// Ask the agent to name itself, on the one turn that asks.
-    ///
-    /// The first turn of an agent that has no name, and only then: an agent
-    /// that was asked and did not do it has decided, and asking
-    /// again on every message would be nagging in the user's voice.
-    fn name_note(&self, provider: AgentProvider) -> String {
-        if !self.ask_to_name {
-            return String::new();
-        }
-        agent_name_note(provider)
-    }
-
     /// One line naming the task the user was LOOKING at, when the message
     /// says which. Empty for everything sent from anywhere else.
     ///
@@ -354,9 +333,6 @@ impl OperationPayload {
         }
         if self.viewed_task().is_some() || self.messages.iter().any(is_dependency_notice) {
             tools.push(BuildTool::GetTask);
-        }
-        if self.ask_to_name {
-            tools.push(BuildTool::SetName);
         }
         asks.merge(TurnAttachments {
             replies: Vec::new(),
@@ -645,10 +621,20 @@ mod tests {
             }))
             .unwrap()],
             prior_context: "The previous revision changed the parser.".into(),
-            ask_to_name: false,
             tells_sender_context: false,
             secret_environment: None,
         }
+    }
+
+    #[test]
+    fn a_saved_delivery_with_the_retired_name_flag_still_loads() {
+        let expected = payload();
+        let mut saved = serde_json::to_value(&expected).unwrap();
+        saved["ask_to_name"] = Value::Bool(true);
+
+        let restored: OperationPayload = serde_json::from_value(saved).unwrap();
+
+        assert_eq!(restored, expected);
     }
 
     /// A message from an agent at 190k of a chat that compacts at 200k, on a
@@ -954,8 +940,7 @@ mod tests {
     }
 
     /// The tools the envelope tells the agent to use are the ones its tool
-    /// hint loads: the hand-off's four, `get_task` for a task on screen, and
-    /// `set_name` on the turn that asks for a name.
+    /// hint loads: the hand-off's four and `get_task` for a task on screen.
     #[test]
     fn the_envelope_names_the_tools_it_asks_for() {
         let envelope = crate::thread::TaskEnvelope {
@@ -969,7 +954,6 @@ mod tests {
                 from_task: Some(Box::new(envelope)),
                 ..payload().messages[0].clone()
             }],
-            ask_to_name: true,
             ..payload()
         };
         assert_eq!(
@@ -979,7 +963,6 @@ mod tests {
                 BuildTool::CommentTask,
                 BuildTool::MentionUser,
                 BuildTool::MoveTask,
-                BuildTool::SetName,
             ]
         );
         assert_eq!(payload().turn_attachments().tools, Vec::new());
@@ -1072,7 +1055,6 @@ mod tests {
     #[test]
     fn the_envelope_names_its_tools_as_each_harness_sees_them() {
         let handed = OperationPayload {
-            ask_to_name: true,
             messages: vec![ThreadMessage {
                 from_task: Some(Box::new(crate::thread::TaskEnvelope {
                     task_id: "task-42".into(),
@@ -1095,7 +1077,6 @@ mod tests {
                 format!("Comment on the task with {} when", named("comment_task")),
                 format!("(use {} only when", named("mention_user")),
                 format!("In review with {} when", named("move_task")),
-                format!("call {} with", named("set_name")),
             ] {
                 assert!(
                     prompt.contains(&said),

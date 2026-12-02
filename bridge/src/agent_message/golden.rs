@@ -37,6 +37,7 @@ pub(crate) struct Scenario {
     payload: OperationPayload,
     scope: Scope,
     cold: bool,
+    ask_agent_name: bool,
     ask_workspace_name: bool,
 }
 
@@ -44,7 +45,7 @@ impl Scenario {
     /// The text Build hands `provider`'s session for this delivery: the
     /// queue's prompt with its attachments framed, as `deliver` frames it.
     pub(crate) fn prompt(&self, provider: AgentProvider) -> String {
-        let prompt = match self.scope {
+        let mut prompt = match self.scope {
             Scope::Native(operation_id) => {
                 self.payload
                     .delivery_prompt(operation_id, self.cold, provider)
@@ -52,18 +53,19 @@ impl Scenario {
             Scope::Legacy => self.payload.legacy_delivery_prompt(self.cold, provider),
         };
         let mut attachments = self.payload.turn_attachments();
-        let prompt = if self.ask_workspace_name {
-            attachments.merge(super::TurnAttachments {
-                replies: Vec::new(),
-                tools: vec![super::BuildTool::SetWorkspaceName],
-            });
-            format!(
+        if self.ask_workspace_name {
+            prompt = format!(
                 "{}{prompt}",
                 crate::operation::workspace_name_note(provider)
-            )
-        } else {
-            prompt
-        };
+            );
+        }
+        if self.ask_agent_name {
+            prompt = format!("{}{prompt}", crate::operation::agent_name_note(provider));
+            attachments.tools.push(super::BuildTool::SetName);
+        }
+        if self.ask_workspace_name {
+            attachments.tools.push(super::BuildTool::SetWorkspaceName);
+        }
         super::turn_text(
             crate::harness::harness_for(provider),
             prompt,
@@ -93,7 +95,6 @@ fn payload(messages: Vec<ThreadMessage>) -> OperationPayload {
         end_sequence: 7,
         messages,
         prior_context: "The previous revision changed the parser.".to_string(),
-        ask_to_name: false,
         tells_sender_context: false,
         secret_environment: None,
     }
@@ -243,6 +244,7 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
         payload: payload(messages),
         scope: Scope::Native("op-1"),
         cold,
+        ask_agent_name: false,
         ask_workspace_name: false,
     };
     let legacy = |name, messages| Scenario {
@@ -250,6 +252,7 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
         payload: payload(messages),
         scope: Scope::Legacy,
         cold: false,
+        ask_agent_name: false,
         ask_workspace_name: false,
     };
     let workspace_naming = Scenario {
@@ -259,12 +262,9 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
     };
     let both_names = Scenario {
         name: "first_delivery_asking_both_names",
-        payload: OperationPayload {
-            ask_to_name: true,
-            ..payload(vec![user_in_thread()])
-        },
+        ask_agent_name: true,
         ask_workspace_name: true,
-        ..native("unused", Vec::new(), false)
+        ..native("unused", vec![user_in_thread()], false)
     };
     vec![
         workspace_naming,
@@ -306,6 +306,7 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
             },
             scope: Scope::Native("op-1"),
             cold: false,
+            ask_agent_name: false,
             ask_workspace_name: false,
         },
         Scenario {
@@ -316,6 +317,7 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
             },
             scope: Scope::Native("op-1"),
             cold: false,
+            ask_agent_name: false,
             ask_workspace_name: false,
         },
         native("compact_command", vec![compact_command()], false),
@@ -326,14 +328,8 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
         ),
         Scenario {
             name: "first_delivery_asking_a_name",
-            payload: OperationPayload {
-                ask_to_name: true,
-                tells_sender_context: true,
-                ..payload(vec![user_in_thread()])
-            },
-            scope: Scope::Native("op-1"),
-            cold: false,
-            ask_workspace_name: false,
+            ask_agent_name: true,
+            ..native("unused", vec![user_in_thread()], false)
         },
     ]
 }

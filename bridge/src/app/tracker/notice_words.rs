@@ -213,7 +213,6 @@ mod tests {
                 end_sequence: 1,
                 messages: vec![message],
                 prior_context: String::new(),
-                ask_to_name: false,
                 tells_sender_context: false,
                 secret_environment: None,
             };

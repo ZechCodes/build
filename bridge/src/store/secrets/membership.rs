@@ -94,7 +94,10 @@ pub(super) fn environment_allows(
     Ok(connection.query_row("SELECT EXISTS(SELECT 1 FROM secret_project_membership m JOIN secret_environments e USING(environment_id) WHERE m.project_id=?1 AND m.environment_id=?2 AND m.archived=0)",params![project,environment],|r|r.get(0))?)
 }
 
-pub(super) fn authorize_active_project(connection: &Connection, project: &str) -> Result<()> {
+pub(in crate::store) fn authorize_active_project(
+    connection: &Connection,
+    project: &str,
+) -> Result<()> {
     let archived: Option<bool> = connection
         .query_row(
             "SELECT archived FROM secret_project_membership WHERE project_id=?1",

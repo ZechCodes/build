@@ -815,7 +815,7 @@ fn schema_24_upgrade_adds_audit_without_changing_existing_metadata_or_value() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "27");
+    assert_eq!(version, "28");
 }
 
 #[test]

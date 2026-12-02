@@ -85,7 +85,7 @@ fn metadata_survives_restart_and_migrates_existing_database_without_history_chan
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, "27");
+    assert_eq!(version, "28");
 }
 
 #[test]
@@ -626,7 +626,7 @@ fn schema_26_to_27_preserves_secret_rows_and_reopen_is_noop() {
     for _ in 0..2 {
         let store = Store::new_with_secret_config(dir.path(), &serde_json::json!({})).unwrap();
         let c = store.writer_for_test();
-        assert_eq!(crate::store::SCHEMA_VERSION, 27);
+        assert_eq!(crate::store::SCHEMA_VERSION, 28);
         for ((table, cols), expected) in columns.iter().zip(&before) {
             assert_eq!(&snapshot(&c, table, cols), expected);
         }
@@ -741,7 +741,7 @@ fn schema_27_failure_rolls_back_schema_indexes_version_and_projection() {
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "27"
+        "28"
     );
     assert_eq!(
         c.query_row(

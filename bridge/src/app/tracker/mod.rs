@@ -58,6 +58,7 @@ mod refs;
 mod reminder;
 mod reviews;
 mod said;
+mod secret_receipts;
 mod selections;
 mod subtask_notices;
 mod summaries;

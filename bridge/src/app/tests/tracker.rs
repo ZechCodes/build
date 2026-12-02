@@ -1201,3 +1201,39 @@ fn a_worktree_relative_path_resolves_to_the_durable_copy() {
     assert_eq!(files.len(), 1, "{created:?}");
     assert_eq!(files[0]["size"], 10);
 }
+
+#[test]
+fn task_secret_receipts_internal_admission_requires_a_live_device_opening() {
+    use crate::execution::CallContext;
+    use crate::store::TaskSecretMethod;
+
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(root.path());
+    let app = app
+        .with_secret_vault(root.path(), "synthetic-device")
+        .unwrap();
+    let params = json!({
+        "project_id": project,
+        "title": "synthetic filing",
+        "secret_ids": ["sec_00000000-0000-4000-8000-000000000001"],
+        "draft_id": "00000000-0000-4000-8000-000000000002",
+        "operation_id": "00000000-0000-4000-8000-000000000003"
+    });
+    let caller = CallContext::detached("synthetic-opening");
+    let intent = app
+        .prepare_task_secret_write(&caller, TaskSecretMethod::Create, params.clone())
+        .unwrap();
+    assert!(app
+        .tracker_store()
+        .unwrap()
+        .replay_task_secret_write(&intent)
+        .unwrap()
+        .is_none());
+
+    caller.opening_ended();
+    let error = app
+        .prepare_task_secret_write(&caller, TaskSecretMethod::Create, params)
+        .err()
+        .expect("a retired opening cannot authorize a receipt");
+    assert_eq!(error.code(), "unavailable");
+}

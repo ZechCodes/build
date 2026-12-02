@@ -1445,10 +1445,11 @@ and its controls are
   their tables: `migrate_agents_to_v6` in `bridge/src/store/entities.rs` and
   `ensure_operation_receipt_columns` in `bridge/src/store/operations.rs`. The
   store refuses to open a newer schema before applying pragmas or DDL. The
-  current schema is 27 (environment secret grants and config-owned membership
-  projections); schema 26’s creation write-ahead effect-evidence migration marks
+  current schema is 28 (secret-bearing task write receipts). Schema 27 added
+  environment secret grants and config-owned membership projections. Schema 26’s
+  creation write-ahead effect-evidence migration marks
   older pending creation records without proof as unknown. Binaries supporting
-  a schema below 27 cannot open this store; startup fails rather than serving
+  a schema below 28 cannot open this store; startup fails rather than serving
   without it. Restoring only an older config does not cross that boundary.
   Task-summary initialization and its
   completion marker run during Store startup before the writer and read pool are
@@ -1683,6 +1684,20 @@ names, and expiry records reason `expired` independently from explicit `revoked`
 See [device vault storage and lifetime](docs/device-secret-vault.md) for the file format, limits and clock
 policy. Sealed upload validation and atomic message admission sit above this
 storage layer and precede the now-enabled greeting capabilities.
+
+#### Task secret receipts (#1276)
+
+Schema 28 adds a receipt for internal secret-bearing tracker mutations. A live
+device-user opening supplies the receipt principal. Create, update, and comment
+reuse the observed tracker writers, which check the registered project and
+look up the operation UUID before running write preparation. An exact replay
+returns the accepted task or comment identity and frozen project descriptors.
+A changed method, project, target, draft, or normalized request conflicts.
+The receipt and tracker activity commit in one FULL transaction. An explicit
+clear uses the same receipt with an empty descriptor list. Project or row
+deletion retains the operation identity and removes the descriptors.
+Only a fresh result carries the observation used for post-commit publication
+and assignment. The public verbs still follow the ordinary receipt-free path.
 
 #### Private session secret release (#1002)
 

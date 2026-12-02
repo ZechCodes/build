@@ -488,6 +488,7 @@ impl Store {
         self.in_waiting_on_transaction_with_durability(deletion.is_some(), |tx| {
             if let Some(deletion)=deletion {
                 super::mutations::project_deletion::verify_history(tx,deletion)?;
+                super::task_secret_receipts::retire_project_in(tx, &deletion.plan.project_id)?;
             }
             if let Some(deletion) = deletion.filter(|d| !d.plan.delete_tasks) {
                 super::delivery_intents::cancel_project(tx, project_path)?;

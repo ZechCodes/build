@@ -72,6 +72,8 @@ beforeEach(() => {
 afterEach(async () => {
   await wipeCache();
   document.head.replaceChildren();
+  // Wait for the empty list to reach the real picker before jsdom is torn down.
+  await readCachedDevices({ offline: true });
   App.deviceTransportPolicy = null;
 });
 

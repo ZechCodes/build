@@ -36,6 +36,8 @@ const taskPayload = {
 
 let App;
 let renderTask;
+let unmountView;
+let stopShell;
 let resetDeviceContexts;
 let theirCall;
 
@@ -45,8 +47,9 @@ beforeEach(async () => {
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = bodyHtml;
   location.hash = "#/device/dev-2/project/p1/plan/task-1";
-  ({ App } = await import("../src/app.js"));
+  ({ App, unmountView } = await import("../src/app.js"));
   ({ renderTask } = await import("../src/views/taskView.js"));
+  ({ stopShell } = await import("../src/core/shell.js"));
   const contexts = await import("../src/core/deviceContexts.js");
   resetDeviceContexts = contexts.resetDeviceContexts;
   App.devices = [
@@ -71,10 +74,8 @@ beforeEach(async () => {
 });
 
 function disposeTaskHost() {
-  if (App.poll) clearInterval(App.poll);
-  App.poll = null;
-  if (App.viewDispose) App.viewDispose();
-  App.viewDispose = null;
+  unmountView();
+  stopShell();
   resetDeviceContexts();
 }
 

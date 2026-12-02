@@ -1,5 +1,5 @@
 use super::*;
-use crate::secrets::{GrantScope, StageContext};
+use crate::secrets::{GrantScope, StageContext, TaskStageContext};
 use serde_json::{json, Value};
 use std::os::unix::fs::{symlink, PermissionsExt};
 
@@ -765,11 +765,79 @@ fn task_stage_vault_round_trips_each_target() {
     let root = fixture();
     let vault = Vault::open(root.path(), false).unwrap();
     let value = SecretValue::new(b"synthetic task fixture".to_vec()).unwrap();
-    for target in ["new_body", "body", "comment"] {
+    for (target, task_id_field) in [
+        ("new_body", ""),
+        ("body", r#","task_id":"task-00000000000000000000000001""#),
+        ("comment", r#","task_id":"task-00000000000000000000000001""#),
+    ] {
         let vector = task_vault_vector(target);
-        let context: SecretContext = serde_json::from_value(vector.clone()).unwrap();
+        let context: SecretContext<TaskStageContext> =
+            serde_json::from_value(vector.clone()).unwrap();
         assert_eq!(serde_json::to_value(&context).unwrap(), vector);
+        let expected_stage_suffix = format!(
+            r#""stage":{{"kind":"task","target":"{target}","project_id":"project-test","draft_id":"557ab895-85e0-4c94-82ad-f16fcb0dd11e"{task_id_field}}}}}"#
+        );
+        let aad = authenticated_context(&context, &vault.header(&[1u8; NONCE_BYTES])).unwrap();
+        assert!(aad.ends_with(expected_stage_suffix.as_bytes()));
         vault.write(&context, &value).unwrap();
         assert_eq!(vault.read(&context).unwrap().as_bytes(), value.as_bytes());
     }
+}
+
+#[test]
+fn task_stage_vault_binds_every_authenticated_field() {
+    let root = fixture();
+    let vault = Vault::open(root.path(), false).unwrap();
+    let mut original = task_vault_vector("comment");
+    let context: SecretContext<TaskStageContext> =
+        serde_json::from_value(original.clone()).unwrap();
+    vault
+        .write(
+            &context,
+            &SecretValue::new(b"synthetic task fixture".to_vec()).unwrap(),
+        )
+        .unwrap();
+    for (pointer, change) in [
+        ("/device_id", json!("another-device")),
+        ("/creator", json!("another-creator")),
+        ("/name", json!("ANOTHER_SYNTHETIC_NAME")),
+        ("/ttl_seconds", Value::Null),
+        (
+            "/stage/draft_id",
+            json!("557ab895-85e0-4c94-82ad-f16fcb0dd112"),
+        ),
+        ("/stage/target", json!("body")),
+        ("/stage/task_id", json!("task-00000000000000000000000002")),
+    ] {
+        let mut changed = original.clone();
+        *changed.pointer_mut(pointer).unwrap() = change;
+        assert_task_blob_mismatch(&vault, changed, pointer);
+    }
+    let mut changed_id = original.clone();
+    changed_id["id"] = json!("sec_00000000-0000-0000-0000-000000000002");
+    let dir = root.path().join("secrets");
+    std::fs::copy(
+        dir.join(&context.id),
+        dir.join(changed_id["id"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert_task_blob_mismatch(&vault, changed_id, "id");
+
+    let mut thread = self::context();
+    thread.id = context.id;
+    thread.grant = context.grant;
+    assert!(matches!(vault.read(&thread), Err(SecretError::Unavailable)));
+
+    original["stage"]["project_id"] = json!("other-project");
+    original["grant"]["project_id"] = json!("other-project");
+    assert_task_blob_mismatch(&vault, original, "project and grant");
+}
+
+fn assert_task_blob_mismatch(vault: &Vault, changed: Value, field: &str) {
+    let changed: SecretContext<TaskStageContext> = serde_json::from_value(changed).unwrap();
+    changed.validate().unwrap();
+    assert!(
+        matches!(vault.read(&changed), Err(SecretError::Unavailable)),
+        "accepted changed {field}"
+    );
 }

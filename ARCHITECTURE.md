@@ -6442,7 +6442,7 @@ rows' nodes and focus kept. A project whose only row was its quiet agent draws
 a bare head: the same height as a folded block, its chevron disabled. If the
 agent's conversation is open when it goes quiet, its row leaves and the block
 keeps its active fill. The ungrouped Inbox face still lists every project agent.
-Every project head carries a Chat button (a thought bubble, accessible name and
+Every project head carries a Chat button (a Lucide message circle, accessible name and
 tooltip "Chat"), always shown on every head, in its own column before the
 device tag and the hover-revealed Hide and New workspace; those keep their
 space while faded, so Chat never moves. It opens the project agent's conversation through the same

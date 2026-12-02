@@ -313,3 +313,86 @@ async fn terminal_creation_revalidates_prepared_legacy_source_identity() {
         "a rejected create installed stale source metadata: {stale_alias:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_scope_probe_allows_concurrent_list() {
+    exercise_stalled_probe("term.list").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_scope_probe_allows_concurrent_attach() {
+    exercise_stalled_probe("term.attach").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_scope_probe_allows_concurrent_close() {
+    exercise_stalled_probe("term.close").await;
+}
+
+enum ProbeEvent {
+    Probing,
+    Finished(Value),
+}
+
+async fn exercise_stalled_probe(method: &'static str) {
+    let f = Fixture::new();
+    let project = &f.projects[0];
+    let shell = call(&f.handler, "term.create", json!({"project_id":project}));
+    assert_eq!(shell["ok"], true, "{shell}");
+    let term_id = shell["result"]["term_id"].clone();
+    let workspace = format!("legacy-{project}");
+    let root = {
+        let mut app = f.state.lock().unwrap();
+        let root = app.projects.get(project).unwrap().repo_path.clone();
+        if method == "term.list" {
+            app.workspaces.remove_staged_adoption(&workspace);
+            app.publish_snapshot_projection();
+            assert!(app.workspaces.get(&workspace).is_none());
+        }
+        root
+    };
+    let (events, progress) = std::sync::mpsc::channel();
+    let (release, permit) = std::sync::mpsc::channel();
+    let started = events.clone();
+    crate::test_support::off_lock::pause_terminal_probe(
+        root,
+        Box::new(move || {
+            started.send(ProbeEvent::Probing).unwrap();
+            permit.recv().unwrap();
+        }),
+    );
+    let handler = f.handler.clone();
+    let params = json!({"workspace_id":workspace,"term_id":term_id});
+    let stalled = std::thread::spawn(move || {
+        let _ = events.send(ProbeEvent::Finished(call(&handler, method, params)));
+    });
+    let (reply, overlap) = match progress.recv().unwrap() {
+        ProbeEvent::Probing => {
+            // Check admission without blocking on the regression, then run a
+            // second request that really needs the application mutex.
+            let lock_available = f.state.try_lock().is_ok();
+            let overlap = lock_available.then(|| {
+                call(&f.handler, "term.attach", json!({"term_id":term_id}))
+            });
+            release.send(()).unwrap();
+            let ProbeEvent::Finished(reply) = progress.recv().unwrap() else {
+                panic!("the probe hook should run once");
+            };
+            (reply, overlap)
+        }
+        ProbeEvent::Finished(reply) => (reply, None),
+    };
+    stalled.join().unwrap();
+    if method != "term.close" || reply["ok"] != true {
+        f.close(&shell);
+    }
+    assert_eq!(reply["ok"], true, "{method}: {reply}");
+    assert_eq!(
+        overlap.expect("the concurrent attach must finish before probe release")["ok"],
+        true
+    );
+    if method == "term.list" {
+        assert_eq!(reply["result"]["terminals"][0]["term_id"], term_id);
+        assert!(f.state.lock().unwrap().workspaces.get(&workspace).is_some());
+    }
+}

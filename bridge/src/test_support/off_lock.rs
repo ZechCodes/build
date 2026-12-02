@@ -106,3 +106,23 @@ pub(crate) fn inside_origin_read(path: &std::path::Path) {
         gate.arrive();
     }
 }
+
+type TerminalProbeHook = Box<dyn FnOnce() + Send>;
+static TERMINAL_PROBES: Mutex<Vec<(std::path::PathBuf, TerminalProbeHook)>> = Mutex::new(Vec::new());
+
+pub(crate) fn pause_terminal_probe(path: std::path::PathBuf, hook: TerminalProbeHook) {
+    TERMINAL_PROBES.lock().unwrap().push((path, hook));
+}
+
+pub(crate) fn inside_terminal_probe(path: &std::path::Path) {
+    let hook = {
+        let mut hooks = TERMINAL_PROBES.lock().unwrap();
+        hooks
+            .iter()
+            .position(|(target, _)| target == path)
+            .map(|index| hooks.swap_remove(index).1)
+    };
+    if let Some(hook) = hook {
+        hook();
+    }
+}

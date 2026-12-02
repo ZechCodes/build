@@ -1729,6 +1729,8 @@ pub(in crate::app) fn path_within(inner: &Path, outer: &Path) -> bool {
 }
 
 fn canonical_or_existing(path: &Path) -> Result<PathBuf, String> {
+    #[cfg(test)]
+    crate::test_support::off_lock::inside_terminal_probe(path);
     std::fs::canonicalize(path)
         .map_err(|error| format!("resolve workspace root {}: {error}", path.display()))
 }

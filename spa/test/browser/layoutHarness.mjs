@@ -1,15 +1,16 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer, searchForWorkspaceRoot } from "vite";
 import { chromiumExecutable } from "./chromiumExecutable.mjs";
 
-const spaRoot = fileURLToPath(new URL("../../", import.meta.url));
-const transportSource = fileURLToPath(new URL("../../../transport/js/src/", import.meta.url));
+const fixtureDir = dirname(fileURLToPath(import.meta.url));
+const spaRoot = resolve(fixtureDir, "../..");
+const transportSource = resolve(spaRoot, "../transport/js/src");
 // The fonts every check measures in, whatever the machine's defaults (fonts.conf).
-const pinnedFonts = fileURLToPath(new URL("./fonts.conf", import.meta.url));
+const pinnedFonts = join(fixtureDir, "fonts.conf");
 
 function moduleRequestUrl(requestUrl, basePath) {
   const url = new URL(requestUrl);

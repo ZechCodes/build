@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { ownProcessGroup } from "./lineProcess.js";
 
 // A standalone run may need a cold Cargo build. Timed preparation has its
@@ -8,7 +8,7 @@ import { ownProcessGroup } from "./lineProcess.js";
 export const BRIDGE_FIXTURE_WAIT_MS = 480_000;
 export const BRIDGE_FIXTURE_TEST_MS = BRIDGE_FIXTURE_WAIT_MS + 40_000;
 export const bridgeFixtureDeadline = () => performance.now() + BRIDGE_FIXTURE_WAIT_MS;
-export const bridgeFixtureRoot = fileURLToPath(new URL("../../bridge", import.meta.url));
+export const bridgeFixtureRoot = resolve(process.cwd(), "../bridge");
 
 function collectOutput(stream, limit, overflow) {
   let size = 0;

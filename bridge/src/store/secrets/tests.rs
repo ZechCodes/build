@@ -133,6 +133,9 @@ fn quota_is_per_creator_and_device_and_retained_blob_quota_is_atomic() {
             .secrets_stage(&record("synthetic-user-overflow", project_grant()))
             .unwrap();
     });
+    writer
+        .secrets_stage(&record("synthetic-user-after-scope", agent_grant()))
+        .unwrap();
 }
 
 #[test]

@@ -216,20 +216,20 @@ fn check_conflict(connection: &Connection, record: &SecretRecord) -> Result<()> 
 
 #[cfg(test)]
 thread_local! {
-    static STAGING_QUOTAS_FOR_TEST: std::cell::Cell<(usize, usize)> = const {
-        std::cell::Cell::new((MAX_STAGED_PER_CREATOR, MAX_RETAINED_BLOBS))
+    static STAGING_QUOTAS_FOR_TEST: std::cell::Cell<Option<(usize, usize)>> = const {
+        std::cell::Cell::new(None)
     };
 }
 
 #[cfg(test)]
 pub(super) fn with_staging_quotas_for_test(staged: usize, retained: usize, run: impl FnOnce()) {
-    struct Restore((usize, usize));
+    struct Restore(Option<(usize, usize)>);
     impl Drop for Restore {
         fn drop(&mut self) {
             STAGING_QUOTAS_FOR_TEST.set(self.0);
         }
     }
-    let _restore = Restore(STAGING_QUOTAS_FOR_TEST.replace((staged, retained)));
+    let _restore = Restore(STAGING_QUOTAS_FOR_TEST.replace(Some((staged, retained))));
     run();
 }
 
@@ -241,10 +241,10 @@ fn check_quota(tx: &Connection, record: &SecretRecord) -> Result<()> {
         |row| row.get(0),
     )?;
     let staged: i64 = tx.query_row("SELECT COUNT(*) FROM secret_records WHERE device_id=?1 AND creator=?2 AND blob_present=1 AND attached_at IS NULL AND revoked_at IS NULL",params![context.device_id,context.creator],|row|row.get(0))?;
+    let quotas = (MAX_STAGED_PER_CREATOR, MAX_RETAINED_BLOBS);
     #[cfg(test)]
-    let (staged_limit, retained_limit) = STAGING_QUOTAS_FOR_TEST.get();
-    #[cfg(not(test))]
-    let (staged_limit, retained_limit) = (MAX_STAGED_PER_CREATOR, MAX_RETAINED_BLOBS);
+    let quotas = STAGING_QUOTAS_FOR_TEST.get().unwrap_or(quotas);
+    let (staged_limit, retained_limit) = quotas;
     if retained >= retained_limit as i64 || staged >= staged_limit as i64 {
         return Err(SecretError::Limit);
     }

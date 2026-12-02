@@ -116,6 +116,31 @@ describe("Dashboard sub-task roll-up", () => {
     expect(ids(project([ready]).backlog)).toEqual([parent.id]);
   });
 
+  it("keeps a working parent in Working when its child is unassigned in Backlog", () => {
+    const parent = task("parent", { status: "in_progress", assignee: { kind: "agent", agent_id: "worker" } });
+    const waiting = child("waiting", parent.id);
+    const sections = dashboardSections([parent, waiting], {
+      subtaskSupport: support, projectKey: PROJECT,
+      feed: { items: [{ projectKey: PROJECT, agents: [{ id: "worker", working: true }] }] },
+      activityByAgent: new Map([["worker", "Checking the draft"]]),
+    });
+
+    expect(sections.activeGroups.map(({ id, entries }) => [id, ids(entries)])).toEqual([["working", [parent.id]]]);
+    expect(sections.active[0]).toMatchObject({ working: true, activity: "Checking the draft" });
+    expect(sections.backlog).toEqual([]);
+  });
+
+  it("shows a Later task's own assignment in Needs you even without a child ask", () => {
+    const later = task("later-root", { later: true, assignee: { kind: "user" } });
+    const sections = dashboardSections([later], { subtaskSupport: support, askedOnly: true });
+
+    expect(ids(sections.needsYou)).toEqual([later.id]);
+    expect(sections.needsYou[0]).toMatchObject({ reasonLabels: ["Assigned to you"], childAttention: [] });
+    expect(sections.active).toEqual([]);
+    expect(sections.backlog).toEqual([]);
+    expect(sections.done).toEqual([]);
+  });
+
   it.each(["backlog", "done"])("shows a Later root in %s only in Needs you when a descendant asks the user", (status) => {
     const later = task("later-root", { later: true, status, done_at: "2026-09-22T19:00:00Z" });
     const ask = child("ask-later", later.id, { assignee: { kind: "user" } });

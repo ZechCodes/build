@@ -228,9 +228,14 @@ const ACTIVE_GROUPS = ["working", "assigned", "blocked"];
 const ACTIVITY_GROUPS = [...ACTIVE_GROUPS, "backlog"];
 const hasLiveHolder = (task, holding) => taskActivityGroup(task, holding?.working) === "working";
 
+function ownActivityGroup(task, holding) {
+  if (!belongsInActiveOrBacklog(task)) return null;
+  return taskIsHeld(task) ? taskActivityGroup(task, holding?.working) : "backlog";
+}
+
 function childActivityGroup(task, holding) {
   if (hasLiveHolder(task, holding) || ["in_progress", "in_review"].includes(task.status)) return "working";
-  return belongsInActiveOrBacklog(task) && taskIsHeld(task) ? taskActivityGroup(task, false) : "backlog";
+  return ownActivityGroup(task, holding) || "backlog";
 }
 
 function bestOpenChild(children, attentionById) {
@@ -299,17 +304,16 @@ function childActivityRow(row, holding, reading, activityOf, columns) {
 
 function activePlacement(row, attentionById, reading, activityOf, columns) {
   const { task, openChild } = row;
-  if (openChild) {
-    const holding = attentionById.get(openChild.task.id).holdingAgent;
-    return [openChild.group, childActivityRow(row, holding, reading, activityOf, columns)];
-  }
   const holding = attentionById.get(task.id).holdingAgent;
-  const group = taskActivityGroup(task, holding?.working);
-  const held = taskIsHeld(task);
-  if (held && group === "working") return ["working", agentWorkingRow(row, holding, reading, activityOf)];
+  const group = ownActivityGroup(task, holding);
+  if (openChild && (!group || ACTIVITY_GROUPS.indexOf(openChild.group) < ACTIVITY_GROUPS.indexOf(group))) {
+    const childHolder = attentionById.get(openChild.task.id).holdingAgent;
+    return [openChild.group, childActivityRow(row, childHolder, reading, activityOf, columns)];
+  }
+  if (group === "working") return [group, agentWorkingRow(row, holding, reading, activityOf)];
   const column = columnName(columns, task.status);
-  return held ? [group, { ...row, holder: holderOf(task, reading), columnName: column }]
-    : ["backlog", { ...row, columnName: column }];
+  return group === "backlog" ? [group, { ...row, columnName: column }]
+    : [group, { ...row, holder: holderOf(task, reading), columnName: column }];
 }
 
 /** One stable priority pass uses cached readiness and child activity. */
@@ -361,7 +365,6 @@ export function dashboardSections(tasks, options = {}) {
   };
   const placement = activeAndBacklog(rows, attentionById, reading, activityReader(activityByAgent, projectKey), columns);
   const needsYou = rows.flatMap((row) => {
-    if (row.laterRoot && !row.childAttention.length) return [];
     const { reasons } = attentionById.get(row.task.id);
     return reasons.length || row.childAttention?.length ? [{ ...row, reasons, reasonLabels: reasons.map(attentionReasonLabel) }] : [];
   });

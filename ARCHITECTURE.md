@@ -5223,13 +5223,14 @@ push content or chip markup.
   `trackerDashboardModel.js` uses the whole cached project list to resolve
   selected children to their highest cached ancestor. A child whose parent
   is missing stays visible. The Dashboard counts each ancestor once per tab.
-  A parent with open descendants takes their highest placement in order:
-  Working, Assigned, Blocked, then Backlog. Placement uses selected open
-  descendants first and falls back to the project's cached open descendants.
+  A parent takes the highest placement among its own activity and that of
+  its open descendants, in the order Working, Assigned, Blocked, Backlog.
+  Placement uses selected open descendants first and falls back to the
+  project's cached open descendants.
   A parent appears in Done only when its own Done move is in the time window
   and every cached descendant is finished. A top-level Later task appears
-  only in Needs you when a selected descendant needs the user. Needs you
-  links directly to each child that needs attention. Parent rows sum the
+  only in Needs you when it or a selected descendant needs the user. Needs
+  you links directly to each child that needs attention. Parent rows sum the
   selected family's cached unread and show progress from the parent's
   `subtasks` summary.
   A parent's Board card draws the same `subtasks` counts

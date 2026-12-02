@@ -9,6 +9,7 @@ import { resolve } from "node:path";
 import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { recordAnimations, settleMotion, stopRecordingAnimations } from "./motionRecorder.js";
 import { sessionAnswering } from "./deviceSessionFixture.js";
+import { holds, painted } from "./waits.js";
 
 /** The one bridge this file's device answers through: a test that hands over
  *  a new `call` is that bridge answering differently, not another machine. */
@@ -233,6 +234,7 @@ const CATALOG = {
 };
 
 const railHost = () => document.getElementById("agent-rail");
+const waitForRailPaint = (assertion) => painted(holds(assertion), railHost());
 const modelMenuButton = () => railHost().querySelector(".composer-model .caret");
 const menuItem = (action) => railHost().querySelector(`.composer-model .mi[data-action="${action}"]`);
 const reasoningMenuButton = () => railHost().querySelector(".composer-reasoning .caret");
@@ -257,7 +259,7 @@ const openSurfacePill = async (kind) => {
   const pill = () => railHost().querySelector(`[data-surface-kind="${kind}"]`);
   await vi.waitFor(() => expect(pill()).toBeTruthy());
   pill().click();
-  await vi.waitFor(() => expect(railHost().querySelector(`.surface-${kind}`)).toBeTruthy());
+  await waitForRailPaint(() => expect(railHost().querySelector(`.surface-${kind}`)).toBeTruthy());
 };
 /** Press the subagent row that points at a call. Its viewer paints rows only
  *  once its fold record is read, so the row is waited for, not assumed. */
@@ -574,7 +576,7 @@ describe("shared mounted chat reader (#704)", () => {
     panel().querySelector('[data-action="conversation:clear"]').click();
     await vi.waitFor(() => expect(document.querySelector("[data-confirm-ok]")).toBeTruthy());
     document.querySelector("[data-confirm-ok]").click();
-    await vi.waitFor(() => expect(panel().querySelector(".rail-reset-choice")).toBeTruthy());
+    await waitForRailPaint(() => expect(panel().querySelector(".rail-reset-choice")).toBeTruthy());
     expect(observed.at(-1)).toBe(false);
     expect(threadReaderIsHere(identity)).toBe(false);
     panel().querySelector("[data-clear-cancel]").click();
@@ -611,7 +613,7 @@ describe("selected session usage limits (#573)", () => {
     await mount({ openAgentId: "ag-1", panelOpen: true });
     expect(banner()).not.toBeNull();
     railHost().querySelector(".rail-overview-toggle").click();
-    await vi.waitFor(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
+    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
     expect(banner()).toBeNull();
     railHost().querySelector('[data-bubble="add"]').click();
     await flush();
@@ -631,12 +633,12 @@ describe("selected session usage limits (#573)", () => {
     await mountOverviewReady({ kind: "workspace", workspaceId: "ws-one", openAgentId: "ag-one",
       projectAgent: { projectId: "p1", entityId: "run-project" } });
     expect(banner()).toBeNull();
-    await vi.waitFor(() => expect(railHost().querySelector('[data-bubble="project"]')).toBeTruthy());
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-bubble="project"]')).toBeTruthy());
     railHost().querySelector('[data-bubble="project"]').click();
-    await vi.waitFor(() => expect(headWho()).toBe("Project coordinator"));
+    await waitForRailPaint(() => expect(headWho()).toBe("Project coordinator"));
     expect(banner()?.textContent).toContain("Claude");
     railHost().querySelector('[data-bubble="agent"][data-agent="ag-one"]').click();
-    await vi.waitFor(() => expect(headWho()).toBe("Workspace worker"));
+    await waitForRailPaint(() => expect(headWho()).toBe("Workspace worker"));
     expect(banner()).toBeNull();
   });
 });
@@ -1109,7 +1111,7 @@ describe("one selection in one panel (#148)", () => {
     rail.dispose();
     expect(visibleSyncThread("dev-1")).toBeNull();
     rail = mountAgentRail(railHost(), railAddress());
-    await vi.waitFor(() => expect(panel() && shows()).toBe("Polish the rail"));
+    await waitForRailPaint(() => expect(panel() && shows()).toBe("Polish the rail"));
     expect(visibleSyncThread("dev-1")).toMatchObject({ entityId: "run-3", agentId: "ag-2" });
     expect(visibleSyncThread("dev-2")).toBeNull();
     await press("overview");
@@ -1126,18 +1128,18 @@ describe("one selection in one panel (#148)", () => {
     await press("overview");
     rail.dispose();
     rail = mountAgentRail(railHost(), railAddress());
-    await vi.waitFor(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
+    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
     expect(selected()).toEqual(["overview"]);
     await press("ag-2");
     rail.dispose();
     rail = mountAgentRail(railHost(), railAddress());
-    await vi.waitFor(() => expect(panel() && shows()).toBe("Polish the rail"));
+    await waitForRailPaint(() => expect(panel() && shows()).toBe("Polish the rail"));
   });
 
   it("opens a row's agent in the same panel, the move its bubble makes", async () => {
     await mount();
     await press("overview");
-    await vi.waitFor(() => expect(railHost().querySelector('[data-overview-agent="ag-2"]')).toBeTruthy());
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-overview-agent="ag-2"]')).toBeTruthy());
     railHost().querySelector('[data-overview-agent="ag-2"]').click();
     await flush();
     expect(panelOut()).toBe(true);
@@ -1190,7 +1192,7 @@ describe("the rail over a machine that is asked nothing", () => {
 
     expect(railHost().querySelector('[data-bubble="project"]')).toBeNull();
     railHost().querySelector(".rail-overview-toggle").click();
-    await vi.waitFor(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
+    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
     expect(panel().querySelector(".rail-overview-up")).toBeNull();
     expect(panel().querySelector("[data-overview-scope]")).toBeNull();
     expect(panel().querySelector('[aria-label="Project agents"]')).toBeNull();
@@ -1253,7 +1255,7 @@ describe("the rail over a machine that is asked nothing", () => {
       conversationId: "conversation-branch", generation: "thread-branch", draftId: null,
     }, expect.any(Object));
     railHost().querySelector(".rail-overview-toggle").click();
-    await vi.waitFor(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
+    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
     await vi.waitFor(() => expect([...panel().querySelectorAll(".rail-overview-section")]
       .map((section) => section.getAttribute("aria-label"))).toEqual(["Agents"]));
     expect(panel().querySelector(".rail-overview-up")).toBeNull();
@@ -1343,7 +1345,7 @@ describe("the rail over a machine that is asked nothing", () => {
 
     await pushRow(branchRow({ agents: [...three(), agent({ id: "ag-4", ordinal: 4 })] }));
 
-    await vi.waitFor(() => expect(bubbles().map((bubble) => bubble.dataset.agent)).toEqual(["ag-1", "ag-2", "ag-3", "ag-4", ""]));
+    await waitForRailPaint(() => expect(bubbles().map((bubble) => bubble.dataset.agent)).toEqual(["ag-1", "ag-2", "ag-3", "ag-4", ""]));
     expect(calls).toEqual([]);
   });
 
@@ -1375,10 +1377,10 @@ describe("the rail over a machine that is asked nothing", () => {
     rail = mountAgentRail(railHost(), railAddress({ kind: "task", projectId: "p1", taskId: "plan-1" }));
     // The roster comes back from task.get and the conversation off the cache:
     // wait for what they paint, not a count of turns.
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-body").textContent).toContain("on the task"));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body").textContent).toContain("on the task"));
 
     // One bubble and no `+`: a task carries exactly one agent.
-    await vi.waitFor(() => expect(bubbles().map((bubble) => bubble.dataset.agent)).toEqual(["ag-1"]));
+    await waitForRailPaint(() => expect(bubbles().map((bubble) => bubble.dataset.agent)).toEqual(["ag-1"]));
     expect(callsTo("task.get")).toHaveLength(1);
     expect(calls.filter((call) => ["branch.get", "run.get", "workspace.get"].includes(call.method))).toEqual([]);
   });
@@ -1500,7 +1502,7 @@ describe("the rail over a machine that is asked nothing", () => {
       // A read remains a genuine same-address, ID-less read rather than stale
       // work invalidated by its own reread serial or a different-agent check.
       await writeRailThread("run-3", "ag-1", { items: [said(1, "Current incarnation B")], thread_id: "incarnation-b" });
-      await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Current incarnation B"));
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Current incarnation B"));
       heldSeeds.filter(({ reader }) => reader === canonical).forEach(({ release }) => release());
       await Promise.all(conversationReadReceipts.seeds.filter(({ cache }) => cache === canonical).map(({ promise }) => promise));
       await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(1));
@@ -1551,9 +1553,9 @@ describe("the rail over a machine that is asked nothing", () => {
     try {
       rail = mountAgentRail(railHost(), railAddress({ openAgentId: "ag-1", panelOpen: true }));
       await vi.waitFor(() => expect(waiting).toBe(true));
-      await vi.waitFor(() => expect(railHost().querySelector('[data-bubble="agent"][data-agent="ag-2"]')).not.toBeNull());
+      await waitForRailPaint(() => expect(railHost().querySelector('[data-bubble="agent"][data-agent="ag-2"]')).not.toBeNull());
       railHost().querySelector('[data-bubble="agent"][data-agent="ag-2"]').click();
-      await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Agent B history"));
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Agent B history"));
       releaseA();
       await settleCapturedConversationReads();
       expect(railHost().querySelector("#rail-body")?.textContent).toContain("Agent B history");
@@ -1572,10 +1574,10 @@ describe("the rail over a machine that is asked nothing", () => {
     payload = branchRow({ agents: [agent({ watched: true, thread_id: "warm-thread" })] });
     await writeRailThread("run-3", "ag-1", { items: [said(1, "Unbroken warm cached paint")], thread_id: "warm-thread" });
     await mount({ openAgentId: "ag-1", panelOpen: true });
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Unbroken warm cached paint"));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Unbroken warm cached paint"));
     await settleCapturedConversationReads();
     railHost().querySelector(".rail-overview-toggle").click();
-    await vi.waitFor(() => expect(panel()?.querySelector(".rail-overview-list")).not.toBeNull());
+    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).not.toBeNull());
     await settleCapturedConversationReads();
     conversationReadReceipts.seeds = []; conversationReadReceipts.cacheReads = [];
     conversationReadReceipts.windows = []; conversationReadReceipts.windowRequests = [];
@@ -1601,7 +1603,7 @@ describe("the rail over a machine that is asked nothing", () => {
     try {
       // A real return from overview resets the reader after the existing rail
       // has settled its owner and already painted this canonical history.
-      await vi.waitFor(() => expect(railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]')).not.toBeNull());
+      await waitForRailPaint(() => expect(railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]')).not.toBeNull());
       railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]').click();
       await vi.waitFor(() => expect(actualSeedReads).toBe(1));
       expect(railHost().querySelector("#rail-body")?.textContent).toContain("Unbroken warm cached paint");
@@ -1657,7 +1659,7 @@ describe("the rail over a machine that is asked nothing", () => {
       const seeded = Promise.allSettled(conversationReadReceipts.seeds.map(({ promise }) => promise));
       hidden.mockReturnValue(true);
       railHost().querySelector(".rail-overview-toggle").click();
-      await vi.waitFor(() => expect(panel()?.querySelector(".rail-overview-list")).not.toBeNull());
+      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).not.toBeNull());
       // This is a real same-agent openConversation reset. Hidden chat painting
       // returns before binding a replacement, leaving the old read in flight.
       railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]').click();
@@ -1698,7 +1700,7 @@ describe("the rail over a machine that is asked nothing", () => {
     let observer;
     try {
       rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", projectId: "p1", workspaceId: "ws-delayed-roster" }));
-      await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Cached before the roster"));
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Cached before the roster"));
       observer = new MutationObserver(() => {
         const body = railHost().querySelector("#rail-body");
         frames.push({ empty: !body || !!body.querySelector(".thread-empty"), text: body?.textContent || "" });
@@ -1716,7 +1718,7 @@ describe("the rail over a machine that is asked nothing", () => {
       } else await vi.waitFor(() => expect(callsTo("thread.page").length).toBeGreaterThan(0));
       if (rosterArrival === "after") {
         releasePage();
-        await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Fresh open-time words"));
+        await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Fresh open-time words"));
         await Promise.all(conversationReadReceipts.windows);
       }
       const firstReader = conversationReadReceipts.seeds.at(-1).cache;
@@ -1728,14 +1730,14 @@ describe("the rail over a machine that is asked nothing", () => {
       // watchConversation registered its await before this test. Once the real
       // canonical seed resolves, its continuation has entered any new read.
       await Promise.all(conversationReadReceipts.seeds.slice(seedCount).map(({ promise }) => promise));
-      await vi.waitFor(() => expect(headWho()).toBe(TOPICS["ag-1"]));
-      await vi.waitFor(() => expect(railHost().querySelector("#railinput")).not.toBeNull());
+      await waitForRailPaint(() => expect(headWho()).toBe(TOPICS["ag-1"]));
+      await waitForRailPaint(() => expect(railHost().querySelector("#railinput")).not.toBeNull());
       expect(callsTo("workspace.get")).toHaveLength(0);
       expect(railHost().querySelector("#rail-body")?.textContent).toContain(rosterArrival === "before" ? "Cached before the roster" : "Fresh open-time words");
       expect(callsTo("thread.page")).toHaveLength(expectedReads);
       releasePage();
       await Promise.all(conversationReadReceipts.windows);
-      await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Fresh open-time words"));
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Fresh open-time words"));
       expect(callsTo("thread.page")).toHaveLength(expectedReads);
       expect(frames.length).toBeGreaterThan(0);
       expect(frames.some((frame) => frame.empty || !/Cached before the roster|Fresh open-time words/.test(frame.text))).toBe(false);
@@ -1786,7 +1788,7 @@ describe("the rail over a machine that is asked nothing", () => {
     let observer;
     try {
       rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", projectId: "p1", workspaceId: "ws-legacy-opening" }));
-      await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Unversioned cached paint"));
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Unversioned cached paint"));
       await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(1));
       observer = new MutationObserver(() => {
         const body = railHost().querySelector("#rail-body");
@@ -1843,7 +1845,7 @@ describe("the rail over a machine that is asked nothing", () => {
     });
     try {
       rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", projectId: "p1", workspaceId: "ws-changed-thread" }));
-      await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Fresh incarnation A"));
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Fresh incarnation A"));
       await Promise.all(conversationReadReceipts.windows);
       // A reset's authoritative generation publication precedes the new page;
       // threadSync must continue refusing foreign B pages over a held A record.
@@ -1851,7 +1853,7 @@ describe("the rail over a machine that is asked nothing", () => {
       await writeRailWorkItem({ run_id: "run-3", project_id: "p1", agents: [agent({ watched: false, thread_id: "roster-thread-b", thread_generation_revision: 2 })] });
       await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(2));
       await Promise.all(conversationReadReceipts.windows);
-      await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Fresh incarnation B"));
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Fresh incarnation B"));
       expect(callsTo("thread.page").map(({ params }) => params.thread_id)).toEqual(["cached-thread-a", "roster-thread-b"]);
       expect((await readCached({ deviceId: "dev-1", entityId: "run-3", kind: "thread", sub: "ag-1" })).value.thread_id).toBe("roster-thread-b");
     } finally {
@@ -1882,7 +1884,7 @@ describe("the rail over a machine that is asked nothing", () => {
     });
     try {
       rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", projectId: "p1", workspaceId: "ws-late-seed" }));
-      await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain(retainedText));
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain(retainedText));
       await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(1));
       const oldReader = conversationReadReceipts.caches.at(-1);
       oldReader.notificationGate = notificationGate;
@@ -1904,7 +1906,7 @@ describe("the rail over a machine that is asked nothing", () => {
       await Promise.all(conversationReadReceipts.seeds.map(({ promise }) => promise));
       releasePage();
       await Promise.all(conversationReadReceipts.windows);
-      await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Fresh late-seed reply"));
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Fresh late-seed reply"));
       expect(callsTo("thread.page")).toHaveLength(1);
     } finally {
       releaseNotification(); releaseCanonical(); releasePage();
@@ -1964,13 +1966,13 @@ describe("the rail over a machine that is asked nothing", () => {
     });
     try {
       rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", projectId: "p1", workspaceId: "ws-evicted-thread" }));
-      await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Paint retained after eviction"));
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Paint retained after eviction"));
       await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(1));
       await Promise.all(conversationReadReceipts.windows);
       await evictEntity("dev-1", "run-3");
       expect(await readCached({ deviceId: "dev-1", entityId: "run-3", kind: "thread", sub: "ag-1" })).toBeFalsy();
       rail.collapse();
-      await vi.waitFor(() => expect(panel()?.getAttribute("aria-hidden")).toBe("true"));
+      await waitForRailPaint(() => expect(panel()?.getAttribute("aria-hidden")).toBe("true"));
       bubbles()[0].click();
       await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(2));
       await Promise.all(conversationReadReceipts.windows);
@@ -1995,17 +1997,17 @@ describe("the rail over a machine that is asked nothing", () => {
     });
     await mount({ openAgentId: "ag-1", panelOpen: true });
     await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(1));
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("First cached conversation"));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("First cached conversation"));
   };
 
   it("revalidates a genuine conversation reselection after leaving its cached address", async () => {
     await mountLazyCachedConversations();
     railHost().querySelector('[data-bubble="agent"][data-agent="ag-2"]').click();
     await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(2));
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Second cached conversation"));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Second cached conversation"));
     railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]').click();
     await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(3));
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("First cached conversation"));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("First cached conversation"));
     expect(callsTo("thread.page").map(({ params }) => params.agent_id)).toEqual(["ag-1", "ag-2", "ag-1"]);
   });
 
@@ -2013,17 +2015,17 @@ describe("the rail over a machine that is asked nothing", () => {
     await mountLazyCachedConversations();
     await writeRailWorkItem(branchRow({ agents: [agent({ id: "ag-2", ordinal: 2, watched: true })] }));
     await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(2));
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Second cached conversation"));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Second cached conversation"));
     await writeRailWorkItem(branchRow({ agents: [agent({ watched: true })] }));
     await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(3));
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("First cached conversation"));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("First cached conversation"));
     expect(callsTo("thread.page").map(({ params }) => params.agent_id)).toEqual(["ag-1", "ag-2", "ag-1"]);
   });
 
   it("revalidates a reopened cached conversation on the same agent", async () => {
     await mountLazyCachedConversations();
     rail.collapse();
-    await vi.waitFor(() => expect(panel()?.getAttribute("aria-hidden")).toBe("true"));
+    await waitForRailPaint(() => expect(panel()?.getAttribute("aria-hidden")).toBe("true"));
     railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]').click();
     await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(2));
     expect(callsTo("thread.page").map(({ params }) => params.agent_id)).toEqual(["ag-1", "ag-1"]);
@@ -2032,12 +2034,12 @@ describe("the rail over a machine that is asked nothing", () => {
   it("revalidates a collapsed conversation reopened by dropping a file", async () => {
     await mountLazyCachedConversations();
     rail.collapse();
-    await vi.waitFor(() => expect(panel()?.getAttribute("aria-hidden")).toBe("true"));
+    await waitForRailPaint(() => expect(panel()?.getAttribute("aria-hidden")).toBe("true"));
     const drop = new Event("drop", { bubbles: true, cancelable: true });
     drop.dataTransfer = { files: [new File(["notes"], "reopen.txt", { type: "text/plain" })], items: [], types: ["Files"] };
     railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]').dispatchEvent(drop);
-    await vi.waitFor(() => expect(panel()?.getAttribute("aria-hidden")).toBe("false"));
-    await vi.waitFor(() => expect(panel()?.querySelector(".composer-chip-name")?.textContent).toBe("reopen.txt"));
+    await waitForRailPaint(() => expect(panel()?.getAttribute("aria-hidden")).toBe("false"));
+    await waitForRailPaint(() => expect(panel()?.querySelector(".composer-chip-name")?.textContent).toBe("reopen.txt"));
     await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(2));
     expect(callsTo("thread.page").map(({ params }) => params.agent_id)).toEqual(["ag-1", "ag-1"]);
   });
@@ -2078,8 +2080,8 @@ describe("the rail over a machine that is asked nothing", () => {
     rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", projectId: "p1", workspaceId: "ws-unwatched" }));
     // Board, feed and conversation are each a cache read: wait for what they
     // paint, not a count of turns.
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-body").textContent).toContain("A full cached conversation"));
-    await vi.waitFor(() => expect(headWho()).toBe(TOPICS["ag-1"]));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body").textContent).toContain("A full cached conversation"));
+    await waitForRailPaint(() => expect(headWho()).toBe(TOPICS["ag-1"]));
     expect(railHost().querySelector("#railinput")).not.toBeNull();
     expect(callsTo("workspace.get")).toHaveLength(0);
     if (enabled) await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(1));
@@ -2092,12 +2094,12 @@ describe("the rail over a machine that is asked nothing", () => {
       payload = branchRow({ agents: [agent({ watched: false })] });
       await writeRailWorkItem(payload);
       rail = mountAgentRail(railHost(), railAddress());
-      await vi.waitFor(() => expect(panel()?.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("false"));
+      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("false"));
       expect(panel().querySelector(".rail-watch").title).toBe("Not watching");
 
       payload = branchRow({ agents: [agent({ watched: true })] });
       await writeRailWorkItem(payload);
-      await vi.waitFor(() => expect(panel()?.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("true"));
+      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("true"));
       expect(panel().querySelector(".rail-watch").title).toBe("Watching");
 
       panel().querySelector(".rail-watch").click();
@@ -2140,7 +2142,7 @@ describe("the rail over a machine that is asked nothing", () => {
       payload = branchRow({ agents: [agent({ watched: false }), agent({ id: "ag-2", ordinal: 2, watched: true })] });
       await writeRailWorkItem(payload);
       rail = mountAgentRail(railHost(), railAddress({ openAgentId: "ag-1" }));
-      await vi.waitFor(() => expect(panel()?.querySelector(".rail-watch")?.title).toBe("Not watching"));
+      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.title).toBe("Not watching"));
 
       const pressedA = panel().querySelector(".rail-watch").onclick();
       await vi.waitFor(() => expect(bridge.call).toHaveBeenCalledWith("conversation.watch", { entity_id: "run-3", agent_id: "ag-1" }));
@@ -2160,9 +2162,9 @@ describe("the rail over a machine that is asked nothing", () => {
       // is the way back to it.
       expect(railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]')).toBeNull();
       railHost().querySelector(".rail-overview-toggle").click();
-      await vi.waitFor(() => expect(railHost().querySelector('.rail-overview-row[data-overview-agent="ag-1"]')).toBeTruthy());
+      await waitForRailPaint(() => expect(railHost().querySelector('.rail-overview-row[data-overview-agent="ag-1"]')).toBeTruthy());
       railHost().querySelector('.rail-overview-row[data-overview-agent="ag-1"]').click();
-      await vi.waitFor(() => expect(panel()?.querySelector(".rail-watch")?.title).toBe("Not watching"));
+      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.title).toBe("Not watching"));
     } finally {
       resetChangeEvents();
     }
@@ -2187,7 +2189,7 @@ describe("the rail over a machine that is asked nothing", () => {
       });
       rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", workspaceId: "ws-one",
         projectAgent: { projectId: "p1", entityId: "run-project" } }));
-      await vi.waitFor(() => expect(panel()?.querySelector(".rail-watch")?.title).toBe("Not watching"));
+      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.title).toBe("Not watching"));
 
       const pressedWorkspace = panel().querySelector(".rail-watch").onclick();
       await vi.waitFor(() => expect(bridge.call).toHaveBeenCalledWith("conversation.watch",
@@ -2244,7 +2246,7 @@ describe("the rail over a machine that is asked nothing", () => {
     rail = mountAgentRail(railHost(), railAddress({
       kind: "project", projectId: "p1", entityId: "run-3", openAgentId: "ag-1",
     }));
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Project conversation words"));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Project conversation words"));
 
     expect(headWho()).toBe(TOPICS["ag-1"]);
     expect(railHost().querySelector("#railinput")).not.toBeNull();
@@ -2364,7 +2366,7 @@ describe("the bubble strip", () => {
     await vi.waitFor(() => expect(rowFor("ag-1")?.textContent).toContain("Running tests"));
 
     rowFor("ag-2").click();
-    await vi.waitFor(() => expect(railHost().querySelector(".rail-overview-list")).toBeNull());
+    await waitForRailPaint(() => expect(railHost().querySelector(".rail-overview-list")).toBeNull());
     expect(panel().querySelector(".rail-who-name").textContent).toBe("Second agent");
     expect(panel().getAttribute("aria-hidden")).toBe("false");
   });
@@ -2392,7 +2394,7 @@ describe("the bubble strip", () => {
     await mountOverviewReady({ kind: "project", projectId: "p1", entityId: "run-project" });
 
     railHost().querySelector(".rail-overview-toggle").click();
-    await vi.waitFor(() => expect(railHost().querySelectorAll(".rail-overview-section")).toHaveLength(3));
+    await waitForRailPaint(() => expect(railHost().querySelectorAll(".rail-overview-section")).toHaveLength(3));
     const sections = [...railHost().querySelectorAll(".rail-overview-section")];
     expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual([
       "Project agents", "First workspace", "Second workspace",
@@ -2438,12 +2440,12 @@ describe("the bubble strip", () => {
     });
     await mountOverviewReady({ kind: "workspace", workspaceId: "ws-one",
       projectAgent: { projectId: "p1", entityId: "run-project" } });
-    await vi.waitFor(() => expect(railHost().querySelector('[data-bubble="project"][data-agent="run-project"]')).toBeTruthy());
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-bubble="project"][data-agent="run-project"]')).toBeTruthy());
 
     railHost().querySelector('[data-bubble="project"]').click();
-    await vi.waitFor(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Project agent"));
+    await waitForRailPaint(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Project agent"));
     railHost().querySelector(".rail-overview-toggle").click();
-    await vi.waitFor(() => expect(railHost().querySelectorAll(".rail-overview-section")).toHaveLength(2));
+    await waitForRailPaint(() => expect(railHost().querySelectorAll(".rail-overview-section")).toHaveLength(2));
     const sections = [...railHost().querySelectorAll(".rail-overview-section")];
     expect(sections[0].getAttribute("aria-label")).toBe("Project agents");
     expect(sections[1].querySelector('[data-overview-workspace="ws-one"]')).toBeTruthy();
@@ -2453,7 +2455,7 @@ describe("the bubble strip", () => {
   it("gives the overview a chat header with only a working pin", async () => {
     await mountOverviewReady();
     railHost().querySelector(".rail-overview-toggle").click();
-    await vi.waitFor(() => expect(panel().querySelector(".rail-overview-list")).toBeTruthy());
+    await waitForRailPaint(() => expect(panel().querySelector(".rail-overview-list")).toBeTruthy());
     const head = panel().querySelector(".rail-head");
     expect(head.querySelector(".rail-who").textContent).toContain("Agents");
     expect([...head.querySelectorAll("button")].map((button) => button.className)).toEqual([
@@ -2900,7 +2902,7 @@ describe("the bubble strip", () => {
     payload = { task_id: "plan-1", project_id: "p1", agents: [agent()], thread: { items: [] } };
     await mount({ kind: "task", projectId: "p1", taskId: "plan-1" });
     // The strip holds a ghost until the task's roster lands.
-    await vi.waitFor(() => expect(bubbles().map((b) => b.dataset.bubble)).toEqual(["agent"]));
+    await waitForRailPaint(() => expect(bubbles().map((b) => b.dataset.bubble)).toEqual(["agent"]));
   });
 
   // The reviewer's screenshot: pressing + created an agent silently on the
@@ -3020,7 +3022,7 @@ describe("the strip's watched agents (#105)", () => {
   it("carries only the watched agents", async () => {
     payload = threeAgents();
     await mountOverviewReady();
-    await vi.waitFor(() => expect(stripIds()).toEqual(["ag-1"]));
+    await waitForRailPaint(() => expect(stripIds()).toEqual(["ag-1"]));
     expect(railHost().querySelector('[data-bubble="add"]')).toBeTruthy();
   });
 
@@ -3034,7 +3036,7 @@ describe("the strip's watched agents (#105)", () => {
     expect(bubbleOf("ag-1").classList.contains("rail-bubble-unwatched")).toBe(false);
 
     bubbleOf("ag-1").click();
-    await vi.waitFor(() => expect(stripIds()).toEqual(["ag-1"]));
+    await waitForRailPaint(() => expect(stripIds()).toEqual(["ag-1"]));
   });
 
   it("takes the temporary bubble away when the overview is what the reader goes to", async () => {
@@ -3042,7 +3044,7 @@ describe("the strip's watched agents (#105)", () => {
     await mountOverviewReady();
     await openFromOverview("ag-2");
     railHost().querySelector(".rail-overview-toggle").click();
-    await vi.waitFor(() => expect(stripIds()).toEqual(["ag-1"]));
+    await waitForRailPaint(() => expect(stripIds()).toEqual(["ag-1"]));
   });
 
   it("keeps an agent watched from its header on the strip after the reader leaves it", async () => {
@@ -3065,7 +3067,7 @@ describe("the strip's watched agents (#105)", () => {
     payload = threeAgents({ "ag-2": { watched: true } });
     await mountOverviewReady();
     bubbleOf("ag-2").click();
-    await vi.waitFor(() => expect(panel()?.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("true"));
+    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("true"));
     panel().querySelector(".rail-watch").click();
     await vi.waitFor(() => expect(callsTo("conversation.unwatch")).toHaveLength(1));
     await pushRow(threeAgents());
@@ -3073,7 +3075,7 @@ describe("the strip's watched agents (#105)", () => {
     expect(stripIds()).toEqual(["ag-1", "ag-2"]);
 
     bubbleOf("ag-1").click();
-    await vi.waitFor(() => expect(stripIds()).toEqual(["ag-1"]));
+    await waitForRailPaint(() => expect(stripIds()).toEqual(["ag-1"]));
   });
 
   it("opens an unwatched agent a link names, with its temporary bubble", async () => {
@@ -3185,7 +3187,7 @@ describe("the strip's watched agents (#105)", () => {
 
     it("leaves an unwatched project agent off the strip until it is opened, and takes it away on leaving", async () => {
       await mountWorkspace(false);
-      await vi.waitFor(() => expect(railHost().querySelector(".rail-overview-toggle")).toBeTruthy());
+      await waitForRailPaint(() => expect(railHost().querySelector(".rail-overview-toggle")).toBeTruthy());
       expect(projectBubble()).toBeNull();
       expect(railHost().querySelector('.rail-sep')).toBeNull();
 
@@ -3200,7 +3202,7 @@ describe("the strip's watched agents (#105)", () => {
       expect(bubbleTooltip(projectBubble()).purpose).toBe("Project agent");
 
       bubbleOf("ag-one").click();
-      await vi.waitFor(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Workspace agent"));
+      await waitForRailPaint(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Workspace agent"));
       await vi.waitFor(() => expect(projectBubble()).toBeNull());
     });
 
@@ -3220,7 +3222,7 @@ describe("the strip's watched agents (#105)", () => {
       expect(bubbleTooltip(projectBubble()).purpose).toBe("Project agent");
 
       bubbleOf("ag-one").click();
-      await vi.waitFor(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Workspace agent"));
+      await waitForRailPaint(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Workspace agent"));
       await vi.waitFor(() => expect(projectBubble()?.classList.contains("rail-bubble-unwatched")).toBe(false));
     });
 
@@ -3249,7 +3251,7 @@ describe("the strip's watched agents (#105)", () => {
         ?.value?.agents?.[0]?.watched).toBe(true));
 
       bubbleOf("ag-one").click();
-      await vi.waitFor(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Workspace agent"));
+      await waitForRailPaint(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Workspace agent"));
       expect(projectBubble()).toBeTruthy();
     });
   });
@@ -4176,7 +4178,7 @@ describe("the conversation panel", () => {
         agents: [agent({ unread_count: 1, unread_reason: "agent_message", read_through_sequence: 1 })],
         run: { run_id: "run-3", thread: said(2) },
       }));
-      await vi.waitFor(() => expect(panel().textContent).toContain("two"));
+      await waitForRailPaint(() => expect(panel().textContent).toContain("two"));
       expect(markSeen).not.toHaveBeenCalled();
 
       focused.mockReturnValue(true);
@@ -4842,7 +4844,7 @@ describe("the first message", () => {
     await mount({ kind: "task", projectId: "p1", taskId: "plan-1" });
     // Send once the task's roster has put its agent on the strip, and wait
     // for the post rather than a count of turns.
-    await vi.waitFor(() => expect(bubbles().map((b) => b.dataset.agent)).toEqual(["ag-1"]));
+    await waitForRailPaint(() => expect(bubbles().map((b) => b.dataset.agent)).toEqual(["ag-1"]));
     panel().querySelector("#railinput").value = "plan this";
     panel().querySelector("#railsend").click();
     await vi.waitFor(() => expect(callsTo("thread.post")).toHaveLength(1));
@@ -5302,7 +5304,7 @@ describe("the composer's model menu", () => {
     expect(callsTo("agent.choose")).toHaveLength(1);
 
     await pushRow(branchRow({ agents: [agent({ model: "claude-opus-5", topic: "Still on the old model" })] }));
-    await vi.waitFor(() => expect(headWho()).toBe("Still on the old model"));
+    await waitForRailPaint(() => expect(headWho()).toBe("Still on the old model"));
 
     expect(modelMenuButton().textContent).toContain("Claude Haiku 4.5");
     modelMenuButton().click();
@@ -5434,7 +5436,7 @@ describe("the conversation's local cache", () => {
 
     // Mount's timer turns do not finish the row/selection/seed reads. The
     // returned window painting proves the cold read and its cache write landed.
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("cold first paint"));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("cold first paint"));
     expect(callsTo("thread.page").map((call) => call.params)).toEqual([
       { entity_id: "run-3", agent_id: "ag-1", limit: LATEST_THREAD_ITEMS },
     ]);
@@ -5688,7 +5690,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     // fold record is read: wait on each, not on a count of turns.
     await vi.waitFor(() => expect(pillKinds()).toEqual(["checklist"]));
     await openTasks();
-    await vi.waitFor(() => expect(railHost().querySelector(".surface-checklist").textContent).toContain("wire the seed"));
+    await waitForRailPaint(() => expect(railHost().querySelector(".surface-checklist").textContent).toContain("wire the seed"));
     expect(pillKinds()).toEqual(["checklist"]);
   });
 
@@ -5698,7 +5700,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await mount();
     await vi.waitFor(() => expect(pillKinds()).toEqual(["shells", "checklist"]));
     await openTasks();
-    await vi.waitFor(() => expect(railHost().querySelector(".surface-checklist-context").textContent).toContain("Last known"));
+    await waitForRailPaint(() => expect(railHost().querySelector(".surface-checklist-context").textContent).toContain("Last known"));
   });
 
   it("offers the seeded kinds in the header menu before the first read answers", async () => {
@@ -5715,7 +5717,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await mount();
     // The remembered kind, the snapshot and the viewer's fold are three cache
     // reads: wait for the rows they paint, not a count of turns.
-    await vi.waitFor(() => expect(railHost().querySelector("#rail-surfaces-viewer").textContent).toContain("cargo test"));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-surfaces-viewer").textContent).toContain("cargo test"));
   });
 
   it("repaints an open surface when its local cache record changes externally", async () => {
@@ -5724,9 +5726,9 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await mount();
     const address = uiAddress({ entityId: "run-3:ag-1", view: "agent-surfaces", kind: "menu" });
     await writeUiRecord(address, { kind: "shells" });
-    await vi.waitFor(() => expect(railHost().querySelector(".surface-shells")?.textContent).toContain("cargo test"));
+    await waitForRailPaint(() => expect(railHost().querySelector(".surface-shells")?.textContent).toContain("cargo test"));
     await writeUiRecord(address, { kind: null });
-    await vi.waitFor(() => expect(railHost().querySelector('[data-surface-kind="shells"]')?.getAttribute("aria-pressed")).toBe("false"));
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-surface-kind="shells"]')?.getAttribute("aria-pressed")).toBe("false"));
   });
 
   const shapelessRecords = [{ surfaces: "boom" }, { surfaces: { shells: "boom" } }, {}];
@@ -5760,7 +5762,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await flush();
     expect(pillKinds()).toEqual(["checklist"]);
     await openTasks();
-    await vi.waitFor(() => expect(railHost().querySelector(".surface-checklist")?.textContent).toContain("wire the seed"));
+    await waitForRailPaint(() => expect(railHost().querySelector(".surface-checklist")?.textContent).toContain("wire the seed"));
   });
 
   it("drops a seed whose agent was left while the read was in flight", async () => {
@@ -5784,7 +5786,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await mount();
     await vi.waitFor(() => expect(pillKinds()).toEqual(["checklist"]));
     await openTasks();
-    await vi.waitFor(() => expect(railHost().querySelector(".surface-checklist").textContent).toContain("old process step"));
+    await waitForRailPaint(() => expect(railHost().querySelector(".surface-checklist").textContent).toContain("old process step"));
 
     await pushRow(branchRow({
       agents: [agent({ surface_session_generation: "surface-session-2", surfaces: null })],
@@ -6726,7 +6728,7 @@ describe("a run of activity in the rail", () => {
       thread_last_sequence: 101, has_more: lean,
       activity_digests: [{ from_sequence: 2, through_sequence: 100, rows: 99, tool_calls: 99 }],
     }, { newest: true, lean }));
-    await vi.waitFor(() => expect(railHost().querySelector(".thread-activity-count").textContent).toBe("99"));
+    await waitForRailPaint(() => expect(railHost().querySelector(".thread-activity-count").textContent).toBe("99"));
     runHead().click();
     if (lean) {
       expect(runBox().querySelector('[role="status"] .throbber')).not.toBeNull();
@@ -7024,7 +7026,7 @@ describe("a run of activity in the rail", () => {
 
     await openSurfacePill("subagents");
     await pressSubagentCall();
-    await vi.waitFor(() => expect(railHost().querySelector('[data-sequence="12"]')).not.toBe(null));
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-sequence="12"]')).not.toBe(null));
 
     expect(notifyError).not.toHaveBeenCalled();
   });
@@ -7792,7 +7794,7 @@ describe("review158 independent ownership cases", () => {
     await press();
     // Reaching the owner reads the conversation's cache record: wait for the
     // opened run to hold the call, not a count of turns.
-    await vi.waitFor(() => expect(railHost().querySelector('[data-key="1"][open] [data-sequence="120"]')).not.toBeNull());
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-key="1"][open] [data-sequence="120"]')).not.toBeNull());
     expect(notifyError).not.toHaveBeenCalled();
   });
 
@@ -7813,7 +7815,7 @@ describe("review158 independent ownership cases", () => {
     await press();
     // Opening this run reads another cache record after the bridge replies.
     // Wait for that observable result, rather than a fixed number of turns.
-    await vi.waitFor(() => expect(railHost().querySelector('[data-key="50"][open] [data-sequence="12"]')).not.toBeNull());
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-key="50"][open] [data-sequence="12"]')).not.toBeNull());
     expect(notifyError).not.toHaveBeenCalled();
   });
 });
@@ -7878,11 +7880,11 @@ describe("a conversation opened by a notification's link", () => {
 
   it("moves off the agent the rail was open on", async () => {
     await mount({ openAgentId: "ag-2" });
-    await vi.waitFor(() => expect(headWho()).toBe(TOPICS["ag-2"]));
+    await waitForRailPaint(() => expect(headWho()).toBe(TOPICS["ag-2"]));
     rail.dispose();
 
     await mount({ openAgentId: "ag-1", landOnLatest: true });
-    await vi.waitFor(() => expect(panel().textContent).toContain("the latest, which the push was about"));
+    await waitForRailPaint(() => expect(panel().textContent).toContain("the latest, which the push was about"));
     expect(headWho()).toBe(TOPICS["ag-1"]);
     expect(scroller().scrollTop).toBe(788);
   });
@@ -8242,7 +8244,7 @@ describe("cached project worker rail", () => {
 
   it("sends on the exact worker conversation and preserves sibling drafts when it leaves", async () => {
     await mountWorkers();
-    await vi.waitFor(() => expect(panel()?.querySelector("#railinput")).toBeTruthy());
+    await waitForRailPaint(() => expect(panel()?.querySelector("#railinput")).toBeTruthy());
     panel().querySelector("#railinput").value = "edit original source";
     panel().querySelector("#railsend").click();
     await vi.waitFor(() => expect(callsTo("thread.post")).toHaveLength(1));
@@ -8293,7 +8295,7 @@ describe("cached project worker rail", () => {
     const pinBubble = railHost().querySelector('[data-agent="project-pin"]');
     await vi.waitFor(() => expect(bubbleTooltip(pinBubble).name).toBe("Project agent"));
     pinBubble.click();
-    await vi.waitFor(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Project agent"));
+    await waitForRailPaint(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Project agent"));
   });
 
   it("adds the cached old-bridge notice without replacing the pin conversation", async () => {
@@ -8438,12 +8440,12 @@ it("consumes the settings environment-secret intent before later linked workspac
   await vi.waitFor(() => expect(document.querySelector(".modal-secret")).toBeNull());
   expect(rail.retarget(railAddress({ kind: "workspace", workspaceId: "ws-secret-swap", projectId: "p1", openAgentId: "ag-1",
     projectAgent: { projectId: "p1", entityId: "run-3", name: "build" }, secretMetadataCache: cache }))).toBe(true);
-  await vi.waitFor(() => expect(railHost().querySelector('[data-bubble="agent"][data-agent="ag-workspace"]')).not.toBeNull());
+  await waitForRailPaint(() => expect(railHost().querySelector('[data-bubble="agent"][data-agent="ag-workspace"]')).not.toBeNull());
   railHost().querySelector('[data-bubble="agent"][data-agent="ag-workspace"]').click();
-  await vi.waitFor(() => expect(headWho()).toBe("Workspace agent")); await flush();
+  await waitForRailPaint(() => expect(headWho()).toBe("Workspace agent")); await flush();
   expect(document.querySelector(".modal-secret")).toBeNull();
   railHost().querySelector('[data-bubble="project"]').click();
-  await vi.waitFor(() => expect(headWho()).toBe(TOPICS["ag-1"])); await flush();
+  await waitForRailPaint(() => expect(headWho()).toBe(TOPICS["ag-1"])); await flush();
   expect(document.querySelector(".modal-secret")).toBeNull();
   expect(callsTo("secrets.create")).toHaveLength(0); expect(callsTo("thread.post")).toHaveLength(0);
 });

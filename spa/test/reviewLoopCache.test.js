@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 

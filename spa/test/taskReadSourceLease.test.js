@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 // Actual public feed/readiness behavior before any proposed lease export exists.
 // These controls do not claim private frame/lease or immutable inspector coverage.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

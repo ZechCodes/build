@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 // Aggregate attribution for #858, using synthetic cache-only records.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { writeFileSync } from "node:fs";

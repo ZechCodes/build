@@ -25,7 +25,7 @@ beforeEach(async () => {
   syncDevice.mockClear();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
-  ({ App } = await import("../src/app.js"));
+  ({ App } = await import("../src/appState.js"));
   ({ subscribeFeed, refreshFeed, startFeed, stopFeed, joinFeed, dropFeedDevice, dropFeedProject } = await import(
     "../src/core/taskFeed.js"
   ));

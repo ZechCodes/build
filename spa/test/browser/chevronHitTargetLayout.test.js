@@ -1,36 +1,11 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { mountAgentHeader } from "./agentHeaderSeed.mjs";
+import { assertEdgeInput, mainCornerMisses, mountChevron, targetPixels } from "./chevronHitTargetHarness.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession({ plugins: [navigationAppShim] }); }, 30_000);
 afterAll(async () => { await session?.close(); });
-
-async function mountChevron(page, basePath, { pinned, badge = false, kind } = {}) {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await mountAgentHeader(page, basePath, { pinned, kind });
-  await page.locator("#inbox-open").evaluate((button, badge) => {
-    button.classList.toggle("has-attention", badge);
-    button.querySelector(".inbox-open-count").textContent = badge ? "99+" : "";
-  }, badge);
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  return page.locator(".tb-switch");
-}
-
-async function targetPixels(switcher) {
-  return switcher.evaluate((button) => {
-    const rect = button.getBoundingClientRect();
-    const misses = [];
-    let sampled = 0;
-    for (let y = 0.5; y < 44; y++) for (let x = 0.5; x < 24; x++) {
-      sampled++;
-      const hit = document.elementFromPoint(rect.left + x, rect.top + y);
-      if (!button.contains(hit)) misses.push({ x, y, hit: hit?.id || hit?.className || hit?.tagName });
-    }
-    return { width: rect.width, height: rect.height, sampled, misses };
-  });
-}
 
 async function appearance(switcher) {
   return switcher.evaluate((button) => {
@@ -65,83 +40,6 @@ for (const width of [390, 1280]) for (const pinned of [false, true]) for (const 
       expect(pixels.misses).toEqual([]);
     }, { width, height: 844, hasTouch: true });
   }, 30_000);
-}
-
-const edgeSamples = [
-  ["reported bottom-right", 23, 43],
-  ["bottom-right", 23.5, 43.5], ["bottom-left", 0.5, 43.5],
-  ["top-left", 0.5, 0.5], ["top-right", 23.5, 0.5],
-  ["bottom", 12, 43.5], ["top", 12, 0.5],
-  ["left", 0.5, 22], ["right", 23.5, 22],
-];
-
-// #673 tracks these native edge misses, reproduced on main 32aeb1e15's 44×44
-// chevron beside a pinned phone panel at DPR 1/2 with either badge state.
-// Scrolled activity also takes the bottom midpoint. Preserve the glass and
-// assert the existing gap explicitly; all other samples must open the switcher.
-const mainCornerMisses = ["reported bottom-right", "bottom-right", "bottom-left"];
-
-async function recordInput(page) {
-  await page.evaluate(() => {
-    window.__chevronInput = [];
-    for (const type of ["pointerdown", "pointerup", "click"]) {
-      document.addEventListener(type, (event) => window.__chevronInput.push({
-        type, chevron: Boolean(event.target.closest(".tb-switch")),
-        railHead: Boolean(event.target.closest(".rail-head")),
-        target: event.target.id || event.target.className || event.target.tagName,
-      }), { capture: true });
-    }
-  });
-}
-
-async function dispatchTap(cdp, input, x, y) {
-  if (input === "touch") {
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, radiusX: 1, radiusY: 1 }] });
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  } else {
-    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
-    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
-  }
-}
-
-for (const width of [390, 1280]) for (const pinned of [false, true]) for (const badge of [false, true])
-  for (const deviceScaleFactor of [1, 2]) for (const input of ["touch", "mouse"]) {
-  const expectedHeaderEdges = width === 390 && pinned && input === "touch" ? mainCornerMisses : [];
-  const behavior = expectedHeaderEdges.length ? "matches the main baseline" : "opens from every corner and edge";
-  it(`${behavior} with ${input} at ${width}px, pinned ${pinned}, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
-    await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountChevron(page, basePath, { pinned, badge });
-      expect(await page.evaluate(() => devicePixelRatio)).toBe(deviceScaleFactor);
-      expect(await page.locator(".rail-head .pinbtn").getAttribute("aria-pressed")).toBe(String(pinned));
-      await assertEdgeInput(page, switcher, input, expectedHeaderEdges);
-    }, { width, height: 844, hasTouch: true, deviceScaleFactor });
-  }, 30_000);
-}
-
-async function assertEdgeInput(page, switcher, input, expectedHeaderEdges = []) {
-  const target = await switcher.boundingBox();
-  expect([target.width, target.height]).toEqual([24, 44]);
-  await recordInput(page);
-  const cdp = await page.context().newCDPSession(page);
-  for (const [edge, x, y] of edgeSamples) {
-    await page.evaluate(() => {
-      document.activeElement?.blur();
-      window.__chevronInput = [];
-    });
-    await dispatchTap(cdp, input, target.x + x, target.y + y);
-    await page.waitForFunction(() => window.__chevronInput.some((event) => event.type === "click"));
-    const events = await page.evaluate(() => window.__chevronInput);
-    const headerOwnsInput = expectedHeaderEdges.includes(edge);
-    expect.soft(events.map((event) => event.type), edge).toEqual(["pointerdown", "pointerup", "click"]);
-    expect.soft(events.map(({ chevron, railHead }) => ({ chevron, railHead })), edge)
-      .toEqual(Array(3).fill({ chevron: !headerOwnsInput, railHead: headerOwnsInput }));
-    expect.soft(await switcher.getAttribute("aria-expanded"), edge).toBe(String(!headerOwnsInput));
-    expect.soft(await page.locator(".tb-filter").isVisible(), edge).toBe(!headerOwnsInput);
-    await page.keyboard.press("Escape");
-    expect(await switcher.getAttribute("aria-expanded")).toBe("false");
-  }
-  expect((await targetPixels(switcher)).misses).toEqual([]);
-  await cdp.detach();
 }
 
 async function populateConversation(page) {

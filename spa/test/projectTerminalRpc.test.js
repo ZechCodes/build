@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ projects: [], capability: true, greeting: null }));
 vi.mock("../src/core/localCache.js", () => ({ readCached: vi.fn(async () => ({ value: state.projects })) }));

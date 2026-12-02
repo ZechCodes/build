@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 // One context per paired device: the object every surface reads instead of the
 // four singletons. Adoption is create-or-retarget, retirement is final, and the
 // order the registry answers in is the order the device list is in.
@@ -6,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { wipeCache } from "../src/core/localCache.js";
 
-import { App } from "../src/app.js";
+import { App } from "../src/appState.js";
 import {
   adoptBridgeSelection,
   adoptDeviceConnection,

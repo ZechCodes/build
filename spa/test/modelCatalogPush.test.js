@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 // #203: a machine's catalog is read once and kept, so when that machine's
 // agent CLI is updated its bridge says `models.changed`, and the catalog is
 // asked again — written to the cache, then heard by whoever draws it.

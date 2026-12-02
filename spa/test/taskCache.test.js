@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 // The task surface's records.
 //
 // Tasks left the board, so no pass fills them and no push carries their

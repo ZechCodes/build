@@ -758,18 +758,26 @@ describe("a pass racing the wire", () => {
   });
 
   it("writes nothing back under a workspace a push took away while the pass was reading it", async () => {
+    const address = { deviceId: "dev-1", entityId: "run-1" };
     const wire = subscribingBridge();
     await greet();
     board = [branchItem()];
     const answerStatus = wire.hold("git.status");
     sync.startCacheSync();
-    await settle();
+    try {
+      await called(bridge.call, () => calls("git.status").length > 0);
+      expect(await cache.cachedAddresses(address)).not.toEqual([]);
+      expect(changeEvents.dispatchChangeEvent({ type: "changes", subscription_id: "s-inbox",
+        items: [{ entity_id: "board", state: { revision: 1, removed: ["run-1"] } }],
+      }, address.deviceId)).toBe(true);
+      await announced((heard) => cache.subscribeCache(address, heard),
+        async () => (await cache.cachedAddresses(address)).length === 0);
+    } finally {
+      answerStatus();
+    }
+    await passesSettled(sync, address.deviceId);
 
-    await flush([{ entity_id: "board", state: { revision: 1, removed: ["run-1"] } }]);
-    answerStatus();
-    await settle();
-
-    expect(await cache.cachedAddresses({ deviceId: "dev-1", entityId: "run-1" })).toEqual([]);
+    expect(await cache.cachedAddresses(address)).toEqual([]);
     expect(calls("fs.tree")).toHaveLength(0);
   });
 

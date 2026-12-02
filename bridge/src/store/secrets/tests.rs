@@ -90,40 +90,49 @@ fn metadata_survives_restart_and_migrates_existing_database_without_history_chan
 
 #[test]
 fn quota_is_per_creator_and_device_and_retained_blob_quota_is_atomic() {
+    use crate::secrets::{MAX_RETAINED_BLOBS, MAX_STAGED_PER_CREATOR};
+
+    assert_eq!(MAX_STAGED_PER_CREATOR, 100);
+    assert_eq!(MAX_RETAINED_BLOBS, 1_000);
+    const STAGED_LIMIT: usize = 3;
+    const RETAINED_LIMIT: usize = 8;
+
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let writer = store.writer();
-    for _ in 0..100 {
+    super::writes::with_staging_quotas_for_test(STAGED_LIMIT, RETAINED_LIMIT, || {
+        for _ in 0..STAGED_LIMIT {
+            writer
+                .secrets_stage(&record("synthetic-user", agent_grant()))
+                .unwrap();
+        }
+        assert!(matches!(
+            writer.secrets_stage(&record("synthetic-user", agent_grant())),
+            Err(SecretError::Limit)
+        ));
         writer
-            .secrets_stage(&record("synthetic-user", agent_grant()))
+            .secrets_stage(&record("synthetic-other-user", agent_grant()))
             .unwrap();
-    }
-    assert!(matches!(
-        writer.secrets_stage(&record("synthetic-user", agent_grant())),
-        Err(SecretError::Limit)
-    ));
-    writer
-        .secrets_stage(&record("synthetic-other-user", agent_grant()))
-        .unwrap();
-    for index in 101..1000 {
+        for index in STAGED_LIMIT + 1..RETAINED_LIMIT {
+            writer
+                .secrets_stage(&record(&format!("synthetic-user-{index}"), agent_grant()))
+                .unwrap();
+        }
+        assert!(matches!(
+            writer.secrets_stage(&record("synthetic-user-overflow", project_grant())),
+            Err(SecretError::Limit)
+        ));
+        let first = writer.secret_records().unwrap().remove(0);
+        writer.secrets_revoke(&first.context.id, NOW + 1).unwrap();
+        assert!(matches!(
+            writer.secrets_stage(&record("synthetic-user-overflow", project_grant())),
+            Err(SecretError::Limit)
+        ));
+        writer.secrets_mark_deleted(&first.context.id).unwrap();
         writer
-            .secrets_stage(&record(&format!("synthetic-user-{index}"), agent_grant()))
+            .secrets_stage(&record("synthetic-user-overflow", project_grant()))
             .unwrap();
-    }
-    assert!(matches!(
-        writer.secrets_stage(&record("synthetic-user-overflow", project_grant())),
-        Err(SecretError::Limit)
-    ));
-    let first = writer.secret_records().unwrap().remove(0);
-    writer.secrets_revoke(&first.context.id, NOW + 1).unwrap();
-    assert!(matches!(
-        writer.secrets_stage(&record("synthetic-user-overflow", project_grant())),
-        Err(SecretError::Limit)
-    ));
-    writer.secrets_mark_deleted(&first.context.id).unwrap();
-    writer
-        .secrets_stage(&record("synthetic-user-overflow", project_grant()))
-        .unwrap();
+    });
 }
 
 #[test]

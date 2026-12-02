@@ -1,7 +1,11 @@
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import fixture from "../../../fixtures/api/v1/tasks.review.get.json";
-import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
+
+let session;
+beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
+afterAll(async () => { await session?.close(); });
 
 const commit = "2".repeat(40);
 const path = "src/review.js";
@@ -87,7 +91,7 @@ async function assertNoOverflow(page) {
 
 for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "phone", width: 390 }]) {
   it(`explains a failed first commit-list read and clears the notice on recovery on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountReviewLinks(page, basePath, true);
       const notice = page.locator("[data-review-notice]");
       expect(await notice.textContent()).toBe("Waiting for this revision’s commits…");
@@ -105,11 +109,11 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       expect(await notice.textContent()).toBe("");
       expect(await page.evaluate(() => window.__navigations.at(-1).review.commit)).toBe(commit);
       await page.evaluate(() => window.__reviewPage.dispose());
-    }, { width, height: 900, plugins: [deviceShim] });
+    }, { width, height: 900 });
   }, 90_000);
 
   it(`follows rendered review diff links from cache in place on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountReviewLinks(page, basePath);
       expect(await page.locator("#references a.md-ref").count()).toBe(2);
       const href = await page.locator("#references a.md-ref").first().getAttribute("href");
@@ -129,7 +133,7 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       expect(await page.evaluate(() => window.__navigations.at(-1).review)).toMatchObject({ mode: "all", path, side: "old", line: 1 });
       expect(await page.evaluate(() => window.__requests)).toEqual([]);
       await page.evaluate(() => window.__reviewPage.dispose());
-    }, { width, height: 900, plugins: [deviceShim] });
+    }, { width, height: 900 });
   }, 90_000);
 }
 
@@ -196,7 +200,7 @@ async function mountWorkspaceLinks(page, basePath) {
 
 for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "phone", width: 390 }]) {
   it(`opens a rendered workspace commit file and line from cache on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountWorkspaceLinks(page, basePath);
       expect(await page.locator("#references a.md-ref").count()).toBe(2);
       const href = await page.locator("#references a.md-ref").first().getAttribute("href");
@@ -211,6 +215,6 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       await page.waitForSelector("tr.diff-link-anchor[data-old-line='1']");
       expect(await page.evaluate(() => window.__requests.includes("git.show"))).toBe(false);
       await page.evaluate(() => window.__workspacePane.dispose());
-    }, { width, height: 900, plugins: [deviceShim] });
+    }, { width, height: 900 });
   }, 90_000);
 }

@@ -1,7 +1,11 @@
-import { expect, it } from "vitest";
-import { withLayoutPage } from "./layoutHarness.mjs";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { failure, holdProjectCache, mountNewProject, remote, resolveProject } from "./newProjectProgressSeed.mjs";
+
+let session;
+beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim, holdProjectCache] }); }, 30_000);
+afterAll(async () => { await session?.close(); });
 
 async function assertProgress(page, count) {
   expect(await page.locator("#sheet input, #sheet select, #nrdo, #nrcancel, #nrform").count()).toBe(0);
@@ -19,7 +23,7 @@ const dismissalRoutes = {
   Cancel: (page) => page.locator("#nrcancel").click(),
 };
 it("announces pending and settled states without a busy live region", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountNewProject(page, basePath);
     await page.locator("#nrdo").click();
     expect(await page.locator('#nrprogress-status').evaluate((node) => node.closest('[aria-busy="true"]') !== null)).toBe(false);
@@ -28,7 +32,7 @@ it("announces pending and settled states without a busy live region", async () =
     await page.waitForSelector("[data-source-state='failed']");
     expect(await page.locator('#nrprogress-status').evaluate((node) => node.closest('[aria-busy="true"]') !== null)).toBe(false);
     expect(await page.locator('#sheet [role="status"][aria-live="polite"]').count()).toBe(1);
-  }, { plugins: [deviceShim, holdProjectCache] });
+  });
 });
 
 for (const { label, width, height } of [
@@ -42,7 +46,7 @@ for (const { label, width, height } of [
     { name: "carrier loss", message: "the relay socket closed", fields: { error_code: undefined } },
   ]) {
     it(`shows an unknown creation outcome after ${name} on ${label}`, async () => {
-      await withLayoutPage(async ({ page, basePath }) => {
+      await session.withPage(async ({ page, basePath }) => {
         await mountNewProject(page, basePath);
         await page.locator("#nrdo").click();
         await page.evaluate(({ message, fields }) => window.__rejectProject(message, fields), { message, fields });
@@ -58,11 +62,11 @@ for (const { label, width, height } of [
         expect(await page.locator("#sheet").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
         await page.locator("#nrcancel").click();
         expect(await page.locator("#scrim").getAttribute("class")).not.toContain("show");
-      }, { width, height, plugins: [deviceShim, holdProjectCache] });
+      }, { width, height });
     });
   }
   it(`keeps coded and uncoded bridge refusals definite with Back on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountNewProject(page, basePath);
       for (const { message, fields } of [
         { message: failure, fields: { error_code: "internal" } },
@@ -79,11 +83,11 @@ for (const { label, width, height } of [
         await page.locator("#nrback").click();
         expect(await page.locator("[data-source-value]").inputValue()).toBe(remote);
       }
-    }, { width, height, plugins: [deviceShim, holdProjectCache] });
+    }, { width, height });
   });
 }
 it("keeps successful source states when the created project cannot be cached", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountNewProject(page, basePath);
     await page.evaluate(() => { window.__projectCacheError = "Local cache unavailable"; });
     await page.locator("#nrdo").click();
@@ -102,10 +106,10 @@ it("keeps successful source states when the created project cannot be cached", a
       (await window.__layoutModules.store.readUiRecord(window.__projectDraftAddress)).value.sources.length === 0);
     await page.locator("#nrcancel").click();
     expect(await page.locator("#scrim").getAttribute("class")).not.toContain("show");
-  }, { plugins: [deviceShim, holdProjectCache] });
+  });
 });
 it("does not navigate or hide a replacement sheet when dismissed during the draft-clear write", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountNewProject(page, basePath);
     await page.evaluate(() => {
       window.__draftClearReady = new Promise((resolve) => { window.__releaseDraftClear = resolve; });
@@ -127,12 +131,12 @@ it("does not navigate or hide a replacement sheet when dismissed during the draf
     expect(await page.evaluate(() => window.__openedProject)).toBeUndefined();
     expect(await page.locator("#scrim").getAttribute("class")).toContain("show");
     expect(await page.locator("#replacement").count()).toBe(1);
-  }, { plugins: [deviceShim, holdProjectCache] });
+  });
 });
 for (const [route, dismiss] of Object.entries(dismissalRoutes)) {
   for (const success of [false, true]) {
     it(`releases ${route} dismissal when creation ${success ? "succeeds" : "times out"}`, async () => {
-      await withLayoutPage(async ({ page, basePath }) => {
+      await session.withPage(async ({ page, basePath }) => {
         await mountNewProject(page, basePath);
         await page.locator("#nrdo").click();
         if (success) await resolveProject(page);
@@ -148,7 +152,7 @@ for (const [route, dismiss] of Object.entries(dismissalRoutes)) {
         expect(await page.evaluate(() => window.__openedProject)).toBeUndefined();
         if (success) expect(await page.evaluate(async () =>
           (await window.__layoutModules.store.readUiRecord(window.__projectDraftAddress)).value.sources)).toEqual([]);
-      }, { plugins: [deviceShim, holdProjectCache] });
+      });
     });
   }
 }
@@ -158,7 +162,7 @@ for (const { label, width, height } of [
   { label: "desktop", width: 1280, height: 800 },
 ]) {
   it(`replaces the form, reports failure, preserves the draft and retries on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountNewProject(page, basePath);
       await page.locator("#nrdo").click();
       await assertProgress(page, 1);
@@ -198,11 +202,11 @@ for (const { label, width, height } of [
       expect(result.opened.target.id).toBe("beast");
       expect(result.draft.sources).toEqual([]);
       expect(result.requests).toHaveLength(2);
-    }, { width, height, plugins: [deviceShim, holdProjectCache] });
+    }, { width, height });
   });
 
   it(`shows mixed local and remote folders settling together on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountNewProject(page, basePath, { local: true });
       await page.locator("#nrdo").click();
       await assertProgress(page, 2);
@@ -214,6 +218,6 @@ for (const { label, width, height } of [
       expect(await page.locator("#sheet").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       await page.evaluate(() => window.__releaseProjectCache());
       await page.waitForFunction(() => window.__openedProject);
-    }, { width, height, plugins: [deviceShim, holdProjectCache] });
+    }, { width, height });
   });
 }

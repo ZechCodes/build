@@ -1,9 +1,13 @@
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import opened from "../../../fixtures/api/v1/tasks.review.open.json";
 import pushed from "../../../fixtures/api/v1/tasks.review.push.json";
 import merged from "../../../fixtures/api/v1/tasks.review.merge.json";
-import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
+
+let session;
+beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
+afterAll(async () => { await session?.close(); });
 
 const viewports = [
   { label: "mobile", width: 390, hasTouch: true },
@@ -242,7 +246,7 @@ async function setPrStatus(page, status, version) {
 
 for (const { label, width, hasTouch } of viewports) {
   it(`keeps PR lifecycle controls and historical feedback usable on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await mountPullRequest(page, basePath, { hasTouch });
@@ -354,11 +358,11 @@ for (const { label, width, hasTouch } of viewports) {
       expect(await page.evaluate(() => window.__pullRequestLayout.calls.every(({ method }) =>
         method === "tasks.review.get" || method === "tasks.review.diff"))).toBe(true);
       await page.evaluate(() => window.__pullRequestLayout.mounted.dispose());
-    }, { width, height: 900, hasTouch, plugins: [deviceShim] });
+    }, { width, height: 900, hasTouch });
   }, 60_000);
 
   it(`prepares a fresh partial-merge plan without dispatching Git on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await mountPullRequest(page, basePath, { holdReads: false, hasTouch });
@@ -413,11 +417,11 @@ for (const { label, width, hasTouch } of viewports) {
       await captureLayout(page, `task-pr-prepared-recovery-${label}.png`);
       expect(errors).toEqual([]);
       await page.evaluate(() => window.__pullRequestLayout.mounted.dispose());
-    }, { width, height: 1100, hasTouch, plugins: [deviceShim] });
+    }, { width, height: 1100, hasTouch });
   }, 60_000);
 
   it(`keeps the latest snapshot draft when historical publication settles on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await mountPullRequest(page, basePath, { hasTouch });
@@ -493,6 +497,6 @@ for (const { label, width, hasTouch } of viewports) {
       });
       expect(errors).toEqual([]);
       await page.evaluate(() => window.__pullRequestLayout.mounted.dispose());
-    }, { width, height: 1100, hasTouch, plugins: [deviceShim] });
+    }, { width, height: 1100, hasTouch });
   }, 60_000);
 }

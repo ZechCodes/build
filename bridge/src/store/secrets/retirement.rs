@@ -30,7 +30,7 @@ pub(in crate::store) fn retire_project_in(
     tx: &Transaction<'_>,
     project: &str,
 ) -> Result<Vec<SecretRecord>> {
-    let ids = ids(tx, "SELECT id FROM secret_records WHERE grant_scope='project' AND grant_project_id=?1 AND revoked_at IS NULL", [project])?;
+    let ids = ids(tx, "SELECT id FROM secret_records WHERE stage_kind='thread' AND grant_scope='project' AND grant_project_id=?1 AND revoked_at IS NULL", [project])?;
     let mut retired = retire(tx, ids)?;
     retired.extend(retire_owner_in(tx, project)?);
     Ok(retired)

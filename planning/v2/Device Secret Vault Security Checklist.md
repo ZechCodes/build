@@ -163,3 +163,21 @@ The JavaScript red run exited 1 and the Rust red run exited 101 on valid task
 stage vectors before codec support. `cargo test --lib secrets::` and the
 targeted JavaScript transport tests passed after implementation (exit 0).
 The reviewed head and remaining gate exits are recorded on #1279.
+
+## Task-stage storage and migration (#1278, slice 3a)
+
+**Scoped score 100/100.** These controls cover schema 29 and the store
+transaction helpers. The later slices qualify admission, tracker integration,
+release, retirement and the private staging service.
+
+| Control | Passing evidence |
+|---|---|
+| Upgrade and reopen preserve authenticated context and ciphertext. | `task_stage_storage_upgrades_legacy_grants_and_reopens` opens the frozen schema-27 vault tables with schema-27 and schema-28 tracker fixtures. It verifies the full legacy context, decrypts the original blob after each open, compares ciphertext bytes, and checks the thread owner, expiry, digest, clock and audit sequence. |
+| Migration and replay survive interruption and restart. | `task_stage_storage_schema_29_failure_rolls_back` injects a failure at schema publication and then retries. `task_secret_receipts_frozen_schema_28_replays` replays the original frozen acceptance after migration and again on cold reopen. |
+| Claim keys are isolated and owner reads are indexed. | `task_stage_storage_claim_namespaces_and_audit_survive_reopen_and_backup` uses the same operation UUID for a legacy thread, a task device user and a task agent. Replay preserves expiry. `task_stage_storage_enforces_comment_owner_and_rolls_back_failed_claim` rejects a foreign-task comment, duplicate secret ownership and cross-project moves. A key change within the canonical project succeeds. The test verifies index use for owner reads and deletion. |
+| Origin, digest and lifecycle attribution retain their meaning. | `task_stage_storage_checks_origin_and_stage_shape` rejects invalid origin/digest pairs, missing agent incarnation, mixed stage columns, and a changed draft. The reopen and backup test decrypts both staged origins and verifies the stored browser digest, null private digest, distinct staging and attaching incarnations, separate user revoker, and the first audit sequence after the legacy high-water. |
+| Backup and restore preserve metadata and keep values on the original device. | Both upgrade and claim tests restore SQLite backups. They verify retained metadata and audit facts with the vault directory absent from the backup. |
+
+The initial targeted integration run failed all three migration and constraint
+regressions on schema 28 (exit 101). The final `task_stage_storage` and
+`task_secret_receipts` integration run passed all six tests (exit 0).

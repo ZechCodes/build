@@ -86,8 +86,8 @@ pub struct SecretContext<S = StageContext> {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SecretRecord {
-    pub context: SecretContext,
+pub struct SecretRecord<S = StageContext, D = String> {
+    pub context: SecretContext<S>,
     pub created_at: i64,
     pub attached_at: Option<i64>,
     pub expires_at: Option<i64>,
@@ -96,8 +96,8 @@ pub struct SecretRecord {
     pub revision: i64,
     pub message_operation_id: Option<String>,
     pub upload_request_id: String,
-    /// Digest of the sealed upload bytes, never of the plaintext.
-    pub upload_digest: String,
+    /// Digest of the sealed upload bytes. Private task stages carry no digest.
+    pub upload_digest: D,
     pub blob_present: bool,
 }
 
@@ -120,7 +120,7 @@ impl<S> fmt::Debug for SecretContext<S> {
     }
 }
 
-impl fmt::Debug for SecretRecord {
+impl<S, D> fmt::Debug for SecretRecord<S, D> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SecretRecord")
@@ -159,7 +159,7 @@ pub fn validate_id(id: &str) -> Result<()> {
     validate_uuid(raw)
 }
 
-pub(super) fn validate_uuid(value: &str) -> Result<()> {
+pub(crate) fn validate_uuid(value: &str) -> Result<()> {
     let uuid = uuid::Uuid::parse_str(value).map_err(|_| SecretError::Invalid)?;
     if uuid.hyphenated().to_string() != value {
         return Err(SecretError::Invalid);
@@ -236,7 +236,7 @@ impl<S: SecretStage> SecretContext<S> {
     }
 }
 
-fn validate_text(text: &str) -> Result<()> {
+pub(crate) fn validate_text(text: &str) -> Result<()> {
     if text.is_empty() || text.len() > 128 || text.contains('\0') {
         return Err(SecretError::Invalid);
     }

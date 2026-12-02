@@ -21,13 +21,18 @@ mod records;
 mod retirement;
 mod revoke;
 mod schema;
+mod task;
+pub use task::{
+    attach_task_secrets_in, revoke_task_secret_in, stage_task_secret_in, TaskSecretClaim,
+    TaskSecretCreator, TaskSecretOwner, TaskSecretRecord,
+};
 mod writes;
 
 pub use attach::attach_in;
 pub(super) use retirement::{
     retire_agent_in, retire_conversation_in, retire_owner_in, retire_project_in,
 };
-pub(super) use schema::initialize_store;
+pub(super) use schema::{initialize_schema_29, initialize_store};
 
 pub(super) fn store_error(error: crate::secrets::SecretError) -> super::StoreError {
     match error {

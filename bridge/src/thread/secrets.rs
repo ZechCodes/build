@@ -47,7 +47,9 @@ pub struct MessageSecret {
 }
 
 impl MessageSecret {
-    pub fn from_record(record: &crate::secrets::SecretRecord) -> crate::secrets::Result<Self> {
+    pub fn from_record<S, D>(
+        record: &crate::secrets::SecretRecord<S, D>,
+    ) -> crate::secrets::Result<Self> {
         let expires_at = record
             .expires_at
             .map(|timestamp| {

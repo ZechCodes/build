@@ -99,7 +99,7 @@ fn stale_epoch_and_incarnation_leases_do_not_consume_opening_quota() {
 
 #[test]
 fn device_schema_is_version_28() {
-    assert_eq!(crate::store::SCHEMA_VERSION, 28);
+    assert_eq!(crate::store::SCHEMA_VERSION, 29);
 }
 
 #[tokio::test]

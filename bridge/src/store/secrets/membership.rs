@@ -137,7 +137,7 @@ pub(super) fn overridden(
     record: &SecretRecord,
 ) -> Result<bool> {
     let now = super::records::highwater(connection)?;
-    Ok(connection.query_row("SELECT EXISTS(SELECT 1 FROM secret_records WHERE device_id=?1 AND name=?2 AND grant_scope='project' AND grant_project_id=?3 AND attached_at IS NOT NULL AND revoked_at IS NULL AND blob_present=1 AND (expires_at IS NULL OR expires_at>?4))",params![record.context.device_id,record.context.name,project,now],|r|r.get(0))?)
+    Ok(connection.query_row("SELECT EXISTS(SELECT 1 FROM secret_records WHERE stage_kind='thread' AND device_id=?1 AND name=?2 AND grant_scope='project' AND grant_project_id=?3 AND attached_at IS NOT NULL AND revoked_at IS NULL AND blob_present=1 AND (expires_at IS NULL OR expires_at>?4))",params![record.context.device_id,record.context.name,project,now],|r|r.get(0))?)
 }
 
 #[cfg(test)]

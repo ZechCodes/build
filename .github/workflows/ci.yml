@@ -1,9 +1,7 @@
 name: CI and deploy
 
-# One pipeline, in order: the checks, then the two production images and the
-# rollout. Deploy used to be its own `on: push` workflow racing this one, which
-# is how a commit with a failing check still reached production. `needs` is the
-# gate now: a red check builds no image.
+# Each production image builds after its tier checks and is pushed by commit
+# SHA. Both :latest publication and rollout wait for all validation to pass.
 #
 # It runs on a merge to main and on nothing else. There is no `pull_request`
 # trigger: every commit already passes the local gates (fmt, clippy, the test
@@ -625,6 +623,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -636,6 +636,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
+        id: image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           # Repo-root context: the SPA lives at spa/ beside skriftapp/ and is
@@ -646,9 +647,7 @@ jobs:
             VITE_RELAY_URL=wss://relay.getbuild.ing
             VITE_BUILD_VERSION=${{ github.sha }}
           push: true
-          tags: |
-            ${{ env.REGISTRY }}/build-app:latest
-            ${{ env.REGISTRY }}/build-app:${{ github.sha }}
+          tags: ${{ env.REGISTRY }}/build-app:${{ github.sha }}
 
   build-relay:
     name: build-relay image (bridge relay bin)
@@ -675,6 +674,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -686,6 +687,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
+        id: image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: bridge
@@ -695,12 +697,10 @@ jobs:
             fixtures=fixtures
           target: relay
           push: true
-          tags: |
-            ${{ env.REGISTRY }}/build-relay:latest
-            ${{ env.REGISTRY }}/build-relay:${{ github.sha }}
+          tags: ${{ env.REGISTRY }}/build-relay:${{ github.sha }}
 
   # Wait for the full validation graph, including unrelated tiers. Path-filtered
-  # suites may skip; any failed or cancelled prerequisite blocks both rollouts.
+  # suites may skip; failures or cancellations block publication and rollout.
   validation:
     name: All production validation
     needs: [changes, bridge, bridge-macos, bridge-http-runtime, interop, transport, web, web-e2e, spa, landing, scripts, skriftapp, shell, buildctl, desktop, secrets]
@@ -712,6 +712,56 @@ jobs:
           JOB_RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -e '.changes.result == "success" and all(.[]; .result == "success" or .result == "skipped")' <<< "$JOB_RESULTS"
+
+  # Retag the exact image from this run. Each publisher runs only when its
+  # image build and validation succeed, independently of the other tier.
+  publish-app-latest:
+    name: Publish build-app:latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-publish-app-latest
+      cancel-in-progress: false
+    needs: [build-app, validation]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the validated app image
+        env:
+          IMAGE_DIGEST: ${{ needs.build-app.outputs.digest }}
+        run: >-
+          docker buildx imagetools create --prefer-index=false
+          --tag "$REGISTRY/build-app:latest" "$REGISTRY/build-app@$IMAGE_DIGEST"
+
+  publish-relay-latest:
+    name: Publish build-relay:latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-publish-relay-latest
+      cancel-in-progress: false
+    needs: [build-relay, validation]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the validated relay image
+        env:
+          IMAGE_DIGEST: ${{ needs.build-relay.outputs.digest }}
+        run: >-
+          docker buildx imagetools create --prefer-index=false
+          --tag "$REGISTRY/build-relay:latest" "$REGISTRY/build-relay@$IMAGE_DIGEST"
 
   # Each tier rolls out only after its own image and the full validation graph
   # succeed. Never apply a SHA whose image was not published: a skipped build

@@ -3,6 +3,7 @@ from copy import deepcopy
 import importlib.util
 import json
 from pathlib import Path
+import re
 import runpy
 import subprocess
 
@@ -205,21 +206,66 @@ def production_workflow():
     return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
 
 
+def test_prod_latest_publishers_need_all_test_validation():
+    jobs = production_workflow()["jobs"]
+    # Match tagged images in action inputs or shell commands. The deploy jobs
+    # substitute a bare :latest in manifest templates and never push it.
+    publishers = {
+        name for name, job in jobs.items()
+        if re.search(r"[\w}/.-]+:latest(?![\w.-])", yaml.safe_dump(job.get("steps", [])))
+    }
+    assert publishers, "expected production :latest publishers"
+    missing_gate = set()
+    for name in publishers:
+        needs = jobs[name].get("needs", [])
+        if "validation" not in (needs if isinstance(needs, list) else [needs]):
+            missing_gate.add(name)
+    assert not missing_gate, f"production :latest publishers missing validation: {sorted(missing_gate)}"
+
+
+@pytest.mark.parametrize("tier", ["app", "relay"])
+def test_prod_publishes_commit_sha_then_promotes_the_built_digest(tier):
+    jobs = production_workflow()["jobs"]
+    build_name = f"build-{tier}"
+    build = jobs[build_name]
+    step = next(s for s in build["steps"] if "docker/build-push-action@" in s.get("uses", ""))
+    assert step["with"]["push"] is True
+    assert step["with"]["tags"] == f"${{{{ env.REGISTRY }}}}/{build_name}:${{{{ github.sha }}}}"
+    assert build["outputs"]["digest"] == f"${{{{ steps.{step['id']}.outputs.digest }}}}"
+
+    publisher = jobs[f"publish-{tier}-latest"]
+    assert set(publisher["needs"]) == {build_name, "validation"}
+    assert "if" not in publisher  # Implicit success() requires both jobs to succeed.
+    assert publisher["permissions"] == {"packages": "write"}
+    retag, = [step for step in publisher["steps"] if "run" in step]
+    assert retag["env"]["IMAGE_DIGEST"] == f"${{{{ needs.{build_name}.outputs.digest }}}}"
+    assert retag["run"] == (
+        "docker buildx imagetools create --prefer-index=false "
+        f'--tag "$REGISTRY/{build_name}:latest" "$REGISTRY/{build_name}@$IMAGE_DIGEST"'
+    )
+
+
 def test_prod_deploys_require_all_test_jobs_and_main_ref():
     flow = production_workflow()
     assert flow.get("on", flow.get(True))["push"] == {"branches": ["main"]}
     jobs = flow["jobs"]
-    non_tests = {"changes", "validation", "build-app", "build-relay", "deploy-app", "deploy-relay"}
+    non_tests = {
+        "changes", "validation", "build-app", "build-relay",
+        "publish-app-latest", "publish-relay-latest", "deploy-app", "deploy-relay",
+    }
     test_jobs = set(jobs) - non_tests
     assert {"web-e2e", "desktop", "spa", "bridge", "skriftapp"} <= test_jobs
     assert set(jobs["validation"]["needs"]) == test_jobs | {"changes"}
     assert jobs["validation"]["if"] == "${{ always() }}"
-    for name in ("deploy-app", "deploy-relay"):
-        job = jobs[name]
-        assert "validation" in job["needs"]
+    for tier, manifests in (("app", ["migrate", "app"]), ("relay", ["relay"])):
+        job = jobs[f"deploy-{tier}"]
+        assert set(job["needs"]) == {"changes", f"build-{tier}", "validation"}
         assert "needs.validation.result == 'success'" in job["if"]
         assert "github.ref == 'refs/heads/main'" in job["if"]
-        assert f"needs['{name.replace('deploy', 'build')}'].result == 'success'" in job["if"]
+        assert f"needs['build-{tier}'].result == 'success'" in job["if"]
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        for manifest in manifests:
+            assert f'sed "s|:latest|:${{{{ github.sha }}}}|" deploy/k8s/{manifest}.yaml' in commands
 
 
 @pytest.mark.parametrize("result,allowed", [

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { mountNavigationBreadcrumbs, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
+import { settled } from "./chatMenuSeed.mjs";
+import { hoverNavigationControl, mountNavigationBreadcrumbs, navigationAppShim, navigationControlAppearance } from "./navigationBreadcrumbSeed.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession({ plugins: [navigationAppShim] }); }, 30_000);
@@ -9,17 +10,26 @@ afterAll(async () => { await session?.close(); });
 const toolbarControls = [".tb-switch", ".tb-project", ".tb-tasks", ".tb-leaf", ".tb-sel"];
 const headerControls = ['[data-inbox-view="inbox"]', '[data-inbox-view="projects"]', "#inbox-new-project", "#inbox-collapse"];
 
+async function expectInboxState(page, collapsed, popover) {
+  await page.waitForFunction(({ collapsed, popover }) =>
+    document.body.classList.contains("inbox-collapsed") === collapsed &&
+    document.body.classList.contains("inbox-popover-open") === popover, { collapsed, popover }, { timeout: 5000 });
+  await settled(page);
+  expect(await page.evaluate(() => document.body.classList.contains("inbox-collapsed"))).toBe(collapsed);
+  expect(await page.evaluate(() => document.body.classList.contains("inbox-popover-open"))).toBe(popover);
+}
+
 for (const width of [390, 1280]) for (const theme of ["light", "dark"]) for (const state of ["collapsed", "open", "popover"]) {
   it(`every control in the visible navigation bar uses ink-only hover ${state} ${width}px ${theme}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountNavigationBreadcrumbs(page, basePath, { theme, kind: "projectTask", inboxHeader: true });
       await page.evaluate(async (state) => {
-        await window.__layoutModules.inbox.setInboxCollapsed(state !== "open", { animate: false, persist: false, reveal: false });
+        const { inbox } = window.__layoutModules;
+        await inbox.setInboxCollapsed(state !== "open", { animate: false, persist: false, reveal: false });
         if (state === "popover") document.querySelector("#inbox-open").click();
+        await inbox.whenInboxCollapsedPainted();
       }, state);
-      await page.waitForTimeout(300);
-      expect(await page.evaluate(() => document.body.classList.contains("inbox-collapsed"))).toBe(state !== "open");
-      expect(await page.evaluate(() => document.body.classList.contains("inbox-popover-open"))).toBe(state === "popover");
+      await expectInboxState(page, state !== "open", state === "popover");
       const controls = await page.evaluate(() => {
         const toolbar = document.querySelector("#toolbar").getBoundingClientRect();
         // Include the global controls to the left of #toolbar. The picker and
@@ -40,42 +50,28 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) for (con
       for (const selector of controls) {
         const control = page.locator(selector);
         await page.mouse.move(width - 1, 843);
-        const before = await control.boundingBox();
-        const restingBackground = await control.evaluate((element) => getComputedStyle(element).backgroundColor);
-        await control.hover();
-        await page.waitForTimeout(200);
-        const hover = await control.evaluate((element) => {
-          const style = getComputedStyle(element);
-          return { colour: style.color, accent: style.getPropertyValue("--accent").trim(),
-            background: style.backgroundColor, shadow: style.boxShadow,
-            icons: [...element.querySelectorAll("svg, .tb-caret")].map((icon) => getComputedStyle(icon).color) };
-        });
-        const accent = await page.evaluate((token) => {
-          const probe = document.createElement("span"); probe.style.color = token; document.body.append(probe);
-          const colour = getComputedStyle(probe).color; probe.remove(); return colour;
-        }, hover.accent);
+        const before = await navigationControlAppearance(control);
+        await hoverNavigationControl(page, control);
+        const hover = await navigationControlAppearance(control);
+        const { accent } = hover;
         expect.soft(hover.colour, selector).toBe(accent);
         // Selection may keep its indication; hovering must not add any fill.
         if (selector === headerControls[0]) {
-          expect(await control.getAttribute("aria-pressed")).toBe("true");
-          expect(restingBackground, selector).not.toBe("rgba(0, 0, 0, 0)");
-          expect(hover.background, selector).toBe(restingBackground);
+          expect(hover.pressed).toBe("true");
+          expect(before.background, selector).not.toBe("rgba(0, 0, 0, 0)");
+          expect(hover.background, selector).toBe(before.background);
         } else expect.soft(hover.background, selector).toBe("rgba(0, 0, 0, 0)");
         expect.soft(hover.shadow, selector).toBe("none");
         expect.soft(hover.icons.every((colour) => colour === accent), selector).toBe(true);
-        expect(await control.boundingBox(), selector).toEqual(before);
+        expect(hover.bounds, selector).toEqual(before.bounds);
         await page.mouse.move(width - 1, 843);
         await page.keyboard.press("Tab");
         await control.focus();
-        const focus = await control.evaluate((element) => {
-          const style = getComputedStyle(element, element.matches(".tb-switch") ? "::before" : null);
-          return { visible: element.matches(":focus-visible"), outline: style.outlineStyle,
-            width: parseFloat(style.outlineWidth), colour: style.outlineColor };
-        });
-        expect(focus.visible, selector).toBe(true);
+        const focus = await navigationControlAppearance(control);
+        expect(focus.focusVisible, selector).toBe(true);
         expect(focus.outline, selector).toBe("solid");
-        expect(focus.width, selector).toBeGreaterThanOrEqual(2);
-        expect(focus.colour, selector).toBe(accent);
+        expect(focus.outlineWidth, selector).toBeGreaterThanOrEqual(2);
+        expect(focus.outlineColour, selector).toBe(accent);
       }
       if (docked) {
         await page.locator(headerControls[1]).click();
@@ -97,19 +93,15 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
     await session.withPage(async ({ page, basePath }) => {
       await mountNavigationBreadcrumbs(page, basePath, { theme, kind: "projectTask", inboxHeader: true });
       await page.evaluate(() => window.__layoutModules.inbox.setInboxCollapsed(true, { animate: false, persist: false, reveal: true }));
-      await page.waitForTimeout(300);
+      await expectInboxState(page, true, true);
       const bar = await page.locator("#toolbar").boundingBox();
       for (const selector of headerControls) {
         const control = page.locator(selector);
         if (!await control.isVisible()) continue; // Phone overlays have no pin.
         const bounds = await control.boundingBox();
         expect(bounds.y).toBeGreaterThan(bar.y + bar.height);
-        await control.hover();
-        await page.waitForTimeout(200);
-        const style = await control.evaluate((element) => {
-          const computed = getComputedStyle(element);
-          return { shadow: computed.boxShadow, background: computed.backgroundColor };
-        });
+        await hoverNavigationControl(page, control);
+        const style = await navigationControlAppearance(control);
         expect(style.shadow, selector).toContain("inset");
         expect(style.background, selector).not.toBe("rgba(0, 0, 0, 0)");
       }

@@ -3,6 +3,38 @@ import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 const html = await readFile(new URL("../../index.html", import.meta.url), "utf8");
 const body = html.match(/<body>([\s\S]*)<\/body>/)[1];
 
+export async function hoverNavigationControl(page, control) {
+  await control.hover();
+  const element = await control.elementHandle();
+  try {
+    await page.waitForFunction((target) => target.matches(":hover") &&
+      target.getAnimations({ subtree: true }).every((animation) =>
+        !(animation instanceof CSSTransition) || animation.playState === "finished"), element, { timeout: 5000 });
+  } finally {
+    await element.dispose();
+  }
+}
+
+export function navigationControlAppearance(control) {
+  return control.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const focusStyle = element.matches(".tb-switch") ? getComputedStyle(element, "::before") : style;
+    const { x, y, width, height } = element.getBoundingClientRect();
+    const probe = document.createElement("span");
+    probe.style.color = "var(--accent)";
+    element.append(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    return {
+      colour: style.color, background: style.backgroundColor, shadow: style.boxShadow,
+      focusVisible: element.matches(":focus-visible"), outline: focusStyle.outlineStyle,
+      outlineWidth: parseFloat(focusStyle.outlineWidth), outlineColour: focusStyle.outlineColor,
+      pressed: element.getAttribute("aria-pressed"), accent, bounds: { x, y, width, height },
+      icons: [...element.querySelectorAll("svg, .tb-caret")].map((icon) => getComputedStyle(icon).color),
+    };
+  });
+}
+
 // Only app navigation is isolated. Canonical cache, feed, App state, toolbar
 // controller/renderers and shell CSS run without a bridge or device session.
 export const navigationAppShim = {

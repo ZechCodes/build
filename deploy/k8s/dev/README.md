@@ -201,10 +201,11 @@ The workflow resolves its triggering commit (`github.sha`) once and records the
 full SHA. Every image build and deployment render checks out that SHA. It
 publishes only `build-app-dev:<SHA>` and `build-relay-dev:<SHA>`; rollouts use the
 returned immutable digests. A retry rebuilds that SHA and uses its own digests.
-The Containerfile defaults remain production (`APP_CONFIG=app.yaml`,
-`VITE_BUILD_CHANNEL=prod`); the dev workflow explicitly supplies
-`APP_CONFIG=app.channel-dev.yaml`, `VITE_BUILD_CHANNEL=dev`, the dev relay URL
-and the resolved source SHA.
+The Containerfile defaults to `APP_CONFIG=app.yaml` with `build_channel: prod`.
+The dev workflow selects `app.channel-dev.yaml` with `build_channel: dev` and
+supplies the dev relay URL and resolved source SHA. The selected YAML sets the
+SPA channel, public favicons, setup docs, and invite copy. Public installers and
+release downloads require `build_channel: prod`.
 
 A failed, skipped or cancelled image build prevents its rollout. New runs cancel
 older image builds through their respective concurrency groups. There is no

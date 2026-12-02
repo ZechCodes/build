@@ -1,11 +1,13 @@
 """Dev deploy isolation contracts; no cluster access or workflow dispatch."""
 from copy import deepcopy
+from html import escape
 import importlib.util
 import json
 from pathlib import Path
 import re
 import runpy
 import subprocess
+import sys
 
 import pytest
 import yaml
@@ -24,6 +26,8 @@ def config(name):
 def test_channel_config_is_production_with_dev_endpoints_and_database_isolation():
     prod = config("app.yaml")
     dev = config("app.channel-dev.yaml")
+    assert prod["build_channel"] == "prod"
+    assert dev["build_channel"] == "dev"
     assert dev["auth"]["redirect_base_url"] == "https://dev.getbuild.ing"
     assert dev["email"]["public_base_url"] == "https://dev.getbuild.ing"
     assert dev["internal_api"]["allow_localhost"] is False
@@ -32,6 +36,7 @@ def test_channel_config_is_production_with_dev_endpoints_and_database_isolation(
     assert "connect-src 'self' data: wss://relay-dev.getbuild.ing;" in policy
     assert "wss://relay.getbuild.ing" not in policy
     expected = deepcopy(prod)
+    expected["build_channel"] = "dev"
     expected["auth"]["redirect_base_url"] = "https://dev.getbuild.ing"
     expected["email"]["public_base_url"] = "https://dev.getbuild.ing"
     expected["security_headers"]["content_security_policy"] = prod["security_headers"]["content_security_policy"].replace(
@@ -44,12 +49,38 @@ def test_channel_config_is_production_with_dev_endpoints_and_database_isolation(
 
 def test_image_defaults_preserve_prod_and_accept_explicit_dev_inputs():
     source = (ROOT / "skriftapp/Containerfile").read_text()
-    assert "ARG APP_CONFIG=app.yaml" in source
+    assert source.count("ARG APP_CONFIG=app.yaml") == 1
     assert "COPY skriftapp/${APP_CONFIG} ./app.yaml" in source
-    assert "ARG VITE_BUILD_CHANNEL=prod" in source
-    assert 'VITE_BUILD_CHANNEL="$VITE_BUILD_CHANNEL"' in source
+    assert "ARG VITE_BUILD_CHANNEL" not in source
+    assert "FROM app-config AS spa-channel" in source
+    assert "python -B -m buildapp.build_channel > /build-channel" in source
+    assert "COPY --from=spa-channel /build-channel ./build-channel" in source
+    assert 'build_channel="$(cat build-channel)"' in source
+    assert 'VITE_BUILD_CHANNEL="$build_channel"' in source
+    assert "FROM app-config AS app" in source
     assert "ARG VITE_RELAY_URL=wss://relay.getbuild.ing" in source
     assert "ARG VITE_BUILD_VERSION=dev" in source
+
+
+@pytest.mark.parametrize("source,environment,channel", [
+    ("app.yaml", "production", "prod"),
+    ("app.channel-dev.yaml", "renamed", "dev"),
+    ("app.dev.yaml", "production", "dev"),
+])
+def test_image_channel_command_reads_the_selected_yaml_without_deployment_env(
+    tmp_path, source, environment, channel
+):
+    target = "app.yaml" if environment == "production" else f"app.{environment}.yaml"
+    (tmp_path / target).write_bytes((ROOT / "skriftapp" / source).read_bytes())
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "buildapp.build_channel"],
+        cwd=tmp_path,
+        env={"PYTHONPATH": str(ROOT / "skriftapp"), "SKRIFT_ENV": environment},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == channel
 
 
 def dev_resources():
@@ -326,8 +357,9 @@ def test_automatic_and_manual_workflow_pin_dev_sha_and_only_dev_images():
         assert build["with"]["tags"] == f"ghcr.io/zechcodes/{image}:${{{{ needs.resolve.outputs.sha }}}}"
         assert "digest" in job["outputs"]
     args = next(s for s in jobs["build-app"]["steps"] if "docker/build-push-action@" in s.get("uses", ""))["with"]["build-args"]
-    for arg in ("APP_CONFIG=app.channel-dev.yaml", "VITE_BUILD_CHANNEL=dev", "VITE_RELAY_URL=wss://relay-dev.getbuild.ing", "VITE_BUILD_VERSION=${{ needs.resolve.outputs.sha }}"):
+    for arg in ("APP_CONFIG=app.channel-dev.yaml", "VITE_RELAY_URL=wss://relay-dev.getbuild.ing", "VITE_BUILD_VERSION=${{ needs.resolve.outputs.sha }}"):
         assert arg in args
+    assert "VITE_BUILD_CHANNEL" not in args
 
 
 @pytest.mark.parametrize("name", ["deploy-app", "deploy-relay"])
@@ -694,7 +726,18 @@ def test_actual_hosted_cookie_headers_csrf_and_passkey_rp(tmp_path, monkeypatch,
                 assert "curl" not in docs.text
             else:
                 assert downloads["install_command"] == 'curl -fsSL "https://getbuild.ing/install.sh" | sh'
-                assert client.get("/install.sh").status_code == 200
+                assert downloads["desktop_install_command"] == 'curl -fsSL "https://getbuild.ing/install-desktop.sh" | sh'
+                for path in ("/install.sh", "/install-desktop.sh"):
+                    installer = client.get(path)
+                    assert installer.status_code == 200
+                    assert installer.text.startswith("#!/bin/sh")
+                artifact = client.get("/app/downloads/linux-x86_64", follow_redirects=False)
+                assert artifact.status_code == 302
+                assert artifact.headers["location"].endswith("/build-bridge-linux-x86_64.tar.gz")
+                docs = client.get("/docs")
+                assert docs.status_code == 200
+                assert escape(downloads["install_command"]) in docs.text
+                assert escape(downloads["desktop_install_command"]) in docs.text
             refused = client.post("/auth/passkey/options", data={"email": "test@example.com"})
             assert refused.status_code == 400
             assert refused.json()["error"] == "invalid_csrf"

@@ -6,7 +6,8 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from urllib.parse import urlsplit
+
+from buildapp.build_channel import BuildChannel
 
 DEFAULT_RELEASES_REPO = "ZechCodes/build-releases"
 RELEASES_REPO_ENV = "RELEASES_REPO"
@@ -76,14 +77,7 @@ DEV_INSTALLATION_NOTICE = (
 )
 
 
-def is_dev_origin(public_base_url: str) -> bool:
-    """The hosted dev config pins this origin; never trust the request Host header."""
-    return urlsplit(public_base_url).hostname == "dev.getbuild.ing"
-
-
-def install_command(public_base_url: str, *, desktop: bool = False) -> str | None:
-    if is_dev_origin(public_base_url):
-        return None
+def install_command(public_base_url: str, *, desktop: bool = False) -> str:
     return f'curl -fsSL "{install_script_url(public_base_url, desktop=desktop)}" | sh'
 
 
@@ -98,8 +92,10 @@ def render_install_script(script_text: str) -> str:
     )
 
 
-def downloads_payload(public_base_url: str, releases_url: str | None) -> dict:
-    if is_dev_origin(public_base_url):
+def downloads_payload(
+    public_base_url: str, releases_url: str | None, *, build_channel: BuildChannel
+) -> dict:
+    if build_channel != "prod":
         return {
             "install_command": None,
             "install_script_url": None,

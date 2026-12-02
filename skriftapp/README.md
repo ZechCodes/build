@@ -26,7 +26,8 @@ WebRTC signaling.
 
 ```bash
 # 0. Build the SPA bundle (one time, and after SPA changes):
-( cd ../spa && npm install && npm run build )
+build_channel="$(SKRIFT_ENV=dev uv run --frozen python -B -m buildapp.build_channel)" &&
+  ( cd ../spa && npm install && VITE_BUILD_CHANNEL="$build_channel" npm run build )
 
 # 1. Secret + first-run setup (one time):
 echo "SECRET_KEY=$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')" > .env
@@ -84,8 +85,12 @@ Postgres (`$DATABASE_URL`), and a CSP that allows the WebRTC relay at
 endpoints and the active discovery candidate. Dummy auth, the relaxed CSP, and
 the `/internal/*` localhost fallback live only in `app.dev.yaml`.
 
-The SPA bundle is served same-origin; build it with
-`VITE_RELAY_URL=wss://relay.getbuild.ing` for production.
+The SPA bundle is served from the same origin. The container build reads
+`build_channel` from its selected app YAML and passes it to Vite. Only
+`build_channel: prod` enables public installers and release downloads. When
+building the bundle for production outside the container, read the channel as in
+the local example using `SKRIFT_ENV=production` and set
+`VITE_RELAY_URL=wss://relay.getbuild.ing`.
 
 Container (migrates then serves — `skrift db upgrade heads` runs framework +
 app migrations against `$DATABASE_URL` on every start; production sets

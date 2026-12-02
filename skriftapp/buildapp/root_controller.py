@@ -18,6 +18,7 @@ from litestar.response import Response
 from litestar.status_codes import HTTP_503_SERVICE_UNAVAILABLE
 
 from buildapp import releases
+from buildapp.build_channel import BuildChannel, provide_build_channel
 from buildapp.email_message import provide_public_base_url
 from buildapp.email_template import EMAIL_ASSET_DIRECTORY
 from buildapp.landing_page import (
@@ -76,11 +77,11 @@ def render_landing_page() -> str:
     return fill_slots(GENERATED_PAGE.read_text(), render_homepage_slots())
 
 
-def render_docs_page(public_base_url: str = "https://getbuild.ing") -> str:
+def render_docs_page(public_base_url: str, *, build_channel: BuildChannel) -> str:
     return render_shell(
         title="Docs — Build",
         description="Set up a Build host and check the current coding harness integrations.",
-        body=render_docs_body(public_base_url),
+        body=render_docs_body(public_base_url, build_channel=build_channel),
         scripts="",
         head=LANDING_HEAD,
         body_class="cinematic-page public-doc-page",
@@ -110,6 +111,7 @@ class RootController(Controller):
     path = ""
     dependencies = {
         "public_base_url": Provide(provide_public_base_url, sync_to_thread=False),
+        "build_channel": Provide(provide_build_channel, sync_to_thread=False),
     }
 
     @get("/")
@@ -124,8 +126,8 @@ class RootController(Controller):
         return Response(html, media_type=MediaType.HTML)
 
     @get(DOCS_PATH)
-    async def docs(self, public_base_url: str) -> Response:
-        html = await asyncio.to_thread(render_docs_page, public_base_url)
+    async def docs(self, public_base_url: str, build_channel: BuildChannel) -> Response:
+        html = await asyncio.to_thread(render_docs_page, public_base_url, build_channel=build_channel)
         return Response(html, media_type=MediaType.HTML)
 
     @get(PRIVACY_PATH)
@@ -141,16 +143,16 @@ class RootController(Controller):
         return Response(page.read_text(), media_type=MediaType.HTML, headers=LAB_HEADERS)
 
     @get(releases.INSTALL_SCRIPT_PATH)
-    async def install_script(self, public_base_url: str) -> Response:
-        return await self._installer(releases.INSTALL_SCRIPT_FILE, public_base_url)
+    async def install_script(self, build_channel: BuildChannel) -> Response:
+        return await self._installer(releases.INSTALL_SCRIPT_FILE, build_channel)
 
     @get(releases.DESKTOP_INSTALL_SCRIPT_PATH)
-    async def desktop_install_script(self, public_base_url: str) -> Response:
-        return await self._installer(releases.DESKTOP_INSTALL_SCRIPT_FILE, public_base_url)
+    async def desktop_install_script(self, build_channel: BuildChannel) -> Response:
+        return await self._installer(releases.DESKTOP_INSTALL_SCRIPT_FILE, build_channel)
 
     @staticmethod
-    async def _installer(path, public_base_url: str) -> Response:
-        if releases.is_dev_origin(public_base_url):
+    async def _installer(path: Path, build_channel: BuildChannel) -> Response:
+        if build_channel != "prod":
             raise NotFoundException(releases.DEV_INSTALLATION_NOTICE)
         script = await asyncio.to_thread(path.read_text)
         return Response(

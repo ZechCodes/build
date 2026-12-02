@@ -21,6 +21,7 @@ from litestar.response import Redirect
 from skrift.auth.session_keys import SESSION_USER_ID
 
 from buildapp import controllers
+from buildapp.build_channel import provide_build_channel
 from buildapp.controllers import BuildController
 from buildapp.desktop_auth import build_auth_guard
 from buildapp.email_message import provide_public_base_url
@@ -98,15 +99,20 @@ def test_a_signed_in_account_with_no_invite_gets_the_invite_only_page():
 def test_the_download_routes_are_handed_everything_they_need_by_providers():
     """C3 gives these routes no query parameters. A value a handler declares but the
     app does not provide would silently become one, so this asserts the registered
-    routes resolve their dependencies — from the two shared providers, so no handler
+    routes resolve their dependencies — from the shared providers, so no handler
     reaches into the environment itself."""
     app = Litestar(route_handlers=[BuildController], openapi_config=None)
     for path in ("/app/downloads", "/app/downloads/token", "/app/downloads/{asset:str}"):
         handler = next(iter(app.route_handler_method_map[path].values()))
         assert sorted(handler.resolve_dependencies()) == [
             "asset_source",
+            "build_channel",
             "public_base_url",
         ], path
+    assert (
+        BuildController.dependencies["build_channel"].dependency
+        is provide_build_channel
+    )
     assert (
         BuildController.dependencies["public_base_url"].dependency
         is provide_public_base_url

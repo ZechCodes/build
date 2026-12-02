@@ -19,7 +19,9 @@ def test_default_repository_and_bridge_assets(monkeypatch):
 
 def test_metadata_and_both_scripts_share_the_configured_repo(monkeypatch):
     monkeypatch.setenv("RELEASES_REPO", "example/releases")
-    payload = releases.downloads_payload("https://example.test", releases.latest_release_url())
+    payload = releases.downloads_payload(
+        "https://example.test", releases.latest_release_url(), build_channel="prod"
+    )
     assert payload["releases_url"] == "https://github.com/example/releases/releases/latest"
     assert payload["desktop_releases_url"] == "https://github.com/example/releases/releases"
     assert payload["install_command"] == 'curl -fsSL "https://example.test/install.sh" | sh'

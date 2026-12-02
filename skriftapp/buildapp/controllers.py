@@ -20,6 +20,7 @@ from buildapp import releases
 from buildapp.accounts import account_email
 from buildapp.alpha_membership import is_alpha_member
 from buildapp.bridge_http_policy import BuildBridgeCSPMiddleware, DOCUMENT_ORIGINS
+from buildapp.build_channel import BuildChannel, provide_build_channel
 from buildapp.desktop_auth import build_auth_guard
 from buildapp.email_message import provide_public_base_url
 from buildapp.invite_pages import APP_PATH, invite_only_outcome
@@ -50,6 +51,7 @@ class BuildController(Controller):
     dependencies = {
         "public_base_url": Provide(provide_public_base_url, sync_to_thread=False),
         "asset_source": Provide(provide_asset_source, sync_to_thread=False),
+        "build_channel": Provide(provide_build_channel, sync_to_thread=False),
     }
 
     @get("/")
@@ -72,25 +74,32 @@ class BuildController(Controller):
         return await self._render_spa(request, require_user(request), db_session)
 
     @get("/downloads")
-    async def downloads(self, public_base_url: str, asset_source: AssetSource) -> dict:
+    async def downloads(
+        self, public_base_url: str, asset_source: AssetSource, build_channel: BuildChannel
+    ) -> dict:
         """Public metadata; downloading does not require app membership."""
-        return releases.downloads_payload(public_base_url, asset_source.releases_url)
+        return releases.downloads_payload(
+            public_base_url, asset_source.releases_url, build_channel=build_channel
+        )
 
     @post("/downloads/token")
-    async def download_token(self, public_base_url: str) -> Response:
+    async def download_token(self, public_base_url: str, build_channel: BuildChannel) -> Response:
         """Compatibility for older clients: installation no longer expires."""
+        command = releases.install_command(public_base_url) if build_channel == "prod" else None
         return Response(
             {
                 "token": "",
-                "install_command": releases.install_command(public_base_url),
+                "install_command": command,
                 "expires_in_s": None,
             },
             status_code=201,
         )
 
     @get("/downloads/{asset:str}")
-    async def download_asset(self, asset: str, asset_source: AssetSource, public_base_url: str) -> Response:
-        if releases.is_dev_origin(public_base_url):
+    async def download_asset(
+        self, asset: str, asset_source: AssetSource, build_channel: BuildChannel
+    ) -> Response:
+        if build_channel != "prod":
             raise NotFoundException(releases.DEV_INSTALLATION_NOTICE)
         name = releases.DOWNLOADABLE.get(asset)
         if name is None:

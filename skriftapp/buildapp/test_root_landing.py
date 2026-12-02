@@ -253,7 +253,8 @@ def test_a_small_verified_activity_cache_renders_without_becoming_a_page_depende
 
 
 def test_docs_publish_current_host_and_harness_status():
-    html = render_docs_page()
+    public_base_url = "https://prod.example.test"
+    html = render_docs_page(public_base_url, build_channel="prod")
     for copy in (
         "macOS or Linux computer",
         "Claude Code",
@@ -263,9 +264,9 @@ def test_docs_publish_current_host_and_harness_status():
         "Not currently available",
     ):
         assert copy in html
-    assert escape(releases.install_command("https://getbuild.ing")) in html
+    assert escape(releases.install_command(public_base_url)) in html
     assert escape(
-        releases.install_command("https://getbuild.ing", desktop=True)
+        releases.install_command(public_base_url, desktop=True)
     ) in html
     assert (
         "Installer downloads are public. Alpha access is required to pair and use a host."
@@ -277,9 +278,12 @@ def test_docs_publish_current_host_and_harness_status():
     assert releases.DOWNLOADS_PATH not in html
 
 
-@pytest.mark.parametrize("render_page", [render_docs_page, render_privacy_page])
-def test_public_pages_describe_who_can_read_each_connection_path(render_page):
-    html = render_page()
+@pytest.mark.parametrize("page", ["docs", "privacy"])
+def test_public_pages_describe_who_can_read_each_connection_path(page):
+    html = (
+        render_docs_page("https://getbuild.ing", build_channel="prod")
+        if page == "docs" else render_privacy_page()
+    )
     assert (
         "WebRTC encrypts traffic end to end between your app and bridge, including through TURN"
     ) in html

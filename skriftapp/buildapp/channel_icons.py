@@ -6,11 +6,12 @@ Their URLs stay stable; the dev image receives the same inverted assets as its S
 
 from pathlib import Path
 from shutil import copyfile
-import sys
+
+from buildapp.build_channel import BuildChannel, provide_build_channel
 
 
-def install_landing_icons(app_config: str, app_dir: Path) -> None:
-    if app_config != "app.channel-dev.yaml":
+def install_landing_icons(build_channel: BuildChannel, app_dir: Path) -> None:
+    if build_channel != "dev":
         return
     for extension in ("png", "svg"):
         copyfile(
@@ -20,4 +21,4 @@ def install_landing_icons(app_config: str, app_dir: Path) -> None:
 
 
 if __name__ == "__main__":
-    install_landing_icons(sys.argv[1], Path(__file__).parent)
+    install_landing_icons(provide_build_channel(), Path(__file__).parent)

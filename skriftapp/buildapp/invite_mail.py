@@ -10,6 +10,7 @@ from litestar.background_tasks import BackgroundTask
 from skrift.lib.email_backends import EmailBackend
 
 from buildapp import releases
+from buildapp.build_channel import BuildChannel, provide_build_channel
 from buildapp.email_message import OutboundEmail, compose_email, deliver_emails
 from buildapp.email_template import (
     LAPTOP_IMAGE,
@@ -47,23 +48,25 @@ GETTING_STARTED = EmailSteps(
         ),
     ),
 )
+PAIRED_HOST_CLOSING = "That’s it. Your agents run on your machine from there."
 INVITE_CLOSING = (
-    "That’s it. Your agents run on your machine from there.",
     "Stuck, or something broke? Reply to this email. It comes straight to me.",
     "— Zech",
 )
 
 
-def build_invite_email(*, to: str, invite_url: str, public_base_url: str) -> OutboundEmail:
+def build_invite_email(
+    *, to: str, invite_url: str, public_base_url: str, build_channel: BuildChannel
+) -> OutboundEmail:
     """Welcome, the app on a laptop, the one button, whose link it is, then how to get
     from an account to a paired machine — the same three steps the app's first-run
     screen walks."""
-    dev = releases.is_dev_origin(public_base_url)
-    getting_started = (
-        EmailSteps(title="Dev setup", steps=(EmailStep(text=releases.DEV_INSTALLATION_NOTICE),))
-        if dev else GETTING_STARTED
-    )
-    closing = INVITE_CLOSING[1:] if dev else INVITE_CLOSING
+    if build_channel == "prod":
+        setup = (GETTING_STARTED, PAIRED_HOST_CLOSING)
+    else:
+        setup = (
+            EmailSteps(title="Dev setup", steps=(EmailStep(text=releases.DEV_INSTALLATION_NOTICE),)),
+        )
     return compose_email(
         to=to,
         subject=INVITE_SUBJECT,
@@ -76,8 +79,8 @@ def build_invite_email(*, to: str, invite_url: str, public_base_url: str) -> Out
         action=EmailAction(url=invite_url, label=INVITE_ACTION_LABEL),
         after_action=(
             INVITE_LINK_NOTE.format(email=to),
-            getting_started,
-            *closing,
+            *setup,
+            *INVITE_CLOSING,
         ),
     )
 
@@ -89,7 +92,8 @@ async def send_invite_email(
     send: the row is committed, so a dead SMTP server costs a log line and a False —
     the admin pages turn that into an error the operator can act on (Resend)."""
     message = build_invite_email(
-        to=to, invite_url=invite_url, public_base_url=public_base_url
+        to=to, invite_url=invite_url, public_base_url=public_base_url,
+        build_channel=provide_build_channel(),
     )
     return await deliver_emails(email_backend, (message,))
 

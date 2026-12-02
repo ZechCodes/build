@@ -31,15 +31,14 @@ def app_dir(tmp_path):
     return root
 
 
-@pytest.mark.parametrize("app_config", ["app.yaml", "app.dev.yaml", ""])
-def test_non_channel_images_keep_existing_favicons_byte_for_byte(app_dir, app_config):
+def test_prod_image_keeps_existing_favicons_byte_for_byte(app_dir):
     before = {path: path.read_bytes() for path in app_dir.rglob("*") if path.is_file()}
-    install_landing_icons(app_config, app_dir)
+    install_landing_icons("prod", app_dir)
     assert {path: path.read_bytes() for path in app_dir.rglob("*") if path.is_file()} == before
 
 
 def test_dev_image_serves_the_spa_dev_icons_for_sign_in_and_public_shell(app_dir, monkeypatch):
-    install_landing_icons("app.channel-dev.yaml", app_dir)
+    install_landing_icons("dev", app_dir)
     monkeypatch.setattr("buildapp.root_controller.LANDING_DIR", app_dir / "landing")
     html_pages = [render(), render_shell(title="Docs", description="", body="", scripts="")]
     for html in html_pages:
@@ -60,7 +59,7 @@ def test_dev_favicon_preserves_svg_geometry_and_has_a_32_pixel_png():
 
 def test_image_installs_channel_icons_after_copying_both_static_and_landing_assets():
     source = (Path(__file__).resolve().parents[1] / "Containerfile").read_text()
-    assembly = source.index('python -B -m buildapp.channel_icons "$APP_CONFIG"')
+    assembly = source.index("RUN .venv/bin/python -B -m buildapp.channel_icons\n")
     assert source.index("COPY skriftapp/buildapp ./buildapp") < assembly
     assert source.index("COPY --from=spa /build/repo/skriftapp/buildapp/static") < assembly
     assert source.index("ARG APP_CONFIG=app.yaml") < assembly

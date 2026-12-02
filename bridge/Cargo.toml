@@ -132,6 +132,11 @@ syn = { version = "2", features = ["full", "visit"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 tower = { version = "=0.5.3", features = ["util"] }
 
+# Exercise the bundled SQLite engine under compiler optimization in the test
+# profile so large store fixtures spend less time in SQLite's interpreter.
+[profile.test.package.libsqlite3-sys]
+opt-level = 2
+
 # webrtc 0.20.4 with its driver's drain fixed (#166): output a wake produces
 # leaves before the driver waits, instead of waiting up to ICE's 200 ms timer
 # for the next wake (a relayed reply, the SCTP INIT after the DTLS handshake).

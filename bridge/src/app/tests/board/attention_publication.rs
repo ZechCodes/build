@@ -122,8 +122,8 @@ impl Fixture {
 
 #[test]
 fn known_owner_attention_publication_never_requests_all_workspace_details() {
+    let fixture = Fixture::new();
     for action in ["interaction", "user_message", "working", "seen"] {
-        let fixture = Fixture::new();
         let revision = fixture.state.lock().unwrap().changes.board_revision();
         let (count, samples) = fixture.mutate(|app| match action {
             "interaction" => app.touch_attention(&fixture.owner),

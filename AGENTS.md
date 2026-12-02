@@ -189,7 +189,14 @@ cmd > /tmp/gate.log 2>&1; echo "exit=$?"
 | desktop | `desktop/` | `nice -n 10 npm test` |
 | shell | repo root | `git ls-files '*.sh' \| nice -n 10 xargs shellcheck` |
 
-The `#[ignore]`d timing regressions are out of `cargo test`; `.github/workflows/timing.yml` runs git child cost, daemon under PTY flood and mounted terminal timing witnesses in the debug profile, and busy app-lock holds, MCP reads, SSE push latency beside a stalled stream and bounded-task carrier latency in the release profile. Carrier content, protocol, reporting and byte-bound checks remain in default tests across all twelve scenarios. Each timing job builds before its serial timed runs, nightly and by hand.
+The [timing workflow](.github/workflows/timing.yml) runs the ignored Git child
+cost, daemon under PTY flood, contended maintenance guard drop, and terminal
+timing tests in debug. It runs busy app-lock holds, MCP reads, retained task
+history, long task open, SSE push latency beside a stalled stream, and
+bounded-task carrier and aggregate query latency in release. Default tests
+keep the virtual-clock pending-admission join bound and carrier content,
+protocol, reporting, and byte checks across all twelve scenarios. Each timing
+job builds before its serial timed runs, nightly and by hand.
 
 Transport is maintained in this checkout; [transport/README.md](transport/README.md)
 records ownership, tests and the historical source pin. The dedicated CI job

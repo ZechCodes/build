@@ -24,10 +24,14 @@ fn mcp_task_pages_bound_decoding_hydration_and_serialized_rows() {
             .unwrap()
             .unwrap();
         task.body = "full task body witness ".repeat(100);
-        for number in 1..total {
-            task.id = format!("page-work-{number}");
-            store.create_tracker_task(task.clone(), &[]).unwrap();
-        }
+        let seeded = store
+            .seed_tracker_tasks_for_test((1..total).map(|number| {
+                let mut draft = task.clone();
+                draft.id = format!("page-work-{number}");
+                draft
+            }))
+            .unwrap();
+        assert_eq!(seeded.len(), total - 1);
         for (arguments, expected_rows) in [
             (json!({}), 20),
             (json!({"limit":20}), 20),

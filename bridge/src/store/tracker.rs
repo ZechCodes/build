@@ -143,6 +143,25 @@ impl Store {
         })
     }
 
+    /// Build a pre-existing task corpus while publishing its projections once.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn seed_tracker_tasks_for_test(
+        &self,
+        drafts: impl IntoIterator<Item = Task>,
+    ) -> Result<Vec<Task>, StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            drafts
+                .into_iter()
+                .map(|draft| {
+                    let number = next_task_number(tx, &draft.project_path)?;
+                    let task = Task { number, ..draft };
+                    write_tracker_task(tx, &task)?;
+                    Ok(task)
+                })
+                .collect()
+        })
+    }
+
     /// Write a task back, with whatever it said and whatever happened to it
     /// in the same breath.
     ///

@@ -1,6 +1,6 @@
 name: Bridge timing tests
 
-# Opt-in timing tests the default run ignores (#280, #289, #709, #738, #741, #751, #890, #902):
+# Opt-in timing tests the default run ignores (#280, #289, #709, #738, #741, #751, #890, #902, #1239):
 # a_git_child_costs_what_the_child_costs (src/git_process.rs),
 # the_daemon_answers_reads_and_writes_while_three_ptys_flood
 # (tests/concurrency_load.rs), busy_writers_keep_app_lock_holds_below_budget,
@@ -11,7 +11,9 @@ name: Bridge timing tests
 # large_recovery_reads_finish_under_100ms_while_the_app_lock_is_held
 # (src/app/tracker/sync_tests.rs),
 # bounded_reads_carrier_max_and_p99_with_both_locks_held
-# (tests/bounded_task_carrier_perf.rs),
+# (tests/bounded_task_carrier_perf.rs), aggregate task query latency
+# (tests/bounded_task_query_perf.rs), guard-free MCP catalog and review reads,
+# retained history and long task open, contended maintenance guard drop,
 # stalled_stream_leaves_push_latency_p50_p95
 # (src/http/runtime/tests/subscriptions/stream_bounds.rs), and the terminal
 # witnesses in src/http/runtime/terminal/tests/snapshot_slots.rs:
@@ -25,7 +27,7 @@ name: Bridge timing tests
 # They compare wall-clock times against
 # fixed ceilings, which a machine running other suites breaks with nothing wrong in
 # the bridge, so they are out of `cargo test` and run here instead, alone on a
-# fresh runner. The git, PTY flood and terminal witnesses use the debug profile; the busy lock-hold,
+# fresh runner. The git, PTY flood, maintenance guard and terminal witnesses use the debug profile; the busy lock-hold,
 # MCP read, SSE push latency and task-carrier regressions use the release profile
 # the local shipping build uses. Stream order and delivery beside a stalled client
 # stay in default tests. The carrier's content/protocol/reporting/byte checks still run in
@@ -74,8 +76,8 @@ jobs:
       - name: Build the tests
         run: nice -n 10 cargo test --no-run
 
-      # Two filters, each matching one test; --no-fail-fast so a failure in
-      # the lib binary still runs the flood test in its own.
+      # Run each selected timing test serially. Keep the integration test
+      # running even when a lib timing test fails.
       - name: Timing tests
         run: >-
           nice -n 10 cargo test --no-fail-fast --
@@ -83,6 +85,7 @@ jobs:
           --test-threads=1
           a_git_child_costs_what_the_child_costs
           the_daemon_answers_reads_and_writes_while_three_ptys_flood
+          maintenance_guard_drop_meets_latency_budget
 
       # This ignored witness runs the SPA pane against the mounted bridge.
       - name: Install terminal qualification clients
@@ -159,6 +162,10 @@ jobs:
           six_mcp_reads_with_busy_writers
           six_mcp_reads_with_busy_writers_and_task_lists
           large_recovery_reads_finish_under_100ms_while_the_app_lock_is_held
+          mcp_guardfree_catalog_rosters_meet_latency_budget
+          mcp_guardfree_review_reads_meet_latency_budget
+          task_snapshot_retained_history_meets_latency_budget
+          long_task_open_meets_latency_budget
           stalled_stream_leaves_push_latency_p50_p95
 
   bounded-task-carrier:
@@ -189,12 +196,16 @@ jobs:
 
       # Build first; the isolated timing run must not overlap compilation.
       - name: Build release task carrier test
-        run: nice -n 10 cargo test --release --locked --features testing --test bounded_task_carrier_perf --no-run
+        run: >-
+          nice -n 10 cargo test --release --locked --features testing
+          --test bounded_task_carrier_perf --test bounded_task_query_perf --no-run
 
       - name: Release task carrier latency
         run: >-
-          nice -n 10 cargo test --release --locked --features testing
-          --test bounded_task_carrier_perf --
+          nice -n 10 cargo test --release --locked --features testing --no-fail-fast
+          --test bounded_task_carrier_perf --test bounded_task_query_perf --
           --ignored
           --test-threads=1
           --nocapture
+          bounded_reads_carrier_max_and_p99_with_both_locks_held
+          aggregate_lookup_carrier_release_latency_gate

@@ -311,26 +311,65 @@ fn measure_scale(
     })
 }
 
+fn compare_snapshot_scale(
+    agents_per_run: usize,
+    shared_task_conversation: bool,
+    first_enabled: bool,
+) {
+    let first = measure_scale(agents_per_run, shared_task_conversation, first_enabled);
+    let second = measure_scale(agents_per_run, shared_task_conversation, !first_enabled);
+    eprintln!(
+        "{}",
+        json!({"benchmark":"owner_commit_native_snapshot_scope_comparison",
+        "shared_task_conversation":shared_task_conversation,"agents_per_run":agents_per_run,
+        "same_workspace_work":first==second})
+    );
+    if shared_task_conversation {
+        assert_eq!(
+            first, second,
+            "native task projection changed selected workspace work at {agents_per_run} agents/run"
+        );
+    }
+}
+
+#[test]
+fn owner_commit_native_snapshot_scale_shared_1_agents() {
+    compare_snapshot_scale(1, true, true);
+}
+
+#[test]
+fn owner_commit_native_snapshot_scale_shared_4_agents() {
+    compare_snapshot_scale(4, true, false);
+}
+
+#[test]
+fn owner_commit_native_snapshot_scale_shared_16_agents() {
+    compare_snapshot_scale(16, true, true);
+}
+
 #[test]
 fn owner_commit_native_snapshot_scale() {
-    for shared_task_conversation in [true, false] {
-        for (index, agents_per_run) in [1, 4, 16, 32].into_iter().enumerate() {
-            // Alternate order to make a systematic warm-host bias visible.
-            let first_enabled = index % 2 == 0;
-            let first = measure_scale(agents_per_run, shared_task_conversation, first_enabled);
-            let second = measure_scale(agents_per_run, shared_task_conversation, !first_enabled);
-            eprintln!(
-                "{}",
-                json!({"benchmark":"owner_commit_native_snapshot_scope_comparison",
-                "shared_task_conversation":shared_task_conversation,"agents_per_run":agents_per_run,
-                "same_workspace_work":first==second})
-            );
-            if shared_task_conversation {
-                assert_eq!(first, second,
-                    "native task projection changed selected workspace work at {agents_per_run} agents/run");
-            }
-        }
-    }
+    compare_snapshot_scale(32, true, false);
+}
+
+#[test]
+fn owner_commit_native_snapshot_scale_private_1_agents() {
+    compare_snapshot_scale(1, false, true);
+}
+
+#[test]
+fn owner_commit_native_snapshot_scale_private_4_agents() {
+    compare_snapshot_scale(4, false, false);
+}
+
+#[test]
+fn owner_commit_native_snapshot_scale_private_16_agents() {
+    compare_snapshot_scale(16, false, true);
+}
+
+#[test]
+fn owner_commit_native_snapshot_scale_private_32_agents() {
+    compare_snapshot_scale(32, false, false);
 }
 
 fn complete_independent_stage(

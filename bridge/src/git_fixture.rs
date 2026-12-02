@@ -30,14 +30,34 @@ pub fn init_repo_named(parent: &Path, name: &str) -> PathBuf {
 /// The same repository with `README.md` saying `readme`, for a test whose
 /// diffs are read against what that file held at the first commit.
 pub fn init_repo_with_readme(parent: &Path, name: &str, readme: &str) -> PathBuf {
-    let repo = parent.join(name);
-    std::fs::create_dir(&repo).unwrap();
-    git_in(&repo, &["init", "-b", "main"]);
-    configure_repo(&repo);
-    std::fs::write(repo.join("README.md"), readme).unwrap();
-    git_in(&repo, &["add", "."]);
-    git_in(&repo, &["commit", "-m", "initial"]);
-    repo
+    let path = parent.join(name);
+    std::fs::create_dir(&path).unwrap();
+    let mut options = git2::RepositoryInitOptions::new();
+    options.initial_head("main").external_template(false);
+    let repo = git2::Repository::init_opts(&path, &options).unwrap();
+    let mut config = git2::Config::open(&repo.path().join("config")).unwrap();
+    config.set_str("user.email", "test@build.ing").unwrap();
+    config.set_str("user.name", "Test").unwrap();
+    config.set_bool("commit.gpgsign", false).unwrap();
+    std::fs::create_dir_all(repo.path().join("hooks")).unwrap();
+    std::fs::create_dir_all(repo.path().join("info")).unwrap();
+    std::fs::write(path.join("README.md"), readme).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new("README.md")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Test", "test@build.ing").unwrap();
+    repo.commit(
+        Some("HEAD"),
+        &signature,
+        &signature,
+        "initial
+",
+        &tree,
+        &[],
+    )
+    .unwrap();
+    path
 }
 
 /// Keep product commits in this temporary repository unsigned too. The

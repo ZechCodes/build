@@ -2175,42 +2175,60 @@ mod intake_tests {
     /// over another wire.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_closed_wire_s_parked_frames_never_reach_the_dispatcher() {
-        let handled = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counting = Arc::clone(&handled);
+        let dispatched = Arc::new(Mutex::new(Vec::new()));
+        let witnessed = Arc::clone(&dispatched);
+        let (entered, first_entered) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        let clock = crate::timing::FrameClock::new();
         let intake = FrameIntake::with_pool_and_admission(
-            FrameHandler::new(
-                crate::timing::FrameClock::new(),
-                move |_sender, _frame, _timer| {
-                    counting.fetch_add(1, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(400));
-                    json!({ "ok": true })
-                },
-            ),
+            FrameHandler::new(Arc::clone(&clock), move |_sender, frame, _timer| {
+                let id = frame.payload["id"].as_u64().unwrap();
+                witnessed.lock().unwrap().push(id);
+                if id == 0 {
+                    entered.send(()).unwrap();
+                    let _ = released.lock().unwrap().recv();
+                }
+                json!({ "id": id, "ok": true })
+            }),
             TRANSPORT.clone(),
             1,
             1,
             8,
         );
-        let (first, mut out) = CarrierHandle::open_channel();
-        let (second, _second_out) = CarrierHandle::open_channel();
+        let (first, mut first_out) = CarrierHandle::open_channel();
+        let (second, mut second_out) = CarrierHandle::open_channel();
         let key = transport::generate_session_key();
         intake
             .open("s-1", &session_init("s-1", &key), &first)
             .unwrap();
-        out.try_recv().expect("the accept rode the carrier");
-        // The session rides the second wire too, so closing the first ends
-        // nothing: what is parked on the first is dropped for the wire's
-        // sake alone.
+        first_out
+            .try_recv()
+            .expect("the accept rode the first wire");
+        intake
+            .open("s-1", &session_init("s-1", &key), &second)
+            .unwrap();
+        second_out
+            .try_recv()
+            .expect("the accept rode the second wire");
+
         intake
             .accept(
-                client_request(&key, "s-1", "data", json!({ "id": 0, "method": "ping" })),
+                client_request(
+                    &key,
+                    "s-1",
+                    "data",
+                    json!({ "id": 0, "method": "capture.cancel" }),
+                ),
                 &second,
             )
             .await
-            .expect("the ping was admitted");
+            .expect("the surviving wire's frame was admitted");
+        first_entered
+            .recv_timeout(testing::PATIENCE)
+            .expect("the surviving wire holds the worker");
 
-        // One held by the worker, one in the pool queue, one in the
-        // admitter's hands, three parked in the wire's queue.
+        // The first wire fills the dispatcher queue and parks its remaining frames.
         for id in 1..=6 {
             intake
                 .accept(
@@ -2224,15 +2242,42 @@ mod intake_tests {
                 )
                 .await
                 .expect("the frame was admitted");
-            tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        wait_for_dispatch_depth(&clock, 2).await;
         intake.close_carrier(&first);
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Its waiting admission has been dropped while the worker is held.
+        wait_for_dispatch_depth(&clock, 1).await;
+        drop(release);
+
+        intake
+            .accept(
+                client_request(
+                    &key,
+                    "s-1",
+                    "data",
+                    json!({ "id": 7, "method": "capture.cancel" }),
+                ),
+                &second,
+            )
+            .await
+            .expect("the surviving wire still admits frames");
+        assert_eq!(answer_past_receipts(&key, &mut second_out).await["id"], 0);
+        assert_eq!(answer_past_receipts(&key, &mut second_out).await["id"], 7);
         assert_eq!(
-            handled.load(Ordering::SeqCst),
-            2,
-            "the running and the queued frame ran; the parked ones went with the wire"
+            *dispatched.lock().unwrap(),
+            [0, 1, 7],
+            "the closed wire's queued frame ran and its parked frames were discarded"
         );
+    }
+
+    async fn wait_for_dispatch_depth(clock: &crate::timing::FrameClock, depth: usize) {
+        tokio::time::timeout(testing::PATIENCE, async {
+            while clock.stats()["queue_depth"] != depth {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("dispatcher never reached depth {depth}"));
     }
 
     /// The round-2 review's reproduction (task #128), at the wire: a wire

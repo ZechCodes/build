@@ -1,10 +1,9 @@
 //! Serial production-profile task-read gate through encrypted carrier admission.
 #![cfg(feature = "testing")]
-mod project_bridge;
 use build_bridge::app::AppState;
 use build_bridge::carrier::testing::{client_request, session_init, ChannelWire};
 use build_bridge::carrier::{FrameIntake, SessionSender};
-use build_bridge::harness::HarnessContext;
+use build_bridge::harness::{installed::Readings, HarnessContext};
 use build_bridge::tracker::{Actor, Assignee, Task};
 use build_bridge::transport;
 use rusqlite::Connection;
@@ -12,6 +11,8 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+// Two replies cover both the first and the repeated request.
+const CONTENT_SAMPLES: usize = 2;
 const SAMPLES: usize = 100;
 const CEILING: Duration = Duration::from_millis(100);
 
@@ -31,7 +32,7 @@ fn repository(root: &Path) -> std::path::PathBuf {
     std::fs::canonicalize(path).unwrap()
 }
 fn seed(store: &build_bridge::store::Store, project: &str, count: usize) {
-    for number in 1..=count {
+    let drafts = (1..=count).map(|number| {
         let mut task = Task::drafted(
             project,
             &format!("Task {number}"),
@@ -42,10 +43,12 @@ fn seed(store: &build_bridge::store::Store, project: &str, count: usize) {
         task.assignee = Some(Assignee::Agent {
             agent_id: format!("agent-{}", (number - 1) % 100),
         });
-        assert_eq!(
-            store.create_tracker_task(task, &[]).unwrap().number,
-            number as u64
-        );
+        task
+    });
+    let saved = store.seed_tracker_tasks_for_test(drafts).unwrap();
+    assert_eq!(saved.len(), count);
+    for (index, task) in saved.iter().enumerate() {
+        assert_eq!(task.number, (index + 1) as u64);
     }
 }
 struct Fixture {
@@ -66,6 +69,7 @@ impl Fixture {
                 .unwrap();
         let mut app =
             AppState::new_unrooted_configured(root.path().join("worktrees"), "main", true, context)
+                .with_cli_readings(Readings::inert())
                 .with_config(root.path().join("config.json"))
                 .unwrap()
                 .with_task_store(root.path().join("store"))
@@ -206,12 +210,11 @@ fn validate_counts(count: usize, result: &Value) {
 }
 
 async fn run(timing: bool) {
+    let samples = if timing { SAMPLES } else { CONTENT_SAMPLES };
     assert!(
         !timing || !cfg!(debug_assertions),
         "timing gate requires --release"
     );
-    let tools = tempfile::tempdir().unwrap();
-    std::env::set_var("PATH", project_bridge::private_path(tools.path()));
     let agents: Vec<_> = (0..100).map(|n| format!("agent-{n}")).collect();
     let mut failures = Vec::new();
     for count in [1, 100, 5000] {
@@ -223,7 +226,7 @@ async fn run(timing: bool) {
         ] {
             let mut times = Vec::new();
             let mut bytes = 0;
-            for sample in 0..SAMPLES {
+            for sample in 0..samples {
                 let start = Instant::now();
                 let response = tokio::time::timeout(
                     Duration::from_secs(5),
@@ -237,7 +240,8 @@ async fn run(timing: bool) {
             }
             times.sort();
             let max = *times.last().unwrap();
-            println!("query_carrier profile={} tasks={count} method={method} samples={SAMPLES} bytes={bytes} p99_us={} max_us={}",if cfg!(debug_assertions){"debug"}else{"release"},times[98].as_micros(),max.as_micros());
+            let p99 = times[(times.len() * 99).div_ceil(100) - 1];
+            println!("query_carrier profile={} tasks={count} method={method} samples={samples} bytes={bytes} p99_us={} max_us={}",if cfg!(debug_assertions){"debug"}else{"release"},p99.as_micros(),max.as_micros());
             if timing && max > CEILING {
                 failures.push(format!("{method} tasks={count} max={max:?}"));
             }

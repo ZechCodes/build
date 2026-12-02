@@ -448,12 +448,17 @@ fn waiting_on_invalidation_fanout_contract() {
     let root = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(root.path());
     let blocker = id(&filed(&mut app, &project, "fanout blocker"));
-    let mut dependents = Vec::new();
-    for number in 0..crate::changes::TASKS_PER_FLUSH + 1 {
-        let dependent = id(&filed(&mut app, &project, &format!("fanout {number}")));
-        edges(&app, &project, &dependent, std::slice::from_ref(&blocker));
-        dependents.push(dependent);
-    }
+    let path = app.tracker_project_path(&project).unwrap();
+    let dependents = (0..=crate::changes::TASKS_PER_FLUSH)
+        .map(|number| {
+            super::tracker::seed_waiting_task(
+                &app,
+                &path,
+                &format!("fanout {number}"),
+                std::slice::from_ref(&blocker),
+            )
+        })
+        .collect::<Vec<_>>();
     let state = app.shared();
     while AppState::pump_waiting_on_changes_for_test(&state).unwrap() {}
     let handler = AppState::handler(Arc::clone(&state));
@@ -505,12 +510,8 @@ fn waiting_on_invalidation_fanout_contract() {
             <= crate::changes::TASKS_PER_FLUSH
     );
     let store = state.lock().unwrap().tracker_store().unwrap().clone();
-    let path = state
-        .lock()
-        .unwrap()
-        .tracker_project_path(&project)
-        .unwrap();
     let summaries = store.waiting_on_summaries(&path, &dependents).unwrap();
+    assert_eq!(summaries.len(), dependents.len());
     assert!(summaries.values().all(|summary| !summary.blocked));
 }
 

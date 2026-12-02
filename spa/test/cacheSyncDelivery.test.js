@@ -793,6 +793,7 @@ describe("a pass racing the wire", () => {
     await passesSettled(sync, address.deviceId);
     await changeEvents.subscriptionsSettledFor(address.deviceId);
     await passesSettled(sync, address.deviceId);
+    expect(calls("fs.read"), "startup recovery has no held file to read").toHaveLength(0);
     await cache.writeCached({ ...address, kind: "file", sub: "src/a.js" }, { file: { path: "src/a.js" }, openedAt: 1 });
 
     const answerFile = wire.hold("fs.read");
@@ -807,12 +808,14 @@ describe("a pass racing the wire", () => {
       }, address.deviceId)).toBe(true);
       await announced((heard) => cache.subscribeCache(address, heard),
         async () => (await cache.cachedAddresses(address)).length === 0);
+      expect(calls("fs.read")).toHaveLength(1);
     } finally {
       answerFile();
     }
     await vi.waitFor(() => expect(sync.pushWorkInFlight(address.deviceId)).toEqual({
       running: 0, pending: 0, backgroundRunning: 0, backgroundPending: 0,
     }), { timeout: 10_000 });
+    expect(calls("fs.read")).toHaveLength(1);
     expect(await cache.cachedAddresses(address)).toEqual([]);
   });
 

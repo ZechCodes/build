@@ -5,7 +5,7 @@ use crate::git_process::run_git;
 use crate::harness::HarnessError;
 use crate::isolation::Isolation;
 use crate::models::{AgentProvider, ModelChoice};
-use crate::plan::{plan_transition, PlanEvent, StageDoc};
+use crate::plan::StageDoc;
 use crate::pty::HarnessSpec;
 use crate::run::{Run, RunEvent, RunId};
 use crate::store::Store;
@@ -351,58 +351,6 @@ pub(super) fn plan_docs_dir_display(active: &ActivePlan) -> String {
         .as_ref()
         .map(|workspace| workspace.docs_dir.display().to_string())
         .unwrap_or_default()
-}
-
-/// What a stage revision needs to be legal, and the doc it is against.
-/// Pure, and checked before any disk work: nothing is scaffolded for a
-/// revise that will be refused.
-pub fn gate_plan_stage_notes(
-    active: &ActivePlan,
-    stage_id: &str,
-) -> Result<usize, OrchestratorError> {
-    let index = active
-        .stage_doc_index(stage_id)
-        .map_err(OrchestratorError::Gate)?;
-    plan_transition(&active.plan.state, PlanEvent::SendNotes)
-        .map_err(|e| OrchestratorError::Gate(format!("cannot send stage notes: {e}")))?;
-    if active.open_comments_for(stage_id).is_empty() {
-        return Err(OrchestratorError::Gate(format!(
-            "no open comments on stage {stage_id}"
-        )));
-    }
-    Ok(index)
-}
-
-/// What a freeform message costs the plan machine: nothing while it is
-/// drafting, a `Reply` out of a parked state. Pure, and the refusals are
-/// made here — before any disk work, and before the caller has anything to
-/// persist but the message itself.
-pub fn gate_plan_message(
-    active: &ActivePlan,
-    message: &str,
-) -> Result<Option<PlanEvent>, OrchestratorError> {
-    if message.trim().is_empty() {
-        return Err(OrchestratorError::Gate("message must not be empty".into()));
-    }
-    use crate::plan::PlanState as S;
-    let event = match active.plan.state {
-        S::Drafting => None,
-        S::Blocked | S::Failed | S::IdleUnreported | S::Interrupted => Some(PlanEvent::Reply),
-        S::PlanReview => {
-            return Err(OrchestratorError::Gate(
-                "the plan is at the review gate — use send notes there".into(),
-            ))
-        }
-        S::Created | S::Approved | S::Abandoned => {
-            return Err(OrchestratorError::Gate(
-                "no plan agent session to message".into(),
-            ))
-        }
-    };
-    if let Some(event) = event {
-        plan_transition(&active.plan.state, event)?;
-    }
-    Ok(event)
 }
 
 /// Whether a directory holds at least one file, at any depth. A scratch docs

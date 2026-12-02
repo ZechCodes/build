@@ -8,8 +8,8 @@ use crate::git_fixture::init_repo;
 use crate::isolation::Isolation;
 use crate::mcp::{DoneReport, DoneStatus};
 use crate::orchestrator::{
-    gate_plan_message, gate_plan_stage_notes, mcp_config_path, ActivePlan, ActiveRun,
-    AdoptableCheckout, AgentTurn, ImplementableTask, Orchestrator, OrchestratorError, RunSource,
+    mcp_config_path, ActivePlan, ActiveRun, AdoptableCheckout, AgentTurn, ImplementableTask,
+    Orchestrator, OrchestratorError, RunSource,
 };
 use crate::plan::{
     plan_transition, PlanEvent, PlanId, PlanState, StageDocState, StageManifestEntry,
@@ -134,35 +134,6 @@ pub(super) fn send_plan_notes(
     plan_transition(&active.plan.state, PlanEvent::SendNotes)?;
     let workspace = orch.prepare_plan_workspace(&active.plan.id.0, store)?;
     orch.open_plan_notes(active, workspace, notes)
-}
-pub(super) fn send_plan_stage_notes(
-    orch: &Orchestrator,
-    active: &mut ActivePlan,
-    store: &Store,
-    stage_id: &str,
-) -> Result<AgentTurn, OrchestratorError> {
-    gate_plan_stage_notes(active, stage_id)?;
-    let workspace = orch.prepare_plan_workspace(&active.plan.id.0, store)?;
-    orch.open_plan_stage_notes(active, workspace, stage_id)
-}
-pub(super) fn message_plan(
-    orch: &Orchestrator,
-    active: &mut ActivePlan,
-    store: &Store,
-    message: &str,
-) -> Result<AgentTurn, OrchestratorError> {
-    gate_plan_message(active, message)?;
-    let workspace = orch.prepare_plan_workspace(&active.plan.id.0, store)?;
-    orch.open_plan_message(active, workspace, message)
-}
-pub(super) fn resume_plan(
-    orch: &Orchestrator,
-    active: &mut ActivePlan,
-    store: &Store,
-) -> Result<AgentTurn, OrchestratorError> {
-    plan_transition(&active.plan.state, PlanEvent::Reply)?;
-    let workspace = orch.prepare_plan_workspace(&active.plan.id.0, store)?;
-    orch.open_plan_resume(active, workspace)
 }
 /// A dispatched plan plus the turn the dispatch wants said to its agent —
 /// the orchestrator's whole output now that it owns no process.
@@ -912,151 +883,6 @@ async fn approve_plan_stage_approves_a_doc_and_rejects_on_terminal() {
     assert!(err.to_string().contains("terminal"), "{err}");
 }
 #[tokio::test]
-async fn send_plan_stage_notes_revises_a_stage_and_round_trips_through_done() {
-    let (dir, repo) = init_repo();
-    let orch = orchestrator(&dir, &repo);
-    let store = split_store(&dir);
-    let mut plan = multi_stage_plan_in_review(&orch, &store, "plan-1", 2);
-    plan.stages[0].state = StageDocState::Approved;
-    let first_comment = comment_on(&mut plan, "first");
-    comment_on(&mut plan, "second");
-
-    let turn = send_plan_stage_notes(&orch, &mut plan, &store, "first").unwrap();
-    assert_eq!(plan.plan.state, PlanState::Drafting);
-    assert_eq!(plan.revising_stage_id.as_deref(), Some("first"));
-    let prompt = posted_turn_halves(
-        &turn,
-        "revise",
-        &crate::orchestrator::new_thread_messages_prompt(crate::models::AgentProvider::default()),
-    );
-    assert!(!prompt.contains("read_unread_messages"), "{prompt}");
-    assert_eq!(
-        turn.warm,
-        crate::orchestrator::new_thread_messages_prompt(crate::models::AgentProvider::default()),
-        "delivery expands the notification with the pending native messages"
-    );
-    assert!(
-        !prompt.contains("Comment:"),
-        "no server-rendered comment block: {prompt}"
-    );
-    assert!(prompt.contains(".build/plan/01-first.md"), "{prompt}");
-
-    // The agent revises the doc and reports done → back to PlanReview, the
-    // stage approval reset, the store copy updated. The comment stays open:
-    // resolving it is the reviewer's call.
-    std::fs::write(
-        plan_docs_dir(&plan).join(".build/plan/01-first.md"),
-        "# Stage: First (revised)\n",
-    )
-    .unwrap();
-    orch.on_plan_done(
-        &mut plan,
-        &store,
-        DoneReport::new(DoneStatus::Completed, "revised"),
-    )
-    .unwrap();
-    assert_eq!(plan.plan.state, PlanState::PlanReview);
-    assert_eq!(plan.stages[0].state, StageDocState::Planned);
-    assert_eq!(plan.revising_stage_id, None);
-    assert_eq!(
-        comment_by_id(&plan, &first_comment).state,
-        crate::thread::DocCommentState::Open
-    );
-    assert_eq!(
-        store
-            .read_plan_doc("plan-1", ".build/plan/01-first.md")
-            .as_deref(),
-        Some("# Stage: First (revised)\n")
-    );
-}
-#[tokio::test]
-async fn send_plan_stage_notes_gates_on_plan_state_and_open_comments() {
-    let (dir, repo) = init_repo();
-    let orch = orchestrator(&dir, &repo);
-    let store = split_store(&dir);
-    let mut plan = multi_stage_plan_in_review(&orch, &store, "plan-1", 2);
-
-    // No open comments on the stage.
-    let err =
-        send_plan_stage_notes(&orch, &mut plan, &store, "first").expect_err("no open comments");
-    assert!(err.to_string().contains("no open comments"), "{err}");
-    assert_eq!(plan.plan.state, PlanState::PlanReview);
-
-    // Not at the review gate (approved) → the transition is rejected.
-    orch.approve_plan(&mut plan).unwrap();
-    comment_on(&mut plan, "first");
-    let err = send_plan_stage_notes(&orch, &mut plan, &store, "first")
-        .expect_err("an approved plan is past the review gate");
-    assert!(err.to_string().contains("cannot send stage notes"), "{err}");
-}
-#[tokio::test]
-async fn message_plan_redirects_drafting_resumes_parked_and_refuses_gates() {
-    let (dir, repo) = init_repo();
-    let orch = orchestrator(&dir, &repo);
-    let store = split_store(&dir);
-
-    // Empty message is refused before any state is touched.
-    let mut plan = drafting_plan(&orch, &store, "plan-1", "Add a greeting");
-    assert!(message_plan(&orch, &mut plan, &store, "   ")
-        .unwrap_err()
-        .to_string()
-        .contains("empty"));
-
-    // Drafting → a live redirect (no state change): the message is a turn
-    // for the agent already drafting, never a replacement session.
-    let turn = message_plan(&orch, &mut plan, &store, "focus on error paths").unwrap();
-    assert_eq!(plan.plan.state, PlanState::Drafting);
-    posted_turn_halves(&turn, "message", "focus on error paths");
-
-    // A blocked plan resumes drafting on reply.
-    orch.on_plan_done(&mut plan, &store, done(DoneStatus::Blocked))
-        .unwrap();
-    assert_eq!(plan.plan.state, PlanState::Blocked);
-    let turn = message_plan(&orch, &mut plan, &store, "here is the missing detail").unwrap();
-    assert_eq!(plan.plan.state, PlanState::Drafting);
-    posted_turn_halves(&turn, "message", "here is the missing detail");
-
-    // The review gate refuses a side-channel message.
-    let mut in_review = plan_in_review(&orch, &store, "plan-2");
-    let err = message_plan(&orch, &mut in_review, &store, "sneak past the gate")
-        .expect_err("review gate has send-notes");
-    assert!(err.to_string().contains("review gate"), "{err}");
-}
-#[tokio::test]
-async fn resume_plan_redispatches_an_interrupted_plan_remaking_its_workspace() {
-    let (dir, repo) = init_repo();
-    let orch = orchestrator(&dir, &repo);
-    let store = split_store(&dir);
-
-    // A plan interrupted mid-draft: its store docs survive, its scratch
-    // docs dir is gone (what a restart leaves behind).
-    let mut plan = plan_in_review(&orch, &store, "plan-1");
-    // Move it back to a working phase then interrupt it.
-    send_plan_notes(&orch, &mut plan, &store, "revise").unwrap();
-    plan.plan.apply(crate::plan::PlanEvent::Interrupt).unwrap();
-    let stale = plan.workspace.take().unwrap();
-    std::fs::remove_dir_all(&stale.docs_dir).unwrap();
-
-    let turn = resume_plan(&orch, &mut plan, &store).unwrap();
-    assert_eq!(plan.plan.state, PlanState::Drafting);
-    let workspace = plan
-        .workspace
-        .as_ref()
-        .expect("resume remade the workspace");
-    assert_eq!(workspace.checkout, repo, "still the primary checkout");
-    assert!(
-        workspace.docs_dir.join(".build/plan.md").exists(),
-        "docs materialized"
-    );
-    // The re-plan instruction travels whether the agent is the one that was
-    // interrupted or a fresh replacement.
-    let prompt = dispatch_turn_halves(&turn, "revise");
-    assert!(
-        prompt.contains("Add a greeting"),
-        "resume re-plans the same goal: {prompt}"
-    );
-}
-#[tokio::test]
 async fn abandon_plan_drops_the_docs_dir_and_keeps_the_store_docs() {
     let (dir, repo) = init_repo();
     let orch = orchestrator(&dir, &repo);
@@ -1141,24 +967,8 @@ async fn mid_run_stage_revision_writes_back_to_the_plan_store() {
     let comment_id = comment_on(&mut plan, "second");
     let mut run = run_past_first_stage(&orch, &store, &plan, "run-1");
 
-    // The revision runs in the RUN's worktree; the run's coarse state is
-    // untouched (it merely lends its worktree).
-    let turn = orch
-        .send_run_stage_notes(&mut run, &plan, "second")
-        .unwrap();
-    assert_eq!(run.run.state, RunState::StageGate);
-    assert_eq!(run.revising_stage_id.as_deref(), Some("second"));
-    // The revision is a turn for the run worktree's agent — the comments
-    // themselves travel through MCP, so the turn only points at them.
-    let cold = posted_turn_halves(
-        &turn,
-        "revise",
-        &crate::orchestrator::new_thread_messages_prompt(crate::models::AgentProvider::default()),
-    );
-    assert!(
-        cold.contains(".build/plan/02-second.md"),
-        "a cold agent is pointed at the stage doc: {cold}"
-    );
+    // A restored run can have a stage revision in flight.
+    run.revising_stage_id = Some("second".into());
 
     // While a revision is in flight, a revise report must NOT go through
     // on_run_done — it is a store write-back, not a build report.
@@ -1203,18 +1013,4 @@ async fn mid_run_stage_revision_writes_back_to_the_plan_store() {
         Some("# Stage: Second (reworked)\n"),
         "the revision reached the canonical store copy"
     );
-}
-#[tokio::test]
-async fn send_run_stage_notes_is_only_legal_at_the_stage_gate() {
-    let (dir, repo) = init_repo();
-    let orch = orchestrator(&dir, &repo);
-    let store = split_store(&dir);
-    let mut plan = approved_multi_stage_plan(&orch, &store, "plan-1", 2);
-    comment_on(&mut plan, "first");
-    // A run still building its first stage is not at the gate.
-    let mut run = dispatch_planned_run(&orch, &store, &plan, "run-1");
-    let err = orch
-        .send_run_stage_notes(&mut run, &plan, "first")
-        .expect_err("not at the stage gate");
-    assert!(err.to_string().contains("stage gate"), "{err}");
 }

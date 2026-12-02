@@ -782,23 +782,38 @@ describe("a pass racing the wire", () => {
   });
 
   it("writes nothing back under a workspace a push took away while a pushed change was being read", async () => {
+    const address = { deviceId: "dev-1", entityId: "run-1" };
     const wire = subscribingBridge();
     wire.answering("fs.read", (params) => ({ path: params.path, size: 3, content_b64: "bmV3" }));
     await greet();
     board = [branchItem()];
     sync.startCacheSync();
-    await settle();
-    await cache.writeCached({ deviceId: "dev-1", entityId: "run-1", kind: "file", sub: "src/a.js" }, { file: { path: "src/a.js" }, openedAt: 1 });
+    // Finish the startup recovery, including any pass asked for by late
+    // subscription coverage, before adding the file the push will read.
+    await passesSettled(sync, address.deviceId);
+    await changeEvents.subscriptionsSettledFor(address.deviceId);
+    await passesSettled(sync, address.deviceId);
+    await cache.writeCached({ ...address, kind: "file", sub: "src/a.js" }, { file: { path: "src/a.js" }, openedAt: 1 });
 
-    // The reader's open file changed: its body is read again.
     const answerFile = wire.hold("fs.read");
-    await flush([{ entity_id: "run-1", files: { paths: ["src/a.js"] } }], "s-background");
-    expect(calls("fs.read")).toHaveLength(1);
-    await flush([{ entity_id: "board", state: { revision: 1, removed: ["run-1"] } }]);
-    answerFile();
-    await settle();
-
-    expect(await cache.cachedAddresses({ deviceId: "dev-1", entityId: "run-1" })).toEqual([]);
+    try {
+      expect(changeEvents.dispatchChangeEvent({ type: "changes", subscription_id: "s-background",
+        items: [{ entity_id: "run-1", files: { paths: ["src/a.js"] } }],
+      }, address.deviceId)).toBe(true);
+      await called(bridge.call, () => calls("fs.read").length > 0);
+      expect(calls("fs.read")).toHaveLength(1);
+      expect(changeEvents.dispatchChangeEvent({ type: "changes", subscription_id: "s-inbox",
+        items: [{ entity_id: "board", state: { revision: 1, removed: ["run-1"] } }],
+      }, address.deviceId)).toBe(true);
+      await announced((heard) => cache.subscribeCache(address, heard),
+        async () => (await cache.cachedAddresses(address)).length === 0);
+    } finally {
+      answerFile();
+    }
+    await vi.waitFor(() => expect(sync.pushWorkInFlight(address.deviceId)).toEqual({
+      running: 0, pending: 0, backgroundRunning: 0, backgroundPending: 0,
+    }), { timeout: 10_000 });
+    expect(await cache.cachedAddresses(address)).toEqual([]);
   });
 
   const cacheBodies = async (count = 5) => {

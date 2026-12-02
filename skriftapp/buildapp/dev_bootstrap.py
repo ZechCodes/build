@@ -128,8 +128,8 @@ async def require_fresh(session) -> None:
 async def bootstrap(url: str, invite_file: Path) -> None:
     """One operator, one fresh dev schema, one exclusive private output file.
 
-    A partial failure is intentionally not retried: keep ingress absent and
-    inspect operator state rather than mint extra live links or reset the DB.
+    Invite issuance failures release the empty file reservation. If an invite
+    committed, the fresh database check prevents a retry from minting another.
     """
     engine = dev_engine(url)
     try:
@@ -138,7 +138,11 @@ async def bootstrap(url: str, invite_file: Path) -> None:
             await require_fresh(session)
             descriptor = os.open(invite_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(descriptor, 'w') as output:
-                _, raw = await issue_open_invite(session, None, utc_now())
+                try:
+                    _, raw = await issue_open_invite(session, None, utc_now())
+                except Exception:
+                    invite_file.unlink(missing_ok=True)
+                    raise
                 output.write(invite_url(DEV_ORIGIN, raw) + '\n')
                 output.flush()
                 os.fsync(output.fileno())

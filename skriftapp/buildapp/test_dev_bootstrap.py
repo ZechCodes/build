@@ -73,8 +73,8 @@ def test_fresh_migrated_dispatcher_bootstraps(fresh_hosted_dev, capsys):
         for route in ('/healthz', '/readyz', '/auth/login'):
             assert client.get(route, follow_redirects=False).status_code == 200
         response = client.get('/app/', follow_redirects=False)
-        assert response.status_code in (200, 302, 303)
-        assert not response.headers.get('location', '').startswith('/setup')
+        assert response.status_code == 302
+        assert response.headers['location'] == '/auth/login?next=/app/'
         for route in ('/setup', '/setup/welcome'):
             assert client.get(route, follow_redirects=False).status_code == 404
     with pytest.raises(RuntimeError, match='fresh'):
@@ -113,6 +113,29 @@ def test_dev_migration_job_checks_bootstrap():
     job = yaml.safe_load((ROOT / 'deploy/k8s/dev/migrate.yaml').read_text())
     container = job['spec']['template']['spec']['containers'][0]
     assert container['command'] == ['python', '-m', 'buildapp.dev_bootstrap', 'migrate-check']
+
+
+def test_failed_invite_commit_allows_retry_at_same_path(fresh_hosted_dev, monkeypatch):
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    output = directory / 'invite.txt'
+
+    async def fail_commit(session):
+        await session.flush()
+        raise RuntimeError('simulated invite commit failure')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, 'commit', fail_commit)
+        with pytest.raises(RuntimeError, match='simulated invite commit failure'):
+            asyncio.run(bootstrap(url, output))
+    with pytest.raises(RuntimeError, match='bootstrap'):
+        asyncio.run(check_bootstrapped(url))
+    assert not output.exists()
+
+    asyncio.run(bootstrap(url, output))
+    asyncio.run(check_bootstrapped(url))
 
 
 def test_failed_invite_write_keeps_setup_closed(fresh_hosted_dev, monkeypatch):

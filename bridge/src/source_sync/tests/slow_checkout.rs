@@ -4,9 +4,11 @@
 
 use super::*;
 
+const TEST_LOCAL_DEADLINE: Duration = Duration::from_secs(5);
+
 /// Upstream adds `a.bin` behind a smudge filter that sleeps `seconds`
 /// first, and `b.txt` beside it.
-fn slow_filter_upstream(pair: &Pair, seconds: u32) {
+fn slow_filter_upstream(pair: &Pair, seconds: u64) {
     git_in(
         &pair.base,
         &[
@@ -31,15 +33,17 @@ fn porcelain(repo: &Path) -> String {
     String::from_utf8_lossy(&status.stdout).into_owned()
 }
 
-/// The reviewer's scenario: a 40 s filter, past the 30 s every other local
-/// git of a sync gets. Once started, the checkout is let finish: no lock
-/// left, no half-written tree.
+/// A real Git filter outlasts the ordinary local-command deadline. Once the
+/// checkout starts, it can finish under its own cap with a complete tree and
+/// without leaving an index lock.
 #[test]
 fn a_checkout_slower_than_the_local_deadline_is_let_finish() {
     let pair = pair();
-    slow_filter_upstream(&pair, 40);
+    slow_filter_upstream(&pair, TEST_LOCAL_DEADLINE.as_secs() + 1);
 
-    let report = sync_base(&pair.base, "main", NOW);
+    let report = git::with_local_deadline_for_test(TEST_LOCAL_DEADLINE, || {
+        sync_base(&pair.base, "main", NOW)
+    });
 
     assert_eq!(report.outcome, SyncOutcome::FastForwarded { commits: 1 });
     assert!(!pair.base.join(".git/index.lock").exists());
@@ -48,6 +52,21 @@ fn a_checkout_slower_than_the_local_deadline_is_let_finish() {
         std::fs::read_to_string(pair.base.join("a.bin")).unwrap(),
         "payload\n"
     );
+}
+
+#[test]
+fn an_ordinary_git_command_is_stopped_at_the_test_local_deadline() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    let alias = format!(
+        "alias.slow-test=!sleep {}",
+        TEST_LOCAL_DEADLINE.as_secs() + 1
+    );
+    let error = git::with_local_deadline_for_test(TEST_LOCAL_DEADLINE, || {
+        git::sync_git(&repo, &["-c", &alias, "slow-test"])
+    })
+    .expect_err("ordinary local Git must time out before the alias finishes");
+    let timeout = format!("did not return within {}s", TEST_LOCAL_DEADLINE.as_secs());
+    assert!(error.ends_with(&timeout), "{error}");
 }
 
 /// Past even the checkout's own cap, git is killed, and what it leaves is

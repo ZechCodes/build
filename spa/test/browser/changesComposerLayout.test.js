@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
-import { withLayoutPage } from "./layoutHarness.mjs";
-import { COMPOSER_VARIANTS, THREE_LINES, mountChangesComposers, settleChangesTheme } from "./changesComposerSeed.mjs";
+import { useLayoutSession } from "./layoutHarness.mjs";
+import { COMPOSER_VARIANTS, THREE_LINES, changesComposerModules, mountChangesComposers, settleChangesTheme } from "./changesComposerSeed.mjs";
+
+const { withPage: withLayoutPage } = await useLayoutSession([], [Object.values(changesComposerModules)]);
 
 async function inspectControl(page, id) {
   return page.locator(`#${id}`).evaluate((host) => {

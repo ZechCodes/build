@@ -5,6 +5,13 @@ export const PROJECT_KEY = "layout-device/layout-project";
 export const ROW_KEYS = ["workspace:layout-device/attention", "workspace:layout-device/running",
   "task:layout-device/layout-project/380", "capture:failed", "capture:routing",
   "project-agent:layout-device/layout-project", "workspace:layout-device/read", "branch:quiet"];
+const statusDotModules = { rows: "src/core/inbox.js", projects: "src/core/inboxProjects.js" };
+const waitingStatusDotModules = { ...statusDotModules, agents: "src/core/inboxProjectAgent.js" };
+const reclaimStatusDotModules = {
+  app: "src/app.js", project: "src/views/projectView.js", contexts: "src/core/deviceContexts.js",
+  cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", adapter: "src/core/bridgeApi/v1/index.js",
+};
+export const statusDotModuleGroups = [statusDotModules, waitingStatusDotModules, reclaimStatusDotModules].map(Object.values);
 
 /** An isolated inbox using the production row, project model and head painters.
  * No account, device session, pairing or bridge is involved. */
@@ -14,9 +21,7 @@ export async function mountStatusDotInbox(page, basePath, {
   await mountLayout(page, `<div id="shell"><aside id="inbox-rail" aria-label="Inbox">
     <div class="inbox-head"><span class="dim">Inbox</span></div><div id="inbox-list"></div>
     </aside><main id="view"></main></div>`, { basePath });
-  await loadBrowserModules(page, {
-    rows: "src/core/inbox.js", projects: "src/core/inboxProjects.js",
-  }, basePath);
+  await loadBrowserModules(page, statusDotModules, basePath);
   await page.evaluate(({ grouped, folded, ownUnread, ownWorking, projectKey }) => {
     const { rows, projects } = window.__layoutModules;
     const now = Date.now();
@@ -83,8 +88,7 @@ export async function mountWaitingStatusDotInbox(page, basePath, {
   grouped = false, folded = false, ownWaiting = true, workspaceWatched = true, unreadCount = 0,
 } = {}) {
   await mountStatusDotInbox(page, basePath);
-  await loadBrowserModules(page, { rows: "src/core/inbox.js", projects: "src/core/inboxProjects.js",
-    agents: "src/core/inboxProjectAgent.js" }, basePath);
+  await loadBrowserModules(page, waitingStatusDotModules, basePath);
   await page.evaluate(({ grouped, folded, ownWaiting, workspaceWatched, unreadCount, projectKey }) => {
     const { rows, projects, agents } = window.__layoutModules;
     const now = Date.now();
@@ -118,10 +122,7 @@ export async function mountWaitingStatusDotInbox(page, basePath, {
  * in-memory RPC keeps Reclaim pending so both button labels can be measured. */
 export async function mountReclaimStatusDot(page, basePath) {
   await mountLayout(page, SHELL_HTML, { basePath, styles: SHELL_STYLES });
-  await loadBrowserModules(page, {
-    app: "src/app.js", project: "src/views/projectView.js", contexts: "src/core/deviceContexts.js",
-    cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", adapter: "src/core/bridgeApi/v1/index.js",
-  }, basePath);
+  await loadBrowserModules(page, reclaimStatusDotModules, basePath);
   await page.evaluate(async () => {
     const { app, project, contexts, cache, feed, adapter } = window.__layoutModules;
     const deviceId = "reclaim-device";

@@ -1,5 +1,5 @@
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
-import { mountSelectSurface } from "./selectSurfaces.mjs";
+import { mountSelectSurface, selectSurfaceModuleGroups } from "./selectSurfaces.mjs";
 import { settled } from "./chatMenuSeed.mjs";
 
 // Every visible text-entry renderer, including variants opened below. The
@@ -134,6 +134,7 @@ const modules = {
   changes: "src/core/changesComposer.js", editor: "src/core/fileEditor.js", reviewFeedback: "src/core/taskReviewFeedback.js", reviewConfirm: "src/core/taskReviewVerdictConfirm.js",
   sourceDrafts: "src/core/projectChangesDrafts.js", uiStore: "src/core/localUiStore.js", directoryScope: "src/core/directoryScope.js",
 };
+export const inputSurfaceModuleGroups = [modules, ...selectSurfaceModuleGroups];
 
 // All data stays in the browser's disposable cache. No fixture opens a bridge
 // connection: the device label page uses its existing offline render path.

@@ -118,16 +118,19 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
 export const settled = (page) => page.waitForFunction(() => document.getAnimations()
   .every((animation) => animation.effect?.getTiming().iterations === Infinity), null, { timeout: 5000 });
 
+export const chatMenuModuleGroups = [{ app: "src/app.js" }, {
+  rail: "src/core/agentRail.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
+  merge: "src/core/feedMerge.js", events: "src/core/changeEvents.js",
+}];
+
 /** The rail on the page, its menu's controls painted and its motion settled.
  *  Keep the app module handle while the fixture loads the remaining modules. */
 export async function mountChatMenu(page, basePath, label, seed, { preserveDocument = false } = {}) {
   await mountLayout(page, shellHtml(label), { basePath, preserveDocument, styles: SHELL_STYLES });
-  await loadBrowserModules(page, { app: "src/app.js" }, basePath);
+  const [app, menu] = chatMenuModuleGroups;
+  await loadBrowserModules(page, app, basePath);
   await page.evaluate(() => { window.__appModule = window.__layoutModules.app; delete window.__layoutModules; });
-  await loadBrowserModules(page, {
-    rail: "src/core/agentRail.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
-    merge: "src/core/feedMerge.js", events: "src/core/changeEvents.js",
-  }, basePath);
+  await loadBrowserModules(page, menu, basePath);
   await page.evaluate(() => { window.__layoutModules.app = window.__appModule; });
   await page.evaluate(seedChatMenu, seed);
   await page.waitForSelector(".rail-surface-menu .caret", { timeout: 8000 });

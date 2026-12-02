@@ -1,5 +1,6 @@
 """Dev deploy isolation contracts; no cluster access or workflow dispatch."""
 from copy import deepcopy
+from html import escape
 import importlib.util
 import json
 from pathlib import Path
@@ -23,6 +24,8 @@ def config(name):
 def test_channel_config_is_production_with_dev_endpoints_and_database_isolation():
     prod = config("app.yaml")
     dev = config("app.channel-dev.yaml")
+    assert prod["build_channel"] == "prod"
+    assert dev["build_channel"] == "dev"
     assert dev["auth"]["redirect_base_url"] == "https://dev.getbuild.ing"
     assert dev["email"]["public_base_url"] == "https://dev.getbuild.ing"
     assert dev["internal_api"]["allow_localhost"] is False
@@ -31,6 +34,7 @@ def test_channel_config_is_production_with_dev_endpoints_and_database_isolation(
     assert "connect-src 'self' data: wss://relay-dev.getbuild.ing;" in policy
     assert "wss://relay.getbuild.ing" not in policy
     expected = deepcopy(prod)
+    expected["build_channel"] = "dev"
     expected["auth"]["redirect_base_url"] = "https://dev.getbuild.ing"
     expected["email"]["public_base_url"] = "https://dev.getbuild.ing"
     expected["security_headers"]["content_security_policy"] = prod["security_headers"]["content_security_policy"].replace(
@@ -648,7 +652,18 @@ def test_actual_hosted_cookie_headers_csrf_and_passkey_rp(tmp_path, monkeypatch,
                 assert "curl" not in docs.text
             else:
                 assert downloads["install_command"] == 'curl -fsSL "https://getbuild.ing/install.sh" | sh'
-                assert client.get("/install.sh").status_code == 200
+                assert downloads["desktop_install_command"] == 'curl -fsSL "https://getbuild.ing/install-desktop.sh" | sh'
+                for path in ("/install.sh", "/install-desktop.sh"):
+                    installer = client.get(path)
+                    assert installer.status_code == 200
+                    assert installer.text.startswith("#!/bin/sh")
+                artifact = client.get("/app/downloads/linux-x86_64", follow_redirects=False)
+                assert artifact.status_code == 302
+                assert artifact.headers["location"].endswith("/build-bridge-linux-x86_64.tar.gz")
+                docs = client.get("/docs")
+                assert docs.status_code == 200
+                assert escape(downloads["install_command"]) in docs.text
+                assert escape(downloads["desktop_install_command"]) in docs.text
             refused = client.post("/auth/passkey/options", data={"email": "test@example.com"})
             assert refused.status_code == 400
             assert refused.json()["error"] == "invalid_csrf"

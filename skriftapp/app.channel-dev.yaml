@@ -15,6 +15,7 @@
 #   SMTP_FROM_ADDRESS    — an address or alias on that account, e.g. Build <hello@getbuild.ing>
 #   WAITLIST_NOTIFY_ADDRESS — read from the environment by the app (not interpolated here);
 #                          empty disables the owner notification on a new signup
+build_channel: dev
 controllers:
   - buildapp.root_controller:RootController
   - buildapp.controllers:BuildController

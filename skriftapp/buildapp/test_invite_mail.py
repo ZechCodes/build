@@ -30,6 +30,7 @@ from buildapp.invite_mail import (
     INVITE_LINK_NOTE,
     INVITE_PARAGRAPHS,
     INVITE_SUBJECT,
+    PAIRED_HOST_CLOSING,
     build_invite_email,
     invite_email_task,
     send_invite_email,
@@ -42,7 +43,8 @@ LAPTOP_URL = f"{PUBLIC_BASE_URL}/landing/email/{LAPTOP_IMAGE.file}"
 
 def invite_email():
     return build_invite_email(
-        to=INVITED, invite_url=INVITE_URL, public_base_url=PUBLIC_BASE_URL
+        to=INVITED, invite_url=INVITE_URL, public_base_url=PUBLIC_BASE_URL,
+        build_channel="prod",
     )
 
 
@@ -72,8 +74,8 @@ def test_the_subject_and_copy_are_verbatim():
     assert tuple(step.text for step in GETTING_STARTED.steps) == STEP_TEXTS
     assert GETTING_STARTED.steps[0].command == INSTALL_COMMAND
     assert GETTING_STARTED.steps[0].detail.text() == DESKTOP_DETAIL
+    assert PAIRED_HOST_CLOSING == "That’s it. Your agents run on your machine from there."
     assert INVITE_CLOSING == (
-        "That’s it. Your agents run on your machine from there.",
         "Stuck, or something broke? Reply to this email. It comes straight to me.",
         "— Zech",
     )
@@ -96,6 +98,7 @@ def test_the_text_part_reads_top_to_bottom_as_the_copy_on_the_task():
             f"   {DESKTOP_DETAIL}",
             f"2. {STEP_TEXTS[1]}",
             f"3. {STEP_TEXTS[2]}",
+            PAIRED_HOST_CLOSING,
             *INVITE_CLOSING,
         )
     )
@@ -116,7 +119,8 @@ def test_the_html_part_carries_the_button_then_the_steps_in_order():
         html.index(f'href="{DOCS_URL}"'),
         html.index(escape(STEP_TEXTS[1])),
         html.index(escape(STEP_TEXTS[2])),
-        html.index(escape(INVITE_CLOSING[1])),
+        html.index(escape(PAIRED_HOST_CLOSING)),
+        html.index(escape(INVITE_CLOSING[0])),
     ]
     assert positions == sorted(positions)
     for number in (1, 2, 3):

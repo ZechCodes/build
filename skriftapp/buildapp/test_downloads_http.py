@@ -16,6 +16,9 @@ def client(monkeypatch):
     monkeypatch.setitem(BuildController.dependencies, "public_base_url", Provide(
         lambda: "https://example.test", sync_to_thread=False,
     ))
+    monkeypatch.setitem(BuildController.dependencies, "build_channel", Provide(
+        lambda: "prod", sync_to_thread=False,
+    ))
     with TestClient(Litestar([BuildController])) as client:
         yield client
 

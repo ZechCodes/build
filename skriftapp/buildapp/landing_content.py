@@ -16,6 +16,7 @@ from html import escape
 from typing import Any
 
 from buildapp import releases
+from buildapp.build_channel import BuildChannel
 from buildapp.landing_page import fill_slots, read_landing_file
 
 CONTENT_FILE_NAME = "content.json"
@@ -43,12 +44,12 @@ def render_homepage_slots() -> dict[str, str]:
     }
 
 
-def render_docs_body(public_base_url: str = "https://getbuild.ing") -> str:
-    if releases.is_dev_origin(public_base_url):
+def render_docs_body(public_base_url: str, *, build_channel: BuildChannel) -> str:
+    if build_channel != "prod":
         return _render_dev_docs_body()
-    host_install_command = escape(releases.install_command("https://getbuild.ing"))
+    host_install_command = escape(releases.install_command(public_base_url))
     desktop_install_command = escape(
-        releases.install_command("https://getbuild.ing", desktop=True)
+        releases.install_command(public_base_url, desktop=True)
     )
     harnesses = "\n".join(
         '<li><div><strong>{name}</strong><span class="status status--{status}">'

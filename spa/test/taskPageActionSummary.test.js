@@ -147,13 +147,12 @@ it("commits a watch press to the shared cache before RPC and restores it on refu
   await vi.waitFor(() => expect(count("tasks.get")).toBeGreaterThanOrEqual(2));
   const button = mounted.button();
   button.click();
-  button.click();
   await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
   expect((await atDispatch).task.watched).toBe(true);
   expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(true);
   expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(true);
   await vi.waitFor(() => expect(otherView.button().getAttribute("aria-pressed")).toBe("true"));
-  expect(otherView.button().disabled).toBe(true);
+  expect(otherView.button().disabled).toBe(false);
   expect(mounted.button()).toBe(button);
 
   earlierRead.resolve({ task: full({ read_through: "tc-03" }), timeline });
@@ -168,6 +167,37 @@ it("commits a watch press to the shared cache before RPC and restores it on refu
   expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(false);
   await vi.waitFor(() => expect(otherView.button().getAttribute("aria-pressed")).toBe("false"));
   expect(otherView.button().disabled).toBe(false);
+});
+
+it("writes a second quick press before the first reply and settles the bridge on the last press", async () => {
+  const watch = deferred(), unwatch = deferred();
+  let bridgeWatched = false;
+  session.call.mockImplementation(async (method) => {
+    if (method === "tasks.get") return new Promise(() => {});
+    if (method === "tasks.watch") await watch.promise;
+    else if (method === "tasks.unwatch") await unwatch.promise;
+    bridgeWatched = method === "tasks.watch";
+    return { task: full({ watched: bridgeWatched }) };
+  });
+  const mounted = await mount();
+  mounted.button().click();
+  await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+  expect((await cachedSummary()).task.watched).toBe(true);
+
+  mounted.button().click();
+  await vi.waitFor(async () => expect((await cachedSummary()).task.watched).toBe(false));
+  expect(count("tasks.unwatch")).toBe(0);
+  await vi.waitFor(() => expect(mounted.button().getAttribute("aria-pressed")).toBe("false"));
+
+  watch.resolve();
+  await vi.waitFor(() => expect(count("tasks.unwatch")).toBe(1));
+  expect(bridgeWatched).toBe(true);
+  expect((await cachedSummary()).task.watched).toBe(false);
+  unwatch.resolve();
+  await settle();
+  expect(bridgeWatched).toBe(false);
+  expect((await cachedSummary()).task.watched).toBe(false);
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(false);
 });
 
 it("keeps a pending watch toggle when a full read acknowledgment carries older watch state", async () => {
@@ -186,7 +216,7 @@ it("keeps a pending watch toggle when a full read acknowledgment carries older w
   expect((await cachedSummary()).task).toMatchObject({ watched: true, read_through: "tc-20" });
   expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task).toMatchObject({ watched: true, read_through: "tc-20" });
   expect(mounted.button().getAttribute("aria-pressed")).toBe("true");
-  expect(mounted.button().disabled).toBe(true);
+  expect(mounted.button().disabled).toBe(false);
 
   watch.resolve({ task: full({ watched: true, read_through: "tc-20", watch_started_after: "", unread_count: 0 }) });
   await settle();
@@ -195,7 +225,7 @@ it("keeps a pending watch toggle when a full read acknowledgment carries older w
   expect(mounted.button().disabled).toBe(false);
 });
 
-it("does not let an older same-timestamp watch reply reverse a newer read action", async () => {
+it("keeps a successful press and the newer read fields when its watch reply is older", async () => {
   const watch = deferred(), read = deferred();
   session.call.mockImplementation((method) => method === "tasks.get" ? new Promise(() => {})
     : method === "tasks.watch" ? watch.promise : read.promise);
@@ -204,10 +234,11 @@ it("does not let an older same-timestamp watch reply reverse a newer read action
   observation.carries = true; await mount(); await vi.waitFor(() => expect(count("tasks.read_through")).toBe(1));
   read.resolve({ task: full({ watched: true, read_through: "tc-20", watch_started_after: "", unread_count: 0 }) });
   await vi.waitFor(async () => expect((await cachedSummary()).task).toMatchObject({ watched: true, read_through: "tc-20" }));
-  watch.resolve({ task: full({ watched: true, read_through: "tc-10", watch_started_after: "", unread_count: 4 }) });
+  watch.resolve({ task: full({ title: "Older watch reply", watched: true, read_through: "tc-10", watch_started_after: "", unread_count: 4 }) });
   await settle();
-  expect((await cachedSummary()).task).toMatchObject({ watched: false, read_through: "tc-20" });
-  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task).toMatchObject({ watched: false, read_through: "tc-20" });
+  expect((await cachedSummary()).task).toMatchObject({ watched: true, title: "Before", read_through: "tc-20" });
+  expect((await cachedSummary()).task).not.toHaveProperty("__task_watch_intent");
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task).toMatchObject({ watched: true, title: "Before", read_through: "tc-20" });
 });
 
 it.each(["session", "context", "account"])("rejects a full acknowledgment after %s authority replacement", async (kind) => {

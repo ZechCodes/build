@@ -111,6 +111,28 @@ it("registers a native page watch before RPC so an independent cache reader obse
   expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.watch")).toHaveLength(1);
 });
 
+it("accepts a press on reopen with an orphaned page watch owner", async () => {
+  const mounted = await mountPage();
+  const orphan = await runtime.watch.beginTaskWatchMutation(scope, taskId, { watched: true, paintReplicas: true });
+  expect(orphan).not.toBeNull();
+  page.dispose();
+  vi.resetModules();
+  const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
+  const outsideWatch = await import("../src/core/taskWatchAuthority.js");
+  const host = mounted.host;
+  host.replaceChildren();
+  const call = vi.fn((method) => method === "tasks.unwatch"
+    ? Promise.resolve({ task: { ...mounted.row, watched: false } }) : new Promise(() => {}));
+  page = mountTaskPage(host, { ...scope, taskId, projectKey: `${deviceId}|${projectId}`, callRpc: call,
+    catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }) });
+  await vi.waitFor(() => expect(mounted.button()?.getAttribute("aria-pressed")).toBe("true"));
+  expect(mounted.button().disabled).toBe(false);
+  mounted.button().click();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.unwatch", { task_id: taskId }));
+  await vi.waitFor(async () => expect(await outsideWatch.readTaskWatchState(scope)).toMatchObject({ pendingCount: 0 }));
+  expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(false);
+});
+
 it("returns watch cleanup to known zero and requests one covering page read", async () => {
   const mounted = await mountPage();
   const read = vi.spyOn(runtime.watch, "readTaskWatchState");

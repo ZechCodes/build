@@ -126,7 +126,14 @@ const lockLine = (available) => {
  *  answer, so it shows what the bridge holds rather than what was merely asked
  *  for; a refusal is the bridge's own sentence, and the control goes back to the
  *  answer it last had. */
-export function mountIsolation(host, {
+export async function mountIsolation(host, options) {
+  const editor = startIsolationEditor(host, options);
+  await editor?.ready;
+  return editor;
+}
+
+// The project sheet also needs the lifecycle controls while its read is pending.
+export function startIsolationEditor(host, {
   callRpc, target, settings, deviceId = "", fromProjectRecord = false, readOnly,
   presentation = () => ({ readOnly, inheritLabel: target.inheritLabel }), current: ownerCurrent = () => true,
 }) {
@@ -159,6 +166,14 @@ export function mountIsolation(host, {
     repaint();
   });
   const dispose = watchSheetLifetime(current, record.dispose);
+  const settle = () => {
+    saving = false;
+    if (!current()) return;
+    // The saved choice can be the one already declared by the options.
+    const selected = chosenIsolation(held, target) || "";
+    if (select.value !== selected) select.value = selected;
+    repaint();
+  };
   select.onchange = async () => {
     if (select.disabled || saving) return;
     const chosen = select.value || null;
@@ -179,13 +194,11 @@ export function mountIsolation(host, {
       error.textContent = refusal.message;
       saved.textContent = "";
       await record.read();
-      select.value = chosenIsolation(held, target) || "";
     } finally {
-      saving = false;
-      repaint();
+      settle();
     }
   };
-  const ready = fromProjectRecord ? record.read() : record.pull(settings ? async () => settings : () => callRpc("settings.get"));
-  void ready.catch(refusal => { if (!held && current()) error.textContent = refusal.message; });
-  return { repaint, dispose };
+  const initialRead = fromProjectRecord ? record.read() : record.pull(settings ? async () => settings : () => callRpc("settings.get"));
+  const ready = initialRead.catch(refusal => { if (!held && current()) error.textContent = refusal.message; });
+  return { ready, repaint, dispose };
 }

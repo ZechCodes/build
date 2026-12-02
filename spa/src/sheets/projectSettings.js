@@ -4,7 +4,7 @@ import { $ } from "../dom.js";
 import { notifyError } from "../core/notify.js";
 import { confirmAction } from "../core/confirm.js";
 import { esc } from "../core/text.js";
-import { isolationFieldHtml, mountIsolation, projectIsolationTarget } from "../core/isolation.js";
+import { isolationFieldHtml, projectIsolationTarget, startIsolationEditor } from "../core/isolation.js";
 import { retainSettingsMarkup, settingsSheetHtml } from "./settingsSheet.js";
 import { openBrowser } from "./browser.js";
 import { deviceSettingsAddress, projectSettingsAddress, watchSettingsRecord, writeProjectSetting } from "../core/settingsRecords.js";
@@ -248,7 +248,7 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
       <div class="row"><button class="btn" id="pscancel" style="margin-left:auto">Close</button></div>`);
     painted = project;
     disposeRepoPickers(null);
-    isolationEditor ??= mountIsolation(sheet, {
+    isolationEditor ??= startIsolationEditor(sheet, {
       callRpc, target: projectIsolationTarget(project), deviceId, fromProjectRecord: true, current,
       presentation: state => ({
         inheritLabel: namedIsolationTarget(state, environmentNameOf(state, environments)).inheritLabel,

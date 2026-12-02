@@ -64,22 +64,33 @@ function patchAttributes(node, before, after) {
   if (node.tagName === "INPUT" && before.checked !== after.checked) node.checked = after.checked;
 }
 
-function patchText(node, after) {
-  if (node.textContent === after.textContent) return;
-  if (node.childNodes.length === 1 && node.firstChild.nodeType === 3 && after.firstChild) {
-    node.firstChild.data = after.textContent;
-  } else {
-    node.textContent = after.textContent;
-  }
+function replaceRenderedChildren(parent, rendered) {
+  const children = [...rendered.childNodes].map(createNode);
+  parent.replaceChildren(...children.map(child => child.node));
+  return children;
+}
+
+function patchTextChildren(parent, after) {
+  const live = [...parent.childNodes];
+  if (live.length !== after.childNodes.length) return replaceRenderedChildren(parent, after);
+  return [...after.childNodes].map((rendered, index) => {
+    const node = live[index];
+    if (node.nodeType !== rendered.nodeType) {
+      const replacement = createNode(rendered);
+      node.replaceWith(replacement.node);
+      return replacement;
+    }
+    if (node.nodeValue !== rendered.nodeValue) node.nodeValue = rendered.nodeValue;
+    return { node, rendered, children: [] };
+  });
 }
 
 function patchElement(child, after) {
   const { node, rendered: before } = child;
   patchAttributes(node, before, after);
   // Some controls update their own notices between renders.
-  if (before.childElementCount === 0 && after.childElementCount === 0 && before.textContent !== after.textContent) {
-    patchText(node, after);
-    child.children = [...after.childNodes].map((rendered, index) => ({ rendered, node: node.childNodes[index], children: [] }));
+  if (before.childElementCount === 0 && after.childElementCount === 0 && before.innerHTML !== after.innerHTML) {
+    child.children = patchTextChildren(node, after);
   } else {
     child.children = patchChildren(node, child.children, after);
   }
@@ -108,8 +119,7 @@ export function retainMarkup(host, surround = update => update()) {
         children = patchChildren(host, children, rendered);
         if (host.tagName === "SELECT" && previousValue !== rendered.value && host.value !== rendered.value) host.value = rendered.value;
       } else {
-        children = [...rendered.childNodes].map(createNode);
-        host.replaceChildren(...children.map(child => child.node));
+        children = replaceRenderedChildren(host, rendered);
       }
     });
     previousHtml = html;

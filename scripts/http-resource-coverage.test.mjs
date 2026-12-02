@@ -409,7 +409,7 @@ const sourceFingerprintParts = {
   // #1215 inboxView.js chatInBlock: the head Chat button reuses openEntry (markSeen + navigation); no RPC or mutation dispatch.
   "core/inboxView.js": ["78651a61", "b8fe0f1a", "67c72b04", "1d9c9134", "117ff605", "9aa9a1dc", "857308c9", "0e8a006a"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
-  "core/isolation.js": ["2becf05c", "02c33f24", "f1e49c0f", "0e67f9fe", "683390e1", "481b9425", "b546a360", "a4aacb7c"],
+  "core/isolation.js": ["7937201c", "a9e686f1", "866b744c", "3a04c5ce", "d3d746f0", "30d042cb", "9923ffa9", "dd558e5e"],
   "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],
   "core/modelCatalog.js": ["c293ea11", "fff0969f", "7852c8cd", "0c252f82", "fe666159", "95919417", "25a661ec", "c93fd9b4"],
   "core/navigationVisits.js": ["f8d32f7a", "6bf64af6", "81866475", "02ebd8fc", "3a0be61c", "c9f0d9f3", "e1cc0c06", "dd4dc05a"],
@@ -526,7 +526,7 @@ const sourceFingerprintParts = {
   // Retired-frame picker cleanup and committed navigation release only the project settings opening.
   // #1100 review: confirmation follows the saved delete mode and offers only available archive guidance.
   // #1100 gate follow-up: retain Danger zone for archive-only devices while keeping delete hidden.
-  "sheets/projectSettings.js": ["6bf18797", "3a8e8d18", "1f7ca852", "26f4216c", "5b03a905", "38be2dea", "189ee404", "2d726eb7"],
+  "sheets/projectSettings.js": ["9f75f155", "73be4046", "dbee5c6b", "3865ce6f", "c5fe8480", "ed266e46", "8adeaf72", "4aad204a"],
   "sheets/projectSources.js": ["a4f6f7f3", "6723c41a", "55fe0d44", "f6523ec9", "aafc77c8", "59c72d97", "0fe7e644", "87974ebe"],
   // #1065: sheet-owned in-flight state blocks duplicate Sync requests; the accepted callback, RPC method and selectors are unchanged.
   "sheets/sourceSyncControls.js": ["8f215033", "417602bf", "3912d17f", "203c35ff", "25b65bcb", "29ee8bd5", "fbb9c91d", "6b1c51fe"],

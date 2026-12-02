@@ -4,6 +4,7 @@
 use crate::api::ApiError;
 use crate::app::projects::ProjectSource;
 use crate::app::{AppState, ReadSubject};
+use crate::execution::AfterReply;
 use crate::run::StageProgress;
 use crate::workspace::Workspace;
 use crate::worktree::ExternalWorktree;
@@ -43,6 +44,10 @@ pub(in crate::app) struct ScopeReadContext {
     terminal_generation: u64,
     terminals: Arc<Vec<crate::app::runtime::sessions::ShellTabFact>>,
     projects: OrdMap<String, Arc<ProjectInput>>,
+    project_order: Arc<Vec<String>>,
+    state_root: Arc<PathBuf>,
+    registry_root: Arc<PathBuf>,
+    worktrees_root: Arc<PathBuf>,
     plan_projects: OrdMap<String, String>,
     workspaces: OrdMap<String, Arc<Workspace>>,
     runs: OrdMap<String, Arc<RunInput>>,
@@ -51,12 +56,17 @@ pub(in crate::app) struct ScopeReadContext {
     workspace_dependents: OrdMap<String, imbl::OrdSet<String>>,
     workspace_roots: OrdMap<PathBuf, imbl::OrdSet<String>>,
     workspace_canonical: OrdMap<String, PathBuf>,
+    workspace_directory_aliases: OrdMap<String, DirectoryAliases>,
 }
 
 pub(super) use capture::ScopePatch;
 
+type DirectoryAliases = Arc<Vec<(PathBuf, PathBuf)>>;
+
 struct ProjectInput {
+    name: String,
     path: PathBuf,
+    scratch_root: PathBuf,
     is_git: bool,
     base_branch: String,
     sources: Vec<ProjectSource>,
@@ -66,6 +76,7 @@ struct ProjectInput {
 
 #[derive(Clone)]
 struct RunInput {
+    name: String,
     plan_id: Option<String>,
     created_at: String,
     workspace_id: Option<String>,
@@ -131,8 +142,10 @@ enum Binding {
     },
 }
 
+type ScopeWork = dyn FnOnce(&mut AfterReply) -> Result<Value, ApiError> + Send;
+
 pub(in crate::app) struct ScopeReadJob {
-    work: Box<dyn FnOnce() -> Result<Value, ApiError> + Send>,
+    work: Box<ScopeWork>,
     fence: ScopeReadFence,
 }
 
@@ -142,22 +155,17 @@ impl ScopeReadJob {
         work: impl FnOnce() -> Result<Value, String> + Send + 'static,
     ) -> Self {
         Self {
-            work: Box::new(move || work().map_err(ApiError::classify)),
+            work: Box::new(move |_| work().map_err(ApiError::classify)),
             fence,
         }
     }
 
     fn terminal(
         fence: ScopeReadFence,
-        params: Value,
-        work: impl FnOnce() -> Result<Value, String> + Send + 'static,
+        work: impl FnOnce(&mut AfterReply) -> Result<Value, ApiError> + Send + 'static,
     ) -> Self {
         Self {
-            work: Box::new(move || {
-                work().map_err(|error| {
-                    crate::app::rpc::scoped_session_refusal("term.list", &params, error)
-                })
-            }),
+            work: Box::new(work),
             fence,
         }
     }
@@ -166,8 +174,16 @@ impl ScopeReadJob {
         self.fence.clone()
     }
 
+    #[cfg(test)]
     pub fn run(self) -> Result<Value, ApiError> {
-        (self.work)()
+        let mut after_reply = AfterReply::default();
+        let result = self.run_with_reply_work(&mut after_reply)?;
+        after_reply.start();
+        Ok(result)
+    }
+
+    pub fn run_with_reply_work(self, after_reply: &mut AfterReply) -> Result<Value, ApiError> {
+        (self.work)(after_reply)
     }
 }
 

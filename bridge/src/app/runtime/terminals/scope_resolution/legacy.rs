@@ -1,5 +1,7 @@
 //! Discover and prepare only the unregistered alias named by the selector.
-use super::{AppState, CapturedScope, ProbeKind, ProjectSource, ResolvedScope, ScopeUse};
+use super::{
+    AppState, CapturedScope, ProbeKind, ProjectSource, ResolvedScope, ScopeInputs, ScopeUse,
+};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -46,8 +48,16 @@ impl AdoptionSource {
 }
 
 impl Adoption {
-    pub(super) fn source_is_current(&self, app: &AppState, project: &str) -> bool {
-        self.source == project_source(app, project)
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(super) fn source_id(&self) -> &str {
+        &self.source.id
+    }
+
+    pub(super) fn source_is_current(&self, inputs: &impl ScopeInputs, project: &str) -> bool {
+        self.source == project_source(inputs, project)
     }
 
     pub(super) fn prepare(&self, project: &str, root: &Path) -> crate::workspace::Workspace {
@@ -63,10 +73,10 @@ impl Adoption {
     }
 }
 
-fn project_source(app: &AppState, id: &str) -> AdoptionSource {
+fn project_source(inputs: &impl ScopeInputs, id: &str) -> AdoptionSource {
     AdoptionSource::capture(
-        app.projects
-            .get(id)
+        inputs
+            .terminal_project(id)
             .and_then(|project| project.sources.first()),
     )
 }
@@ -83,42 +93,43 @@ pub(super) fn capture_external_discovery(
 }
 
 impl Discovery {
-    fn capture(app: &AppState, id: &str, project_id: Option<&str>) -> Self {
-        let projects = app
-            .projects
-            .iter()
-            .filter(|project| {
-                project_id.map_or(project.is_git && project.sources.len() == 1, |id| {
-                    id == project.id
-                })
-            })
-            .map(|project| DiscoveryProject {
-                id: project.id.clone(),
-                repo: project.repo_path.clone(),
-                legacy_root: app.project_worktrees_root(&project.id),
-                source: AdoptionSource::capture(project.sources.first()),
+    fn capture(inputs: &impl ScopeInputs, id: &str, project_id: Option<&str>) -> Self {
+        let roots = inputs.terminal_roots();
+        let projects = inputs
+            .terminal_project_ids()
+            .filter_map(|id| {
+                let project = inputs.terminal_project(id)?;
+                project_id
+                    .map_or(project.is_git && project.sources.len() == 1, |wanted| {
+                        wanted == id
+                    })
+                    .then(|| DiscoveryProject {
+                        id: id.into(),
+                        repo: project.root.to_owned(),
+                        legacy_root: roots.worktrees.join(id),
+                        source: AdoptionSource::capture(project.sources.first()),
+                    })
             })
             .collect();
-        let held_paths = app
-            .workspaces
-            .list(None)
-            .into_iter()
+        let held_paths = inputs
+            .terminal_workspaces()
             .flat_map(|workspace| {
-                std::iter::once(workspace.root.clone()).chain(
+                std::iter::once(workspace.root.as_path()).chain(
                     workspace
                         .directories
                         .iter()
-                        .map(|directory| directory.path.clone()),
+                        .map(|directory| directory.path.as_path()),
                 )
             })
-            .chain(app.runs.values().map(|run| run.worktree.path.clone()))
+            .chain(inputs.terminal_run_roots())
+            .map(Path::to_owned)
             .collect();
         Self {
             requested_id: id.into(),
             projects,
             held_paths,
-            state_root: app.state_root.clone(),
-            registry_root: app.workspaces.root().to_path_buf(),
+            state_root: roots.state.to_owned(),
+            registry_root: roots.registry.to_owned(),
         }
     }
 
@@ -141,21 +152,20 @@ impl Discovery {
         &self,
         current: &Self,
         scope: &ResolvedScope,
-        app: &AppState,
+        inputs: &impl ScopeInputs,
     ) -> bool {
         let project = self.project(&scope.project_id);
         project.is_some()
             && project == current.project(&scope.project_id)
             && self.state_root == current.state_root
             && self.registry_root == current.registry_root
-            && !current.held_paths.iter().any(|path| {
-                *path == scope.raw_root || app.cached_snapshot_root(path) == scope.terminal.root
-            })
+            && !current.held_paths.contains(&scope.raw_root)
+            && !inputs.terminal_holds_root(&current.held_paths, &scope.terminal.root)
     }
 
-    pub(super) fn source_is_current(&self, app: &AppState, project: &str) -> bool {
+    pub(super) fn source_is_current(&self, inputs: &impl ScopeInputs, project: &str) -> bool {
         self.project(project)
-            .is_some_and(|input| input.source == project_source(app, project))
+            .is_some_and(|input| input.source == project_source(inputs, project))
     }
 
     fn project(&self, id: &str) -> Option<&DiscoveryProject> {
@@ -196,56 +206,56 @@ impl Discovery {
     }
 }
 
-pub(super) fn capture_legacy_workspace(app: &AppState, id: &str) -> Result<CapturedScope, String> {
-    let mut captured = if let Some(project) = id
+pub(super) fn capture_legacy_workspace(
+    inputs: &impl ScopeInputs,
+    id: &str,
+) -> Result<CapturedScope, String> {
+    let run = inputs.terminal_run(id);
+    let mut captured = if let Some((project_id, project)) = id
         .strip_prefix("legacy-")
-        .and_then(|id| app.projects.get(id))
-        .filter(|project| project.sources.len() == 1)
+        .and_then(|id| inputs.terminal_project(id).map(|project| (id, project)))
+        .filter(|(_, project)| project.sources.len() == 1)
     {
-        CapturedScope::new(&project.id, &project.repo_path, ProbeKind::Workspace)
-    } else if let Some(run) = app.runs.get(id) {
-        let project = app.projects.project_id_of(id).unwrap_or_default();
-        let mut captured = CapturedScope::new(project, &run.worktree.path, ProbeKind::Workspace);
-        if let Some(project) = app.projects.get(project) {
-            captured
-                .denied_roots
-                .push(crate::app::projects::scratch_dir_for_project(
-                    &app.state_root,
-                    project,
-                ));
-        }
-        if run.worktree.base_branch.is_empty() {
-            captured.denied_roots.extend(
-                app.workspaces
-                    .list(None)
-                    .into_iter()
-                    .map(|workspace| workspace.root.clone()),
-            );
-        }
-        captured
+        CapturedScope::new(project_id, project.root, ProbeKind::Workspace)
+    } else if let Some(run) = &run {
+        capture_run_workspace(inputs, run)
     } else if crate::worktree::is_checkout_id(id) {
         let mut captured = CapturedScope::new("", Path::new(""), ProbeKind::Workspace);
-        captured.discovery = Some(Discovery::capture(app, id, None));
+        captured.discovery = Some(Discovery::capture(inputs, id, None));
         captured
     } else {
         return Err(format!("unknown workspace_id: {id}"));
     };
     captured.workspace_id = Some(id.into());
     if captured.discovery.is_none() {
-        let project = app.projects.get(&captured.project_id);
-        let name = app
-            .runs
-            .get(id)
-            .map(|run| run.worktree.name.clone())
-            .or_else(|| project.map(|project| project.name.clone()))
-            .unwrap_or_else(|| id.into());
+        let project = inputs.terminal_project(&captured.project_id);
+        let name = run
+            .as_ref()
+            .map(|run| run.name)
+            .or_else(|| project.as_ref().map(|project| project.name))
+            .unwrap_or(id);
         captured.adoption = Some(Adoption {
-            registry_root: app.workspaces.root().to_path_buf(),
+            registry_root: inputs.terminal_roots().registry.to_owned(),
             id: id.into(),
-            name,
-            source: project_source(app, &captured.project_id),
-            is_git: app.runs.contains_key(id) || project.is_some_and(|project| project.is_git),
+            name: name.into(),
+            source: project_source(inputs, &captured.project_id),
+            is_git: run.is_some() || project.is_some_and(|project| project.is_git),
         });
     }
     Ok(captured)
+}
+
+fn capture_run_workspace(inputs: &impl ScopeInputs, run: &super::ScopeRun<'_>) -> CapturedScope {
+    let mut captured = CapturedScope::new(run.project_id, run.root, ProbeKind::Workspace);
+    captured
+        .denied_roots
+        .extend(inputs.terminal_scratch_root(run.project_id));
+    if run.base_branch.is_empty() {
+        captured.denied_roots.extend(
+            inputs
+                .terminal_workspaces()
+                .map(|workspace| workspace.root.clone()),
+        );
+    }
+    captured
 }

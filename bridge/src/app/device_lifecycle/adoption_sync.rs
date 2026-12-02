@@ -5,35 +5,51 @@ use crate::store::{sync, StoreWriter};
 use crate::timing::FrameTimer;
 use std::sync::{Arc, Mutex};
 
-type RegistryFence = (i64, Vec<(String, String, i64)>);
-
-pub(in crate::app) struct AdoptionSync<'a> {
-    state: &'a Arc<Mutex<AppState>>,
-    timer: &'a FrameTimer,
-    writer: StoreWriter,
-    active: bool,
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::app) enum AdoptionPhase {
+    Marker,
+    Reconcile,
+    Settled,
 }
 
-impl<'a> AdoptionSync<'a> {
+#[cfg(test)]
+pub(in crate::app) type AdoptionObserver = Arc<dyn Fn(AdoptionPhase) + Send + Sync>;
+
+type RegistryFence = (i64, Vec<(String, String, i64)>);
+
+pub(in crate::app) struct AdoptionSync {
+    state: Arc<Mutex<AppState>>,
+    clock: Arc<crate::timing::FrameClock>,
+    writer: StoreWriter,
+    active: bool,
+    #[cfg(test)]
+    observer: Option<AdoptionObserver>,
+}
+
+impl AdoptionSync {
     pub(in crate::app) fn prepare(
-        state: &'a Arc<Mutex<AppState>>,
-        timer: &'a FrameTimer,
+        state: &Arc<Mutex<AppState>>,
+        timer: &FrameTimer,
     ) -> Result<Option<Self>, String> {
-        let writer = {
+        let sync = {
             let mut app = timer.lock(state);
             let Some(store) = &app.store else {
                 return Ok(None);
             };
             let writer = store.writer();
             app.active_device_registry_jobs += 1;
-            writer
+            Self {
+                state: Arc::clone(state),
+                clock: Arc::clone(timer.clock()),
+                writer,
+                active: true,
+                #[cfg(test)]
+                observer: app.terminal_adoption_observer.clone(),
+            }
         };
-        let sync = Self {
-            state,
-            timer,
-            writer,
-            active: true,
-        };
+        #[cfg(test)]
+        sync.observe(AdoptionPhase::Marker);
         sync.mark()?;
         Ok(Some(sync))
     }
@@ -44,28 +60,48 @@ impl<'a> AdoptionSync<'a> {
             .map_err(|error| format!("could not persist sync marker: {error}"))
     }
 
+    pub(in crate::app) fn note_dirty(&self, app: &AppState) {
+        app.note_device_lifecycle_dirty();
+    }
+
     pub(in crate::app) fn finish(mut self) {
+        let timer = self.clock.frame("device.registry_adoption");
+        let state = Arc::clone(&self.state);
         {
-            let mut app = self.timer.lock(self.state);
-            app.note_device_lifecycle_dirty();
+            let mut app = timer.lock(&state);
             if !self.can_publish(&app) {
                 self.release(&mut app);
                 return;
             }
         }
-        if let Err(error) = self.reconcile() {
+        #[cfg(test)]
+        self.observe(AdoptionPhase::Reconcile);
+        if let Err(error) = self.reconcile(&state, &timer) {
             eprintln!("device sync reconciliation: {error}");
+        }
+        #[cfg(test)]
+        self.observe(AdoptionPhase::Settled);
+    }
+
+    #[cfg(test)]
+    fn observe(&self, phase: AdoptionPhase) {
+        if let Some(observer) = &self.observer {
+            observer(phase);
         }
     }
 
-    fn reconcile(&mut self) -> Result<(), String> {
+    fn reconcile(
+        &mut self,
+        state: &Arc<Mutex<AppState>>,
+        timer: &FrameTimer,
+    ) -> Result<(), String> {
         loop {
             let Some((generation, markers)) = self.writer_fence()? else {
                 self.mark()?;
                 continue;
             };
             let (snapshot, revision) = {
-                let mut app = self.timer.lock(self.state);
+                let mut app = timer.lock(state);
                 if !self.can_publish(&app) {
                     self.release(&mut app);
                     return Ok(());
@@ -90,7 +126,7 @@ impl<'a> AdoptionSync<'a> {
                     false
                 }
             };
-            if self.settle(published, revision) {
+            if self.settle(&mut timer.lock(state), published, revision) {
                 return Ok(());
             }
         }
@@ -115,14 +151,13 @@ impl<'a> AdoptionSync<'a> {
         app.can_reconcile_device_lifecycle(1) && !app.secret_membership_dirty.get()
     }
 
-    fn settle(&mut self, published: bool, revision: u64) -> bool {
-        let mut app = self.timer.lock(self.state);
+    fn settle(&mut self, app: &mut AppState, published: bool, revision: u64) -> bool {
         if published && app.device_lifecycle_revision.get() == revision {
             app.device_lifecycle_dirty.set(false);
-        } else if self.can_publish(&app) {
+        } else if self.can_publish(app) {
             return false;
         }
-        self.release(&mut app);
+        self.release(app);
         true
     }
 
@@ -132,11 +167,11 @@ impl<'a> AdoptionSync<'a> {
     }
 }
 
-impl Drop for AdoptionSync<'_> {
+impl Drop for AdoptionSync {
     fn drop(&mut self) {
         if self.active {
-            let mut app = self
-                .state
+            let state = Arc::clone(&self.state);
+            let mut app = state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.release(&mut app);

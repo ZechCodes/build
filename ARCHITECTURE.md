@@ -607,7 +607,8 @@ Task identity/done-at backfills and cursor key creation happen before reader
 admission; task reads retain pure derived fallbacks for older records.
 Parked-project revival, legacy workspace adoption, manifest refresh, board
 attention and cache/sweep work run during initial warming and from lifecycle
-or periodic producers. Published list/detail reads do none of that work.
+or periodic producers. Published list/detail replies do not wait on this work. An observation of an
+unregistered terminal workspace can queue adoption after its reply.
 
 `timing.rs::FrameClock` exposes per-method `queued`, `lock_wait` and `held`
 aggregates through `bridge.stats`: each has `count`, `sum_ms`, `p50_ms`,
@@ -2394,12 +2395,24 @@ source folder, naming their IDs. Create and move/remove admission run under
 the app lock. All four terminal verbs probe physical scope paths outside it,
 as does PTY spawn. Primary and scanned external lists retain the stored path
 if canonicalization fails. Workspace and explicit source scopes require a
-canonical root, and run scopes require the checkout to exist. A pending spawn
-holds its checkout and source location until registration or child retirement. The existing Updating reservation blocks shell starts and source
-removal throughout deferred source update work and settlement. Reserve and
-commit guards recheck project deletion; deletion refuses while that project's
-shell spawn is pending and collects its registered shells for retirement,
-even when their original source folders survive deletion.
+canonical root, and run scopes require the checkout to exist. Attach and close
+with an explicit project and worktree claim a background rescan on a cache
+miss. A pending spawn holds its checkout and source location until registration
+or child retirement. The existing Updating reservation blocks shell starts and
+source removal throughout deferred source update work and settlement. Reserve
+and commit guards recheck project deletion. Deletion refuses while that
+project's shell spawn is pending and collects its registered shells for
+retirement, even when their original source folders survive deletion.
+
+An unregistered legacy workspace list uses published scope inputs to find
+the candidate checkout, probes its canonical root, and filters published
+shell rows by that root. It takes no application
+guard and waits on no SQLite work. After the reply is queued, a single-flight
+job for the alias revalidates the scope, writes the registry dirty marker,
+and installs the alias under a memory-only guard. Create, attach, and close
+persist the marker before committing a legacy alias. All four schedule fenced
+registry reconciliation after the reply, with SQLite outside the app guard.
+
 Label changes leave live shells alone. These holds
 keep the source's membership/location consistent; they do not restrict shell
 commands or serialize them with Git/base sync. Worker holds also permit

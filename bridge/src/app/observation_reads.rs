@@ -12,7 +12,7 @@ pub(in crate::app) mod capture_metrics;
 use super::read_view::ReadViewSlot;
 use super::AppState;
 use crate::api::{self, ApiError};
-use crate::carrier::PreparedObservation;
+use crate::execution::{AfterReply, FrameReply, PreparedObservation};
 use crate::store::{ReadConnection, ReadTransaction};
 use crate::transport::Frame;
 use serde_json::{json, Value};
@@ -147,8 +147,22 @@ impl ObservationService {
         self
     }
 
+    #[cfg(test)]
+    pub fn prepare(
+        &self,
+        frame: Frame,
+        connection: Option<ReadConnection>,
+    ) -> crate::carrier::PreparedObservation {
+        let job = self.prepare_reply(frame, connection);
+        Box::new(move || job().into_payload())
+    }
+
     /// SQL preparation ends here. The returned closure owns no read connection.
-    pub fn prepare(&self, frame: Frame, connection: Option<ReadConnection>) -> PreparedObservation {
+    pub fn prepare_reply(
+        &self,
+        frame: Frame,
+        connection: Option<ReadConnection>,
+    ) -> PreparedObservation {
         let id = frame.payload.get("id").cloned().unwrap_or(Value::Null);
         let method = frame.payload["method"].as_str().unwrap_or("").to_owned();
         let params = frame
@@ -173,9 +187,8 @@ impl ObservationService {
         );
         let service = self.clone();
         Box::new(move || {
-            api::reply(
-                id,
-                prepared.and_then(|(job, fence, _lease)| {
+            FrameReply::capture(|after_reply| {
+                let result = prepared.and_then(|(job, fence, _lease)| {
                     let result = trace_phase!(
                         &service.clock,
                         &observed,
@@ -187,7 +200,7 @@ impl ObservationService {
                                 if let Some(gate) = &service.gate {
                                     gate.arrive();
                                 }
-                                job.run()
+                                job.run_with_reply_work(after_reply)
                             }
                             Job::Mixed(job) => job.run(),
                             Job::Github(github) => github
@@ -218,8 +231,12 @@ impl ObservationService {
                                 )
                             })
                     )
-                }),
-            )
+                });
+                if result.is_err() {
+                    *after_reply = AfterReply::default();
+                }
+                api::reply(id, result)
+            })
         })
     }
 

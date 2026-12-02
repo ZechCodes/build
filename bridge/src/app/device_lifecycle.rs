@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 mod adoption_sync;
 pub(in crate::app) use adoption_sync::AdoptionSync;
+#[cfg(test)]
+pub(in crate::app) use adoption_sync::{AdoptionObserver, AdoptionPhase};
 
 impl AppState {
     pub(in crate::app) fn mark_device_lifecycle_dirty(&self) -> Result<(), String> {

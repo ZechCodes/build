@@ -66,6 +66,7 @@ impl ObservationPatch {
         if previous.scopes.contains_project(id) != app.projects.get(id).is_some() {
             self.keys.insert(InputKey::ProjectOrder);
             self.mixed.project_topology(app);
+            self.scopes.project_topology(app);
         }
     }
     fn workspace(&mut self, app: &AppState, id: &str, previous: &ObservationContext) {

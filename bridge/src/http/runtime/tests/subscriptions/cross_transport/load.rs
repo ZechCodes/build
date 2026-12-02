@@ -100,18 +100,22 @@ fn load_handler(gates: &[Gate], completed: Arc<[AtomicUsize; 8]>) -> FrameHandle
         .iter()
         .map(|gate| gate.handler.clone())
         .collect::<Vec<_>>();
-    FrameHandler::new(FrameClock::new(), move |sender, frame, timer| {
-        if sender.session_id().starts_with("acceptance-rtc-") {
-            let batch = frame.payload["id"].as_u64().unwrap() as usize / RTC_SESSIONS;
-            let result = (handlers[batch].dispatch)(sender, frame, timer);
-            completed[batch].fetch_add(1, Ordering::SeqCst);
-            return result;
-        }
-        for sequence in 0..3 {
-            sender.push(json!({"type": "probe.cross_transport", "seq": sequence}));
-        }
-        json!({"id": frame.payload["id"], "ok": true, "result": {}})
-    })
+    FrameHandler::with_reply_work(
+        FrameClock::new(),
+        move |sender, frame, timer, after_reply| {
+            if sender.session_id().starts_with("acceptance-rtc-") {
+                let batch = frame.payload["id"].as_u64().unwrap() as usize / RTC_SESSIONS;
+                let result =
+                    handlers[batch].dispatch_with_reply_work(sender, frame, timer, after_reply);
+                completed[batch].fetch_add(1, Ordering::SeqCst);
+                return result;
+            }
+            for sequence in 0..3 {
+                sender.push(json!({"type": "probe.cross_transport", "seq": sequence}));
+            }
+            json!({"id": frame.payload["id"], "ok": true, "result": {}})
+        },
+    )
     .with_greeting_reads(
         |epoch| json!({"api_version": crate::api::API_VERSION, "bridge_epoch": epoch}),
     )

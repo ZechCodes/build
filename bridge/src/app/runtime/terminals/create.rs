@@ -4,6 +4,7 @@ use super::scope_resolution::{self, CapturedScope, ResolvedScope, ScopeUse, Sele
 use super::{require_shell_kind, shell_harness_spec, terminal_size};
 use super::{MAX_USER_TERMINALS, MOVED_TERMINAL_SOURCE, SHELL_TAB_KIND};
 use crate::app::{spawn_tab_pumps, AppState, SpawnClaimToken, Tab, TabKey};
+use crate::execution::AfterReply;
 use crate::harness::SessionOutput;
 use crate::timing::FrameTimer;
 use serde_json::{json, Value};
@@ -14,6 +15,7 @@ pub(super) fn create(
     sender: Option<&crate::execution::CallContext>,
     params: &Value,
     timer: &FrameTimer,
+    after_reply: &mut AfterReply,
 ) -> Result<Value, String> {
     require_shell_kind(params)?;
     let cols = params.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
@@ -51,34 +53,38 @@ pub(super) fn create(
     {
         return Err(MOVED_TERMINAL_SOURCE.into());
     }
-    let (pumps, attention_save) = scope_resolution::commit(state, timer, &resolved, |app| {
-        #[cfg(test)]
-        let _phase = crate::timing::phase_samples::phase("term.create.commit");
-        validate_identity(app, &selector, &captured, &resolved)?;
-        if sender.is_some_and(|sender| !sender.execution_is_live()) {
-            return Err("request authorization has ended".to_string());
-        }
-        let (tab, output) = opened
-            .0
-            .take()
-            .expect("an unpublished shell owns its child");
-        let pumps = app
-            .session_registry
-            .insert_shell(reserved.key.clone(), tab, output);
-        reserved.hold.settle(app);
-        resolved.install_adoption(app);
-        app.record_snapshot_root_observation(&resolved.raw_root, &resolved.terminal.root);
-        app.note_terminals_at(&reserved.key.root);
-        // Capture attention with registration, before a later close/removal
-        // can prune the owner and advance its durable-map epoch.
-        let attention_save = params
-            .get("workspace_id")
-            .or_else(|| params.get("run_id"))
-            .or_else(|| params.get("worktree_id"))
-            .and_then(Value::as_str)
-            .and_then(|owner| app.touch_terminal_attention(owner));
-        Ok((pumps, attention_save))
-    })?;
+    let ((pumps, attention_save), sync) =
+        scope_resolution::commit(state, timer, &resolved, |app| {
+            #[cfg(test)]
+            let _phase = crate::timing::phase_samples::phase("term.create.commit");
+            validate_identity(app, &selector, &captured, &resolved)?;
+            if sender.is_some_and(|sender| !sender.execution_is_live()) {
+                return Err("request authorization has ended".to_string());
+            }
+            let (tab, output) = opened
+                .0
+                .take()
+                .expect("an unpublished shell owns its child");
+            let pumps = app
+                .session_registry
+                .insert_shell(reserved.key.clone(), tab, output);
+            reserved.hold.settle(app);
+            resolved.install_adoption(app);
+            app.record_snapshot_root_observation(&resolved.raw_root, &resolved.terminal.root);
+            app.note_terminals_at(&reserved.key.root);
+            // Capture attention with registration, before a later close/removal
+            // can prune the owner and advance its durable-map epoch.
+            let attention_save = params
+                .get("workspace_id")
+                .or_else(|| params.get("run_id"))
+                .or_else(|| params.get("worktree_id"))
+                .and_then(Value::as_str)
+                .and_then(|owner| app.touch_terminal_attention(owner));
+            Ok((pumps, attention_save))
+        })?;
+    if let Some(sync) = sync {
+        after_reply.defer(move || sync.finish());
+    }
     if let Some(save) = attention_save {
         save.spawn();
     }

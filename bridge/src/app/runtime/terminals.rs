@@ -6,7 +6,7 @@ use crate::app::{
 };
 use crate::changes::{Kind, ANNOUNCED_EVENTS, MAX_BATCH_MS, MIN_BATCH_MS};
 use crate::encoding::b64decode;
-use crate::execution::CallContext as SessionSender;
+use crate::execution::{AfterReply, CallContext as SessionSender};
 use crate::models::AgentProvider;
 use crate::pty::HarnessSpec;
 use crate::screen::{AttachSnapshot, SnapshotTooLarge, TerminalHandle};
@@ -23,9 +23,9 @@ mod lookup;
 mod scope;
 mod scope_resolution;
 
-pub(in crate::app) use lookup::{list_unregistered_workspace, term_close};
+pub(in crate::app) use lookup::{adopt_listed_workspace, term_close};
 pub(in crate::app) use scope_resolution::{
-    CapturedScope, ScopeInputs, ScopeProject, ScopeUse, Selector,
+    CapturedScope, ScopeInputs, ScopeProject, ScopeRoots, ScopeRun, ScopeUse, Selector,
 };
 
 use scope::resolve_terminal_scope;
@@ -267,8 +267,9 @@ pub(in crate::app) fn term_create(
     sender: Option<&SessionSender>,
     params: &Value,
     timer: &FrameTimer,
+    after_reply: &mut AfterReply,
 ) -> Result<Value, String> {
-    create::create(state, sender, params, timer)
+    create::create(state, sender, params, timer, after_reply)
 }
 
 /// Attach this client to a tab by its wire id — `term-<n>` or
@@ -283,10 +284,11 @@ pub(in crate::app) fn term_attach(
     sender: &SessionSender,
     params: &Value,
     timer: &FrameTimer,
+    after_reply: &mut AfterReply,
 ) -> Result<Value, crate::api::ApiError> {
     let cols = params.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
     let rows = params.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16;
-    let attachment = lookup::attachment(state, sender, params, timer)?;
+    let attachment = lookup::attachment(state, sender, params, timer, after_reply)?;
     attach_to_tab(attachment, sender, cols, rows)
         .map_err(|error| crate::app::rpc::terminal_attach_refusal("term.attach", params, error))
 }

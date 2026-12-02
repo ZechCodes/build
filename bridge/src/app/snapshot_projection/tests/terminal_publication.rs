@@ -91,7 +91,14 @@ async fn assert_unpublished_terminal_pushes(case: Unpublished) {
     );
     let created = {
         let timer = clock.frame("term.create");
-        crate::app::runtime::terminals::term_create(&state, None, &selector, &timer).unwrap()
+        crate::app::runtime::terminals::term_create(
+            &state,
+            None,
+            &selector,
+            &timer,
+            &mut Default::default(),
+        )
+        .unwrap()
     };
     if !matches!(case, Unpublished::Initial) {
         state.lock().unwrap().publish_snapshot_projection();
@@ -112,6 +119,7 @@ async fn assert_unpublished_terminal_pushes(case: Unpublished) {
             &crate::execution::CallContext::detached("terminal-publication"),
             &json!({"term_id":created["term_id"]}),
             &timer,
+            &mut Default::default(),
         )
     };
     child.end();

@@ -393,11 +393,14 @@ fn exercise_stalled_probe(method: &'static str) {
         overlap.expect("the concurrent attach must finish before probe release")["ok"],
         true
     );
-    if method == "term.list" {
-        assert_eq!(reply["result"]["terminals"][0]["term_id"], term_id);
-    }
     let app = f.state.lock().unwrap();
-    assert!(app.workspaces.get(&workspace).is_some());
+    if method == "term.list" {
+        // The writer-hold regression checks the selected alias after the
+        // post-reply job installs it.
+        assert_eq!(reply["result"]["terminals"][0]["term_id"], term_id);
+    } else {
+        assert!(app.workspaces.get(&workspace).is_some());
+    }
     assert!(app.workspaces.get(&unrelated).is_none());
 }
 
@@ -465,3 +468,50 @@ async fn terminal_scope_probe_revalidates_source_before_attach_and_close() {
         assert_eq!(reply["error"], crate::app::MOVED_TERMINAL_SOURCE);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_scope_missed_attach_and_close_start_external_scans() {
+    for method in ["term.attach", "term.close"] {
+        let f = Fixture::new();
+        let project = &f.projects[0];
+        let shell = call(&f.handler, "term.create", json!({"project_id": project}));
+        assert_eq!(shell["ok"], true, "{shell}");
+        let (gate, held) = OffLockGate::new();
+        let scan = crate::app::DiffCacheKey::ExternalScan(project.clone());
+        {
+            let mut app = f.state.lock().unwrap();
+            app.clear_external_scan_for_test(project);
+            let scan = scan.clone();
+            app.diff_compute_observer = Some(Arc::new(move |key| {
+                if *key == scan {
+                    gate.arrive();
+                }
+            }));
+        }
+        let reply = call(
+            &f.handler,
+            method,
+            json!({
+                "term_id": shell["result"]["term_id"],
+                "project_id": project,
+                "worktree_id": "checkout-missing",
+            }),
+        );
+        if method == "term.attach" || reply["ok"] != true {
+            f.close(&shell);
+        }
+        assert_eq!(reply["ok"], false, "{method}: {reply}");
+        assert!(
+            reply["error"]
+                .as_str()
+                .unwrap()
+                .contains("scan now running"),
+            "{reply}"
+        );
+        held.wait_for_arrival();
+        assert!(f.state.lock().unwrap().diff_refresh_is_running(&scan));
+        held.release();
+    }
+}
+
+mod legacy_adoption;

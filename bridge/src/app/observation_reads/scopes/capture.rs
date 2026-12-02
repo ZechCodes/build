@@ -13,7 +13,9 @@ pub(in crate::app::observation_reads) struct ScopePatch {
     projects: BTreeMap<String, Option<Arc<ProjectInput>>>,
     workspaces: BTreeMap<String, Option<Arc<Workspace>>>,
     order: Option<Vec<String>>,
+    project_order: Option<Arc<Vec<String>>>,
     workspace_roots: BTreeMap<String, Option<PathBuf>>,
+    workspace_directory_aliases: BTreeMap<String, Option<DirectoryAliases>>,
 }
 
 fn project(app: &AppState, id: &str) -> Option<Arc<ProjectInput>> {
@@ -22,7 +24,9 @@ fn project(app: &AppState, id: &str) -> Option<Arc<ProjectInput>> {
     let project = app.projects.get(id)?;
     let scan = app.board.diff().external_scan(id);
     Some(Arc::new(ProjectInput {
+        name: project.name.clone(),
         path: project.repo_path.clone(),
+        scratch_root: crate::app::projects::scratch_dir_for_project(&app.state_root, project),
         is_git: project.is_git,
         base_branch: project.base_branch.clone(),
         sources: project.sources.clone(),
@@ -45,6 +49,7 @@ fn run(app: &AppState, id: &str) -> Option<Arc<RunInput>> {
         })
         .flatten();
     Some(Arc::new(RunInput {
+        name: run.worktree.name.clone(),
         plan_id: run.run.plan_id.as_ref().map(|id| id.0.clone()),
         created_at: app
             .board
@@ -100,13 +105,33 @@ impl ScopePatch {
         super::super::capture_metrics::record("scope_workspace", id);
         self.workspaces
             .insert(id.into(), app.workspaces.get(id).cloned().map(Arc::new));
-        self.workspace_roots.insert(
-            id.into(),
-            app.workspaces
-                .get(id)
-                .map(|workspace| app.snapshot_root(&workspace.root)),
-        );
+        if let Some(workspace) = app.workspaces.get(id) {
+            self.workspace_roots
+                .insert(id.into(), Some(app.snapshot_root(&workspace.root)));
+            let aliases = workspace
+                .directories
+                .iter()
+                .filter_map(|directory| {
+                    let canonical = app.cached_snapshot_root(&directory.path);
+                    (canonical != directory.path).then(|| (directory.path.clone(), canonical))
+                })
+                .collect::<Vec<_>>();
+            self.workspace_directory_aliases
+                .insert(id.into(), (!aliases.is_empty()).then(|| Arc::new(aliases)));
+        } else {
+            self.workspace_roots.insert(id.into(), None);
+            self.workspace_directory_aliases.insert(id.into(), None);
+        }
     }
+    pub fn project_topology(&mut self, app: &AppState) {
+        self.project_order = Some(Arc::new(
+            app.projects
+                .iter()
+                .map(|project| project.id.clone())
+                .collect(),
+        ));
+    }
+
     pub fn topology(&mut self, app: &AppState) {
         self.order = Some(
             app.runs
@@ -138,7 +163,13 @@ impl ScopeReadContext {
             patch.plan_project(app, owner);
         }
         patch.topology(app);
-        let mut context = Self::default();
+        patch.project_topology(app);
+        let mut context = Self {
+            state_root: Arc::new(app.state_root.clone()),
+            registry_root: Arc::new(app.workspaces.root().to_owned()),
+            worktrees_root: Arc::new(app.worktrees_root.clone()),
+            ..Self::default()
+        };
         context.apply(&patch);
         context
     }
@@ -287,12 +318,18 @@ impl ScopeReadContext {
             }
             replace(&mut self.workspaces, id, row);
         }
+        for (id, aliases) in &patch.workspace_directory_aliases {
+            replace(&mut self.workspace_directory_aliases, id, aliases);
+        }
     }
 
     pub(in crate::app::observation_reads) fn apply(&mut self, patch: &ScopePatch) {
         if let Some((generation, terminals)) = &patch.terminals {
             self.terminal_generation = *generation;
             self.terminals = terminals.clone();
+        }
+        if let Some(order) = &patch.project_order {
+            self.project_order = order.clone();
         }
         for (id, row) in &patch.projects {
             replace(&mut self.projects, id, row);

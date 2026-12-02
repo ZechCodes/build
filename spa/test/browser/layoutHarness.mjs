@@ -71,11 +71,11 @@ export async function withLayoutPage(check, options = {}) {
 }
 
 /** Register one session for a Vitest file while it collects its cases. */
-export async function useLayoutSession(plugins = []) {
+export async function useLayoutSession(plugins = [], moduleGroups = []) {
   // Standalone capture scripts import this harness without a Vitest runner.
   const { afterAll, beforeAll } = await import("vitest");
   let session;
-  beforeAll(async () => { session = await openLayoutSession({ plugins }); }, 30_000);
+  beforeAll(async () => { session = await openLayoutSession({ plugins, moduleGroups }); }, 30_000);
   afterAll(() => session?.close());
   return { withPage: (check, options) => session.withPage(check, options) };
 }
@@ -144,13 +144,14 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
       // proxy or retained APIResponse bodies. Host network notifications can
       // cancel Chromium's loopback module graph even when the server is healthy.
       await page.context().route(`http://127.0.0.1:${port}/**`, async (route) => {
-        if (route.request().resourceType() === "document") {
+        const request = route.request();
+        const url = request.url();
+        const asset = bundle?.assets.get(new URL(url).pathname);
+        if (asset) return route.fulfill(asset);
+        if (request.resourceType() === "document") {
           return route.fulfill({ contentType: "text/css; charset=utf-8", body: "" });
         }
-        if (route.request().resourceType() !== "script") return route.continue();
-        const url = route.request().url();
-        const script = bundle?.scripts.get(new URL(url).pathname);
-        if (script !== undefined) return route.fulfill({ contentType: "text/javascript", body: script });
+        if (request.resourceType() !== "script") return route.continue();
         let result;
         try {
           result = await server.environments.client.transformRequest(moduleRequestUrl(url, basePath));

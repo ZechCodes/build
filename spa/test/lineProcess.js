@@ -32,8 +32,23 @@ async function groupGone(leader) {
   return !signalGroup(leader, 0);
 }
 
+/** Own every descendant of a detached test child. */
+export function ownProcessGroup(child) {
+  const orphaned = () => signalGroup(child.pid, "SIGKILL");
+  if (child.pid) process.once("exit", orphaned);
+  return async () => {
+    process.removeListener("exit", orphaned);
+    if (!child.pid) return;
+    signalGroup(child.pid, "SIGTERM");
+    if (await groupGone(child.pid)) return;
+    signalGroup(child.pid, "SIGKILL");
+    if (!(await groupGone(child.pid))) throw new Error(`${child.spawnfile} left processes behind in group ${child.pid}`);
+  };
+}
+
 export function startLineProcess(command, args, { cwd, onLine = () => false } = {}) {
   const child = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  const stopGroup = ownProcessGroup(child);
   // What it said, kept for failure messages only.
   let said = "";
   const hear = (text) => { said = `${said}${text}`.slice(-4000); };
@@ -54,9 +69,6 @@ export function startLineProcess(command, args, { cwd, onLine = () => false } = 
   // long after it has failed. A moment first for what it said on the way out.
   child.on("exit", (code, signal) => setTimeout(() => endedWith(code, signal), EXIT_SETTLE_MS));
   child.on("close", endedWith);
-  // A worker that exits under a test still takes the group with it.
-  const orphaned = () => signalGroup(child.pid, "SIGKILL");
-  if (child.pid) process.once("exit", orphaned);
 
   readline.createInterface({ input: child.stdout }).on("line", (text) => {
     let line;
@@ -95,7 +107,7 @@ export function startLineProcess(command, args, { cwd, onLine = () => false } = 
       };
       const timer = setTimeout(() => {
         waiters.delete(waiter);
-        waiter.fail(new Error(`${command} did not answer:\n${said}`));
+        waiter.fail(new Error(`${[command, ...args].join(" ")} did not answer within its ${waitMs} ms subprocess budget:\n${said}`));
       }, waitMs);
       waiters.add(waiter);
       signal?.addEventListener("abort", abort, { once: true });
@@ -106,13 +118,8 @@ export function startLineProcess(command, args, { cwd, onLine = () => false } = 
 
   /** Stop the child and everything it started, and wait until they have gone. */
   const stop = async () => {
-    process.removeListener("exit", orphaned);
     child.stdin.end();
-    if (!child.pid) return;
-    signalGroup(child.pid, "SIGTERM");
-    if (await groupGone(child.pid)) return;
-    signalGroup(child.pid, "SIGKILL");
-    if (!(await groupGone(child.pid))) throw new Error(`${command} left processes behind in group ${child.pid}`);
+    await stopGroup();
   };
 
   return { child, next, send, stop };

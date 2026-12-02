@@ -11,9 +11,9 @@
 // cache over fake-indexeddb. Only the device registry and the route are held
 // here — which session this device is on is what a reconnect changes.
 
-import { resolve } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { BRIDGE_FIXTURE_TEST_MS, BRIDGE_FIXTURE_WAIT_MS, bridgeFixtureRoot } from "./bridgeFixture.js";
 import { startLineProcess } from "./lineProcess.js";
 
 globalThis.indexedDB = new IDBFactory();
@@ -39,13 +39,12 @@ const changeEvents = await import("../src/core/changeEvents.js");
 const sync = await import("../src/core/cacheSync.js");
 
 const DEVICE = "dev-1";
-const bridgeRoot = resolve(process.cwd(), "../bridge");
 
 /** The bridge process and the one JSON line protocol it speaks. The first
  *  run builds it, which is what the long wait for `ready` is for. */
 function startBridge() {
   const running = startLineProcess("cargo", ["run", "-q", "--example", "session_bridge"], {
-    cwd: bridgeRoot,
+    cwd: bridgeFixtureRoot,
     onLine: (line) => {
       if (!(line.session && line.frame?.type === "changes")) return false;
       // A push, at whichever session is this device's now.
@@ -101,8 +100,8 @@ let ready;
 
 beforeAll(async () => {
   bridge = startBridge();
-  ready = await bridge.next((line) => line.ready, 600_000);
-}, 610_000);
+  ready = await bridge.next((line) => line.ready, BRIDGE_FIXTURE_WAIT_MS);
+}, BRIDGE_FIXTURE_TEST_MS);
 
 afterAll(async () => {
   sync.stopCacheSync();

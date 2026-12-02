@@ -12,24 +12,18 @@
 // holds the real subscription, its `tasks` applier re-reads the list into
 // the real cache, and the mounted rail paints from that cache. The session's
 // `call` answers with the bridge's own recorded answers for the current step.
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { BRIDGE_FIXTURE_TEST_MS, runBridgeProbe } from "./bridgeFixture.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 
-const bridgeRoot = resolve(process.cwd(), "../bridge");
-const probeBinary = process.env.BRIDGE_INBOX_PROBE_BIN;
-const probeArgs = probeBinary
-  ? ["watched_task_inbox_wire_probe", "--nocapture"]
-  : ["test", "--lib", "watched_task_inbox_wire_probe", "--", "--nocapture"];
-
-function runProbe() {
-  const output = execFileSync(probeBinary || "cargo", probeArgs, {
-    cwd: bridgeRoot, encoding: "utf8", timeout: 900_000, maxBuffer: 20 * 1024 * 1024,
+async function runProbe() {
+  const output = await runBridgeProbe("watched_task_inbox_wire_probe", {
+    binary: process.env.BRIDGE_INBOX_PROBE_BIN,
   });
   const encoded = output.match(/WATCHED_TASK_INBOX_WIRE=(\{[^\r\n]+\})/)?.[1];
   if (!encoded) throw new Error(`the probe printed no wire:\n${output.slice(-2000)}`);
@@ -78,7 +72,7 @@ async function reach(step) {
 }
 
 beforeAll(async () => {
-  wire = runProbe();
+  wire = await runProbe();
   for (const kase of [wire.review, wire.comment]) await reach({ ...kase.steps[0], events: [] });
   document.body.innerHTML = bodyHtml;
   const { App } = await import("../src/app.js");
@@ -107,7 +101,7 @@ beforeAll(async () => {
   await vi.waitFor(() => expect(asked.some((one) => one.method === "changes.subscribe"
     && one.params.subscription_id === wire.subscription_id)).toBe(true), WAIT);
   await changeEvents.subscriptionsSettled();
-}, 930_000);
+}, BRIDGE_FIXTURE_TEST_MS);
 
 afterAll(() => {
   modules?.inboxView.unmountInboxList();

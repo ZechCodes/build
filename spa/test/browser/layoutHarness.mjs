@@ -1,15 +1,16 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer, searchForWorkspaceRoot } from "vite";
 import { chromiumExecutable } from "./chromiumExecutable.mjs";
 
-const spaRoot = fileURLToPath(new URL("../../", import.meta.url));
-const transportSource = fileURLToPath(new URL("../../../transport/js/src/", import.meta.url));
+const fixtureDir = dirname(fileURLToPath(import.meta.url));
+const spaRoot = resolve(fixtureDir, "../..");
+const transportSource = resolve(spaRoot, "../transport/js/src");
 // The fonts every check measures in, whatever the machine's defaults (fonts.conf).
-const pinnedFonts = fileURLToPath(new URL("./fonts.conf", import.meta.url));
+const pinnedFonts = join(fixtureDir, "fonts.conf");
 
 function moduleRequestUrl(requestUrl, basePath) {
   const url = new URL(requestUrl);
@@ -30,22 +31,35 @@ async function launchChromium() {
   return chromium.launch(await chromiumOptions());
 }
 
-let acquireFileBrowser;
+let fileFixtures;
 
-/** An isolated Vitest file can reuse one local driver and browser. Every page
- * still starts in its own browser context. */
-export function retainLayoutBrowserForFile() {
-  let launched;
-  acquireFileBrowser = () => launched ??= launchChromium();
+/** An isolated file can reuse a browser and the unconfigured Vite server.
+ * Each check still starts with its own browser context. */
+export function retainLayoutFixturesForFile() {
+  let browser;
+  let session;
+  fileFixtures = {
+    browser: () => browser ??= launchChromium(),
+    session: () => session ??= openLayoutSession(),
+  };
   return async () => {
-    acquireFileBrowser = undefined;
-    const browser = await launched?.catch(() => null);
-    await browser?.close();
+    fileFixtures = undefined;
+    try {
+      const fixture = await session?.catch(() => null);
+      await fixture?.close();
+    } finally {
+      const launched = await browser?.catch(() => null);
+      await launched?.close();
+    }
   };
 }
 
 /** Run a real Chromium layout check with a fresh browser context. */
 export async function withLayoutPage(check, options = {}) {
+  if (fileFixtures && !options.plugins?.length) {
+    const session = await fileFixtures.session();
+    return session.withPage(check, options);
+  }
   const session = await openLayoutSession(options);
   try {
     return await session.withPage(check, options);
@@ -58,7 +72,7 @@ export async function withLayoutPage(check, options = {}) {
  * its own context, storage and instances of the client modules. Standalone
  * sessions own their browser. Vitest keeps one local browser per test file. */
 export async function openLayoutSession({ plugins = [] } = {}) {
-  const borrowBrowser = acquireFileBrowser;
+  const borrowBrowser = fileFixtures?.browser;
   // Browser suites start Vite servers in parallel. Each optimizer must own its
   // cache or another server can replace dependency files mid-import.
   const cacheDir = await mkdtemp(join(tmpdir(), "build-layout-vite-"));

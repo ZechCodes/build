@@ -1,28 +1,20 @@
 // @vitest-environment jsdom
 // The wire source is a Rust FrameHandler test, not a hand-written JS status.
 // It performs a real RPC, decrypts the resulting push, and prints both frames.
-import { execFileSync } from "node:child_process";
-import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { bridgeUpdateAddress } from "../src/core/bridgeUpdates.js";
 import { dispatchChangeEvent } from "../src/core/changeEvents.js";
 import { readCached, wipeCache } from "../src/core/localCache.js";
 import { mountBridgeUpdatePanel } from "../src/core/bridgeUpdatePanel.js";
+import { BRIDGE_FIXTURE_TEST_MS, runBridgeProbe } from "./bridgeFixture.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 
-const bridgeRoot = resolve(process.cwd(), "../bridge");
-const probeBinary = process.env.BRIDGE_UPDATE_PROBE_BIN;
-const probeCommand = probeBinary || "cargo";
-const probeArgs = probeBinary
-  ? ["update_status_rpc_push_probe", "--nocapture"]
-  : ["test", "--lib", "update_status_rpc_push_probe", "--", "--nocapture"];
-
 it("carries a real Rust update RPC and decrypted push into the cached settings panel", async () => {
-  const output = execFileSync(probeCommand, probeArgs, {
-    cwd: bridgeRoot, encoding: "utf8", timeout: 900_000, maxBuffer: 20 * 1024 * 1024,
+  const output = await runBridgeProbe("update_status_rpc_push_probe", {
+    binary: process.env.BRIDGE_UPDATE_PROBE_BIN,
   });
   const encoded = output.match(/BRIDGE_UPDATE_WIRE=(\{[^\r\n]+\})/)?.[1];
   expect(encoded, output).toBeTruthy();
@@ -57,4 +49,4 @@ it("carries a real Rust update RPC and decrypted push into the cached settings p
   } finally {
     dispose();
   }
-}, 930_000);
+}, BRIDGE_FIXTURE_TEST_MS);

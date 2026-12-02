@@ -71,6 +71,18 @@ it("starts each page with empty storage even at the same layout origin", async (
   }
 }, 30_000);
 
+it("reuses the default fixture's server without sharing page storage", async () => {
+  const first = await withLayoutPage(async ({ page, cacheDir }) => {
+    await page.evaluate(() => localStorage.setItem("layout-fixture", "previous page"));
+    return { cacheDir, origin: new URL(page.url()).origin };
+  });
+  await withLayoutPage(async ({ page, cacheDir }) => {
+    expect(cacheDir).toBe(first.cacheDir);
+    expect(new URL(page.url()).origin).toBe(first.origin);
+    expect(await page.evaluate(() => localStorage.getItem("layout-fixture"))).toBeNull();
+  });
+}, 30_000);
+
 it("can load the linked transport even before the SPA module graph", async () => {
   const entry = fileURLToPath(import.meta.resolve("@build/secure-transport")).replaceAll("\\", "/");
   const transport = `@fs/${entry.replace(/^\//, "")}`;

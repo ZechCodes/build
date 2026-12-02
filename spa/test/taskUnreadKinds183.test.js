@@ -4,15 +4,10 @@
 // the bridge's `unread_count` answers (bridge app::tests::tracker_unread_kinds,
 // printed on demand so plain `npx vitest run` needs no prepared file).
 
-import { execFile } from "node:child_process";
-import { resolve } from "node:path";
-import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
 import { taskUnreadCount } from "../src/core/taskUnread.js";
+import { BRIDGE_FIXTURE_TEST_MS, runBridgeProbe } from "./bridgeFixture.js";
 import { comment, task } from "./trackerWireFixture.js";
-
-const run = promisify(execFile);
-const bridgeRoot = resolve(process.cwd(), "../bridge");
 
 /** The SPA's count for a watched task whose cached timeline is `timeline`:
  *  no list count, so the timeline is what is read. */
@@ -59,18 +54,15 @@ describe("the bridge's cases", () => {
   let cases;
 
   beforeAll(async () => {
-    const { stdout } = await run("cargo", ["test", "--lib", "tracker_unread_kinds", "--", "--nocapture", "--test-threads=1"], {
-      cwd: bridgeRoot,
-      env: { ...process.env, BUILD_PRINT_UNREAD_KINDS: "1" },
-      maxBuffer: 2 * 1024 * 1024,
-      timeout: 600_000,
+    const stdout = await runBridgeProbe("tracker_unread_kinds", {
+      env: { BUILD_PRINT_UNREAD_KINDS: "1" }, args: ["--test-threads=1"], maxBuffer: 2 * 1024 * 1024,
     });
     // Libtest can prefix uncaptured output with `test <name> ... `.
     const marker = "BUILD_UNREAD_KINDS=";
     const line = stdout.split(/\r?\n/).find((candidate) => candidate.includes(marker));
     expect(line, "Rust must print BUILD_UNREAD_KINDS").toBeDefined();
     ({ cases } = JSON.parse(line.slice(line.indexOf(marker) + marker.length)));
-  }, 620_000);
+  }, BRIDGE_FIXTURE_TEST_MS);
 
   it("covers filing and tracking, and a comment with a move", () => {
     const unreadOf = (name) => cases.find((one) => one.name === name)?.unread;

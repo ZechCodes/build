@@ -1,7 +1,11 @@
-import { expect, it } from "vitest";
-import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { mountVerdictReviewTask, path } from "./taskReviewVerdictsFixture.mjs";
+
+let session;
+beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
+afterAll(async () => { await session?.close(); });
 
 async function assertNoOverflow(page) {
   const size = await page.evaluate(() => ({ viewport: innerWidth, page: document.documentElement.scrollWidth }));
@@ -47,7 +51,7 @@ async function addDraft(page, side, line, body) {
 for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "phone", width: 390 }]) {
   it(`composes a batch and confirms a review verdict on ${label}`, async () => {
     const phone = width <= 640;
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountVerdictReviewTask(page, basePath);
       const expansion = page.locator(`[data-review-path="${path}"] [data-review-expand]`);
       if (await expansion.getAttribute("aria-expanded") === "false") await expansion.click();
@@ -111,13 +115,13 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       expect(await page.evaluate(() => window.__reviewNavigation.at(-1).review)).toMatchObject({ revision: 2, mode: "all", path, side: "old", line: 1 });
       expect(await page.evaluate(() => document.querySelector(".task-review-header") === window.__reviewHeader)).toBe(true);
       await page.evaluate(() => window.__reviewTaskPage.dispose());
-    }, { width, height: 900, plugins: [deviceShim] });
+    }, { width, height: 900 });
   }, 90_000);
 }
 
 
 it("fits Reject and its required reason confirmation at 390px", async () => {
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountVerdictReviewTask(page, basePath);
     const reject = page.locator('[data-review-verdict="reject"]');
     await reject.waitFor({ state: "visible" });
@@ -152,5 +156,5 @@ it("fits Reject and its required reason confirmation at 390px", async () => {
       body: expect.stringContaining('This approach should stop; retain the previous implementation.'), opinion: { snapshot_id: 'revision-2', verdict: 'reject' },
     });
     await page.evaluate(() => window.__reviewTaskPage.dispose());
-  }, { width: 390, height: 900, plugins: [deviceShim] });
+  }, { width: 390, height: 900 });
 }, 90_000);

@@ -232,7 +232,9 @@ it("lists the project's later items on the Later tab and promotes one", async ()
 
     await tab.locator('[data-task-view="board"]').click();
     await tab.locator(".task-filters").waitFor({ state: "visible" });
-    expect(await tab.locator('.task-card[data-task="t-46"]').count()).toBe(1);
+    const promotedCard = tab.locator('.task-card[data-task="t-46"]');
+    await promotedCard.waitFor({ state: "attached" });
+    expect(await promotedCard.count()).toBe(1);
     expect(errors).toEqual([]);
   }, { plugins: [deviceShim] });
 }, 30_000);

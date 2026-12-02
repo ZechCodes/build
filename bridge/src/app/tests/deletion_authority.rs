@@ -268,9 +268,12 @@ fn history_pin_preflight_records_unavailable_repository_debt() {
 
 #[test]
 fn project_delete_missing_source_completes_with_owed_pin_receipts() {
-    for placeholder in [false, true] {
-        missing_source_receipts_survive_recovery(placeholder);
-    }
+    missing_source_receipts_survive_recovery(false);
+}
+
+#[test]
+fn project_delete_missing_source_with_placeholder_retains_owed_pin_receipts() {
+    missing_source_receipts_survive_recovery(true);
 }
 
 fn missing_source_receipts_survive_recovery(placeholder: bool) {

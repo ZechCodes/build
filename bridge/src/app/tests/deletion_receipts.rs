@@ -14,9 +14,12 @@ fn restart(root: &Path) -> AppState {
 
 #[test]
 fn project_deletion_return_trip_drains_committed_pin_receipts() {
-    for blocked in [false, true] {
-        committed_pin_receipts_survive_return_trip(blocked);
-    }
+    committed_pin_receipts_survive_return_trip(true);
+}
+
+#[test]
+fn project_deletion_return_trip_drains_pin_receipts_on_first_restart() {
+    committed_pin_receipts_survive_return_trip(false);
 }
 
 fn committed_pin_receipts_survive_return_trip(blocked: bool) {

@@ -368,13 +368,13 @@ PYTHON
 
 The bootstrap command refuses a database with users, invites or completed setup.
 The invite file's parent must be an existing directory owned by the invoking
-user with group and other access disabled (mode `0700`). Owner-only access keeps
-other users from replacing the file during cleanup. Bootstrap holds the directory
-open while it exclusively creates the mode-`0600` file and calls
-`issue_open_invite`. The DB stores only the token hash. After the file is flushed
-to storage, bootstrap writes `settings.setup_completed_at` as a UTC ISO
-timestamp. The rollout check reads that marker plus evidence of an invite; it
-never seeds or prints credentials.
+user and set to mode `0700` exactly. Owner-only access keeps other users from
+replacing the file during cleanup. Bootstrap holds the directory open while it
+exclusively creates the mode-`0600` file and calls `issue_open_invite`. The DB
+stores only the token hash. After the file is flushed to storage, bootstrap
+writes `settings.setup_completed_at` as a UTC ISO timestamp. The rollout check
+reads that marker plus evidence of an invite; it never seeds or prints
+credentials.
 `SKRIFT_ENV` remains `production`; the command rejects the production origin and
 any Postgres target except `build-postgres.8ly.svc.cluster.local/build`
 with user `build_dev`, no configured metadata schema, port 5432 and no query

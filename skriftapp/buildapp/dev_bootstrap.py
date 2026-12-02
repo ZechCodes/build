@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import stat
 import sys
 
 from skrift.db.models.setting import Setting
@@ -136,7 +137,7 @@ def private_invite_directory(path: Path) -> Iterator[int]:
         raise RuntimeError(message) from error
     try:
         directory = os.fstat(directory_fd)
-        if directory.st_uid != os.geteuid() or directory.st_mode & 0o077:
+        if directory.st_uid != os.geteuid() or stat.S_IMODE(directory.st_mode) != 0o700:
             raise RuntimeError(message)
         yield directory_fd
     finally:

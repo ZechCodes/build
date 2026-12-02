@@ -97,7 +97,7 @@ def test_output_collision_never_bootstraps(fresh_hosted_dev):
     assert target.read_text() == 'keep'
 
 
-@pytest.mark.parametrize('mode', [0o720, 0o702, 0o750])
+@pytest.mark.parametrize('mode', [0o720, 0o702, 0o750, 0o1700, 0o2700], ids=oct)
 def test_bootstrap_requires_owner_only_invite_directory(fresh_hosted_dev, mode):
     from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
 
@@ -105,6 +105,7 @@ def test_bootstrap_requires_owner_only_invite_directory(fresh_hosted_dev, mode):
     parent = directory / 'invites'
     parent.mkdir(mode=0o700)
     parent.chmod(mode)
+    assert stat.S_IMODE(parent.stat().st_mode) == mode
     output = parent / 'invite.txt'
 
     with pytest.raises(RuntimeError, match='private parent directory'):

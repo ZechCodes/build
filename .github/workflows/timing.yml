@@ -33,7 +33,7 @@ name: Bridge timing tests
 # fixed ceilings, which a machine running other suites breaks with nothing wrong in
 # the bridge, so they are out of `cargo test` and run here instead, alone on a
 # fresh runner. The git, PTY flood, maintenance guard and terminal witnesses use the debug profile; the busy lock-hold,
-# MCP read, SSE push latency and task-carrier regressions use the release profile
+# MCP read, held-screen roster, SSE push latency and task-carrier regressions use the release profile
 # the local shipping build uses. Stream order and delivery beside a stalled client
 # stay in default tests. The carrier's content/protocol/reporting/byte checks still run in
 # default tests through the same twelve-scenario fixture.
@@ -140,15 +140,6 @@ jobs:
             nice -n 10 cargo test --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
           done
 
-      - name: Terminal observation while both locks are held
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          test=app::tests::runtime::terminals::observations::terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held
-          nice -n 10 cargo test --locked --lib -- --ignored --exact --list "$test" |
-            grep -Fx -- "$test: test"
-          nice -n 10 cargo test --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
-
   busy-lock-holds:
     name: Busy app-lock holds, MCP reads and SSE push latency (release)
     runs-on: ubuntu-latest
@@ -199,6 +190,15 @@ jobs:
           task_snapshot_retained_history_meets_latency_budget
           long_task_open_meets_latency_budget
           stalled_stream_leaves_push_latency_p50_p95
+
+      - name: Terminal observation while both locks are held
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          test=app::tests::runtime::terminals::observations::terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held
+          nice -n 10 cargo test --release --locked --lib -- --ignored --exact --list "$test" |
+            grep -Fx -- "$test: test"
+          nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
 
   bounded-task-carrier:
     name: Bounded task carrier latency (release)

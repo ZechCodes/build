@@ -30,6 +30,77 @@ async fn mcp_three_bounded_task_pages_leave_fast_reads_capacity_beside_two_slow_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_four_heavy_sql_types_leave_fast_reads_capacity() {
+    four_heavy_types().await;
+}
+
+async fn four_heavy_types() {
+    let mut fixture = Fixture::new();
+    history_reviews::history(&fixture);
+    let comment_id = history_reviews::comment(&fixture);
+    let review = history_reviews::review_actions(&fixture).remove(0);
+    let (_, router) = snapshot_reads::router(&fixture);
+    let fast = [
+        BridgeAction::TrackerReadComment { comment_id },
+        BridgeAction::TrackerTaskDependents {
+            task_id: fixture.task.clone(),
+            limit: Some(1),
+            cursor: None,
+        },
+    ];
+    let mut expected = Vec::new();
+    for action in &fast {
+        let reply = fixture.reply(fixture.frame(action.clone())).await;
+        assert_eq!(reply["ok"], true, "{reply}");
+        expected.push(reply);
+    }
+
+    let mut slow = slow_actions(&fixture, ReadLoad::TwoSlowTypesWithPages);
+    slow.push((review, 0));
+    let (probe, mut pins) =
+        SqlReadProbe::new(slow.iter().map(|(action, _)| action.tool_name()).collect());
+    let other_plane = {
+        let app = fixture.state.lock().unwrap();
+        fixture.plane = ControlPlane::with_sql_probe(&app, probe.clone());
+        ControlPlane::with_sql_probe(&app, probe)
+    };
+    let mut readings = Vec::new();
+    for (action, pinned) in slow {
+        for index in 0..=pinned {
+            let tool = action.tool_name();
+            let event = if index < pinned {
+                SqlReadProbeEvent::Pinned(tool)
+            } else {
+                SqlReadProbeEvent::Waiting(tool)
+            };
+            readings.push(start(
+                &fixture,
+                other_plane.clone(),
+                &router,
+                action.clone(),
+            ));
+            assert_eq!(
+                tokio::time::timeout(WATCHDOG, pins.next()).await.unwrap(),
+                event,
+                "{tool} admission must preserve the fast SQL reader"
+            );
+        }
+    }
+    let turns = fixture.held_turns().await;
+    for (action, expected) in fast.into_iter().zip(expected) {
+        assert_eq!(fixture.reply(fixture.frame(action)).await, expected);
+    }
+    drop((pins, turns));
+    for reading in readings {
+        let reply = tokio::time::timeout(WATCHDOG, reading)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancelled_sql_query_keeps_its_class_permit_until_the_worker_finishes() {
     let mut fixture = Fixture::new();
     let (probe, mut pins) = SqlReadProbe::new(vec!["get_task"]);

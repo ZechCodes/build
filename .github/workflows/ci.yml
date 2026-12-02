@@ -541,7 +541,20 @@ jobs:
         env:
           TEST_DEV_POSTGRES_URL: postgresql+asyncpg://build_dev:disposable-dev@127.0.0.1:55480/build
           TEST_DEV_POSTGRES_ADMIN_URL: postgresql+asyncpg://postgres:disposable-admin@127.0.0.1:55480/build
-        run: nice -n 10 uv run --frozen pytest buildapp/test_dev_schema_postgres.py -q
+        run: |
+          report="$RUNNER_TEMP/dev-postgres-pytest.xml"
+          nice -n 10 uv run --frozen pytest buildapp/test_dev_schema_postgres.py -q --junitxml="$report"
+          python3 - "$report" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          cases = ET.parse(sys.argv[1]).findall(".//testcase")
+          if not cases:
+              raise SystemExit("PostgreSQL schema proof did not report any tests")
+          skipped = sum(case.find("skipped") is not None for case in cases)
+          if skipped:
+              raise SystemExit(f"PostgreSQL schema proof skipped {skipped} of {len(cases)} tests")
+          PY
 
   # Every tracked shell script in the repo, wherever it lives — the container
   # entrypoints today, scripts/install.sh the moment it lands. Listing the files

@@ -13,6 +13,7 @@ afterAll(async () => { await session?.close(); });
 const SHA = "d".repeat(40);
 const NEXT_SHA = "e".repeat(40);
 const CHIP = '.composer-context [data-context-kind="commit"]';
+const MIN_SAMPLES = 11;
 
 async function mountScrolledCommit(page, basePath) {
   await mountProjectFlow(page, basePath);
@@ -86,6 +87,7 @@ async function startSampling(page) {
 }
 
 async function finishSampling(page, name) {
+  await page.waitForFunction((count) => window.__chipSamples.length >= count, MIN_SAMPLES, { timeout: 5000 });
   const result = await page.evaluate(() => {
     cancelAnimationFrame(window.__chipFrame);
     window.__chipObserver.disconnect();
@@ -126,7 +128,7 @@ async function pushCaches(page, revision) {
 }
 
 function expectStable(result) {
-  expect(result.samples.length).toBeGreaterThan(10);
+  expect(result.samples.length).toBeGreaterThanOrEqual(MIN_SAMPLES);
   expect(result.events).toEqual([]);
   expect(result.removed).toBe(0);
   expect(result.samples.every((sample) => sample.sameNode)).toBe(true);

@@ -773,6 +773,7 @@ export function mountTaskPage(host, options) {
     if (!keepDrafts) state.labelsDraft = (record.task.labels || []).join(", ");
     // A read acknowledgment can repaint the task with watch state from before
     // a pending press. Keep the press's value until its own request settles.
+    // #1264 tracks moving the pending watch value into the cache.
     if (!watch.state().pending) watch.settle(watchStateOf(record.task));
     markRead();
   }

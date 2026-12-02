@@ -1,9 +1,14 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { openLayoutSession } from "./layoutHarness.mjs";
-import { hoverNavigationControl, mountNavigationBreadcrumbs, navigationAppShim, navigationControlAppearance } from "./navigationBreadcrumbSeed.mjs";
+import { loadBrowserModules, openLayoutSession } from "./layoutHarness.mjs";
+import { hoverNavigationControl, mountNavigationBreadcrumbs, navigationAppShim, navigationControlAppearance, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [navigationAppShim] }); }, 30_000);
+const splitModules = { split: "src/core/splitButton.js" };
+beforeAll(async () => {
+  session = await openLayoutSession({
+    plugins: [navigationAppShim], moduleGroups: [navigationFixtureModules(), splitModules].map(Object.values),
+  });
+}, 30_000);
 afterAll(async () => { await session?.close(); });
 
 for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
@@ -12,10 +17,12 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
       for (const kind of ["workspace", "projectTask", "branch"]) {
         await mountNavigationBreadcrumbs(page, basePath, { theme, kind });
         if (kind === "branch") {
-          await page.addScriptTag({ type: "module", content: `import { mountSplitButton } from '${basePath}src/core/splitButton.js'; window.__navigationSplit = mountSplitButton;` });
-          await page.waitForFunction(() => !!window.__navigationSplit);
+          await page.evaluate(() => { window.__navigationHoverModules = window.__layoutModules; });
+          await loadBrowserModules(page, splitModules, basePath);
           await page.evaluate(() => {
-            window.__navigationSplit(document.querySelector("#tb-verb"), {
+            const { split } = window.__layoutModules;
+            window.__layoutModules = window.__navigationHoverModules;
+            split.mountSplitButton(document.querySelector("#tb-verb"), {
               options: [{ id: "done", label: "Done" }, { id: "keep", label: "Keep branch" }], variant: "mini", run() {},
             });
           });

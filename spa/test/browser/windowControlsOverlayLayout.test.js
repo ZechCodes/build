@@ -1,10 +1,14 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { changeWindowControls, installWindowControls, mountWindowControls, windowControlsGeometry } from "./windowControlsSeed.mjs";
+import { navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
+import { changeWindowControls, installWindowControls, mountWindowControls, windowControlsGeometry, windowControlsModules } from "./windowControlsSeed.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [navigationAppShim] }); }, 30_000);
+beforeAll(async () => {
+  session = await openLayoutSession({
+    plugins: [navigationAppShim], moduleGroups: [navigationFixtureModules(true), windowControlsModules].map(Object.values),
+  });
+}, 30_000);
 afterAll(async () => { await session?.close(); });
 
 it.each([

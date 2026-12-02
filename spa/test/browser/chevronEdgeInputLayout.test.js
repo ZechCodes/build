@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
+import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
+import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
 import { assertEdgeInput, mainCornerMisses, mountChevron } from "./chevronHitTargetHarness.mjs";
 
 let session;
 beforeAll(async () => {
   session = await openLayoutSession({
     plugins: [navigationAppShim],
-    moduleGroups: [Object.values(navigationFixtureModules(true)), ["src/core/agentRail.js"]],
+    moduleGroups: agentHeaderModuleGroups,
   });
 }, 30_000);
 afterAll(async () => { await session?.close(); });

@@ -2,11 +2,19 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { openLayoutSession, mountLayout, loadBrowserModules } from './layoutHarness.mjs';
 import { navigationAppShim } from './navigationBreadcrumbSeed.mjs';
 let session;
-beforeAll(async()=>{session=await openLayoutSession({plugins:[navigationAppShim]});},30000);
+const wizardModules = { wizard: 'src/core/createWorkspaceWizard.js' };
+const liveWizardModules = {
+  ...wizardModules, app: 'src/appState.js', cache: 'src/core/localCache.js', support: 'src/core/environmentSupport.js',
+};
+beforeAll(async () => {
+  session = await openLayoutSession({
+    plugins: [navigationAppShim], moduleGroups: [wizardModules, liveWizardModules].map(Object.values),
+  });
+}, 30_000);
 afterAll(async()=>{await session?.close();});
 async function mount(page,basePath,pageNumber=1,variant=''){
  await mountLayout(page,'<div class="modal-scrim" id="creation"></div>',{basePath});
- await loadBrowserModules(page,{wizard:'src/core/createWorkspaceWizard.js'},basePath);
+ await loadBrowserModules(page,wizardModules,basePath);
  await page.evaluate(({pageNumber,variant})=>{
   const target={kind:'environment',id:'e1',key:'d1/e1',deviceId:'d1',name:'Platform',label:'Platform',summaryLabel:'Platform',deviceLabel:'Laptop',offline:true,sources:Array.from({length:8},(_,i)=>({path:`/code/api-${i}`})),description:'1 project · 1 workspace'};
   const projects=Array.from({length:16},(_,i)=>({...target,kind:'project',id:`p${i}`,key:`d1/p${i}`,label:`Payments ${i}`}));
@@ -86,7 +94,7 @@ for(const [width,height] of [[390,844],[440,956],[320,568],[1280,800]]){
 it('preserves real list scroll and row focus, search selection, disclosure focus and draft editing',async()=>{
  await session.withPage(async({page,basePath})=>{
   await mountLayout(page,'<button id="opener">New workspace</button>',{basePath});
-  await loadBrowserModules(page,{wizard:'src/core/createWorkspaceWizard.js',app:'src/appState.js',cache:'src/core/localCache.js',support:'src/core/environmentSupport.js'},basePath);
+  await loadBrowserModules(page,liveWizardModules,basePath);
   await page.evaluate(async()=>{
    const {wizard,app,cache,support}=window.__layoutModules;
    app.App.devices=[{id:'layout',name:'Laptop',status:'offline'}];

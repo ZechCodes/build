@@ -1,6 +1,8 @@
 import { loadBrowserModules } from "./layoutHarness.mjs";
 import { mountNavigationBreadcrumbs } from "./navigationBreadcrumbSeed.mjs";
 
+export const windowControlsModules = { chrome: "src/core/windowControlsOverlay.js", rail: "src/core/agentRail.js" };
+
 // A standard WCO geometry signal, never an Electron preload or real account.
 // Native traffic lights cannot be painted by headless Chromium: this optional
 // review probe shows an illustrative footprint over the production shell.
@@ -35,7 +37,7 @@ export async function mountWindowControls(page, basePath, { install = true, pinn
 
 export async function installWindowControls(page, basePath, { active = true } = {}) {
   await page.evaluate(() => { window.__navigationModules = window.__layoutModules; });
-  await loadBrowserModules(page, { chrome: "src/core/windowControlsOverlay.js", rail: "src/core/agentRail.js" }, basePath);
+  await loadBrowserModules(page, windowControlsModules, basePath);
   await page.evaluate((active) => {
     if (active) window.__stopWindowControls = window.__layoutModules.chrome.installWindowControlsOverlay();
     document.querySelector(".rail-head").outerHTML = window.__layoutModules.rail.panelHeadHtml("Desktop chrome", "chat", {

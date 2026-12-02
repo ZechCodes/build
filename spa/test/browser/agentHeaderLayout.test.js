@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { mountAgentHeader } from "./agentHeaderSeed.mjs";
+import { agentHeaderModuleGroups, mountAgentHeader } from "./agentHeaderSeed.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [navigationAppShim] }); }, 30_000);
+beforeAll(async () => {
+  session = await openLayoutSession({ plugins: [navigationAppShim], moduleGroups: agentHeaderModuleGroups });
+}, 30_000);
 afterAll(async () => { await session?.close(); });
 
 for (const kind of ["project", "workspace"]) for (const pinned of [undefined, true]) {

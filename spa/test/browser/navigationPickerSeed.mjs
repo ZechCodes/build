@@ -1,10 +1,12 @@
 import { mountNavigationBreadcrumbs } from "./navigationBreadcrumbSeed.mjs";
 import { loadBrowserModules } from "./layoutHarness.mjs";
 
+export const navigationPickerModules = { ui: "src/core/localUiStore.js", visits: "src/core/navigationVisits.js" };
+
 export async function mountNavigationPicker(page, basePath, options = {}) {
   await mountNavigationBreadcrumbs(page, basePath, options);
   await page.evaluate(() => { window.__navigationBaseModules = window.__layoutModules; });
-  await loadBrowserModules(page, { ui: "src/core/localUiStore.js", visits: "src/core/navigationVisits.js" }, basePath);
+  await loadBrowserModules(page, navigationPickerModules, basePath);
   await page.evaluate(() => { Object.assign(window.__layoutModules, window.__navigationBaseModules); });
   await page.evaluate(async () => {
     const { app, cache, ui, visits } = window.__layoutModules;

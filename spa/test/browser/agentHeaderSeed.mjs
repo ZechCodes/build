@@ -1,12 +1,15 @@
 import { loadBrowserModules } from "./layoutHarness.mjs";
-import { mountNavigationBreadcrumbs } from "./navigationBreadcrumbSeed.mjs";
+import { mountNavigationBreadcrumbs, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
+
+const agentHeaderModules = { rail: "src/core/agentRail.js" };
+export const agentHeaderModuleGroups = [navigationFixtureModules(true), agentHeaderModules].map(Object.values);
 
 // Production toolbar, inbox and mounted conversation, with only cached fixture
 // data and a stubbed agent call. No device session or bridge is opened.
 export async function mountAgentHeader(page, basePath, { theme = "light", kind = "project", pinned } = {}) {
   await mountNavigationBreadcrumbs(page, basePath, { theme, kind, inboxHeader: true });
   await page.evaluate(() => { window.__headerNavigation = window.__layoutModules; });
-  await loadBrowserModules(page, { rail: "src/core/agentRail.js" }, basePath);
+  await loadBrowserModules(page, agentHeaderModules, basePath);
   await page.evaluate(async (kind) => {
     Object.assign(window.__layoutModules, window.__headerNavigation);
     const { rail, cache, inbox } = window.__layoutModules;

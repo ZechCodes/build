@@ -1,16 +1,22 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession, loadBrowserModules } from "./layoutHarness.mjs";
-import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { mountNavigationPicker, tickNavigationPicker } from "./navigationPickerSeed.mjs";
+import { navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
+import { mountNavigationPicker, navigationPickerModules, tickNavigationPicker } from "./navigationPickerSeed.mjs";
 let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [navigationAppShim] }); }, 30_000);
+const realRouterModules = { realApp: "src/app.js?navigation-real-router" };
+beforeAll(async () => {
+  session = await openLayoutSession({
+    plugins: [navigationAppShim],
+    moduleGroups: [navigationFixtureModules(), navigationPickerModules, realRouterModules].map(Object.values),
+  });
+}, 30_000);
 afterAll(async () => { await session?.close(); });
 const grouped = '.tbmenu-list a[data-destination]:not([data-visit])';
 
 async function mountRealNavigationPicker(page, basePath) {
   await mountNavigationPicker(page, basePath, { observeHash: false });
   await page.evaluate(() => { window.__realRouterBaseModules = window.__layoutModules; });
-  await loadBrowserModules(page, { realApp: "src/app.js?navigation-real-router" }, basePath);
+  await loadBrowserModules(page, realRouterModules, basePath);
   await page.evaluate(() => {
     Object.assign(window.__layoutModules, window.__realRouterBaseModules);
     const { realApp, app, toolbar } = window.__layoutModules;
@@ -115,7 +121,7 @@ it.each(["global", "local project return"])("P1 production_router_adds_one_entry
     await page.evaluate(() => { window.__realRouterBaseModules = window.__layoutModules; });
     // The query bypasses the fixture's app.js resolver. Actual go/initRouter
     // execute; gating prevents mounting a live surface or creating a session.
-    await loadBrowserModules(page, { realApp: "src/app.js?navigation-real-router" }, basePath);
+    await loadBrowserModules(page, realRouterModules, basePath);
     await page.evaluate(() => {
       Object.assign(window.__layoutModules, window.__realRouterBaseModules);
       const { realApp, app } = window.__layoutModules;

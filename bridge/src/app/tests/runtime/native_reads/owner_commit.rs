@@ -343,11 +343,13 @@ fn owner_commit_native_snapshot_scale_shared_4_agents() {
 }
 
 #[test]
+#[ignore = "owner-commit scale timing runs in .github/workflows/timing.yml"]
 fn owner_commit_native_snapshot_scale_shared_16_agents() {
     compare_snapshot_scale(16, true, true);
 }
 
 #[test]
+#[ignore = "owner-commit scale timing runs in .github/workflows/timing.yml"]
 fn owner_commit_native_snapshot_scale() {
     compare_snapshot_scale(32, true, false);
 }
@@ -363,11 +365,13 @@ fn owner_commit_native_snapshot_scale_private_4_agents() {
 }
 
 #[test]
+#[ignore = "owner-commit scale timing runs in .github/workflows/timing.yml"]
 fn owner_commit_native_snapshot_scale_private_16_agents() {
     compare_snapshot_scale(16, false, true);
 }
 
 #[test]
+#[ignore = "owner-commit scale timing runs in .github/workflows/timing.yml"]
 fn owner_commit_native_snapshot_scale_private_32_agents() {
     compare_snapshot_scale(32, false, false);
 }

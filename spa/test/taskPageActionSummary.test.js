@@ -38,8 +38,8 @@ const deferred = () => {
 };
 let session, context, pages, ticket;
 const cachedSummary = async () => (await readCached(summaryAddress(scope, taskId)))?.value;
-const mount = async ({ onTaskRead } = {}) => {
-  const host = document.createElement("div"); document.body.append(host);
+const mount = async ({ onTaskRead, root = document.body } = {}) => {
+  const host = document.createElement("div"); root.append(host);
   const page = mountTaskPage(host, { ...scope, taskId, projectKey: `${scope.deviceId}|${scope.projectId}`, callRpc: context.rpc,
     catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }), onTaskRead });
   pages.push(page);
@@ -132,6 +132,34 @@ it("keeps cached watch fields when a non-watch task mutation overlaps a full rea
   await settle();
 });
 
+it("commits a watch press to the shared cache before RPC and restores it on refusal", async () => {
+  const watch = deferred();
+  let atDispatch;
+  session.call.mockImplementation((method) => {
+    if (method === "tasks.get") return new Promise(() => {});
+    atDispatch = cachedSummary();
+    return watch.promise;
+  });
+  const otherRoot = document.createElement("div");
+  document.body.append(otherRoot);
+  const otherView = await mount({ root: otherRoot.attachShadow({ mode: "open" }) }), mounted = await mount();
+  mounted.button().click();
+  await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+  expect((await atDispatch).task.watched).toBe(true);
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(true);
+  expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(true);
+  await vi.waitFor(() => expect(otherView.button().getAttribute("aria-pressed")).toBe("true"));
+  expect(otherView.button().disabled).toBe(true);
+
+  watch.reject(new Error("Watch refused"));
+  await settle();
+  expect((await cachedSummary()).task.watched).toBe(false);
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(false);
+  expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(false);
+  await vi.waitFor(() => expect(otherView.button().getAttribute("aria-pressed")).toBe("false"));
+  expect(otherView.button().disabled).toBe(false);
+});
+
 it("keeps a pending watch toggle when a full read acknowledgment carries older watch state", async () => {
   observation.carries = true;
   const watch = deferred(), read = deferred(), onTaskRead = vi.fn();
@@ -145,7 +173,8 @@ it("keeps a pending watch toggle when a full read acknowledgment carries older w
 
   read.resolve({ task: full({ watched: false, read_through: "tc-20" }) });
   await vi.waitFor(() => expect(onTaskRead).toHaveBeenLastCalledWith(expect.objectContaining({ read_through: "tc-20" })));
-  expect((await cachedSummary()).task).toMatchObject({ watched: false, read_through: "tc-20" });
+  expect((await cachedSummary()).task).toMatchObject({ watched: true, read_through: "tc-20" });
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task).toMatchObject({ watched: true, read_through: "tc-20" });
   expect(mounted.button().getAttribute("aria-pressed")).toBe("true");
   expect(mounted.button().disabled).toBe(true);
 
@@ -164,7 +193,7 @@ it("does not let an older same-timestamp watch reply reverse a newer read action
   first.page.dispose(); first.host.remove(); pages = [];
   observation.carries = true; await mount(); await vi.waitFor(() => expect(count("tasks.read_through")).toBe(1));
   read.resolve({ task: full({ watched: true, read_through: "tc-20", watch_started_after: "", unread_count: 0 }) });
-  await vi.waitFor(async () => expect((await cachedSummary()).task).toMatchObject({ watched: false, read_through: "tc-20" }));
+  await vi.waitFor(async () => expect((await cachedSummary()).task).toMatchObject({ watched: true, read_through: "tc-20" }));
   watch.resolve({ task: full({ watched: true, read_through: "tc-10", watch_started_after: "", unread_count: 4 }) });
   await settle();
   expect((await cachedSummary()).task).toMatchObject({ watched: false, read_through: "tc-20" });

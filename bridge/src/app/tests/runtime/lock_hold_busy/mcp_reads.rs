@@ -5,6 +5,7 @@ mod cohort;
 mod fixture;
 use fixture::Fixture;
 
+const REPORT_PREFIX: &str = "TASK771_MCP_READS ";
 const TOOLS: [&str; 14] = [
     "list_task_dependents",
     "search_conversation",
@@ -88,22 +89,29 @@ fn replay_recorded_busy_mcp_read_budgets() {
     let path = std::env::var_os("BST_MCP_TIMING_REPLAY")
         .expect("set BST_MCP_TIMING_REPLAY to a recorded mixed-cohort log");
     let log = std::fs::read_to_string(path).expect("recorded timing log is readable");
-    let recorded = log
+    let mut reports = log
         .lines()
-        .find_map(|line| line.split_once("TASK741_MCP_READS ").map(|(_, json)| json))
-        .expect("recorded log contains TASK741_MCP_READS JSON");
-    let report: Value = serde_json::from_str(recorded).expect("recorded timing JSON is valid");
-    assert_eq!(report["load"], "busy_with_list_tasks");
-    let measurements = &report["measurements"];
-    let tools = TOOLS[..6]
-        .iter()
-        .copied()
-        .chain(["list_tasks"])
-        .chain(measurements.get("mcp.control:get_task").map(|_| "get_task"));
-    for tool in tools {
-        assert_mcp_measurement(measurements, tool, AGENTS * ROUNDS);
+        .filter_map(|line| line.split_once(REPORT_PREFIX).map(|(_, json)| json))
+        .peekable();
+    assert!(
+        reports.peek().is_some(),
+        "recorded log contains no {REPORT_PREFIX}JSON"
+    );
+    let fixture = Fixture::example();
+    for recorded in reports {
+        let report: Value = serde_json::from_str(recorded).expect("recorded timing JSON is valid");
+        let load = [
+            Load::Readers,
+            Load::Busy,
+            Load::BusyWithTaskLists,
+            Load::BusyWithSaturatedSql,
+        ]
+        .into_iter()
+        .find(|load| report["load"] == load.name())
+        .expect("recorded report names a supported load");
+        let background = cohort::background_load(load, &fixture);
+        assert_measurements(&report["measurements"], load, &background);
     }
-    assert_rpc_measurements(measurements);
 }
 
 fn assert_measurements(measurements: &Value, load: Load, background: &[(BridgeAction, usize)]) {

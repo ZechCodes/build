@@ -79,7 +79,7 @@ pub(super) async fn measure(load: Load) {
     let failures = join_calls(calls).await;
     let measurements = wait_for_fixture_idle(&busy).await;
     println!(
-        "TASK771_MCP_READS {}",
+        "{REPORT_PREFIX}{}",
         json!({
             "load":load.name(),"conversations":CONVERSATIONS,"worktrees":WORKTREES,
             "project_coordinators":1,
@@ -107,7 +107,7 @@ pub(super) async fn measure(load: Load) {
     assert_measurements(&measurements, load, &background);
 }
 
-fn background_load(load: Load, fixture: &Fixture) -> Vec<(BridgeAction, usize)> {
+pub(super) fn background_load(load: Load, fixture: &Fixture) -> Vec<(BridgeAction, usize)> {
     match load {
         Load::Readers | Load::Busy => Vec::new(),
         Load::BusyWithTaskLists => vec![(fixture.task_list(), AGENTS)],

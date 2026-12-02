@@ -106,6 +106,32 @@ it("projects full read acknowledgments without deriving missing attention counte
   expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0]).toMatchObject(observed);
 });
 
+it("keeps cached watch fields when a non-watch task mutation overlaps a full read acknowledgment", async () => {
+  observation.carries = true;
+  const read = deferred(), update = deferred();
+  const replies = { "tasks.get": deferred().promise, "tasks.read_through": read.promise, "tasks.update": update.promise };
+  session.call.mockImplementation((method) => replies[method] ?? Promise.resolve({}));
+  await mount();
+  await vi.waitFor(() => expect(count("tasks.read_through")).toBe(1));
+
+  const updating = context.rpc("tasks.update", { task_id: "other-task", title: "Pending title" });
+  try {
+    await vi.waitFor(() => expect(count("tasks.update")).toBe(1));
+    read.resolve({ task: full({ watched: true, read_through: "tc-20", watch_started_after: "", unread_count: 0 }) });
+    await vi.waitFor(() => expect(taskMutationsPending(scope.deviceId)).toBe(1));
+
+    const { task: summary } = await cachedSummary();
+    expect(summary.read_through).toBe("tc-20");
+    expect(summary.watched).toBe(false);
+    expect(summary).not.toHaveProperty("watch_started_after");
+    expect(summary).not.toHaveProperty("unread_count");
+  } finally {
+    update.resolve({});
+    await updating;
+  }
+  await settle();
+});
+
 it("keeps a pending watch toggle when a full read acknowledgment carries older watch state", async () => {
   observation.carries = true;
   const watch = deferred(), read = deferred(), onTaskRead = vi.fn();

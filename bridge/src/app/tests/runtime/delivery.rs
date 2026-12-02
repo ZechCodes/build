@@ -407,7 +407,7 @@ fn capture_turns(
         Agent::WarmBuilder(std::sync::Arc::new(move |_, _, _| {
             Ok(HarnessSpec::new("sh")
                 .arg("-c")
-                .arg("cat > \"$1\"")
+                .arg("printf '\\033[?2004h'; exec cat > \"$1\"")
                 .arg("build-agent-capture")
                 .arg(path.to_string_lossy()))
         })),

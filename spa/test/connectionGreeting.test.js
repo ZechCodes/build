@@ -109,15 +109,17 @@ describe("what a greeting settles on the device it greeted", () => {
 
     await greetLiveBridge(context);
 
-    await vi.waitFor(() => expect(session.call).toHaveBeenCalledWith("secrets.list", {
-      scope: { project_id: "project-secrets" }, secret_ids: [], request_ids: [], after: null, limit: 100,
-    }));
-    expect(session.call).toHaveBeenCalledWith("secrets.list", {
-      scope: { project_id: "project-secrets", stage: {
-        owner_id: "owner-secrets", conversation_id: "conversation-secrets",
-        generation: "thread-secrets", draft_id: null,
-      } },
-      secret_ids: [], request_ids: [], after: null, limit: 100,
+    await vi.waitFor(() => {
+      expect(session.call).toHaveBeenCalledWith("secrets.list", {
+        scope: { project_id: "project-secrets" }, secret_ids: [], request_ids: [], after: null, limit: 100,
+      });
+      expect(session.call).toHaveBeenCalledWith("secrets.list", {
+        scope: { project_id: "project-secrets", stage: {
+          owner_id: "owner-secrets", conversation_id: "conversation-secrets",
+          generation: "thread-secrets", draft_id: null,
+        } },
+        secret_ids: [], request_ids: [], after: null, limit: 100,
+      });
     });
     session.call.mockClear();
     secretsChangedOn("dev-secrets", {

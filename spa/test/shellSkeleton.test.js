@@ -91,6 +91,10 @@ const openDevice = () =>
   });
 
 afterEach(() => {
+  if (document.body.classList.contains("settings-open")) {
+    App.route = { name: "inbox" };
+    render();
+  }
   App.viewDispose?.();
   stopShell();
   if (App.poll) clearInterval(App.poll);

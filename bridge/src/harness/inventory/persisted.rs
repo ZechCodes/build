@@ -50,6 +50,9 @@ pub(super) fn save(path: &Path, persisted: &Persisted) {
 }
 
 fn write(path: &Path, persisted: &Persisted) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        crate::private_dir::create_all(parent)?;
+    }
     let staged = path.with_extension("json.tmp");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);

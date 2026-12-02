@@ -517,7 +517,6 @@ impl Drop for Gate {
 /// there is one, else a directory of this user's own under the temporary
 /// directory. Private to the user either way.
 fn gates_dir() -> io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
     let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(runtime) if !runtime.is_empty() => PathBuf::from(runtime).join("build-bridge"),
         _ => {
@@ -526,9 +525,7 @@ fn gates_dir() -> io::Result<PathBuf> {
             std::env::temp_dir().join(format!("build-bridge-{uid}"))
         }
     };
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true).mode(0o700);
-    builder.create(&dir)?;
+    crate::private_dir::create_all(&dir)?;
     Ok(dir)
 }
 

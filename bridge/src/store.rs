@@ -392,7 +392,7 @@ impl Store {
         restored: bool,
         secret_config: Option<&serde_json::Value>,
     ) -> Result<Self, StoreError> {
-        std::fs::create_dir_all(&dir).map_err(|cause| StoreError::Unopenable {
+        crate::private_dir::create_all(&dir).map_err(|cause| StoreError::Unopenable {
             path: dir.clone(),
             cause: cause.to_string(),
         })?;

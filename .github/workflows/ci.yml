@@ -57,6 +57,7 @@ jobs:
       scripts: ${{ steps.filter.outputs.scripts }}
       shell: ${{ steps.filter.outputs.shell }}
       transport: ${{ steps.filter.outputs.transport }}
+      postgres: ${{ steps.filter.outputs.postgres }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -489,6 +490,72 @@ jobs:
       - name: pytest
         run: uv run --frozen pytest buildapp -q
 
+  skriftapp-postgres:
+    name: Dev PostgreSQL schema proof
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-skriftapp-postgres
+      cancel-in-progress: true
+    needs: [changes]
+    if: ${{ needs.changes.outputs.postgres == 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: skriftapp
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: build
+          POSTGRES_PASSWORD: disposable-admin
+        ports:
+          - "127.0.0.1:55480:5432"
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d build"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          version: "0.13.4"
+      - name: Seed disposable dev role and production canary
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d build -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE build LOGIN;
+          CREATE TABLE public.prod_canary (id integer PRIMARY KEY, value text NOT NULL);
+          INSERT INTO public.prod_canary VALUES (1, 'untouched');
+          ALTER TABLE public.prod_canary OWNER TO build;
+          CREATE ROLE build_dev LOGIN PASSWORD 'disposable-dev'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 10;
+          CREATE SCHEMA build_dev AUTHORIZATION build_dev;
+          ALTER ROLE build_dev IN DATABASE build SET search_path = build_dev;
+          GRANT CONNECT ON DATABASE build TO build_dev;
+          SQL
+      - name: Prove dev schema isolation
+        env:
+          TEST_DEV_POSTGRES_URL: postgresql+asyncpg://build_dev:disposable-dev@127.0.0.1:55480/build
+          TEST_DEV_POSTGRES_ADMIN_URL: postgresql+asyncpg://postgres:disposable-admin@127.0.0.1:55480/build
+        run: |
+          report="$RUNNER_TEMP/dev-postgres-pytest.xml"
+          nice -n 10 uv run --frozen pytest buildapp/test_dev_schema_postgres.py -q --junitxml="$report"
+          python3 - "$report" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          cases = ET.parse(sys.argv[1]).findall(".//testcase")
+          if not cases:
+              raise SystemExit("PostgreSQL schema proof did not report any tests")
+          skipped = sum(case.find("skipped") is not None for case in cases)
+          if skipped:
+              raise SystemExit(f"PostgreSQL schema proof skipped {skipped} of {len(cases)} tests")
+          PY
+
   # Every tracked shell script in the repo, wherever it lives — the container
   # entrypoints today, scripts/install.sh the moment it lands. Listing the files
   # from git rather than naming one directory is what keeps this a single job
@@ -703,7 +770,7 @@ jobs:
   # suites may skip; failures or cancellations block publication and rollout.
   validation:
     name: All production validation
-    needs: [changes, bridge, bridge-macos, bridge-http-runtime, interop, transport, web, web-e2e, spa, landing, scripts, skriftapp, shell, buildctl, desktop, secrets]
+    needs: [changes, bridge, bridge-macos, bridge-http-runtime, interop, transport, web, web-e2e, spa, landing, scripts, skriftapp, skriftapp-postgres, shell, buildctl, desktop, secrets]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:

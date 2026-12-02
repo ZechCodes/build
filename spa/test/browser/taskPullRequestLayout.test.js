@@ -1,13 +1,11 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import opened from "../../../fixtures/api/v1/tasks.review.open.json";
 import pushed from "../../../fixtures/api/v1/tasks.review.push.json";
 import merged from "../../../fixtures/api/v1/tasks.review.merge.json";
-import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
-let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
-afterAll(async () => { await session?.close(); });
+const session = await useLayoutSession([deviceShim]);
 
 const viewports = [
   { label: "mobile", width: 390, hasTouch: true },

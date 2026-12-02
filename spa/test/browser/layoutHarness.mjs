@@ -68,6 +68,16 @@ export async function withLayoutPage(check, options = {}) {
   }
 }
 
+/** Register one session for a Vitest file while it collects its cases. */
+export async function useLayoutSession(plugins = []) {
+  // Standalone capture scripts import this harness without a Vitest runner.
+  const { afterAll, beforeAll } = await import("vitest");
+  let session;
+  beforeAll(async () => { session = await openLayoutSession({ plugins }); }, 30_000);
+  afterAll(() => session?.close());
+  return { withPage: (check, options) => session.withPage(check, options) };
+}
+
 /** Reuse transformed modules across checks in a file. Each page still has
  * its own context, storage and instances of the client modules. Standalone
  * sessions own their browser. Vitest keeps one local browser per test file. */

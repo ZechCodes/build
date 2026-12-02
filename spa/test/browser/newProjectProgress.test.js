@@ -1,11 +1,9 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
-import { openLayoutSession } from "./layoutHarness.mjs";
+import { expect, it } from "vitest";
+import { useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { failure, holdProjectCache, mountNewProject, remote, resolveProject } from "./newProjectProgressSeed.mjs";
 
-let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim, holdProjectCache] }); }, 30_000);
-afterAll(async () => { await session?.close(); });
+const session = await useLayoutSession([deviceShim, holdProjectCache]);
 
 async function assertProgress(page, count) {
   expect(await page.locator("#sheet input, #sheet select, #nrdo, #nrcancel, #nrform").count()).toBe(0);

@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::mpsc;
 
-pub(super) const READ_BUDGET: Duration = Duration::from_millis(100);
+pub(in crate::app::tests::mcp_task_reads) const READ_BUDGET: Duration = Duration::from_millis(100);
 
 /// Own the holder before waiting for readiness, so unwinding always releases it.
 struct HeldApp {
@@ -137,6 +137,7 @@ pub(in crate::app::tests::mcp_task_reads) async fn concurrent_group(
     fixture: &Fixture,
     requests: Vec<Request>,
     release_capacity: impl FnOnce(),
+    budget: Option<Duration>,
 ) {
     let turns = fixture.held_turns().await;
     let holder = HeldApp::new(fixture.state.clone());
@@ -150,7 +151,7 @@ pub(in crate::app::tests::mcp_task_reads) async fn concurrent_group(
             start.wait().await;
             let started = std::time::Instant::now();
             let answer = tokio::time::timeout(
-                READ_BUDGET,
+                budget.unwrap_or(WATCHDOG),
                 socket_reply(state, plane, request.frame.clone()),
             )
             .await;
@@ -168,17 +169,19 @@ pub(in crate::app::tests::mcp_task_reads) async fn concurrent_group(
     release_capacity();
     for outcome in outcomes {
         let (request, answer, elapsed) = outcome.expect("fast-read task panicked");
-        println!(
-            "TASK741_SQL_ISOLATION {} {:.3}ms",
-            request.label,
-            elapsed.as_secs_f64() * 1000.0
-        );
-        assert!(
-            elapsed <= READ_BUDGET,
-            "{} took {elapsed:?} while slow SQL types were pinned",
-            request.label
-        );
-        let answer = answer.expect("fast read did not return within 100ms");
+        if let Some(budget) = budget {
+            println!(
+                "MCP_SQL_ISOLATION {} {:.3}ms",
+                request.label,
+                elapsed.as_secs_f64() * 1000.0
+            );
+            assert!(
+                elapsed <= budget,
+                "{} took {elapsed:?} while slow SQL types were pinned",
+                request.label
+            );
+        }
+        let answer = answer.expect("fast read did not return before held readers were released");
         assert_eq!(
             without_now(answer),
             without_now(request.expected),

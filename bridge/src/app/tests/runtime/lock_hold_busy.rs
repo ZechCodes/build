@@ -189,7 +189,9 @@ impl Busy {
                 )
                 .unwrap();
         }
+        assert_eq!(app.runs.len(), CONVERSATIONS);
         let seeded = seed_reads(&mut app, &owners, &tasks);
+        let conversation_count = app.runs.len();
         // These sessions accept turns without spawning provider processes.
         let mut logs = Vec::new();
         for (owner, agent) in owners.iter().take(AGENTS) {
@@ -227,7 +229,7 @@ impl Busy {
         let _handler = AppState::handler(Arc::clone(&state));
         {
             let app = state.lock().unwrap();
-            assert_eq!(app.runs.len(), CONVERSATIONS);
+            assert_eq!(app.runs.len(), conversation_count);
             let canonical: std::collections::HashSet<_> = app
                 .runs
                 .values()
@@ -235,7 +237,7 @@ impl Busy {
                 .collect();
             assert_eq!(
                 canonical.len(),
-                CONVERSATIONS,
+                conversation_count,
                 "all fixture conversations are canonical and distinct"
             );
             assert_eq!(
@@ -248,9 +250,9 @@ impl Busy {
                 "actual Git worktrees exclude compatibility workspace aliases"
             );
             assert_eq!(
-                app.runs
-                    .values()
-                    .filter(|run| run.agents.primary().unwrap().watched)
+                owners
+                    .iter()
+                    .filter(|(owner, _)| app.runs[owner].agents.primary().unwrap().watched)
                     .count(),
                 CONVERSATIONS
             );

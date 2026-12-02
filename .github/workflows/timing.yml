@@ -1,13 +1,14 @@
 name: Bridge timing tests
 
-# Opt-in timing tests the default run ignores (#280, #289, #709, #738, #741, #751, #890, #902, #1239):
+# Opt-in timing tests the default run ignores (#280, #289, #709, #738, #741, #751, #771, #890, #902, #1239):
 # a_git_child_costs_what_the_child_costs (src/git_process.rs),
 # the_daemon_answers_reads_and_writes_while_three_ptys_flood
 # (tests/concurrency_load.rs), busy_writers_keep_app_lock_holds_below_budget,
 # busy_term_create_keeps_app_lock_hold_below_50ms
 # (src/app/tests/runtime/lock_hold_busy.rs), busy_mcp_lists_finish_within_100ms,
 # busy_activity_publication_finishes_within_budget (lock_hold_busy/activity.rs),
-# the three focused six_mcp_reads comparisons in lock_hold_busy/mcp_reads.rs,
+# the mixed_mcp_reads comparisons in lock_hold_busy/mcp_reads.rs,
+# mcp_fast_reads_meet_100ms_with_heavy_sql_pinned (mcp_task_reads/sql_isolation.rs),
 # large_recovery_reads_finish_under_100ms_while_the_app_lock_is_held
 # (src/app/tracker/sync_tests.rs),
 # bounded_reads_carrier_max_and_p99_with_both_locks_held
@@ -186,9 +187,11 @@ jobs:
           busy_term_create_keeps_app_lock_hold_below_50ms
           busy_activity_publication_finishes_within_budget
           busy_mcp_lists_finish_within_100ms
-          six_mcp_reads_without_writers
-          six_mcp_reads_with_busy_writers
-          six_mcp_reads_with_busy_writers_and_task_lists
+          mixed_mcp_reads_without_writers
+          mixed_mcp_reads_with_busy_writers
+          mixed_mcp_reads_with_busy_writers_and_task_lists
+          mixed_mcp_reads_with_four_heavy_sql_types
+          mcp_fast_reads_meet_100ms_with_heavy_sql_pinned
           large_recovery_reads_finish_under_100ms_while_the_app_lock_is_held
           mcp_guardfree_catalog_rosters_meet_latency_budget
           mcp_guardfree_review_reads_meet_latency_budget

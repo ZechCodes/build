@@ -2,7 +2,7 @@
 //! Phase durations are exclusive: nested work is charged to its deepest span.
 //! Read stage `.total` rows include their descendants and occur once per
 //! stage/request. They overlap the exclusive rows, as do the frame/client totals.
-//! `read.class_wait` and `read.sql_wait` are async waits outside the read spans;
+//! `read.class_wait`, `read.bulk_wait` and `read.sql_wait` are async waits outside the read spans;
 //! `frame.pool_wait` measures blocking-worker scheduling only. Sums across
 //! exclusive spans plus these waits explain the frame, apart from unscoped
 //! async dispatch overhead. `reply.serialization` starts after the frame ends.

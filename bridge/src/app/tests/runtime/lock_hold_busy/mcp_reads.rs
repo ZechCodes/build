@@ -106,7 +106,7 @@ fn replay_recorded_busy_mcp_read_budgets() {
     assert_rpc_measurements(measurements);
 }
 
-fn assert_measurements(measurements: &Value, background: &[(BridgeAction, usize)]) {
+fn assert_measurements(measurements: &Value, load: Load, background: &[(BridgeAction, usize)]) {
     for tool in TOOLS
         .into_iter()
         .chain((!background.is_empty()).then_some("list_tasks"))
@@ -116,7 +116,12 @@ fn assert_measurements(measurements: &Value, background: &[(BridgeAction, usize)
             .iter()
             .find(|(action, _)| action.tool_name() == tool)
             .map_or(0, |(_, streams)| *streams);
-        let count = (mixed + extra) * ROUNDS;
+        let control = if load.busy() && CONTROL_TOOLS.contains(&tool) {
+            AGENTS
+        } else {
+            0
+        };
+        let count = (mixed + extra + control) * ROUNDS;
         assert_mcp_measurement(measurements, tool, count);
         let bulk = &measurements[format!("mcp.control:{tool}")]["read.bulk_wait"];
         if BULK_TOOLS.contains(&tool) {

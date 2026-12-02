@@ -104,7 +104,7 @@ pub(super) async fn measure(load: Load) {
         &overlap,
         &measurements,
     );
-    assert_measurements(&measurements, &background);
+    assert_measurements(&measurements, load, &background);
 }
 
 fn background_load(load: Load, fixture: &Fixture) -> Vec<(BridgeAction, usize)> {
@@ -133,7 +133,12 @@ async fn join_calls(calls: Vec<tokio::task::JoinHandle<()>>) -> Vec<String> {
 fn assert_load(load: Load, completed: usize, overlap: &Overlap, measurements: &Value) {
     if load.busy() {
         assert_eq!(completed, AGENTS * ROUNDS * CONTROL_TOOLS.len());
-        for (method, expected) in expected_request_samples() {
+        // The mixed cohort checks the combined count for the control script's
+        // get_task probes alongside its own detail reads.
+        for (method, expected) in expected_request_samples()
+            .into_iter()
+            .filter(|(method, _)| method != "mcp.control:get_task")
+        {
             assert_eq!(
                 measurements[&method]["client.total"]["count"], expected,
                 "{method}"

@@ -93,7 +93,7 @@ fn accepted<T>(result: TaskSecretMutation<T>) -> (TaskSecretAcceptance, bool) {
     }
 }
 
-fn rows(store: &Store, table: &str) -> u64 {
+fn rows(store: &Store, table: &str) -> i64 {
     store
         .connection()
         .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
@@ -110,30 +110,32 @@ fn task_secret_receipts_create_race_and_cold_replay() {
     let params = fields(uuid::Uuid::new_v4(), Value::Null);
     let intent = request(TaskSecretMethod::Create, params.clone());
     let gate = Arc::new(Barrier::new(2));
-    let results = std::thread::scope(|threads| {
-        let first = threads.spawn(|| {
+    let ((accepted_first, first_fresh), (accepted_second, second_fresh)) =
+        std::thread::scope(|threads| {
+            let first = threads.spawn(|| {
+                gate.wait();
+                create_attempt(&store, &intent).unwrap()
+            });
             gate.wait();
-            create_attempt(&store, &intent).unwrap()
+            let second = create_attempt(&store, &intent).unwrap();
+            (first.join().unwrap(), second)
         });
-        gate.wait();
-        let second = create_attempt(&store, &intent).unwrap();
-        (first.join().unwrap(), second)
-    });
-    assert_eq!(results.0 .0, results.1 .0);
+    assert_eq!(accepted_first, accepted_second);
     assert_ne!(
-        results.0 .1, results.1 .1,
+        first_fresh, second_fresh,
         "only the fresh filing can dispatch"
     );
-    assert_eq!(results.0 .0.secrets, metadata());
+    assert_eq!(accepted_first.secrets, metadata());
     assert_eq!(rows(&store, "tracker_tasks"), 1);
     assert_eq!(rows(&store, "tracker_events"), 1);
     assert_eq!(rows(&store, "task_secret_receipts"), 1);
     drop(store);
 
     let store = Store::new(dir.path()).unwrap();
+    let retry = request(TaskSecretMethod::Create, params.clone());
     assert_eq!(
-        create_attempt(&store, &intent).unwrap(),
-        (results.0 .0, false)
+        create_attempt(&store, &retry).unwrap(),
+        (accepted_first, false)
     );
     let mut changed = params;
     changed["assignee"] = json!({"kind": "user"});
@@ -184,10 +186,8 @@ fn edit_or_comment(
 ) -> Result<(TaskSecretAcceptance, bool), StoreError> {
     let result = store.save_review_task_activity_with_receipt(
         Some(intent),
-        |tx| {
-            let mut task = ReadTransaction::new(tx)
-                .load_tracker_task(&original.id)?
-                .unwrap();
+        |read| {
+            let mut task = read.load_tracker_task(&original.id)?.unwrap();
             assert_eq!(
                 task.body, original.body,
                 "body precondition ran after acceptance"
@@ -207,7 +207,7 @@ fn edit_or_comment(
                 now: NOW,
             })
         },
-        |_, _| Ok(if is_comment { metadata() } else { vec![] }),
+        |_, _, _| Ok(if is_comment { metadata() } else { vec![] }),
     )?;
     Ok(accepted(result))
 }
@@ -245,7 +245,7 @@ fn check_activity_replay(is_comment: bool) {
     assert_ne!(fresh.1, replay.1);
     assert_eq!(fresh.0.task_id, task.id);
     assert_eq!(fresh.0.comment_id.is_some(), is_comment);
-    assert_eq!(rows(&store, "tracker_comments"), u64::from(is_comment));
+    assert_eq!(rows(&store, "tracker_comments"), i64::from(is_comment));
     drop(store);
     let store = Store::new(dir.path()).unwrap();
     assert_eq!(
@@ -300,7 +300,8 @@ fn task_secret_receipts_ordinary_writes_and_receipt_failure() {
     store
         .connection()
         .execute_batch(
-            "CREATE TRIGGER refuse_task_receipt BEFORE INSERT ON task_secret_receipts
+            "CREATE TEMP TABLE binding_witness (task_id TEXT NOT NULL);
+             CREATE TRIGGER refuse_task_receipt BEFORE INSERT ON task_secret_receipts
          BEGIN SELECT RAISE(ABORT, 'injected task receipt failure'); END;",
         )
         .unwrap();
@@ -316,8 +317,18 @@ fn task_secret_receipts_ordinary_writes_and_receipt_failure() {
     clear["secret_ids"] = json!([]);
     clear["expected_secret_ids"] = json!([]);
     let update = request(TaskSecretMethod::Update, clear);
+    let failed_create = store
+        .create_tracker_task_waiting_on_with_receipt(
+            Some(&create),
+            |_| Ok(prepare_create()),
+            |tx, task| {
+                tx.execute("INSERT INTO binding_witness VALUES (?1)", [&task.id])?;
+                Ok(metadata())
+            },
+        )
+        .map(accepted);
     for result in [
-        create_attempt(&store, &create),
+        failed_create,
         edit_or_comment(&store, &comment, &task, true),
         edit_or_comment(&store, &update, &task, false),
     ] {
@@ -329,6 +340,7 @@ fn task_secret_receipts_ordinary_writes_and_receipt_failure() {
     assert_eq!(rows(&store, "tracker_tasks"), 1);
     assert_eq!(rows(&store, "tracker_events"), 1);
     assert_eq!(rows(&store, "tracker_comments"), 1);
+    assert_eq!(rows(&store, "binding_witness"), 0);
     assert_eq!(rows(&store, "task_secret_receipts"), 0);
     assert_eq!(
         store.load_tracker_task(&task.id).unwrap().unwrap().body,
@@ -422,9 +434,10 @@ fn task_secret_receipts_full_transaction() {
     let result = store
         .create_tracker_task_waiting_on_with_receipt(
             Some(&intent),
-            |tx| {
+            |read| {
                 let synchronous: i64 =
-                    tx.pragma_query_value(None, "synchronous", |row| row.get(0))?;
+                    read.connection()
+                        .pragma_query_value(None, "synchronous", |row| row.get(0))?;
                 assert_eq!(synchronous, 2, "secret-bearing write must run at FULL");
                 Ok(prepare_create())
             },
@@ -554,4 +567,29 @@ fn task_secret_receipts_recheck_live_caller_before_publication() {
         store.replay_task_secret_write(&intent),
         Err(StoreError::TaskSecretUnauthorized)
     ));
+}
+
+#[test]
+fn task_secret_receipts_frozen_schema_28_replays() {
+    let dir = tempfile::tempdir().unwrap();
+    let connection = Connection::open(dir.path().join(DB_FILE)).unwrap();
+    connection
+        .execute_batch(include_str!(
+            "../../../tests/fixtures/task-secret-receipts-schema-28.sql"
+        ))
+        .unwrap();
+    drop(connection);
+
+    let store = Store::new(dir.path()).unwrap();
+    let operation = uuid::Uuid::parse_str("33333333-3333-4333-8333-333333333333").unwrap();
+    let mut params = fields(operation, Value::Null);
+    params["title"] = json!("Schema 28 accepted filing");
+    params["project_id"] = json!(PROJECT);
+    let intent = request(TaskSecretMethod::Create, params);
+
+    let (acceptance, fresh) = create_attempt(&store, &intent).unwrap();
+    assert!(!fresh);
+    assert_eq!(acceptance.task_id, "task-00000000000000000000000001");
+    assert_eq!(acceptance.secrets, metadata());
+    assert_eq!(rows(&store, "tracker_tasks"), 1);
 }

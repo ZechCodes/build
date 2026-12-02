@@ -221,7 +221,7 @@ fn initialize_atomic(
             })?;
         }
         if publish_version {
-            tx.execute("INSERT INTO meta(key,value) VALUES('schema_version',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value!=excluded.value",[crate::store::SCHEMA_VERSION.to_string()])?;
+            tx.execute("INSERT INTO meta(key,value) VALUES('schema_version','27') ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(meta.value AS INTEGER)<27", [])?;
         }
         tx.commit()
     })();

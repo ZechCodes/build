@@ -102,6 +102,8 @@ mod subtask_events;
 pub mod sync;
 mod task_observation;
 mod task_rename;
+pub(crate) mod task_secret_receipts;
+pub use task_secret_receipts::{TaskSecretAcceptance, TaskSecretMethod, TaskSecretRequest};
 mod task_summaries;
 mod tracker;
 pub(crate) use task_observation::{TrackerTaskObservation, TrackerTaskPublication};
@@ -158,6 +160,12 @@ pub enum StoreError {
     MutationNotYetAvailable,
     #[error("busy: mutation command quota exceeded")]
     MutationBusy,
+    #[error("secret_invalid")]
+    TaskSecretInvalid,
+    #[error("secret_unavailable")]
+    TaskSecretUnavailable,
+    #[error("unauthorized")]
+    TaskSecretUnauthorized,
     #[error("invalid waiting-on dependency: {0}")]
     WaitingOnInvalid(String),
     #[error("conflict: unresolved waiting-on dependencies")]
@@ -299,7 +307,8 @@ pub enum StoreError {
 /// 22 adds the separate scoped sync journal and retained stream floors.
 /// 24 adds device-local secret metadata, attachment bindings and clock high-water.
 /// 27 adds environment secret grants and config-owned membership projections.
-pub const SCHEMA_VERSION: i64 = 27;
+/// 28 adds the receipt for secret-bearing tracker mutations.
+pub const SCHEMA_VERSION: i64 = 28;
 
 /// The database file, inside the store directory beside the docs it does not
 /// hold.
@@ -442,6 +451,9 @@ impl Store {
         if secrets_upgraded {
             secrets::initialize_store(&conn, secret_config)?;
         }
+        if stored == Some(27) {
+            task_secret_receipts::initialize_schema_28(&mut conn)?;
+        }
         // WAL is what makes an append cheap: the reader keeps reading while the
         // writer commits, and a commit appends to the log instead of rewriting
         // the page it touched. `synchronous = NORMAL` under WAL fsyncs at
@@ -496,6 +508,9 @@ impl Store {
         }
         if !secrets_upgraded {
             secrets::initialize_store(&conn, secret_config)?;
+        }
+        if stored.is_none_or(|found| found < 27) {
+            task_secret_receipts::initialize_schema_28(&mut conn)?;
         }
         tracker::initialize_list_key(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;

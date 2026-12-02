@@ -1,0 +1,406 @@
+//! Receipt and tracker activity commit together on the existing FULL writer.
+use super::{secrets, ReadTransaction, Store, StoreError};
+use crate::execution::CallContext;
+use crate::thread::{MessageSecret, MessageSecretScope};
+use crate::tracker::{Actor, Task, TaskComment, TaskEvent};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::borrow::Cow;
+
+const MAX_REFS: usize = 10;
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS task_secret_receipts (
+    device_id           TEXT NOT NULL,
+    creator             TEXT NOT NULL,
+    operation_id        TEXT NOT NULL,
+    method              TEXT NOT NULL CHECK(method IN ('tasks.create','tasks.update','tasks.comment')),
+    project_id          TEXT NOT NULL,
+    draft_id            TEXT NOT NULL,
+    destination_task_id TEXT,
+    request_digest      BLOB NOT NULL CHECK(length(request_digest)=32),
+    task_id             TEXT NOT NULL,
+    task_number         INTEGER NOT NULL CHECK(task_number>0),
+    comment_id          TEXT,
+    descriptors         TEXT CHECK(length(CAST(descriptors AS BLOB))<=8192),
+    PRIMARY KEY (device_id,creator,operation_id),
+    CHECK((method='tasks.create')=(destination_task_id IS NULL)),
+    CHECK((method='tasks.comment')=(comment_id IS NOT NULL)),
+    CHECK(destination_task_id IS NULL OR destination_task_id=task_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS task_secret_receipts_by_task ON task_secret_receipts(task_id)
+    WHERE descriptors IS NOT NULL;
+CREATE INDEX IF NOT EXISTS task_secret_receipts_by_comment ON task_secret_receipts(comment_id)
+    WHERE comment_id IS NOT NULL AND descriptors IS NOT NULL;
+CREATE INDEX IF NOT EXISTS task_secret_receipts_by_project ON task_secret_receipts(project_id)
+    WHERE descriptors IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS task_secret_receipt_deleted_task AFTER DELETE ON tracker_tasks
+BEGIN
+    UPDATE task_secret_receipts SET descriptors=NULL WHERE task_id=OLD.id AND descriptors IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS task_secret_receipt_deleted_comment AFTER DELETE ON tracker_comments
+BEGIN
+    UPDATE task_secret_receipts SET descriptors=NULL WHERE comment_id=OLD.id AND descriptors IS NOT NULL;
+END;
+";
+
+pub(super) fn initialize_schema_28(conn: &mut Connection) -> Result<(), StoreError> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(SCHEMA)?;
+    tx.execute("UPDATE meta SET value='28' WHERE key='schema_version'", [])?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(super) fn retire_project_in(tx: &Transaction<'_>, project_id: &str) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE task_secret_receipts SET descriptors=NULL WHERE project_id=?1 AND descriptors IS NOT NULL",
+        [project_id],
+    )?;
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TaskSecretMethod {
+    Create,
+    Update,
+    Comment,
+}
+
+impl TaskSecretMethod {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Create => "tasks.create",
+            Self::Update => "tasks.update",
+            Self::Comment => "tasks.comment",
+        }
+    }
+}
+
+/// Server-resolved scope and a digest of the complete normalized, reference-only
+/// mutation. This handle lives only for the initiating call, including deferral.
+pub struct TaskSecretRequest {
+    caller: CallContext,
+    device_id: String,
+    creator: String,
+    project_id: String,
+    project_key: String,
+    operation_id: String,
+    draft_id: String,
+    method: TaskSecretMethod,
+    task_id: Option<String>,
+    digest: [u8; 32],
+    secret_ids: Vec<String>,
+}
+
+/// The immutable acceptance. Replay needs only row identities and the
+/// descriptors frozen by the writer, without retaining task text or a thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskSecretAcceptance {
+    pub task_id: String,
+    pub task_number: u64,
+    pub comment_id: Option<String>,
+    pub secrets: Vec<MessageSecret>,
+}
+
+pub(crate) struct ObservedTaskCreate<'a> {
+    pub draft: Task,
+    pub events: Cow<'a, [TaskEvent]>,
+    pub waiting_on: Cow<'a, [String]>,
+}
+
+pub(crate) struct ObservedTaskActivity<'a> {
+    pub task: Cow<'a, Task>,
+    pub comments: Cow<'a, [TaskComment]>,
+    pub events: Cow<'a, [TaskEvent]>,
+    pub actor: &'a Actor,
+    pub expected_review_version: Option<u64>,
+    pub now: &'a str,
+}
+
+/// Only Applied carries a publication or permits post-commit effects.
+pub(crate) enum TaskSecretMutation<T> {
+    Applied {
+        observed: T,
+        acceptance: Option<TaskSecretAcceptance>,
+    },
+    Replayed(TaskSecretAcceptance),
+}
+
+impl<T> TaskSecretMutation<T> {
+    pub(super) fn into_ordinary(self) -> T {
+        match self {
+            Self::Applied {
+                observed,
+                acceptance: None,
+            } => observed,
+            Self::Applied { .. } => unreachable!("ordinary task writes have no receipt"),
+            Self::Replayed(acceptance) => {
+                unreachable!("ordinary task write replayed task {}", acceptance.task_id)
+            }
+        }
+    }
+}
+
+impl TaskSecretRequest {
+    pub(crate) fn new(
+        caller: CallContext,
+        device_id: String,
+        creator: String,
+        project_id: String,
+        project_key: String,
+        method: TaskSecretMethod,
+        mut normalized_request: Value,
+    ) -> Result<Self, StoreError> {
+        let operation_id = canonical_uuid(&normalized_request, "operation_id")?;
+        let draft_id = canonical_uuid(&normalized_request, "draft_id")?;
+        let task_id = if method == TaskSecretMethod::Create {
+            None
+        } else {
+            Some(
+                normalized_request["task_id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or(StoreError::TaskSecretInvalid)?
+                    .to_owned(),
+            )
+        };
+        let secret_ids = reference_ids(&normalized_request, method)?;
+        normalized_request.sort_all_objects();
+        let digest = Sha256::digest(normalized_request.to_string()).into();
+        Ok(Self {
+            caller,
+            device_id,
+            creator,
+            project_id,
+            project_key,
+            operation_id,
+            draft_id,
+            method,
+            task_id,
+            digest,
+            secret_ids,
+        })
+    }
+
+    pub(super) fn require_create(&self) -> Result<(), StoreError> {
+        if self.method != TaskSecretMethod::Create {
+            return Err(StoreError::TaskSecretInvalid);
+        }
+        Ok(())
+    }
+
+    pub(super) fn activity_comment<'a>(
+        &self,
+        comments: &'a [TaskComment],
+    ) -> Result<Option<&'a TaskComment>, StoreError> {
+        match (self.method, comments) {
+            (TaskSecretMethod::Update, []) => Ok(None),
+            (TaskSecretMethod::Comment, [comment])
+                if self.task_id.as_deref() == Some(&comment.task_id) =>
+            {
+                Ok(Some(comment))
+            }
+            _ => Err(StoreError::TaskSecretInvalid),
+        }
+    }
+
+    pub(super) fn check_write_target(&self, task: &Task) -> Result<(), StoreError> {
+        if self.project_key != task.project_path
+            || self.task_id.as_ref().is_some_and(|id| *id != task.id)
+        {
+            return Err(StoreError::TaskSecretUnavailable);
+        }
+        Ok(())
+    }
+
+    fn check_caller(&self) -> Result<(), StoreError> {
+        if !self.caller.execution_is_live() {
+            return Err(StoreError::TaskSecretUnauthorized);
+        }
+        Ok(())
+    }
+
+    fn check_scope(&self, connection: &Connection) -> Result<(), StoreError> {
+        self.check_caller()?;
+        let registered: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM device_project_ids WHERE path=?1 AND project_id=?2)",
+            (&self.project_key, &self.project_id),
+            |row| row.get(0),
+        )?;
+        if !registered
+            || ReadTransaction::new(connection).project_deletion_pending(&self.project_id)?
+        {
+            return Err(StoreError::TaskSecretUnavailable);
+        }
+        secrets::authorize_active_project(connection, &self.project_id).map_err(
+            |error| match error {
+                crate::secrets::SecretError::ProjectArchived => StoreError::TaskSecretUnavailable,
+                error => secrets::store_error(error),
+            },
+        )?;
+        if let Some(task) = &self.task_id {
+            let owns_task: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tracker_tasks WHERE id=?1 AND project_key=?2)",
+                (task, &self.project_key),
+                |row| row.get(0),
+            )?;
+            if !owns_task {
+                return Err(StoreError::TaskSecretUnavailable);
+            }
+        }
+        Ok(())
+    }
+
+    fn lookup(&self, connection: &Connection) -> Result<Option<TaskSecretAcceptance>, StoreError> {
+        self.check_scope(connection)?;
+        let row = connection
+            .prepare_cached(
+                "SELECT project_id=?4 AND method=?5 AND draft_id=?6 AND destination_task_id IS ?7
+                    AND request_digest=?8, task_id, task_number, comment_id, descriptors
+             FROM task_secret_receipts WHERE device_id=?1 AND creator=?2 AND operation_id=?3",
+            )?
+            .query_row(
+                params![
+                    self.device_id,
+                    self.creator,
+                    self.operation_id,
+                    self.project_id,
+                    self.method.as_str(),
+                    self.draft_id,
+                    self.task_id,
+                    self.digest.as_slice()
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, bool>(0)?,
+                        row.get(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((matches, task_id, task_number, comment_id, descriptors)) = row else {
+            return Ok(None);
+        };
+        if !matches {
+            return Err(StoreError::OperationConflict {
+                operation_id: self.operation_id.clone(),
+            });
+        }
+        let descriptors = descriptors.ok_or(StoreError::TaskSecretUnavailable)?;
+        let secrets =
+            serde_json::from_str(&descriptors).map_err(|_| StoreError::TaskSecretUnavailable)?;
+        let task_number =
+            u64::try_from(task_number).map_err(|_| StoreError::TaskSecretUnavailable)?;
+        Ok(Some(TaskSecretAcceptance {
+            task_id,
+            task_number,
+            comment_id,
+            secrets,
+        }))
+    }
+
+    fn insert(
+        &self,
+        tx: &Transaction<'_>,
+        acceptance: &TaskSecretAcceptance,
+    ) -> Result<(), StoreError> {
+        self.check_caller()?;
+        if !acceptance
+            .secrets
+            .iter()
+            .map(|descriptor| (&descriptor.secret_id, descriptor.scope))
+            .eq(self
+                .secret_ids
+                .iter()
+                .map(|id| (id, MessageSecretScope::Project)))
+        {
+            return Err(StoreError::TaskSecretInvalid);
+        }
+        let descriptors =
+            serde_json::to_string(&acceptance.secrets).expect("descriptors serialize");
+        let task_number =
+            i64::try_from(acceptance.task_number).map_err(|_| StoreError::TaskSecretInvalid)?;
+        tx.execute(
+            "INSERT INTO task_secret_receipts
+             (device_id,creator,operation_id,method,project_id,draft_id,destination_task_id,request_digest,
+              task_id,task_number,comment_id,descriptors)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![self.device_id, self.creator, self.operation_id, self.method.as_str(), self.project_id,
+                    self.draft_id, self.task_id, self.digest.as_slice(), acceptance.task_id,
+                    task_number, acceptance.comment_id, descriptors],
+        )?;
+        Ok(())
+    }
+}
+
+fn canonical_uuid(request: &Value, key: &str) -> Result<String, StoreError> {
+    let input = request[key].as_str().ok_or(StoreError::TaskSecretInvalid)?;
+    let parsed = uuid::Uuid::parse_str(input).map_err(|_| StoreError::TaskSecretInvalid)?;
+    if parsed.hyphenated().to_string() != input {
+        return Err(StoreError::TaskSecretInvalid);
+    }
+    Ok(input.to_owned())
+}
+
+fn reference_ids(request: &Value, method: TaskSecretMethod) -> Result<Vec<String>, StoreError> {
+    let ids = request["secret_ids"]
+        .as_array()
+        .ok_or(StoreError::TaskSecretInvalid)?;
+    if ids.len() > MAX_REFS || (ids.is_empty() && method != TaskSecretMethod::Update) {
+        return Err(StoreError::TaskSecretInvalid);
+    }
+    ids.iter()
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .ok_or(StoreError::TaskSecretInvalid)
+        })
+        .collect()
+}
+
+impl Store {
+    /// Preflight before preparing a tracker write or starting deferred work.
+    /// The writer repeats the lookup because another caller can win meanwhile.
+    pub fn replay_task_secret_write(
+        &self,
+        request: &TaskSecretRequest,
+    ) -> Result<Option<TaskSecretAcceptance>, StoreError> {
+        let mut connection = self.connection();
+        let tx = connection.transaction()?;
+        request.lookup(&tx)
+    }
+
+    /// Run the observed write and freeze its acceptance in the same transaction.
+    /// The prepare and binding closures run only for a fresh request.
+    pub(super) fn observe_task_mutation<T>(
+        &self,
+        request: Option<&TaskSecretRequest>,
+        work: impl FnOnce(&Transaction<'_>) -> Result<(T, Option<TaskSecretAcceptance>), StoreError>,
+    ) -> Result<TaskSecretMutation<T>, StoreError> {
+        self.in_waiting_on_transaction_with_durability(request.is_some(), |tx| {
+            if let Some(request) = request {
+                if let Some(acceptance) = request.lookup(tx)? {
+                    return Ok(TaskSecretMutation::Replayed(acceptance));
+                }
+            }
+            let (observed, acceptance) = work(tx)?;
+            if let Some(request) = request {
+                request.insert(
+                    tx,
+                    acceptance.as_ref().ok_or(StoreError::TaskSecretInvalid)?,
+                )?;
+            }
+            Ok(TaskSecretMutation::Applied {
+                observed,
+                acceptance,
+            })
+        })
+    }
+}

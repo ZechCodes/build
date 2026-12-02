@@ -166,10 +166,11 @@ describe("the account archive page", () => {
   });
 
   it("lists what every device filed away, newest first", async () => {
-    await renderArchive();
-    await settle();
+    renderArchive();
     // One list across the account, each row named by the machine it is on.
-    expect(rows().map((row) => row.dataset.key)).toEqual(["dev-1/workspace-1", "dev-1/task-1", "dev-2/run-1"]);
+    await vi.waitFor(() => expect(rows().map((row) => row.dataset.key)).toEqual([
+      "dev-1/workspace-1", "dev-1/task-1", "dev-2/run-1",
+    ]));
     expect(rows()[2].textContent).toContain("relaydb");
     expect(rows()[2].textContent).toContain("Archived");
   });

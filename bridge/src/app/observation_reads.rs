@@ -12,11 +12,11 @@ pub(in crate::app) mod capture_metrics;
 use super::read_view::ReadViewSlot;
 use super::AppState;
 use crate::api::{self, ApiError};
-use crate::carrier::PreparedObservation;
+use crate::execution::{AfterReply, FrameReply, PreparedObservation};
 use crate::store::{ReadConnection, ReadTransaction};
 use crate::transport::Frame;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 // Diagnostic phases disappear entirely outside test builds.
 #[cfg(test)]
@@ -111,8 +111,8 @@ pub(in crate::app) struct ObservationService {
     github: crate::github::GithubCli,
     #[cfg(test)]
     gate: Option<crate::test_support::off_lock::OffLockGate>,
-    #[cfg(test)]
     clock: Arc<crate::timing::FrameClock>,
+    state: Weak<Mutex<AppState>>,
 }
 
 enum Job {
@@ -135,15 +135,34 @@ impl AppState {
             github: self.github.clone(),
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
-            #[cfg(test)]
             clock: self.frame_clock.clone(),
+            state: self.self_handle.clone().unwrap_or_default(),
         }
     }
 }
 
 impl ObservationService {
+    pub(in crate::app) fn with_state(mut self, state: &Arc<Mutex<AppState>>) -> Self {
+        self.state = Arc::downgrade(state);
+        self
+    }
+
+    #[cfg(test)]
+    pub fn prepare(
+        &self,
+        frame: Frame,
+        connection: Option<ReadConnection>,
+    ) -> crate::carrier::PreparedObservation {
+        let job = self.prepare_reply(frame, connection);
+        Box::new(move || job().into_payload())
+    }
+
     /// SQL preparation ends here. The returned closure owns no read connection.
-    pub fn prepare(&self, frame: Frame, connection: Option<ReadConnection>) -> PreparedObservation {
+    pub fn prepare_reply(
+        &self,
+        frame: Frame,
+        connection: Option<ReadConnection>,
+    ) -> PreparedObservation {
         let id = frame.payload.get("id").cloned().unwrap_or(Value::Null);
         let method = frame.payload["method"].as_str().unwrap_or("").to_owned();
         let params = frame
@@ -168,9 +187,8 @@ impl ObservationService {
         );
         let service = self.clone();
         Box::new(move || {
-            api::reply(
-                id,
-                prepared.and_then(|(job, fence, _lease)| {
+            FrameReply::capture(|after_reply| {
+                let result = prepared.and_then(|(job, fence, _lease)| {
                     let result = trace_phase!(
                         &service.clock,
                         &observed,
@@ -182,7 +200,7 @@ impl ObservationService {
                                 if let Some(gate) = &service.gate {
                                     gate.arrive();
                                 }
-                                job.run()
+                                job.run_with_reply_work(after_reply)
                             }
                             Job::Mixed(job) => job.run(),
                             Job::Github(github) => github
@@ -213,8 +231,12 @@ impl ObservationService {
                                 )
                             })
                     )
-                }),
-            )
+                });
+                if result.is_err() {
+                    *after_reply = AfterReply::default();
+                }
+                api::reply(id, result)
+            })
         })
     }
 
@@ -260,7 +282,7 @@ impl ObservationService {
         let (job, fence) = if method == "github.repos" {
             (Job::Github(self.github.clone()), Fence::Github)
         } else if scopes::METHODS.contains(&method) {
-            let job = context.scopes.prepare(method, &params)?;
+            let job = self.prepare_scoped(&context.scopes, method, &params)?;
             let fence = job.fence();
             (Job::Scope(job), Fence::Scope(fence))
         } else {
@@ -299,6 +321,20 @@ impl ObservationService {
             );
         }
         Ok((job, fence, lease))
+    }
+
+    fn prepare_scoped(
+        &self,
+        scopes: &scopes::ScopeReadContext,
+        method: &str,
+        params: &Value,
+    ) -> Result<scopes::ScopeReadJob, ApiError> {
+        if method == "term.list" {
+            return scopes
+                .prepare_terminal_list(params, self)
+                .map_err(|error| super::rpc::terminal_session_refusal(method, params, error));
+        }
+        scopes.prepare(method, params)
     }
 
     fn context(&self) -> Result<Arc<ObservationContext>, ApiError> {

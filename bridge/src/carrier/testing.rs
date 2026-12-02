@@ -71,11 +71,11 @@ pub fn client_request(
 /// own handler here.
 pub fn reporting(handler: FrameHandler) -> (FrameHandler, mpsc::UnboundedReceiver<String>) {
     let (reported, reports) = mpsc::unbounded_channel();
-    let watched = FrameHandler::new(
+    let watched = FrameHandler::with_reply_work(
         Arc::clone(&handler.clock),
-        move |sender: SessionSender, frame: Frame, timer| {
+        move |sender: SessionSender, frame: Frame, timer, after_reply| {
             let _ = reported.send(format!("{}:{}", frame.frame_type, frame.session_id));
-            (handler.dispatch)(sender, frame, timer)
+            handler.dispatch_with_reply_work(sender, frame, timer, after_reply)
         },
     );
     (watched, reports)

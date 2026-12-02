@@ -4,6 +4,11 @@ use crate::store::sync::Entity;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+mod adoption_sync;
+pub(in crate::app) use adoption_sync::AdoptionSync;
+#[cfg(test)]
+pub(in crate::app) use adoption_sync::{AdoptionObserver, AdoptionPhase};
+
 impl AppState {
     pub(in crate::app) fn mark_device_lifecycle_dirty(&self) -> Result<(), String> {
         self.deletion_reconciliation_failed.set(false);
@@ -13,21 +18,31 @@ impl AppState {
                 .mark_sync_dirty("registry", "lifecycle", crate::store::sync::now_ms())
                 .map_err(|error| format!("could not persist sync marker: {error}"))?;
         }
-        self.device_lifecycle_dirty.set(true);
+        self.note_device_lifecycle_dirty();
         Ok(())
     }
-    pub(in crate::app) fn reconcile_device_lifecycle(&self) -> Result<(), String> {
-        if !self.device_lifecycle_dirty.get()
-            || self.deletion_reconciliation_failed.get()
-            || self.device_lifecycle_holds > 0
-            || self
+
+    fn note_device_lifecycle_dirty(&self) {
+        self.device_lifecycle_dirty.set(true);
+        self.device_lifecycle_revision
+            .set(self.device_lifecycle_revision.get() + 1);
+    }
+
+    fn can_reconcile_device_lifecycle(&self, own_jobs: usize) -> bool {
+        self.device_lifecycle_dirty.get()
+            && !self.deletion_reconciliation_failed.get()
+            && self.device_lifecycle_holds == 0
+            && !self
                 .deferred_work
                 .as_ref()
                 .is_some_and(super::DeferredWork::changes_device_registry)
-            || self.active_device_registry_jobs > 0
-            || self.project_deletion_in_progress
-            || !self.project_deletion_operations.is_empty()
-        {
+            && self.active_device_registry_jobs == own_jobs
+            && !self.project_deletion_in_progress
+            && self.project_deletion_operations.is_empty()
+    }
+
+    pub(in crate::app) fn reconcile_device_lifecycle(&self) -> Result<(), String> {
+        if !self.can_reconcile_device_lifecycle(0) {
             return Ok(());
         }
         let Some(store) = &self.store else {
@@ -159,9 +174,18 @@ impl DeviceLifecycleSnapshot {
         let markers = writer
             .device_registry_markers()
             .map_err(|e| e.to_string())?;
+        self.reconcile_at(writer, generation, &markers)
+    }
+
+    fn reconcile_at(
+        &self,
+        writer: &crate::store::StoreWriter,
+        generation: i64,
+        markers: &[(String, String, i64)],
+    ) -> Result<(), String> {
         let (rows, projects) = &self.0;
         writer
-            .reconcile_device_registry(generation, rows, projects, &markers)
+            .reconcile_device_registry(generation, rows, projects, markers)
             .map_err(|e| e.to_string())
     }
     pub(in crate::app) fn is_current(&self, app: &AppState) -> Result<bool, String> {

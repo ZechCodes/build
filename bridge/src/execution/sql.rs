@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use tokio::sync::{oneshot, Notify, OwnedSemaphorePermit, Semaphore};
 
 use super::io::{DedicatedExecutors, Execution};
-use super::{FrameHandler, SessionSender};
+use super::{FrameHandler, FrameReply, SessionSender};
 use crate::store::{ReadClass, ReadConnection, ReadPool};
 use crate::timing::{Priority, QueuedFrame, WaitTimer};
 use crate::transport::Frame;
@@ -532,7 +532,7 @@ impl Work {
             let answer = prepared
                 .ok()
                 .and_then(|job| std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).ok())
-                .unwrap_or_else(|| json!({"ok":false,"error":"handler failed"}));
+                .unwrap_or_else(|| json!({"ok":false,"error":"handler failed"}).into());
             // Match the ordinary handler boundary. Reply cloning, encryption
             // and carrier enqueue are measured separately by the diagnostic
             // hooks and remain included in client-observed acceptance timing.
@@ -541,7 +541,7 @@ impl Work {
             clock.mark_observed(&observed, "handler_complete", std::time::Instant::now());
             for (id, sender) in self.callers {
                 if sender.read_is_live() {
-                    let mut answer = answer.clone();
+                    let mut answer = answer.payload.clone();
                     answer["id"] = id;
                     #[cfg(test)]
                     clock.mark_observed(&observed, "reply_start", std::time::Instant::now());
@@ -553,6 +553,7 @@ impl Work {
                     clock.mark_observed(&observed, "reply_enqueued", std::time::Instant::now());
                 }
             }
+            answer.after_reply.start();
         })
     }
 }
@@ -703,7 +704,7 @@ pub(super) fn call_observation(
                 .start(frame.payload["method"].as_str().unwrap_or("other"));
             let needs_sql = crate::api::effects::observation_needs_sql(&frame.payload);
             if !needs_sql {
-                return handler.prepare_observation(sender, frame, None)();
+                return handler.prepare_observation(sender, frame, None)().into_payload();
             }
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
@@ -728,6 +729,7 @@ pub(super) fn call_observation(
             });
             prepared
                 .map(|job| job())
+                .map(FrameReply::into_payload)
                 .unwrap_or_else(|_| json!({"ok":false,"error":"handler failed"}))
         })
         .expect("start direct observation read")

@@ -75,7 +75,7 @@ pub(in crate::app) use self::mcp::{
     authenticated_mcp_owner, bind_done_listener, serve_done_listener,
 };
 #[cfg(test)]
-pub(in crate::app) use self::rpc::dispatch_frame;
+pub(in crate::app) use self::rpc::dispatch_frame_for_test as dispatch_frame;
 /// What a `ping` answers, so the carrier's fast path answers it identically.
 pub(crate) use self::rpc::pong;
 pub(in crate::app) use self::rpc::{
@@ -310,6 +310,7 @@ pub struct AppState {
     snapshot_observations: snapshot_projection::SnapshotObservations,
     device_lifecycle_holds: usize,
     device_lifecycle_dirty: std::cell::Cell<bool>,
+    device_lifecycle_revision: std::cell::Cell<u64>,
     deletion_reconciliation_failed: std::cell::Cell<bool>,
     secret_membership_dirty: std::cell::Cell<bool>,
     secret_membership_revision: secret_storage::MembershipRevision,
@@ -458,6 +459,9 @@ pub struct AppState {
     terminal_create_spawn_gate: Option<OffLockGate>,
     #[cfg(test)]
     terminal_create_scope_probe_gate: Option<OffLockGate>,
+    #[cfg(test)]
+    terminal_adoption_observer: Option<device_lifecycle::AdoptionObserver>,
+    terminal_list_adoptions: std::collections::HashSet<String>,
     /// Human attention owners coalesced only inside one RPC thread.post guard.
     rpc_post_attention_owners: Option<std::collections::BTreeSet<String>>,
     /// The git work a verb handed to the drain, to run with this mutex
@@ -467,7 +471,7 @@ pub struct AppState {
     ///
     /// DELIBERATE, and the same split as [`AppState::delivery_queue`]:
     /// under the lock a verb DECIDES (validates, claims the checkout,
-    /// snapshots the paths), and the drain — [`dispatch_frame`], or
+    /// snapshots the paths), and the drain — frame dispatcher, or
     /// [`AppState::dispatch`] itself where there is no `Arc` to release
     /// through — DOES the git with the lock free. A `git worktree remove` of a
     /// six-gigabyte checkout takes minutes and a `git status` there takes
@@ -799,6 +803,7 @@ impl AppState {
             snapshot_observations: snapshot_projection::SnapshotObservations::default(),
             device_lifecycle_holds: 0,
             device_lifecycle_dirty: std::cell::Cell::new(false),
+            device_lifecycle_revision: std::cell::Cell::new(0),
             deletion_reconciliation_failed: std::cell::Cell::new(false),
             secret_membership_dirty: std::cell::Cell::new(false),
             secret_membership_revision: Default::default(),
@@ -880,6 +885,9 @@ impl AppState {
             terminal_create_spawn_gate: None,
             #[cfg(test)]
             terminal_create_scope_probe_gate: None,
+            #[cfg(test)]
+            terminal_adoption_observer: None,
+            terminal_list_adoptions: Default::default(),
             rpc_post_attention_owners: None,
             deferred_work: None,
             mutation_service: None,

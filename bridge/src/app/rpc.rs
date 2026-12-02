@@ -1,11 +1,12 @@
 use crate::api::{self, ApiError, API_VERSION};
 use crate::app::runtime::agents::endpoints::ScopedEndpointError;
-use crate::app::runtime::terminals::TerminalAttachError;
+use crate::app::runtime::terminals::{term_close, TerminalAttachError};
 use crate::app::{
     agent_attach, agent_interrupt, agent_start, rtc_close, rtc_ice, rtc_offer, session_hello,
     stream_start, term_ack, term_attach, term_create, term_input, term_resize, AppState,
     DeferredNext, DeliveryRunner, PeersSlot,
 };
+use crate::execution::AfterReply;
 use crate::execution::CallContext as SessionSender;
 use crate::execution::FrameHandler;
 use crate::orchestrator::OrchestratorError;
@@ -173,12 +174,13 @@ impl RequestAdmission {
 /// legacy table second. Both outcomes leave here as one reply envelope
 /// ([`crate::api::reply`]), so the success shape and the refusal shape — code,
 /// retryability, details — are written in exactly one place.
-pub(in crate::app) fn dispatch_frame(
+fn dispatch_frame(
     state: &Arc<Mutex<AppState>>,
     peers: &PeersSlot,
     sender: SessionSender,
     frame: Frame,
     timer: FrameTimer,
+    after_reply: &mut AfterReply,
 ) -> Value {
     // A session ended (client `close` frame, or the relay's session_closed on
     // browser disconnect): release its attachments so the bridge stops encrypting
@@ -245,14 +247,32 @@ pub(in crate::app) fn dispatch_frame(
         return super::creation::dispatch(state, &sender, id, &method, params, metadata.clone());
     }
 
-    let result = match session_scoped(state, &sender, &method, &params, &timer) {
+    let result = match session_scoped(state, &sender, &method, &params, &timer, after_reply) {
         Some(outcome) => noted_as_user_activity(state, &method, outcome, &timer),
         None => routed(state, &sender, &method, &params, &timer, &admission),
     };
     api::reply(id, result)
 }
 
-fn scoped_session_refusal(method: &str, params: &Value, error: String) -> ApiError {
+#[cfg(test)]
+pub(in crate::app) fn dispatch_frame_for_test(
+    state: &Arc<Mutex<AppState>>,
+    peers: &PeersSlot,
+    sender: SessionSender,
+    frame: Frame,
+    timer: FrameTimer,
+) -> Value {
+    crate::execution::FrameReply::capture(|after_reply| {
+        dispatch_frame(state, peers, sender, frame, timer, after_reply)
+    })
+    .into_payload()
+}
+
+pub(in crate::app) fn scoped_session_refusal(
+    method: &str,
+    params: &Value,
+    error: String,
+) -> ApiError {
     if error == PROJECT_DELETION_IN_PROGRESS {
         ApiError::unavailable(error)
     } else if error == crate::reclaim::RESERVED {
@@ -262,7 +282,11 @@ fn scoped_session_refusal(method: &str, params: &Value, error: String) -> ApiErr
     }
 }
 
-fn terminal_attach_refusal(method: &str, params: &Value, error: TerminalAttachError) -> ApiError {
+pub(in crate::app) fn terminal_attach_refusal(
+    method: &str,
+    params: &Value,
+    error: TerminalAttachError,
+) -> ApiError {
     match error {
         TerminalAttachError::Domain(error) => scoped_session_refusal(method, params, error),
         TerminalAttachError::SnapshotTooLarge => ApiError::SnapshotTooLarge,
@@ -402,6 +426,7 @@ fn session_scoped(
     method: &str,
     params: &Value,
     timer: &FrameTimer,
+    after_reply: &mut AfterReply,
 ) -> Option<Result<Value, ApiError>> {
     if !matches!(
         method,
@@ -410,6 +435,7 @@ fn session_scoped(
             | "stream.start"
             | "term.create"
             | "term.attach"
+            | "term.close"
             | "term.input"
             | "term.resize"
             | "term.ack"
@@ -441,14 +467,10 @@ fn session_scoped(
         "term.create" => {
             #[cfg(test)]
             pause_terminal_create_after_admission(state, timer);
-            term_create(state, Some(sender), params, timer)
+            term_create(state, Some(sender), params, timer, after_reply)
         }
-        "term.attach" => {
-            return Some(
-                term_attach(state, sender, params, timer)
-                    .map_err(|error| terminal_attach_refusal(method, params, error)),
-            )
-        }
+        "term.attach" => return Some(term_attach(state, sender, params, timer, after_reply)),
+        "term.close" => return Some(term_close(state, sender, params, timer, after_reply)),
         // A write to a child's pty blocks while the child is not draining, so
         // both of these take the handle under the lock and write with it
         // released.
@@ -722,7 +744,7 @@ impl AppState {
                 app.store.as_ref().map(crate::store::Store::read_pool),
                 app.read_service(),
                 app.snapshot_service(),
-                app.observation_service(),
+                app.observation_service().with_state(&state),
                 app.mutation_service(),
                 app.session_greeting(crate::bridge_epoch::current()),
                 app.secret_read_service(),
@@ -731,11 +753,11 @@ impl AppState {
         super::creation::start(&state);
         let ending = Arc::clone(&state);
         let cleanup_state = Arc::clone(&state);
-        FrameHandler::new(clock, move |sender, frame, timer| {
-            dispatch_frame(&state, &peers, sender, frame, timer)
+        FrameHandler::with_reply_work(clock, move |sender, frame, timer, after_reply| {
+            dispatch_frame(&state, &peers, sender, frame, timer, after_reply)
         })
-        .with_observation_reads(pool.clone(), move |frame, connection| {
-            observations.prepare(frame, connection)
+        .with_observation_reply_work(pool.clone(), move |frame, connection| {
+            observations.prepare_reply(frame, connection)
         })
         .with_sql_reads(pool, move |sender, frame, _timer, connection| {
             if matches!(
@@ -953,9 +975,8 @@ impl AppState {
         }
     }
 
-    /// The verbs answered by hand rather than through [`api::v1`]: the probe,
-    /// the QA stream fixtures, and the two terminal reads that need no
-    /// session. `None` is "no such verb here", which [`AppState::route`]
+    /// The probe and QA stream fixtures, answered outside [`api::v1`].
+    /// `None` is "no such verb here", which [`AppState::route`]
     /// turns into `unknown_method`.
     ///
     /// Every name here is also named in `tests/api_contract.rs`'s
@@ -977,8 +998,6 @@ impl AppState {
             // scripted stream is a test fixture, not part of `api/v1`.
             "stream.events" if self.qa_agent => self.stream_events(params),
             "stream.state" if self.qa_agent => self.stream_state(params),
-            "term.list" => self.term_list(params),
-            "term.close" => self.term_close(params),
             _ => return None,
         })
     }
@@ -1045,7 +1064,7 @@ mod explicit_context_tests {
                 payload: json!({"id": "scoped-auth-test", "method": method, "params": {}}),
             };
             let timer = crate::timing::FrameClock::new().frame(method);
-            let reply = dispatch_frame(&state, &peers, sender.clone(), frame, timer);
+            let reply = dispatch_frame_for_test(&state, &peers, sender.clone(), frame, timer);
             assert_eq!(reply["error_code"], "internal", "{method}: {reply}");
             let expected = if method == "agent.start" {
                 "missing id"
@@ -1227,7 +1246,13 @@ mod request_effect_lock_tests {
                     crate::timing::install_test_lock_witness(started);
                     crate::timing::observe_test_terminal_spawns(spawn_count.clone());
                     let result = match method {
-                        "term.create" => term_create(state, Some(sender), &params, &timer),
+                        "term.create" => term_create(
+                            state,
+                            Some(sender),
+                            &params,
+                            &timer,
+                            &mut AfterReply::default(),
+                        ),
                         "term.input" => term_input(state, sender, &params, &timer),
                         "term.resize" => term_resize(state, sender, &params, &timer),
                         _ => unreachable!(),

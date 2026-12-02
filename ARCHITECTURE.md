@@ -360,8 +360,8 @@ It reuses the SQL lane's bounded per-opening queue and queued-only folding, with
 demand and are reused; they are not all started before the first read. Excess
 intake waits without capacity refusals. Review and task-attachment metadata preparation runs on the
 same fixed SQL executor as ordinary SQL reads; its transaction and connection
-are released before any filesystem/Git work. Pure I/O reads take no SQL slot or
-connection. Carrier closure cancels preparation waits and suppresses replies
+are released before any filesystem/Git work. Pure I/O reads take no SQL read
+slot or pooled read connection. Carrier closure cancels preparation waits and suppresses replies
 from released carriers; compatible callers on surviving carriers remain live.
 
 Mixed jobs remain counted in the same 16-caller opening backlog while pending,
@@ -434,7 +434,7 @@ A stream also ends, and returns its reservation, on any of these:
    shared state (`session.hello`, `bridge.stats`, `term.*`, `agent.attach`,
    `agent.start`, `agent.interrupt`).
 4. `routed()` → `AppState::route` → `crate::api::v1::dispatch`, then the legacy
-   arms (`ping`, `term.list`, `term.close`, and the QA stream fixtures). Native read frames
+   arms (`ping` and the QA stream fixtures). Native read frames
    have already entered their snapshot, SQL or observation lane at intake.
 
 Application dispatch receives an explicit neutral `CallContext`; it does not
@@ -607,7 +607,8 @@ Task identity/done-at backfills and cursor key creation happen before reader
 admission; task reads retain pure derived fallbacks for older records.
 Parked-project revival, legacy workspace adoption, manifest refresh, board
 attention and cache/sweep work run during initial warming and from lifecycle
-or periodic producers. Published list/detail reads do none of that work.
+or periodic producers. Published list/detail replies do not wait on this work. An observation of an
+unregistered terminal workspace can schedule adoption on a separate thread.
 
 `timing.rs::FrameClock` exposes per-method `queued`, `lock_wait` and `held`
 aggregates through `bridge.stats`: each has `count`, `sum_ms`, `p50_ms`,
@@ -754,9 +755,22 @@ receipt before replying. Merge prune uses the same registration checks after
 successful removal; its existing synchronous filesystem work remains guarded.
 Process kill and reap still run separately through `reaper.rs::Retirement`.
 
-User shell creation captures registered scope identity under a brief app guard,
-resolves its physical path outside the app mutex, then reserves a terminal slot
-and a **per-checkout** lifecycle hold. The PTY opens outside the mutex; another
+Terminal create, list, attach and close share scope capture and physical
+resolution in `app/runtime/terminals/scope_resolution.rs`. Registered lists
+capture and revalidate scope identity against the immutable observation
+publication and resolve the path on the observation I/O lane. Scoped attach
+and close capture the tab key and scope under a brief app guard, probe off-lock,
+then recheck the key, scope identity and source ownership before taking the
+attachment or retiring the tab. Calls by terminal ID alone skip scope probing.
+
+When a terminal names an unregistered legacy workspace, only the selected alias
+is discovered and prepared, including its Git and local metadata, off-lock.
+A guard revalidates the source and installs the prepared alias in memory.
+The device-registry dirty marker precedes the install, and SQLite reconciliation
+uses a generation-fenced snapshot. Both store phases run outside the app mutex.
+
+After resolving its scope, shell creation reserves a terminal slot and a
+**per-checkout** lifecycle hold. The PTY opens outside the mutex. Another
 off-lock path probe and a guarded identity check precede registration. Pending
 shells count toward the cap and prevent movement, deletion, locking and reclaim
 of their own checkout. Other checkouts remain available. A failed or invalidated
@@ -2378,13 +2392,30 @@ Client detach or reconnect keeps the shell and ID. Explicit tab close, EOF,
 a missing root and project deletion use the existing kill/reap and screen
 closure lifecycle. Source move/remove refuses while shells stand in that
 source folder, naming their IDs. Create and move/remove admission run under
-the app lock; physical scope probes and PTY spawn run outside it. A pending
-spawn holds its checkout and source location until registration or child
-retirement. The existing Updating reservation blocks shell starts and source
-removal throughout deferred source update work and settlement. Reserve and
-commit guards recheck project deletion; deletion refuses while that project's
-shell spawn is pending and collects its registered shells for retirement,
-even when their original source folders survive deletion.
+the app lock. All four terminal verbs probe physical scope paths outside it,
+as does PTY spawn. Primary and scanned external lists retain the stored path
+if canonicalization fails. Workspace and explicit source scopes require a
+canonical root, and run scopes require the checkout to exist. Attach and close
+use `term_id` alone unless `workspace_id`, `source_id`, or `source_path` is
+supplied. A pending spawn holds its checkout and source location until
+registration or child retirement. The existing Updating reservation blocks
+shell starts and source removal throughout deferred source update work and
+settlement. Reserve and commit guards recheck project deletion. Deletion
+refuses while that project's shell spawn is pending and collects its registered
+shells for retirement, even when their original source folders survive deletion.
+
+An unregistered legacy workspace list uses published scope inputs to find
+the candidate checkout, probes its canonical root, and filters published
+shell rows by that root. It takes no application guard and waits on no
+SQLite work. A single-flight job for the alias runs on a separate thread,
+revalidates the scope, writes the registry dirty marker, and installs the
+alias under a memory-only guard. Create, attach, and close persist the
+marker before committing a legacy alias. Fenced registry reconciliation
+for all four runs off the app lock on a separate thread, and the reply
+never waits on it. Dispatch paths that retain the reply envelope start
+follow-up work after enqueueing the reply. Paths that extract the payload
+start the thread before returning the payload and do not join it.
+
 Label changes leave live shells alone. These holds
 keep the source's membership/location consistent; they do not restrict shell
 commands or serialize them with Git/base sync. Worker holds also permit

@@ -45,7 +45,6 @@ mod timing_tests;
 use crate::execution::dispatch::Dispatcher;
 #[cfg(test)]
 use crate::execution::sql;
-pub(crate) use crate::execution::PreparedObservation;
 
 /// One thing bound for a carrier's wire, before any wire wrapper exists: an
 /// encrypted frame for a client session, or the `session_accept` answering an
@@ -1124,6 +1123,8 @@ async fn admit_in_order(mut admitted: mpsc::Receiver<Admitted>, dispatcher: Arc<
 /// Handles a decrypted request frame. Receives a [`SessionSender`] (so it can
 /// register the session for server-initiated pushes) and returns the response
 /// payload to send back.
+#[cfg(test)]
+pub(crate) type PreparedObservation = Box<dyn FnOnce() -> Value + Send>;
 pub use crate::execution::FrameHandler;
 
 #[cfg(test)]
@@ -1886,14 +1887,17 @@ mod intake_tests {
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let release_rx = Mutex::new(release_rx);
         let (report, mut frames) = reporting_handler();
-        let handler = FrameHandler::new(Arc::clone(&report.clock), move |sender, frame, timer| {
-            let holds_its_lane = frame.payload["method"] == "term.input";
-            let response = (report.dispatch)(sender, frame, timer);
-            if holds_its_lane {
-                let _ = release_rx.lock().unwrap().recv();
-            }
-            response
-        })
+        let handler = FrameHandler::with_reply_work(
+            Arc::clone(&report.clock),
+            move |sender, frame, timer, after_reply| {
+                let holds_its_lane = frame.payload["method"] == "term.input";
+                let response = report.dispatch_with_reply_work(sender, frame, timer, after_reply);
+                if holds_its_lane {
+                    let _ = release_rx.lock().unwrap().recv();
+                }
+                response
+            },
+        )
         .on_session_end(move |session_id| {
             let _ = ended_tx.send(session_id.to_string());
         });

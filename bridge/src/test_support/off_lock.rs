@@ -108,10 +108,26 @@ pub(crate) fn inside_origin_read(path: &std::path::Path) {
 }
 
 type TerminalProbeHook = Box<dyn FnOnce() + Send>;
-static TERMINAL_PROBES: Mutex<Vec<(std::path::PathBuf, TerminalProbeHook)>> = Mutex::new(Vec::new());
+static TERMINAL_PROBES: Mutex<Vec<(std::path::PathBuf, TerminalProbeHook)>> =
+    Mutex::new(Vec::new());
 
-pub(crate) fn pause_terminal_probe(path: std::path::PathBuf, hook: TerminalProbeHook) {
-    TERMINAL_PROBES.lock().unwrap().push((path, hook));
+pub(crate) struct TerminalProbeGuard(std::path::PathBuf);
+
+impl Drop for TerminalProbeGuard {
+    fn drop(&mut self) {
+        TERMINAL_PROBES
+            .lock()
+            .unwrap()
+            .retain(|(path, _)| *path != self.0);
+    }
+}
+
+pub(crate) fn pause_terminal_probe(
+    path: std::path::PathBuf,
+    hook: TerminalProbeHook,
+) -> TerminalProbeGuard {
+    TERMINAL_PROBES.lock().unwrap().push((path.clone(), hook));
+    TerminalProbeGuard(path)
 }
 
 pub(crate) fn inside_terminal_probe(path: &std::path::Path) {

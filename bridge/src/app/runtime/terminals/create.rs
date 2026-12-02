@@ -1,6 +1,6 @@
 //! Shell admission holds its checkout and one capacity slot while the process
 //! opens outside the application mutex. Only a revalidated shell is registered.
-use super::create_scope::{CapturedScope, ResolvedScope, Selector};
+use super::scope_resolution::{self, CapturedScope, ResolvedScope, ScopeUse, Selector};
 use super::{require_shell_kind, shell_harness_spec, terminal_size};
 use super::{MAX_USER_TERMINALS, MOVED_TERMINAL_SOURCE, SHELL_TAB_KIND};
 use crate::app::{spawn_tab_pumps, AppState, SpawnClaimToken, Tab, TabKey};
@@ -19,31 +19,8 @@ pub(super) fn create(
     let cols = params.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
     let rows = params.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16;
     let selector = Selector::parse(params)?;
-    let captured = {
-        let app = timer.lock(state);
-        if sender.is_some_and(|sender| !sender.execution_is_live()) {
-            return Err("request authorization has ended".into());
-        }
-        #[cfg(test)]
-        let mut app = app;
-        #[cfg(test)]
-        let _phase = crate::timing::phase_samples::phase("term.create.capture");
-        refuse_project_deletion(&app)?;
-        let scope = selector.capture(&app)?;
-        #[cfg(test)]
-        let gate = app.terminal_create_scope_probe_gate.take();
-        ScopeCapture {
-            scope,
-            #[cfg(test)]
-            gate,
-        }
-    };
-    #[cfg(test)]
-    if let Some(gate) = captured.gate {
-        gate.arrive();
-    }
-    let captured = captured.scope;
-    let resolved = captured.probe()?;
+    let captured = capture_scope(state, sender, &selector, timer)?;
+    let resolved = captured.probe(ScopeUse::Create)?;
     let mut reserved = reserve(state, &selector, &captured, &resolved, sender, timer)?;
     if sender.is_some_and(|sender| !sender.execution_is_live()) {
         return Err("request authorization has ended".into());
@@ -67,20 +44,19 @@ pub(super) fn create(
     if let Some(gate) = &reserved.spawn_gate {
         gate.arrive();
     }
-    let checked = captured.probe()?;
+    let checked = captured.probe(ScopeUse::Create)?;
     if checked.terminal.root != resolved.terminal.root
         || checked.terminal.source != resolved.terminal.source
         || checked.project_id != resolved.project_id
     {
         return Err(MOVED_TERMINAL_SOURCE.into());
     }
-    let (pumps, attention_save) = {
-        let mut app = timer.lock(state);
+    let (pumps, attention_save) = scope_resolution::commit(state, timer, &resolved, |app| {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("term.create.commit");
-        validate_identity(&app, &selector, &captured, &resolved)?;
-        if resolved.adoption.is_some() {
-            app.mark_device_lifecycle_dirty()?;
+        validate_identity(app, &selector, &captured, &resolved)?;
+        if sender.is_some_and(|sender| !sender.execution_is_live()) {
+            return Err("request authorization has ended".to_string());
         }
         let (tab, output) = opened
             .0
@@ -89,15 +65,9 @@ pub(super) fn create(
         let pumps = app
             .session_registry
             .insert_shell(reserved.key.clone(), tab, output);
-        reserved.hold.settle(&mut app);
-        let adopted_workspace = resolved
-            .adoption
-            .map(|workspace| app.workspaces.install_prepared_root_adoption(workspace).id);
+        reserved.hold.settle(app);
+        resolved.install_adoption(app);
         app.record_snapshot_root_observation(&resolved.raw_root, &resolved.terminal.root);
-        if let Some(id) = adopted_workspace {
-            app.publish_terminal_workspace_observations(&id);
-        }
-        app.settle_device_lifecycle();
         app.note_terminals_at(&reserved.key.root);
         // Capture attention with registration, before a later close/removal
         // can prune the owner and advance its durable-map epoch.
@@ -107,8 +77,8 @@ pub(super) fn create(
             .or_else(|| params.get("worktree_id"))
             .and_then(Value::as_str)
             .and_then(|owner| app.touch_terminal_attention(owner));
-        (pumps, attention_save)
-    };
+        Ok((pumps, attention_save))
+    })?;
     if let Some(save) = attention_save {
         save.spawn();
     }
@@ -119,6 +89,38 @@ pub(super) fn create(
         Arc::clone(timer.clock()),
     );
     Ok(json!({"term_id":reserved.key.tab_id,"kind":SHELL_TAB_KIND,"cols":cols,"rows":rows}))
+}
+
+fn capture_scope(
+    state: &Arc<Mutex<AppState>>,
+    sender: Option<&crate::execution::CallContext>,
+    selector: &Selector,
+    timer: &FrameTimer,
+) -> Result<CapturedScope, String> {
+    let captured = {
+        let app = timer.lock(state);
+        if sender.is_some_and(|sender| !sender.execution_is_live()) {
+            return Err("request authorization has ended".into());
+        }
+        #[cfg(test)]
+        let mut app = app;
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("term.create.capture");
+        refuse_project_deletion(&app)?;
+        let scope = selector.capture(&app, ScopeUse::Create)?;
+        #[cfg(test)]
+        let gate = app.terminal_create_scope_probe_gate.take();
+        ScopeCapture {
+            scope,
+            #[cfg(test)]
+            gate,
+        }
+    };
+    #[cfg(test)]
+    if let Some(gate) = captured.gate {
+        gate.arrive();
+    }
+    Ok(captured.scope)
 }
 
 struct ScopeCapture {
@@ -184,9 +186,7 @@ fn validate_identity(
     refuse_project_deletion(app)?;
     app.refuse_archived_project(&resolved.project_id)
         .map_err(crate::app::projects::archive_error_string)?;
-    if !captured.revalidates(&selector.capture(app)?, resolved, app) {
-        return Err(MOVED_TERMINAL_SOURCE.into());
-    }
+    captured.validate(selector, resolved, app, ScopeUse::Create)?;
     app.refuse_source_shell_start_at(&resolved.terminal.root)?;
     if app.reclaim_reserved_at(&resolved.terminal.root) {
         return Err(crate::reclaim::RESERVED.into());

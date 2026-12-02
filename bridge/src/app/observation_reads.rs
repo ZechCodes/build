@@ -16,7 +16,7 @@ use crate::carrier::PreparedObservation;
 use crate::store::{ReadConnection, ReadTransaction};
 use crate::transport::Frame;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 // Diagnostic phases disappear entirely outside test builds.
 #[cfg(test)]
@@ -111,8 +111,8 @@ pub(in crate::app) struct ObservationService {
     github: crate::github::GithubCli,
     #[cfg(test)]
     gate: Option<crate::test_support::off_lock::OffLockGate>,
-    #[cfg(test)]
     clock: Arc<crate::timing::FrameClock>,
+    state: Weak<Mutex<AppState>>,
 }
 
 enum Job {
@@ -135,13 +135,18 @@ impl AppState {
             github: self.github.clone(),
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
-            #[cfg(test)]
             clock: self.frame_clock.clone(),
+            state: self.self_handle.clone().unwrap_or_default(),
         }
     }
 }
 
 impl ObservationService {
+    pub(in crate::app) fn with_state(mut self, state: &Arc<Mutex<AppState>>) -> Self {
+        self.state = Arc::downgrade(state);
+        self
+    }
+
     /// SQL preparation ends here. The returned closure owns no read connection.
     pub fn prepare(&self, frame: Frame, connection: Option<ReadConnection>) -> PreparedObservation {
         let id = frame.payload.get("id").cloned().unwrap_or(Value::Null);
@@ -260,7 +265,7 @@ impl ObservationService {
         let (job, fence) = if method == "github.repos" {
             (Job::Github(self.github.clone()), Fence::Github)
         } else if scopes::METHODS.contains(&method) {
-            let job = context.scopes.prepare(method, &params)?;
+            let job = self.prepare_scoped(&context.scopes, method, &params)?;
             let fence = job.fence();
             (Job::Scope(job), Fence::Scope(fence))
         } else {
@@ -299,6 +304,20 @@ impl ObservationService {
             );
         }
         Ok((job, fence, lease))
+    }
+
+    fn prepare_scoped(
+        &self,
+        scopes: &scopes::ScopeReadContext,
+        method: &str,
+        params: &Value,
+    ) -> Result<scopes::ScopeReadJob, ApiError> {
+        if method == "term.list" {
+            return scopes
+                .prepare_terminal_list(params, self)
+                .map_err(|error| super::rpc::terminal_session_refusal(method, params, error));
+        }
+        scopes.prepare(method, params)
     }
 
     fn context(&self) -> Result<Arc<ObservationContext>, ApiError> {

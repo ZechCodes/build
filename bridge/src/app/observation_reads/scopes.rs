@@ -119,14 +119,12 @@ enum Binding {
         checkout: PathBuf,
         git_root: PathBuf,
     },
-    TerminalRun {
-        id: String,
-        checkout: PathBuf,
-    },
-    WorkspaceRoot {
-        id: String,
-        root: PathBuf,
-    },
+    Terminal(
+        Box<(
+            crate::app::runtime::terminals::Selector,
+            crate::app::runtime::terminals::CapturedScope,
+        )>,
+    ),
     Stage {
         run: String,
         stage: StageProgress,
@@ -157,7 +155,7 @@ impl ScopeReadJob {
         Self {
             work: Box::new(move || {
                 work().map_err(|error| {
-                    crate::app::rpc::terminal_session_refusal("term.list", &params, error)
+                    crate::app::rpc::scoped_session_refusal("term.list", &params, error)
                 })
             }),
             fence,
@@ -184,20 +182,14 @@ impl ScopeReadFence {
 
 impl ScopeReadContext {
     pub fn prepare(&self, method: &str, params: &Value) -> Result<ScopeReadJob, ApiError> {
-        self.prepare_scoped(method, params).map_err(|error| {
-            if method == "term.list" {
-                crate::app::rpc::terminal_session_refusal(method, params, error)
-            } else {
-                ApiError::classify(error)
-            }
-        })
+        self.prepare_scoped(method, params)
+            .map_err(ApiError::classify)
     }
 
     fn prepare_scoped(&self, method: &str, params: &Value) -> Result<ScopeReadJob, String> {
         match method {
             "fs.list" | "fs.tree" | "fs.read" => self.prepare_file(method, params),
             "workspace.git_init_options" => self.prepare_git_init(params),
-            "term.list" => self.prepare_terminal_list(params),
             "worktree.diff" => self.prepare_worktree_diff(params),
             "run.diff" => self.prepare_run_diff(params),
             "task.stage_diff" => self.prepare_stage_diff(params),

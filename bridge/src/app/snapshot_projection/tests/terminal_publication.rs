@@ -105,10 +105,15 @@ async fn assert_unpublished_terminal_pushes(case: Unpublished) {
             .unwrap();
         Arc::clone(&app.session_registry.test_tab(&key).unwrap().session)
     };
-    let closed = state
-        .lock()
-        .unwrap()
-        .term_close(&json!({"term_id":created["term_id"]}));
+    let closed = {
+        let timer = clock.frame("term.close");
+        crate::app::runtime::terminals::term_close(
+            &state,
+            &crate::execution::CallContext::detached("terminal-publication"),
+            &json!({"term_id":created["term_id"]}),
+            &timer,
+        )
+    };
     child.end();
     let reaped = child.exited_within(std::time::Duration::from_secs(2));
     if !matches!(case, Unpublished::Initial) {

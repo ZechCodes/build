@@ -44,17 +44,37 @@ async fn terminal_observation_keeps_scope_refusals_and_source_fences() {
     let selector = source_selector(&state, &project, "source-1");
     let good = prepared_list(&state, selector.clone())();
     assert_eq!(good["ok"], true, "{good}");
-    for params in [
-        json!({}),
-        json!({"project_id":"missing"}),
-        json!({"run_id":"missing"}),
-        json!({"workspace_id":"missing"}),
-        json!({"project_id":"missing", "worktree_id":"missing"}),
-        on_source(&selector, json!({"run_id":"mixed"})),
+    for (params, message) in [
+        (
+            json!({}),
+            "missing scope: run_id or project_id required".into(),
+        ),
+        (json!({"project_id":"missing"}), "unknown project_id".into()),
+        (json!({"run_id":"missing"}), "unknown run_id".into()),
+        (
+            json!({"workspace_id":"missing"}),
+            "unknown workspace_id: missing".into(),
+        ),
+        (
+            json!({"project_id":"missing", "worktree_id":"missing"}),
+            format!(
+                "unknown worktree_id: missing ({})",
+                crate::app::board::cache::scan_may_yet_show_it(false)
+            ),
+        ),
+        (
+            on_source(&selector, json!({"run_id":"mixed"})),
+            "project source terminal scope cannot be combined with other scope ids or caller roots"
+                .into(),
+        ),
     ] {
         let expected = crate::api::reply(
             json!("1"),
-            state.lock().unwrap().route("term.list", &params, None),
+            Err(crate::app::rpc::terminal_session_refusal(
+                "term.list",
+                &params,
+                message,
+            )),
         );
         let refused = prepared_list(&state, params)();
         assert_eq!(refused["ok"], false, "{refused}");

@@ -611,12 +611,8 @@ async fn a_worker_held_syncing_source_accepts_a_terminal_and_keeps_both_holds() 
     let id = opened["term_id"].as_str().unwrap();
     let mut addressed = scope.clone();
     addressed["term_id"] = json!(id);
-    let listed = shared
-        .lock()
-        .unwrap()
-        .handle(req("term.list", scope.clone()));
-    assert_eq!(listed["ok"], true, "{listed}");
-    assert_eq!(listed["result"]["terminals"][0]["term_id"], id);
+    let listed = terminal_ok(&handler, "term.list", scope.clone());
+    assert_eq!(listed["terminals"][0]["term_id"], id);
     assert_eq!(
         terminal_ok(&handler, "term.attach", addressed.clone())["live"],
         true

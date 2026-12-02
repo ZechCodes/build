@@ -1390,6 +1390,7 @@ fn terminal_adoption_projects_the_selected_workspace() {
     let (root, app, store) = fixture();
     let state = app.shared();
     let handler = AppState::handler(state.clone());
+    let (settled, settlement) = std::sync::mpsc::channel();
     let (workspace, path) = {
         let mut app = state.lock().unwrap();
         let project = app.project_at(0);
@@ -1399,6 +1400,11 @@ fn terminal_adoption_projects_the_selected_workspace() {
         app.workspaces.remove_staged_adoption(&workspace);
         app.settle_device_lifecycle();
         app.publish_snapshot_projection();
+        app.terminal_adoption_observer = Some(Arc::new(move |phase| {
+            if phase == crate::app::device_lifecycle::AdoptionPhase::Settled {
+                settled.send(()).unwrap();
+            }
+        }));
         (workspace, path)
     };
     assert!(row(root.path(), "workspace", &workspace).is_none());
@@ -1414,6 +1420,9 @@ fn terminal_adoption_projects_the_selected_workspace() {
         },
     );
     assert_eq!(reply["result"]["terminals"], json!([]), "{reply}");
+    settlement
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the legacy workspace adoption reconciles after the list answers");
     assert_eq!(
         row(root.path(), "workspace", &workspace).unwrap()["root"],
         json!(path)

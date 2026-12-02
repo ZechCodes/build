@@ -15,8 +15,9 @@ name: Bridge timing tests
 # (tests/bounded_task_query_perf.rs), guard-free MCP catalog and review reads,
 # retained history and long task open, contended maintenance guard drop,
 # stalled_stream_leaves_push_latency_p50_p95
-# (src/http/runtime/tests/subscriptions/stream_bounds.rs), and the terminal
-# witnesses in src/http/runtime/terminal/tests/snapshot_slots.rs:
+# (src/http/runtime/tests/subscriptions/stream_bounds.rs), term.list with both
+# AppState and the screen mutex held, and the terminal witnesses in
+# src/http/runtime/terminal/tests/snapshot_slots.rs:
 # mounted_tls_lost_close_stops_spa_ticket_requests,
 # mounted_tls_trickling_readers_recover_both_snapshot_slots,
 # mounted_tls_maximum_snapshot_completes_at_100_kib_per_second,
@@ -117,6 +118,15 @@ jobs:
               grep -Fx "$test: test"
             nice -n 10 cargo test --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
           done
+
+      - name: Terminal observation while both locks are held
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          test=app::tests::runtime::terminals::observations::terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held
+          nice -n 10 cargo test --locked --lib -- --ignored --exact --list "$test" |
+            grep -Fx -- "$test: test"
+          nice -n 10 cargo test --locked --lib -- --ignored --exact --test-threads=1 "$test"
 
   busy-lock-holds:
     name: Busy app-lock holds, MCP reads and SSE push latency (release)

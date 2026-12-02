@@ -122,7 +122,7 @@ impl NativeReads {
             .await
     }
 
-    async fn held_read_with_budget(
+    pub(in crate::app::tests::runtime) async fn held_read_with_budget(
         &mut self,
         method: &str,
         params: Value,

@@ -384,6 +384,9 @@ fn a_failure_creates_the_coordinator_notice_when_no_project_conversation_exists_
 async fn the_failure_pump_consumes_its_receipt_and_delivers_without_a_client() {
     let temp = tempfile::tempdir().unwrap();
     let (_home, mut app, project) = tracked(temp.path());
+    let settle_window = Duration::from_secs(1);
+    app.delivery_queue
+        .set_notice_settle_window_for_test(settle_window);
     let (coordinator_owner, coordinator) = project_agent(&mut app, &project);
     let ws = workspace(&mut app, &project, "offline failure pump");
     let task = filed(&mut app, &project, "Offline failure notice");
@@ -437,10 +440,9 @@ async fn the_failure_pump_consumes_its_receipt_and_delivers_without_a_client() {
             },
         ))
         .unwrap();
-    wait_for(
-        crate::app::runtime::delivery::queue::NOTICE_SETTLE_WINDOW + Duration::from_secs(5),
-        || (!coordinator_log.turns().is_empty()).then_some(()),
-    )
+    wait_for(settle_window + Duration::from_secs(5), || {
+        (!coordinator_log.turns().is_empty()).then_some(())
+    })
     .await
     .expect("the failure notice wakes its coordinator without a client RPC");
     let read = state

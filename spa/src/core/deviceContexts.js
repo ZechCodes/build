@@ -20,6 +20,7 @@ import { dropFeedDevice } from "./taskFeed.js";
 import { createDeviceLifecycles } from "./deviceLifecycle.js";
 import { needsCompactionSupport } from "./bridgeApi/v1/compactionParams.js";
 import { ApiError } from "./bridgeApi/v1/index.js";
+import { TASK_BODY_UPDATE_REQUIRED } from "./taskChecklistSupport.js";
 import { TASK_WAITING_ON_UPDATE } from "./taskWaitingOnSupport.js";
 import { deviceWriteOperations } from "./writeOperationRuntime.js";
 import { resetTaskMutationFences, retireTaskMutationFence, retargetTaskMutationFence,
@@ -145,7 +146,7 @@ async function askProjectWorkerAssignment(context, transport, asked) {
 async function askTaskBodyUpdate(context, transport, asked) {
   const request = await whenGreeted(context, () => {
     if (context.adapter?.capabilities?.tasks?.bodyPrecondition !== true) {
-      throw new Error("Update this device's bridge to tick task checklists.");
+      throw new Error(TASK_BODY_UPDATE_REQUIRED);
     }
     return transport()(...asked);
   });

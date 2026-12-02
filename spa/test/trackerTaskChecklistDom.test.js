@@ -220,10 +220,12 @@ it("keeps cached checklists disabled until safe body writes are advertised", asy
   await rememberTaskChecklistSupport(DEVICE, { tasks: {} });
   await mount();
   expect(box().disabled).toBe(true);
+  expect(editBody().hidden).toBe(true);
   box().click();
   expect(writes).toHaveLength(0);
   await rememberTaskChecklistSupport(DEVICE, { tasks: { bodyPrecondition: true } });
   await vi.waitFor(() => expect(box().disabled).toBe(false));
+  expect(editBody().hidden).toBe(false);
 });
 
 it("keeps checkbox focus after an immediate save and its later cache repaint", async () => {
@@ -370,6 +372,7 @@ it("edits from the cached task, cancels without writing, then paints a save befo
   expect(saveBody().disabled).toBe(true);
   typeBody("Discard this draft");
   cancelBody().click();
+  expect(bodyDraft().value).toBe("");
   expect(document.activeElement).toBe(editBody());
   expect(writes).toHaveLength(0);
   expect((await cached()).task.body).toBe(BODY);
@@ -405,12 +408,14 @@ it("rolls back a stale save, retains the draft through refresh and requires an e
   writes[0].reject(Object.assign(new Error("stale body"), { code: "stale_body" }));
   await vi.waitFor(() => expect(bodyError().hidden).toBe(false));
   expect((await cached()).task.body).toBe(BODY);
-  expect(bodyDraft().value).toBe(draft);
+  const field = bodyDraft();
+  expect(field.value).toBe(draft);
   reads[0].resolve(saved);
   await vi.waitFor(() => expect(reads).toHaveLength(2));
   reads[1].resolve(wire(remote));
   await vi.waitFor(() => expect(host.querySelector(".task-page-body").textContent).toContain(remote));
-  expect(bodyDraft().value).toBe(draft);
+  expect(bodyDraft()).toBe(field);
+  expect(field.value).toBe(draft);
   expect(saveBody().disabled).toBe(true);
   host.querySelector("[data-task-body-rebase]").click();
   expect(bodyDraft().value).toBe(draft);
@@ -455,4 +460,24 @@ it("can clear the body", async () => {
   writes[0].resolve({ task: wire("").task });
   await vi.waitFor(() => expect(editBody().hidden).toBe(false));
   expect(host.querySelector(".task-page-body").textContent).toBe("No description.");
+});
+
+
+it("edits a review task inside its description and keeps the disclosure open", async () => {
+  const review = { ...saved, task: { ...saved.task, review_summary: { status: "open" } } };
+  await cache.writeTaskRecord(DEVICE, PROJECT, TASK, review);
+  await mount();
+  const description = host.querySelector(".task-review-description");
+  expect(description.open).toBe(false);
+  description.querySelector("summary").click();
+  expect(description.open).toBe(true);
+  editBody().click();
+  expect(description.contains(bodyDraft())).toBe(true);
+  typeBody("Review description updated");
+  saveBody().click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  await vi.waitFor(() => expect(description.querySelector(".task-page-body").textContent).toContain("Review description updated"));
+  expect(description.open).toBe(true);
+  writes[0].resolve({ task: { ...review.task, body: "Review description updated" } });
+  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
 });

@@ -26,6 +26,7 @@ export const INPUT_SOURCES = {
   "core/inbox.js": "reroute",
   "core/projectChangesDrafts.js": "saved source draft",
   "core/scopedCompactionEditor.js": "device settings / project settings / workspace settings",
+  "core/taskBodyEditor.js": "task body and comment",
   "core/taskComposer.js": "task composer",
   "core/taskReviewFeedback.js": "review feedback",
   "core/taskReviewLifecycle.js": "PR merge",
@@ -37,7 +38,7 @@ export const INPUT_SOURCES = {
   "core/toolbar.js": "toolbar projects / toolbar workspaces",
   "core/trackerAssigneeControl.js": "task controls / assignee note",
   "core/trackerAssigneePicker.js": "assignee note",
-  "core/trackerTaskRender.js": "task controls / task comment",
+  "core/trackerTaskRender.js": "task controls / task body and comment",
   "core/workspaceLifecycleSetting.js": "device settings",
   "core/workspaceRefPicker.js": "workspace refs",
   "core/workspaceReviewForm.js": "Request review",
@@ -114,7 +115,7 @@ export const INPUT_SURFACES = [
   { name: "toolbar workspaces", selectors: ['.tb-filter[aria-label="Filter workspaces"]'] },
   { name: "reroute", selectors: ["[data-reroute-branch]"] },
   { name: "task composer", selectors: [".task-compose-title", ".task-compose-body textarea", ".fmenu-search"] },
-  { name: "task comment", selectors: ["#task-comment"] },
+  { name: "task body and comment", selectors: ["#task-body-draft", "#task-comment"] },
   { name: "assignee note", selectors: [".modal-create textarea"] },
   { name: "comment popover", selectors: [".cp-input"] },
   { name: "changes composer", selectors: [".csinput"] },
@@ -129,6 +130,7 @@ const modules = {
   addByUrl: "src/sheets/addByUrl.js",
   filter: "src/core/filterMenuControl.js", refs: "src/core/workspaceRefPicker.js", toolbar: "src/core/toolbar.js",
   feed: "src/core/taskFeed.js", inbox: "src/core/inbox.js", taskComposer: "src/core/taskComposer.js",
+  taskBodyEditor: "src/core/taskBodyEditor.js",
   task: "src/core/trackerTaskRender.js", assignee: "src/core/trackerAssigneePicker.js", pop: "src/commentPop.js",
   fileUploads: "src/core/filesUploadActions.js",
   changes: "src/core/changesComposer.js", editor: "src/core/fileEditor.js", reviewFeedback: "src/core/taskReviewFeedback.js", reviewConfirm: "src/core/taskReviewVerdictConfirm.js",
@@ -219,7 +221,18 @@ async function seedInputSurface({ name, theme }) {
       const composer = m.taskComposer.openTaskComposer(root, { ...scope, projectName: project.name, columns: [{ id: "backlog", name: "Backlog" }], labels: ["ui"], options, callRpc });
       disposers.push(() => composer.close());
     },
-    "task comment"() { root.innerHTML = m.task.composerHtml("", false); },
+    "task body and comment"() {
+      root.innerHTML = m.taskBodyEditor.taskBodyEditorHtml + m.task.composerHtml("", false);
+      const editor = m.taskBodyEditor.createTaskBodyEditor(root, {
+        readBody: () => "Style the task body field",
+        supported: () => true,
+        busy: () => false,
+      });
+      editor.wire();
+      editor.sync();
+      root.querySelector("[data-task-body-edit]").click();
+      dispose(editor);
+    },
     "assignee note"() {
       const picker = m.assignee.openAssigneePicker({ task, options, note: "Review the field styling", callRpc });
       disposers.push(() => picker.close());

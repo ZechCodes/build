@@ -81,7 +81,7 @@ describe("the device context registry", () => {
     const context = adoptDeviceSession(session);
     adoptBridgeSelection(context, { version: "3.9.0", unsupported: null }, { capabilities: { tasks: {}, fs: { projectSources: true } } });
     await expect(context.rpc("tasks.update", { task_id: "task-347", body: "tick", expected_body_hash: "a".repeat(64) }))
-      .rejects.toThrow("Update this device's bridge to tick task checklists.");
+      .rejects.toThrow("Update this device's bridge to edit task bodies.");
     expect(session.call).not.toHaveBeenCalled();
     await context.rpc("tasks.update", { task_id: "task-347", priority: "high" });
     expect(session.call).toHaveBeenCalledWith("tasks.update", { task_id: "task-347", priority: "high" });

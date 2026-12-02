@@ -121,7 +121,7 @@ it("fences real context RPCs before capability waits and preserves existing refu
   expect(fence.taskMutationsPending(deviceId)).toBe(1);
   expect(session.call).not.toHaveBeenCalled();
   adoptBridgeSelection(context, { version: "3.27.0" }, { capabilities: { tasks: {} } });
-  await expect(request).rejects.toThrow("Update this device's bridge to tick task checklists.");
+  await expect(request).rejects.toThrow("Update this device's bridge to edit task bodies.");
   expect(session.call).not.toHaveBeenCalled();
   expect(fence.taskMutationsPending(deviceId)).toBe(0);
 });

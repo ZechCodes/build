@@ -12,6 +12,7 @@ import { preserveTaskActionMarks, summaryTaskMutation, summaryAddress, withTaskW
 
 import { observeTaskContent, reconcileTaskContent, withTaskContentComponents, taskContentHeaderBaseline, taskContentFragment, withTaskWatchIntentNote } from "./taskContentAuthority.js";
 import { taskWatchSettlementFragment, retireTaskWatchOwnerStamp, terminalWatchNote, retireTaskWatchFacts } from "./taskWatchAuthority.js";
+import { hasPendingTaskMutationBesidesReadThrough } from "./taskMutationFence.js";
 
 const listKinds = new Set([TRACKER_TASKS_KIND, TRACKER_TASKS_QUERY_KIND, TRACKER_TASKS_PAGE_KIND]);
 const newer = (held, incoming) => Date.parse(held?.updated_at) > Date.parse(incoming?.updated_at);
@@ -89,7 +90,7 @@ function normalizedAction(summary, shared, guards) {
   return normalized?.[0]?.task?.id ? normalized : null;
 }
 
-export async function cacheTaskWaitingOnResponse(deviceId, projectId, answer, { accept = () => true, issuedRead, contentRead, watchOwner } = {}) {
+export async function cacheTaskWaitingOnResponse(deviceId, projectId, answer, { accept = () => true, issuedRead, contentRead, watchOwner, readAcknowledgment } = {}) {
   const task = answer?.task;
   if (!acceptsActionStart(task, watchOwner, accept)) return false;
   if (!matchingWatchScope(watchOwner, deviceId, projectId, task.id)) return false;
@@ -102,7 +103,7 @@ export async function cacheTaskWaitingOnResponse(deviceId, projectId, answer, { 
   const summary = summaryTaskMutation({ deviceId, projectId }, task, read,
     { accept, fullTask: true, confirmedAction: issuedRead !== undefined, issuedRead, contentRead, rawObservation: true });
   const settlement = watchSettlement(watchOwner);
-  const config = { addresses, listed, summary, settlement, watchOwner, accept, issuedRead, contentRead, answer, task, read, published: false };
+  const config = { addresses, listed, summary, settlement, watchOwner, accept, issuedRead, contentRead, answer, task, read, readAcknowledgment, published: false };
   const written = await mergeCachedRecordsTogether([...addresses, ...summary.addresses, ...(settlement?.addresses || [])],
     (records) => actionResponseValues(records, config));
   return written && config.published;
@@ -122,6 +123,12 @@ function actionResponseValues(all, config) {
   const { addresses, summary, settlement, contentRead, accept } = config;
   const records = all.slice(0, addresses.length), shared = all.slice(addresses.length, addresses.length + summary.addresses.length);
   const context = summary.context(shared), note = records.at(-1);
+  // The page holds its read marker mutation open through this commit. Read
+  // markers cannot change watch lineage, so only other pending mutations fence
+  // this acknowledgment's watch observation.
+  if (config.readAcknowledgment) {
+    context.localWatchPending = hasPendingTaskMutationBesidesReadThrough(addresses[0].deviceId);
+  }
   const settled = reduceActionSettlement(settlement, all, addresses.length + summary.addresses.length, { context, note, contentRead, accept });
   if (settlement && !settled) return null;
   if (settled) records[records.length - 1] = { ...note, value: settled.note };

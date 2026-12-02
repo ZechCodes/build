@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBObjectStore } from "fake-indexeddb";
 import { columns, comment, task } from "./trackerWireFixture.js";
 import { readCached, wipeCache } from "../src/core/localCache.js";
-import { readTaskRecord, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
+import { readTaskRecord, readTasksRecord, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { beginSummaryQuery, landSummaryPage, readSummaryQuery, summaryAddress } from "../src/core/taskSummaryCache.js";
 import { nextTaskRead } from "../src/core/taskReadOrder.js";
 import { taskMutationsPending } from "../src/core/taskMutationFence.js";
@@ -38,10 +38,10 @@ const deferred = () => {
 };
 let session, context, pages, ticket;
 const cachedSummary = async () => (await readCached(summaryAddress(scope, taskId)))?.value;
-const mount = async () => {
+const mount = async ({ onTaskRead } = {}) => {
   const host = document.createElement("div"); document.body.append(host);
   const page = mountTaskPage(host, { ...scope, taskId, projectKey: `${scope.deviceId}|${scope.projectId}`, callRpc: context.rpc,
-    catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }) });
+    catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }), onTaskRead });
   pages.push(page);
   await vi.waitFor(() => expect(host.querySelector(".rail-watch")).not.toBeNull());
   return { host, page, button: () => host.querySelector(".rail-watch") };
@@ -89,29 +89,82 @@ it("projects a full watch acknowledgment into normalized summaries while retaini
 
 it("projects full read acknowledgments without deriving missing attention counters or replacing the timeline", async () => {
   observation.carries = true;
-  let serverCanonicalTask = full();
   const pending = deferred(); session.call.mockImplementation((method) => method === "tasks.get"
-    ? Promise.resolve({ task: structuredClone(serverCanonicalTask), timeline }) : pending.promise);
+    ? new Promise(() => {}) : pending.promise);
   await mount(); await vi.waitFor(() => expect(count("tasks.read_through")).toBe(1));
-  serverCanonicalTask = full({ watched: true, read_through: "tc-05\0", watch_started_after: "", unread_count: 0 });
-  pending.resolve({ task: structuredClone(serverCanonicalTask) });
+  expect(count("tasks.get")).toBeGreaterThan(0);
+  const observed = { watched: true, read_through: "tc-05\0", watch_started_after: "", unread_count: 0 };
+  pending.resolve({ task: full(observed) });
   await settle();
   const summary = await cachedSummary();
-  expect(summary.task).toMatchObject({ watched: true, read_through: "tc-05\0", watch_started_after: "", unread_count: 0 });
+  expect(summary.task).toMatchObject(observed);
   expect(summary.task).not.toHaveProperty("unread_mentions"); expect(summary.task).not.toHaveProperty("unread_agent_comments");
   expect(summary.needs_unread_refresh).toBe(true);
-  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).timeline).toEqual(timeline);
+  const detail = await readTaskRecord(scope.deviceId, scope.projectId, taskId);
+  expect(detail.task).toMatchObject(observed);
+  expect(detail.timeline).toEqual(timeline);
+  expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0]).toMatchObject(observed);
+});
+
+it("keeps cached watch fields when a non-watch task mutation overlaps a full read acknowledgment", async () => {
+  observation.carries = true;
+  const read = deferred(), update = deferred();
+  const replies = { "tasks.get": deferred().promise, "tasks.read_through": read.promise, "tasks.update": update.promise };
+  session.call.mockImplementation((method) => replies[method] ?? Promise.resolve({}));
+  await mount();
+  await vi.waitFor(() => expect(count("tasks.read_through")).toBe(1));
+
+  const updating = context.rpc("tasks.update", { task_id: "other-task", title: "Pending title" });
+  try {
+    await vi.waitFor(() => expect(count("tasks.update")).toBe(1));
+    read.resolve({ task: full({ watched: true, read_through: "tc-20", watch_started_after: "", unread_count: 0 }) });
+    await vi.waitFor(() => expect(taskMutationsPending(scope.deviceId)).toBe(1));
+
+    const { task: summary } = await cachedSummary();
+    expect(summary.read_through).toBe("tc-20");
+    expect(summary.watched).toBe(false);
+    expect(summary).not.toHaveProperty("watch_started_after");
+    expect(summary).not.toHaveProperty("unread_count");
+  } finally {
+    update.resolve({});
+    await updating;
+  }
+  await settle();
+});
+
+it("keeps a pending watch toggle when a full read acknowledgment carries older watch state", async () => {
+  observation.carries = true;
+  const watch = deferred(), read = deferred(), onTaskRead = vi.fn();
+  session.call.mockImplementation((method) => method === "tasks.get" ? new Promise(() => {})
+    : method === "tasks.watch" ? watch.promise : read.promise);
+  const mounted = await mount({ onTaskRead });
+  await vi.waitFor(() => expect(count("tasks.read_through")).toBe(1));
+  mounted.button().click();
+  await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+  expect(mounted.button().getAttribute("aria-pressed")).toBe("true");
+
+  read.resolve({ task: full({ watched: false, read_through: "tc-20" }) });
+  await vi.waitFor(() => expect(onTaskRead).toHaveBeenLastCalledWith(expect.objectContaining({ read_through: "tc-20" })));
+  expect((await cachedSummary()).task).toMatchObject({ watched: false, read_through: "tc-20" });
+  expect(mounted.button().getAttribute("aria-pressed")).toBe("true");
+  expect(mounted.button().disabled).toBe(true);
+
+  watch.resolve({ task: full({ watched: true, read_through: "tc-20", watch_started_after: "", unread_count: 0 }) });
+  await settle();
+  expect((await cachedSummary()).task).toMatchObject({ watched: true, read_through: "tc-20" });
+  expect(mounted.button().getAttribute("aria-pressed")).toBe("true");
+  expect(mounted.button().disabled).toBe(false);
 });
 
 it("does not let an older same-timestamp watch reply reverse a newer read action", async () => {
   const watch = deferred(), read = deferred();
-  session.call.mockImplementation((method) => method === "tasks.get" ? Promise.resolve({ task: full(), timeline })
+  session.call.mockImplementation((method) => method === "tasks.get" ? new Promise(() => {})
     : method === "tasks.watch" ? watch.promise : read.promise);
   const first = await mount(); first.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
   first.page.dispose(); first.host.remove(); pages = [];
   observation.carries = true; await mount(); await vi.waitFor(() => expect(count("tasks.read_through")).toBe(1));
-  read.resolve({ task: full({ watched: false, read_through: "tc-20" }) });
-  await vi.waitFor(async () => expect((await cachedSummary()).task.read_through).toBe("tc-20"));
+  read.resolve({ task: full({ watched: true, read_through: "tc-20", watch_started_after: "", unread_count: 0 }) });
+  await vi.waitFor(async () => expect((await cachedSummary()).task).toMatchObject({ watched: false, read_through: "tc-20" }));
   watch.resolve({ task: full({ watched: true, read_through: "tc-10", watch_started_after: "", unread_count: 4 }) });
   await settle();
   expect((await cachedSummary()).task).toMatchObject({ watched: false, read_through: "tc-20" });

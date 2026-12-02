@@ -465,7 +465,7 @@ const sourceFingerprintParts = {
   "core/taskComposer.js": ["4a4ef3e2", "c83377d2", "2f4cab4f", "8db75231", "a051d72d", "e87de8cf", "9c6cfcd3", "aa9326ef"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
-  "core/taskMutationFence.js": ["2dc72ae3", "4b7951a8", "6c8da04d", "12b9066a", "d17d90f7", "5d5d3285", "070f5a99", "ce39c1d3"],
+  "core/taskMutationFence.js": ["4a3b820d", "8a919550", "be40a635", "2d4ca4ef", "afb70e2b", "8f9651f4", "4740a91c", "391015d8"],
   "core/taskPaneSummaryReads.js": ["38940784", "0edcdfa7", "9b24a843", "58a0edf6", "142d6012", "742d2793", "d3f0c487", "d74a2d8e"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
   "core/taskReviewBatch.js": ["fc2f7cbe", "2ead7274", "41b47492", "2284e88a", "57cfa35f", "c5247a57", "2d78ccd0", "49e11c3e"],
@@ -491,7 +491,7 @@ const sourceFingerprintParts = {
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
-  "core/trackerTaskPage.js": ["43b53731", "e0526c03", "fb8b20bb", "7a2526d9", "aafb3d5f", "d38d7779", "72d43d30", "20724af0"],
+  "core/trackerTaskPage.js": ["951a2940", "2e5667f1", "7fe95d6d", "c4dc7c35", "bdd5fa65", "c9af99a1", "773ec5c9", "f9f2d247"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["a95c8500", "e2e8eed1", "89020190", "c53f0213", "10963c79", "197c188f", "29cd2285", "4a570a47"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.

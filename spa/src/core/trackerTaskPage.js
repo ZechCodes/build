@@ -135,6 +135,7 @@ async function dispatchTaskAction(authority, method, params, readThrough) {
     matchingTaskAction(answer.task, authority);
     await cacheTaskWaitingOnResponse(authority.deviceId, authority.projectId, { task: answer.task }, {
       accept: authority.accept, issuedRead, contentRead,
+      readAcknowledgment: readThrough !== undefined && typeof answer.task.watched === "boolean",
     });
   }
   return answer;
@@ -770,10 +771,10 @@ export function mountTaskPage(host, options) {
     // mark below advances it, but the held divider must not move with it.
     updateUnread();
     if (!keepDrafts) state.labelsDraft = (record.task.labels || []).join(", ");
-    // What the record says outranks anything the switch guessed, and opening
-    // a task is reading it: the mark moves on open as well as on the scroll
-    // that reaches the end (#65).
-    watch.settle(watchStateOf(record.task));
+    // A read acknowledgment can repaint the task with watch state from before
+    // a pending press. Keep the press's value until its own request settles.
+    // #1264 tracks moving the pending watch value into the cache.
+    if (!watch.state().pending) watch.settle(watchStateOf(record.task));
     markRead();
   }
 

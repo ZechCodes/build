@@ -88,6 +88,11 @@ pub enum BuildTool {
     MentionUser,
     SetName,
     SetWorkspaceName,
+    ListProjects,
+    ListWork,
+    ReadConversation,
+    DispatchBranch,
+    AskUser,
 }
 
 impl BuildTool {
@@ -103,6 +108,11 @@ impl BuildTool {
             BuildTool::MentionUser => "mention_user",
             BuildTool::SetName => "set_name",
             BuildTool::SetWorkspaceName => "set_workspace_name",
+            BuildTool::ListProjects => "list_projects",
+            BuildTool::ListWork => "list_work",
+            BuildTool::ReadConversation => "read_conversation",
+            BuildTool::DispatchBranch => "dispatch_branch",
+            BuildTool::AskUser => "ask_user",
         }
     }
 

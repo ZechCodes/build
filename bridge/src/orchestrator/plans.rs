@@ -6,10 +6,8 @@ use crate::plan::{
     plan_transition, stage_doc_transition, Plan, PlanEvent, PlanId, StageDoc, StageDocEvent,
     StageManifestEntry,
 };
-use crate::run::RunState;
 use crate::store::{PersistedPlan, Store};
 use crate::templates::{self, Vars, DEFAULT_PLAN_PATH, STAGES_MANIFEST_PATH};
-use crate::thread::DocComment;
 use std::path::{Path, PathBuf};
 
 /// Where a task's planning agent works.
@@ -105,20 +103,11 @@ impl ActivePlan {
             .position(|doc| doc.id == stage_id)
             .ok_or_else(|| format!("unknown stage_id: {stage_id}"))
     }
-
-    /// Open comments on one stage, insertion order. Read off the Task
-    /// conversation, where the comments live as posts.
-    pub fn open_comments_for(&self, stage_id: &str) -> Vec<DocComment> {
-        self.agents.sole_thread().open_doc_comments_for(stage_id)
-    }
 }
 
 use super::reporting::merge_stage_docs;
-use super::workspace::{
-    append_stage_catalog, dir_holds_a_file, gate_plan_message, gate_plan_stage_notes,
-    new_thread_messages_prompt, plan_docs_dir_display,
-};
-use super::{ActiveRun, AgentTurn, Orchestrator, OrchestratorError};
+use super::workspace::{append_stage_catalog, dir_holds_a_file, plan_docs_dir_display};
+use super::{AgentTurn, Orchestrator, OrchestratorError};
 
 impl Orchestrator {
     /// File a plan and start nothing: a record in `Created` with its goal as the
@@ -432,80 +421,6 @@ impl Orchestrator {
             stage_doc_transition(&active.stages[index].state, StageDocEvent::Approve)?;
         Ok(())
     }
-    /// Send a stage's open comments to a fresh plan-revision session (the
-    /// per-stage successor of `send_plan_notes`): the persisted open comments
-    /// ARE the payload, rendered server-side. The plan re-plans against them in
-    /// its disposable worktree — kept warm through the loop, or re-created with
-    /// the canonical docs materialized when it was torn down/vanished — and
-    /// `revising_stage_id` routes the resulting `done(revise)` through
-    /// [`consume_plan_stage_revision`](Self::consume_plan_stage_revision).
-    pub fn open_plan_stage_notes(
-        &self,
-        active: &mut ActivePlan,
-        workspace: PlanWorkspace,
-        stage_id: &str,
-    ) -> Result<AgentTurn, OrchestratorError> {
-        let index = gate_plan_stage_notes(active, stage_id)?;
-        active.plan.apply(PlanEvent::SendNotes)?;
-        active.workspace = Some(workspace);
-        active.revising_stage_id = Some(stage_id.to_string());
-        active.last_error = None;
-        let nudge = nudge_for(&active.agents, &active.model_choice);
-        let prompt = self.render_plan_stage(&self.templates.revise_stage, active, index, &nudge);
-        Ok(AgentTurn::posted(prompt, &nudge, "revise"))
-    }
-    /// A freeform human message to the plan's agent (the plan-side `message`).
-    /// A live `Drafting` session is redirected; parked states (blocked / failed
-    /// / idle / interrupted) resume drafting with the message as the steer. The
-    /// review gate is refused — `PlanReview` has the structured send-notes
-    /// verb, and a freeform channel that moved the plan back to drafting would
-    /// bypass the batched-review contract (`thread.post` is how you reach a
-    /// plan agent at its gate without moving anything).
-    pub fn open_plan_message(
-        &self,
-        active: &mut ActivePlan,
-        workspace: PlanWorkspace,
-        message: &str,
-    ) -> Result<AgentTurn, OrchestratorError> {
-        let event = gate_plan_message(active, message)?;
-        // An interrupted plan lost its workspace; this is the one that was
-        // re-made for it, docs and all.
-        active.workspace = Some(workspace);
-        let prompt = self.render_plan(&self.templates.message, active, message);
-        if let Some(event) = event {
-            active.plan.apply(event)?;
-        }
-        active.last_error = None;
-        Ok(AgentTurn::posted(prompt, message, "message"))
-    }
-    /// Re-dispatch an interrupted plan phase in a fresh session (the plan-side
-    /// `resume`). The plan machine has a single working phase, so the only
-    /// routing is whether a per-stage revision was in flight
-    /// (`revising_stage_id` → `revise_stage` with the stage's open comments) or
-    /// a full (re-)plan. The prompt is routed BEFORE the `Reply` transition
-    /// commits, so a routing failure never strands the plan out of its
-    /// interrupted state (the caller persists it even on Err).
-    pub fn open_plan_resume(
-        &self,
-        active: &mut ActivePlan,
-        workspace: PlanWorkspace,
-    ) -> Result<AgentTurn, OrchestratorError> {
-        plan_transition(&active.plan.state, PlanEvent::Reply)?;
-        active.workspace = Some(workspace);
-        let prompt = match active.revising_stage_id.clone() {
-            Some(stage_id) => {
-                let index = active
-                    .stage_doc_index(&stage_id)
-                    .map_err(OrchestratorError::Gate)?;
-                let nudge = nudge_for(&active.agents, &active.model_choice);
-                self.render_plan_stage(&self.templates.revise_stage, active, index, &nudge)
-            }
-            None => self.render_plan(&self.templates.plan, active, ""),
-        };
-        active.plan.apply(PlanEvent::Reply)?;
-        active.last_error = None;
-        Ok(AgentTurn::dispatched(prompt, "revise"))
-    }
     /// Abandon a plan from any non-terminal state: kill the plan agent, mark
     /// the plan `Abandoned`, and drop its scratch docs dir. The cleanup is
     /// best-effort — a leftover directory is logged, never a reason to fail the
@@ -514,42 +429,6 @@ impl Orchestrator {
         active.plan.apply(PlanEvent::Abandon)?;
         self.discard_plan_docs_dir(active);
         Ok(())
-    }
-    /// Render a stage-scoped template for a plan (the plan-side twin of
-    /// [`render_run_stage`](Self::render_run_stage)): the stage doc's own fields
-    /// plus the next stage's doc path. The start sha is empty — it belongs to a
-    /// run's execution progress, not a plan's doc review.
-    pub(super) fn render_plan_stage(
-        &self,
-        template: &str,
-        active: &ActivePlan,
-        index: usize,
-        comments: &str,
-    ) -> String {
-        let doc = &active.stages[index];
-        let next_stage_path = active
-            .stages
-            .get(index + 1)
-            .map(|next| next.path.as_str())
-            .unwrap_or("");
-        let rendered = templates::render(
-            template,
-            &Vars {
-                goal: &active.plan.goal,
-                plan_path: &active.plan_path,
-                docs_dir: &plan_docs_dir_display(active),
-                comments,
-                base_branch: &active.base_branch,
-                stage_id: &doc.id,
-                stage_title: &doc.title,
-                stage_path: &doc.path,
-                stage_summary: &doc.summary,
-                next_stage_path,
-                stage_start_sha: "",
-                ..Vars::default()
-            },
-        );
-        append_stage_catalog(rendered, &active.stages, |_| "not started".to_string())
     }
     /// Materialize a plan's canonical docs into a fresh run worktree and
     /// commit them, returning the commit sha that baselines the run's review
@@ -566,48 +445,6 @@ impl Orchestrator {
         Ok(run_git(checkout, &["rev-parse", "HEAD"])?
             .trim()
             .to_string())
-    }
-    /// Mid-run stage-doc revision (spec seam #3): re-plan one stage's doc from
-    /// the plan's open comments, but run the revision session in the RUN's
-    /// worktree (that is where the docs are materialized and where the diff /
-    /// PTY live). Only legal at the between-stages gate, where the upcoming
-    /// stage's doc is under review. The run's coarse state is untouched — the
-    /// revision is a plan-doc operation that merely borrows the run's worktree;
-    /// `revising_stage_id` marks it so the resulting `done(revise)` is routed to
-    /// [`consume_run_stage_revision`](Self::consume_run_stage_revision) (a store
-    /// write-back) rather than through [`on_run_done`](Self::on_run_done).
-    pub fn send_run_stage_notes(
-        &self,
-        active: &mut ActiveRun,
-        plan: &ActivePlan,
-        stage_id: &str,
-    ) -> Result<AgentTurn, OrchestratorError> {
-        if active.run.state != RunState::StageGate {
-            return Err(OrchestratorError::Gate(format!(
-                "stage-doc revisions run from the stage gate (run is {:?})",
-                active.run.state
-            )));
-        }
-        let doc_index = plan
-            .stage_doc_index(stage_id)
-            .map_err(OrchestratorError::Gate)?;
-        let open = plan.open_comments_for(stage_id);
-        if open.is_empty() {
-            return Err(OrchestratorError::Gate(format!(
-                "no open comments on stage {stage_id}"
-            )));
-        }
-        active.revising_stage_id = Some(stage_id.to_string());
-        active.last_error = None;
-        let nudge = nudge_for(&active.agents, &active.model_choice);
-        let prompt = self.render_run_stage(
-            &self.templates.revise_stage,
-            active,
-            &plan.stages,
-            doc_index,
-            &nudge,
-        );
-        Ok(AgentTurn::posted(prompt, &nudge, "revise"))
     }
     pub(super) fn render_plan(
         &self,
@@ -628,13 +465,4 @@ impl Orchestrator {
         );
         append_stage_catalog(rendered, &active.stages, |_| "not started".to_string())
     }
-}
-
-/// The read-your-messages nudge for the agent a plan or run turn reaches:
-/// its primary, or one on `fallback` when the roster is still empty.
-fn nudge_for(agents: &AgentRoster, fallback: &ModelChoice) -> String {
-    let provider = agents
-        .primary()
-        .map_or(fallback.provider, |agent| agent.choice.provider);
-    new_thread_messages_prompt(provider)
 }

@@ -150,7 +150,6 @@ impl AppState {
                 end_sequence,
                 messages,
                 prior_context: String::new(),
-                ask_to_name: false,
                 tells_sender_context: false,
                 secret_environment: None,
             },

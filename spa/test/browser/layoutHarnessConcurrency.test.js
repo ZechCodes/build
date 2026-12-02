@@ -60,14 +60,30 @@ it("isolates concurrent layout servers' dependency caches", async () => {
 }, 60_000);
 
 it("starts each page with empty storage even at the same layout origin", async () => {
-  const session = await openLayoutSession();
-  try {
-    await session.withPage(({ page }) => page.evaluate(() => localStorage.setItem("layout-fixture", "previous page")));
-    await session.withPage(async ({ page }) => {
-      expect(await page.evaluate(() => localStorage.getItem("layout-fixture"))).toBeNull();
-    });
-  } finally {
-    await session.close();
+  const modules = { app: "src/appState.js" };
+  for (const moduleGroups of [[], [Object.values(modules)]]) {
+    const session = await openLayoutSession({ moduleGroups });
+    try {
+      const first = await session.withPage(async ({ page, basePath }) => {
+        await loadBrowserModules(page, modules, basePath);
+        const route = await page.evaluate(() => {
+          const { App } = window.__layoutModules.app;
+          const initialRoute = App.route;
+          App.route = { name: "previous-page" };
+          localStorage.setItem("layout-fixture", "previous page");
+          return initialRoute;
+        });
+        return { origin: new URL(page.url()).origin, route };
+      });
+      await session.withPage(async ({ page, basePath }) => {
+        expect(new URL(page.url()).origin).toBe(first.origin);
+        expect(await page.evaluate(() => localStorage.getItem("layout-fixture"))).toBeNull();
+        await loadBrowserModules(page, modules, basePath);
+        expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toEqual(first.route);
+      });
+    } finally {
+      await session.close();
+    }
   }
 }, 30_000);
 

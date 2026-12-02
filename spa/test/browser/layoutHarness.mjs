@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer, searchForWorkspaceRoot } from "vite";
 import { chromiumExecutable } from "./chromiumExecutable.mjs";
+import { buildLayoutFixture } from "./layoutFixtureBundle.mjs";
 
 const fixtureDir = dirname(fileURLToPath(import.meta.url));
 const spaRoot = resolve(fixtureDir, "../..");
@@ -32,6 +33,7 @@ async function launchChromium() {
 }
 
 let fileFixtures;
+const bundleEntries = new WeakMap();
 
 /** An isolated file can reuse a browser and the unconfigured Vite server.
  * Each check still starts with its own browser context. */
@@ -56,7 +58,7 @@ export function retainLayoutFixturesForFile() {
 
 /** Run a real Chromium layout check with a fresh browser context. */
 export async function withLayoutPage(check, options = {}) {
-  if (fileFixtures && !options.plugins?.length) {
+  if (fileFixtures && !options.plugins?.length && !options.moduleGroups?.length) {
     const session = await fileFixtures.session();
     return session.withPage(check, options);
   }
@@ -68,16 +70,27 @@ export async function withLayoutPage(check, options = {}) {
   }
 }
 
+/** Register one session for a Vitest file while it collects its cases. */
+export async function useLayoutSession(plugins = [], moduleGroups = []) {
+  // Standalone capture scripts import this harness without a Vitest runner.
+  const { afterAll, beforeAll } = await import("vitest");
+  let session;
+  beforeAll(async () => { session = await openLayoutSession({ plugins, moduleGroups }); }, 30_000);
+  afterAll(() => session?.close());
+  return { withPage: (check, options) => session.withPage(check, options) };
+}
+
 /** Reuse transformed modules across checks in a file. Each page still has
  * its own context, storage and instances of the client modules. Standalone
  * sessions own their browser. Vitest keeps one local browser per test file. */
-export async function openLayoutSession({ plugins = [] } = {}) {
+export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}) {
   const borrowBrowser = fileFixtures?.browser;
   // Browser suites start Vite servers in parallel. Each optimizer must own its
   // cache or another server can replace dependency files mid-import.
   const cacheDir = await mkdtemp(join(tmpdir(), "build-layout-vite-"));
   let server;
   let browser;
+  let bundle;
   const close = async () => {
     try {
       if (!borrowBrowser) await browser?.close();
@@ -115,6 +128,7 @@ export async function openLayoutSession({ plugins = [] } = {}) {
       },
     });
     await server.listen();
+    if (moduleGroups.length) bundle = await buildLayoutFixture(spaRoot, server.config, plugins, moduleGroups);
     browser = await (borrowBrowser || launchChromium)();
   } catch (error) {
     await close();
@@ -124,18 +138,23 @@ export async function openLayoutSession({ plugins = [] } = {}) {
   const basePath = server.config.base;
   async function withPage(check, { width = 1180, height = 840, deviceScaleFactor = 1, hasTouch = false, ignoreHTTPSErrors = false } = {}) {
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor, hasTouch, ignoreHTTPSErrors });
+    if (bundle) bundleEntries.set(page, bundle.entries);
     try {
       // Serve real Vite-transformed modules through the driver, without an HTTP
       // proxy or retained APIResponse bodies. Host network notifications can
       // cancel Chromium's loopback module graph even when the server is healthy.
       await page.context().route(`http://127.0.0.1:${port}/**`, async (route) => {
-        if (route.request().resourceType() === "document") {
+        const request = route.request();
+        const url = request.url();
+        const asset = bundle?.assets.get(new URL(url).pathname);
+        if (asset) return route.fulfill(asset);
+        if (request.resourceType() === "document") {
           return route.fulfill({ contentType: "text/css; charset=utf-8", body: "" });
         }
-        if (route.request().resourceType() !== "script") return route.continue();
+        if (request.resourceType() !== "script") return route.continue();
         let result;
         try {
-          result = await server.environments.client.transformRequest(moduleRequestUrl(route.request().url(), basePath));
+          result = await server.environments.client.transformRequest(moduleRequestUrl(url, basePath));
         } catch (error) {
           return route.fulfill({ status: 500, contentType: "text/plain", body: String(error) });
         }
@@ -204,7 +223,13 @@ export async function captureLayout(page, name) {
  * window rather than importing within its serialized callback. */
 export async function loadBrowserModules(page, modules, basePath = "/app/static/", { timeoutMs = 15_000 } = {}) {
   const names = Object.keys(modules);
-  const paths = Object.values(modules).map((path) => `${basePath}${path}`);
+  const paths = Object.values(modules);
+  const entries = bundleEntries.get(page);
+  const entry = entries?.get(JSON.stringify(paths));
+  if (entries && !entry) throw new Error(`Layout fixture has no bundle entry for ${paths.join(", ")}`);
+  const imports = entry
+    ? `import(${JSON.stringify(entry)}).then((bundle) => ${JSON.stringify(names)}.map((_, index) => bundle["module" + index]))`
+    : `Promise.all(${JSON.stringify(paths.map((path) => `${basePath}${path}`))}.map((path) => import(path)))`;
   const failures = [];
   const requestFailed = (request) => failures.push(`${request.failure()?.errorText || "request failed"} ${request.url()}`);
   const badResponse = (response) => {
@@ -219,7 +244,7 @@ export async function loadBrowserModules(page, modules, basePath = "/app/static/
     // A preceding load must not satisfy readiness for this module set.
     await page.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
     await page.addScriptTag({ type: "module", content: `
-      Promise.all(${JSON.stringify(paths)}.map((path) => import(path)))
+      ${imports}
         .then((loaded) => { window.__layoutModules = Object.fromEntries(${JSON.stringify(names)}.map((name, index) => [name, loaded[index]])); })
         .catch((error) => { window.__layoutModuleError = String(error); });
     ` });

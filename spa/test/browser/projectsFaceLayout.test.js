@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { inspectProjectsFace, inspectActiveBlock, mountProjectsFace, openRecent, settleTheme, hoverRecentRow, useProductionStyles } from "./projectsFaceSeed.mjs";
+import { inspectProjectsFace, inspectActiveBlock, mountProjectsFace, openRecent, settleTheme, hoverRecentRow, useProductionStyles, projectsFaceModules } from "./projectsFaceSeed.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
+beforeAll(async () => {
+  session = await openLayoutSession({ moduleGroups: [Object.values(projectsFaceModules)] });
+}, 30_000);
 afterAll(async () => { await session?.close(); });
 
 // The project name's left edge, as #514 measured it less #1215's 4px: every child of a block

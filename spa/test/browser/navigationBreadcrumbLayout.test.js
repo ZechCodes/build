@@ -1,8 +1,13 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { navigationAppShim, mountNavigationBreadcrumbs } from "./navigationBreadcrumbSeed.mjs";
+import { navigationAppShim, mountNavigationBreadcrumbs, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
 let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [navigationAppShim] }); }, 30_000);
+beforeAll(async () => {
+  session = await openLayoutSession({
+    plugins: [navigationAppShim],
+    moduleGroups: [Object.values(navigationFixtureModules())],
+  });
+}, 30_000);
 afterAll(async () => { await session?.close(); });
 async function activate(page, selector, method) {
   const control = page.locator(selector);

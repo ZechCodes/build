@@ -2,11 +2,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
-import { mountSelectSurface, openSelectDisclosures, SELECT_SOURCES, SELECT_SURFACES } from "./selectSurfaces.mjs";
+import { mountSelectSurface, openSelectDisclosures, selectSurfaceModuleGroups, SELECT_SOURCES, SELECT_SURFACES } from "./selectSurfaces.mjs";
 import { settled } from "./chatMenuSeed.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
+beforeAll(async () => {
+  session = await openLayoutSession({ moduleGroups: selectSurfaceModuleGroups.map(Object.values) });
+}, 30_000);
 afterAll(async () => { await session?.close(); });
 
 it("covers every production module that renders a native select", () => {

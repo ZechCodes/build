@@ -3,6 +3,38 @@ import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 const html = await readFile(new URL("../../index.html", import.meta.url), "utf8");
 const body = html.match(/<body>([\s\S]*)<\/body>/)[1];
 
+export async function hoverNavigationControl(page, control) {
+  await control.hover();
+  const element = await control.elementHandle();
+  try {
+    await page.waitForFunction((target) => target.matches(":hover") &&
+      target.getAnimations({ subtree: true }).every((animation) =>
+        !(animation instanceof CSSTransition) || animation.playState === "finished"), element, { timeout: 5000 });
+  } finally {
+    await element.dispose();
+  }
+}
+
+export function navigationControlAppearance(control) {
+  return control.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const focusStyle = element.matches(".tb-switch") ? getComputedStyle(element, "::before") : style;
+    const { x, y, width, height } = element.getBoundingClientRect();
+    const probe = document.createElement("span");
+    probe.style.color = "var(--accent)";
+    element.append(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    return {
+      colour: style.color, background: style.backgroundColor, shadow: style.boxShadow,
+      focusVisible: element.matches(":focus-visible"), outline: focusStyle.outlineStyle,
+      outlineWidth: parseFloat(focusStyle.outlineWidth), outlineColour: focusStyle.outlineColor,
+      pressed: element.getAttribute("aria-pressed"), accent, bounds: { x, y, width, height },
+      icons: [...element.querySelectorAll("svg, .tb-caret")].map((icon) => getComputedStyle(icon).color),
+    };
+  });
+}
+
 // Only app navigation is isolated. Canonical cache, feed, App state, toolbar
 // controller/renderers and shell CSS run without a bridge or device session.
 export const navigationAppShim = {
@@ -20,6 +52,16 @@ export const navigationAppShim = {
       export function markRoute() {} export function renderUnlessStanding() {} export function unmountView() {}`;
   },
 };
+
+export function navigationFixtureModules(inboxHeader = false) {
+  return {
+    app: "src/appState.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", toolbar: "src/core/toolbar.js",
+    router: "src/core/router.js", projectState: "src/core/projectRailState.js", lock: "src/core/workspaceLockSupport.js",
+    tracker: "src/core/trackerCache.js", directoryRail: "src/core/directoryRail.js",
+    ...(inboxHeader ? { inbox: "src/core/inboxShell.js" } : {}),
+  };
+}
+
 export async function mountNavigationBreadcrumbs(page, basePath, { theme = "light", longNames = false, kind = "workspace", duplicateNames = false, inboxPinned = false, observeHash = true, inboxHeader = false } = {}) {
   if (await page.evaluate(() => !!window.__navigationHarness)) {
     await page.evaluate(async () => { await window.__layoutModules.toolbar.stopToolbar(); window.__layoutModules.feed.stopFeed(); });
@@ -28,11 +70,7 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
   await page.evaluate(() => {
     if (!document.querySelector('meta[name="viewport"]')) document.head.prepend(Object.assign(document.createElement("meta"), { name: "viewport", content: "width=device-width, initial-scale=1" }));
   });
-  await loadBrowserModules(page, {
-    app: "src/appState.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", toolbar: "src/core/toolbar.js",
-    router: "src/core/router.js", projectState: "src/core/projectRailState.js", lock: "src/core/workspaceLockSupport.js", tracker: "src/core/trackerCache.js", directoryRail: "src/core/directoryRail.js",
-    ...(inboxHeader ? { inbox: "src/core/inboxShell.js" } : {}),
-  }, basePath);
+  await loadBrowserModules(page, navigationFixtureModules(inboxHeader), basePath);
   await page.evaluate(async ({ theme, longNames, kind, duplicateNames, inboxPinned, observeHash, inboxHeader }) => {
     const { app, cache, feed, toolbar, router, projectState, lock, tracker, directoryRail } = window.__layoutModules;
     const deviceId = "nav-device";

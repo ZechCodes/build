@@ -1,11 +1,9 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import fixture from "../../../fixtures/api/v1/tasks.review.get.json";
-import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
-let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
-afterAll(async () => { await session?.close(); });
+const session = await useLayoutSession([deviceShim]);
 
 const commit = "2".repeat(40);
 const path = "src/review.js";

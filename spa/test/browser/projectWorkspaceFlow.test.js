@@ -1,11 +1,17 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
+import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { settled } from "./chatMenuSeed.mjs";
-import { flowTerminalShim, mountProjectFlow } from "./projectWorkspaceFlowFixture.mjs";
+import { flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim, flowTerminalShim] }); });
+beforeAll(async () => {
+  session = await openLayoutSession({
+    plugins: [deviceShim, flowTerminalShim],
+    moduleGroups: chatOverviewModuleGroups(projectFlowModules).map(Object.values),
+  });
+});
 afterAll(async () => { await session?.close(); });
 
 const PIN = '[data-bubble="agent"][data-agent="project-pin"]';

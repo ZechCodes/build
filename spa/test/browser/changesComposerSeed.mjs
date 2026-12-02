@@ -6,6 +6,9 @@ export const COMPOSER_VARIANTS = [
   { id: "split", label: "Notes to agent or commit", offer: { commentable: true, uncommitted: true } },
 ];
 export const THREE_LINES = "Keep the action quiet.\nThe field carries the review.\nReady for another look.";
+export const changesComposerModules = {
+  changes: "src/core/changesComposer.js", split: "src/core/splitButton.js", composer: "src/core/composer.js",
+};
 
 export async function mountChangesComposers(page, basePath) {
   const rows = COMPOSER_VARIANTS.map(({ id, label }) =>
@@ -17,7 +20,7 @@ export async function mountChangesComposers(page, basePath) {
     basePath,
     styles: "#changes-evidence { width:100%; max-width:900px; padding:24px; } #changes-evidence h1 { font-size:18px; } #changes-evidence section { margin:28px 0; } #references { margin:24px; display:flex; gap:16px; }",
   });
-  await loadBrowserModules(page, { changes: "src/core/changesComposer.js", split: "src/core/splitButton.js", composer: "src/core/composer.js" }, basePath);
+  await loadBrowserModules(page, changesComposerModules, basePath);
   await page.evaluate((variants) => {
     window.__runs = [];
     document.getElementById("chat-send").innerHTML = window.__layoutModules.composer.sendControlHtml({ sendId: "reference-send" });

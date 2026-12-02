@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
-import { withLayoutPage } from "./layoutHarness.mjs";
-import { openMenuOn, settled } from "./chatMenuSeed.mjs";
+import { useLayoutSession } from "./layoutHarness.mjs";
+import { chatMenuModuleGroups, openMenuOn, settled } from "./chatMenuSeed.mjs";
 import { compactionContinuity, observeCompactionMenu, uninterruptedMenu } from "./compactionMenuContinuity.mjs";
 
+const { withPage: withLayoutPage } = await useLayoutSession([], chatMenuModuleGroups.map(Object.values));
 const SLIDER = '.rail-surface-menu [role="slider"]';
 
 async function choose300k(page, gesture) {

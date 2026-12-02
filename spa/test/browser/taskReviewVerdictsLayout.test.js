@@ -1,11 +1,9 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
-import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { expect, it } from "vitest";
+import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { mountVerdictReviewTask, path } from "./taskReviewVerdictsFixture.mjs";
 
-let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
-afterAll(async () => { await session?.close(); });
+const session = await useLayoutSession([deviceShim]);
 
 async function assertNoOverflow(page) {
   const size = await page.evaluate(() => ({ viewport: innerWidth, page: document.documentElement.scrollWidth }));

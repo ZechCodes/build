@@ -2,11 +2,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
-import { mountInputSurface, INPUT_SURFACES, INPUT_SOURCES, INPUT_NONVISUAL_SOURCES, INPUT_TOGGLE_SOURCES, INPUT_RANGE_SOURCES, INPUT_FILE_SOURCES, INPUT_RADIO_SOURCES } from "./inputSurfaces.mjs";
+import { mountInputSurface, inputSurfaceModuleGroups, INPUT_SURFACES, INPUT_SOURCES, INPUT_NONVISUAL_SOURCES, INPUT_TOGGLE_SOURCES, INPUT_RANGE_SOURCES, INPUT_FILE_SOURCES, INPUT_RADIO_SOURCES } from "./inputSurfaces.mjs";
 import { settled } from "./chatMenuSeed.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
+beforeAll(async () => {
+  session = await openLayoutSession({ moduleGroups: inputSurfaceModuleGroups.map(Object.values) });
+}, 30_000);
 afterAll(async () => { await session?.close(); });
 
 it("inventories every input/textarea source and explicitly lists separate checkbox, radio, range and file controls", () => {

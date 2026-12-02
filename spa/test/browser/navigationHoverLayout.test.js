@@ -1,27 +1,15 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { openLayoutSession } from "./layoutHarness.mjs";
-import { mountNavigationBreadcrumbs, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
+import { loadBrowserModules, openLayoutSession } from "./layoutHarness.mjs";
+import { hoverNavigationControl, mountNavigationBreadcrumbs, navigationAppShim, navigationControlAppearance, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [navigationAppShim] }); }, 30_000);
-afterAll(async () => { await session?.close(); });
-
-async function appearance(control) {
-  return control.evaluate((element) => {
-    const style = getComputedStyle(element);
-    const focusStyle = element.matches(".tb-switch") ? getComputedStyle(element, "::before") : style;
-    const { x, y, width, height } = element.getBoundingClientRect();
-    const probe = document.createElement("span");
-    probe.style.color = "var(--accent)";
-    element.append(probe);
-    const accent = getComputedStyle(probe).color;
-    probe.remove();
-    return { colour: style.color, background: style.backgroundColor, shadow: style.boxShadow,
-      outline: focusStyle.outlineStyle, outlineWidth: parseFloat(focusStyle.outlineWidth), outlineColour: focusStyle.outlineColor,
-      accent, bounds: { x, y, width, height },
-      icons: [...element.querySelectorAll("svg, .tb-caret")].map((icon) => getComputedStyle(icon).color) };
+const splitModules = { split: "src/core/splitButton.js" };
+beforeAll(async () => {
+  session = await openLayoutSession({
+    plugins: [navigationAppShim], moduleGroups: [navigationFixtureModules(), splitModules].map(Object.values),
   });
-}
+}, 30_000);
+afterAll(async () => { await session?.close(); });
 
 for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
   it(`toolbar hover changes only ink and preserves keyboard focus ${width}px ${theme}`, async () => {
@@ -29,10 +17,12 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
       for (const kind of ["workspace", "projectTask", "branch"]) {
         await mountNavigationBreadcrumbs(page, basePath, { theme, kind });
         if (kind === "branch") {
-          await page.addScriptTag({ type: "module", content: `import { mountSplitButton } from '${basePath}src/core/splitButton.js'; window.__navigationSplit = mountSplitButton;` });
-          await page.waitForFunction(() => !!window.__navigationSplit);
+          await page.evaluate(() => { window.__navigationHoverModules = window.__layoutModules; });
+          await loadBrowserModules(page, splitModules, basePath);
           await page.evaluate(() => {
-            window.__navigationSplit(document.querySelector("#tb-verb"), {
+            const { split } = window.__layoutModules;
+            window.__layoutModules = window.__navigationHoverModules;
+            split.mountSplitButton(document.querySelector("#tb-verb"), {
               options: [{ id: "done", label: "Done" }, { id: "keep", label: "Keep branch" }], variant: "mini", run() {},
             });
           });
@@ -41,10 +31,9 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
         for (let index = 0; index < await controls.count(); index++) {
           const control = controls.nth(index);
           await page.mouse.move(0, 0);
-          const before = await appearance(control);
-          await control.hover();
-          await page.waitForTimeout(200);
-          const hovered = await appearance(control);
+          const before = await navigationControlAppearance(control);
+          await hoverNavigationControl(page, control);
+          const hovered = await navigationControlAppearance(control);
           expect(hovered.colour).toBe(hovered.accent);
           expect(hovered.background).toBe("rgba(0, 0, 0, 0)");
           expect(hovered.background).toBe(before.background);
@@ -54,8 +43,8 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
           await page.mouse.move(0, 0);
           await page.keyboard.press("Tab");
           await control.focus();
-          expect(await control.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
-          const focused = await appearance(control);
+          const focused = await navigationControlAppearance(control);
+          expect(focused.focusVisible).toBe(true);
           expect(focused.outline).toBe("solid");
           expect(focused.outlineWidth).toBeGreaterThanOrEqual(2);
           expect(focused.outlineColour).toBe(focused.accent);

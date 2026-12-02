@@ -1,10 +1,15 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
-import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
+import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { SHELL_STYLES, settled } from "./chatMenuSeed.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession(); });
+const workspaceAgentModules = {
+  contexts: "src/core/deviceContexts.js", events: "src/core/changeEvents.js",
+  scope: "src/core/cacheScope.js", shell: "src/core/shell.js", viewing: "src/core/viewingContext.js",
+  router: "src/core/router.js", rosterCache: "src/core/projectAgentsCache.js",
+};
+beforeAll(async () => { session = await openLayoutSession({ moduleGroups: chatOverviewModuleGroups(workspaceAgentModules).map(Object.values) }); });
 afterAll(async () => { await session?.close(); });
 
 const WORKER = '[data-bubble="agent"][data-agent="project-worker"]';
@@ -96,11 +101,7 @@ async function mountWorkers(page, basePath) {
     <main id="root"><h1>Build</h1><p>Project changes</p></main><aside id="agent-rail" aria-label="Agents"></aside>
     </div><div id="console-region"></div></div></div>`;
   await mountLayout(page, markup, { basePath, styles: SHELL_STYLES });
-  await loadChatOverviewModules(page, basePath, {
-    contexts: "src/core/deviceContexts.js", events: "src/core/changeEvents.js",
-    scope: "src/core/cacheScope.js", shell: "src/core/shell.js", viewing: "src/core/viewingContext.js",
-    router: "src/core/router.js", rosterCache: "src/core/projectAgentsCache.js",
-  });
+  await loadChatOverviewModules(page, basePath, workspaceAgentModules);
   await page.evaluate(seedProjectWorkers);
   await page.locator(WORKER).waitFor();
 }

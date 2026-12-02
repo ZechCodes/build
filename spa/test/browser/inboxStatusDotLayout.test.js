@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
-import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
-import { mountReclaimStatusDot, mountStatusDotInbox, mountWaitingStatusDotInbox } from "./inboxStatusDotSeed.mjs";
+import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
+import { mountReclaimStatusDot, mountStatusDotInbox, mountWaitingStatusDotInbox, statusDotModuleGroups } from "./inboxStatusDotSeed.mjs";
+
+const { withPage: withLayoutPage } = await useLayoutSession([], statusDotModuleGroups);
 
 async function rowLayout(row) {
   return row.evaluate((element) => {

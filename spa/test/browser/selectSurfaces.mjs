@@ -1,7 +1,7 @@
 import reviewFixture from "../../../fixtures/api/v1/tasks.review.get.json" with { type: "json" };
 import pullRequestFixture from "../../../fixtures/api/v1/tasks.review.open.json" with { type: "json" };
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
-import { mountChatMenu, settled } from "./chatMenuSeed.mjs";
+import { chatMenuModuleGroups, mountChatMenu, settled } from "./chatMenuSeed.mjs";
 
 export const SELECT_SOURCES = {
   "core/agentChoice.js": "task controls / compose / sheets",
@@ -78,10 +78,17 @@ const modules = {
   httpControls: "src/core/httpTransportControls.js",
   secretUi: "src/core/secretComposer.js",
 };
+const appModule = { app: modules.app };
+const terminalModules = {
+  ...appModule, cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
+  console: "src/core/console.js", scope: "src/core/cacheScope.js", directory: "src/core/directoryScope.js",
+  support: "src/core/projectTerminalSupport.js",
+};
+export const selectSurfaceModuleGroups = [modules, terminalModules, ...chatMenuModuleGroups];
 
 async function loadSurfaceModules(page, basePath) {
   // app's circular imports must settle before the individual view modules.
-  await loadBrowserModules(page, { app: modules.app }, basePath);
+  await loadBrowserModules(page, appModule, basePath);
   await page.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
   await loadBrowserModules(page, modules, basePath);
 }
@@ -245,9 +252,8 @@ async function mountProjectTerminalSelect(page, basePath, theme, preserveDocumen
   await mountLayout(page, '<div id="shell"><div id="view"><main id="root"></main><div id="console-region"></div></div></div>', {
     basePath, preserveDocument, styles: '#shell{--inbox-space:0px;height:100vh} #view{min-width:0}',
   });
-  await loadBrowserModules(page, { app: "src/app.js" }, basePath);
-  await loadBrowserModules(page, { app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
-    console: "src/core/console.js", scope: "src/core/cacheScope.js", directory: "src/core/directoryScope.js", support: "src/core/projectTerminalSupport.js" }, basePath);
+  await loadBrowserModules(page, appModule, basePath);
+  await loadBrowserModules(page, terminalModules, basePath);
   await page.evaluate(async ({ theme, device, project }) => {
     document.documentElement.dataset.theme = theme;
     const m = window.__layoutModules;

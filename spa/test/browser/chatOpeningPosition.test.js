@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
+import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { expectNewHeadroom } from "./chatLandingAssertions.mjs";
 import { mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { OPENING_READ_WAIT_MS } from "../../src/core/openingPosition.js";
@@ -9,15 +9,16 @@ const shell = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
 const viewport = { width: 1180, height: 840 };
 const firstUnread = 12;
 let session;
-beforeAll(async () => { session = await openLayoutSession(); });
+const chatOpeningModules = {
+  contexts: "src/core/deviceContexts.js", inbox: "src/core/inboxView.js",
+  ui: "src/core/localUiStore.js", uiState: "src/core/localUiState.js",
+};
+beforeAll(async () => { session = await openLayoutSession({ moduleGroups: chatOverviewModuleGroups(chatOpeningModules).map(Object.values) }); });
 afterAll(async () => { await session?.close(); });
 
 async function loadShell(page, basePath) {
   await mountLayout(page, shell, { basePath, styles: ".thread-message{min-height:160px}" });
-  await loadChatOverviewModules(page, basePath, {
-    contexts: "src/core/deviceContexts.js", inbox: "src/core/inboxView.js",
-    ui: "src/core/localUiStore.js", uiState: "src/core/localUiState.js",
-  });
+  await loadChatOverviewModules(page, basePath, chatOpeningModules);
 }
 
 // Device sync journals sequences as decimal strings (bridge device_producers).

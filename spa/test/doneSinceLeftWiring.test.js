@@ -9,11 +9,9 @@
 // the user comments. This tab is the laptop, and its clock runs six hours
 // ahead of the bridge's, which must change nothing.
 
-import { execFile } from "node:child_process";
-import { resolve } from "node:path";
-import { promisify } from "node:util";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { BRIDGE_FIXTURE_TEST_MS, bridgeFixtureDeadline, runBridgeProbe } from "./bridgeFixture.js";
 import { announced, painted } from "./waits.js";
 
 globalThis.indexedDB = new IDBFactory();
@@ -25,18 +23,13 @@ const { readUserSession, userSessionAddress, writeUserSession } = await import("
 const { deleteCached, subscribeCache } = await import("../src/core/localCache.js");
 const { tasksAddress, tasksRecord, writeTasksRecord } = await import("../src/core/trackerCache.js");
 
-const run = promisify(execFile);
-const bridgeRoot = resolve(process.cwd(), "../bridge");
 const HOUR_MS = 60 * 60 * 1000;
 
 /** One marked line a Rust test prints, run on demand so plain
  *  `npx vitest run` needs no prepared file. */
-async function printed(testName, envName, marker) {
-  const { stdout } = await run("cargo", ["test", "--lib", testName, "--", "--nocapture"], {
-    cwd: bridgeRoot,
-    env: { ...process.env, [envName]: "1" },
-    maxBuffer: 2 * 1024 * 1024,
-    timeout: 600_000,
+async function printed(testName, envName, marker, deadline) {
+  const stdout = await runBridgeProbe(testName, {
+    deadline, env: { [envName]: "1" }, maxBuffer: 2 * 1024 * 1024,
   });
   const line = stdout.split(/\r?\n/).find((candidate) => candidate.includes(`${marker}=`));
   expect(line, `Rust must print ${marker}`).toBeDefined();
@@ -49,14 +42,16 @@ let host;
 let pane;
 
 beforeAll(async () => {
-  const hello = await printed("the_greeting_and_the_probe_report_the_api_version", "BUILD_PRINT_HELLO_CAPABILITIES", "BUILD_REAL_HELLO");
+  const deadline = bridgeFixtureDeadline();
+  const hello = await printed("the_greeting_and_the_probe_report_the_api_version", "BUILD_PRINT_HELLO_CAPABILITIES", "BUILD_REAL_HELLO", deadline);
   greeting = hello.result;
   answers = await printed(
     "the_answers_the_dashboard_reads_around_an_absence",
     "BUILD_PRINT_DONE_SINCE_LEFT",
     "BUILD_DONE_SINCE_LEFT",
+    deadline,
   );
-}, 1_220_000);
+}, BRIDGE_FIXTURE_TEST_MS);
 
 /** What the bridge answers `tasks.list` with right now. */
 let listed;

@@ -3,11 +3,9 @@
 // and task page on one path. A names-only greeting must reach the watch
 // control without a minor-version guess making up a missing capability.
 
-import { execFile } from "node:child_process";
-import { resolve } from "node:path";
-import { promisify } from "node:util";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { BRIDGE_FIXTURE_TEST_MS, runBridgeProbe } from "./bridgeFixture.js";
 import { columns, comment, task as wireTask } from "./trackerWireFixture.js";
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
 import versions from "../../fixtures/api/versions.json";
@@ -23,8 +21,6 @@ const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
 const { writeTasksRecord } = await import("../src/core/trackerCache.js");
 
 describe("watching from the real bridge", () => {
-  const run = promisify(execFile);
-  const bridgeRoot = resolve(process.cwd(), "../bridge");
   const taskAnswer = {
     task: task({ id: "task-1", number: 122, watched: false }),
     timeline: [comment({ id: "tc-1", task_id: "task-1" })],
@@ -37,13 +33,8 @@ describe("watching from the real bridge", () => {
   beforeAll(async () => {
     // The Rust test calls the real FrameHandler and prints the wire envelope.
     // Generate it on demand so plain `npx vitest run` needs no prepared file.
-    const { stdout } = await run("cargo", [
-      "test", "--lib", "the_greeting_and_the_probe_report_the_api_version", "--", "--nocapture",
-    ], {
-      cwd: bridgeRoot,
-      env: { ...process.env, BUILD_PRINT_HELLO_CAPABILITIES: "1" },
-      maxBuffer: 2 * 1024 * 1024,
-      timeout: 600_000,
+    const stdout = await runBridgeProbe("the_greeting_and_the_probe_report_the_api_version", {
+      env: { BUILD_PRINT_HELLO_CAPABILITIES: "1" }, maxBuffer: 2 * 1024 * 1024,
     });
     const marked = stdout.split(/\r?\n/).find((line) => line.includes("BUILD_REAL_HELLO="));
     expect(marked, "Rust must emit the actual session.hello reply").toBeDefined();
@@ -52,7 +43,7 @@ describe("watching from the real bridge", () => {
     realGreeting = envelope.result;
     expect(realGreeting.api_version).toBe(versions.current);
     expect(realGreeting.capabilities).toContain("tasks.watching");
-  }, 610_000);
+  }, BRIDGE_FIXTURE_TEST_MS);
 
   beforeEach(async () => {
     resetChangeEvents();

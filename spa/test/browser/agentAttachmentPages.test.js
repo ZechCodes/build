@@ -1,9 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { BRIDGE_FIXTURE_TEST_MS, runBridgeProbe } from "../bridgeFixture.js";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { mountPagedAgentAttachments } from "./agentAttachmentPagesSeed.mjs";
 
@@ -95,11 +94,8 @@ it.each([true, false])("reconstructs full image, video and download bytes above 
 }, 60_000);
 
 it("downloads every byte posted by real Rust MCP through the capped and ranged RPC reader", async () => {
-  const binary = process.env.AGENT_ATTACHMENT_PROBE_BIN;
-  const output = execFileSync(binary || "cargo", binary
-    ? ["agent_attachment_chat_wire_probe", "--nocapture"]
-    : ["test", "--lib", "agent_attachment_chat_wire_probe", "--", "--nocapture"], {
-    cwd: resolve(process.cwd(), "../bridge"), encoding: "utf8", timeout: 900_000, maxBuffer: 40 * PAGE_BYTES,
+  const output = await runBridgeProbe("agent_attachment_chat_wire_probe", {
+    binary: process.env.AGENT_ATTACHMENT_PROBE_BIN, maxBuffer: 40 * PAGE_BYTES,
   });
   const encoded = output.match(/AGENT_ATTACHMENT_WIRE=(\{[^\r\n]+\})/)?.[1];
   expect(encoded, output.slice(-2000)).toBeTruthy();
@@ -117,4 +113,4 @@ it("downloads every byte posted by real Rust MCP through the capped and ranged R
     expect(calls.map(({ params }) => params.offset)).toEqual([undefined, 5 * PAGE_BYTES]);
     await captureLayout(page, "task696-agent-attachments-rust-wire-download.png");
   });
-}, 930_000);
+}, BRIDGE_FIXTURE_TEST_MS);

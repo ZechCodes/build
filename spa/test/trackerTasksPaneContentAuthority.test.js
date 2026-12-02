@@ -125,6 +125,8 @@ it("retires only the moved task header provenance and preserves body and copied 
 
 it("retires only the restored task header on move undo instead of reviving its original provenance", async () => {
   const before = await seed(); await mount(); await move();
+  // The optimistic cache can be visible before the move reaches its RPC.
+  await vi.waitFor(() => expect(rpc.mock.calls.filter(([method]) => method === "tasks.update")).toHaveLength(1));
   update.reject(new Error("move refused"));
   await vi.waitFor(async () => expect((await cachedRow("moved")).status).toBe("ready"));
   expect((await cachedRow("moved")).__task_content_cache?.header).toBeUndefined();

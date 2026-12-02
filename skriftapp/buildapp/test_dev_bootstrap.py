@@ -138,6 +138,74 @@ def test_failed_invite_commit_allows_retry_at_same_path(fresh_hosted_dev, monkey
     asyncio.run(check_bootstrapped(url))
 
 
+def test_cancelled_invite_issuance_allows_retry_at_same_path(fresh_hosted_dev, monkeypatch):
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    output = directory / 'invite.txt'
+
+    async def cancel_during_issuance():
+        started = asyncio.Event()
+
+        async def wait_for_cancellation(*_args):
+            started.set()
+            await asyncio.Future()
+
+        with monkeypatch.context() as patch:
+            patch.setattr('buildapp.dev_bootstrap.issue_open_invite', wait_for_cancellation)
+            task = asyncio.create_task(bootstrap(url, output))
+            await asyncio.wait_for(started.wait(), timeout=5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        with pytest.raises(RuntimeError, match='bootstrap'):
+            await check_bootstrapped(url)
+        assert not output.exists()
+        await bootstrap(url, output)
+        await check_bootstrapped(url)
+
+    asyncio.run(cancel_during_issuance())
+
+
+def test_failed_invite_file_open_allows_retry_at_same_path(fresh_hosted_dev, monkeypatch):
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    output = directory / 'invite.txt'
+
+    def fail_fdopen(*_args, **_kwargs):
+        raise OSError('simulated fdopen failure')
+
+    with monkeypatch.context() as patch:
+        patch.setattr('buildapp.dev_bootstrap.os.fdopen', fail_fdopen)
+        with pytest.raises(OSError, match='simulated fdopen failure'):
+            asyncio.run(bootstrap(url, output))
+    assert not output.exists()
+    asyncio.run(bootstrap(url, output))
+    asyncio.run(check_bootstrapped(url))
+
+
+def test_failed_invite_issuance_preserves_replacement_file(fresh_hosted_dev, monkeypatch):
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    output = directory / 'invite.txt'
+    replacement = directory / 'replacement.txt'
+    replacement.write_text('keep')
+
+    async def replace_output_then_fail(*_args):
+        replacement.replace(output)
+        raise RuntimeError('simulated invite issuance failure')
+
+    monkeypatch.setattr('buildapp.dev_bootstrap.issue_open_invite', replace_output_then_fail)
+    with pytest.raises(RuntimeError, match='simulated invite issuance failure'):
+        asyncio.run(bootstrap(url, output))
+    with pytest.raises(RuntimeError, match='bootstrap'):
+        asyncio.run(check_bootstrapped(url))
+    assert output.read_text() == 'keep'
+
+
 def test_failed_invite_write_keeps_setup_closed(fresh_hosted_dev, monkeypatch):
     from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
     url, directory = fresh_hosted_dev
@@ -146,8 +214,10 @@ def test_failed_invite_write_keeps_setup_closed(fresh_hosted_dev, monkeypatch):
         raise OSError('simulated disk failure')
 
     monkeypatch.setattr('buildapp.dev_bootstrap.os.fsync', fail_sync)
+    output = directory / 'invite.txt'
     with pytest.raises(OSError):
-        asyncio.run(bootstrap(url, directory / 'invite.txt'))
+        asyncio.run(bootstrap(url, output))
+    assert output.stat().st_size > 0
     with pytest.raises(RuntimeError, match='bootstrap'):
         asyncio.run(check_bootstrapped(url))
     with pytest.raises(RuntimeError, match='fresh'):

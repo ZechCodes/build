@@ -125,27 +125,46 @@ async def require_fresh(session) -> None:
         raise RuntimeError('bootstrap requires a fresh database')
 
 
+def remove_empty_reservation(invite_file: Path, descriptor: int) -> None:
+    reserved = os.fstat(descriptor)
+    if reserved.st_size:
+        return
+    try:
+        current = invite_file.lstat()
+    except FileNotFoundError:
+        return
+    if not current.st_size and os.path.samestat(reserved, current):
+        invite_file.unlink(missing_ok=True)
+
+
+async def write_private_invite(session, invite_file: Path) -> None:
+    descriptor = os.open(invite_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, 'w', closefd=False) as output:
+            _, raw = await issue_open_invite(session, None, utc_now())
+            output.write(invite_url(DEV_ORIGIN, raw) + '\n')
+            output.flush()
+            os.fsync(output.fileno())
+    finally:
+        # Keep the original inode held until cleanup compares it with the path.
+        try:
+            remove_empty_reservation(invite_file, descriptor)
+        finally:
+            os.close(descriptor)
+
+
 async def bootstrap(url: str, invite_file: Path) -> None:
     """One operator, one fresh dev schema, one exclusive private output file.
 
-    Invite issuance failures release the empty file reservation. If an invite
-    committed, the fresh database check prevents a retry from minting another.
+    Cleanup releases our empty file reservation on exit. If an invite committed,
+    the fresh database check prevents a retry from minting another.
     """
     engine = dev_engine(url)
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
             await verify_dev_connection(await session.connection())
             await require_fresh(session)
-            descriptor = os.open(invite_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(descriptor, 'w') as output:
-                try:
-                    _, raw = await issue_open_invite(session, None, utc_now())
-                except Exception:
-                    invite_file.unlink(missing_ok=True)
-                    raise
-                output.write(invite_url(DEV_ORIGIN, raw) + '\n')
-                output.flush()
-                os.fsync(output.fileno())
+            await write_private_invite(session, invite_file)
             # Last write authorizes deployment only after private token storage.
             session.add(Setting(key=SETUP_COMPLETED_AT_KEY, value=utc_now().isoformat()))
             await session.commit()

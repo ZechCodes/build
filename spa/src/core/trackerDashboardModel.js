@@ -215,39 +215,62 @@ function dashboardRollups(tasks, projectTasks) {
   // A task drawn from the selected query can be newer than its catalogue row.
   const tasksById = new Map([...projectTasks, ...tasks].map((task) => [task.id, task]));
   const rootsById = new Map();
-  const childrenByRoot = new Map();
-  for (const task of tasks) {
+  const selectedRoots = new Set(tasks.map(({ id }) => dashboardRoot(tasksById.get(id), tasksById, rootsById)));
+  const families = new Map([...tasksById.values()].filter((task) => selectedRoots.has(task)).map((task) => [task, []]));
+  for (const task of tasksById.values()) {
     const root = dashboardRoot(task, tasksById, rootsById);
-    if (root.later === true && !parentIdOf(root)) continue;
-    if (!childrenByRoot.has(root.id)) childrenByRoot.set(root.id, []);
-    if (root.id !== task.id) childrenByRoot.get(root.id).push(task);
+    if (root !== task) families.get(root)?.push(task);
   }
-  return new Map([...tasksById.values()].filter((task) => childrenByRoot.has(task.id))
-    .map((task) => [task, childrenByRoot.get(task.id)]));
+  return families;
 }
 
+const ACTIVE_GROUPS = ["working", "assigned", "blocked"];
+const ACTIVITY_GROUPS = [...ACTIVE_GROUPS, "backlog"];
 const hasLiveHolder = (task, holding) => taskActivityGroup(task, holding?.working) === "working";
-const isWorkingChild = (task, holding) => !isFinished(task) &&
-  (hasLiveHolder(task, holding) || ["in_progress", "in_review"].includes(task.status));
 
-function rollupRow(task, children, attentionById, unreadOf) {
-  const childAttention = children.flatMap((child) => {
+function childActivityGroup(task, holding) {
+  if (hasLiveHolder(task, holding) || ["in_progress", "in_review"].includes(task.status)) return "working";
+  return belongsInActiveOrBacklog(task) && taskIsHeld(task) ? taskActivityGroup(task, false) : "backlog";
+}
+
+function bestOpenChild(children, attentionById) {
+  let best = null;
+  let bestRank = ACTIVITY_GROUPS.length;
+  for (const task of children) {
+    if (isFinished(task)) continue;
+    const group = childActivityGroup(task, attentionById.get(task.id).holdingAgent);
+    const rank = ACTIVITY_GROUPS.indexOf(group);
+    if (rank === 0) return { task, group };
+    if (rank >= bestRank) continue;
+    bestRank = rank;
+    best = { task, group };
+  }
+  return best;
+}
+
+function rollupRow(task, children, selectedIds, attentionById, unreadOf) {
+  const selectedChildren = children.filter((child) => selectedIds.has(child.id));
+  const childAttention = selectedChildren.flatMap((child) => {
     const { reasons } = attentionById.get(child.id);
     return reasons.length ? [{ task: child, labels: reasons.map(attentionReasonLabel) }] : [];
   });
-  const workingChild = children.find((child) => isWorkingChild(child, attentionById.get(child.id).holdingAgent));
-  const unreadSources = [task, ...children].map((source) => ({ task: source, total: unreadOf(source) }));
+  // A filter controls the activity used for placement. Cached, open work
+  // outside it still keeps the parent visible when no selected child is open.
+  const openChild = bestOpenChild(selectedChildren, attentionById) || bestOpenChild(children, attentionById);
+  const unreadSources = [task, ...selectedChildren].map((source) => ({ task: source, total: unreadOf(source) }));
   const unread = unreadSources.reduce((total, source) => total + source.total, 0);
-  return { task, childAttention, workingChild, unread, unreadSources, progress: subtaskProgress(task) };
+  const laterRoot = task.later === true && !parentIdOf(task);
+  return { task, childAttention, openChild, laterRoot, unread, unreadSources, progress: subtaskProgress(task) };
 }
 
 function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewSupport, subtaskSupport, projectTasks = [], unreadOf }) {
   const selected = tasks || [];
   const rollups = subtaskSupport?.listSubtasks === true ? dashboardRollups(selected, projectTasks) : null;
-  const attentionTasks = rollups ? [...rollups.keys(), ...[...rollups.values()].flat()] : selected;
+  const attentionTasks = rollups ? [...rollups].flatMap(([task, children]) => [task, ...children]) : selected;
   const { attentionById } = attentionGroups(attentionTasks, { feed, projectKey, detailById, askedOnly, reviewSupport });
   const readUnread = unreadOf || ((task) => taskUnreadCount(task, detailById.get(task.id)));
-  const rows = rollups ? [...rollups].map(([task, children]) => rollupRow(task, children, attentionById, readUnread))
+  const selectedIds = new Set(selected.map((task) => task.id));
+  const rows = rollups ? [...rollups].map(([task, children]) => rollupRow(task, children, selectedIds, attentionById, readUnread))
     : selected.map((task) => ({ task }));
   return { rows, attentionById };
 }
@@ -261,27 +284,29 @@ function agentWorkingRow(row, holding, reading, activityOf) {
   };
 }
 
-function childWorkingRow(row, holding, reading, activityOf, columns) {
-  const child = row.workingChild;
-  const label = `Sub-task #${child.number}`;
-  if (hasLiveHolder(child, holding)) {
+function childActivityRow(row, holding, reading, activityOf, columns) {
+  const { task, group } = row.openChild;
+  const label = `Sub-task #${task.number}`;
+  if (hasLiveHolder(task, holding)) {
     const { agentName, activity } = agentWorkingRow(row, holding, reading, activityOf);
     const childWork = [label, agentName, "working now", activity].filter(Boolean).join(" · ");
     return { ...row, working: true, childWork };
   }
-  return { ...row, working: true, childWork: `${label} · ${columnName(columns, child.status)}` };
+  const holder = group === "assigned" || group === "blocked" ? holderOf(task, reading) : null;
+  const note = [label, holder && `With ${holder}`, columnName(columns, task.status)].filter(Boolean).join(" · ");
+  return group === "backlog" ? { ...row, columnName: note } : { ...row, working: group === "working", childWork: note };
 }
 
 function activePlacement(row, attentionById, reading, activityOf, columns) {
-  const { task, workingChild } = row;
+  const { task, openChild } = row;
+  if (openChild) {
+    const holding = attentionById.get(openChild.task.id).holdingAgent;
+    return [openChild.group, childActivityRow(row, holding, reading, activityOf, columns)];
+  }
   const holding = attentionById.get(task.id).holdingAgent;
   const group = taskActivityGroup(task, holding?.working);
   const held = taskIsHeld(task);
   if (held && group === "working") return ["working", agentWorkingRow(row, holding, reading, activityOf)];
-  if (workingChild) {
-    const childHolder = attentionById.get(workingChild.id).holdingAgent;
-    return ["working", childWorkingRow(row, childHolder, reading, activityOf, columns)];
-  }
   const column = columnName(columns, task.status);
   return held ? [group, { ...row, holder: holderOf(task, reading), columnName: column }]
     : ["backlog", { ...row, columnName: column }];
@@ -290,14 +315,14 @@ function activePlacement(row, attentionById, reading, activityOf, columns) {
 /** One stable priority pass uses cached readiness and child activity. */
 function activeAndBacklog(rows, attentionById, reading, activityOf, columns) {
   const buckets = { working: [], assigned: [], blocked: [], backlog: [] };
-  const tasks = rows.filter(({ task, workingChild }) => workingChild || belongsInActiveOrBacklog(task))
+  const tasks = rows.filter(({ task, openChild, laterRoot }) => !laterRoot && (openChild || belongsInActiveOrBacklog(task)))
     .map(({ task }) => task);
   const rowById = new Map(rows.map((row) => [row.task.id, row]));
   for (const task of tasksByPriority(tasks)) {
     const [group, entry] = activePlacement(rowById.get(task.id), attentionById, reading, activityOf, columns);
     buckets[group].push(entry);
   }
-  const activeGroups = ["working", "assigned", "blocked"].map((id) => ({
+  const activeGroups = ACTIVE_GROUPS.map((id) => ({
     id, title: id[0].toUpperCase() + id.slice(1), entries: buckets[id],
   })).filter((group) => group.entries.length);
   const { backlog } = buckets;
@@ -322,7 +347,7 @@ function activeAndBacklog(rows, attentionById, reading, activityOf, columns) {
  *
  * `askedOnly` is the machine's cached Needs you rule (core/needsYouRule.js).
  * `columns` are the cached `tasks.columns`, which name rows' board columns.
- * `projectTasks` supplies ancestors of selected tasks when the list is filtered.
+ * `projectTasks` supplies cached ancestry and open descendants when filtered.
  * `unreadOf` can supply each task's retained unread display count. */
 export function dashboardSections(tasks, options = {}) {
   const {
@@ -336,6 +361,7 @@ export function dashboardSections(tasks, options = {}) {
   };
   const placement = activeAndBacklog(rows, attentionById, reading, activityReader(activityByAgent, projectKey), columns);
   const needsYou = rows.flatMap((row) => {
+    if (row.laterRoot && !row.childAttention.length) return [];
     const { reasons } = attentionById.get(row.task.id);
     return reasons.length || row.childAttention?.length ? [{ ...row, reasons, reasonLabels: reasons.map(attentionReasonLabel) }] : [];
   });
@@ -351,6 +377,7 @@ function doneEntries(rows, { detailById, nowMs, doneCutoffMs }) {
     ? (task) => doneMoveToday(task, detailById.get(task.id), nowMs)
     : (task) => doneSince(task, doneCutoffMs);
   return rows.flatMap((row) => {
+    if (row.laterRoot || row.openChild) return [];
     const { task } = row;
     const movedAt = movedAtOf(task);
     return movedAt ? [{ ...row, movedAt, sha: task.links?.commits?.at(-1) || null }] : [];

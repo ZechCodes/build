@@ -60,7 +60,8 @@ describe("Dashboard sub-task roll-up", () => {
       feed: { items: [{ projectKey: PROJECT, agents: [{ id: "worker", working }] }] },
     });
     expect(ids(project([parent, agent], true).active)).toEqual([parent.id]);
-    expect(ids(project([parent, agent], false).backlog)).toEqual([parent.id]);
+    expect(project([parent, agent], false).activeGroups.map(({ id, entries }) => [id, ids(entries)]))
+      .toEqual([["assigned", [parent.id]]]);
     expect(ids(project([parent, { ...agent, status: "in_progress" }], false).active)).toEqual([parent.id]);
   });
 
@@ -92,6 +93,61 @@ describe("Dashboard sub-task roll-up", () => {
     const sections = dashboardSections([selected], { subtaskSupport: support, projectTasks: [parent, outside, selected] });
     expect(ids(sections.needsYou)).toEqual([parent.id]);
     expect(sections.active).toEqual([]);
+  });
+
+  it("keeps a Done parent visible in the highest group of its open descendants", () => {
+    const parent = task("parent", { status: "done", done_at: "2026-09-01T19:00:00Z" });
+    const ready = child("ready", parent.id, { status: "ready" });
+    const blocked = child("blocked", parent.id, {
+      status: "ready", assignee: { kind: "agent", agent_id: "worker" }, dependencies: { blocked: true },
+    });
+    const assigned = child("assigned", parent.id, { status: "ready", assignee: { kind: "agent", agent_id: "worker" } });
+    const working = child("working", assigned.id, { status: "in_progress" });
+    const project = (children) => dashboardSections([parent, ...children], {
+      subtaskSupport: support, projectKey: PROJECT, doneCutoffMs: NOW - 7_200_000,
+      feed: { items: [{ projectKey: PROJECT, agents: [{ id: "worker", working: false }] }] },
+    });
+    const groups = (children) => project(children).activeGroups.map(({ id, entries }) => [id, ids(entries)]);
+
+    expect(groups([assigned])).toEqual([["assigned", [parent.id]]]);
+    expect(groups([ready, blocked, assigned])).toEqual([["assigned", [parent.id]]]);
+    expect(groups([ready, blocked])).toEqual([["blocked", [parent.id]]]);
+    expect(groups([ready, blocked, assigned, working])).toEqual([["working", [parent.id]]]);
+    expect(ids(project([ready]).backlog)).toEqual([parent.id]);
+  });
+
+  it.each(["backlog", "done"])("shows a Later root in %s only in Needs you when a descendant asks the user", (status) => {
+    const later = task("later-root", { later: true, status, done_at: "2026-09-22T19:00:00Z" });
+    const ask = child("ask-later", later.id, { assignee: { kind: "user" } });
+    const sections = dashboardSections([later, ask], {
+      subtaskSupport: support, askedOnly: true, doneCutoffMs: NOW - 7_200_000,
+    });
+
+    expect(ids(sections.needsYou)).toEqual([later.id]);
+    expect(sections.needsYou[0].childAttention).toEqual([{ task: ask, labels: ["Assigned to you"] }]);
+    expect(sections.active).toEqual([]);
+    expect(sections.backlog).toEqual([]);
+    expect(sections.done).toEqual([]);
+  });
+
+  it("adds a recently Done parent to Done only after its open descendant finishes", () => {
+    const parent = task("parent", { status: "done", done_at: "2026-09-22T19:00:00Z" });
+    const intermediate = child("intermediate", parent.id, { status: "done" });
+    const grandchild = child("grandchild", intermediate.id, { status: "in_progress" });
+    const options = { subtaskSupport: support, nowMs: NOW, doneCutoffMs: NOW - 7_200_000 };
+    const working = dashboardSections([parent, intermediate, grandchild], options);
+
+    expect(working.activeGroups.map(({ id, entries }) => [id, ids(entries)])).toEqual([["working", [parent.id]]]);
+    expect(working.done).toEqual([]);
+    expect(working.doneGroups).toEqual([]);
+
+    const filtered = dashboardSections([parent], { ...options, projectTasks: [parent, intermediate, grandchild] });
+    expect(ids(filtered.active)).toEqual([parent.id]);
+    expect(filtered.done).toEqual([]);
+
+    const finished = dashboardSections([parent, intermediate, { ...grandchild, status: "done" }], options);
+    expect(finished.active).toEqual([]);
+    expect(ids(finished.done)).toEqual([parent.id]);
   });
 });
 

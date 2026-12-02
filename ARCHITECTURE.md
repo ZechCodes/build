@@ -5216,18 +5216,22 @@ push content or chip markup.
 - **Sub-task board** (#1224). `taskSubtaskSupport.js` writes the per-device
   `task-subtask-support` record (`subtasks`, `listSubtasks`) from each greeting
   in `changeEvents.js`; it describes the latest greeting only. With
-  `listSubtasks`, Board, List and Dashboard show top-level tasks (no parent
-  and outside Later). For Board and List,
+  `listSubtasks`, Board and List show top-level tasks outside Later.
   `trackerSubtaskPaneFeed.js` filters the cached whole list, so the wire
   `top_level` selector is not used and the cached project scope stays one list.
   A "Show sub-tasks" chrome toggle on Board and List brings children back.
   `trackerDashboardModel.js` uses the whole cached project list to resolve
   selected children to their highest cached ancestor. A child whose parent
-  is missing stays visible. The Dashboard counts each ancestor once per tab,
-  links directly to children that need the user, and puts the ancestor in
-  Working when a child is active, in progress or in review. Parent rows sum
-  the selected family's cached unread and show progress from the parent's
-  `subtasks` summary. The Done tab measures the parent row's own completion.
+  is missing stays visible. The Dashboard counts each ancestor once per tab.
+  A parent with open descendants takes their highest placement in order:
+  Working, Assigned, Blocked, then Backlog. Placement uses selected open
+  descendants first and falls back to the project's cached open descendants.
+  A parent appears in Done only when its own Done move is in the time window
+  and every cached descendant is finished. A top-level Later task appears
+  only in Needs you when a selected descendant needs the user. Needs you
+  links directly to each child that needs attention. Parent rows sum the
+  selected family's cached unread and show progress from the parent's
+  `subtasks` summary.
   A parent's Board card draws the same `subtasks` counts
   (`trackerSubtaskProgress.js` → `trackerSubtaskCardRender.js`): a progress bar
   with "N of M", "Done · K left for later", a review count, a "Sub-tasks done"

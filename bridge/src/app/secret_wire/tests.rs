@@ -491,7 +491,7 @@ fn environment_secret_upload_rechecks_membership_after_opening() {
 fn seal_real_upload(params: &mut Value, value: &[u8]) {
     use base64::{engine::general_purpose::STANDARD_NO_PAD as BASE64, Engine};
     use dryoc::classic::{crypto_box::crypto_box_seal, crypto_core::crypto_scalarmult_base};
-    let context = UploadContext {
+    let context: UploadContext = UploadContext {
         device_id: params["device_id"].as_str().unwrap().into(),
         creator: params["creator"].as_str().unwrap().into(),
         request_id: params["request_id"].as_str().unwrap().into(),

@@ -9,6 +9,7 @@ import { environmentAction } from "./environmentWrites.js";
 import { navigateToEnvironmentSecret } from "./environmentSecretNavigation.js";
 import { secretChipLabel, secretOverridesEnvironment } from "./secretLabels.js";
 import { esc } from "./text.js";
+import { retainSettingsMarkup } from "../sheets/settingsSheet.js";
 
 const membersOf = (projects, id) => projects.filter(project => project.environment_id === id && !project.archived_at);
 const auditFields = ["sequence", "secret_id", "creator", "project_id", "environment_id", "owner_id", "agent_id", "conversation_id", "generation", "session_incarnation", "request_id", "occurred_at", "attempt_count", "last_occurred_at", "outcome"];
@@ -22,10 +23,10 @@ function rowsHtml(entries, projects, projectEntries) {
   return entries.map(entry => {
     const overrides = projects.filter(project => (projectEntries.get(project.project_id) || [])
       .some(secret => secretOverridesEnvironment(secret, [entry])));
-    return `<div class="ps-source"><p>${esc(secretChipLabel(entry))} · ${esc(entry.status)}</p>
-      ${overrides.map(project => `<p class="sub">${esc(project.name)} <span class="badge secret-override-chip">overrides environment</span></p>`).join("")}
-      <div class="row">${canRevoke(entry) ? `<button class="btn" data-secret-revoke="${esc(entry.secret_id)}">Revoke</button>` : ""}
-      <button class="btn" data-secret-audit="${esc(entry.secret_id)}">Audit</button></div></div>`;
+    return `<div class="ps-source" data-patch-key="${esc(entry.secret_id)}"><p>${esc(secretChipLabel(entry))} · ${esc(entry.status)}</p>
+      ${overrides.map(project => `<p class="sub" data-patch-key="${esc(project.project_id)}">${esc(project.name)} <span class="badge secret-override-chip">overrides environment</span></p>`).join("")}
+      <div class="row">${canRevoke(entry) ? `<button class="btn" data-patch-key="revoke" data-secret-revoke="${esc(entry.secret_id)}">Revoke</button>` : ""}
+      <button class="btn" data-patch-key="audit" data-secret-audit="${esc(entry.secret_id)}">Audit</button></div></div>`;
   }).join("");
 }
 
@@ -43,7 +44,7 @@ function auditHtml(audit) {
 }
 
 export function createEnvironmentSettingsSecrets({ deviceId, environmentId, callRpc, navigate = go, current = () => true }) {
-  let host = null, disposed = false, readGeneration = 0, supported = false, choosing = false;
+  let host = null, render, disposed = false, readGeneration = 0, supported = false, choosing = false;
   let entries = [], projects = [], projectEntries = new Map(), audit = null, auditId = null, error = "";
   const pending = new Set(), tracks = new Map();
   const active = () => !disposed && current();
@@ -76,14 +77,14 @@ export function createEnvironmentSettingsSecrets({ deviceId, environmentId, call
   }
   function paint() {
     if (!active() || !host) return;
-    if (!supported) { host.replaceChildren(); return; }
-    host.innerHTML = `<section class="ps-section" data-environment-secrets><h4>Secrets</h4>
+    if (!supported) { render(""); return; }
+    render( `<section class="ps-section" data-environment-secrets><h4>Secrets</h4>
       <p class="sub">Available to current agents in every project in this environment.</p>
       ${rowsHtml(entries, projects, projectEntries) || '<p class="dim">No cached secrets.</p>'}
       <button class="btn" data-secret-add${projects.length ? "" : " disabled"}>Add secret</button>
       ${projects.length ? "" : '<p class="sub">An environment secret is added from a project in this environment.</p>'}
-      ${choosing ? projects.map(project => `<button class="btn" data-secret-project="${esc(project.project_id)}">${esc(project.name)}</button>`).join("") : ""}
-      ${auditHtml(audit)}<p class="adderr" role="alert">${esc(error)}</p></section>`;
+      ${choosing ? projects.map(project => `<button class="btn" data-patch-key="${esc(project.project_id)}" data-secret-project="${esc(project.project_id)}">${esc(project.name)}</button>`).join("") : ""}
+      ${auditHtml(audit)}<p class="adderr" role="alert">${esc(error)}</p></section>`);
     host.querySelector("[data-secret-add]").onclick = () => {
       if (projects.length === 1) openComposer(projects[0]);
       else { choosing = true; paint(); }
@@ -106,7 +107,7 @@ export function createEnvironmentSettingsSecrets({ deviceId, environmentId, call
   function wireActions() {
     host.querySelectorAll("[data-secret-revoke]").forEach(button => {
       const id = button.dataset.secretRevoke;
-      button.disabled = pending.has(id);
+      if (button.disabled !== pending.has(id)) button.disabled = pending.has(id);
       button.onclick = () => void action(id, async () => {
         const answer = await environmentAction(deviceId, "secrets", () => callRpc("secrets.revoke", {
           scope: { environment_id: environmentId }, secret_id: id, operation_id: crypto.randomUUID(),
@@ -115,11 +116,11 @@ export function createEnvironmentSettingsSecrets({ deviceId, environmentId, call
       });
     });
     host.querySelectorAll("[data-secret-audit]").forEach(button => {
-      button.disabled = pending.has("audit");
+      if (button.disabled !== pending.has("audit")) button.disabled = pending.has("audit");
       button.onclick = () => void action("audit", () => loadAudit(button.dataset.secretAudit, 0));
     });
     const more = host.querySelector("[data-secret-audit-more]");
-    if (more) { more.disabled = pending.has("audit"); more.onclick = () => void action("audit", () => loadAudit(auditId, audit.next)); }
+    if (more) { if (more.disabled !== pending.has("audit")) more.disabled = pending.has("audit"); more.onclick = () => void action("audit", () => loadAudit(auditId, audit.next)); }
   }
   async function loadAudit(id, after) {
     const answer = await environmentAction(deviceId, "secrets", () => callRpc("secrets.audit", {
@@ -136,7 +137,10 @@ export function createEnvironmentSettingsSecrets({ deviceId, environmentId, call
   const stopGreeting = onBridgeGreeted(id => { if (id === deviceId) void cache.refreshTracked().catch(() => {}); });
   void read();
   return Object.freeze({
-    mount(root) { host = root; paint(); },
+    mount(root) {
+      if (root === host) return;
+      host = root; render = retainSettingsMarkup(host); paint();
+    },
     dispose() { disposed = true; readGeneration += 1; unsubscribe(); stopGreeting(); tracks.forEach(stop => stop()); cache.dispose(); },
   });
 }

@@ -63,17 +63,18 @@ for (const update of ["project push", "late greeting"]) {
         const button = row.locator(`[data-compaction-${action}]`);
         await button.focus();
         await page.evaluate(async (update) => {
-          const { cache, support } = window.__layoutModules;
+          const { cache } = window.__layoutModules;
           window.__focusedCompactionButton = document.activeElement;
-          window.__previousProjectFrame = document.querySelector("#sheet").firstElementChild;
           if (update === "project push") {
             window.__project = { ...window.__project, name: "Project updated elsewhere" };
             await cache.writeCached(window.__projectAddress, window.__project);
           } else {
-            await cache.writeCached(support.sourceEditSupportAddress("device"), { editsSources: false, syncsBase: true });
+            await cache.writeCached({ deviceId: "device", entityId: "", kind: "environment-support" }, { archive: true });
           }
         }, update);
-        await page.waitForFunction(() => document.querySelector("#sheet").firstElementChild !== window.__previousProjectFrame);
+        await page.waitForFunction(update => update === "project push"
+          ? document.querySelector("#psproject")?.value === "Project updated elsewhere"
+          : document.querySelector("#psarchive") !== null, update);
         expect(await button.evaluate((element) => element === window.__focusedCompactionButton)).toBe(true);
         expect(await page.evaluate(() => document.activeElement === window.__focusedCompactionButton)).toBe(true);
         await page.keyboard.press("Enter");

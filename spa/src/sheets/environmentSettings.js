@@ -13,8 +13,8 @@ import { isolationOptionsHtml } from "../core/isolation.js";
 import { environmentAction, requireEnvironmentAction, writeEnvironmentSetting } from "../core/environmentWrites.js";
 import { onNavigationCommitted } from "../core/navigationLifetime.js";
 import { watchSheetLifetime } from "../core/sheetLifetime.js";
-import { settingsSheetHtml } from "./settingsSheet.js";
-import { sourceEditing, sourceCardsHtml, mountSourceCards, readSourceEdits, restoreSourceEdits } from "./projectSources.js";
+import { retainSettingsMarkup, settingsSheetHtml } from "./settingsSheet.js";
+import { sourceEditing, sourceCardsHtml, mountSourceCards } from "./projectSources.js";
 import { disposeRepoPickers } from "./repoPicker.js";
 import { openBrowser } from "./browser.js";
 
@@ -25,39 +25,35 @@ const SOURCE_METHODS = {
 };
 const asSourceOwner = environment => ({ ...environment, project_id: environment.environment_id, added_sources: environment.sources });
 
-function generalHtml(environment) {
-  return `<section class="ps-section"><h4>General</h4><div class="field"><label for="esdisplay">Environment name</label>
-    <input id="esdisplay" ${fieldTraits("identifier")} value="${esc(environment.name)}"><button class="btn" id="esrename">Save name</button></div>
+function generalHtml(environment, editable) {
+  return `<section class="ps-section" data-patch-key="general"><h4>General</h4><div class="field"><label for="esdisplay">Environment name</label>
+    <input id="esdisplay" ${fieldTraits("identifier")} value="${esc(environment.name)}"${editable ? "" : " readonly"}><button class="btn" id="esrename"${editable ? "" : " hidden"}>Save name</button></div>
     <div class="field"><label for="eshome">Home path</label><input id="eshome" ${fieldTraits("identifier")} value="${esc(environment.home_path)}" readonly></div></section>`;
 }
 
 function environmentDeletionHtml(support, action) {
   if (!support.deleteEnvironment) return "";
-  return `<section class="ps-section ps-danger"><h4>Danger zone</h4><p class="sub">Remove this environment from Build. Source folders are kept.</p>
+  return `<section class="ps-section ps-danger" data-patch-key="danger"><h4>Danger zone</h4><p class="sub">Remove this environment from Build. Source folders are kept.</p>
     <button class="btn danger" id="esdelete"${action.pending ? " disabled" : ""}>Delete environment…</button>
     <div class="adderr" id="esdeleteerr" role="alert">${esc(action.message)}</div></section>`;
 }
 
-function sharedSources(host, environment, projects) {
-  host.querySelectorAll(".ps-source").forEach(card => {
-    const source = environment.sources[Number(card.dataset.sourceIndex)];
-    const users = projects.filter(project => (project.sources || []).some(row => row.path === source.path)
-      || project.environment_id === environment.environment_id).map(project => project.name);
-    if (!users.length) return;
-    const note = document.createElement("p"); note.className = "dim";
-    note.textContent = users.map(name => `also used by ${name}`).join(" · ");
-    card.append(note);
-  });
+function sharedSourceNote(source, environmentId, projects) {
+  const users = projects.filter(project => (project.sources || []).some(row => row.path === source.path)
+    || project.environment_id === environmentId).map(project => project.name);
+  return users.length ? `<p class="dim">${esc(users.map(name => `also used by ${name}`).join(" · "))}</p>` : "";
 }
 
 export function openEnvironmentSettings(environmentId, { deviceId, callRpc }) {
   const sheet = $("#sheet"), scrim = $("#scrim");
   scrim.classList.add("show");
   sheet.innerHTML = settingsSheetHtml({ title: "Environment settings", bodyHtml: '<p class="dim">loading…</p>' });
-  const notices = {}, syncing = new Map(), inFlight = new Set();
+  const notices = {}, syncing = new Map(), inFlight = new Set(), pending = new Set();
+  const frame = sheet.firstElementChild;
+  const render = retainSettingsMarkup(frame.querySelector(".settings-sheet-body"));
   let syncsBase = false;
   const deleteAction = { pending: false, message: "" };
-  let frame = sheet.firstElementChild, painted = null, support = {}, projects = [], active = true;
+  let painted = null, support = {}, projects = [], active = true;
   const current = () => active && sheet.firstElementChild === frame && scrim.classList.contains("show");
   const secrets = createEnvironmentSettingsSecrets({ deviceId, environmentId, callRpc, current });
   const close = () => { const owns = current(); dispose(); if (owns) scrim.classList.remove("show"); };
@@ -70,7 +66,7 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc }) {
   });
   const navigation = onNavigationCommitted(close);
   const dispose = watchSheetLifetime(current, () => {
-    active = false; secrets.dispose(); record.dispose(); unsubscribe(); navigation(); disposeRepoPickers(sheet);
+    active = false; secrets.dispose(); record.dispose(); unsubscribe(); navigation(); disposeRepoPickers(frame);
   });
   async function readSupport() {
     const [actions, held, sourceSupport] = await Promise.all([readEnvironmentSupport(deviceId), readCached({ deviceId, entityId: "", kind: "projects" }), readSourceSupport(deviceId)]);
@@ -79,32 +75,43 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc }) {
   }
   const write = async (send, button, error, onDone) => {
     error ||= sheet.querySelector("#eserror");
+    if (pending.has(button)) return null;
+    pending.add(button);
     button.disabled = true; error.textContent = "";
     try {
       const changed = await environmentAction(deviceId, "environmentRename", send);
       await onDone?.(changed);
       if (changed.environment_id) await writeEnvironmentSetting(deviceId, changed);
-      await record.read();
       return changed;
-    } catch (failure) { error.textContent = failure.message; button.disabled = false; return null; }
+    } catch (failure) { error.textContent = failure.message; return null; }
+    finally {
+      pending.delete(button);
+      if (current()) {
+        if (!button.matches("[data-sync-now]")) {
+          button.disabled = button.id === "esisolation" && !support.environmentRename;
+        }
+        await record.read();
+      }
+    }
   };
   function paint(environment) {
     if (!current()) return;
-    const edits = painted ? readSourceEdits(sheet, asSourceOwner(painted)) : {};
-    const name = sheet.querySelector("#esdisplay");
-    const draftName = name && name.value !== painted?.name ? name.value : environment.name;
     const owner = asSourceOwner(environment);
-    const editing = support.environmentRename ? sourceEditing(owner, true, {}) : { editable: () => false };
-    disposeRepoPickers(sheet);
-    sheet.innerHTML = settingsSheetHtml({ title: "Environment settings", bodyHtml: `${generalHtml(environment)}
-      <section class="ps-section"><h4>Sources</h4>${sourceCardsHtml(owner, editing, { notices, sync: { syncsBase: support.environmentRename && syncsBase, syncing, inFlight } })}
-      ${support.environmentRename ? '<div class="row"><button class="btn" id="esfolder">Add folder…</button><button class="btn" id="esremote">Add Git remote…</button></div><div id="esadd"></div>' : ""}</section>
-      <section class="ps-section"><h4>Isolation</h4><select id="esisolation" aria-label="Work isolation">${isolationOptionsHtml(environment.isolation, null, { inheritLabel: "Inherit device setting" })}</select></section>
-      <div data-environment-secrets-host></div>
+    const canEdit = support.environmentRename;
+    const editing = canEdit ? sourceEditing(owner, true, {}) : { editable: () => false };
+    const cards = sourceCardsHtml(owner, editing, {
+      notices, sync: { syncsBase: canEdit && syncsBase, syncing, inFlight },
+      note: source => sharedSourceNote(source, environmentId, projects),
+    });
+    render(`${generalHtml(environment, canEdit)}
+      <section class="ps-section" data-patch-key="sources"><h4>Sources</h4>${cards}
+      ${canEdit ? '<div class="row"><button class="btn" id="esfolder">Add folder…</button><button class="btn" id="esremote">Add Git remote…</button></div><div id="esadd"></div>' : ""}</section>
+      <section class="ps-section" data-patch-key="isolation"><h4>Isolation</h4><select id="esisolation" aria-label="Work isolation"${canEdit ? "" : " disabled"}>${isolationOptionsHtml(environment.isolation, null, { inheritLabel: "Inherit device setting" })}</select></section>
+      <div data-environment-secrets-host data-patch-key="secrets"></div>
       ${environmentDeletionHtml(support, deleteAction)}
-      <div class="adderr" id="eserror" role="alert"></div><button class="btn" id="esclose">Close</button>` });
-    frame = sheet.firstElementChild; painted = environment;
-    sheet.querySelector("#esdisplay").value = draftName;
+      <div class="adderr" id="eserror" role="alert"></div><button class="btn" id="esclose">Close</button>`);
+    painted = environment;
+    disposeRepoPickers(null);
     mountGeneral(environment);
     mountDeletion(environment);
     secrets.mount(sheet.querySelector("[data-environment-secrets-host]"));
@@ -113,9 +120,7 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc }) {
       const { project_id: _projectId, ...rest } = params;
       return callRpc(SOURCE_METHODS[method], { ...rest, environment_id: environmentId });
     };
-    mountSourceCards(sheet, owner, { editing, callRpc: sourceRpc, deviceId, write, syncInFlight: inFlight, saveDraft: () => {}, onSaved: (id, notice) => { notices[id] = notice; }, onSyncAccepted: source => syncing.set(source.id, source.sync?.last_attempt_ms ?? null), onSyncSettled: () => { void record.read(); } });
-    restoreSourceEdits(sheet, owner, edits);
-    sharedSources(sheet, environment, projects);
+    mountSourceCards(sheet, owner, { editing, callRpc: sourceRpc, deviceId, write, syncInFlight: inFlight, syncing, pending, saveDraft: () => {}, onSaved: (id, notice) => { notices[id] = notice; }, onSyncAccepted: source => syncing.set(source.id, source.sync?.last_attempt_ms ?? null), onSyncSettled: () => { void record.read(); } });
   }
   function mountDeletion(environment) {
     const button = sheet.querySelector("#esdelete");
@@ -130,12 +135,11 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc }) {
         await deleteFromSettings({ deviceId, method: "environment.delete", params: { environment_id: environmentId }, callRpc });
         if (current()) close();
       } catch (error) { deleteAction.message = error.message; }
-      finally { deleteAction.pending = false; if (current()) await record.read(); }
+      finally { deleteAction.pending = false; if (current()) { button.disabled = false; await record.read(); } }
     };
   }
   function mountGeneral(environment) {
     const error = sheet.querySelector("#eserror"), rename = sheet.querySelector("#esrename"), isolation = sheet.querySelector("#esisolation");
-    rename.hidden = !support.environmentRename; sheet.querySelector("#esdisplay").readOnly = !support.environmentRename; isolation.disabled = !support.environmentRename;
     rename.onclick = () => {
       const name = sheet.querySelector("#esdisplay").value.trim();
       void write(() => callRpc("environment.rename", { environment_id: environmentId, name }), rename, error);
@@ -152,7 +156,7 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc }) {
     const button = add.querySelector("button");
     button.onclick = () => {
       const remote = add.querySelector("#esurl").value.trim(), name = add.querySelector("#eslabel").value.trim();
-      void writeSource(() => callRpc("environment.add_source", { environment_id: environmentId, remote, ...(name ? { name } : {}) }), button, error);
+      void writeSource(() => callRpc("environment.add_source", { environment_id: environmentId, remote, ...(name ? { name } : {}) }), button, error, () => add.replaceChildren());
     };
   }
   async function browse(environment, error) {
@@ -160,7 +164,7 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc }) {
     try {
       await openBrowser({ container, deviceId, callRpc, title: "Add folder", gitOnly: false, startPath: environment.home_path,
         onCancel: () => { container.replaceChildren(); },
-        onChoose: path => void write(() => callRpc("environment.add_source", { environment_id: environmentId, path }), sheet.querySelector("#esfolder"), error),
+        onChoose: path => void write(() => callRpc("environment.add_source", { environment_id: environmentId, path }), sheet.querySelector("#esfolder"), error, () => container.replaceChildren()),
       });
     } catch (failure) { error.textContent = failure.message; }
   }

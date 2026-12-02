@@ -302,7 +302,7 @@ const stagedConsumerExclusions = {
 const sourceFingerprintParts = {
   // #1099: Environment-selector list/revoke/audit use the existing mapped secrets resources; Add only navigates.
   // #1111: omit unusable audit timestamps; existing secret RPC methods/selectors unchanged.
-  "core/environmentSettingsSecrets.js": ["f2410ec0", "e62da51c", "70ce0a65", "fc230de2", "0e4362eb", "cc92a6e8", "03cd8a70", "b56c343a"],
+  "core/environmentSettingsSecrets.js": ["46e4bada", "dfea17ff", "618ff8b2", "70c407c0", "0dd79c3d", "463c0dee", "2048677c", "4921b029"],
   // #1098: reviewed badge-only edits in theme, settings rows, and creation
   // progress. Cached identity/paint changed; RPC calls, methods, dynamic sites,
   // metadata exemptions, and assignment edges to dispatch are unchanged.
@@ -318,8 +318,8 @@ const sourceFingerprintParts = {
   "core/archivedProjectView.js": ["3752fb0a", "1bd74b83", "477027f9", "0caa3694", "75e564ba", "74d7a7f2", "668502e2", "c6f97911"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
-  "sheets/environmentSettings.js": ["c9203860","4c664514","66fd9b80","1b484aa6","d497d2e2","6485d528","2c1ef181","d2aa120f"],
-  "sheets/projectGeneral.js": ["a89586e4", "f50590d4", "7dfb57a5", "46b4313c", "b7cf7255", "76085087", "8abea538", "ec72d05c"],
+  "sheets/environmentSettings.js": ["8c110d93", "b1b82323", "bde889d5", "0220fd18", "93ffd69d", "63c78c3c", "9f00ae03", "4b67f34b"],
+  "sheets/projectGeneral.js": ["d34bb752", "ee9b47e6", "694ab071", "f884c386", "35e8c056", "510aefbd", "8b21b94d", "543ddabb"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
@@ -409,7 +409,7 @@ const sourceFingerprintParts = {
   // #1215 inboxView.js chatInBlock: the head Chat button reuses openEntry (markSeen + navigation); no RPC or mutation dispatch.
   "core/inboxView.js": ["78651a61", "b8fe0f1a", "67c72b04", "1d9c9134", "117ff605", "9aa9a1dc", "857308c9", "0e8a006a"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
-  "core/isolation.js": ["3ccd3f81", "a4eb1eaa", "73e246dd", "8d2d19d8", "a3386e0b", "2e7bae06", "0cff87d2", "655ef105"],
+  "core/isolation.js": ["2becf05c", "02c33f24", "f1e49c0f", "0e67f9fe", "683390e1", "481b9425", "b546a360", "a4aacb7c"],
   "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],
   "core/modelCatalog.js": ["c293ea11", "fff0969f", "7852c8cd", "0c252f82", "fe666159", "95919417", "25a661ec", "c93fd9b4"],
   "core/navigationVisits.js": ["f8d32f7a", "6bf64af6", "81866475", "02ebd8fc", "3a0be61c", "c9f0d9f3", "e1cc0c06", "dd4dc05a"],
@@ -431,7 +431,7 @@ const sourceFingerprintParts = {
   "core/revisionBodies.js": ["60606411", "ec3a6f2c", "7c923581", "f22c39cd", "43dd8a04", "69ff5c40", "e4e490cb", "e3119193"],
   "core/rtcTerminalLink.js": ["9e8a6c70", "266666d9", "45b2f045", "4f29f5fc", "6293c562", "d2f0ed25", "15a05fd6", "a43dd438"],
   // #1065: project replies share the atomic identity-preserving writer; dispatch and acceptance fences are unchanged.
-  "core/scopedCompactionEditor.js": ["bb63e1ad", "9edb5bfa", "e21c2b85", "4258ad49", "9409f3f9", "ae25c6ad", "a4798a0e", "017bd938"],
+  "core/scopedCompactionEditor.js": ["77f9796d", "9c702de1", "86ab5088", "501dcc26", "4e1b6832", "c927a68b", "5a856324", "d74fc8c0"],
   "core/scopedProjectColumns.js": ["050be4f1", "7bc93888", "92cfb0a6", "eec46373", "f5b4c3f8", "22bbd079", "a8a0081b", "cf9db94a"],
   // #997 scopedSyncDiagnostics.js:4: device is a closed diagnostic label, never a resource selector.
   "core/scopedSyncDiagnostics.js": ["6cc8fdb6", "b09c4e34", "fe7d1304", "b21f55d1", "28d9740b", "71c566cd", "db179dcd", "ef3bd1bf"],
@@ -526,10 +526,10 @@ const sourceFingerprintParts = {
   // Retired-frame picker cleanup and committed navigation release only the project settings opening.
   // #1100 review: confirmation follows the saved delete mode and offers only available archive guidance.
   // #1100 gate follow-up: retain Danger zone for archive-only devices while keeping delete hidden.
-  "sheets/projectSettings.js": ["90c82534", "d73216ee", "860c3264", "fb0f610a", "8ad16dfa", "e08d71d5", "3c3f174d", "09649725"],
-  "sheets/projectSources.js": ["906116e8", "a4b91550", "79689d9c", "9b7d85f9", "727c70c7", "619b7e07", "8c9381e5", "cb04da48"],
+  "sheets/projectSettings.js": ["6bf18797", "3a8e8d18", "1f7ca852", "26f4216c", "5b03a905", "38be2dea", "189ee404", "2d726eb7"],
+  "sheets/projectSources.js": ["a4f6f7f3", "6723c41a", "55fe0d44", "f6523ec9", "aafc77c8", "59c72d97", "0fe7e644", "87974ebe"],
   // #1065: sheet-owned in-flight state blocks duplicate Sync requests; the accepted callback, RPC method and selectors are unchanged.
-  "sheets/sourceSyncControls.js": ["49045a5b", "1fd03d03", "c9e574df", "020f32ea", "5d64bdd0", "3ab970b7", "1c98dee9", "cb20c875"],
+  "sheets/sourceSyncControls.js": ["8f215033", "417602bf", "3912d17f", "203c35ff", "25b65bcb", "29ee8bd5", "fbb9c91d", "6b1c51fe"],
   // #997 workspaceSettings.js:292: the existing project.list catalog loader delegates to owned device recovery.
   "sheets/workspaceSettings.js": ["5cc470f0", "7f95fc28", "02c7bfb0", "478c4510", "e33b5183", "1e6be057", "6928f74b", "82185347"],
   "terminal/manager.js": ["7a1131c9", "bcdc852d", "85b2e194", "bfafdea3", "f7860398", "5791771b", "7cd93d1f", "75544a65"],

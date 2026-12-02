@@ -97,6 +97,64 @@ def test_output_collision_never_bootstraps(fresh_hosted_dev):
     assert target.read_text() == 'keep'
 
 
+@pytest.mark.parametrize('mode', [0o720, 0o702, 0o750])
+def test_bootstrap_requires_owner_only_invite_directory(fresh_hosted_dev, mode):
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    parent = directory / 'invites'
+    parent.mkdir(mode=0o700)
+    parent.chmod(mode)
+    output = parent / 'invite.txt'
+
+    with pytest.raises(RuntimeError, match='private parent directory'):
+        asyncio.run(bootstrap(url, output))
+    assert not output.exists()
+
+    parent.chmod(0o700)
+    asyncio.run(bootstrap(url, output))
+    asyncio.run(check_bootstrapped(url))
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+
+
+def test_bootstrap_rejects_symlinked_invite_directory(fresh_hosted_dev):
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    parent = directory / 'invites'
+    parent.mkdir(mode=0o700)
+    link = directory / 'link'
+    link.symlink_to(parent, target_is_directory=True)
+
+    with pytest.raises(RuntimeError, match='private parent directory'):
+        asyncio.run(bootstrap(url, link / 'invite.txt'))
+    assert not list(parent.iterdir())
+    asyncio.run(bootstrap(url, parent / 'invite.txt'))
+    asyncio.run(check_bootstrapped(url))
+
+
+def test_failed_issuance_cleans_reservation_in_renamed_directory(fresh_hosted_dev, monkeypatch):
+    from buildapp.dev_bootstrap import bootstrap
+
+    url, directory = fresh_hosted_dev
+    parent = directory / 'invites'
+    parent.mkdir(mode=0o700)
+    moved = directory / 'moved'
+    output = parent / 'invite.txt'
+
+    async def replace_directory_then_fail(*_args):
+        parent.rename(moved)
+        parent.mkdir(mode=0o700)
+        output.write_text('keep')
+        raise RuntimeError('simulated invite issuance failure')
+
+    monkeypatch.setattr('buildapp.dev_bootstrap.issue_open_invite', replace_directory_then_fail)
+    with pytest.raises(RuntimeError, match='simulated invite issuance failure'):
+        asyncio.run(bootstrap(url, output))
+    assert not (moved / output.name).exists()
+    assert output.read_text() == 'keep'
+
+
 def test_cli_refuses_prod(fresh_hosted_dev):
     _, directory = fresh_hosted_dev
     (directory / 'app.yaml').write_text((ROOT / 'skriftapp/app.yaml').read_text())

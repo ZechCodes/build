@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import sys
@@ -125,39 +127,59 @@ async def require_fresh(session) -> None:
         raise RuntimeError('bootstrap requires a fresh database')
 
 
-def remove_empty_reservation(invite_file: Path, descriptor: int) -> None:
+@contextmanager
+def private_invite_directory(path: Path) -> Iterator[int]:
+    message = 'invite output requires an existing private parent directory owned by the current user (mode 0700)'
+    try:
+        directory_fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        raise RuntimeError(message) from error
+    try:
+        directory = os.fstat(directory_fd)
+        if directory.st_uid != os.geteuid() or directory.st_mode & 0o077:
+            raise RuntimeError(message)
+        yield directory_fd
+    finally:
+        os.close(directory_fd)
+
+
+def remove_empty_reservation(directory_fd: int, name: str, descriptor: int) -> None:
     reserved = os.fstat(descriptor)
     if reserved.st_size:
         return
     try:
-        current = invite_file.lstat()
+        current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        if not current.st_size and os.path.samestat(reserved, current):
+            os.unlink(name, dir_fd=directory_fd)
     except FileNotFoundError:
-        return
-    if not current.st_size and os.path.samestat(reserved, current):
-        invite_file.unlink(missing_ok=True)
+        pass
 
 
 async def write_private_invite(session, invite_file: Path) -> None:
-    descriptor = os.open(invite_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        with os.fdopen(descriptor, 'w', closefd=False) as output:
-            _, raw = await issue_open_invite(session, None, utc_now())
-            output.write(invite_url(DEV_ORIGIN, raw) + '\n')
-            output.flush()
-            os.fsync(output.fileno())
-    finally:
-        # Keep the original inode held until cleanup compares it with the path.
+    with private_invite_directory(invite_file.parent) as directory_fd:
+        name = invite_file.name
+        descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory_fd)
         try:
-            remove_empty_reservation(invite_file, descriptor)
+            with os.fdopen(descriptor, 'w', closefd=False) as output:
+                _, raw = await issue_open_invite(session, None, utc_now())
+                output.write(invite_url(DEV_ORIGIN, raw) + '\n')
+                output.flush()
+                os.fsync(output.fileno())
         finally:
-            os.close(descriptor)
+            # Keep the original inode held until cleanup compares it with the entry.
+            try:
+                remove_empty_reservation(directory_fd, name, descriptor)
+            finally:
+                os.close(descriptor)
 
 
 async def bootstrap(url: str, invite_file: Path) -> None:
     """One operator, one fresh dev schema, one exclusive private output file.
 
-    Cleanup releases our empty file reservation on exit. If an invite committed,
-    the fresh database check prevents a retry from minting another.
+    Owner-only access to the invite directory keeps other unprivileged users
+    from changing its entries during cleanup. Cleanup releases our empty file
+    reservation on exit. If an invite committed, the fresh database check
+    prevents a retry from minting another.
     """
     engine = dev_engine(url)
     try:

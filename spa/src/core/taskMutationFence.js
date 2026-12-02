@@ -19,7 +19,7 @@ const taskWrites = new Set([
 const states = new Map();
 const newEpoch = () => Object.freeze({});
 function stateFor(deviceId) {
-  if (!states.has(deviceId)) states.set(deviceId, { epoch: newEpoch(), pending: 0, tasks: new Map(), listeners: new Set() });
+  if (!states.has(deviceId)) states.set(deviceId, { epoch: newEpoch(), pending: 0, pendingReadThrough: 0, tasks: new Map(), listeners: new Set() });
   return states.get(deviceId);
 }
 
@@ -29,6 +29,11 @@ export const isTaskMutationMethod = (method) => taskWrites.has(method);
 export const taskMutationEpoch = (deviceId) => stateFor(deviceId).epoch;
 /** Number of outstanding task mutations; readers admit dispatch only at zero. */
 export const taskMutationsPending = (deviceId) => stateFor(deviceId).pending;
+
+export function hasPendingTaskMutationBesidesReadThrough(deviceId) {
+  const { pending, pendingReadThrough } = stateFor(deviceId);
+  return pending > pendingReadThrough;
+}
 
 const taskKey = ({ projectId, taskId } = {}) => typeof projectId === "string" && projectId
   && typeof taskId === "string" && taskId ? JSON.stringify([projectId, taskId]) : null;
@@ -65,11 +70,14 @@ export function wrapTaskMutationCall(deviceId, method, dispatch, task) {
   if (task !== undefined && !key) throw new Error("Expected an exact task mutation identity");
   const identity = key ? { projectId: task.projectId, taskId: task.taskId } : undefined;
   const state = stateFor(deviceId);
+  const readThrough = Number(method === "tasks.read_through");
   state.pending += 1;
+  state.pendingReadThrough += readThrough;
   announce(state, "pending", updateTaskPending(state, identity, key, 1));
   const settle = () => {
     if (states.get(deviceId) !== state) return;
     state.pending -= 1;
+    state.pendingReadThrough -= readThrough;
     announce(state, "settled", updateTaskPending(state, identity, key, -1));
   };
   try {

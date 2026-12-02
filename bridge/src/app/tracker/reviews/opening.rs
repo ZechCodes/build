@@ -3,7 +3,8 @@ mod delivery;
 mod validation;
 
 use crate::api::v1::reviews::{
-    errors, ReviewOpenParams, ReviewOpenResult, ReviewPushInstruction, ReviewReviewer,
+    errors, ReviewCancelOpeningParams, ReviewOpenParams, ReviewOpenResult, ReviewPushInstruction,
+    ReviewReviewer,
 };
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::mcp::McpConversationGeneration;
@@ -27,11 +28,17 @@ struct OpeningJob {
     project_id: String,
     request: OpenReviewRequest,
     hooks: LiveOpeningHooks,
-    watch: bool,
+    action: OpeningAction,
     read_view: ReadViewSlot,
     invalidation: RefCell<OpeningInvalidation>,
     #[cfg(test)]
     observation_gate: Option<crate::app::OffLockGate>,
+}
+
+#[derive(Clone, Copy)]
+enum OpeningAction {
+    Publish { watch: bool },
+    Cancel,
 }
 
 #[derive(Default)]
@@ -137,41 +144,89 @@ impl AppState {
                 self.mcp_conversation_generation(&entity_id, agent_id)
             })
             .transpose()?;
+        let request = OpenReviewRequest {
+            project_path,
+            request_id: params.request_id,
+            receiver_root: self.state_root.join("review-receivers"),
+            request: ReviewOpeningRequest {
+                author,
+                for_task_id: params.for_task_id,
+                workspace_id: params.workspace_id,
+                title: params.title,
+                description: params.description,
+                creator: actor,
+                reviewer: params.reviewer.map(|reviewer| reviewer.assignee()),
+                directories,
+                base_branches,
+            },
+            workspace,
+        };
+        self.defer_review_opening(store, request, OpeningAction::Publish { watch }, sender)
+    }
+
+    pub(in crate::app) fn review_cancel_opening(
+        &mut self,
+        params: &ReviewCancelOpeningParams,
+        agent_id: &str,
+    ) -> Result<Value, String> {
+        params.validate()?;
+        let workspace = self
+            .workspaces
+            .get(&params.workspace_id)
+            .ok_or("unknown workspace for review opening")?
+            .clone();
+        let store = self.tracker_store()?.clone();
+        let project_path = self.tracker_project_path(&workspace.project_id)?;
+        let opening = store
+            .load_review_opening(&project_path, &params.request_id)
+            .map_err(|error| error.to_string())?
+            .filter(|opening| opening.request.workspace_id == workspace.id)
+            .ok_or("unknown review opening for this workspace and request_id")?;
+        if opening.request.creator.agent_id() != Some(agent_id)
+            && !self.is_pinned_coordinator(agent_id)
+        {
+            return Err(
+                "conflict: only the creator or project coordinator can cancel this review opening"
+                    .into(),
+            );
+        }
+        let request = OpenReviewRequest {
+            project_path,
+            request_id: params.request_id.clone(),
+            receiver_root: self.state_root.join("review-receivers"),
+            request: opening.request,
+            workspace,
+        };
+        self.defer_review_opening(store, request, OpeningAction::Cancel, None)
+    }
+
+    fn defer_review_opening(
+        &mut self,
+        store: crate::store::Store,
+        request: OpenReviewRequest,
+        action: OpeningAction,
+        sender: Option<McpConversationGeneration>,
+    ) -> Result<Value, String> {
+        let project_id = request.workspace.project_id.clone();
         let hooks = LiveOpeningHooks {
             shared: self.self_handle.clone(),
             registry_root: self.workspaces.root().into(),
-            project_id: workspace.project_id.clone(),
-            project_path: project_path.clone(),
-            request_id: params.request_id.clone(),
+            project_id: project_id.clone(),
+            project_path: request.project_path.clone(),
+            request_id: request.request_id.clone(),
             store: store.clone(),
             sender,
         };
         let job = OpeningJob {
             store,
-            project_id: workspace.project_id.clone(),
+            project_id,
             hooks,
-            watch,
+            action,
             read_view: self.read_view.clone(),
             invalidation: RefCell::default(),
             #[cfg(test)]
             observation_gate: self.off_lock_review_open_observation_gate.clone(),
-            request: OpenReviewRequest {
-                project_path,
-                request_id: params.request_id,
-                receiver_root: self.state_root.join("review-receivers"),
-                request: ReviewOpeningRequest {
-                    author,
-                    for_task_id: params.for_task_id,
-                    workspace_id: params.workspace_id,
-                    title: params.title,
-                    description: params.description,
-                    creator: actor,
-                    reviewer: params.reviewer.map(|reviewer| reviewer.assignee()),
-                    directories,
-                    base_branches,
-                },
-                workspace,
-            },
+            request,
         };
         self.mark_device_lifecycle_dirty()?;
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
@@ -214,10 +269,11 @@ impl AppState {
 
 impl DeferredGitWork for OpeningJob {
     fn run(&self, _: &Value) -> Result<Value, String> {
-        let result = self
-            .publish()
-            .and_then(opened_value)
-            .map_err(|error| self.error(error));
+        let result = match self.action {
+            OpeningAction::Publish { .. } => self.publish().and_then(opened_value),
+            OpeningAction::Cancel => self.cancel(),
+        }
+        .map_err(|error| self.error(error));
         // The publication is already durable. Cache maintenance must not turn
         // success into a refusal or prevent watch/reviewer settlement.
         if let Err(error) = self.observe_invalidation(&result) {
@@ -229,6 +285,9 @@ impl DeferredGitWork for OpeningJob {
         result
     }
     fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+        let OpeningAction::Publish { watch } = self.action else {
+            return Ok(result);
+        };
         let task_id = result["task"]["id"]
             .as_str()
             .ok_or("published task has no identity")?
@@ -237,7 +296,7 @@ impl DeferredGitWork for OpeningJob {
         app.settle_review_open_watch(
             &self.project_id,
             &task_id,
-            self.watch,
+            watch,
             &self.request.request.creator,
         )
         .map_err(|error| self.error(error))?;
@@ -286,6 +345,15 @@ impl DeferredGitWork for OpeningJob {
 }
 
 impl OpeningJob {
+    fn cancel(&self) -> Result<Value, String> {
+        let opening = crate::reviews::opening::cancel(&self.store, &self.request, &self.hooks)?;
+        Ok(json!({
+            "workspace_id": opening.request.workspace_id,
+            "request_id": opening.request_id,
+            "opening_state": opening.state,
+        }))
+    }
+
     fn observe_invalidation(&self, result: &Result<Value, String>) -> Result<(), String> {
         let mut observed = self.invalidation.borrow_mut();
         // Failed publication may still have reserved or committed a task. Its
@@ -354,7 +422,7 @@ impl OpeningJob {
 }
 
 fn opening_error(message: String, workspace_id: &str, directory_id: Option<&str>) -> String {
-    let mut details = json!({"workspace_id":workspace_id,"recovery":"Restore the selected workspace and source placement, then retry the same request_id to resume or read its published result."});
+    let mut details = json!({"workspace_id":workspace_id,"recovery":"Restore the selected workspace and source placement, then retry the same request_id to resume or read its published result. Use cancel_review_opening with the original workspace_id and request_id to abandon an unpublished opening."});
     if let Some(directory_id) = directory_id {
         details["directory_id"] = json!(directory_id);
     }

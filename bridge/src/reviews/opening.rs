@@ -161,13 +161,15 @@ fn validate_opening_workspace(
 fn record_failure(store: &Store, opening: &mut ReviewOpening, error: &str) {
     // Publication may have committed before a lost response. Its task must
     // never be relabelled as a failed preparation or unwound.
-    if store
-        .load_review_opening(&opening.project_path, &opening.request_id)
-        .ok()
-        .flatten()
-        .is_some_and(|saved| saved.state == ReviewOpeningState::Published)
-    {
-        return;
+    if let Ok(Some(saved)) = store.load_review_opening(&opening.project_path, &opening.request_id) {
+        if saved.state == ReviewOpeningState::Published {
+            return;
+        }
+        // Preparation journals its plan before any Git writes. A plan that
+        // failed to save cannot own setup or require a workspace claim.
+        if saved.bindings.is_empty() {
+            opening.bindings.clear();
+        }
     }
     opening.state = ReviewOpeningState::Failed;
     opening.error = Some(error.into());

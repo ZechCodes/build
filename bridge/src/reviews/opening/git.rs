@@ -211,12 +211,16 @@ fn validate_binding_comparison(
     working: &git2::Repository,
     source: &git2::Repository,
 ) -> Result<(), String> {
-    validate_comparison(
-        working,
-        source,
-        parse_oid(&binding.initial_head)?,
-        &binding.base_branch_ref,
-    )
+    let base = source_base(source, &binding.base_branch_ref)
+        .map_err(|error| format!("source review base unavailable: {error}"))?;
+    validate_comparison(working, source, parse_oid(&binding.initial_head)?, base)
+}
+
+fn source_base(source: &git2::Repository, base: &str) -> Result<git2::Oid, git2::Error> {
+    source
+        .find_reference(base)?
+        .peel_to_commit()
+        .map(|commit| commit.id())
 }
 
 fn validate_ref(name: &str, prefix: &str) -> Result<(), String> {
@@ -447,16 +451,11 @@ fn validate_comparison(
     working: &git2::Repository,
     source: &git2::Repository,
     head: git2::Oid,
-    base: &str,
+    base: git2::Oid,
 ) -> Result<(), String> {
     working
         .find_commit(head)
         .map_err(|error| error.to_string())?;
-    let base = source
-        .find_reference(base)
-        .and_then(|reference| reference.peel_to_commit())
-        .map_err(|error| format!("source review base unavailable: {error}"))?
-        .id();
     // A clone can have new work absent from its source while its source base
     // has advanced beyond the clone. Walk both stores without importing refs,
     // objects, or an index merely to decide whether their histories relate.

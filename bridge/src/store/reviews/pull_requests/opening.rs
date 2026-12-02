@@ -65,7 +65,13 @@ impl Store {
     /// its request ID. Store opens do not perform or replay recovery themselves.
     pub fn load_unfinished_review_openings(&self) -> Result<Vec<ReviewOpening>, StoreError> {
         let conn = self.connection();
-        let mut statement = conn.prepare("SELECT project_key, request_id, record FROM review_openings WHERE state IN ('preparing', 'failed', 'interrupted') ORDER BY project_key, number")?;
+        let mut statement = conn.prepare(
+            "SELECT opening.project_key, opening.request_id, opening.record
+             FROM review_openings AS opening
+             JOIN review_workspace_claims AS claim ON claim.task_id = opening.task_id
+             WHERE opening.state IN ('preparing', 'failed', 'interrupted')
+             ORDER BY opening.project_key, opening.number",
+        )?;
         let rows = statement.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -81,7 +87,8 @@ impl Store {
     }
 
     /// Save preparation/recovery progress with immutable request/task/binding
-    /// identity. Cancel only after the service has verified safe Git unwind.
+    /// identity. Failed preflight retains its request ID but frees the claim.
+    /// Cancel a prepared opening only after the service verifies safe Git unwind.
     pub fn save_review_opening(
         &self,
         opening: &ReviewOpening,
@@ -92,7 +99,7 @@ impl Store {
                 .ok_or_else(|| invalid("unknown opening request"))?;
             check_operation_version(&opening.request_id, expected_version, previous.version)?;
             validate_opening_update(&previous, opening)?;
-            if opening.state.is_claiming_workspace() {
+            if opening.holds_workspace() {
                 claim_workspace(
                     tx,
                     &opening.project_path,

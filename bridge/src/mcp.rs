@@ -534,6 +534,10 @@ pub enum BridgeAction {
     TrackerOpenReview {
         params: crate::api::v1::reviews::ReviewOpenParams,
     },
+    /// Unwind an unpublished PR opening from its saved request.
+    TrackerCancelReviewOpening {
+        params: crate::api::v1::reviews::ReviewCancelOpeningParams,
+    },
     /// Publish the selected bound PR branches with explicit head leases.
     TrackerPushReview {
         params: crate::api::v1::reviews::ReviewPushParams,
@@ -639,6 +643,7 @@ impl BridgeAction {
             BridgeAction::TrackerGetReview { .. } => "get_review",
             BridgeAction::TrackerReadReview { .. } => "read_review",
             BridgeAction::TrackerOpenReview { .. } => "open_review",
+            BridgeAction::TrackerCancelReviewOpening { .. } => "cancel_review_opening",
             BridgeAction::TrackerPushReview { .. } => "push_review",
             BridgeAction::TrackerUpdateReviewBase { .. } => "update_review_base",
             BridgeAction::TrackerMergeReview { .. } => "merge_review",
@@ -723,6 +728,7 @@ impl BridgeAction {
             | BridgeAction::TrackerGetReview { .. }
             | BridgeAction::TrackerReadReview { .. }
             | BridgeAction::TrackerOpenReview { .. }
+            | BridgeAction::TrackerCancelReviewOpening { .. }
             | BridgeAction::TrackerPushReview { .. }
             | BridgeAction::TrackerUpdateReviewBase { .. }
             | BridgeAction::TrackerMergeReview { .. }
@@ -3578,7 +3584,7 @@ mod tests {
     /// The task tracker and review inventory shared between the two
     /// working surfaces — and for the same reason: both agents are bound to a
     /// project, and a project has one board.
-    const TASK_TOOLS: [&str; 25] = [
+    const TASK_TOOLS: [&str; 26] = [
         "list_tasks",
         "get_task",
         "read_comment",
@@ -3597,6 +3603,7 @@ mod tests {
         "get_review",
         "read_review",
         "open_review",
+        "cancel_review_opening",
         "push_review",
         "merge_review",
         "close_review",

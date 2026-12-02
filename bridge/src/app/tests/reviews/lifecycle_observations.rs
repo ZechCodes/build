@@ -178,72 +178,78 @@ async fn background_observation_sql_finishes_while_app_mutex_is_held() {
     drop(service);
 }
 
-#[test]
-fn delayed_lifecycle_observations_preserve_newer_close_and_replacement() {
-    for method in [
-        "tasks.review.refresh",
-        "tasks.review.snapshot",
-        "tasks.review.push",
-        "tasks.review.update",
-        "tasks.review.close",
-        "tasks.review.reopen",
-        "tasks.review.merge",
-    ] {
-        let (_home, _repository, shared, mut opened) = fixture();
-        if method == "tasks.review.reopen" {
-            let closed = params("tasks.review.close", &opened);
-            let mut app = shared.lock().unwrap();
-            opened["review"] =
-                review_call(&mut app, "tasks.review.close", closed)["review"].clone();
-        }
-        let request = params(method, &opened);
-        let done = defer(&shared, method, &request)
-            .expect("lifecycle observation must be deferred")
-            .run();
-        let workspace = opened["review"]["workspace_id"].as_str().unwrap();
-        let handler = AppState::handler(shared.clone());
-        let current = handler.call(
-            SessionSender::detached("stale-review"),
-            req("tasks.review.get", json!({"task_id":opened["task"]["id"]})),
-        );
-        assert_eq!(current["ok"], true, "{current}");
-        if method != "tasks.review.close" && method != "tasks.review.merge" {
-            let close = handler.call(
-                SessionSender::detached("stale-review"),
-                req(
-                    "tasks.review.close",
-                    params("tasks.review.close", &current["result"]),
-                ),
-            );
-            assert_eq!(close["ok"], true, "{close}");
-        }
-        // A new task starts again at review version one. Only the producer
-        // generation, rather than task identity/version order, fences this.
-        let replacement = handler.call(SessionSender::detached("stale-review"), req("tasks.review.open", json!({"workspace_id":workspace,"request_id":"new-generation","title":"Replacement review","description":"New publication"})));
-        assert_eq!(replacement["ok"], true, "{replacement}");
-        let before = shared
-            .lock()
-            .unwrap()
-            .read_view
-            .load()
-            .get("workspace.get", workspace)
-            .unwrap()["active_review"]
-            .clone();
-        shared
-            .lock()
-            .unwrap()
-            .apply_deferred(method, &request, done)
-            .unwrap();
-        let after = shared
-            .lock()
-            .unwrap()
-            .read_view
-            .load()
-            .get("workspace.get", workspace)
-            .unwrap()["active_review"]
-            .clone();
-        assert_eq!(after, before, "delayed {method} overwrote replacement");
+mod delayed_lifecycle_observations_preserve_newer_close_and_replacement {
+    use super::assert_delayed_observation_preserves_replacement;
+
+    macro_rules! cases {
+        ($($method:ident),+ $(,)?) => {$(
+            #[test]
+            fn $method() {
+                assert_delayed_observation_preserves_replacement(concat!(
+                    "tasks.review.",
+                    stringify!($method)
+                ));
+            }
+        )+};
     }
+
+    cases!(refresh, snapshot, push, update, close, reopen, merge);
+}
+
+fn assert_delayed_observation_preserves_replacement(method: &str) {
+    let (_home, _repository, shared, mut opened) = fixture();
+    if method == "tasks.review.reopen" {
+        let closed = params("tasks.review.close", &opened);
+        let mut app = shared.lock().unwrap();
+        opened["review"] = review_call(&mut app, "tasks.review.close", closed)["review"].clone();
+    }
+    let request = params(method, &opened);
+    let done = defer(&shared, method, &request)
+        .expect("lifecycle observation must be deferred")
+        .run();
+    let workspace = opened["review"]["workspace_id"].as_str().unwrap();
+    let handler = AppState::handler(shared.clone());
+    let current = handler.call(
+        SessionSender::detached("stale-review"),
+        req("tasks.review.get", json!({"task_id":opened["task"]["id"]})),
+    );
+    assert_eq!(current["ok"], true, "{current}");
+    if method != "tasks.review.close" && method != "tasks.review.merge" {
+        let close = handler.call(
+            SessionSender::detached("stale-review"),
+            req(
+                "tasks.review.close",
+                params("tasks.review.close", &current["result"]),
+            ),
+        );
+        assert_eq!(close["ok"], true, "{close}");
+    }
+    // A new task starts again at review version one. Only the producer
+    // generation, rather than task identity/version order, fences this.
+    let replacement = handler.call(SessionSender::detached("stale-review"), req("tasks.review.open", json!({"workspace_id":workspace,"request_id":"new-generation","title":"Replacement review","description":"New publication"})));
+    assert_eq!(replacement["ok"], true, "{replacement}");
+    let before = shared
+        .lock()
+        .unwrap()
+        .read_view
+        .load()
+        .get("workspace.get", workspace)
+        .unwrap()["active_review"]
+        .clone();
+    shared
+        .lock()
+        .unwrap()
+        .apply_deferred(method, &request, done)
+        .unwrap();
+    let after = shared
+        .lock()
+        .unwrap()
+        .read_view
+        .load()
+        .get("workspace.get", workspace)
+        .unwrap()["active_review"]
+        .clone();
+    assert_eq!(after, before, "delayed {method} overwrote replacement");
 }
 
 fn published_statuses(app: &AppState, opened: &Value) -> (Value, Value) {

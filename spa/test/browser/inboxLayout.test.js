@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
-import { LAYOUT_DEVICE, LAYOUT_ROWS, disposeInboxLayout, mountInboxLayout, showInboxLayoutFace } from "./inboxLayoutSeed.mjs";
+import { LAYOUT_DEVICE, LAYOUT_ROWS, disposeInboxLayout, inboxLayoutModules, mountInboxLayout, showInboxLayoutFace } from "./inboxLayoutSeed.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession(); });
+beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(inboxLayoutModules)] }); });
 afterAll(async () => { await session?.close(); });
 
 const rowFor = (page, key) => page.locator(`#inbox-list .inbox-entry[data-key="${key}"]`);

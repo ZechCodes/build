@@ -7956,6 +7956,10 @@ describe("every chat opening lands before reporting read (#472)", () => {
     type: "message", data: { sequence: from + i, role: "agent", body: `message ${from + i}` },
   }));
   const openingOlderPages = () => callsTo("thread.page").filter(({ params }) => params.before_sequence === 10);
+  const useOpeningReadClock = () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"], shouldAdvanceTime: true });
+  };
   const openUnknownCursorWithPage = async (page = { items: messageRange(5, 9), has_more: false }) => {
     viewportHeight = 500;
     geometry[0].mockImplementation(function () {
@@ -8059,6 +8063,7 @@ describe("every chat opening lands before reporting read (#472)", () => {
   });
 
   it("releases the read wait after 5 seconds and reports only the unknown-cursor tail it showed", async () => {
+    useOpeningReadClock();
     // Five 400 px messages in a 500 px viewport, scrolled as far as a browser
     // lets it: only 13 (in part) and 14 are on screen; 10–12 never were.
     viewportHeight = 500;
@@ -8075,7 +8080,8 @@ describe("every chat opening lands before reporting read (#472)", () => {
     await mount();
     while (frames.length) frames.shift()();
     expect(markSeen).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(markSeen).toHaveBeenCalled(), { timeout: 6000 });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(markSeen).toHaveBeenCalled();
     expect(scroller().scrollTop).toBe(scroller().scrollHeight);
     expect(scroller().querySelector(".thread-unread-line")).toBeNull();
     expect(markSeen.mock.calls.at(-1)[3]).toBe(14);
@@ -8086,12 +8092,14 @@ describe("every chat opening lands before reporting read (#472)", () => {
   });
 
   it("keeps an unknown cursor at the end with older history held back, asking for no opening page", async () => {
+    useOpeningReadClock();
     await openUnknownCursorWithPage();
-    await vi.waitFor(() => expect(markSeen).toHaveBeenCalled(), { timeout: 6000 });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(markSeen).toHaveBeenCalled();
     expect(scroller().scrollTop).toBe(scroller().scrollHeight);
     expect(scroller().querySelector(".thread-message").dataset.sequence).toBe("10");
     expect(openingOlderPages()).toHaveLength(0);
-  }, 15000);
+  });
 
   it("keeps the reader's visible message when an older page they scrolled for arrives", async () => {
     let releasePage;

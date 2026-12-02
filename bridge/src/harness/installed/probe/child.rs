@@ -388,6 +388,10 @@ mod tests {
             Duration::from_millis(500),
         )
         .unwrap();
+        assert_eq!(
+            child.hard_expiry.duration_since(child.expiry),
+            Duration::from_millis(50)
+        );
 
         // Publish only when diagnostic collection starts, simulating a
         // stderr reader still draining the child's last bytes after timeout.
@@ -403,6 +407,11 @@ mod tests {
             wait
         });
 
+        // Trigger the real timeout without spending the answer window. Give
+        // the fixture's collector enough time to run even on a loaded host.
+        let fixture_reserve = Duration::from_secs(5);
+        child.expiry = Instant::now();
+        child.hard_expiry = child.expiry + fixture_reserve;
         let timeout = child.next_line().unwrap_err();
         assert_eq!(timeout.kind(), std::io::ErrorKind::TimedOut);
         let error = child.failure(timeout);
@@ -411,7 +420,7 @@ mod tests {
             !wait.is_zero(),
             "timeout left no diagnostic collection time"
         );
-        assert!(wait <= Duration::from_millis(50));
+        assert!(wait <= fixture_reserve);
         assert!(error.to_string().contains("late-timeout-reason"), "{error}");
     }
 }

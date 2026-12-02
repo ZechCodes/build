@@ -642,4 +642,7 @@ pub fn now_rfc3339() -> String {
 #[cfg(test)]
 mod tests;
 
+#[cfg(all(test, target_os = "linux"))]
+mod test_memory_status;
+
 pub(crate) use conversations::SessionMessageTime;

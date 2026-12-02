@@ -131,21 +131,9 @@ pub(super) async fn answer(
         Err(error) => return super::mcp_action_response(Err(error)),
     };
     let PreparedRead { pool, query, scope } = read;
-    let (mut connection, class_permit) = match pool {
-        Some(pool) => {
-            #[cfg(test)]
-            let waiting = WaitTimer::start();
-            let class_permit = service.take_class(&pool, &action).await;
-            #[cfg(test)]
-            timer.sample_read_duration("read.class_wait", waiting.elapsed());
-            #[cfg(test)]
-            let waiting = WaitTimer::start();
-            let connection = pool.acquire().await;
-            #[cfg(test)]
-            timer.sample_read_duration("read.sql_wait", waiting.elapsed());
-            (Some(connection), Some(class_permit))
-        }
-        None => (None, None),
+    let mut checkout = match pool {
+        Some(pool) => Some(service.checkout_sql(&pool, &action, &timer).await),
+        None => None,
     };
     #[cfg(test)]
     let probe = service.sql_probe.clone();
@@ -156,14 +144,13 @@ pub(super) async fn answer(
             #[cfg(test)]
             let _stage = crate::timing::phase_samples::stage("read.query");
             #[cfg(test)]
-            if let Some(probe) = probe.filter(|_| connection.is_some()) {
+            if let Some(probe) = probe.filter(|_| checkout.is_some()) {
                 probe.pin(tool);
             }
-            query(connection.as_mut())
+            query(checkout.as_mut().map(|sql| &mut sql.connection))
         };
         // Mixed/external reads must never retain SQL capacity during I/O.
-        drop(connection);
-        drop(class_permit);
+        drop(checkout);
         let outcome = match prepared {
             Ok(work) => {
                 #[cfg(test)]

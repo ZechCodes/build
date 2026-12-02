@@ -3809,14 +3809,16 @@ request instead of retargeting it. No request initializes producers, probes
 workspace paths or drains deferred writer work.
 
 SQL reads use the shared asynchronous reader pool and one transaction across
-related rows. The pool shares quotas across listeners and service clones:
-three in-flight MCP task-list requests and two per other MCP SQL read type.
-A caller acquires its type's permit before borrowing a connection, so excess
-callers wait outside the eight-reader pool. Three task pages, two task details
-and two history reads occupy at most seven connections, leaving one reader
-for other read types; a fourth task page waits before SQL checkout. Both the
-connection and type permit are released before external I/O; their acquisition
-and work take no app lock.
+related rows. Listeners and service clones share quotas on the eight-reader
+pool. MCP task lists can borrow up to four readers, and each other MCP SQL
+type can borrow up to two. Task lists and details, conversation reads and
+searches, and both review reads share an additional seven-reader cap. A call
+acquires its type permit, then any combined permit, then a connection. This
+keeps excess callers outside the pool and leaves at least one connection
+outside heavy MCP use, regardless of the mix. Comment and dependent lookups
+bypass the combined cap. SQL-free reads enter neither queue. The connection
+and its permits stay with the SQL job through cancellation and are released
+before external I/O. Admission and work take no app lock.
 Snapshot materialization and the exact harness catalogue resolver
 run off-lock. The catalogue combines accepted default/ordered-role settings
 with the existing CLI readings service, preserving TTL/executable refresh and
@@ -4662,20 +4664,20 @@ applies to all frame and caller totals, alongside the hold percentile and
 maximum gates. Status timing covers observation work, not watch-notification
 delivery latency.
 
-Three focused MCP timing tests reuse that fixture's 200 conversations, 190 Git
-worktrees, 700 initial tasks and 12 simulated running agents. They measure
-`list_task_dependents`, `search_conversation`, `read_review`, `read_comment`,
-`list_work` and `list_workspaces` with only the read cohort, with the unchanged
-writer/status/RPC cohort, and with that same busy cohort plus concurrent
-`list_tasks`. Each mode captures 24 decoded socket replies per read type,
-rotates the first action across readers, and enforces the 100 ms caller p99
-and maximum for every cohort MCP read and ordinary read RPC.
-Per-type overlap counters require every read type to start while writers are
-outstanding, and while task-list requests are in flight in the final mode.
-`.github/workflows/timing.yml` builds the release test binary before running
-these three tests serially alongside the existing busy lock-hold regression.
-Ordinary tests verify that the recipes use the independent lane and return
-their saved task, comment, conversation, workspace and review witnesses.
+Four MCP timing cases reuse that fixture's 200 saved conversations, 190 Git
+worktrees, 700 initial tasks and 12 simulated running agents. They cover the
+read cohort alone, with writers/status/RPCs, and with that same busy cohort
+plus concurrent task pages. The fourth case adds synchronized bursts of
+`get_task`, `read_conversation`, and `get_review` alongside `list_tasks` and
+measures all 15 independent MCP reads. The tests capture at least 24 decoded
+socket replies per measured MCP tool and require caller p99 and max at most
+100 ms for each MCP tool and read RPC. Per-tool counters check overlap with
+writers and, in the two task-page cases, with task lists. The release timing
+workflow also checks the 100 ms ceiling with seven readers, the app mutex,
+and both writer turns held. The default saturation test proves that fast
+replies finish before any of those holds are released and that queued heavy
+reads finish after release. The default assertions also verify tool routing
+and saved response contents.
 
 The test-only `timing/phase_samples.rs` collector reports exact p50, p95, p99
 and maximum durations. MCP read samples separate blocking-pool scheduling

@@ -469,49 +469,76 @@ async fn terminal_scope_probe_revalidates_source_before_attach_and_close() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn terminal_scope_missed_attach_and_close_start_external_scans() {
-    for method in ["term.attach", "term.close"] {
-        let f = Fixture::new();
-        let project = &f.projects[0];
-        let shell = call(&f.handler, "term.create", json!({"project_id": project}));
-        assert_eq!(shell["ok"], true, "{shell}");
-        let (gate, held) = OffLockGate::new();
-        let scan = crate::app::DiffCacheKey::ExternalScan(project.clone());
-        {
-            let mut app = f.state.lock().unwrap();
-            app.clear_external_scan_for_test(project);
-            let scan = scan.clone();
-            app.diff_compute_observer = Some(Arc::new(move |key| {
-                if *key == scan {
-                    gate.arrive();
-                }
-            }));
-        }
-        let reply = call(
-            &f.handler,
-            method,
-            json!({
-                "term_id": shell["result"]["term_id"],
-                "project_id": project,
-                "worktree_id": "checkout-missing",
-            }),
+#[tokio::test]
+async fn terminal_scope_legacy_checkout_pair_keeps_attach_and_close_by_term_id() {
+    let f = Fixture::new();
+    let project = &f.projects[0];
+    let repo = f
+        .state
+        .lock()
+        .unwrap()
+        .projects
+        .get(project)
+        .unwrap()
+        .repo_path
+        .clone();
+    let [matching, other] = ["shell-checkout-external", "other-checkout"].map(|name| {
+        let path = add_external_worktree(&repo, f._dir.path(), name, name);
+        crate::worktree::external_worktree_id(&std::fs::canonicalize(path).unwrap())
+    });
+    let scanned = f
+        .state
+        .lock()
+        .unwrap()
+        .scan_external_worktrees_now(project)
+        .unwrap();
+    for id in [&matching, &other] {
+        assert!(
+            scanned.iter().any(|row| &row.id == id),
+            "missing fixture checkout {id}"
         );
-        if method == "term.attach" || reply["ok"] != true {
+    }
+
+    let stale = crate::worktree::external_worktree_id(&f._dir.path().join("removed-checkout"));
+    let replies = [
+        ("matching", matching.as_str()),
+        ("stale", stale.as_str()),
+        ("mismatched", other.as_str()),
+    ]
+    .map(|(case, worktree_id)| {
+        let shell = call(
+            &f.handler,
+            "term.create",
+            json!({"project_id": project, "worktree_id": matching}),
+        );
+        assert_eq!(shell["ok"], true, "{shell}");
+        let term_id = shell["result"]["term_id"].as_str().unwrap();
+        let params = json!({
+            "term_id": term_id,
+            "project_id": project,
+            "worktree_id": worktree_id,
+        });
+        let attached = call(&f.handler, "term.attach", params.clone());
+        let closed = call(&f.handler, "term.close", params);
+        if closed["ok"] == true {
+            assert!(
+                f.state.lock().unwrap().tab_key_of_wire_id(term_id).is_err(),
+                "{case}"
+            );
+        } else {
             f.close(&shell);
         }
-        assert_eq!(reply["ok"], false, "{method}: {reply}");
-        assert!(
-            reply["error"]
-                .as_str()
-                .unwrap()
-                .contains("scan now running"),
-            "{reply}"
-        );
-        held.wait_for_arrival();
-        assert!(f.state.lock().unwrap().diff_refresh_is_running(&scan));
-        held.release();
-    }
+        if attached["ok"] == true {
+            assert_eq!(attached["result"]["term_id"], term_id, "{case}");
+        }
+        (case, attached, closed)
+    });
+    assert!(
+        replies
+            .iter()
+            .all(|(_, attach, close)| attach["ok"] == true && close["ok"] == true),
+        "legacy checkout pairs must allow attach and close by term_id: {replies:#?}"
+    );
 }
 
 mod legacy_adoption;

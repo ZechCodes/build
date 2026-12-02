@@ -285,6 +285,8 @@ instructions for the separately authorized operator; validation of this change
 runs offline only. Do not enable shell tracing/session recording or paste the
 invite into task comments, logs, screenshots, CI artifacts or shell arguments.
 The subshell keeps a failed step from exiting the operator's interactive shell.
+It reports the invite path before transfer and cleans up local render files and
+empty invite files on exit. Any nonempty invite file is kept for inspection.
 
 ```bash
 (
@@ -293,11 +295,20 @@ The subshell keeps a failed step from exiting the operator's interactive shell.
   umask 077
   : "${DEV_CONTEXT:?set the verified dev context}"
   : "${APP_IMAGE:?set the reviewed build-app-dev digest}"
+  bootstrap_dir=
+  invite_dir=
+  cleanup() {
+    set +e
+    if [ -n "$bootstrap_dir" ]; then
+      rm -rf -- "$bootstrap_dir"
+    fi
+    if [ -n "$invite_dir" ] && [ ! -s "$invite_dir/invite.txt" ]; then
+      rm -f -- "$invite_dir/invite.txt"
+      rmdir -- "$invite_dir"
+    fi
+  }
+  trap cleanup EXIT
   bootstrap_dir="$(mktemp -d)"
-  invite_root="$HOME/.build/project-scratch/dev-invite"
-  mkdir -p "$invite_root"
-  chmod 700 "$invite_root"
-  invite_dir="$(mktemp -d "$invite_root/first-boot.XXXXXXXX")"
 
   # Offline: pin the reviewed digest and derive a private operator pod from the
   # migration template, so secret refs, security and image cannot drift.
@@ -337,14 +348,21 @@ PYTHON
   kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
     python -m buildapp.dev_bootstrap check
 
+  invite_root="$HOME/.build/project-scratch/dev-invite"
+  mkdir -p "$invite_root"
+  chmod 700 "$invite_root"
+  invite_dir="$(mktemp -d "$invite_root/first-boot.XXXXXXXX")"
+  invite_file="$invite_dir/invite.txt"
+  : > "$invite_file"
+  printf 'Invite file: %s\n' "$invite_file"
+
   # Redirect directly to a 0600 file inside the operator's private directory.
   # This is the only raw-link transfer; never use kubectl logs to retrieve it.
   kubectl --context="$DEV_CONTEXT" -n build-dev exec build-dev-bootstrap -- \
-    cat /home/appuser/.build/project-scratch/dev-invite/first-invite.txt > "$invite_dir/invite.txt"
-  test -s "$invite_dir/invite.txt"
-  test "$(stat -c %a "$invite_dir/invite.txt")" = 600
+    cat /home/appuser/.build/project-scratch/dev-invite/first-invite.txt >> "$invite_file"
+  test -s "$invite_file"
+  test "$(stat -c %a "$invite_file")" = 600
   kubectl --context="$DEV_CONTEXT" -n build-dev delete pod build-dev-bootstrap --wait=true
-  printf 'Invite file: %s\n' "$invite_dir/invite.txt"
 )
 ```
 
@@ -363,7 +381,7 @@ permitted only for disposable offline proof, without a configured schema.
 Check every command's exit status. On failure keep the app unexposed and do not
 push another deployable tip. Do not blindly rerun bootstrap or delete the
 pod/private file: invite creation commits before file delivery and setup completion.
-If invite issuance raises an error, bootstrap removes the empty file it reserved.
+If bootstrap exits before writing any invite data, it removes its empty file reservation.
 A retry can reuse that path if the database is still fresh. Once the invite
 commits, a retry refuses the existing invite. An operator must inspect the
 private file and database state. Recover the invite if possible, or recreate

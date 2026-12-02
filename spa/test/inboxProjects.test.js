@@ -3,6 +3,7 @@
 // project key, with the machine said after a name two machines share.
 
 import { describe, it, expect } from "vitest";
+import messageCircle from "lucide-static/icons/message-circle.svg?raw";
 import { deviceTagHtml, deviceTags, projectHeadHtml, projectsUnreadCount, workspaceProjectBlocks } from "../src/core/inboxProjects.js";
 import { projectMenuModel } from "../src/core/toolbarModel.js";
 import { RECENT_AFTER_MS } from "../src/core/inboxOrdering.js";
@@ -578,7 +579,8 @@ describe("the project head's Chat button (#1215)", () => {
     expect(button).toContain('title="Chat"');
     expect(button).toContain('data-project-chat="dev-1/p1"');
     expect(button).not.toMatch(/unread|working|status|aria-current|disabled/);
-    expect(html).toContain("inbox-chat-icon");
+    const fullButton = html.match(/<button[^>]*data-project-chat[^>]*>[\s\S]*?<\/button>/)[0];
+    expect(fullButton).toContain(messageCircle);
   });
 
   it("is the same whether the head is folded or not", () => {

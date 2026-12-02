@@ -30,7 +30,7 @@ import { projectIsArchived, visibleProjectRows } from "./archivedProjectModel.js
 
 import { projectEnvironmentIdentity, projectIdentityHtml } from "./environmentIdentity.js";
 import { esc } from "./text.js";
-import { ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_EYE_OFF, ICON_PLUS, ICON_THOUGHT_BUBBLE } from "./icons.js";
+import { ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_EYE_OFF, ICON_PLUS, ICON_MESSAGE_CIRCLE } from "./icons.js";
 import {
   PROJECT_AGENT,
   TRACKER_TASK,
@@ -296,7 +296,7 @@ const blockHideHtml = (block) =>
  *  opens (#1215). It stands on every head, listed agent or not, and carries no
  *  state: the agent's news is on its row, which is listed while it has any. */
 const blockChatHtml = (block) =>
-  `<button class="iconbtn inbox-project-chat" type="button" data-project-chat="${esc(block.projectKey)}" aria-label="Chat" title="Chat">${ICON_THOUGHT_BUBBLE}</button>`;
+  `<button class="iconbtn inbox-project-chat" type="button" data-project-chat="${esc(block.projectKey)}" aria-label="Chat" title="Chat">${ICON_MESSAGE_CIRCLE}</button>`;
 
 /** The block's head: the chevron and name that fold its rows, Chat,
  *  Hide, the + that starts another workspace, and a folded status dot.

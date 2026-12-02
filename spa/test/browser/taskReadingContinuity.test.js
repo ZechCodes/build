@@ -7,7 +7,16 @@ import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarn
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
+const readingModules = {
+  cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js",
+  references: "src/core/referenceIndexFeed.js", review: "src/core/taskReviewCache.js",
+  ui: "src/core/localUiState.js", uiStore: "src/core/localUiStore.js",
+  local: "src/core/localCache.js", support: "src/core/taskReviewSupport.js",
+  reviewFiles: "src/core/taskReviewFiles.js", pages: "src/core/bodyPages.js",
+};
+beforeAll(async () => {
+  session = await openLayoutSession({ plugins: [deviceShim], moduleGroups: [Object.values(readingModules)] });
+}, 30_000);
 afterAll(async () => { await session?.close(); });
 
 const READING_ROW = "comment-tc-reading18";
@@ -38,13 +47,7 @@ function longRecord(review = true) {
 
 async function mountReadingPage(page, basePath, commentId = null, omitTarget = false, { review: savedReview = true } = {}) {
   await mountLayout(page, SHELL, { basePath, styles: styles(basePath) });
-  await loadBrowserModules(page, {
-    cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js",
-    references: "src/core/referenceIndexFeed.js", review: "src/core/taskReviewCache.js",
-    ui: "src/core/localUiState.js", uiStore: "src/core/localUiStore.js",
-    local: "src/core/localCache.js", support: "src/core/taskReviewSupport.js",
-    reviewFiles: "src/core/taskReviewFiles.js", pages: "src/core/bodyPages.js",
-  }, basePath);
+  await loadBrowserModules(page, readingModules, basePath);
   await page.evaluate(async ({ record, commentId, omitTarget, savedReview }) => {
     const { cache, taskPage, references, review, support } = window.__layoutModules;
     const errors = [];

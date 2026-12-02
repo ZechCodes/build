@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import reviewFixture from "../../../fixtures/api/v1/tasks.review.get.json";
-import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
+import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const shell = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
@@ -19,18 +19,19 @@ const delayedConsoleSupport = {
       "async function readProjectTerminalSupport(deviceId) { await window.__delayProjectConsoleSupport;");
   },
 };
-beforeAll(async () => { session = await openLayoutSession({ plugins: [delayedConsoleSupport] }); });
+const taskOpeningModules = {
+  contexts: "src/core/deviceContexts.js",
+  events: "src/core/changeEvents.js",
+  inboxShell: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js", tracker: "src/core/trackerCache.js",
+  reviews: "src/core/taskReviewCache.js", reviewReads: "src/core/taskReviewReads.js",
+};
+beforeAll(async () => { session = await openLayoutSession({ plugins: [delayedConsoleSupport], moduleGroups: chatOverviewModuleGroups(taskOpeningModules).map(Object.values) }); });
 afterAll(async () => { await session?.close(); });
 
 async function loadShell(page, basePath) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, shell, { basePath, styles: ".task-comment{min-height:140px}" });
-  await loadChatOverviewModules(page, basePath, {
-    contexts: "src/core/deviceContexts.js",
-    events: "src/core/changeEvents.js",
-    inboxShell: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js", tracker: "src/core/trackerCache.js",
-    reviews: "src/core/taskReviewCache.js", reviewReads: "src/core/taskReviewReads.js",
-  });
+  await loadChatOverviewModules(page, basePath, taskOpeningModules);
 }
 
 async function seedTask({ unread, partial = false, review = false }) {

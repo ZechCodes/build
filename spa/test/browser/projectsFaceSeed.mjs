@@ -4,14 +4,16 @@ import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 const html = await readFile(new URL("../../index.html", import.meta.url), "utf8");
 const body = html.match(/<body>([\s\S]*)<\/body>/)[1];
 
+export const projectsFaceModules = {
+  app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
+  inbox: "src/core/inboxShell.js", view: "src/core/inboxView.js", contexts: "src/core/deviceContexts.js",
+  tracker: "src/core/trackerCache.js",
+};
+
 // Cached fixtures and an in-memory device session; no bridge or account.
 export async function mountProjectsFace(page, basePath, { standing = false, emptyLive = false, buildName = "Build" } = {}) {
   await mountLayout(page, body, { basePath });
-  await loadBrowserModules(page, {
-    app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
-    inbox: "src/core/inboxShell.js", view: "src/core/inboxView.js", contexts: "src/core/deviceContexts.js",
-    tracker: "src/core/trackerCache.js",
-  }, basePath);
+  await loadBrowserModules(page, projectsFaceModules, basePath);
   await page.evaluate(async ({ standing, emptyLive, buildName }) => {
     const { app, cache, feed, inbox, view, contexts, tracker } = window.__layoutModules;
     const deviceId = "projects-review";

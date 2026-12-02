@@ -19,21 +19,23 @@ export const flowTerminalShim = {
   },
 };
 
+export const projectFlowModules = {
+  project: "src/views/projectView.js", workspace: "src/views/workspaceView.js", shell: "src/core/shell.js", contexts: "src/core/deviceContexts.js",
+  events: "src/core/changeEvents.js", directory: "src/core/directoryScope.js", scope: "src/core/cacheScope.js",
+  changesSupport: "src/core/projectChangesSupport.js", terminalSupport: "src/core/projectTerminalSupport.js",
+  filesSupport: "src/core/projectFilesSupport.js", roster: "src/core/projectAgentsCache.js",
+  terminalRpc: "src/core/projectTerminalRpc.js", terminalCache: "src/core/projectTerminalCache.js",
+  assignee: "src/core/trackerAssignee.js", picker: "src/core/trackerAssigneePicker.js",
+  returnRoute: "src/core/projectRailState.js", router: "src/core/router.js",
+};
+
 export async function mountProjectFlow(page, basePath, options = {}) {
   page.setDefaultTimeout(7000);
   await mountLayout(page, `<div id="shell"><div id="view"><header id="toolbar">Build</header>
     <div id="view-body"><nav id="dir-rail" aria-label="Project views"></nav><main id="root"></main>
     <aside id="agent-rail" aria-label="Agents"></aside></div><div id="console-region"></div></div></div>`,
   { basePath, styles: "#shell{--inbox-space:0px;height:100vh} #toolbar{padding:12px 20px} .project-terminal-screen{padding:16px;white-space:pre-wrap;font-size:13px}" });
-  await loadChatOverviewModules(page, basePath, {
-    project: "src/views/projectView.js", workspace: "src/views/workspaceView.js", shell: "src/core/shell.js", contexts: "src/core/deviceContexts.js",
-    events: "src/core/changeEvents.js", directory: "src/core/directoryScope.js", scope: "src/core/cacheScope.js",
-    changesSupport: "src/core/projectChangesSupport.js", terminalSupport: "src/core/projectTerminalSupport.js",
-    filesSupport: "src/core/projectFilesSupport.js", roster: "src/core/projectAgentsCache.js",
-    terminalRpc: "src/core/projectTerminalRpc.js", terminalCache: "src/core/projectTerminalCache.js",
-    assignee: "src/core/trackerAssignee.js", picker: "src/core/trackerAssigneePicker.js",
-    returnRoute: "src/core/projectRailState.js", router: "src/core/router.js",
-  });
+  await loadChatOverviewModules(page, basePath, projectFlowModules);
   await page.evaluate(seedFlow, { supported: true, greeting: true, theme: "dark", ...options });
   await page.locator('[data-agent="project-pin"]').waitFor();
   await page.locator('[data-directory="code"]').waitFor();

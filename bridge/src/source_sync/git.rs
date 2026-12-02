@@ -27,6 +27,25 @@ use std::time::Duration;
 /// checkout's fast-forward has a cap of its own ([`super::checkout`]).
 const LOCAL_DEADLINE: Duration = Duration::from_secs(30);
 
+#[cfg(test)]
+thread_local! {
+    static TEST_LOCAL_DEADLINE: std::cell::Cell<Duration> = const {
+        std::cell::Cell::new(LOCAL_DEADLINE)
+    };
+}
+
+#[cfg(test)]
+pub(super) fn with_local_deadline_for_test<T>(deadline: Duration, run: impl FnOnce() -> T) -> T {
+    struct Reset(Duration);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_LOCAL_DEADLINE.set(self.0);
+        }
+    }
+    let _reset = Reset(TEST_LOCAL_DEADLINE.replace(deadline));
+    run()
+}
+
 const NOBODYS_COMMAND: &[&str] = &[
     "-c",
     "core.hooksPath=/dev/null",
@@ -49,7 +68,11 @@ pub(super) fn sync_git_within(
 /// One local git command of a sync's: what it printed, or what it said
 /// about why it failed.
 pub(super) fn sync_git(path: &Path, args: &[&str]) -> Result<String, String> {
-    let output = sync_git_within(path, args, LOCAL_DEADLINE).map_err(|error| error.to_string())?;
+    #[cfg(test)]
+    let deadline = TEST_LOCAL_DEADLINE.get();
+    #[cfg(not(test))]
+    let deadline = LOCAL_DEADLINE;
+    let output = sync_git_within(path, args, deadline).map_err(|error| error.to_string())?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {

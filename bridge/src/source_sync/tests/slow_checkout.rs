@@ -31,15 +31,19 @@ fn porcelain(repo: &Path) -> String {
     String::from_utf8_lossy(&status.stdout).into_owned()
 }
 
-/// The reviewer's scenario: a 40 s filter, past the 30 s every other local
-/// git of a sync gets. Once started, the checkout is let finish: no lock
-/// left, no half-written tree.
+/// A real Git filter outlasts the ordinary local-command deadline. Once the
+/// checkout starts, it can finish under its own cap with a complete tree and
+/// without leaving an index lock.
 #[test]
 fn a_checkout_slower_than_the_local_deadline_is_let_finish() {
+    const LOCAL_SECS: u32 = 5;
     let pair = pair();
-    slow_filter_upstream(&pair, 40);
+    slow_filter_upstream(&pair, LOCAL_SECS + 1);
 
-    let report = sync_base(&pair.base, "main", NOW);
+    let report =
+        git::with_local_deadline_for_test(Duration::from_secs(u64::from(LOCAL_SECS)), || {
+            sync_base(&pair.base, "main", NOW)
+        });
 
     assert_eq!(report.outcome, SyncOutcome::FastForwarded { commits: 1 });
     assert!(!pair.base.join(".git/index.lock").exists());

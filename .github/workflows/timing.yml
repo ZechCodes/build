@@ -13,7 +13,7 @@ name: Bridge timing tests
 # bounded_reads_carrier_max_and_p99_with_both_locks_held
 # (tests/bounded_task_carrier_perf.rs), aggregate task query latency
 # (tests/bounded_task_query_perf.rs), guard-free MCP catalog and review reads,
-# retained history and long task open, maintenance guard and terminal teardown,
+# retained history and long task open, contended maintenance guard drop,
 # stalled_stream_leaves_push_latency_p50_p95
 # (src/http/runtime/tests/subscriptions/stream_bounds.rs), and the terminal
 # witnesses in src/http/runtime/terminal/tests/snapshot_slots.rs:
@@ -27,7 +27,7 @@ name: Bridge timing tests
 # They compare wall-clock times against
 # fixed ceilings, which a machine running other suites breaks with nothing wrong in
 # the bridge, so they are out of `cargo test` and run here instead, alone on a
-# fresh runner. The git, PTY flood and terminal witnesses use the debug profile; the busy lock-hold,
+# fresh runner. The git, PTY flood, maintenance guard and terminal witnesses use the debug profile; the busy lock-hold,
 # MCP read, SSE push latency and task-carrier regressions use the release profile
 # the local shipping build uses. Stream order and delivery beside a stalled client
 # stay in default tests. The carrier's content/protocol/reporting/byte checks still run in
@@ -85,7 +85,6 @@ jobs:
           --test-threads=1
           a_git_child_costs_what_the_child_costs
           the_daemon_answers_reads_and_writes_while_three_ptys_flood
-          shutdown_bounds_the_join_of_a_pending_admission_that_never_resumes
           maintenance_guard_drop_meets_latency_budget
 
       # This ignored witness runs the SPA pane against the mounted bridge.

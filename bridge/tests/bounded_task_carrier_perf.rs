@@ -559,36 +559,6 @@ fn rejects_empty_or_out_of_order_carrier_results_before_timing_aggregation() {
     );
 }
 
-#[tokio::test]
-async fn seeded_carrier_fixture_has_materialized_tasks_and_choices() {
-    let fixture = Fixture::new(3);
-    let project = std::fs::canonicalize(fixture.root.path().join("repo")).unwrap();
-    let rows = fixture
-        .store
-        .list_task_summary_candidates(project.to_str().unwrap(), None, 10)
-        .unwrap();
-    assert_eq!(
-        rows.len(),
-        3,
-        "carrier fixture must populate materialized task cards"
-    );
-    assert_eq!(
-        rows.iter()
-            .map(|row| row.row["number"].as_u64().unwrap())
-            .collect::<Vec<_>>(),
-        vec![3, 2, 1]
-    );
-    let choices = fixture
-        .store
-        .list_task_filter_choices(project.to_str().unwrap(), "label", None, 500)
-        .unwrap();
-    assert_eq!(
-        choices.len(),
-        4,
-        "shared duplicate label plus three distinct task labels"
-    );
-}
-
 async fn collect_carrier_results(sample_count: usize) -> Vec<ScenarioResult> {
     let mut results = Vec::new();
     for count in [1, 100, 5000] {

@@ -747,20 +747,6 @@ async fn stop_after_reservation_prevents_101_and_joins_the_connection() {
 
 #[tokio::test]
 async fn shutdown_closes_a_pending_admission_that_never_resumes() {
-    let _ = close_pending_admission().await;
-}
-
-#[tokio::test]
-#[ignore = "timing: isolated pending-admission join bound; see timing.yml"]
-async fn shutdown_bounds_the_join_of_a_pending_admission_that_never_resumes() {
-    let elapsed = close_pending_admission().await;
-    assert!(
-        elapsed <= limits::SOCKET_TEARDOWN_TIMEOUT,
-        "terminal shutdown took {elapsed:?}"
-    );
-}
-
-async fn close_pending_admission() -> Duration {
     let server = Server::start(Mode::HoldBeforeUpgrade).await;
     let mut stream = server.connect().await;
     write_request(&mut stream, PATH, &server.handshake()).await;
@@ -771,8 +757,11 @@ async fn close_pending_admission() -> Duration {
     let start = tokio::time::Instant::now();
     server.join().await;
     let elapsed = start.elapsed();
+    assert!(
+        elapsed <= limits::SOCKET_TEARDOWN_TIMEOUT,
+        "terminal shutdown took {elapsed:?}"
+    );
     assert!(read_head(&mut stream).await.is_empty());
-    elapsed
 }
 
 #[tokio::test]

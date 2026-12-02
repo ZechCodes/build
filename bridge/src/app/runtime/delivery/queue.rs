@@ -21,6 +21,8 @@ pub(in crate::app) struct DeliveryQueue {
     /// [`Self::holds_owner`] and [`Self::holds_agent`] do not count them, so no
     /// verb skips a turn of its own because one of these is waiting.
     settling: settling::SettlingTurns,
+    #[cfg(test)]
+    notice_settle_window_for_test: Option<Duration>,
     owners_in_flight: HashMap<String, usize>,
     agents_in_flight: HashMap<TabKey, usize>,
     /// Includes silent starts: reset must not pass a drained start that has
@@ -113,7 +115,10 @@ impl DeliveryQueue {
     /// Queue a turn that waits out [`NOTICE_SETTLE_WINDOW`] before it wakes
     /// its agent, so whatever else lands in the window rides the same turn.
     pub(in crate::app) fn enqueue_after_settle_window(&mut self, turn: PendingAgentTurn) {
-        self.enqueue_waiting(turn, Some(Instant::now() + NOTICE_SETTLE_WINDOW));
+        let window = NOTICE_SETTLE_WINDOW;
+        #[cfg(test)]
+        let window = self.notice_settle_window_for_test.unwrap_or(window);
+        self.enqueue_waiting(turn, Some(Instant::now() + window));
     }
 
     /// Queue a turn that never wakes its agent on its own: it goes with the
@@ -362,6 +367,11 @@ impl DeliveryQueue {
     #[cfg(test)]
     pub(in crate::app) fn clear_queued(&mut self) {
         self.queued.clear();
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_notice_settle_window_for_test(&mut self, window: Duration) {
+        self.notice_settle_window_for_test = Some(window);
     }
 
     /// End every open settle window now.

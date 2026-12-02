@@ -349,6 +349,7 @@ fn an_in_flight_agent_keeps_its_settled_notice_until_it_is_free() {
 
 #[test]
 fn a_settle_window_asks_for_one_wake_at_its_end() {
+    assert_eq!(NOTICE_SETTLE_WINDOW, Duration::from_secs(30));
     let mut queue = DeliveryQueue::default();
     assert_eq!(queue.settle_wake_due(), None);
     let before = std::time::Instant::now();

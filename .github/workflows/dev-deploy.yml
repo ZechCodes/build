@@ -59,7 +59,6 @@ jobs:
           file: skriftapp/Containerfile
           build-args: |
             APP_CONFIG=app.channel-dev.yaml
-            VITE_BUILD_CHANNEL=dev
             VITE_RELAY_URL=wss://relay-dev.getbuild.ing
             VITE_BUILD_VERSION=${{ needs.resolve.outputs.sha }}
           push: true

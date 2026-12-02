@@ -126,6 +126,27 @@ it("patches changed project settings around an edited source without moving its 
   });
 }, 30_000);
 
+it("reorders project sources while an edited row keeps its focused input", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openProject(page, basePath);
+    const scroll = await typeAndHold(page, '[data-source-id="project-7"] [data-field="name"]');
+    await page.evaluate(async () => {
+      const { cache } = window.__layoutModules;
+      const { project, projectAddress, mounted } = window.settingsFixture;
+      const sources = [...project.sources];
+      const index = sources.findIndex(source => source.id === "project-7");
+      sources.splice(index, 2, sources[index + 1], sources[index]);
+      await cache.writeCached(projectAddress, { ...project, sources });
+      await mounted.whenCachePainted();
+    });
+    const order = await page.locator('[data-source-group="added"] [data-source-id]').evaluateAll(
+      cards => cards.map(card => card.dataset.sourceId),
+    );
+    expect(order.slice(6, 10)).toEqual(["project-6", "project-8", "project-7", "project-9"]);
+    await expectHeldDraft(page, scroll);
+  });
+}, 30_000);
+
 it("patches environment and board records in the sheet opened from Project settings", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openProject(page, basePath);

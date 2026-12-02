@@ -959,7 +959,7 @@ describe("per-device connections", () => {
     expect(contextFor("dev-a").blocked).toBe("timeout");
     expect(knownContexts().map((context) => context.deviceId)).toEqual(["dev-a", "dev-b"]);
     expect(liveIds()).toEqual(["dev-b"]);
-    // Its rows are still the account's rows — greyed by the rail, not removed.
+    // Its rows are still the account's rows.
     expect(feed.items.map((item) => item.deviceId)).toEqual(["dev-a", "dev-b"]);
     expect(held()).toBe(false); // the account still has a machine to stand on
     // The account lists dev-a online, but it has answered nothing: creation goes
@@ -981,11 +981,7 @@ describe("per-device connections", () => {
     expect(held()).toBe(false);
   });
 
-  // The banner's silence is only half the answer: the rail has to keep showing
-  // the lost device's work, greyed, or its rows would simply vanish. The grey
-  // is not news the feed carries — the rows themselves do not change when a
-  // device goes — so the rail hears it from the registry and repaints at once.
-  it("keeps painting a lost device's rows, greyed the moment it goes", async () => {
+  it("keeps painting a lost device's rows with its cached presence", async () => {
     await connectEveryDevice();
     mountInboxList();
     await paintFeed();
@@ -996,27 +992,27 @@ describe("per-device connections", () => {
     unlinkable.add("dev-a");
     await loseTheLink("dev-a");
 
-    expect(rowOn("dev-a").classList.contains("inbox-offline")).toBe(true);
+    expect(rowOn("dev-a").classList.contains("inbox-offline")).toBe(false);
     expect(rowOn("dev-b").classList.contains("inbox-offline")).toBe(false);
   });
 
-  // And it comes back the same way: a device that answers again ungreys its
-  // rows without waiting for anything to move.
-  it("ungreys a device's rows the moment a retry lands it", async () => {
+  it("keeps the same cached online row through a successful retry", async () => {
     await connectEveryDevice();
     mountInboxList();
     await paintFeed();
     const rowOn = (deviceId) =>
       [...document.querySelectorAll("#inbox-list .inbox-entry")].find((row) => row.dataset.key.includes(deviceId));
+    const row = rowOn("dev-a");
 
     unlinkable.add("dev-a");
     await loseTheLink("dev-a");
-    expect(rowOn("dev-a").classList.contains("inbox-offline")).toBe(true);
+    expect(rowOn("dev-a")).toBe(row);
 
     unlinkable.delete("dev-a");
     await connectDevice("dev-a");
     await flush();
 
+    expect(rowOn("dev-a")).toBe(row);
     expect(rowOn("dev-a").classList.contains("inbox-offline")).toBe(false);
     expect(contextFor("dev-a").blocked).toBe(null);
   });

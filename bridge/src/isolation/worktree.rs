@@ -139,6 +139,22 @@ impl IsolationBackend for WorktreeBackend {
         let reference = repo.find_reference(&local_branch_ref(branch))?;
         let mut options = git2::WorktreeAddOptions::new();
         options.reference(Some(&reference));
+        // libgit2 checks for the shared directory before creating it exclusively.
+        // Two first worktrees can both see it missing, so initialize it here.
+        let registry = repo.commondir().join("worktrees");
+        #[cfg(unix)]
+        let created = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o755).create(&registry)
+        };
+        #[cfg(not(unix))]
+        let created = std::fs::create_dir(&registry);
+        match created {
+            Ok(()) => {}
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists && registry.is_dir() => {}
+            Err(error) => return Err(error.into()),
+        }
         repo.worktree(&name, path, Some(&options))?;
         Ok(())
     }
@@ -480,6 +496,42 @@ mod tests {
     use super::*;
     use crate::git_fixture::{git_in, init_repo};
     use crate::isolation::{record_branch_teardown, BranchTeardown};
+
+    #[test]
+    fn concurrent_first_worktrees_share_one_registration_parent() {
+        let (dir, project) = init_repo();
+        let registry = git2::Repository::open(&project)
+            .unwrap()
+            .commondir()
+            .join("worktrees");
+        let branches = ["first", "second"];
+        let ready = std::sync::Barrier::new(branches.len());
+        for branch in branches {
+            git_in(&project, &["branch", branch]);
+        }
+
+        let results = std::thread::scope(|scope| {
+            let workers = branches.map(|branch| {
+                let checkout = dir.path().join(branch);
+                let (project, registry, ready) = (&project, &registry, &ready);
+                scope.spawn(move || {
+                    let registry_was_absent = !registry.exists();
+                    ready.wait();
+                    assert!(registry_was_absent, "the registry starts empty");
+                    WorktreeBackend.materialize(project, branch, &checkout)
+                })
+            });
+            workers.map(|worker| worker.join().unwrap())
+        });
+
+        for (branch, result) in branches.into_iter().zip(results) {
+            result.unwrap();
+            assert!(registry.join(branch).is_dir());
+            WorktreeBackend
+                .verify(&project, &dir.path().join(branch), branch)
+                .unwrap();
+        }
+    }
 
     /// A linked worktree's record outlives its working directory, because git
     /// keeps it in the project rather than in the checkout — so the one fact a

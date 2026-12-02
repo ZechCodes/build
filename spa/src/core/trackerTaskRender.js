@@ -7,6 +7,7 @@
 //
 // Pure: HTML in, no DOM, no app imports. core/trackerTaskPage.js mounts it.
 
+import { taskBodyEditorHtml } from "./taskBodyEditor.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { hashFromRoute } from "./router.js";
@@ -380,13 +381,21 @@ export const taskPageFrame = (review) => review
   ? '<div class="task-page review-task-template"><div class="task-page-main"></div><aside class="task-rail" aria-label="About this task"></aside></div>' : TASK_PAGE_FRAME;
 export const REVIEW_COMMENTS_FRAME = '<aside class="task-review-comments" aria-label="Review comments"><h2>Comments</h2><div data-review-feedback-host></div><ul class="task-timeline"></ul><div data-review-task-composer></div></aside>';
 
+const TASK_BODY_PREVIEW = '<div data-task-body-preview></div>';
+const taskBodySection = (review, content) => review
+  ? `<details class="task-review-description"><summary>Description</summary>${content}</details>`
+  : `<section>${content}</section>`;
+const bodyRegion = (review) => ({
+  name: "body", html: taskBodySection(review, taskBodyEditorHtml + TASK_BODY_PREVIEW),
+});
+
 function reviewPageParts(task, context) {
   const readOnlyReview = Boolean(task.legacy_review || (context.review && context.review.mode !== "pull_request"));
   const timeline = timelineParts(context.rows, { ...context, readOnlyReview });
   return {
     main: [
       { name: "review", html: '<section data-task-review></section>', key: "review" },
-      { name: "body", html: `<details class="task-review-description"><summary>Description</summary>${taskBodyHtml(task, context)}${taskAttachmentsHtml(task.attachments)}</details>` },
+      bodyRegion(true),
       { name: "timeline", key: "review-comments", html: REVIEW_COMMENTS_FRAME },
     ],
     rail: [
@@ -394,6 +403,10 @@ function reviewPageParts(task, context) {
       { name: "rail", html: taskRailDetailsHtml(task, context) },
       { name: "waiting", html: waitingOnRegion, key: "waiting" },
       { name: "state", html: stateControlHtml(task, context.busy) },
+    ],
+    body: [
+      { name: "description", html: taskBodyHtml(task, context) },
+      { name: "attachments", html: taskAttachmentsHtml(task.attachments) },
     ],
     comments: [{ name: "composer", html: composerHtml(context.draft, context.sending, context.hasFiles), key: "composer" }],
     timeline: timeline.rows,
@@ -411,7 +424,7 @@ export function taskPageParts(task, context) {
   return {
     main: [
       { name: "head", html: taskHeadHtml(task, context) },
-      { name: "body", html: taskBodyHtml(task, context) },
+      bodyRegion(false),
       { name: "attachments", html: taskAttachmentsHtml(task.attachments) },
       ...subtaskParts(context),
       { name: "review", html: '<section data-task-review hidden></section>', key: "review" },
@@ -428,6 +441,7 @@ export function taskPageParts(task, context) {
       { name: "waiting", html: waitingOnRegion, key: "waiting" },
       { name: "state", html: stateControlHtml(task, context.busy) },
     ],
+    body: [{ name: "description", html: taskBodyHtml(task, context) }],
     timeline: timeline.rows,
   };
 }
@@ -436,7 +450,12 @@ export function taskPageParts(task, context) {
 export function taskPageHtml(task, context) {
   if (isReviewTask(task, context)) {
     const parts = reviewPageParts(task, context);
-    const main = parts.main.map((part) => part.name === "timeline" ? part.html.replace("</ul>", `${parts.timeline.map((row) => row.html).join("")}</ul>`).replace('<div data-review-task-composer></div>', `<div data-review-task-composer>${parts.comments[0].html}</div>`) : part.html).join("");
+    const main = parts.main.map((part) => {
+      if (part.name === "body") return taskBodySection(true, parts.body.map(({ html }) => html).join(""));
+      if (part.name !== "timeline") return part.html;
+      return part.html.replace("</ul>", `${parts.timeline.map((row) => row.html).join("")}</ul>`)
+        .replace('<div data-review-task-composer></div>', `<div data-review-task-composer>${parts.comments[0].html}</div>`);
+    }).join("");
     return `<div class="task-page review-task-template"><div class="task-page-main">${main}</div>${taskRailHtml(task, context)}</div>`;
   }
   return `<div class="task-page">

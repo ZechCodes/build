@@ -76,7 +76,8 @@ import { createUnreadMarker } from "./unreadAnchor.js";
 import { taskUnreadReading, taskUnreadRules, latestTaskMark, taskWatchBaseline } from "./trackerUnread.js";
 import { mountNewMessagesPill } from "./newMessagesPill.js";
 import { scrollWithin } from "./scrollWithin.js";
-import { createTaskChecklist } from "./taskChecklist.js";
+import { createTaskBodyWrites } from "./taskBodyWrites.js";
+import { createTaskBodyEditor } from "./taskBodyEditor.js";
 import { readTaskChecklistSupport, taskChecklistSupportAddress } from "./taskChecklistSupport.js";
 import { createTaskReplyNavigation } from "./taskCommentReplies.js";
 import { mountTaskWaitingOn } from "./taskWaitingOnPage.js";
@@ -240,7 +241,7 @@ export function mountTaskPage(host, options) {
     call: (method, params) => state.callRpc(method, params),
     onSupport: () => paint(),
   });
-  const checklist = createTaskChecklist({
+  const bodyWrites = createTaskBodyWrites({
     deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId,
     call: (method, params) => state.callRpc(method, params),
     refresh: () => refresh(),
@@ -248,6 +249,7 @@ export function mountTaskPage(host, options) {
       if (state.disposed) return;
       if (pending) checklistFocus = checklistFieldSnapshot();
       syncChecklist();
+      bodyEditor.sync();
       if (!pending) restoreChecklistFocus();
     },
     onFailure: (error) => {
@@ -255,6 +257,12 @@ export function mountTaskPage(host, options) {
       if (error?.code === "stale_body") notifyError("This task changed elsewhere; reloaded it.");
       else notifyError("Could not save this checklist", messageOf(error));
     },
+  });
+  const bodyEditor = createTaskBodyEditor(host, {
+    readBody: () => state.task?.body,
+    supported: () => state.checklistSupported,
+    busy: bodyWrites.busy,
+    save: bodyWrites.save,
   });
   const commentDraft = watchUiState(uiAddress({
     deviceId: state.deviceId,
@@ -415,7 +423,7 @@ export function mountTaskPage(host, options) {
    *  agent's state does, a draft write comes back through the cache on every
    *  pause in typing, and a part stood up again under the reader takes their
    *  caret, and the height of every picture in it, with it (#153). */
-  const held = { main: new Map(), rail: new Map(), timeline: new Map(), comments: new Map() };
+  const held = { main: new Map(), body: new Map(), rail: new Map(), timeline: new Map(), comments: new Map() };
   /** Whether the host holds the task page's frame, or something else (the
    *  missing notice, or nothing yet). */
   let framed = false;
@@ -651,6 +659,7 @@ export function mountTaskPage(host, options) {
     }
     patchParts(host.querySelector(".task-rail"), held.rail, parts.rail).forEach((name) => painted.add(name));
     if (reviewTemplate) patchParts(host.querySelector('[data-review-task-composer]'), held.comments, parts.comments).forEach((name) => painted.add(name));
+    patchBody(main, parts.body, painted);
     if (patchTimeline(parts.timeline, painted.has("timeline"))) painted.add("timeline");
     wire(painted);
     syncCommentBox();
@@ -659,6 +668,16 @@ export function mountTaskPage(host, options) {
     syncSubtasks();
     subtaskAsks.sync(state.task);
     restoreField(typing);
+  }
+
+  function patchBody(main, parts, painted) {
+    if (painted.has("body")) {
+      held.body.clear();
+      bodyEditor.wire();
+    }
+    const preview = main.querySelector("[data-task-body-preview]");
+    if (patchParts(preview, held.body, parts).length) painted.add("body-preview");
+    bodyEditor.sync();
   }
 
   /** The Sub-tasks section (#1228): kept, and told the cached detail and the
@@ -924,6 +943,7 @@ export function mountTaskPage(host, options) {
     if (state.disposed) return;
     state.checklistSupported = supported;
     syncChecklist();
+    bodyEditor.sync();
   });
 
   // Review metadata has its own cache record. Repaint only the timeline rows
@@ -1041,7 +1061,7 @@ export function mountTaskPage(host, options) {
     const reservation = reserveRepairRead(authority, demand.repairKey);
     try {
       const [checklistBasis, detailBasis, contentRead] = await Promise.all([
-        checklist.readBasis(), captureTaskDetailRead(state.deviceId, state.projectId, state.taskId),
+        bodyWrites.readBasis(), captureTaskDetailRead(state.deviceId, state.projectId, state.taskId),
         captureTaskContentRead(taskAddress(state.deviceId, state.projectId, state.taskId), { revalidate: "full" }),
       ]);
       if (!acceptsTaskReadDispatch(authority, demand)) return;
@@ -1050,7 +1070,7 @@ export function mountTaskPage(host, options) {
       const answer = request.answer;
       // The pull is a writer. The subscription above owns the read and paint.
       await writeTaskRecord(state.deviceId, state.projectId, state.taskId, taskDetailRecord(answer), {
-        accept: (held) => request.accept() && checklist.acceptsRead(checklistBasis, held)
+        accept: (held) => request.accept() && bodyWrites.acceptsRead(checklistBasis, held)
           && !scopedSyncOwns(state.deviceId, taskSyncScope(state.taskId)),
         detailBasis, contentRead, onOrdinaryDeferred: () => deferTaskRead(authority),
       });
@@ -1457,8 +1477,8 @@ export function mountTaskPage(host, options) {
     if (painted.has("composer")) wireComposer();
     if (painted.has("review")) wireReview();
     if (painted.has("timeline")) wireReviewComments();
-    if (painted.has("body")) wireChecklist();
-    if (["body", "attachments", "timeline"].some((part) => painted.has(part))) wireAttachments();
+    if (painted.has("body-preview")) wireChecklist();
+    if (["body-preview", "attachments", "timeline"].some((part) => painted.has(part))) wireAttachments();
   }
 
   function wireChecklist() {
@@ -1466,7 +1486,7 @@ export function mountTaskPage(host, options) {
       input.onchange = async () => {
         const source = state.task.body;
         const checked = input.checked;
-        const saved = await checklist.press(Number(input.dataset.taskIndex), checked, source);
+        const saved = await bodyWrites.press(Number(input.dataset.taskIndex), checked, source);
         // A refusal before the optimistic cache write leaves this node in
         // place. Restore its native tick too, without touching a newer body.
         if (!saved && input.isConnected && state.task?.body === source) input.checked = !checked;
@@ -1477,7 +1497,7 @@ export function mountTaskPage(host, options) {
 
   function syncChecklist() {
     host.querySelectorAll('.task-page-body input[data-task-index]').forEach((input) => {
-      input.disabled = !state.checklistSupported || checklist.busy();
+      input.disabled = !state.checklistSupported || bodyWrites.busy();
     });
   }
 
@@ -1590,7 +1610,8 @@ export function mountTaskPage(host, options) {
       releaseSyncTask();
       stopHeadMeasurement();
       replyNavigation.dispose();
-      checklist.dispose();
+      bodyWrites.dispose();
+      bodyEditor.dispose();
       waitingEditor?.dispose();
       subtaskAsks.dispose();
       waitingOnSupportWatcher();

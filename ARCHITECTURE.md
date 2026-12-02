@@ -5768,22 +5768,22 @@ push content or chip markup.
   omitted history. An unavailable history read preserves the cursor.
 - **Optimistic writes** also go into the cache first, and the push that follows
   confirms them.
-  Task body checklist changes (#347, `spa/src/core/taskChecklist.js`) rewrite
-  only the checked character of a marker identified by the markdown renderer,
-  then save through `tasks.update` with the original body's SHA-256 digest as
-  `expected_body_hash`. The bridge checks the exact saved bytes under its app
-  lock and refuses a changed body with `stale_body`, preserving edits from
-  other devices and agents. The greeting's `tasks.bodyPrecondition` is cached
-  in `taskChecklistSupport.js`; body boxes enable only when that cached fact
-  says the bridge supports safe ticks. The device caller gates dispatch on the
-  current greeting too. Saves run one
-  at a time; a per-task Web Lock orders saves and the brief pre-read cache
-  snapshot across tabs, with a shared queue for mounts in the same tab when
-  Locks are unavailable. A refusal conditionally restores that body while retaining newer
-  fields and timeline entries. Reads begun before or during a save cannot undo
-  its optimistic copy, with authority and the pre-read body checked inside the cache transaction;
-  a read after the save or refusal confirms the current server body. A refusal
-  never retries the stale body. Checkboxes elsewhere are disabled.
+  Edit body and checklist ticks share `spa/src/core/taskBodyWrites.js`. Ticks
+  rewrite only the checked character of a marker identified by the markdown
+  renderer. Both save through `tasks.update` with the original cached body's
+  SHA-256 digest as `expected_body_hash`. The editor keeps the draft on refusal
+  and asks the user to choose the new cached base after a conflict.
+  The bridge checks the exact saved bytes under its app lock and refuses a
+  changed body with `stale_body`, preserving edits from other devices and agents.
+  The editor and body checkboxes use the greeting capability cached by
+  `taskChecklistSupport.js`. The device caller also checks the current greeting
+  at dispatch. A per-task Web Lock orders saves and the brief pre-read cache
+  snapshot across tabs. A shared queue orders same-tab mounts when Locks are
+  unavailable. A refusal conditionally restores the prior body and retains
+  newer fields and timeline entries. Each read checks authority and its pre-read
+  body inside the cache transaction to protect pending edits. A read after the
+  save or refusal confirms the current server body. After a refusal, another save
+  requires user action. Checkboxes elsewhere are disabled.
 - **A reconnect keeps the route** (#170). The gate (`spa/src/views/gate.js`)
   hands the app back through `renderUnlessStanding()` in `spa/src/app.js`,
   which leaves the page in `#root` as it is (nodes, scroll, focus) when it was

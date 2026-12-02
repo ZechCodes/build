@@ -541,6 +541,11 @@
 }
 .task-page-body.empty { color:var(--dim); font-style:italic; }
 
+.task-body-editor > :not([hidden]) { margin:0 0 8px; }
+.task-body-editor textarea { display:block; }
+.task-body-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; margin-top:8px; }
+.task-body-error { margin:8px 0 0; color:var(--red); font-size:12px; }
+
 .task-timeline { list-style:none; margin:0 0 18px; padding:0; display:flex; flex-direction:column; gap:10px; }
 .task-entry { display:flex; align-items:flex-start; gap:9px; }
 .task-avatar {

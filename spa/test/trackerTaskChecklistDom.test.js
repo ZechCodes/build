@@ -2,11 +2,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { createHash, webcrypto } from "node:crypto";
+import { fakeSession } from "./deviceSessionFixture.js";
 import { columns, comment, task as wireTask } from "./trackerWireFixture.js";
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
 
 let watchers = [];
-vi.mock("../src/core/changeEvents.js", () => ({
+vi.mock("../src/core/changeEvents.js", async (original) => ({
+  ...await original(),
   onBridgeGreeted: () => () => {},
   bridgeCapabilities: () => ({ changes: { subscriptions: true, kinds: ["tasks"] }, tasks: { waitingOn: true } }),
   watchChanges: (registration) => {
@@ -29,7 +31,7 @@ vi.mock("../src/core/notify.js", () => ({ notifyError: (...args) => notifyError(
 const DEVICE = "dev-347";
 const PROJECT = "proj-1";
 const TASK = "task-347";
-const BODY = "Release\r\n\r\n- [ ] **Verify**\r\n- [X] Publish\r\n\r\n```md\r\n- [ ] Example\r\n```";
+const BODY = "Release 🚀\r\n\r\n- [ ] **Verify**\r\n- [X] Publish\r\n\r\n```md\r\n- [ ] Example\r\n```";
 const AFTER = BODY.replace("[ ] **Verify**", "[x] **Verify**");
 const hash = (body) => createHash("sha256").update(body).digest("hex");
 let host, page, cache, call, saved, reads, writes;
@@ -218,10 +220,12 @@ it("keeps cached checklists disabled until safe body writes are advertised", asy
   await rememberTaskChecklistSupport(DEVICE, { tasks: {} });
   await mount();
   expect(box().disabled).toBe(true);
+  expect(editBody().hidden).toBe(true);
   box().click();
   expect(writes).toHaveLength(0);
   await rememberTaskChecklistSupport(DEVICE, { tasks: { bodyPrecondition: true } });
   await vi.waitFor(() => expect(box().disabled).toBe(false));
+  expect(editBody().hidden).toBe(false);
 });
 
 it("keeps checkbox focus after an immediate save and its later cache repaint", async () => {
@@ -347,4 +351,133 @@ it("refreshes the timeline after an edge mutation fences out the push-triggered 
   await vi.waitFor(async () => expect((await cached()).timeline).toEqual(freshTimeline));
   await vi.waitFor(() => expect(host.textContent).toContain("New timeline after removing prerequisite"));
   expect(notifyError).not.toHaveBeenCalled();
+});
+
+
+const editBody = () => host.querySelector("[data-task-body-edit]");
+const bodyDraft = () => host.querySelector("[data-task-body-draft]");
+const saveBody = () => host.querySelector("[data-task-body-save]");
+const cancelBody = () => host.querySelector("[data-task-body-cancel]");
+const bodyError = () => host.querySelector("[data-task-body-error]");
+function typeBody(text) {
+  bodyDraft().value = text;
+  bodyDraft().dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+it("edits from the cached task, cancels without writing, then paints a save before the reply", async () => {
+  await mount();
+  editBody().click();
+  expect(bodyDraft().value).toBe(BODY.replaceAll("\r\n", "\n"));
+  expect(document.activeElement).toBe(bodyDraft());
+  expect(saveBody().disabled).toBe(true);
+  typeBody("Discard this draft");
+  cancelBody().click();
+  expect(bodyDraft().value).toBe("");
+  expect(document.activeElement).toBe(editBody());
+  expect(writes).toHaveLength(0);
+  expect((await cached()).task.body).toBe(BODY);
+
+  editBody().click();
+  const edited = "Updated 🚀\n\n- [ ] Release";
+  typeBody(edited);
+  saveBody().click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].params).toEqual({ task_id: TASK, body: edited, expected_body_hash: hash(BODY) });
+  expect((await cached()).task.body).toBe(edited);
+  await vi.waitFor(() => expect(host.querySelector(".task-page-body").textContent).toContain("Updated 🚀"));
+  expect(saveBody().disabled).toBe(true);
+  expect(box().disabled).toBe(true);
+  writes[0].resolve({ task: wire(edited).task });
+  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
+
+  box().click();
+  await vi.waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1].params).toEqual({ task_id: TASK, body: "Updated 🚀\n\n- [x] Release", expected_body_hash: hash(edited) });
+  writes[1].resolve({ task: wire(writes[1].params.body).task });
+  await vi.waitFor(() => expect(box().disabled).toBe(false));
+});
+
+it("rolls back a stale save, retains the draft through refresh and requires an explicit new base", async () => {
+  await mount();
+  await vi.waitFor(() => expect(reads).toHaveLength(1));
+  editBody().click();
+  const draft = "My local changes", remote = "Newer body from another device";
+  typeBody(draft);
+  saveBody().click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  writes[0].reject(Object.assign(new Error("stale body"), { code: "stale_body" }));
+  await vi.waitFor(() => expect(bodyError().hidden).toBe(false));
+  expect((await cached()).task.body).toBe(BODY);
+  const field = bodyDraft();
+  expect(field.value).toBe(draft);
+  reads[0].resolve(saved);
+  await vi.waitFor(() => expect(reads).toHaveLength(2));
+  reads[1].resolve(wire(remote));
+  await vi.waitFor(() => expect(host.querySelector(".task-page-body").textContent).toContain(remote));
+  expect(bodyDraft()).toBe(field);
+  expect(field.value).toBe(draft);
+  expect(saveBody().disabled).toBe(true);
+  host.querySelector("[data-task-body-rebase]").click();
+  expect(bodyDraft().value).toBe(draft);
+  saveBody().click();
+  await vi.waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1].params).toEqual({ task_id: TASK, body: draft, expected_body_hash: hash(remote) });
+  writes[1].resolve({ task: wire(draft).task });
+  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
+});
+
+it("keeps the draft and restores the cached body when the current greeting has downgraded", async () => {
+  const { adoptDeviceSession, adoptBridgeSelection, resetDeviceContexts } = await import("../src/core/deviceContexts.js");
+  const bridge = fakeSession(DEVICE);
+  const context = adoptDeviceSession(bridge);
+  adoptBridgeSelection(context, { version: "3.9.0", unsupported: null }, { capabilities: { tasks: {} } });
+  const fixtureCall = call.getMockImplementation();
+  call.mockImplementation((method, params) => method === "tasks.update"
+    ? context.rpc(method, params)
+    : fixtureCall(method, params));
+  try {
+    await mount();
+    editBody().click();
+    typeBody("Draft survives downgrade");
+    saveBody().click();
+    await vi.waitFor(() => expect(bodyError().textContent).toContain("Update this device's bridge"));
+    expect((await cached()).task.body).toBe(BODY);
+    expect(bodyDraft().value).toBe("Draft survives downgrade");
+    expect(bridge.call).not.toHaveBeenCalled();
+  } finally {
+    resetDeviceContexts();
+  }
+});
+
+it("can clear the body", async () => {
+  await mount();
+  editBody().click();
+  typeBody("");
+  saveBody().click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].params).toEqual({ task_id: TASK, body: "", expected_body_hash: hash(BODY) });
+  expect((await cached()).task.body).toBe("");
+  writes[0].resolve({ task: wire("").task });
+  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
+  expect(host.querySelector(".task-page-body").textContent).toBe("No description.");
+});
+
+
+it("edits a review task inside its description and keeps the disclosure open", async () => {
+  const review = { ...saved, task: { ...saved.task, review_summary: { status: "open" } } };
+  await cache.writeTaskRecord(DEVICE, PROJECT, TASK, review);
+  await mount();
+  const description = host.querySelector(".task-review-description");
+  expect(description.open).toBe(false);
+  description.querySelector("summary").click();
+  expect(description.open).toBe(true);
+  editBody().click();
+  expect(description.contains(bodyDraft())).toBe(true);
+  typeBody("Review description updated");
+  saveBody().click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  await vi.waitFor(() => expect(description.querySelector(".task-page-body").textContent).toContain("Review description updated"));
+  expect(description.open).toBe(true);
+  writes[0].resolve({ task: { ...review.task, body: "Review description updated" } });
+  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
 });

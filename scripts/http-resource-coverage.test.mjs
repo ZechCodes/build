@@ -380,7 +380,7 @@ const sourceFingerprintParts = {
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["fdd83b7c", "ff47f7f7", "8fd4ebed", "ebf89dab", "257e322d", "934f3215", "b95d426d", "b042b271"],
+  "core/deviceContexts.js": ["1d780dd9", "d55ad7a9", "83325404", "44a99358", "26bebd68", "59bccdcd", "2ab033fc", "1c82c510"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   "core/directoryRail.js": ["98080c38", "f2152285", "3e025868", "10652120", "d12c8ead", "cfa571c6", "6c3476c8", "b6b56ef2"],
   "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
@@ -461,7 +461,7 @@ const sourceFingerprintParts = {
   "core/syncTaskPhases.js": ["594c72ca", "cff8fa97", "cce40760", "49a7754d", "5eab461d", "41cd2789", "92bf5cfb", "0d28ab42"],
   "core/taskAggregateReads.js": ["145d7d37", "d5b65ef2", "fca15f4d", "c61a586c", "f62233a0", "b8b309eb", "4a69f9d4", "8575b030"],
   "core/taskAttachmentBodies.js": ["7acfa90a", "4413c7df", "89207db8", "07fa4c16", "b21cc95f", "dc3bf412", "eb0c14de", "671d3006"],
-  "core/taskChecklist.js": ["405a6444", "8132e330", "6ff6c056", "a1e71101", "3bdd9028", "a42eae55", "d6ebaf5b", "952f8a34"],
+  "core/taskBodyWrites.js": ["6b71897e", "a1dd12a4", "c5ca24f6", "b753187d", "0864e044", "a9ae3f8b", "0ca69047", "2d449fc8"],
   "core/taskComposer.js": ["4a4ef3e2", "c83377d2", "2f4cab4f", "8db75231", "a051d72d", "e87de8cf", "9c6cfcd3", "aa9326ef"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
@@ -491,7 +491,7 @@ const sourceFingerprintParts = {
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
-  "core/trackerTaskPage.js": ["951a2940", "2e5667f1", "7fe95d6d", "c4dc7c35", "bdd5fa65", "c9af99a1", "773ec5c9", "f9f2d247"],
+  "core/trackerTaskPage.js": ["09da269c", "1df78c93", "58675c8e", "f141b80b", "180eb55d", "f5875e99", "d03e7d6a", "e1cf48cf"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["1fce19a1", "c4a12a1f", "20dc535c", "25d7f590", "a69f7308", "4996eb21", "db55f5e5", "022a169f"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -764,7 +764,7 @@ const dynamicSites = {
   "core/taskAggregateReads.js": [
     "callRpc ( contract . method )"
   ],
-  "core/taskChecklist.js": [
+  "core/taskBodyWrites.js": [
     "producer `build.taskChecklist:${JSON.stringify([deviceId, projectId, taskId])}`"
   ],
   // taskCountReaderRuntime.js:31 forwards createTaskAggregateReader calls to tasks.counts.

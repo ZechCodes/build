@@ -15,17 +15,19 @@ export const LAYOUT_ROWS = [
 const body = readFileSync(fileURLToPath(new URL("../../index.html", import.meta.url)), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1];
 
+export const inboxLayoutModules = {
+  app: "src/appState.js", cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
+  feed: "src/core/taskFeed.js", rail: "src/core/inboxShell.js", inbox: "src/core/inboxView.js",
+  contexts: "src/core/deviceContexts.js", theme: "src/core/theme.js",
+};
+
 /** A mounted production rail fed entirely by local records. Its fake device
  * session answers no transport, account or bridge and records only row opens. */
 export async function mountInboxLayout(page, basePath, { captures = false, environments = false, theme = "light" } = {}) {
   await page.clock.setFixedTime(LAYOUT_NOW);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, body, { basePath });
-  await loadBrowserModules(page, {
-    app: "src/appState.js", cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
-    feed: "src/core/taskFeed.js", rail: "src/core/inboxShell.js", inbox: "src/core/inboxView.js",
-    contexts: "src/core/deviceContexts.js", theme: "src/core/theme.js",
-  }, basePath);
+  await loadBrowserModules(page, inboxLayoutModules, basePath);
   await page.evaluate(async ({ deviceId, captures, environments, theme }) => {
     const { app, cache, tracker, feed, rail, inbox, contexts } = window.__layoutModules;
     Object.assign(app.App, { route: { name: "inbox" }, devices: [{ id: deviceId, name: "This computer" }],

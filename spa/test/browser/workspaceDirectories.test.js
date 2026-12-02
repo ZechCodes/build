@@ -2,16 +2,23 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
+const workspaceModules = {
+  app: "src/app.js", view: "src/views/workspaceView.js", cache: "src/core/localCache.js",
+  feed: "src/core/taskFeed.js", contexts: "src/core/deviceContexts.js", settings: "src/sheets/workspaceSettings.js",
+};
+
 let session;
-beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); });
+beforeAll(async () => {
+  session = await openLayoutSession({
+    plugins: [deviceShim],
+    moduleGroups: [Object.values(workspaceModules)],
+  });
+});
 afterAll(async () => { await session?.close(); });
 
 async function mountWorkspace(page, basePath, tab, directories = null) {
   await mountLayout(page, '<div id="dir-rail"></div><main id="root"></main><div id="console">Kept console</div><div id="scrim"><div id="sheet"></div></div>', { basePath });
-  await loadBrowserModules(page, {
-    app: "src/app.js", view: "src/views/workspaceView.js", cache: "src/core/localCache.js",
-    feed: "src/core/taskFeed.js", contexts: "src/core/deviceContexts.js", settings: "src/sheets/workspaceSettings.js",
-  }, basePath);
+  await loadBrowserModules(page, workspaceModules, basePath);
   await page.evaluate(async ({ tab, directories }) => {
     const { app, view, cache, feed, contexts } = window.__layoutModules;
     const deviceId = "directory-refresh";

@@ -179,6 +179,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     }
   };
 
+  const taskSecretRoute = opening.transport.operation_ids.includes("tasks_secretDetail");
   const rawCall = (method, params, options) => {
     try { check(); } catch (error) { return Promise.reject(error); }
     if (method !== "session.hello") return wireCall(method, params, options);
@@ -203,7 +204,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       return adapter.call(method, params, options);
     },
     installAdapter(selection, options) {
-      adapter = selection && !selection.unsupported ? selection.create(rawCall, options) : null;
+      adapter = selection && !selection.unsupported ? selection.create(rawCall, { ...options, taskSecretRoute }) : null;
       gateRelease(); return adapter;
     },
     adapter: () => adapter,

@@ -1,17 +1,11 @@
+import { authenticatedAccountId as writeAccountId } from "./accountIdentity.js";
 import { createWriteOperationCache } from "./writeOperationCache.js";
 import { createWriteOperationService } from "./writeOperations.js";
 import { normalizeAckEffects, normalizeIntentEffects } from "./writeOperationEffects.js";
 import { refreshWriteOperation } from "./writeOperationRefresh.js";
 
 const services = new Map();
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** Identity comes from the authenticated document, never storage or the URL.
- * A development shell or signed-out page has no authority over pending writes. */
-export function writeAccountId() {
-  const value = globalThis.document?.querySelector('meta[name="build-account-id"]')?.content;
-  return UUID.test(value || "") ? value.toLowerCase() : null;
-}
+export { writeAccountId };
 
 export function deviceWriteOperations(deviceId) {
   const accountId = writeAccountId();

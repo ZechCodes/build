@@ -124,3 +124,17 @@ descriptors validate before snapshot publication; malformed later pages and
 filtered ID/request lookups reject without changing the retained metadata.
 `secretMetadataCache.test.js` reproduces all five cases before the fix and passes
 afterward. The expiry qualification remains unchanged; the score is 100/100.
+
+### Task secret staging evidence (#1287)
+
+**Slice score: 100/100 (5/5 staging controls).** The task read and submit
+checks use fixtures. Integrated task binding and historical chip controls are
+qualified in the later slices.
+
+| Control | Evidence |
+| --- | --- |
+| Project-only scope, masked input, and wipe on close and submit | `secretComposer.test.js` and `secretComposerLayout.test.js` exercise the task modal without a conversation rail, including a forged environment preselection. |
+| Complete cached support and current dispatch authority | `taskSecretSupport.test.js` checks every required capability, the metadata event, cached offline paint, and refusal after a downgrade or scope change. Body, prerequisites, and placement checks still apply. `httpSession.test.js` requires the mounted read operation and a complete greeting on HTTPS. |
+| Paired-device sealing and metadata-only persistence | `taskSecretSealedUpload.test.js` opens a production-sealed synthetic upload for each target against the exact paired key and context. `taskSecretDrafts.test.js` spies on the RPC boundary, IndexedDB, Web Storage and BroadcastChannel, and injects both markers to verify the leak assertions fail. `taskSecretSupport.test.js` verifies that even a greeting that advertises generic write acknowledgments cannot send uploads through that adapter. |
+| Recovery and isolation (100/100) | `taskSecretDrafts.test.js` changes the account, device, project, task, form and draft during sealing and verifies zero dispatch. It recovers an accepted stage after reload by exact request and stage. A complete empty lookup after an offline upload frees the name and slot for explicit restaging with a new request ID and performs no upload. Incomplete or mismatched pages keep the pending row. The suite also replays a pending staged revocation by operation ID. |
+| Separate project metadata coverage | `taskSecretMetadataCache.test.js` checks account isolation, a project hint renewing both cache modes, preservation on a legacy response, and refusal to publish data from a superseded greeting. |

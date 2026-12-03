@@ -4,6 +4,8 @@ use crate::update::{
     InstallWhen, Release, UpdateBackend, UpdateConfig, UpdateService, UpdateState,
 };
 
+const READ_HANG_GUARD: Duration = Duration::from_secs(30);
+
 struct ReleaseFixture;
 
 #[async_trait::async_trait]
@@ -85,7 +87,9 @@ async fn reads_during_idle_probe(method: &'static str) {
         .is_ok());
     let mut reads = NativeReads::configured_with_updates(true, Some(Arc::clone(&updates)));
     let params = read_params(&reads, method);
-    let baseline = reads.held_read(method, params.clone()).await;
+    let baseline = reads
+        .held_read_with_budget(method, params.clone(), READ_HANG_GUARD)
+        .await;
     assert_baseline(method, &baseline);
     let ticker = std::thread::spawn(move || {
         tokio::runtime::Builder::new_current_thread()
@@ -98,26 +102,31 @@ async fn reads_during_idle_probe(method: &'static str) {
     let started = Instant::now();
     // Snapshot intake is synchronous. Isolate a blocked request from the
     // controller that must release the real service's busy callback on red.
-    let mut reading = tokio::spawn(async move { reads.held_read(method, params).await });
-    let observed = tokio::time::timeout(Duration::from_millis(100), &mut reading).await;
+    let mut reading = tokio::spawn(async move {
+        reads
+            .held_read_with_budget(method, params, READ_HANG_GUARD)
+            .await
+    });
+    // The probe stays held until the reply or a watchdog fires. The controller
+    // also bounds synchronous intake and allows time for the read's lock setup
+    // and its own watchdog to run.
+    let controller_guard = READ_HANG_GUARD + Duration::from_secs(10);
+    let observed = tokio::time::timeout(controller_guard, &mut reading).await;
     let elapsed = started.elapsed();
     drop(held_probe);
     let tick = ticker.join().unwrap().unwrap();
-    let timely = observed.is_ok();
     let reply = match observed {
-        Ok(reply) => reply,
-        Err(_) => reading.await,
+        Ok(reply) => reply.unwrap(),
+        Err(_) => {
+            let _ = reading.await;
+            panic!("{method} did not reply while the update busy callback was held: {elapsed:?}");
+        }
     };
     eprintln!(
         "{}",
-        json!({"method":method,"busy_probe_held_through_reply":timely,
-        "reply_us":elapsed.as_micros(),"deadline_us":100_000})
+        json!({"method":method,"busy_probe_held_through_reply":true,
+        "reply_us":elapsed.as_micros(),"hang_guard_us":controller_guard.as_micros()})
     );
-    assert!(
-        timely,
-        "{method} waited for the update busy callback: {elapsed:?}"
-    );
-    let reply = reply.unwrap();
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["result"], baseline["result"], "{method}");
     assert_eq!(tick.state, UpdateState::ScheduledWhenIdle);

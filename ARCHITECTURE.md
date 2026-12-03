@@ -1712,8 +1712,9 @@ and assignment. The public verbs still follow the ordinary receipt-free path.
 Schema 29 stores immutable task stages for new bodies, existing bodies, and
 comments. The task binding relation records the canonical project, final task
 and optional comment, ordinal, operation ID, and frozen descriptor. The
-binding is unique by secret ID. Foreign keys enforce comment ownership and
-indexes support owner reads and retirement. A task with bindings cannot
+binding is unique by secret ID. Each owner has ten distinct ordinal slots
+across all claims. Foreign keys enforce comment ownership and indexes support
+owner reads and retirement. A task with bindings cannot
 change projects. Trusted callers write the stage, claim, or revocation using
 the existing FULL writer. Task claims namespace the original operation UUID
 by device and creator kind/key. Thread claims retain their original operation
@@ -1724,7 +1725,8 @@ column null and retain the canonical agent ID, generation and incarnation.
 A versioned creator key binds the agent and generation into the existing
 vault AAD field. Task lifecycle audit rows retain the actual stage, attachment,
 or revocation actor and leave thread-specific columns null. User revocation
-appends a separate fact with its own actor. The schema transaction copies
+appends a separate fact with its own actor and uses the durable clock
+high-water during rollback. The schema transaction copies
 legacy rows by name, preserves the audit sequence high-water and leaves the
 vault files untouched. Public admission, tracker integration and task release
 are subsequent slices.

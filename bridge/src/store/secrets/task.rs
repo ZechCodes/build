@@ -324,6 +324,12 @@ pub fn revoke_task_secret_in(
     if record.record.revoked_at.is_some() {
         return Ok(record);
     }
+    // Safety revokes use the effective clock even during wall-clock rollback.
+    let latest_lifecycle_at = record
+        .record
+        .attached_at
+        .unwrap_or(record.record.created_at);
+    let (_, now) = super::clock_observe_in(tx, now.max(latest_lifecycle_at))?;
     let changed = tx.execute(
         "UPDATE secret_records SET revoked_at=?2,revocation_reason='revoked',revision=revision+1
          WHERE id=?1 AND revoked_at IS NULL",

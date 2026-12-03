@@ -184,6 +184,12 @@ WHEN OLD.project_key!=NEW.project_key AND EXISTS (
 BEGIN SELECT RAISE(ABORT,'task with secrets cannot change projects'); END;
 ";
 
+// Ten legal ordinals per owner, including task bodies with a NULL comment ID.
+const OWNER_ORDINALS: &str = "
+CREATE UNIQUE INDEX IF NOT EXISTS secret_task_bindings_owner_ordinal
+    ON secret_task_bindings(task_id, ifnull(comment_id,''), ordinal);
+";
+
 fn needs_upgrade(connection: &Connection) -> rusqlite::Result<bool> {
     for (table, column) in [
         ("secret_records", "stage_kind"),
@@ -198,9 +204,13 @@ fn needs_upgrade(connection: &Connection) -> rusqlite::Result<bool> {
 }
 
 pub(super) fn upgrade(connection: &Connection) -> rusqlite::Result<()> {
-    if !needs_upgrade(connection)? {
-        return Ok(());
+    if needs_upgrade(connection)? {
+        rebuild_tables(connection)?;
     }
+    connection.execute_batch(OWNER_ORDINALS)
+}
+
+fn rebuild_tables(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch("DROP TRIGGER IF EXISTS secret_records_prune_lifecycle_audit;")?;
     if !has_column(connection, "secret_records", "stage_kind")? {
         connection.execute_batch(

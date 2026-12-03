@@ -8,5 +8,12 @@ export const PROJECT_SETTINGS_SECTIONS = new Map([
   ["lifecycle", "Project lifecycle"],
 ]);
 
+export const projectSettingsRoute = (deviceId, projectId) => ({
+  name: "project", deviceId, projectId, tab: PROJECT_SETTINGS,
+});
+
+export const projectSettingsLinkId = (deviceId, projectId) =>
+  `project-settings-${encodeURIComponent(deviceId)}/${encodeURIComponent(projectId)}`;
+
 export const projectSettingsSection = (section) => PROJECT_SETTINGS_SECTIONS.has(section) ? section : "general";
 export const isProjectSettings = (route) => route?.name === "project" && route.tab === PROJECT_SETTINGS;

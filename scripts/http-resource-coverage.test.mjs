@@ -324,7 +324,7 @@ const sourceFingerprintParts = {
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
-  "app.js": ["cb2b2229", "f96ad054", "9ff9bc6b", "565f86b7", "dedb419f", "6991bc11", "1c5e2a36", "53d97aa0"],
+  "app.js": ["8bb09c3f", "b70aeadc", "7ad5af21", "87dd239a", "966dbfca", "d4353eb9", "78efaecf", "c40ba4fb"],
   "appState.js": ["7133f08b", "ca8bfbc3", "d77d2960", "e6ce182d", "ecb4a898", "6dbd0056", "dfd70020", "b077675b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
@@ -382,7 +382,7 @@ const sourceFingerprintParts = {
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
   "core/deviceContexts.js": ["1d780dd9", "d55ad7a9", "83325404", "44a99358", "26bebd68", "59bccdcd", "2ab033fc", "1c82c510"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
-  "core/directoryRail.js": ["e4a48410", "eea87bcc", "869d33ae", "610d7b75", "4b7106f0", "299ac866", "3af02dde", "e1a2f27c"],
+  "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
   "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
   "core/fileDownload.js": ["e53778d8", "5f5c1cd3", "b3911bd3", "f6077ecf", "e0ca80d7", "a7c15c52", "6a9e47fb", "0a3df067"],
   "core/filesUploadActions.js": ["72ef10e6", "10f4e66d", "ded89a47", "f87d5613", "04552a89", "b07cd18c", "e5d0e144", "7e577de7"],
@@ -452,7 +452,7 @@ const sourceFingerprintParts = {
   "core/sessionRpc.js": ["11569cd1", "0840b413", "9f5e3cca", "af2c8f93", "9da0933e", "35717c2d", "41d6f18b", "2a893133"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
-  "core/shell.js": ["8bb52077", "4b904b41", "6c6e7671", "487d9bc1", "c3c7af0a", "b4a173f2", "743a43b2", "2d8a3f30"],
+  "core/shell.js": ["6950f9ff", "47bb1d3c", "04a04602", "823b46ef", "c3f30664", "47331c43", "aa5e5b69", "442e1592"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   "core/sqlReadCredits.js": ["6c9b5955", "301a1704", "ef9798df", "3853302b", "edb5b267", "872386a6", "e8e0f30f", "8689421c"],
   // #997 syncDiagnostics.js:14: the device label extends diagnostics only; RPC verb inventory is unchanged.
@@ -544,17 +544,17 @@ const sourceFingerprintParts = {
   "views/archive.js": ["6f4a7962", "88f34292", "73eafead", "5dc6229b", "5b040b7a", "09baf137", "8cbbce83", "6c83d400"],
   "views/branchView.js": ["70c29ffd", "bb5b3d73", "5e035b0d", "db7630f9", "db5f60e3", "05e6694e", "84d8115f", "5eb5b72c"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.
-  "views/deviceProjects.js": ["1a1e6df3", "03d87e50", "3c8c3e09", "d3d2ecc9", "2b9c040f", "df2d7629", "c493f430", "adcc7c93"],
+  "views/deviceProjects.js": ["09436574", "c48b5b43", "df8bb0f3", "422438aa", "0d66436d", "66611a43", "40fd56b6", "cf72f29f"],
   "views/deviceSettings.js": ["ff192f53", "496b85f6", "50f01429", "9a797f58", "443cd757", "79b5ca5f", "9ba81fbd", "aa8d1847"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
-  "views/environmentsSettings.js": ["07c1f878", "bce66ccf", "0dda0ac9", "06fbd53e", "068b7ebc", "6f8dc395", "748efa1b", "6da5ef2d"],
+  "views/environmentsSettings.js": ["08b0f804", "b07d81d8", "d68f1e0f", "7ccb1fec", "8d648af5", "4fb53bdb", "44a32a3f", "03581a20"],
   "views/files.js": ["211db034", "020a43d8", "de3dddd8", "de31eb4f", "7f8b2079", "ebe23947", "db165614", "20007ec3"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
   "views/projectLifecycle.js": ["6aad9a2e", "b91ddbdc", "834aa41d", "a7cff992", "a892f4d1", "aa41ea32", "36c9c727", "272ac78f"],
   // #1316 shares the scoped source dispatch with the routed settings section.
   "views/projectSettingsSources.js": ["8dac63f1", "842f750a", "da0c62f7", "4c0efbfe", "78e8bea5", "6f8d967c", "65ceb15c", "6607c0a3"],
-  "views/projectView.js": ["161f3941", "414da8ea", "7a9ee081", "402deba5", "a55cd2d4", "c92a563e", "3baaa583", "b2b40065"],
+  "views/projectView.js": ["05d70887", "e5032337", "85ae7932", "ed9f5a7b", "c8ad1447", "89077216", "290ba156", "b299aba4"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   "views/taskView.js": ["4b923ba1", "b951cd49", "cf886160", "2afd333d", "dd7b61bc", "40dbcdfb", "19494b00", "6f15dd58"],
   "views/workspaceView.js": ["c231dfe4", "25b9827f", "76205401", "d45022da", "20df0c39", "527894af", "d602f675", "5d5d8401"],

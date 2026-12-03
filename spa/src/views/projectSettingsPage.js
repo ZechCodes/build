@@ -16,7 +16,7 @@ import {
 } from "../core/settingsRecords.js";
 import { refreshFeed } from "../core/taskFeed.js";
 import { notifyError } from "../core/notify.js";
-import { hashFromRoute, routeFromHash } from "../core/router.js";
+import { hashFromRoute } from "../core/router.js";
 import { retainMarkup } from "../core/retainedMarkup.js";
 import { openEnvironmentSettings } from "../sheets/environmentSettings.js";
 import { projectNameHtml, renameProject } from "../sheets/projectGeneral.js";
@@ -202,13 +202,9 @@ function sectionHtml(section, project, state, rename, lifecycle) {
   return '<p class="dim">This section is coming soon.</p>';
 }
 
-async function finishProjectDeletion(route, context, origin) {
+async function finishProjectDeletion(route, context) {
   if (!context.active()) return;
-  if (App.route.projectId === route.projectId && App.route.deviceId === route.deviceId) {
-    const caller = routeFromHash(origin);
-    const deletedOrigin = caller.projectId === route.projectId && (!caller.deviceId || caller.deviceId === route.deviceId);
-    await returnAfterProjectDeletion(deletedOrigin ? { name: "inbox" } : caller);
-  }
+  await returnAfterProjectDeletion(route);
   try { await refreshFeed(context.deviceId); }
   catch (error) { notifyError("Project deleted, but refreshing the project list failed", error.message); }
 }
@@ -251,7 +247,7 @@ export function renderProjectSettings(root, route, context) {
   const lifecycle = section === "lifecycle" ? mountProjectLifecycle(host, overlay, {
     context, paint, current: () => current() && sameProjectSettings(App.route, route) && App.route.section === route.section,
     project: () => projectOf(state), support: () => state.support,
-    onDeleted: () => finishProjectDeletion(route, context, origin),
+    onDeleted: () => finishProjectDeletion(route, context),
   }) : null;
   wireFrame(host, route, state, context, rename);
   paint();

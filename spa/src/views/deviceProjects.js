@@ -10,11 +10,13 @@
 import { pullDeviceProjection } from "../core/scopedDeviceReads.js";
 import { deviceScopedSyncOwns } from "../core/scopedSyncRuntime.js";
 import { esc } from "../core/text.js";
+import { retainMarkup } from "../core/retainedMarkup.js";
 import { isolationLabel } from "../core/isolation.js";
 import { environmentSupportAddress, readEnvironmentSupport, environmentWizardSupported } from "../core/environmentSupport.js";
 import { openCreateWorkspaceWizard } from "../core/createWorkspaceWizard.js";
 import { openNewRepo } from "../sheets/newRepo.js";
-import { openProjectSettings } from "../sheets/projectSettings.js";
+import { projectSettingsLinkId, projectSettingsRoute } from "../core/projectSettingsRoute.js";
+import { hashFromRoute } from "../core/router.js";
 import { App } from "../app.js";
 import { creationCall } from "../core/inboxDevices.js";
 import { deviceProjectsAddress, projectSettingsAddress, watchSettingsRecord } from "../core/settingsRecords.js";
@@ -38,12 +40,12 @@ const projectFactsHtml = (project) =>
     ? "Folder · Git not initialized"
     : `${esc(project.base_branch)} · ${esc(isolationLabel(project.isolation_effective))}`;
 
-const projectRowHtml = (project) => `
-  <div class="projrow"><span class="pname">${esc(project.name)}</span>
+const projectRowHtml = (project, deviceId) => `
+  <div class="projrow" data-patch-key="${esc(project.project_id)}"><span class="pname">${esc(project.name)}</span>
     <span class="ppath">${esc(project.path)}</span>
     <span class="dim" style="font-size:11.5px">${projectFactsHtml(project)}</span>
     <span class="dim" style="font-size:11.5px;white-space:nowrap">${sourceCountText(project)}</span>
-    <button class="btn mini projsettings" data-id="${esc(project.project_id)}">Settings…</button></div>`;
+    <a class="btn mini projsettings" id="${esc(projectSettingsLinkId(deviceId, project.project_id))}" href="${esc(hashFromRoute(projectSettingsRoute(deviceId, project.project_id)))}">Settings…</a></div>`;
 
 const sourceCountText = (project) => {
   const count = (project.sources || []).length || 1;
@@ -71,10 +73,10 @@ async function copyProjectSettings(deviceId, projects, fence) {
 export async function mountDeviceProjects(host, { callRpc, deviceId, deviceName, onProjectCreated }) {
   const panel = host.querySelector("[data-device-projects]");
   const list = panel.querySelector("#projlist");
+  const retain = retainMarkup(list);
   const record = watchSettingsRecord(deviceProjectsAddress(deviceId), (projects) => {
     if (!panel.isConnected || !Array.isArray(projects)) return;
-    list.innerHTML = projects.map(projectRowHtml).join("") || '<div class="dim" style="font-size:13px">No projects yet.</div>';
-    wireSettings();
+    retain(projects.map(project => projectRowHtml(project, deviceId)).join("") || '<div class="dim" style="font-size:13px">No projects yet.</div>');
   }, { owner: panel });
 
   const refresh = async () => {
@@ -89,13 +91,6 @@ export async function mountDeviceProjects(host, { callRpc, deviceId, deviceName,
     } catch (error) {
       if (list.textContent.includes("loading…")) list.innerHTML = `<div class="adderr">${esc(error.message)}</div>`;
     }
-  };
-
-  const wireSettings = () => {
-    list.querySelectorAll(".projsettings").forEach((button) => {
-      button.onclick = () =>
-        openProjectSettings(button.dataset.id, { callRpc, deviceId, onDeleted: refresh });
-    });
   };
 
   let createEnvironment = false;

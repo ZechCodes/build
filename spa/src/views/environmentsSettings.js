@@ -13,7 +13,9 @@ import { watchEnvironmentSettingsProjects } from "../core/environmentSettingsPro
 import { identityDeviceLabel, rowIdentityBadgeHtml } from "../core/environmentIdentity.js";
 import { taskCountText } from "../core/taskCountText.js";
 import { esc } from "../core/text.js";
-import { openProjectSettings } from "../sheets/projectSettings.js";
+import { retainMarkup } from "../core/retainedMarkup.js";
+import { projectSettingsLinkId, projectSettingsRoute } from "../core/projectSettingsRoute.js";
+import { hashFromRoute } from "../core/router.js";
 
 import { openEnvironmentSettings } from "../sheets/environmentSettings.js";
 import { projectIsArchived, restoreEnvironmentProject } from "../core/environmentWrites.js";
@@ -39,12 +41,17 @@ function deviceTagHtml(device) {
   return label ? `<span class="dim inbox-device">${esc(label)}</span>` : "";
 }
 
+function projectSettingsLink(projectId, deviceId) {
+  const hash = hashFromRoute(projectSettingsRoute(deviceId, projectId));
+  return `<a class="btn mini projsettings" data-environment-project="${esc(projectId)}" id="${esc(projectSettingsLinkId(deviceId, projectId))}" href="${esc(hash)}">Settings…</a>`;
+}
+
 function projectHtml(project, device, countsKnown) {
   const folders = countsKnown && Array.isArray(project.added_sources) ? `+${project.added_sources.length} folders` : "";
-  return `<div class="projrow"><span class="pname">${rowIdentityBadgeHtml({ ...project, deviceId: device.id }, "project")} ${esc(project.name)} ${deviceTagHtml(device)}</span>
+  return `<div class="projrow" data-patch-key="${esc(project.project_id)}"><span class="pname">${rowIdentityBadgeHtml({ ...project, deviceId: device.id }, "project")} ${esc(project.name)} ${deviceTagHtml(device)}</span>
     <span class="dim">${folders}</span>
     <span class="dim">${countsKnown ? esc(projectCountText(project)) : ""}</span>
-    <button class="btn mini projsettings" data-environment-project="${esc(project.project_id)}">Settings…</button></div>`;
+    ${projectSettingsLink(project.project_id, device.id)}</div>`;
 }
 
 /** Count fields are authoritative only in the settings-owned project.list.
@@ -75,7 +82,7 @@ function environmentProjectsHtml(members, listing, device, error) {
 
 function environmentHtml(environment, listing, device, error, support) {
   const members = listing.rows?.filter(project => project.environment_id === environment.environment_id);
-  return `<article class="panel" data-environment="${esc(environment.environment_id)}">
+  return `<article class="panel" data-environment="${esc(environment.environment_id)}" data-patch-key="${esc(environment.environment_id)}">
     <h3>${rowIdentityBadgeHtml({ ...environment, deviceId: device.id }, "environment")} ${esc(environment.name)} ${deviceTagHtml(device)}</h3>
     ${support?.environmentRename ? `<button class="btn mini" data-environment-settings="${esc(environment.environment_id)}">Settings…</button>` : ""}
     <p class="ppath">${esc(environment.home_path)}</p>
@@ -88,8 +95,8 @@ function archivedProjectsHtml(members = [], device, support) {
   const archived = members?.filter(projectIsArchived) || [];
   if (!archived.length || !support?.archive) return "";
   return `<details data-archived-projects><summary>Archived (${archived.length})</summary>${archived.map(project =>
-    `<div class="projrow"><a href="#/device/${encodeURIComponent(device.id)}/project/${encodeURIComponent(project.project_id)}">${esc(project.name)}</a>
-    <span class="dim">Archived</span><button class="btn mini" data-environment-project="${esc(project.project_id)}">Settings…</button><button class="btn mini" data-restore-project="${esc(project.project_id)}">Restore</button><span class="adderr" role="alert"></span></div>`).join("")}</details>`;
+    `<div class="projrow" data-patch-key="${esc(project.project_id)}"><a href="#/device/${encodeURIComponent(device.id)}/project/${encodeURIComponent(project.project_id)}">${esc(project.name)}</a>
+    <span class="dim">Archived</span>${projectSettingsLink(project.project_id, device.id)}<button class="btn mini" data-restore-project="${esc(project.project_id)}">Restore</button><span class="adderr" role="alert"></span></div>`).join("")}</details>`;
 }
 
 function creationButton(action, label, environmentId = '') {
@@ -128,9 +135,10 @@ function deviceListHtml({ support, environments, projects: settingsProjects, jou
 async function mountDeviceEnvironments(host, device, active) {
   const callRpc = deviceCall(device.id);
   const state = {};
+  const retain = retainMarkup(host);
   const paint = () => {
     if (!active()) return;
-    host.innerHTML = `<h2>${esc(device.name)}</h2>${deviceListHtml(state, device)}${deviceCreationHtml(state.support)}`;
+    retain(`<h2>${esc(device.name)}</h2>${deviceListHtml(state, device)}${deviceCreationHtml(state.support)}`);
     wireCreation();
     host.querySelectorAll("[data-environment-settings]").forEach(button => {
       button.onclick = () => openEnvironmentSettings(button.dataset.environmentSettings, { callRpc, deviceId: device.id });
@@ -141,9 +149,6 @@ async function mountDeviceEnvironments(host, device, active) {
         try { await restoreEnvironmentProject(device.id, button.dataset.restoreProject, callRpc); }
         catch (error) { button.nextElementSibling.textContent = error.message; button.disabled = false; }
       };
-    });
-    host.querySelectorAll("[data-environment-project]").forEach(button => {
-      button.onclick = () => openProjectSettings(button.dataset.environmentProject, { callRpc, deviceId: device.id, onDeleted: refresh });
     });
   };
   function wireCreation() {

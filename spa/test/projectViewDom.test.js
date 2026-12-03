@@ -14,8 +14,6 @@ vi.mock("../src/core/agentRail.js", () => ({ mountAgentRail: (...args) => mountA
 
 const openCreateWorkspaceWizard = vi.fn();
 vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: (...args) => openCreateWorkspaceWizard(...args) }));
-const openProjectSettings = vi.fn();
-vi.mock("../src/sheets/projectSettings.js", () => ({ openProjectSettings: (...args) => openProjectSettings(...args) }));
 
 // The Tasks tab is its own surface with its own reads and its own push; this
 // file is about the page that holds it, so it is mocked to the handle the page
@@ -117,7 +115,6 @@ beforeEach(() => {
   mountProjectChanges.mockClear();
   readProjectFilesSupport.mockReset().mockResolvedValue(false);
   openCreateWorkspaceWizard.mockClear();
-  openProjectSettings.mockClear();
   subscribers = [];
   snapshot = { items: [], projects: [project], workspaces: [workspace("ws-1"), workspace("ws-2", { name: "docs" })], pending: [], devices: {} };
   App.viewDispose = null;
@@ -472,14 +469,10 @@ describe("the project's rail", () => {
     expect(collapseChat).not.toHaveBeenCalled();
   });
 
-  it("opens the project's settings sheet from the cog at its foot", async () => {
+  it("offers the Project settings cog on the project surface", async () => {
     await openProject();
     await flush();
-    rail().querySelector("[data-rail-settings]").click();
-    expect(openProjectSettings).toHaveBeenCalledWith(
-      "proj-1",
-      expect.objectContaining({ callRpc: expect.any(Function), deviceId: "dev-1" }),
-    );
+    expect(rail().querySelector("[data-rail-settings]")?.getAttribute("aria-label")).toBe("Project settings");
   });
 
   it("draws no project tabs in the bar", async () => {

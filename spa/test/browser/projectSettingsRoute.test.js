@@ -219,3 +219,133 @@ it("returns with browser Back to an anchored project task in the same project sh
     expect(await page.evaluate(() => location.hash)).toBe(task);
   });
 }, 30_000);
+
+it.each([
+  { width: 1280, caller: origin },
+  { width: 390, caller: "#/device/flow-device/project/p/tasks/task-7/c/comment-2?agent=project-sibling" },
+])("opens routed settings from the project cog at $width px and returns to the exact caller", async ({ width, caller }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await seedSettings(page, basePath, caller);
+    await page.locator('[data-agent="project-pin"]').waitFor();
+    const composer = page.locator(".thread-composer textarea");
+    if (width === 1280) {
+      await composer.fill("A chat draft about Docs");
+      await composer.evaluate(node => { window.__settingsComposer = node; });
+    }
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML("beforeend", '<div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>');
+      window.__settingsRail = document.querySelector(".rail-strip");
+    });
+    const cog = page.getByRole("button", { name: "Project settings", exact: true });
+    if (width < 760) await cog.tap();
+    else {
+      await cog.focus();
+      await page.keyboard.press("Enter");
+    }
+    expect(await page.evaluate(() => location.hash)).toBe(settings);
+    expect(await page.locator("#scrim").evaluate(node => node.classList.contains("show"))).toBe(false);
+    await page.getByRole("navigation", { name: "Project breadcrumb" }).getByRole("link", { name: "Cached Build" }).waitFor();
+    expect(await page.evaluate(() => window.__settingsRail === document.querySelector(".rail-strip"))).toBe(true);
+
+    await page.goBack();
+    await page.waitForFunction(hash => location.hash === hash, caller);
+    await expect.poll(() => cog.evaluate(node => node === document.activeElement)).toBe(true);
+    if (width === 1280) {
+      expect(await composer.evaluate(node => node === window.__settingsComposer)).toBe(true);
+      expect(await composer.inputValue()).toBe("A chat draft about Docs");
+      expect(await page.locator('[data-directory="docs"]').getAttribute("aria-selected")).toBe("true");
+    }
+  }, { width, height: 800, hasTouch: width < 760 });
+}, 30_000);
+
+const modalOrigins = [
+  { name: "Device Projects", hash: "#/device/flow-device/settings", row: "#projlist a.projsettings" },
+  { name: "Account Environments", hash: "#/account/environments", row: '[data-environments-device="flow-device"] [data-environment-project="p"]' },
+];
+const background = "#/device/other-device/project/p/changes?source=docs";
+
+async function openCallerPanel(page, basePath, hash) {
+  await seedSettings(page, basePath, "#/device/other-device/project/p/changes?source=code");
+  await page.locator('[data-directory="docs"]').click();
+  await page.waitForFunction(hash => location.hash === hash, background);
+  await page.evaluate(async hash => {
+    const { app, cache, router } = window.__layoutModules;
+    const call = window.__flowCall;
+    window.__flowCall = (...args) => {
+      if (args[1] === "settings.get") return { projects_dir: "/fixture" };
+      return call(...args);
+    };
+    for (const device of app.App.devices) {
+      const id = device.id;
+      const project = (await cache.readCached({ deviceId: id, entityId: "p", kind: "project-settings" })).value;
+      for (const kind of ["device-projects", "environment-settings-projects"]) {
+        await cache.writeCached({ deviceId: id, entityId: "", kind }, [project]);
+      }
+      await cache.writeCached({ deviceId: id, entityId: "", kind: "environment-support" }, { list: true, projectRename: true });
+    }
+    app.App.devices = app.App.devices.map(device => ({ ...device, status: "online" }));
+    await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);
+    document.body.insertAdjacentHTML("beforeend", '<div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>');
+    await app.go(router.routeFromHash(hash));
+  }, hash);
+}
+
+it.each(modalOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, width }))))(
+  "opens the cached project from $name at $width px, retains its environment sheet, and restores the caller on Back",
+  async ({ hash, row, width }) => {
+    await session.withPage(async ({ page, basePath }) => {
+      await openCallerPanel(page, basePath, hash);
+      const trigger = page.locator(row);
+      await trigger.click();
+      await page.waitForFunction(hash => location.hash === hash, settings);
+      const frame = page.locator("[data-settings-frame]");
+      await frame.waitFor();
+      expect(await page.locator(".settings-scrim").count()).toBe(0);
+      expect(await page.locator("#scrim.show").count()).toBe(0);
+      if (width < 760) await frame.getByRole("link", { name: "General" }).click();
+      const name = frame.getByLabel("Project name");
+      expect(await name.inputValue()).toBe("Cached Build");
+      expect(await frame.getByText("Fixture computer", { exact: true }).isVisible()).toBe(true);
+      await name.fill("Pending project name");
+      await name.evaluate(node => { window.__entryName = node; });
+
+      const environment = frame.getByRole("button", { name: "Cached Build environment" });
+      await environment.click();
+      await page.getByRole("heading", { name: "Environment settings" }).waitFor();
+      await page.getByLabel("Environment name").evaluate(node => { window.__entryEnvironment = node; });
+      const refreshes = await page.evaluate(() => window.__settingsRefreshes.length);
+      await page.evaluate(async address => {
+        const { cache } = window.__layoutModules;
+        const project = (await cache.readCached(address)).value;
+        await cache.writeCached(address, { ...project, name: "Updated cached project" });
+        await cache.writeCached({ deviceId: address.deviceId, entityId: "", kind: "environments" }, [
+          { environment_id: "env", name: "Updated environment" },
+        ]);
+      }, address);
+      await page.getByLabel("Environment name").waitFor();
+      await expect.poll(() => page.getByLabel("Environment name").inputValue()).toBe("Updated environment");
+      expect(await page.getByLabel("Environment name").evaluate(node => node === window.__entryEnvironment)).toBe(true);
+      await page.locator("#esclose").click();
+      expect(await name.evaluate(node => node === window.__entryName && node.value)).toBe("Pending project name");
+      expect(await page.evaluate(() => window.__settingsRefreshes.length)).toBe(refreshes);
+      await page.getByRole("button", { name: "Updated environment" }).click();
+      await page.getByRole("heading", { name: "Environment settings" }).waitFor();
+
+      if (width < 760) {
+        await page.goBack();
+        await page.waitForFunction(hash => location.hash === hash, settings);
+        expect(await page.locator("#scrim.show").count()).toBe(0);
+      }
+      await page.goBack();
+      await page.waitForFunction(hash => location.hash === hash, hash);
+      expect(await page.locator("#scrim.show").count()).toBe(0);
+      expect(await page.locator(".settings-scrim").count()).toBe(1);
+      await trigger.waitFor();
+      await expect.poll(() => trigger.evaluate(node => node === document.activeElement)).toBe(true);
+      await page.getByRole("button", { name: "Close settings" }).click();
+      await page.waitForFunction(hash => location.hash === hash, background);
+      expect(await page.locator(".settings-scrim").count()).toBe(0);
+      await page.locator('[data-directory="docs"]').waitFor();
+      expect(await page.locator("[data-settings-frame]").count()).toBe(0);
+    }, { width, height: 800, hasTouch: width < 760 });
+  }, 30_000);

@@ -11,9 +11,6 @@ import { columns, task } from "./trackerWireFixture.js";
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 
-const openProjectSettings = vi.fn();
-vi.mock("../src/sheets/projectSettings.js", () => ({ openProjectSettings: (...args) => openProjectSettings(...args) }));
-
 const { mountProjectRail } = await import("../src/core/projectRail.js");
 const { writeTasksRecord } = await import("../src/core/trackerCache.js");
 const { wipeCache } = await import("../src/core/localCache.js");
@@ -21,16 +18,16 @@ const { wipeCache } = await import("../src/core/localCache.js");
 const route = { name: "project", deviceId: "dev-1", projectId: "p-1" };
 const context = { deviceId: "dev-1", rpc: vi.fn() };
 
-let rail, selected;
+let rail, selected, navigate;
 const host = () => document.querySelector("#dir-rail");
 const count = () => host().querySelector("[data-tab=tasks] .dirtab-count").textContent;
 
 beforeEach(async () => {
   await wipeCache();
   document.body.innerHTML = '<nav id="dir-rail"></nav>';
-  openProjectSettings.mockClear();
+  navigate = vi.fn();
   selected = [];
-  rail = mountProjectRail(host(), { route, context, onSelect: (tab) => selected.push(tab), navigate: vi.fn() });
+  rail = mountProjectRail(host(), { route, context, onSelect: (tab) => selected.push(tab), navigate });
 });
 
 afterEach(() => rail.dispose());
@@ -86,8 +83,9 @@ describe("the project rail, wired", () => {
 
   it("opens the project's settings on the route's machine", () => {
     rail.paint("tasks");
-    host().querySelector("[data-rail-settings]").click();
-    expect(openProjectSettings).toHaveBeenCalledWith("p-1", expect.objectContaining({ callRpc: context.rpc, deviceId: "dev-1" }));
+    const cog = host().querySelector("[data-rail-settings]");
+    cog.click();
+    expect(navigate).toHaveBeenCalledWith({ name: "project", projectId: "p-1", deviceId: "dev-1", tab: "settings" }, { trigger: cog });
     expect(selected).toEqual([]);
   });
 

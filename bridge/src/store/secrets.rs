@@ -53,3 +53,6 @@ mod expiry_tests;
 
 #[cfg(test)]
 mod post_tests;
+
+#[cfg(test)]
+mod task_tests;

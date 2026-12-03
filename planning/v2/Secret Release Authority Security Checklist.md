@@ -184,3 +184,25 @@ continues to use the private launch capability and the existing CLI value
 boundary.
 
 Run `cargo test --lib -- task_grant_ task_secret_guard release_tests failed_audit_sends_only_fixed_error` and `cargo test --test secret_cli` from `bridge/`.
+
+
+## Agent task attachment identity (#1293, slice A3)
+
+**Scoped score 100/100.** All three listed identity and audit regressions passed
+in the focused `task_secret` run.
+
+The authenticated MCP session resolves the current private stage principal.
+Create and comment check the stage creator, generation and target inside the
+same tracker transaction as the attacher audit. The audit records the agent
+and session incarnation that attached the stage. Attachments leave the
+existing private release authorization in force.
+
+- `task_secret_mcp_create_comment_replay_uses_original_ids_and_authentic_audit`
+  checks agent, generation and incarnation attribution on both writers and
+  rolls back the audit when receipt insertion fails.
+- `task_secret_mcp_receipts_isolate_coordinator_and_worker_and_refuse_foreign_drafts`
+  verifies separate receipt namespaces and denies a same-project agent's stage
+  and a mismatched draft.
+- `task_secret_mcp_deferred_comment_rechecks_mcp_rotation_and_saved_generation`
+  refuses an anchored write after session replacement or a saved generation
+  change during Git validation.

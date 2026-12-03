@@ -1,14 +1,16 @@
 //! Session-bound rollout admission for MCP task-secret actions.
 
 use super::{AppState, McpConversationGeneration};
+use crate::app::read_context::IssuedCodingAddress;
 use crate::app::runtime::sessions::McpIssuer;
 use crate::mcp::{BridgeAction, McpSurface, TASK_SECRET_ATTACHMENTS, TASK_SECRET_MCP_UNAVAILABLE};
 use serde_json::{json, Value};
+use std::sync::Weak;
 
 const UNAUTHORIZED: &str = "unauthorized MCP session";
 
 pub(super) fn discover(app: &AppState, frame: &Value, enabled: bool) -> Result<Value, String> {
-    let surface = authorized_surface(app, frame)?;
+    let session = authorized_session(app, frame)?;
     if frame["discover"] != TASK_SECRET_ATTACHMENTS
         || frame.get("request").is_some()
         || frame.get("report").is_some()
@@ -20,7 +22,7 @@ pub(super) fn discover(app: &AppState, frame: &Value, enabled: bool) -> Result<V
     } else {
         &[]
     };
-    Ok(json!({ "surface": surface.as_str(), "capabilities": capabilities }))
+    Ok(json!({ "surface": session.surface.as_str(), "capabilities": capabilities }))
 }
 
 pub(super) fn guard_action(
@@ -29,21 +31,32 @@ pub(super) fn guard_action(
     generation: &McpConversationGeneration,
     action: &BridgeAction,
     enabled: bool,
-) -> Result<(), String> {
+) -> Result<Option<AuthorizedTaskSession>, String> {
     if !action.requires_task_secret_attachments() {
-        return generation.guard(app);
+        generation.guard(app)?;
+        return Ok(None);
     }
     if !enabled {
         return Err(TASK_SECRET_MCP_UNAVAILABLE.into());
     }
-    authorized_surface(app, frame)?;
-    generation.guard(app).map_err(|_| UNAUTHORIZED.into())
+    let session = authorized_session(app, frame)?;
+    if !action.allowed_on(session.surface) {
+        return Err(TASK_SECRET_MCP_UNAVAILABLE.into());
+    }
+    generation.guard(app).map_err(|_| UNAUTHORIZED)?;
+    Ok(Some(session))
+}
+
+pub(super) struct AuthorizedTaskSession {
+    issued: IssuedCodingAddress,
+    surface: McpSurface,
+    incarnation: Weak<str>,
 }
 
 /// Check the issued address against the live generation while holding the same
 /// app guard used for action dispatch. Neither frame fields nor prior replies
 /// determine the session's surface, project or authority.
-fn authorized_surface(app: &AppState, frame: &Value) -> Result<McpSurface, String> {
+fn authorized_session(app: &AppState, frame: &Value) -> Result<AuthorizedTaskSession, String> {
     let agent = frame["task_id"].as_str().ok_or(UNAUTHORIZED)?;
     let token = frame["session_token"].as_str().ok_or(UNAUTHORIZED)?;
     let authority = app.session_registry.mcp_read_authority().load();
@@ -68,5 +81,95 @@ fn authorized_surface(app: &AppState, frame: &Value) -> Result<McpSurface, Strin
     app.refuse_archived_entity(owner)
         .map_err(|_| UNAUTHORIZED)?;
     app.refuse_run_recovery(owner).map_err(|_| UNAUTHORIZED)?;
-    Ok(app.agent_mcp_surface(owner, agent))
+    Ok(AuthorizedTaskSession {
+        surface: app.agent_mcp_surface(owner, agent),
+        issued,
+        incarnation: authority.token_identity(agent).ok_or(UNAUTHORIZED)?,
+    })
+}
+
+/// Translate an action only after the per-call gate. The tracker receives the
+/// ordinary mutation together with a request fenced by this MCP installation
+/// and the committed stage principal.
+pub(super) fn prepare_write(
+    app: &AppState,
+    frame: &Value,
+    action: BridgeAction,
+    session: Option<AuthorizedTaskSession>,
+) -> Result<(BridgeAction, Option<crate::store::TaskSecretRequest>), String> {
+    use crate::store::{TaskSecretMethod, TaskSecretRequest};
+    let (method, write) = match action {
+        BridgeAction::TrackerCreateTaskWithSecrets(write) => (TaskSecretMethod::Create, write),
+        BridgeAction::TrackerCommentTaskWithSecrets(write) => (TaskSecretMethod::Comment, write),
+        action => return Ok((action, None)),
+    };
+    write.refs.validate()?;
+    let task_id = write_target(method, &write.mutation)?;
+    let mutation = serde_json::to_value(&write.mutation).expect("typed action serializes");
+    verify_mutation_fields(&frame["request"]["mutation"], &mutation)?;
+    let mut params = serde_json::to_value(&write.refs).expect("task secret refs serialize");
+    params["mutation"] = mutation;
+    if let Some(task_id) = task_id {
+        params["task_id"] = json!(task_id);
+    }
+
+    let session = session.ok_or(UNAUTHORIZED)?;
+    app.refuse_deleting_address(&session.issued.owner)
+        .map_err(|_| UNAUTHORIZED)?;
+    let authority = app.secret_release_authority();
+    let principal = authority
+        .stage_principal(&session.issued)
+        .ok_or(UNAUTHORIZED)?;
+    let key = authority
+        .stage_project_key(&principal)
+        .ok_or(UNAUTHORIZED)?;
+    let mcp = app.session_registry.mcp_read_authority();
+    let current = {
+        let principal = principal.clone();
+        let key = key.clone();
+        move || {
+            mcp.load()
+                .token_identity(&principal.agent_id)
+                .is_some_and(|token| Weak::ptr_eq(&token, &session.incarnation))
+                && authority.stage_project_key(&principal).as_ref() == Some(&key)
+        }
+    };
+    let request = TaskSecretRequest::new_agent(principal, current, key, method, params)
+        .map_err(|error| error.to_string())?;
+    Ok((*write.mutation, Some(request)))
+}
+
+fn write_target(
+    method: crate::store::TaskSecretMethod,
+    action: &BridgeAction,
+) -> Result<Option<&str>, String> {
+    use crate::store::TaskSecretMethod::{Comment, Create};
+    match (method, action) {
+        (Create, BridgeAction::TrackerCreateTask { .. }) => Ok(None),
+        (Create, BridgeAction::TrackerWithWaitingOn { wrapped, .. })
+            if matches!(wrapped.as_ref(), BridgeAction::TrackerCreateTask { .. }) =>
+        {
+            Ok(None)
+        }
+        (
+            Comment,
+            BridgeAction::TrackerCommentTask { task_id, .. }
+            | BridgeAction::TrackerReviewCommentTask { task_id, .. },
+        ) => Ok(Some(task_id)),
+        _ => Err("invalid MCP action request".into()),
+    }
+}
+
+// Legacy inner actions tolerate unknown keys for compatibility. Secret-bearing
+// actions explicitly refuse additional caller selectors or upload fields.
+fn verify_mutation_fields(raw: &Value, typed: &Value) -> Result<(), String> {
+    let fields = raw.as_object().ok_or("invalid MCP action request")?;
+    if fields.keys().any(|field| typed.get(field).is_none()) {
+        return Err("invalid MCP action request".into());
+    }
+    crate::mcp::task_secret::validate_attachments(raw)?;
+    if let Some(wrapped) = raw.get("wrapped") {
+        verify_mutation_fields(wrapped, &typed["wrapped"])?;
+    }
+    Ok(())
 }

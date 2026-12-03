@@ -61,6 +61,13 @@ impl SecretSessionAuthority {
             .then(|| held.caller.clone())
     }
 
+    pub(super) fn stage_principal(&self, agent: &str) -> Option<SecretCaller> {
+        let root = self.root.load();
+        let held = root.get(agent)?;
+        held.stage_token.as_ref()?;
+        Some(held.caller.clone())
+    }
+
     pub(super) fn is_stage_current(&self, caller: &SecretCaller) -> bool {
         self.root
             .load()

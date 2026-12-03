@@ -140,7 +140,10 @@ fn validate_request(caller: &SecretCaller, request: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn committed_member(connection: &Connection, caller: &SecretCaller) -> Result<bool> {
+pub(in crate::store) fn committed_member(
+    connection: &Connection,
+    caller: &SecretCaller,
+) -> Result<bool> {
     for owner in [&caller.owner_id, &caller.canonical_owner_id] {
         let project: Option<String> = connection.query_row(
             "SELECT p.project_id FROM device_owner_projects o JOIN device_project_ids p ON p.path=o.project_path WHERE o.owner_id=?1",

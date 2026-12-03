@@ -610,7 +610,25 @@ pub struct TasksCreateParams {
 /// Only the fields present are applied. An absent field is not "set this to
 /// nothing" — there is no verb here that empties a title.
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(try_from = "TaskUpdateFields")]
 pub struct TasksUpdateParams {
+    #[serde(flatten)]
+    fields: TaskUpdateFields,
+}
+
+impl TryFrom<TaskUpdateFields> for TasksUpdateParams {
+    type Error = &'static str;
+
+    fn try_from(fields: TaskUpdateFields) -> Result<Self, Self::Error> {
+        if fields.has_secret_fields() && !fields.extras.is_empty() {
+            return Err("secret_invalid");
+        }
+        Ok(Self { fields })
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct TaskUpdateFields {
     #[serde(deserialize_with = "crate::renamed_ids::current")]
     pub task_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -650,6 +668,16 @@ pub struct TasksUpdateParams {
         skip_serializing_if = "Option::is_none"
     )]
     expected_secret_ids: Option<Vec<String>>,
+    // Legacy edits ignore unknown fields. Reference-bearing edits accept only
+    // their typed parameters and reject extras before HTTP normalizes them.
+    #[serde(flatten, skip_serializing)]
+    extras: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+impl TaskUpdateFields {
+    fn has_secret_fields(&self) -> bool {
+        self.secret_write.is_present() || self.expected_secret_ids.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -1750,14 +1778,15 @@ fn tasks_update(
     context: Option<&CallContext>,
     params: TasksUpdateParams,
 ) -> Result<Answer<TaskAnswer>, ApiError> {
-    refuse_unimplemented_secret_write(
-        app,
-        context,
-        params.secret_write.is_present() || params.expected_secret_ids.is_some(),
-    )?;
     let wire = params.wire();
+    if params.fields.has_secret_fields() {
+        let reply = app.tasks_update_with_secrets(context, wire, &crate::store::now_rfc3339());
+        return answer(Ok(reply.map_err(|error| {
+            refine_waiting(app, error, Some(&params.fields.task_id), None, &[])
+        })?));
+    }
     answer(app.tasks_update(&wire))
-        .map_err(|error| refine_waiting(app, error, Some(&params.task_id), None, &[]))
+        .map_err(|error| refine_waiting(app, error, Some(&params.fields.task_id), None, &[]))
 }
 
 fn tasks_comment(

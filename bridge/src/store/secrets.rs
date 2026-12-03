@@ -23,6 +23,7 @@ mod revoke;
 pub(crate) use revoke::Revocation;
 mod schema;
 mod task;
+mod task_body;
 mod task_upload;
 pub(crate) use agent_stage::require_current;
 pub(super) use task::authorize_task_destination;
@@ -30,6 +31,8 @@ pub use task::{
     attach_task_secrets_in, revoke_task_secret_in, stage_task_secret_in, TaskSecretClaim,
     TaskSecretCreator, TaskSecretOwner, TaskSecretRecord,
 };
+pub use task_body::{edit_task_body_secrets_in, BodySecretChanges, BodySecretEdit};
+pub(crate) use task_body::{validate_body_ref_ids, MAX_TASK_SECRET_REFS};
 mod writes;
 
 pub use attach::attach_in;
@@ -43,6 +46,16 @@ pub(super) fn store_error(error: crate::secrets::SecretError) -> super::StoreErr
         crate::secrets::SecretError::Database(error) => super::StoreError::Db(error),
         crate::secrets::SecretError::Io(error) => super::StoreError::Io(error),
         error => super::StoreError::Io(std::io::Error::other(error.to_string())),
+    }
+}
+
+pub(super) fn task_claim_store_error(error: crate::secrets::SecretError) -> super::StoreError {
+    use super::StoreError;
+    use crate::secrets::SecretError;
+    match error {
+        SecretError::Unavailable => StoreError::TaskSecretUnavailable,
+        SecretError::Invalid => StoreError::TaskSecretInvalid,
+        error => store_error(error),
     }
 }
 

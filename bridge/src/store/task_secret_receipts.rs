@@ -1,17 +1,19 @@
 //! Receipt and tracker activity commit together on the existing FULL writer.
 use super::{secrets, ReadConnection, ReadTransaction, Store, StoreError};
 use crate::execution::CallContext;
-use crate::secrets::{SecretError, TaskStageContext, TaskStageTarget};
+use crate::secrets::{TaskStageContext, TaskStageTarget};
 use crate::thread::{MessageSecret, MessageSecretScope};
 use crate::tracker::{Actor, Task, TaskComment, TaskEvent};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use secrets::{TaskSecretClaim, TaskSecretCreator, TaskSecretOwner, TaskSecretRecord};
+use secrets::{
+    task_claim_store_error, TaskSecretClaim, TaskSecretCreator, TaskSecretOwner, TaskSecretRecord,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-const MAX_REFS: usize = 10;
+const MAX_REFS: usize = secrets::MAX_TASK_SECRET_REFS;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS task_secret_receipts (
@@ -187,6 +189,10 @@ impl TaskSecretRequest {
         })
     }
 
+    pub(crate) fn project_id(&self) -> &str {
+        &self.project_id
+    }
+
     pub(super) fn require_create(&self) -> Result<(), StoreError> {
         if self.method != TaskSecretMethod::Create {
             return Err(StoreError::TaskSecretInvalid);
@@ -321,6 +327,44 @@ impl TaskSecretRequest {
         .map_err(task_claim_store_error)
     }
 
+    pub(crate) fn replace_body_secrets(
+        &self,
+        tx: &Transaction<'_>,
+        task: &Task,
+        expected: &[String],
+    ) -> Result<secrets::BodySecretChanges, StoreError> {
+        if self.method != TaskSecretMethod::Update {
+            return Err(StoreError::TaskSecretInvalid);
+        }
+        self.check_write_target(task)?;
+        let creator = TaskSecretCreator::DeviceUser {
+            id: self.creator.clone(),
+        };
+        let claim = TaskSecretClaim {
+            device_id: &self.device_id,
+            creator: &creator,
+            operation_id: &self.operation_id,
+            owner: TaskSecretOwner {
+                project_id: &self.project_id,
+                task_id: &task.id,
+                comment_id: None,
+            },
+            stage: TaskStageContext::Task(TaskStageTarget::Body {
+                project_id: self.project_id.clone(),
+                draft_id: self.draft_id.clone(),
+                task_id: task.id.clone(),
+            }),
+            first_ordinal: 0,
+        };
+        secrets::edit_task_body_secrets_in(
+            tx,
+            expected,
+            secrets::BodySecretEdit::Replace(&self.secret_ids),
+            &claim,
+            time::OffsetDateTime::now_utc().unix_timestamp(),
+        )
+    }
+
     fn insert(
         &self,
         tx: &Transaction<'_>,
@@ -381,14 +425,6 @@ fn reference_ids(request: &Value, method: TaskSecretMethod) -> Result<Vec<String
                 .ok_or(StoreError::TaskSecretInvalid)
         })
         .collect()
-}
-
-fn task_claim_store_error(error: SecretError) -> StoreError {
-    match error {
-        SecretError::Unavailable => StoreError::TaskSecretUnavailable,
-        SecretError::Invalid => StoreError::TaskSecretInvalid,
-        error => secrets::store_error(error),
-    }
 }
 
 impl ReadTransaction<'_> {

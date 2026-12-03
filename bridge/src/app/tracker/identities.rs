@@ -284,11 +284,19 @@ impl AppState {
         let store = self.tracker_store().ok()?;
         let runs = store.load_all_run_rosters().ok()?;
         let plans = store.load_all_plan_rosters().unwrap_or_default();
+        Some(self.index_task_identities(&runs, &plans))
+    }
+
+    fn index_task_identities(
+        &self,
+        runs: &[PersistedRun],
+        plans: &[PersistedPlan],
+    ) -> HashMap<String, TaskAgentIdentity> {
         let mut known = HashMap::new();
-        for identity in self.run_identities(&runs).chain(plan_identities(&plans)) {
+        for identity in self.run_identities(runs).chain(plan_identities(plans)) {
             known.entry(identity.agent_id.clone()).or_insert(identity);
         }
-        Some(known)
+        known
     }
 
     /// Every agent the stored runs name, with the workspace each run's
@@ -342,6 +350,31 @@ impl AppState {
         self.capture_identities_with(task, timeline, &StoredRosters::default());
     }
 
+    /// Keep history attribution on the writer's snapshot when preparing a
+    /// task inside its transaction. The ordinary store reader takes the writer lock.
+    pub(super) fn capture_task_identities_in(
+        &self,
+        snapshot: &crate::store::ReadTransaction<'_>,
+        task: &mut Task,
+        timeline: &[TimelineEntry],
+    ) {
+        let ids = mentioned(task, timeline);
+        let known = OnceCell::new();
+        Self::capture_identity_ids_with(task, ids, |id| {
+            self.live_task_identity(id).or_else(|| {
+                known
+                    .get_or_init(|| {
+                        let runs = snapshot.load_all_run_rosters().ok()?;
+                        let plans = snapshot.load_all_plan_rosters().unwrap_or_default();
+                        Some(self.index_task_identities(&runs, &plans))
+                    })
+                    .as_ref()?
+                    .get(id)
+                    .cloned()
+            })
+        });
+    }
+
     pub(super) fn capture_task_identities_and_actor(
         &self,
         task: &mut Task,
@@ -369,8 +402,16 @@ impl AppState {
         ids: BTreeSet<String>,
         rosters: &StoredRosters,
     ) {
+        Self::capture_identity_ids_with(task, ids, |id| self.resolved_task_identity(id, rosters));
+    }
+
+    fn capture_identity_ids_with(
+        task: &mut Task,
+        ids: BTreeSet<String>,
+        mut resolve: impl FnMut(&str) -> Option<TaskAgentIdentity>,
+    ) {
         for id in ids {
-            if let Some(identity) = self.resolved_task_identity(&id, rosters) {
+            if let Some(identity) = resolve(&id) {
                 task.identities
                     .entry(id)
                     .and_modify(|saved| {

@@ -198,7 +198,7 @@ pub(super) fn task_secret_store_error(error: StoreError) -> ApiError {
     ApiError::classify(task_secret_store_message(error))
 }
 
-fn task_secret_store_message(error: StoreError) -> String {
+pub(super) fn task_secret_store_message(error: StoreError) -> String {
     match error {
         StoreError::Db(_) => "secret_database".into(),
         StoreError::Io(error) => error.to_string(),

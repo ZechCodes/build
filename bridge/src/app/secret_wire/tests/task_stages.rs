@@ -411,10 +411,6 @@ fn task_secret_guard_typed_handlers_require_device_opening_and_refuse_secret_wri
             json!({"project_id":project,"title":"Protected","secret_ids":[]}),
         ),
         (
-            "tasks.update",
-            json!({"task_id":task,"body":"Protected","secret_ids":[]}),
-        ),
-        (
             "tasks.comment",
             json!({"task_id":task,"body":"Protected","secret_ids":[]}),
         ),
@@ -445,6 +441,7 @@ fn task_secret_guard_typed_handlers_require_device_opening_and_refuse_secret_wri
     assert_eq!(counts, (1, 0, 0));
 }
 
+mod task_secret_body;
 mod task_secret_create;
 
 #[test]
@@ -462,7 +459,7 @@ fn task_secret_guard_refuses_each_lone_write_marker_on_typed_handlers() {
         (
             "tasks.update",
             json!({"task_id":task,"body":"Protected"}),
-            "unsupported_feature",
+            "invalid_params",
         ),
         (
             "tasks.comment",
@@ -488,7 +485,7 @@ fn task_secret_guard_refuses_each_lone_write_marker_on_typed_handlers() {
         &json!({"task_id":task,"body":"Protected"}),
         "expected_secret_ids",
         json!([]),
-        "unsupported_feature",
+        "invalid_params",
     );
 }
 

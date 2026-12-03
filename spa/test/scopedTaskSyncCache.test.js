@@ -421,6 +421,6 @@ it("publishes progress-only rows without changing the task body refresh identity
   expect(after.progress).toEqual(dependents("this"));
   expect(after.__task_content_cache.identities.header).toBe(before.__task_content_cache.identities.header);
 
-  await publish(writer, [record(id, "3", { row: task(id, { progress: {} }) })], { expectedCursor: "opaque-cursor" });
-  expect((await raw(address)).task.progress).toEqual({});
+  await publish(writer, [record(id, "3", { row: task(id) })], { expectedCursor: "opaque-cursor" });
+  expect((await raw(address)).task).not.toHaveProperty("progress");
 });

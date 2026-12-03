@@ -2,14 +2,17 @@
 // tasks (by number) need state projection or prerequisite checks.
 const STATE_LIMIT: usize = 50;
 
-pub(super) fn subtasks(id: &str) -> String {
-    let source = format!(
-        "FROM tracker_tasks c INDEXED BY tracker_tasks_by_parent
-         WHERE c.project_key={} AND
-         CASE WHEN json_valid(c.record) THEN json_extract(c.record,'$.links.parent_task_id') END={id}",
-        project(id),
-    );
-    row(&source, "c.number", "'status',state")
+pub(super) fn subtasks(source: &str) -> String {
+    row(source, "c.number", "'status',state")
+}
+
+/// Apply each relationship update and omit the container once its last row clears.
+pub(super) fn patch_record(patch: &str) -> String {
+    format!(
+        "(SELECT CASE WHEN updated='{{}}' THEN json_remove(record,'$.progress')
+                      ELSE json_set(record,'$.progress',json(updated)) END
+          FROM (SELECT json_patch(COALESCE(json_extract(record,'$.progress'),'{{}}'),{patch}) updated))"
+    )
 }
 
 pub(super) fn dependents(id: &str) -> String {

@@ -5,13 +5,16 @@ fn draft(title: &str) -> Task {
     Task::drafted("/progress", title, Actor::User, support::NOW)
 }
 
-fn progress(store: &Store, task: &Task) -> Value {
+fn row(store: &Store, task: &Task) -> Value {
     store
         .task_summary_by_number(&task.project_path, task.number)
         .unwrap()
         .unwrap()
-        .row["progress"]
-        .clone()
+        .row
+}
+
+fn progress(store: &Store, task: &Task) -> Value {
+    row(store, task)["progress"].clone()
 }
 
 fn link(store: &Store, dependent: &Task, blockers: &[String]) {
@@ -75,6 +78,12 @@ fn compact_progress_refreshes_prerequisites_and_their_other_dependents_on_graph_
         .create_tracker_task(draft("other blocker"), &[])
         .unwrap();
     let mut dependent = store.create_tracker_task(draft("dependent"), &[]).unwrap();
+    assert!(row(&store, &dependent).get("progress").is_none());
+    assert!(store
+        .task_subtask_digest(&dependent.project_path, &dependent.id)
+        .unwrap()
+        .progress
+        .is_none());
     link(&store, &dependent, std::slice::from_ref(&first.id));
     assert_eq!(
         progress(&store, &first)["dependents"]["states"][0]["blocked"],
@@ -135,6 +144,7 @@ fn compact_progress_refreshes_prerequisites_and_their_other_dependents_on_graph_
             support::NOW,
         )
         .unwrap();
-    assert_eq!(progress(&store, &first)["dependents"], Value::Null);
-    assert_eq!(progress(&store, &dependent)["blockers"], Value::Null);
+    for task in [&first, &other, &dependent] {
+        assert!(row(&store, task).get("progress").is_none());
+    }
 }

@@ -17,6 +17,7 @@ struct Statements {
     metadata: String,
     dependencies: String,
     changed_dependents_progress: String,
+    write_dependents_progress: String,
     subtasks: String,
     comment: String,
     event: String,
@@ -35,6 +36,7 @@ fn statements() -> &'static Statements {
         metadata: sql::refresh_metadata("?1"),
         dependencies: sql::refresh_dependencies("?1"),
         changed_dependents_progress: sql::changed_dependents_progress("?1"),
+        write_dependents_progress: sql::write_dependents_progress(),
         subtasks: sql::refresh_subtasks("?1"),
         comment: sql::insert_facts("tracker_comments", "id=?1"),
         event: sql::insert_facts("tracker_events", "id=?1"),
@@ -232,10 +234,7 @@ pub(crate) fn task_prerequisites_refresh(conn: &Connection, id: &str) -> Result<
 
 fn refresh_dependents_progress(conn: &Connection, ids: &[String]) -> Result<(), StoreError> {
     let mut changed = conn.prepare_cached(&statements().changed_dependents_progress)?;
-    let mut write = conn.prepare_cached(
-        "UPDATE tracker_task_summaries SET record=json_patch(record,
-            json_object('progress',json_object('dependents',json(?2)))) WHERE task_id=?1",
-    )?;
+    let mut write = conn.prepare_cached(&statements().write_dependents_progress)?;
     for id in ids {
         let value: Option<Option<String>> = changed.query_row([id], |row| row.get(0)).optional()?;
         if let Some(value) = value {

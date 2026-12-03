@@ -1077,10 +1077,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   `3.44.0`. `fixtures/api/versions.json` (`"current"`) must match it.
   3.44.0 advertises `tasks.relationshipProgress`. Task summaries, task
   details and synced task rows carry optional `progress` with exact done/total
-  counts and up to 50 states each for direct sub-tasks, dependents and
+  counts and up to 50 states each for required direct sub-tasks, dependents and
   prerequisites. The bridge refreshes related rows on graph and status writes
-  in the same transaction. The SPA paints from the cached row and uses grey
-  dashes for states unavailable on older bridges or beyond the cap.
+  in the same transaction and omits progress when no row has members. The SPA
+  paints from the cached row, uses grey dashes for unavailable states, and
+  shows one `+N` mark for tasks beyond the 50-dash cap.
   3.43.0 adds `tasks.subtasks` (in `FEATURE_CAPABILITIES`, advertised since
   the SPA board consumed it, #1224): `tasks.create` and `tasks.update` take
   `parent_task_id` (an id, or `null` to detach) and `later`, and a task

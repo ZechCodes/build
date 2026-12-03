@@ -1,5 +1,6 @@
 // Progress rows use the bounded state lists and uncapped counts held on a
 // cached task. Older rows can still report the counts they carry.
+const DASH_LIMIT = 50; // Matches the bridge's relationship progress state limit.
 const count = (value) => Number.isSafeInteger(value) && value > 0 ? value : 0;
 
 const rowNames = {
@@ -31,14 +32,17 @@ function progressRowHtml(kind, row) {
   const done = Math.min(count(row.done), total);
   const states = Array.isArray(row.states) ? row.states : [];
   const name = rowNames[kind];
-  const dashes = Array.from({ length: total }, (_value, index) => {
+  const visible = Math.min(total, DASH_LIMIT);
+  const dashes = Array.from({ length: visible }, (_value, index) => {
     const state = dashState(states[index]);
     return `<span class="task-progress-dash" data-progress-state="${state}" title="${dashLabels[state]}"></span>`;
   }).join("");
+  const overflow = total - visible;
+  const overflowMark = overflow ? `<span class="task-progress-overflow">+${overflow}</span>` : "";
   return `<div class="task-progress" data-progress-kind="${kind}">
     <span class="task-progress-count" title="${name}" aria-hidden="true">${done}/${total}</span><span
       class="task-progress-dashes" role="progressbar" aria-label="${name}" aria-valuemin="0" aria-valuemax="${total}"
-      aria-valuenow="${done}" aria-valuetext="${done} of ${total} ${name.toLowerCase()} done">${dashes}</span></div>`;
+      aria-valuenow="${done}" aria-valuetext="${done} of ${total} ${name.toLowerCase()} done">${dashes}${overflowMark}</span></div>`;
 }
 
 function legacyDependencyRow(total, entries) {

@@ -391,9 +391,10 @@
 /* Task relationships use the same progress rows on cards, Dashboard and detail. */
 .task-card-subtasks { display:flex; flex-direction:column; gap:5px; min-width:0; }
 .task-progress { display:flex; align-items:center; gap:7px; }
-.task-progress-count {
-  flex:none; min-width:3ch; font-size:11px; color:var(--ink2); font-variant-numeric:tabular-nums;
+.task-progress-count, .task-progress-overflow {
+  flex:none; font-size:11px; color:var(--ink2); font-variant-numeric:tabular-nums;
 }
+.task-progress-count { min-width:3ch; }
 .task-progress-dashes {
   display:flex; flex:1; flex-wrap:wrap; align-items:center; gap:3px; min-width:0;
 }

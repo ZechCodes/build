@@ -129,6 +129,47 @@ fn an_asking_comment_on_a_child_moves_the_parents_asks() {
 }
 
 #[test]
+fn compact_progress_only_includes_required_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let parent = create(&store, "/p", "parent", |_| {});
+    let later = child(&store, &parent, "later", |task| task.later = true);
+    let review = child(&store, &parent, "review", |_| {});
+    attach_review(&store, &review);
+    child(&store, &parent, "closed short of done", |task| {
+        task.state = TaskState::Closed;
+        task.closed_at = Some(support::NOW.into());
+    });
+    assert!(row(&store, &parent).get("progress").is_none());
+
+    child(&store, &parent, "open required", |task| {
+        task.status = "in_progress".into();
+    });
+    child(&store, &parent, "closed done", |task| {
+        task.state = TaskState::Closed;
+        task.closed_at = Some(support::NOW.into());
+        task.status = "done".into();
+    });
+    assert_eq!(
+        row(&store, &parent)["progress"]["subtasks"],
+        json!({"done":1,"total":2,"states":[{"status":"in_progress"},{"status":"done"}]})
+    );
+
+    let mut later = later;
+    later.later = false;
+    store.save_tracker_task_activity(&later, &[], &[]).unwrap();
+    let updated = row(&store, &parent);
+    assert_eq!(
+        updated["progress"]["subtasks"]["total"],
+        updated["subtasks"]["required"]
+    );
+    assert_eq!(
+        updated["progress"]["subtasks"]["done"],
+        updated["subtasks"]["required_done"]
+    );
+}
+
+#[test]
 fn removed_child_leaves_the_parent_aggregate() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
@@ -143,6 +184,7 @@ fn removed_child_leaves_the_parent_aggregate() {
     conn.execute_batch("RELEASE remove").unwrap();
     drop(conn);
     assert!(row(&store, &parent).get("subtasks").is_none());
+    assert!(row(&store, &parent).get("progress").is_none());
 }
 
 #[test]

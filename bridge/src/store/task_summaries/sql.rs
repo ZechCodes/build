@@ -317,8 +317,10 @@ pub(super) fn refresh_dependencies(id: &str) -> String {
     let dependencies = dependencies(id);
     let blockers = progress::blockers(id);
     let dependents = progress::dependents(id);
-    format!("UPDATE tracker_task_summaries SET record=json_patch(json_set(record,'$.dependencies',json({dependencies})),
-        json_object('progress',json_object('blockers',json({blockers}),'dependents',json({dependents}))))
+    let record = progress::patch_record(&format!(
+        "json_object('blockers',json({blockers}),'dependents',json({dependents}))"
+    ));
+    format!("UPDATE tracker_task_summaries SET record=json_set({record},'$.dependencies',json({dependencies}))
         WHERE task_id={id}")
 }
 
@@ -331,32 +333,46 @@ pub(super) fn changed_dependents_progress(id: &str) -> String {
     )
 }
 
+pub(super) fn write_dependents_progress() -> String {
+    let record = progress::patch_record("json_object('dependents',json(?2))");
+    format!("UPDATE tracker_task_summaries SET record={record} WHERE task_id=?1")
+}
+
+const REQUIRED_CHILD: &str =
+    "NOT c.later AND NOT c.review AND (c.state<>'closed' OR c.status='done')";
+
 /// Direct children only, seeked through `tracker_tasks_by_parent` within the
-/// parent's own project. A review child counts as a review, never as required;
-/// a required child closed short of Done leaves both required numbers.
-fn subtasks(id: &str) -> String {
-    format!("(SELECT CASE WHEN COUNT(*)>0 THEN json_object(
-        'required',COALESCE(SUM(NOT later AND NOT review AND (state<>'closed' OR status='done')),0),
-        'required_done',COALESCE(SUM(NOT later AND NOT review AND status='done'),0),
-        'later_open',COALESCE(SUM(later AND NOT review AND state='open' AND status<>'done'),0),
-        'reviews_open',COALESCE(SUM(review AND state='open' AND status<>'done'),0),
-        'asks_open',COALESCE(SUM(asked),0)) END
-    FROM (SELECT c.state,c.status,COALESCE(json_extract(c.record,'$.later'),0)=1 later,
+/// parent's own project. Counts and dash states share these child facts.
+fn subtask_facts(id: &str) -> String {
+    format!("SELECT c.id,c.project_key,c.number,c.state,c.status,COALESCE(json_extract(c.record,'$.later'),0)=1 later,
         COALESCE((SELECT json_type(s.record,'$.review_summary')='object' OR json_extract(s.record,'$.legacy_review')=1
             FROM tracker_task_summaries s WHERE s.task_id=c.id),0) review,
         COALESCE((SELECT f.attention_asked FROM tracker_task_query_facts f WHERE f.task_id=c.id),0) asked
         FROM tracker_tasks c INDEXED BY tracker_tasks_by_parent
         WHERE c.project_key=(SELECT project_key FROM tracker_task_summaries WHERE task_id={id})
-            AND CASE WHEN json_valid(c.record) THEN json_extract(c.record,'$.links.parent_task_id') END={id}))")
+            AND CASE WHEN json_valid(c.record) THEN json_extract(c.record,'$.links.parent_task_id') END={id}")
+}
+
+fn subtasks(id: &str) -> String {
+    let children = subtask_facts(id);
+    format!(
+        "(SELECT CASE WHEN COUNT(*)>0 THEN json_object(
+        'required',COALESCE(SUM({REQUIRED_CHILD}),0),
+        'required_done',COALESCE(SUM(({REQUIRED_CHILD}) AND status='done'),0),
+        'later_open',COALESCE(SUM(later AND NOT review AND state='open' AND status<>'done'),0),
+        'reviews_open',COALESCE(SUM(review AND state='open' AND status<>'done'),0),
+        'asks_open',COALESCE(SUM(asked),0)) END FROM ({children}) c)"
+    )
 }
 
 /// Absent when the task has no children, so leaf rows keep their old shape.
 pub(super) fn refresh_subtasks(id: &str) -> String {
     let counts = subtasks(id);
-    let progress = progress::subtasks(id);
+    let children = subtask_facts(id);
+    let subtasks = progress::subtasks(&format!("FROM ({children}) c WHERE {REQUIRED_CHILD}"));
+    let record = progress::patch_record(&format!("json_object('subtasks',json({subtasks}))"));
     format!(
-        "UPDATE tracker_task_summaries SET record=json_patch(record,
-        json_object('subtasks',json({counts}),'progress',json_object('subtasks',json({progress}))))
+        "UPDATE tracker_task_summaries SET record=json_patch({record},json_object('subtasks',json({counts})))
         WHERE task_id={id}"
     )
 }

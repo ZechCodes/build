@@ -24,15 +24,15 @@ const dashStates = (row) => [...row.querySelectorAll("[data-progress-state]")].m
 
 describe("a parent's card", () => {
   it("draws a left-hand counter and one dash per cached or counted sub-task", () => {
-    const drawn = card(parent({ subtasks: counts(), progress: { subtasks: { done: 3, total: 6,
-      states: ["done", "in_progress", "done", "done", "open", "open"].map((status) => ({ status })) },
+    const drawn = card(parent({ subtasks: counts(), progress: { subtasks: { done: 3, total: 5,
+      states: ["done", "in_progress", "done", "done", "open"].map((status) => ({ status })) },
     } }));
     const bar = drawn.querySelector(".task-progress [role=progressbar]");
     expect(bar.getAttribute("aria-valuenow")).toBe("3");
-    expect(bar.getAttribute("aria-valuemax")).toBe("6");
-    expect(bar.getAttribute("aria-valuetext")).toBe("3 of 6 sub-tasks done");
-    expect(bar.previousElementSibling.textContent).toBe("3/6");
-    expect(dashStates(bar)).toEqual(["done", "in-progress", "done", "done", "incomplete", "incomplete"]);
+    expect(bar.getAttribute("aria-valuemax")).toBe("5");
+    expect(bar.getAttribute("aria-valuetext")).toBe("3 of 5 sub-tasks done");
+    expect(bar.previousElementSibling.textContent).toBe("3/5");
+    expect(dashStates(bar)).toEqual(["done", "in-progress", "done", "done", "incomplete"]);
   });
 
   it("says Done with what is left for later", () => {
@@ -131,6 +131,7 @@ it("draws dependents and blockers without sub-task support", () => {
   const dependents = drawn.querySelector('[data-progress-kind="dependents"]');
   expect(dependents.querySelector(".task-progress-count").textContent).toBe("1/5");
   expect(dashStates(dependents)).toEqual(["done", "in-progress", "blocked-here", "blocked-elsewhere", "incomplete"]);
+  expect(dependents.querySelector(".task-progress-overflow")).toBeNull();
   const blockers = dependents.nextElementSibling;
   expect(blockers.dataset.progressKind).toBe("blockers");
   expect(blockers.querySelector(".task-progress-count").textContent).toBe("1/3");
@@ -142,4 +143,18 @@ it("uses older counts with grey dashes when state lists are absent", () => {
   expect([...drawn.querySelectorAll(".task-progress-count")].map((counter) => counter.textContent))
     .toEqual(["3/5", "0/2", "0/1"]);
   expect(dashStates(drawn)).toEqual(Array(8).fill("unknown"));
+});
+
+it.each([
+  ["compact progress", { progress: { dependents: { done: 52, total: 63, states: Array(50).fill({ status: "done" }) } } },
+    "52/63", "52", "done"],
+  ["older dependency counts", { dependencies: { blocks_count: 63 } }, "0/63", "0", "unknown"],
+])("caps dashes with %s and keeps the exact counter", (_source, fields, counter, done, state) => {
+  const row = card(parent(fields)).querySelector('[data-progress-kind="dependents"]');
+  expect(row.querySelector(".task-progress-count").textContent).toBe(counter);
+  const bar = row.querySelector("[role=progressbar]");
+  expect(bar.getAttribute("aria-valuemax")).toBe("63");
+  expect(bar.getAttribute("aria-valuenow")).toBe(done);
+  expect(dashStates(bar)).toEqual(Array(50).fill(state));
+  expect([...bar.querySelectorAll(".task-progress-overflow")].map((mark) => mark.textContent)).toEqual(["+13"]);
 });

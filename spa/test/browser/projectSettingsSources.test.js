@@ -53,10 +53,11 @@ async function openSources(page, basePath, mode = "known") {
       "project.set_remote": ({ project_id, url }) => ({
         project_id, sources: [{ ...fixture.project.sources[0], remote: url }, ...fixture.project.sources.slice(1)],
       }),
-      "project.add_source": ({ project_id, path }) => ({
-        project_id, sources: [...fixture.project.sources, { id: "local", name: "local", path, is_git: false }],
-        added_sources: [...fixture.project.added_sources, { id: "local" }],
-      }),
+      "project.add_source": ({ project_id, path, remote, name }) => {
+        const added = path ? { id: "local", name: "local", path, is_git: false }
+          : { id: "cloned", name, path: "/fixture/cloned", remote, is_git: true };
+        return { project_id, sources: [...fixture.project.sources, added], added_sources: [...fixture.project.added_sources, added] };
+      },
     };
     window.__flowCall = async (deviceId, method, params = {}) => {
       if (deviceId !== route.deviceId || !Object.hasOwn(replies, method)) return call(deviceId, method, params);
@@ -128,7 +129,7 @@ it("keeps the routed card, draft, selection and pending sync through a board pus
     await openSources(page, basePath);
     await card(page, "docs").waitFor();
     await page.evaluate(() => window.__layoutModules.sync.startCacheSync());
-    await page.waitForFunction(() => window.__sourcesFixture.bridgeCalls.some(call => call.method === "changes.subscribe" && call.params.id === "s-inbox"));
+    await page.waitForFunction(() => window.__sourcesFixture.bridgeCalls.some(call => call.method === "changes.subscribe" && call.params.subscription_id === "s-inbox"));
     await card(page, "docs").getByRole("checkbox").check();
     await card(page, "docs").getByText("Not synced yet.", { exact: true }).waitFor();
     const sync = card(page, "docs").getByRole("button", { name: "Sync now" });
@@ -216,4 +217,38 @@ it("keeps legacy first-remote editing and offers refresh for unknown ownership",
     expect(await field(page, "docs", "Label").getAttribute("readonly")).toBeNull();
     expect(await writes(page)).toEqual([]);
   });
+}, 30_000);
+
+it("restores the add-remote draft and flags a pushed field that changed during editing", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openSources(page, basePath);
+    const label = field(page, "docs", "Label");
+    await label.fill("Local label draft");
+    await page.evaluate(async detail => {
+      const { cache } = window.__layoutModules;
+      const { project } = window.__sourcesFixture;
+      const sources = project.sources.map(source => source.id === "docs" ? { ...source, name: "Upstream label" } : source);
+      await cache.writeCached(detail, { ...project, sources });
+    }, detail);
+    await card(page, "docs").getByText("Saved folder details changed while you were editing.").waitFor();
+    expect(await label.inputValue()).toBe("Local label draft");
+
+    await page.getByRole("button", { name: "Add Git remote…" }).click();
+    const cloneUrl = page.getByLabel("Clone url");
+    await cloneUrl.fill("fixture/rem");
+    await page.getByRole("option", { name: "fixture/remote" }).click();
+    await page.getByLabel("Folder label").fill("Cloned source");
+    await page.evaluate(async route => {
+      await window.__flowNavigate({ ...route, section: "general" });
+      await window.__flowNavigate(route);
+    }, route);
+    await expect.poll(() => cloneUrl.inputValue()).toBe("git@github.com:fixture/remote.git");
+    expect(await page.getByLabel("Folder label").inputValue()).toBe("Cloned source");
+    expect(await field(page, "docs", "Label").inputValue()).toBe("Local label draft");
+    await page.getByRole("button", { name: "Add folder", exact: true }).click();
+    await expect.poll(() => field(page, "cloned", "Label").inputValue()).toBe("Cloned source");
+    expect(await writes(page)).toEqual([
+      request("project.add_source", { remote: "git@github.com:fixture/remote.git", name: "Cloned source" }),
+    ]);
+  }, { width: 390, height: 700 });
 }, 30_000);

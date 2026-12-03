@@ -48,7 +48,7 @@ export const INPUT_SOURCES = {
   "sheets/environmentSettings.js": "environment settings / environment remote",
   "sheets/projectGeneral.js": "project settings",
   "sheets/newRepo.js": "new project remote",
-  "sheets/projectSettings.js": "project settings / project remote",
+  "sheets/projectSourceControls.js": "project settings / project remote",
   "sheets/projectSources.js": "project settings",
   "sheets/workspaceSettings.js": "workspace folder / workspace remote",
   "views/deviceSettings.js": "device label",

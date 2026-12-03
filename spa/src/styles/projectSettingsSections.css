@@ -26,3 +26,61 @@
 [data-settings-overlay] .modal .row {
   flex-wrap: wrap;
 }
+
+.project-settings-sources {
+  max-width: 42rem;
+  overflow-wrap: anywhere;
+}
+
+/* The mobile agent strip sits above the scrolling settings pane. */
+.project-settings-sources .repo-picker-list {
+  z-index: 40;
+}
+
+.project-settings-sources [data-source-group] > h2 {
+  margin-block: 1rem .5rem;
+  font-size: .9rem;
+}
+
+.project-settings-sources .row:not(:empty),
+.project-source-browser .row:not(:empty) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .625rem;
+}
+
+.project-settings-sources .ps-section > .row,
+.project-source-browser .row {
+  margin-top: .75rem;
+}
+
+.project-settings-sources .ps-source-foot {
+  justify-content: flex-end;
+  margin-top: .625rem;
+}
+
+.project-settings-sources .ps-sync .row {
+  margin-top: .375rem;
+}
+
+.project-source-browser {
+  box-sizing: border-box;
+  width: min(38rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  overflow: auto;
+}
+
+.project-source-browser::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.project-source-browser h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}

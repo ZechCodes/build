@@ -137,3 +137,5 @@ async fn malformed_action_receives_a_socket_reply_without_waiting_for_the_client
     drop(client);
     server.await.unwrap();
 }
+
+mod task_secret_capability;

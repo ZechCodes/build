@@ -65,3 +65,33 @@ it("retains the last good task snapshot if a task selector receives legacy metad
   await expect(cache.refresh(taskScope)).rejects.toMatchObject({ code: "invalid_metadata_page" });
   expect(await cache.read(taskScope)).toEqual([descriptor]);
 });
+
+it("refreshes a missed hint on reconnect and rejects a list admitted before revoke", async () => {
+  const available = { ...descriptor, attached_at: descriptor.created_at, status: "available", revision: 2 };
+  const revoked = { ...available, status: "revoked", revision: 3, revoked_at: descriptor.created_at + 1 };
+  const readList = vi.fn().mockResolvedValueOnce(page(available));
+  const cache = make(readList);
+  cache.track(taskScope);
+  await vi.waitFor(async () => expect(await cache.read(taskScope)).toEqual([available]));
+
+  let completeOldList;
+  readList.mockImplementationOnce(() => new Promise(resolve => { completeOldList = resolve; }));
+  const oldList = cache.refresh(taskScope);
+  await vi.waitFor(() => expect(completeOldList).toBeTypeOf("function"));
+
+  const { revokeTaskSecret } = await import("../src/core/taskSecretRevocation.js");
+  await revokeTaskSecret({ address: secretMetadataAddress(deviceId, taskScope), scope: taskScope,
+    secretId: available.secret_id, current: () => true, assertCurrent() {}, replyCurrent: () => true,
+    call: async () => revoked });
+  completeOldList(page(available));
+  await oldList;
+  expect(await cache.read(taskScope)).toEqual([revoked]);
+
+  // A missed retirement hint for a second grant is repaired by the opening's
+  // refresh even if this view never received a push.
+  const second = { ...available, secret_id: "sec_second" };
+  await cache.upsert(second, taskScope);
+  readList.mockResolvedValueOnce(page(revoked, { ...second, status: "expired" }));
+  await cache.refreshTracked();
+  expect(await cache.read(taskScope)).toEqual([revoked, { ...second, status: "expired" }]);
+});

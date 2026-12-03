@@ -65,10 +65,17 @@ function nextObservation(held, serverNow, observedNow) {
   return { server_now: serverNow, clock_now: Math.max(serverNow, observedNow ?? held?.clock_now ?? serverNow), observed_at_ms: Date.now() };
 }
 
+function withPendingRevocations(record, pending = {}) {
+  const resolved = new Set(record.secrets.filter(terminal).map(entry => entry.secret_id));
+  const pendingRevocations = Object.fromEntries(Object.entries(pending).filter(([id]) => !resolved.has(id)));
+  return { ...record, pendingRevocations };
+}
+
 function nextRecord(held, entries, serverNow, replace, selection, observedNow) {
   const observation = nextObservation(held, serverNow, observedNow);
   if (!observation) return null;
-  return { secrets: reconciledEntries(held?.secrets, entries, replace, observation.clock_now, selection), ...observation };
+  const record = { secrets: reconciledEntries(held?.secrets, entries, replace, observation.clock_now, selection), ...observation };
+  return held?.pendingRevocations ? withPendingRevocations(record, held.pendingRevocations) : record;
 }
 
 // Acknowledged writes are unconditional revision-aware merges. The same
@@ -77,6 +84,15 @@ function nextRecord(held, entries, serverNow, replace, selection, observedNow) {
 export function mergeSecretWrite(address, entries, active) {
   return mergeCachedRecordsTogether([orderAddress(address), address], held => active()
     ? [{ token: randomToken() }, nextRecord(held[1]?.value, entries, undefined, false)] : null);
+}
+
+export function recordSecretRevocation(address, transition, active) {
+  return mergeCachedRecordsTogether([orderAddress(address), address], ([, held]) => {
+    if (!active() || !held?.value) return null;
+    const update = entry => nextRecord(held.value, [entry], undefined, false);
+    const record = transition(held.value, update);
+    return record ? [{ token: randomToken() }, record] : null;
+  });
 }
 
 // Consume the primary token on publication too: a delayed incidental read that
@@ -112,7 +128,8 @@ async function expireRecord(address, serverNow, active) {
     const time = Math.max(record.server_now, serverNow);
     const secrets = record.secrets.map(entry => secretAtTime(entry, time));
     if (secrets.every((entry, index) => entry === record.secrets[index])) return null;
-    return [{ ...record, secrets, server_now: Math.floor(time), clock_now: time, observed_at_ms: Date.now() }];
+    const next = { ...record, secrets, server_now: Math.floor(time), clock_now: time, observed_at_ms: Date.now() };
+    return [record.pendingRevocations ? withPendingRevocations(next, record.pendingRevocations) : next];
   });
 }
 

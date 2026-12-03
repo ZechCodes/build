@@ -138,3 +138,18 @@ qualified in the later slices.
 | Paired-device sealing and metadata-only persistence | `taskSecretSealedUpload.test.js` opens a production-sealed synthetic upload for each target against the exact paired key and context. `taskSecretDrafts.test.js` spies on the RPC boundary, IndexedDB, Web Storage and BroadcastChannel, and injects both markers to verify the leak assertions fail. `taskSecretSupport.test.js` verifies that even a greeting that advertises generic write acknowledgments cannot send uploads through that adapter. |
 | Recovery and isolation (100/100) | `taskSecretDrafts.test.js` changes the account, device, project, task, form and draft during sealing and verifies zero dispatch. It recovers an accepted stage after reload by exact request and stage. A complete empty lookup after an offline upload frees the name and slot for explicit restaging with a new request ID and performs no upload. Incomplete or mismatched pages keep the pending row. The suite also replays a pending staged revocation by operation ID. |
 | Separate project metadata coverage | `taskSecretMetadataCache.test.js` checks account isolation, a project hint renewing both cache modes, preservation on a legacy response, and refusal to publish data from a superseded greeting. |
+
+### Cache-rendered task secrets (#1289)
+
+**Slice score: 100/100 (5/5 read and action controls).** The tests use the
+scoped DTOs and cached support from #1286 and #1287 with synthetic grants.
+Composer submission evidence belongs to #1288. Integrated acceptance and
+the cross-ingress leak sweep belong to #1290.
+
+| Control | Evidence |
+| --- | --- |
+| Historical body and comment coverage | `taskTimelinePages.test.js` verifies negotiated head, older and anchor selectors, exact comment coverage, legacy omission, and field-by-field reference projection. `scopedTaskBody.test.js` verifies body supplementation without overwriting journal text and ref retention through downgrade. |
+| Cache-only rendering and exact join | `trackerTaskSecrets.test.js` mounts offline without an agent rail and paints body and anchored secret-only comment chips. Equal names at different IDs yield unknown status, and names and refusal text containing markup render as text. |
+| Optimistic revoke and exact recovery | `trackerTaskSecrets.test.js` holds the request, observes the durable pending operation and disabled control, and verifies refusal restores the newest cached state. Timeout replay uses the same operation ID and a confirmed terminal state survives stale metadata. |
+| Scoped, paged audit | `trackerTaskSecrets.test.js` appends bounded pages, preserves the cache on refusal, strips unknown fields, and fences publication when the project visit or account changes. |
+| Expiry and stale responses | `trackerTaskSecrets.test.js` observes cache-owned expiry offline. `taskSecretMetadataCache.test.js` exercises project hint isolation, a reconnect after a missed hint, and an old list arriving after revoke. `taskTimelinePages.test.js` holds detail through an account change and rejects it before publication. |

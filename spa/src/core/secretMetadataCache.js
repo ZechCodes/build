@@ -333,7 +333,7 @@ export function createSecretMetadataCache({
     if (!supported()) return;
     const candidates = [...tracked.values()].filter(entry => trackedActive(entry) && hintMatches(hint, entry.scope));
     for (const entry of candidates) {
-      const filters = hint.truncated ? {} : { secretIds: hint.secret_ids };
+      const filters = hint.truncated || entry.scope.taskAttachments ? {} : { secretIds: hint.secret_ids };
       void refresh(entry.scope, filters).catch(() => {});
     }
   }

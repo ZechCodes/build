@@ -10,7 +10,7 @@ export const TASK_CONTENT_CACHE = "__task_content_cache";
 const OBSERVATION = "__task_content_observation";
 const headerFields = `id project_id number title state status labels priority assignee created_by created_at updated_at
 closed_at done_at trackers attachment_count summary_truncated deferred_assignment last_reviewed_snapshot_id progress`.split(/\s+/);
-const bodyFields = ["body", "attachments", "identities"];
+const bodyFields = ["body", "attachments", "identities", "secrets"];
 const nested = {
   header: { links: ["workspace_ids", "parent_task_id"], dependencies: ["blocked", "waiting_on_count", "blocks_count"] },
   body: { links: ["branches", "commits", "conversation_ids"], dependencies: ["waiting_on", "blocks", "blocks_next_cursor"] },
@@ -327,6 +327,7 @@ function selectedTask(held, incoming, observation, accepted, options) {
     applyComponent(task, undefined, "body"); applyComponent(task, options.headerBarrier, "header");
   }
   for (const name of ["header", "body"]) if (accepted[name]) applyComponent(task, incoming, name);
+  if (accepted.body && !Object.hasOwn(incoming, "secrets") && Array.isArray(held?.secrets)) task.secrets = held.secrets;
   return task;
 }
 

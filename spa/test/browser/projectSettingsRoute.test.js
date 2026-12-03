@@ -29,13 +29,16 @@ async function seedSettings(page, basePath, hash) {
     app.App.gated = false;
     app.initRouter();
     app.render();
-    return document.querySelector("[data-settings-content]")?.textContent;
+    const content = document.querySelector("[data-settings-content]");
+    const sourcesHost = content?.querySelector("[data-settings-sources]");
+    window.__settingsSourcesAtFirstPaint = sourcesHost;
+    return { text: content?.textContent, hasSourcesHost: Boolean(sourcesHost) };
   }, { address, hash });
 }
 
 it("paints cached General under a held refresh and retains the live input, scroll and overlay through cache writes", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    expect(await seedSettings(page, basePath, settings)).toBe("");
+    expect((await seedSettings(page, basePath, settings)).text).toBe("");
     expect(await page.evaluate(() => window.__layoutModules.app.App.route.tab)).toBe("settings");
     const input = page.getByLabel("Project name");
     expect(await input.inputValue()).toBe("Cached Build");
@@ -90,9 +93,30 @@ it("paints cached General under a held refresh and retains the live input, scrol
 
 it("shows the empty settings message only after the project cache read misses", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    expect(await seedSettings(page, basePath, "#/device/flow-device/project/unlisted/settings/general")).toBe("");
+    expect((await seedSettings(page, basePath, "#/device/flow-device/project/unlisted/settings/general")).text).toBe("");
     await page.getByText("No saved project settings yet.").waitFor();
     await page.waitForFunction(() => window.__settingsRefreshes?.some(call => call.deviceId === "flow-device"));
+  });
+}, 30_000);
+
+it("mounts Sources on the first paint before any project record is available", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const firstPaint = await seedSettings(page, basePath, "#/device/flow-device/project/unlisted/settings/sources");
+    expect(firstPaint).toEqual({ text: "", hasSourcesHost: true });
+    await page.getByRole("heading", { name: "Sources", level: 1 }).waitFor();
+    const sources = page.locator("[data-settings-sources]");
+    await sources.getByText("No saved project settings yet.").waitFor();
+    await page.waitForFunction(() => window.__settingsRefreshes?.some(call => call.deviceId === "flow-device"));
+    await page.evaluate(() => {
+      const folder = { id: "docs", name: "Docs", path: "/fixture/docs", is_git: false };
+      window.__settingsRefreshes.find(call => call.deviceId === "flow-device").resolve({
+        projects: [{ project_id: "unlisted", name: "Refreshed project", sources: [folder], added_sources: [folder] }],
+      });
+    });
+    const label = sources.getByLabel("Label", { exact: true });
+    await label.waitFor();
+    expect(await label.inputValue()).toBe("Docs");
+    expect(await sources.evaluate(node => node === window.__settingsSourcesAtFirstPaint)).toBe(true);
   });
 }, 30_000);
 

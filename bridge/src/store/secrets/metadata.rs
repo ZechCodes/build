@@ -530,7 +530,8 @@ mod tests {
             .secret_metadata_page("synthetic-device", "device_user", &asked)
             .unwrap();
         assert_eq!(page.secrets.len(), 1);
-        let crate::api::v1::secrets::MetadataStage::Thread(stage) = &page.secrets[0].scope else {
+        let crate::api::v1::secrets::WireStageContext::Thread(stage) = &page.secrets[0].scope
+        else {
             panic!("legacy selector returned a task stage");
         };
         assert_eq!(stage.generation, agent.thread.id);

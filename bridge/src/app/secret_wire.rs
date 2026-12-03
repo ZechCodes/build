@@ -1,7 +1,7 @@
 //! User-only sealed upload admission. Value and file work runs off the app lock.
 use super::{AppState, DeferredWork};
 use crate::api::v1::secrets::{
-    CreateParams, MetadataStage, RevokeParams, SecretMetadata, SecretScope, UploadParams,
+    CreateParams, RevokeParams, SecretMetadata, SecretScope, UploadParams, WireStageContext,
 };
 use crate::api::v1::{answer, Answer};
 use crate::api::ApiError;
@@ -140,13 +140,15 @@ impl AppState {
             .secret_user_context(caller)
             .map_err(ApiError::classify)?;
         let service = self.secret_service.clone().ok_or_else(secret_unavailable)?;
-        let work = match params {
-            CreateParams::Thread(params) => {
-                let (expected, sealed) = authorized_upload(params, device, creator)?;
+        let work = match params.scope {
+            WireStageContext::Thread(scope) => {
+                let (expected, sealed) =
+                    authorized_upload(UploadParams { scope, ..params }, device, creator)?;
                 self.prepare_thread_upload(caller.clone(), service, expected, sealed)?
             }
-            CreateParams::Task(params) => {
-                let (expected, sealed) = authorized_upload(params, device, creator)?;
+            WireStageContext::Task(scope) => {
+                let (expected, sealed) =
+                    authorized_upload(UploadParams { scope, ..params }, device, creator)?;
                 self.prepare_task_upload(caller.clone(), service, expected, sealed)?
             }
         };
@@ -276,7 +278,7 @@ fn authorized_upload<S: SecretStage>(
     Ok((expected, params.sealed_payload))
 }
 
-fn upload_metadata<S: Clone + Into<MetadataStage>, D>(
+fn upload_metadata<S: Clone + Into<WireStageContext>, D>(
     record: &SecretRecord<S, D>,
 ) -> Result<Value, String> {
     serde_json::to_value(SecretMetadata::from_record(

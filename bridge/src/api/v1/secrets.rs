@@ -58,15 +58,9 @@ impl SecretScope {
     }
 }
 
-// Upload bytes deliberately have no Debug implementation. Each scope decoder
-// rejects fields from the other variant.
-#[derive(Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum CreateParams {
-    Thread(UploadParams<StageContext>),
-    Task(UploadParams<TaskStageContext>),
-}
+pub type CreateParams = UploadParams<WireStageContext>;
 
+// Upload bytes deliberately have no Debug implementation.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct UploadParams<S> {
@@ -123,20 +117,22 @@ pub struct AuditParams {
     pub limit: usize,
 }
 
+/// Keep the thread and task shapes strict while preserving the common wire
+/// envelope's named field refusals.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged)]
-pub enum MetadataStage {
+pub enum WireStageContext {
     Thread(StageContext),
     Task(TaskStageContext),
 }
 
-impl From<StageContext> for MetadataStage {
+impl From<StageContext> for WireStageContext {
     fn from(stage: StageContext) -> Self {
         Self::Thread(stage)
     }
 }
 
-impl From<TaskStageContext> for MetadataStage {
+impl From<TaskStageContext> for WireStageContext {
     fn from(stage: TaskStageContext) -> Self {
         Self::Task(stage)
     }
@@ -151,7 +147,7 @@ pub struct SecretMetadata {
     pub name: String,
     pub ttl_seconds: Option<i64>,
     pub grant: GrantScope,
-    pub scope: MetadataStage,
+    pub scope: WireStageContext,
     pub created_at: i64,
     pub attached_at: Option<i64>,
     pub expires_at: Option<i64>,
@@ -161,7 +157,7 @@ pub struct SecretMetadata {
 }
 
 impl SecretMetadata {
-    pub fn from_record<S: Clone + Into<MetadataStage>, D>(
+    pub fn from_record<S: Clone + Into<WireStageContext>, D>(
         record: &SecretRecord<S, D>,
         now: i64,
     ) -> Self {

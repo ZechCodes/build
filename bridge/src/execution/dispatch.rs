@@ -28,16 +28,26 @@ fn requests_task_secret_feature(method: &str, params: &Value) -> bool {
         "secrets.list" | "secrets.audit" | "secrets.revoke" => {
             params["scope"]["task_attachments"] == true
         }
-        "tasks.create" | "tasks.update" | "tasks.comment" => [
-            "secret_ids",
-            "expected_secret_ids",
-            "draft_id",
-            "operation_id",
-        ]
-        .iter()
-        .any(|field| params.get(field).is_some()),
+        "tasks.create" | "tasks.update" | "tasks.comment" => has_task_secret_write_fields(params),
         _ => false,
     }
+}
+
+pub(crate) fn has_task_secret_write_fields(params: &Value) -> bool {
+    [
+        "secret_ids",
+        "expected_secret_ids",
+        "draft_id",
+        "operation_id",
+        "secrets",
+        "sealed_payload",
+        "value",
+        "value_b64",
+        "secret_value",
+        "upload_digest",
+    ]
+    .iter()
+    .any(|field| params.get(field).is_some())
 }
 
 /// A frame's dispatcher and the clock shared by its queue and app-lock phases.

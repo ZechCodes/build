@@ -52,6 +52,17 @@ pub(super) fn required_text(params: &Value, key: &str, cap: usize) -> Result<Str
     Ok(text)
 }
 
+pub(super) fn comment_body(params: &Value, has_secret_claim: bool) -> Result<String, String> {
+    if has_secret_claim
+        && params["body"]
+            .as_str()
+            .is_some_and(|body| body.trim().is_empty())
+    {
+        return Ok(String::new());
+    }
+    required_text(params, "body", MAX_BODY_BYTES)
+}
+
 /// The same, optional. Present-and-blank is still a refusal: a caller that
 /// sent the key meant to say something.
 fn optional_text(params: &Value, key: &str, cap: usize) -> Result<Option<String>, String> {

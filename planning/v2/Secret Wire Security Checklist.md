@@ -241,3 +241,28 @@ that refusal while preserving the dedicated SQL and observation lanes.
 The focused Rust runs passed 49 tests with zero failures or ignored tests.
 The HTTP manifest check verified all 172 routes. The Rust Semgrep scan
 reported zero findings.
+
+## Atomic task comments (#1284, slice 7)
+
+**Scoped score 100/100.** Each control earns 20 points.
+
+| Control | Targeted evidence |
+|---|---|
+| Both carrier openings refuse protected comments before worker admission. | `task_secret_guard_refuses_http_before_side_effects` and `task_secret_guard_refuses_web_rtc_before_side_effects` verify the fixed refusal and request ID, zero comment, event, binding, audit or receipt changes, and a successful ordinary comment. |
+| A comment requires the initiating device-user opening and an exact project, task, draft and creator claim. | `task_secret_comment_refuses_unauthenticated_or_partial_mutations` and `task_secret_comment_deferred_settlement_refuses_stale_anchor_or_creator` cover absent and ended openings, incomplete and raw payloads, a foreign creator and an anchor removed during Git validation. Every refusal preserves comment, audit and receipt state. |
+| The comment, watch event, binding, attacher audit and receipt share a FULL transaction. | `task_secret_comment_audit_or_receipt_failure_rolls_back_everything` injects failures at all four row, binding, audit and receipt boundaries. It verifies a metadata-only project hint after commit, a quiet replay, and absence of synthetic value and upload bytes from SQLite and its WAL. |
+| A valid secret-only comment retains its frozen descriptor and deadline on replay. | `task_secret_comment_commits_blank_body_and_replays_original_expiry` checks one comment, one attached lifecycle fact, the authenticated attacher, the original expiry after reopening the store, and conflict for a changed retry. `task_secret_comment_deferred_commit_replays_even_after_anchor_removal` checks both an in-flight duplicate and a later retry after the first accepted Git-anchored comment. |
+| Reply ownership, files and rejecting-opinion validation still apply. Legacy MCP requests fail before a text-only mutation can run. | `task_secret_comment_preserves_files_and_reply_ownership` and `task_secret_comment_rejects_blank_rejecting_opinion` cover the ordinary validations. `task_secret_comment_mcp_rejects_markers_before_legacy_dispatch` checks the authenticated daemon and invalid-token refusal. `real_mcp_stdio_refuses_task_secret_mutations_before_forwarding` drives the cargo-built MCP adapter. |
+
+The pinned base failed all eight new comment and daemon regressions. In the
+raw MCP negative control, the legacy decoder discarded the attachment marker
+and wrote the text-only comment.
+
+The standalone HTTP resource contract passed all 23 tests, including the check
+of the generated 172-route artifacts. Semgrep reported zero findings across
+the 18 changed Rust files.
+
+The focused bridge runs passed 168 tests. They covered task-secret admission,
+claims and receipts, ordinary Git-anchor handling, the API and HTTP contracts,
+the complexity ratchet, and the Pi and dev-channel MCP integration tests.
+Clippy with warnings denied and the bridge formatting check both passed.

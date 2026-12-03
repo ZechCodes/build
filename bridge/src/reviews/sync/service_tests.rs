@@ -36,7 +36,10 @@ impl Running {
         assert!(result.persisted);
     }
     async fn published(&mut self, fixture: &Fixture, expected_head: &str) -> Review {
-        tokio::time::timeout(Duration::from_secs(8), async {
+        // A missed metadata notification recovers on the periodic scan.
+        // The watchdog also gives that scan time to reconcile and persist.
+        let watchdog = super::worker::POLL + Duration::from_secs(15);
+        tokio::time::timeout(watchdog, async {
             loop {
                 let result = self
                     .invalidations

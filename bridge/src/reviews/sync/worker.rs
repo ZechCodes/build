@@ -13,7 +13,7 @@ const WORK_PER_TURN: usize = 8;
 // Discovery is paged separately; state loads, opening Git metadata and
 // watcher registration share this per-turn budget.
 const METADATA_PER_TURN: usize = 8;
-const POLL: Duration = Duration::from_secs(30);
+pub(super) const POLL: Duration = Duration::from_secs(30);
 
 type MetadataTasks = BTreeMap<PathBuf, BTreeSet<String>>;
 pub(super) struct Worker {

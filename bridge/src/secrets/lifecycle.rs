@@ -4,7 +4,7 @@ use super::{
     validate_id, Clock, Result, SecretContext, SecretError, SecretRecord, SecretValue,
     MAX_CONCURRENT_JOBS,
 };
-use crate::store::StoreWriter;
+use crate::store::{secrets::TaskSecretRecord, StoreWriter};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -117,6 +117,16 @@ impl SecretService {
                 service.inner.writer.secrets_unretired_count().unwrap_or(0),
             );
         }
+        let service_ref = Arc::downgrade(&service.inner);
+        service
+            .inner
+            .writer
+            .set_task_secret_cleanup(Arc::new(move |task| {
+                if let Some(inner) = service_ref.upgrade() {
+                    let service = Self { inner };
+                    service.delete_record(&task.record, &mut service.state());
+                }
+            }));
         Ok(service)
     }
 
@@ -385,11 +395,11 @@ impl SecretService {
                 }
             }
         }
-        self.sweep_private_task_stages(&mut state, &observation, &mut report)?;
+        let tasks = self.inner.writer.task_secret_blobs()?;
+        self.sweep_task_grants(&tasks, &mut state, &observation, &mut report)?;
+        retained.extend(tasks.iter().map(|task| task.record.context.id.as_str()));
         for entry in vault.entries()? {
-            if !retained.contains(entry.as_str())
-                && !self.inner.writer.has_task_secret_blob(&entry)?
-            {
+            if !retained.contains(entry.as_str()) {
                 if vault.delete_entry(&entry).is_ok() {
                     report.deleted += 1;
                 } else {
@@ -398,6 +408,55 @@ impl SecretService {
             }
         }
         Ok(report)
+    }
+
+    fn sweep_task_grants(
+        &self,
+        tasks: &[TaskSecretRecord],
+        state: &mut ClockState,
+        observation: &Observation,
+        report: &mut SweepReport,
+    ) -> Result<()> {
+        for task in tasks {
+            if self.retire_task_if_needed(task, state, observation)? {
+                if self.delete_record(&task.record, state) {
+                    report.deleted += 1;
+                } else {
+                    report.failed += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn retire_task_if_needed(
+        &self,
+        task: &TaskSecretRecord,
+        state: &mut ClockState,
+        observation: &Observation,
+    ) -> Result<bool> {
+        let record = &task.record;
+        if record.revoked_at.is_some() {
+            return Ok(true);
+        }
+        let reason = if record.context.device_id != self.inner.device_id {
+            "revoked"
+        } else if state.expired(record, observation) {
+            "expired"
+        } else {
+            return Ok(false);
+        };
+        let retired = self.inner.writer.retire_task_secret_if_unchanged(
+            &record.context.id,
+            record.revision,
+            observation.effective_now,
+            reason,
+        )?;
+        if let Some(retired) = retired {
+            self.inner.writer.notify_task_secret_record(&retired);
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn retire_if_needed(
@@ -449,3 +508,7 @@ mod task_staging;
 #[path = "agent_stage.rs"]
 mod agent_stage;
 pub(crate) use agent_stage::AgentStageJob;
+
+#[cfg(test)]
+#[path = "task_grant_fixture.rs"]
+mod task_grant_fixture;

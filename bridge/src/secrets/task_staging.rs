@@ -84,6 +84,7 @@ impl SecretService {
         self.inner
             .writer
             .stage_task_upload(&staged, project_key, caller)?;
+        state.expired(&staged.record, &observation);
         Ok(staged)
     }
 }

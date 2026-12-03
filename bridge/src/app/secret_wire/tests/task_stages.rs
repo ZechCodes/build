@@ -425,7 +425,9 @@ fn task_secret_guard_typed_handlers_require_device_opening_and_refuse_secret_wri
             (Some(&live), "unsupported_feature"),
         ] {
             let reply = f.app.dispatch_api_with_context(method, &params, caller);
-            let expected = if method == "tasks.create" && code == "unsupported_feature" {
+            let expected = if matches!(method, "tasks.create" | "tasks.comment")
+                && code == "unsupported_feature"
+            {
                 "invalid_params"
             } else {
                 code
@@ -467,7 +469,7 @@ fn task_secret_guard_refuses_each_lone_write_marker_on_typed_handlers() {
         (
             "tasks.comment",
             json!({"task_id":task,"body":"Protected"}),
-            "unsupported_feature",
+            "invalid_params",
         ),
     ] {
         for (field, value) in [
@@ -629,3 +631,5 @@ fn assert_project_revoke_hint(hint: &Value, project: &Value, id: &Value, revisio
     assert_eq!(hint["secret_ids"], json!([id]));
     assert!(hint.get("task_attachments").is_none());
 }
+
+mod task_secret_comment;

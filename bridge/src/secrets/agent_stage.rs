@@ -1,5 +1,5 @@
 //! Plaintext is accepted only from the private runtime's authenticated frame.
-use super::{ClockState, Observation, SecretService, SweepReport};
+use super::SecretService;
 use crate::secrets::upload::UploadContext;
 use crate::secrets::{
     validate_uuid, GrantScope, Result, SecretCaller, SecretError, SecretRecord, SecretValue,
@@ -144,34 +144,6 @@ impl SecretService {
             || expected.creator != TaskSecretCreator::from_agent(caller).key()
         {
             return Err(SecretError::Unauthorized);
-        }
-        Ok(())
-    }
-}
-
-impl SecretService {
-    pub(super) fn sweep_private_task_stages(
-        &self,
-        state: &mut ClockState,
-        observation: &Observation,
-        report: &mut SweepReport,
-    ) -> Result<()> {
-        for task in self.inner.writer.private_task_stage_blobs()? {
-            let record = &task.record;
-            let id = &record.context.id;
-            let retired = record.revoked_at.is_some()
-                || (state.expired(record, observation)
-                    && self
-                        .inner
-                        .writer
-                        .expire_private_task_stage(id, observation.effective_now)?);
-            if retired {
-                if self.delete_record(&task.record, state) {
-                    report.deleted += 1;
-                } else {
-                    report.failed += 1;
-                }
-            }
         }
         Ok(())
     }

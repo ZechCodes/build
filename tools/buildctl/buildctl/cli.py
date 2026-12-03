@@ -67,8 +67,7 @@ def parser():
     change.add_argument("--tunnel-access", choices=("on", "off"))
     change.add_argument("--dry-run", action="store_true")
     change.add_argument("--context", help="verified Kubernetes dev context (or DEV_CONTEXT)")
-    secrets = groups.add_parser("secrets").add_subparsers(dest="command", required=True)
-    secrets.add_parser("get").add_argument("--id", required=True)
+    add_secrets_commands(groups.add_parser("secrets"))
     migration = groups.add_parser("migrate", help="copy prod state into dev")
     migration.add_argument("--from", dest="source", choices=["prod"], required=True)
     migration.add_argument("--to", dest="target", choices=["dev"], required=True)
@@ -77,6 +76,21 @@ def parser():
     migration.add_argument("--prod-stopped", action="store_true")
     migration.add_argument("--rollback", type=Path, metavar="BACKUP")
     return root
+
+
+def add_secrets_commands(parser):
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("get").add_argument("--id", required=True)
+    stage = commands.add_parser("stage-task", allow_abbrev=False)
+    stage.add_argument("--stdin", action="store_true", required=True)
+    stage.add_argument("--target", choices=("new_body", "body", "comment"), required=True)
+    stage.add_argument("--draft-id", required=True)
+    stage.add_argument("--request-id", required=True)
+    stage.add_argument("--name", required=True)
+    stage.add_argument("--task-id")
+    stage.add_argument("--ttl-seconds")
+    status = commands.add_parser("stage-status", allow_abbrev=False)
+    status.add_argument("--request-id", required=True)
 
 
 def nonnegative(value):
@@ -218,11 +232,26 @@ def secrets_command(args):
         print("unauthorized", file=sys.stderr)
         return 1
     try:
-        os.execv(binary, [binary, "secrets", "get", "--env", args.env, "--id", args.id])
+        os.execv(binary, [binary, "secrets", args.command, "--env", args.env, *secret_flags(args)])
         return 0
     except OSError:
         print("secret_unavailable", file=sys.stderr)
         return 1
+
+
+def secret_flags(args):
+    if args.command == "get":
+        return ["--id", args.id]
+    if args.command == "stage-status":
+        return ["--request-id", args.request_id]
+    flags = [
+        "--stdin", "--target", args.target, "--draft-id", args.draft_id,
+        "--request-id", args.request_id, "--name", args.name,
+    ]
+    for flag, value in [("--task-id", args.task_id), ("--ttl-seconds", args.ttl_seconds)]:
+        if value is not None:
+            flags.extend([flag, value])
+    return flags
 
 
 def main(

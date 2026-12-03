@@ -20,6 +20,8 @@ pub(in crate::app) use workspace_reviews::{WorkspaceReviewObservation, Workspace
 
 #[derive(Default)]
 pub(in crate::app) struct SnapshotObservations {
+    #[cfg(feature = "testing")]
+    maintenance_interval: Option<std::time::Duration>,
     ready: bool,
     plan_docs: BTreeMap<String, plan_docs::PlanDocObservation>,
     pub(in crate::app) observation_owners: crate::observation_changes::ChangeKeys,

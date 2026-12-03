@@ -463,7 +463,7 @@ const sourceFingerprintParts = {
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],
-  "core/taskSecretRevocation.js": ["383e29a1", "e7d40f95", "7a619858", "29c53b06", "55746d6e", "9e41306a", "a84d23f9", "c6a00afd"],
+  "core/taskSecretRevocation.js": ["86589835", "2a043f37", "e1800035", "f40e5bc5", "31ec25b3", "07a5d84c", "b65c9721", "82dc7c15"],
   "core/taskSecretDrafts.js": ["16e057bc", "16f2c427", "cf5e1313", "6f821563", "4acb6bc1", "862d24e8", "97fc828c", "b618ce0a"],
   "core/session.js": ["3d180500", "f13f38ec", "64d5d01d", "ec44e3c7", "ef80b3cc", "85470f82", "ad7080e1", "69c47137"],
   "core/sessionRpc.js": ["11569cd1", "0840b413", "9f5e3cca", "af2c8f93", "9da0933e", "35717c2d", "41d6f18b", "2a893133"],

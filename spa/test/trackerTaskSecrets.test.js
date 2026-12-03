@@ -4,15 +4,25 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { accountId, descriptor, deviceId, projectId, taskId } from "./taskSecretFixtures.js";
 import { comment, task } from "./trackerWireFixture.js";
 
-const runtime = vi.hoisted(() => ({ greeting: null, context: null }));
+const runtime = vi.hoisted(() => ({
+  greeting: null, context: null, opening: null, greetings: new Set(),
+  auditRequests: [], revokeRequests: [],
+}));
 vi.mock("../src/core/deviceContexts.js", async importOriginal => ({
   ...await importOriginal(),
   contextFor: () => runtime.context,
   captureDeviceGreeting: () => runtime.greeting,
+  whenGreeted: async (_context, dispatch) => {
+    const stands = runtime.opening;
+    return stands ? { sent: dispatch(stands), stands } : null;
+  },
 }));
 vi.mock("../src/core/changeEvents.js", () => ({
-  onBridgeGreeted: () => () => {},
-  bridgeCapabilities: () => ({ tasks: { timelinePaged: true } }),
+  onBridgeGreeted: listener => {
+    runtime.greetings.add(listener);
+    return () => runtime.greetings.delete(listener);
+  },
+  bridgeCapabilities: () => ({ tasks: { timelinePaged: true, secretAttachments: Boolean(runtime.opening) } }),
   watchChanges: () => ({ dispose() {} }),
 }));
 vi.mock("../src/core/scopedSyncRuntime.js", () => ({
@@ -28,7 +38,7 @@ const secret = { ...descriptor, name: "<img src=x onerror=alert(1)>", status: "a
   attached_at: descriptor.created_at, expires_at: null };
 const frozen = (id, name) => ({ secret_id: id, name, scope: "project", ttl_seconds: null, expires_at: null });
 const other = frozen("sec_other", "<script>old</script>");
-let cache, host, page, storage, address, mountTaskPage;
+let cache, host, page, storage, address, detailAddress, mountTaskPage;
 
 beforeEach(async () => {
   vi.resetModules();
@@ -42,6 +52,10 @@ beforeEach(async () => {
   const { createSecretMetadataCache, secretMetadataAddress } = await import("../src/core/secretMetadataCache.js");
   const { taskAddress } = await import("../src/core/trackerCache.js");
   const { rememberTaskSecretSupport } = await import("../src/core/secretSupport.js");
+  const audit = await import("../src/core/taskSecretAudit.js");
+  captureRequests(audit, "loadTaskSecretAudit", runtime.auditRequests);
+  const revocation = await import("../src/core/taskSecretRevocation.js");
+  captureRequests(revocation, "revokeTaskSecret", runtime.revokeRequests);
   ({ mountTaskPage } = await import("../src/core/trackerTaskPage.js"));
   const capabilities = { tasks: { secretAttachments: true }, secrets: { attachments: true, sealedUpload: true, metadataEvents: true } };
   cache = createSecretMetadataCache({ deviceId, taskAccountId: accountId, call: vi.fn(), capabilities: () => capabilities.secrets });
@@ -53,18 +67,34 @@ beforeEach(async () => {
     { ...secret, secret_id: other.secret_id, scope: { ...secret.scope, project_id: "another-project" },
       grant: { ...secret.grant, project_id: "another-project" } },
   ] });
-  await storage.writeCached(taskAddress(deviceId, projectId, taskId), {
+  detailAddress = taskAddress(deviceId, projectId, taskId);
+  await storage.writeCached(detailAddress, {
     task: task({ id: taskId, project_id: projectId, body: "Cached description", secrets: [frozen(secret.secret_id, "Frozen name")] }),
     has_more: true, next_cursor: "before-head", timeline: [comment({ id: "latest", body: "Head", secrets: [] })],
     timeline_anchor_pages: { old: { timeline: [comment({ id: "old", body: "", secrets: [other] })] } },
   });
 });
 
+function captureRequests(module, method, requests) {
+  const original = module[method];
+  vi.spyOn(module, method).mockImplementation((...args) => {
+    const completion = original(...args);
+    requests.push(completion);
+    return completion;
+  });
+}
+
 afterEach(() => {
+  vi.restoreAllMocks();
   page?.dispose();
   cache?.dispose();
   runtime.context = null;
   runtime.greeting = null;
+  runtime.opening = null;
+  runtime.greetings.clear();
+  runtime.auditRequests.length = 0;
+  runtime.revokeRequests.length = 0;
+  page = null;
 });
 
 function mount(callRpc, commentId) {
@@ -134,22 +164,134 @@ it("caches and appends audit pages by scoped cursor and retains them through a f
   expect(saved.next).toBe("cursor-3");
 });
 
-it("fences a held audit after leaving the project or switching accounts", async () => {
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((done, refuse) => { resolve = done; reject = refuse; });
+  return { promise, resolve, reject };
+};
+const liveActions = () => {
   runtime.greeting = { capabilities: { tasks: { secretAttachments: true } }, current: () => true };
-  let resolve;
-  const call = vi.fn((method) => method === "secrets.audit" ? new Promise(done => { resolve = done; }) : hold());
-  mount(call);
-  await vi.waitFor(() => expect(chip(secret.secret_id)?.querySelector("[data-task-secret-audit]")).toBeTruthy());
-  chip(secret.secret_id).querySelector("[data-task-secret-audit]").click();
-  await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
-  page.dispose();
+};
+const actionButton = (action) => chip(secret.secret_id)?.querySelector(`[data-task-secret-${action}]`);
+const metadata = async () => (await storage.readCached(address)).value;
+const revoked = { ...secret, status: "revoked", revision: 3, revoked_at: descriptor.created_at + 1 };
+const switchAccount = () => {
   document.querySelector('meta[name="build-account-id"]').content = "44444444-4444-4444-8444-444444444444";
-  resolve({ events: [], next: null });
+};
+const leaveProject = () => {
+  page.dispose();
+  page = null;
+  host.replaceChildren();
+};
+async function holdAction(action, reply, otherwise = hold) {
+  liveActions();
+  const call = vi.fn((method, params) => method === `secrets.${action}` ? reply.promise : otherwise(method, params));
+  mount(call);
+  await vi.waitFor(() => expect(actionButton(action)).toBeTruthy());
+  actionButton(action).click();
+  await vi.waitFor(() => expect(call.mock.calls.some(([method]) => method === `secrets.${action}`)).toBe(true));
+  return call;
+}
+
+it.each([
+  ["switching accounts on the mounted page", switchAccount],
+  ["leaving the project without switching accounts", leaveProject],
+])("drops a held audit reply after %s", async (_label, retire) => {
+  const reply = deferred();
+  await holdAction("audit", reply);
+  retire();
+  reply.resolve({ events: [], next: null });
+  await Promise.allSettled(runtime.auditRequests);
   const { taskSecretAuditAddress } = await import("../src/core/taskSecretAudit.js");
-  await vi.waitFor(async () => {
-    const held = await storage.readCached(taskSecretAuditAddress(deviceId, scope, secret.secret_id));
-    expect(held?.value ?? null).toBeNull();
-  });
+  const saved = await storage.readCached(taskSecretAuditAddress(deviceId, scope, secret.secret_id));
+  expect(saved?.value ?? null).toBeNull();
+});
+
+it.each([
+  ["switching accounts on the mounted page", switchAccount],
+  ["leaving the project without switching accounts", leaveProject],
+])("drops a held revoke success after %s", async (_label, retire) => {
+  const reply = deferred();
+  await holdAction("revoke", reply);
+  const before = await metadata();
+  retire();
+  reply.resolve(revoked);
+  await Promise.allSettled(runtime.revokeRequests);
+  expect(await metadata()).toEqual(before);
+});
+
+it("clears a definitively refused revoke after leaving the project", async () => {
+  const reply = deferred();
+  await holdAction("revoke", reply);
+  expect((await metadata()).pendingRevocations[secret.secret_id]).toBeTruthy();
+  leaveProject();
+  reply.reject(Object.assign(new Error("Revoke was refused"), { code: "forbidden" }));
+  await Promise.allSettled(runtime.revokeRequests);
+  expect((await metadata()).pendingRevocations[secret.secret_id]).toBeUndefined();
+  mount(vi.fn(hold));
+  await vi.waitFor(() => expect(chip(secret.secret_id)?.textContent || "").toContain("Available"));
+  expect(chip(secret.secret_id).textContent).not.toContain("Revoking");
+});
+
+it("does not clear a refused revoke in the previous account's cache", async () => {
+  const reply = deferred();
+  await holdAction("revoke", reply);
+  const before = await metadata();
+  switchAccount();
+  reply.reject(Object.assign(new Error("Revoke was refused"), { code: "forbidden" }));
+  await Promise.allSettled(runtime.revokeRequests);
+  expect(await metadata()).toEqual(before);
+});
+
+it("recovers a held revoke on remount and replays the same operation", async () => {
+  const reply = deferred();
+  const call = await holdAction("revoke", reply);
+  const [, initial] = call.mock.calls.find(([method]) => method === "secrets.revoke");
+  await vi.waitFor(() => expect(actionButton("revoke")?.disabled).toBe(true));
+  leaveProject();
+  expect((await metadata()).pendingRevocations[secret.secret_id]).toMatchObject({ id: initial.operation_id, retry: false });
+
+  const retry = deferred();
+  const replay = vi.fn(() => retry.promise);
+  mount(vi.fn((method, params) => method === "secrets.revoke" ? replay(params) : hold()));
+  await vi.waitFor(() => expect(actionButton("revoke")?.textContent).toBe("Retry revoke"));
+  expect(chip(secret.secret_id).textContent).toContain("Revoking");
+  actionButton("revoke").click();
+  await vi.waitFor(() => expect(replay).toHaveBeenCalledExactlyOnceWith(initial));
+
+  reply.reject(Object.assign(new Error("Old request was refused"), { code: "forbidden" }));
+  await Promise.allSettled([runtime.revokeRequests[0]]);
+  expect((await metadata()).pendingRevocations[secret.secret_id]).toMatchObject({ id: initial.operation_id, retry: false });
+  retry.resolve(revoked);
+  await vi.waitFor(() => expect(chip(secret.secret_id).textContent).toContain("Revoked"));
+  expect((await metadata()).pendingRevocations[secret.secret_id]).toBeUndefined();
+});
+
+it("hydrates two historical windows and retries a missed anchor after a new greeting", async () => {
+  runtime.opening = () => true;
+  const old = comment({ id: "old", body: "Older comment" });
+  const recent = comment({ id: "recent", body: "Recent comment" });
+  const saved = (await storage.readCached(detailAddress)).value;
+  await storage.writeCached(detailAddress, { ...saved, timeline: [old, recent], timeline_anchor_pages: {} });
+
+  const first = frozen("sec_recent", "RECENT");
+  const reply = (owner, ref) => ({ task: saved.task, timeline: [{ ...owner, secrets: [ref] }] });
+  const missed = deferred();
+  const anchors = vi.fn().mockResolvedValueOnce(reply(recent, first))
+    .mockImplementationOnce(() => missed.promise)
+    .mockResolvedValueOnce(reply(old, other));
+  mount(vi.fn((method, params) => method === "tasks.secretDetail" && params.timeline_anchor ? anchors(params) : hold()));
+  await vi.waitFor(() => expect(host.querySelector("#comment-recent")?.contains(chip(first.secret_id))).toBe(true));
+  await vi.waitFor(() => expect(anchors).toHaveBeenCalledTimes(2));
+  expect(chip(other.secret_id)).toBeNull();
+  missed.reject(new Error("The first opening was superseded"));
+  for (const greeted of runtime.greetings) greeted(deviceId);
+  await vi.waitFor(() => expect(host.querySelector("#comment-old")?.contains(chip(other.secret_id))).toBe(true));
+  expect(anchors.mock.calls.map(([params]) => params)).toEqual(["recent", "old", "old"].map(timeline_anchor => ({
+    task_id: taskId, timeline_anchor, timeline_paged: true, limit: 50,
+  })));
+  const hydrated = (await storage.readCached(detailAddress)).value;
+  expect(hydrated.timeline.map(row => row.secrets)).toEqual([[other], [first]]);
 });
 
 it("paints expiry from an offline cache time observation", async () => {

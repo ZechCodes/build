@@ -27,8 +27,8 @@ export function mountTaskSecrets(host, { deviceId, projectId, callRpc, onChange 
   const address = secretMetadataAddress(deviceId, scope);
   let disposed = false, model = empty, auditId = null, auditGeneration = 0;
   let error = null, serial = 0;
-  const active = () => !disposed && epoch === App.accountEpoch && accountId === authenticatedAccountId()
-    && contextFor(deviceId) === context && context.active();
+  const sameAccount = () => epoch === App.accountEpoch && accountId === authenticatedAccountId();
+  const active = () => !disposed && sameAccount() && contextFor(deviceId) === context && context.active();
   const auditAddress = id => taskSecretAuditAddress(deviceId, scope, id);
   const auditRecord = id => id ? readCached(auditAddress(id)) : null;
 
@@ -44,14 +44,17 @@ export function mountTaskSecrets(host, { deviceId, projectId, callRpc, onChange 
     const greeting = captureDeviceGreeting(context, { allowLegacy: true });
     const replyCurrent = () => current() && greeting?.current() && taskSecretsAvailable(greeting.capabilities);
     const assertCurrent = () => {
-      if (!replyCurrent()) throw new Error(greeting ? TASK_SECRET_UPDATE_REQUIRED : deviceOfflineMark);
+      if (!replyCurrent()) {
+        const message = greeting ? TASK_SECRET_UPDATE_REQUIRED : deviceOfflineMark;
+        throw Object.assign(new Error(message), { code: "scope_ended" });
+      }
     };
     return { assertCurrent, replyCurrent };
   }
 
   async function revoke(secretId) {
     const guard = owner(active);
-    await revokeTaskSecret({ address, scope, secretId, call: callRpc, current: active, ...guard });
+    await revokeTaskSecret({ address, scope, secretId, call: callRpc, current: active, sameAccount, ...guard });
   }
 
   async function audit(secretId, after = null) {

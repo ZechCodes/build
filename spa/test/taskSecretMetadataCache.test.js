@@ -81,7 +81,7 @@ it("refreshes a missed hint on reconnect and rejects a list admitted before revo
 
   const { revokeTaskSecret } = await import("../src/core/taskSecretRevocation.js");
   await revokeTaskSecret({ address: secretMetadataAddress(deviceId, taskScope), scope: taskScope,
-    secretId: available.secret_id, current: () => true, assertCurrent() {}, replyCurrent: () => true,
+    secretId: available.secret_id, current: () => true, sameAccount: () => true, assertCurrent() {}, replyCurrent: () => true,
     call: async () => revoked });
   completeOldList(page(available));
   await oldList;

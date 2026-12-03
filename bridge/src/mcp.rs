@@ -3861,8 +3861,7 @@ mod tests {
                 let reply = parse(&handled.reply.unwrap());
                 assert_eq!(reply["result"]["isError"], true);
                 assert_eq!(
-                    reply["result"]["content"][0]["text"],
-                    "invalid MCP task secret arguments",
+                    reply["result"]["content"][0]["text"], "invalid MCP task secret arguments",
                     "{name} with malformed {field}"
                 );
             }

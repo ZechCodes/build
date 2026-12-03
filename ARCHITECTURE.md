@@ -1747,6 +1747,19 @@ inside the FULL writer. The encrypted blob precedes the metadata and audit
 commit. Exact browser request replay returns the same metadata. Only a fresh
 commit publishes a project hint with the secret ID and revision.
 
+#### Task secret metadata selectors (#1281)
+
+The shared pre-release policy also covers the task selector on
+`secrets.list`, `secrets.audit` and `secrets.revoke`. It refuses both carriers
+before SQL or write admission. WebRTC fast reads enter the dispatcher before
+reaching their direct SQL or observation lane. Internally, the device user can
+read and revoke task-origin grants by canonical project across creators, including after
+agent departure or project archive. Browser upload recovery also checks the
+original creator and exact task stage. Task audit cursors bind the scope and
+secret. A FULL revocation transaction appends the user audit fact and freezes
+the metadata receipt before unlink and the existing project hint. See
+[task metadata selectors](docs/secret-wire.md#task-metadata-selectors-pre-release).
+
 #### Private session secret release (#1002)
 
 Agent launches mint dedicated `BRIDGE_SECRET_*` environment capabilities bound

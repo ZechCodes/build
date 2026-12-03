@@ -882,14 +882,11 @@ impl FrameIntake {
             self.answer_without_queueing(sender, frame, arrived);
             return Ok(());
         }
-        if crate::api::effects::is_observation_read(&frame.payload) {
-            self.dispatcher
-                .dispatch_observation(sender, frame, arrived)
-                .await;
-            return Ok(());
-        }
-        if crate::api::effects::is_sql_read(&frame.payload) {
-            self.dispatcher.dispatch_sql(sender, frame, arrived).await;
+        if crate::api::effects::is_observation_read(&frame.payload)
+            || crate::api::effects::is_sql_read(&frame.payload)
+        {
+            // Fast reads still pass shared request admission before entering their lane.
+            self.dispatcher.dispatch_since(sender, frame, arrived).await;
             return Ok(());
         }
         self.admit(carrier, sender, frame, arrived);

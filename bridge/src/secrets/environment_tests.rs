@@ -204,7 +204,7 @@ mod audit {
         let params = AuditParams {
             scope: query(&sibling.project_id).scope,
             secret_id: secret.context.id,
-            after: 0,
+            after: Default::default(),
             limit: 100,
         };
         assert!(matches!(
@@ -439,7 +439,7 @@ fn project_revoke_and_audit_cannot_reach_an_environment_grant() {
     let mut audit = AuditParams {
         scope: scope.clone(),
         secret_id: shared.context.id.clone(),
-        after: 0,
+        after: Default::default(),
         limit: 100,
     };
     assert!(matches!(
@@ -530,7 +530,7 @@ fn legacy_secret_scopes_ignore_registry_and_membership_fences() {
     let audit = AuditParams {
         scope: old.scope.clone(),
         secret_id: local.context.id.clone(),
-        after: 0,
+        after: Default::default(),
         limit: 100,
     };
     assert!(f
@@ -602,7 +602,7 @@ fn archived_project_keeps_metadata_and_safety_revoke_but_not_release() {
     let audit = AuditParams {
         scope: q.scope.clone(),
         secret_id: local.context.id.clone(),
-        after: 0,
+        after: Default::default(),
         limit: 100,
     };
     assert!(f

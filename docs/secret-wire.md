@@ -60,6 +60,32 @@ accepts scope, secret ID, nonnegative `after` sequence and limit 1–100. It
 returns metadata events, server time and nullable next sequence. List/audit
 execute in the shared bounded SQL lane.
 
+## Task metadata selectors (pre-release)
+
+The task selector uses `scope: {project_id, task_attachments: true}` on
+`secrets.list`, `secrets.audit` and `secrets.revoke`. It selects task-origin
+project grants for the local device and canonical project, including grants
+from departed agents. Archived projects retain metadata, audit and safety
+revoke. HTTP and WebRTC return `unsupported_feature` for this selector before
+worker or SQL admission while the compiled task-secret policy is closed.
+
+Task lists accept up to 100 `secret_ids` and use the usual 1–100 page limit.
+For lost browser upload recovery, supply up to 100 canonical `request_ids`
+and set `scope.task_stage` to the exact `scope` originally sent to
+`secrets.create`. The stage includes the target, project, draft and any
+existing task ID. Recovery also matches the authenticated creator and browser
+upload origin. Task selectors exclude the thread `stage` and environment
+options. Audit and revoke use the project selector without `task_stage`.
+
+Task audit starts with omitted `after` or zero and returns an opaque `next`
+cursor bound to the task selector, device, project and secret. Facts carry
+`actor_kind`, `actor_id`, nullable actor generation and incarnation, and
+nullable task and comment IDs. A user revocation adds a separate fact and
+preserves the original attachment fact. Legacy audit keeps numeric cursors
+and its thread-shaped facts. Task revoke uses the existing bounded receipts
+and project-scoped `secrets.changed` hint. The tombstone, audit fact and
+receipt commit together before unlink or hint publication.
+
 ## Send and delivery
 
 `thread.post` accepts optional `secret_ids` (at most ten distinct IDs) and a

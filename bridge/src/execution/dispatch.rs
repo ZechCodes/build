@@ -22,9 +22,12 @@ pub(crate) const fn task_secret_writes_enabled() -> bool {
     TASK_SECRET_WRITES_ENABLED
 }
 
-fn requests_task_secret_write(method: &str, params: &Value) -> bool {
+fn requests_task_secret_feature(method: &str, params: &Value) -> bool {
     match method {
         "secrets.create" => params["scope"]["kind"] == "task",
+        "secrets.list" | "secrets.audit" | "secrets.revoke" => {
+            params["scope"]["task_attachments"] == true
+        }
         "tasks.create" | "tasks.update" | "tasks.comment" => [
             "secret_ids",
             "expected_secret_ids",
@@ -696,24 +699,14 @@ impl Dispatcher {
         self.handler.clone()
     }
 
-    pub(crate) async fn dispatch_sql(
-        &self,
-        sender: SessionSender,
-        frame: Frame,
-        arrived: WaitTimer,
-    ) {
+    async fn dispatch_sql(&self, sender: SessionSender, frame: Frame, arrived: WaitTimer) {
         self.sql
             .get_or_init(|| super::sql::ReadDispatcher::new(self.handler.clone()))
             .dispatch(sender, frame, arrived)
             .await;
     }
 
-    pub(crate) async fn dispatch_observation(
-        &self,
-        sender: SessionSender,
-        frame: Frame,
-        arrived: WaitTimer,
-    ) {
+    async fn dispatch_observation(&self, sender: SessionSender, frame: Frame, arrived: WaitTimer) {
         #[cfg(test)]
         self.handler
             .clock
@@ -782,7 +775,7 @@ impl Dispatcher {
             return;
         }
         if !task_secret_writes_enabled()
-            && requests_task_secret_write(method, &frame.payload["params"])
+            && requests_task_secret_feature(method, &frame.payload["params"])
         {
             sender.push_reply(
                 crate::api::ApiError::task_secret_writes_unsupported()

@@ -1,14 +1,18 @@
 //! Scoped, bounded metadata reads on either an independent snapshot or writer fallback.
 use super::records;
 use crate::api::v1::secrets::{
-    AuditPage, AuditParams, ListParams, MetadataPage, SecretMetadata, SecretScope,
+    AuditEvent, AuditPage, AuditParams, AuditPosition, ListParams, MetadataPage, SecretMetadata,
+    SecretScope,
 };
 use crate::secrets::{Result, SecretError, StageContext};
 use crate::store::{ReadTransaction, StoreWriter};
 use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+mod task_metadata;
+pub(super) use task_metadata::task_in_scope;
 
 impl ReadTransaction<'_> {
     pub fn secret_metadata_page(
@@ -191,43 +195,49 @@ fn filters(params: &ListParams) -> Result<(String, String)> {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Cursor {
+struct Cursor<T> {
     query: String,
-    id: String,
+    id: T,
 }
 fn query_hash(params: &ListParams) -> Result<String> {
-    let json = if params.include_environment {
-        serde_json::to_vec(&(&params.scope, &params.secret_ids, &params.request_ids, true))
+    if params.include_environment {
+        query_digest((&params.scope, &params.secret_ids, &params.request_ids, true))
     } else {
         // Preserve the original cursor basis for old-shaped requests.
-        serde_json::to_vec(&(&params.scope, &params.secret_ids, &params.request_ids))
+        query_digest((&params.scope, &params.secret_ids, &params.request_ids))
     }
-    .map_err(|_| SecretError::Invalid)?;
+}
+
+fn query_digest(query: impl Serialize) -> Result<String> {
+    let json = serde_json::to_vec(&query).map_err(|_| SecretError::Invalid)?;
     Ok(format!("{:x}", Sha256::digest(json)))
 }
-fn position(params: &ListParams) -> Result<String> {
-    let Some(after) = &params.after else {
-        return Ok(String::new());
-    };
+
+fn decode_cursor<T: DeserializeOwned>(after: &str, query: &str) -> Result<T> {
     if after.len() > 1024 {
         return Err(SecretError::Invalid);
     }
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(after)
         .map_err(|_| SecretError::Invalid)?;
-    let cursor: Cursor = serde_json::from_slice(&bytes).map_err(|_| SecretError::Invalid)?;
-    if cursor.query != query_hash(params)? {
+    let cursor: Cursor<T> = serde_json::from_slice(&bytes).map_err(|_| SecretError::Invalid)?;
+    if cursor.query != query {
         return Err(SecretError::Invalid);
     }
-    crate::secrets::validate_id(&cursor.id)?;
     Ok(cursor.id)
 }
-fn cursor(params: &ListParams, id: String) -> Result<String> {
-    let bytes = serde_json::to_vec(&Cursor {
-        query: query_hash(params)?,
-        id,
-    })
-    .map_err(|_| SecretError::Invalid)?;
+
+fn list_position(after: Option<&str>, query: &str) -> Result<String> {
+    let Some(after) = after else {
+        return Ok(String::new());
+    };
+    let id: String = decode_cursor(after, query)?;
+    crate::secrets::validate_id(&id)?;
+    Ok(id)
+}
+
+fn encode_cursor<T: Serialize>(query: String, id: T) -> Result<String> {
+    let bytes = serde_json::to_vec(&Cursor { query, id }).map_err(|_| SecretError::Invalid)?;
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 pub(super) fn list(
@@ -236,8 +246,14 @@ pub(super) fn list(
     creator: &str,
     asked: &ListParams,
 ) -> Result<MetadataPage> {
-    let (ids, requests) = filters(asked)?;
-    let after = position(asked)?;
+    let filters = filters(asked)?;
+    if asked.scope.task_attachments {
+        authorize(connection, &asked.scope)?;
+        return task_metadata::list(connection, device, creator, asked, filters);
+    }
+    let (ids, requests) = filters;
+    let hash = query_hash(asked)?;
+    let after = list_position(asked.after.as_deref(), &hash)?;
     authorize(connection, &asked.scope)?;
     if asked.include_environment && !super::membership::clean(connection)? {
         return Err(SecretError::Unavailable);
@@ -277,26 +293,37 @@ pub(super) fn list(
         records::validate_loaded(record)?;
         resolve_binding(connection, record, asked.scope.stage.as_ref())?;
     }
-    let has_more = records.len() > asked.limit;
-    records.truncate(asked.limit);
+    let server_now = now();
+    let secrets = records
+        .iter()
+        .map(|record| SecretMetadata::from_record(record, server_now))
+        .collect();
+    metadata_page(secrets, server_now, asked.limit, hash)
+}
+
+fn metadata_page(
+    mut secrets: Vec<SecretMetadata>,
+    server_now: i64,
+    limit: usize,
+    hash: String,
+) -> Result<MetadataPage> {
+    let has_more = secrets.len() > limit;
+    secrets.truncate(limit);
     let next = if has_more {
-        records
+        secrets
             .last()
-            .map(|record| cursor(asked, record.context.id.clone()))
+            .map(|record| encode_cursor(hash, record.secret_id.clone()))
             .transpose()?
     } else {
         None
     };
-    let server_now = now();
     Ok(MetadataPage {
-        secrets: records
-            .iter()
-            .map(|record| SecretMetadata::from_record(record, server_now))
-            .collect(),
+        secrets,
         server_now,
         next,
     })
 }
+
 pub(super) fn resolve_binding(
     connection: &Connection,
     record: &mut crate::secrets::SecretRecord,
@@ -335,7 +362,17 @@ fn audit(
     creator: &str,
     asked: &AuditParams,
 ) -> Result<AuditPage> {
-    if !(1..=100).contains(&asked.limit) || asked.after < 0 {
+    if !(1..=100).contains(&asked.limit) {
+        return Err(SecretError::Invalid);
+    }
+    asked.scope.require_grant_selector()?;
+    if asked.scope.task_attachments {
+        return task_metadata::audit(connection, device, asked);
+    }
+    let AuditPosition::Legacy(after) = asked.after else {
+        return Err(SecretError::Invalid);
+    };
+    if after < 0 {
         return Err(SecretError::Invalid);
     }
     let query = ListParams {
@@ -355,19 +392,21 @@ fn audit(
     let mut statement=connection.prepare("SELECT sequence,secret_id,creator,project_id,owner_id,agent_id,conversation_id,generation,session_incarnation,request_id,occurred_at,outcome,attempt_count,last_occurred_at,environment_id FROM secret_audit WHERE secret_id=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3")?;
     let mut events = statement
         .query_map(
-            params![asked.secret_id, asked.after, asked.limit as i64 + 1],
+            params![asked.secret_id, after, asked.limit as i64 + 1],
             super::audit::audit_row,
         )?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let has_more = events.len() > asked.limit;
     events.truncate(asked.limit);
     let next = if has_more {
-        events.last().map(|event| event.sequence)
+        events
+            .last()
+            .map(|event| AuditPosition::Legacy(event.sequence))
     } else {
         None
     };
     Ok(AuditPage {
-        events,
+        events: events.into_iter().map(AuditEvent::Legacy).collect(),
         server_now: now(),
         next,
     })
@@ -383,6 +422,8 @@ mod tests {
         ListParams {
             include_environment: false,
             scope: SecretScope {
+                task_attachments: false,
+                task_stage: None,
                 environment_id: None,
                 project_id: "project-a".into(),
                 stage: None,
@@ -601,23 +642,29 @@ mod tests {
         let asked = AuditParams {
             scope: params().scope,
             secret_id: secret.context.id.clone(),
-            after: 0,
+            after: Default::default(),
             limit: 100,
         };
         let audit = store
             .writer()
             .secret_metadata_audit("synthetic-device", "device_user", &asked)
             .unwrap();
+        let events: Vec<_> = audit
+            .events
+            .iter()
+            .map(|event| match event {
+                AuditEvent::Legacy(event) => event,
+                AuditEvent::Task(_) => panic!("unexpected task audit fact"),
+            })
+            .collect();
         assert_eq!(
-            audit
-                .events
+            events
                 .iter()
                 .map(|event| event.outcome.as_str())
                 .collect::<Vec<_>>(),
             vec!["created", "attached", "revoked"]
         );
-        assert!(audit
-            .events
+        assert!(events
             .windows(2)
             .all(|pair| pair[0].sequence < pair[1].sequence));
         let wire = serde_json::to_string(&audit).unwrap();

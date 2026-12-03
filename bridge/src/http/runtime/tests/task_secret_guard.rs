@@ -23,6 +23,7 @@ struct Fixture {
     task: String,
     intake: Arc<FrameIntake>,
     admitted: Arc<Mutex<Vec<Value>>>,
+    sql_reads: Arc<Mutex<Vec<Value>>>,
     opened: Arc<AtomicUsize>,
 }
 
@@ -78,6 +79,11 @@ impl Fixture {
                     observed.lock().unwrap().push(frame.payload["id"].clone());
                 }
             }));
+        let sql_reads = Arc::new(Mutex::new(Vec::new()));
+        let observed = sql_reads.clone();
+        let handler = handler.observe_sql(move |frame, _, _| {
+            observed.lock().unwrap().push(frame.payload["id"].clone());
+        });
         let intake = FrameIntake::new(handler, transport::generate_transport_keypair());
         Self {
             root,
@@ -85,6 +91,7 @@ impl Fixture {
             task,
             intake,
             admitted,
+            sql_reads,
             opened,
         }
     }
@@ -180,6 +187,93 @@ impl Fixture {
         );
         call.protected["assignee"] = json!({"kind":"new_workspace"});
         call
+    }
+
+    fn seed_task_metadata(&self) {
+        use crate::secrets::{
+            GrantScope, SecretContext, SecretRecord, TaskStageContext, TaskStageTarget,
+        };
+        use crate::store::secrets::{stage_task_secret_in, TaskSecretCreator, TaskSecretRecord};
+
+        let mut db = rusqlite::Connection::open(self.root.path().join("store/build.db")).unwrap();
+        db.pragma_update(None, "synchronous", "FULL").unwrap();
+        let tx = db.transaction().unwrap();
+        stage_task_secret_in(
+            &tx,
+            &TaskSecretRecord {
+                creator: TaskSecretCreator::DeviceUser {
+                    id: "device_user".into(),
+                },
+                record: SecretRecord {
+                    context: SecretContext {
+                        id: REFERENCE.into(),
+                        device_id: "synthetic-device".into(),
+                        creator: "device_user".into(),
+                        name: "SYNTHETIC_METADATA_FIXTURE".into(),
+                        ttl_seconds: None,
+                        grant: GrantScope::Project {
+                            project_id: self.project.clone(),
+                        },
+                        stage: TaskStageContext::Task(TaskStageTarget::NewBody {
+                            project_id: self.project.clone(),
+                            draft_id: DRAFT.into(),
+                        }),
+                    },
+                    created_at: crate::store::sync::now_ms() / 1000,
+                    attached_at: None,
+                    expires_at: None,
+                    revoked_at: None,
+                    revocation_reason: None,
+                    message_operation_id: None,
+                    revision: 1,
+                    upload_request_id: REQUEST.into(),
+                    upload_digest: Some("ab".repeat(32)),
+                    blob_present: true,
+                },
+            },
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+
+    fn assert_metadata_untouched(&self) {
+        let db = rusqlite::Connection::open(self.root.path().join("store/build.db")).unwrap();
+        let (revoked_at, revision, receipts): (Option<i64>, i64, i64) = db
+            .query_row(
+                "SELECT revoked_at,revision,(SELECT count(*) FROM secret_revocations)
+             FROM secret_records WHERE id=?1",
+                [REFERENCE],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((revoked_at, revision, receipts), (None, 1, 0));
+        assert!(self.sql_reads.lock().unwrap().is_empty());
+    }
+
+    fn metadata_calls(&self) -> [WireCall; 3] {
+        let scope = json!({"project_id":self.project});
+        [
+            (
+                "secrets.list",
+                "/v1/secret-queries".into(),
+                json!({"scope":scope}),
+            ),
+            (
+                "secrets.audit",
+                format!("/v1/secrets/{REFERENCE}/audit-queries"),
+                json!({"scope":scope,"secret_id":REFERENCE}),
+            ),
+            (
+                "secrets.revoke",
+                format!("/v1/secrets/{REFERENCE}/revocations"),
+                json!({"scope":scope,"secret_id":REFERENCE,"operation_id":REQUEST}),
+            ),
+        ]
+        .map(|(method, path, ordinary)| {
+            let mut protected = ordinary.clone();
+            protected["scope"]["task_attachments"] = json!(true);
+            WireCall::new(method, "POST", path, ordinary, protected)
+        })
     }
 
     fn explicit_clear(&self) -> WireCall {
@@ -281,6 +375,9 @@ async fn http(
         let body = params.as_object_mut().unwrap();
         body.remove("project_id");
         body.remove("task_id");
+    }
+    if call.method == "secrets.audit" || call.method == "secrets.revoke" {
+        params.as_object_mut().unwrap().remove("secret_id");
     }
     let mut request = Request::builder()
         .method(call.verb)
@@ -496,4 +593,133 @@ fn task_secret_guard_keeps_individual_markers_in_http_normalization() {
     )
     .unwrap();
     assert_eq!(decoded.params()["expected_secret_ids"], json!([]));
+}
+
+#[tokio::test]
+async fn task_secret_guard_refuses_metadata_on_authenticated_http() {
+    let fixture = Fixture::new();
+    let runtime = runtime_with(
+        fixture.intake.execution(),
+        Arc::new(WitnessVerifier {
+            calls: Arc::new(AtomicUsize::new(0)),
+            authority: Some(authority()),
+        }),
+    );
+    let router = runtime.router();
+    let opened = router
+        .clone()
+        .oneshot(open_request(Body::from(r#"{"api_range":">=3 <4"}"#)))
+        .await
+        .unwrap();
+    let session = opening_id(opened).await;
+    fixture.seed_task_metadata();
+    let before = fixture.state();
+    let calls = fixture.metadata_calls();
+    for call in &calls {
+        assert_refusal(
+            http(&router, &session, call, call.method, call.protected.clone()).await,
+            call.method,
+        );
+    }
+    fixture.assert_refusals_had_no_effect(before);
+    fixture.assert_metadata_untouched();
+    let legacy = http(
+        &router,
+        &session,
+        &calls[0],
+        "legacy-list",
+        calls[0].ordinary.clone(),
+    )
+    .await;
+    assert_eq!(legacy["ok"], true, "{legacy}");
+    assert_eq!(*fixture.sql_reads.lock().unwrap(), [json!("legacy-list")]);
+    runtime.shutdown();
+}
+
+#[tokio::test]
+async fn task_secret_guard_refuses_metadata_on_encrypted_web_rtc() {
+    let fixture = Fixture::new();
+    let mut wire = testing::ChannelWire::open();
+    let key = transport::generate_session_key();
+    let id = "task-secret-gate-rtc";
+    wire.open_session(
+        &fixture.intake,
+        id,
+        &testing::session_init(id, fixture.intake.transport_public_key(), &key),
+    )
+    .unwrap();
+    fixture.seed_task_metadata();
+    let before = fixture.state();
+    let calls = fixture.metadata_calls();
+    for call in &calls {
+        assert_refusal(
+            web_rtc(
+                &fixture.intake,
+                &mut wire,
+                &key,
+                call,
+                call.method,
+                call.protected.clone(),
+            )
+            .await,
+            call.method,
+        );
+    }
+    fixture.assert_refusals_had_no_effect(before);
+    fixture.assert_metadata_untouched();
+    let legacy = web_rtc(
+        &fixture.intake,
+        &mut wire,
+        &key,
+        &calls[0],
+        "legacy-list",
+        calls[0].ordinary.clone(),
+    )
+    .await;
+    assert_eq!(legacy["ok"], true, "{legacy}");
+    assert_eq!(*fixture.sql_reads.lock().unwrap(), [json!("legacy-list")]);
+    wire.close(&fixture.intake);
+}
+
+#[tokio::test]
+async fn task_secret_guard_refuses_each_lone_write_marker_on_http() {
+    let fixture = Fixture::new();
+    let runtime = runtime_with(
+        fixture.intake.execution(),
+        Arc::new(WitnessVerifier {
+            calls: Arc::new(AtomicUsize::new(0)),
+            authority: Some(authority()),
+        }),
+    );
+    let router = runtime.router();
+    let opened = router
+        .clone()
+        .oneshot(open_request(Body::from(r#"{"api_range":">=3 <4"}"#)))
+        .await
+        .unwrap();
+    let session = opening_id(opened).await;
+    let before = fixture.state();
+    for call in &fixture.writes()[1..] {
+        assert_lone_markers_http(&router, &session, call).await;
+    }
+    fixture.assert_refusals_had_no_effect(before);
+    runtime.shutdown();
+}
+
+async fn assert_lone_markers_http(router: &Router, session: &str, call: &WireCall) {
+    for field in [
+        "secret_ids",
+        "draft_id",
+        "operation_id",
+        "expected_secret_ids",
+    ] {
+        let value = &call.protected[field];
+        if value.is_null() {
+            continue;
+        }
+        let mut params = call.ordinary.clone();
+        params[field] = value.clone();
+        let id = format!("{}-{field}", call.method);
+        assert_refusal(http(router, session, call, &id, params).await, &id);
+    }
 }

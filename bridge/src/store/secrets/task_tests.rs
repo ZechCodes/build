@@ -379,3 +379,300 @@ fn task_secret_create_common_claim_rejects_stage_deadline_and_clock_rollback() {
         Err(SecretError::ClockRollback)
     ));
 }
+
+fn task_scope(project: &str) -> serde_json::Value {
+    serde_json::json!({"project_id":project,"task_attachments":true})
+}
+
+fn list_metadata(
+    store: &Store,
+    scope: &serde_json::Value,
+    filters: serde_json::Value,
+) -> crate::secrets::Result<serde_json::Value> {
+    let mut request = filters;
+    request["scope"] = scope.clone();
+    let params = serde_json::from_value(request).unwrap();
+    store
+        .writer()
+        .secret_metadata_page(DEVICE_ID, "device_user", &params)
+        .map(|page| serde_json::to_value(page).unwrap())
+}
+
+fn audit_metadata(
+    store: &Store,
+    scope: &serde_json::Value,
+    id: &str,
+    after: serde_json::Value,
+) -> crate::secrets::Result<serde_json::Value> {
+    let params = serde_json::from_value(serde_json::json!({
+        "scope":scope, "secret_id":id, "after":after, "limit":1
+    }))
+    .unwrap();
+    store
+        .writer()
+        .secret_metadata_audit(DEVICE_ID, "device_user", &params)
+        .map(|page| serde_json::to_value(page).unwrap())
+}
+
+fn register_metadata_projects(store: &Store) {
+    store.writer_for_test().execute(
+        "INSERT OR IGNORE INTO device_project_ids(path,project_id) VALUES ('/scoped/fixture',?1),('/scoped/sibling','sibling')",
+        [PROJECT_ID],
+    ).unwrap();
+}
+
+fn departed_agent_grant(store: &Store) -> TaskSecretRecord {
+    let mut staged = staged_body(TaskSecretCreator::Agent {
+        id: "departed-agent".into(),
+        generation: "agent-generation".into(),
+        incarnation: "agent-incarnation".into(),
+    });
+    staged.record.upload_digest = None;
+    staged.record.created_at = crate::store::sync::now_ms() / 1000;
+    staged.record.context.ttl_seconds = None;
+    let claim = body_claim(&staged.creator, OPERATION);
+    let id = &staged.record.context.id;
+    writes::durable(&store.writer(), |tx| {
+        stage_task_secret_in(tx, &staged)?;
+        attach_task_secrets_in(
+            tx,
+            std::slice::from_ref(id),
+            &claim,
+            staged.record.created_at,
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        store
+            .writer_for_test()
+            .query_row(
+                "SELECT count(*) FROM agents WHERE id='departed-agent'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+    staged
+}
+
+#[test]
+fn task_metadata_paginates_only_task_origin_in_the_canonical_project() {
+    use crate::secrets::SecretError;
+    use serde_json::json;
+
+    let (_dir, store) = fixture();
+    register_metadata_projects(&store);
+    let agent = departed_agent_grant(&store);
+    let user = staged_body(user());
+    writes::durable(&store.writer(), |tx| stage_task_secret_in(tx, &user)).unwrap();
+    let scope = task_scope(PROJECT_ID);
+    let legacy_scope = serde_json::json!({"project_id":PROJECT_ID});
+    let legacy_id = seed_legacy_project_grant(&store);
+    let second_legacy_id = seed_legacy_project_grant(&store);
+    let first = list_metadata(&store, &scope, json!({"limit":1})).unwrap();
+    let cursor = &first["next"];
+    assert!(cursor.is_string());
+    let second = list_metadata(&store, &scope, json!({"limit":1,"after":cursor})).unwrap();
+    assert!(second["next"].is_null());
+    let mut seen = [
+        first["secrets"][0]["secret_id"].clone(),
+        second["secrets"][0]["secret_id"].clone(),
+    ];
+    seen.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    let mut expected = [agent.record.context.id, user.record.context.id];
+    expected.sort();
+    assert_eq!(seen, expected.map(|id| json!(id)));
+    assert_eq!(
+        list_metadata(&store, &task_scope("sibling"), json!({})).unwrap()["secrets"],
+        json!([])
+    );
+    for other in [task_scope("sibling"), legacy_scope.clone()] {
+        assert!(matches!(
+            list_metadata(&store, &other, json!({"after":cursor})),
+            Err(SecretError::Invalid)
+        ));
+    }
+    let legacy = list_metadata(&store, &legacy_scope, json!({"limit":1})).unwrap();
+    assert_eq!(
+        legacy["secrets"][0]["secret_id"],
+        json!(legacy_id.min(second_legacy_id))
+    );
+    assert!(legacy["secrets"][0]["scope"].get("owner_id").is_some());
+    assert!(legacy["next"].is_string());
+    assert!(matches!(
+        list_metadata(&store, &scope, json!({"after":legacy["next"]})),
+        Err(SecretError::Invalid)
+    ));
+}
+
+fn seed_legacy_project_grant(store: &Store) -> String {
+    let mut record = super::tests::record(
+        "device_user",
+        GrantScope::Project {
+            project_id: PROJECT_ID.into(),
+        },
+    );
+    record.context.device_id = DEVICE_ID.into();
+    store.writer().secrets_stage(&record).unwrap();
+    record.context.id
+}
+
+fn archive_metadata_project(store: &Store) {
+    super::seed_current_project_for_test(store, PROJECT_ID);
+    store
+        .writer_for_test()
+        .execute(
+            "UPDATE secret_project_membership SET archived=1 WHERE project_id=?1",
+            [PROJECT_ID],
+        )
+        .unwrap();
+}
+
+#[test]
+fn task_metadata_audits_departed_agent_after_archive() {
+    use crate::secrets::SecretError;
+    use serde_json::json;
+
+    let (_dir, store) = fixture();
+    register_metadata_projects(&store);
+    let agent = departed_agent_grant(&store);
+    archive_metadata_project(&store);
+    let id = &agent.record.context.id;
+    let scope = task_scope(PROJECT_ID);
+    let first = audit_metadata(&store, &scope, id, json!(0)).unwrap();
+    assert_eq!(first["events"][0]["actor_id"], "departed-agent");
+    assert_eq!(first["events"][0]["actor_generation"], "agent-generation");
+    assert_eq!(first["events"][0]["actor_incarnation"], "agent-incarnation");
+    let next = &first["next"];
+    assert!(next.is_string());
+    for other in [task_scope("sibling"), json!({"project_id":PROJECT_ID})] {
+        assert!(matches!(
+            audit_metadata(&store, &other, id, next.clone()),
+            Err(SecretError::Invalid)
+        ));
+    }
+    let second = audit_metadata(&store, &scope, id, next.clone()).unwrap();
+    assert_eq!(second["events"][0]["outcome"], "attached");
+    assert_eq!(second["events"][0]["task_id"], TASK_ID);
+    for other in [task_scope("sibling"), json!({"project_id":PROJECT_ID})] {
+        assert!(matches!(
+            audit_metadata(&store, &other, id, json!(0)),
+            Err(SecretError::Unavailable)
+        ));
+    }
+}
+
+#[test]
+fn task_metadata_revokes_departed_agent_grant_after_archive() {
+    use crate::secrets::{SecretError, SecretService};
+    use serde_json::json;
+
+    let (dir, store) = fixture();
+    register_metadata_projects(&store);
+    let service = SecretService::open(dir.path(), DEVICE_ID, store.writer()).unwrap();
+    let agent = departed_agent_grant(&store);
+    archive_metadata_project(&store);
+    let id = &agent.record.context.id;
+    let scope = task_scope(PROJECT_ID);
+    let first = audit_metadata(&store, &scope, id, json!(0)).unwrap();
+    let next = &first["next"];
+
+    let operation_id = uuid::Uuid::new_v4().to_string();
+    let params =
+        serde_json::from_value(json!({"scope":scope,"secret_id":id,"operation_id":operation_id}))
+            .unwrap();
+    assert_task_revoke_denies_out_of_scope(&service, id, &operation_id);
+    let result = service
+        .revoke_operation("named-user-revoker", &params)
+        .unwrap();
+    assert_eq!(result.status, "revoked");
+    assert_eq!(
+        serde_json::to_value(
+            service
+                .revoke_operation("named-user-revoker", &params)
+                .unwrap()
+        )
+        .unwrap(),
+        serde_json::to_value(&result).unwrap()
+    );
+    let second = audit_metadata(&store, &scope, id, next.clone()).unwrap();
+    let third = audit_metadata(&store, &scope, id, second["next"].clone()).unwrap();
+    let revoked = &third["events"][0];
+    assert_eq!(revoked["actor_id"], "named-user-revoker");
+    assert_eq!(revoked["actor_kind"], "device_user");
+    assert_eq!(revoked["outcome"], "revoked");
+    assert!(third["next"].is_null());
+
+    let other = staged_body(user());
+    writes::durable(&store.writer(), |tx| stage_task_secret_in(tx, &other)).unwrap();
+    let params = serde_json::from_value(
+        json!({"scope":scope,"secret_id":other.record.context.id,"operation_id":operation_id}),
+    )
+    .unwrap();
+    assert!(matches!(
+        service.revoke_operation("named-user-revoker", &params),
+        Err(SecretError::Conflict)
+    ));
+}
+
+fn assert_task_revoke_denies_out_of_scope(
+    service: &crate::secrets::SecretService,
+    id: &str,
+    operation_id: &str,
+) {
+    use crate::secrets::SecretError;
+    use serde_json::json;
+
+    for other in [task_scope("sibling"), json!({"project_id":PROJECT_ID})] {
+        let params = serde_json::from_value(json!({
+            "scope":other,"secret_id":id,"operation_id":operation_id
+        }))
+        .unwrap();
+        assert!(matches!(
+            service.revoke_operation("named-user-revoker", &params),
+            Err(SecretError::Unavailable)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn task_metadata_reads_use_a_scoped_sql_snapshot_and_bound_filters() {
+    use crate::secrets::SecretError;
+    use serde_json::json;
+
+    let (_dir, store) = fixture();
+    register_metadata_projects(&store);
+    let agent = departed_agent_grant(&store);
+    let id = &agent.record.context.id;
+    let scope = task_scope(PROJECT_ID);
+    let list = serde_json::from_value(json!({"scope":scope,"secret_ids":[id]})).unwrap();
+    let audit = serde_json::from_value(json!({"scope":scope,"secret_id":id,"limit":1})).unwrap();
+    let mut connection = store.read_pool().acquire().await;
+    let (page, audit) = connection
+        .read(|read| {
+            (
+                read.secret_metadata_page(DEVICE_ID, "device_user", &list)
+                    .unwrap(),
+                read.secret_metadata_audit(DEVICE_ID, "device_user", &audit)
+                    .unwrap(),
+            )
+        })
+        .unwrap();
+    assert_eq!(page.secrets.len(), 1);
+    assert_eq!(&page.secrets[0].secret_id, id);
+    assert_eq!(page.secrets[0].status, "available");
+    assert_eq!(audit.events.len(), 1);
+    assert!(audit.next.is_some());
+
+    for filters in [
+        json!({"limit":101}),
+        json!({"secret_ids":vec![id; 101]}),
+        json!({"include_environment":true}),
+    ] {
+        assert!(matches!(
+            list_metadata(&store, &scope, filters),
+            Err(SecretError::Invalid)
+        ));
+    }
+}

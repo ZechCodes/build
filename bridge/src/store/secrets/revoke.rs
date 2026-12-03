@@ -1,9 +1,14 @@
 //! Durable, context-bound receipts for user revocations.
-use super::{metadata, records, writes};
+use super::{metadata, records, task, writes, TaskSecretRecord};
 use crate::api::v1::secrets::{ListParams, RevokeParams, SecretMetadata};
 use crate::secrets::{Result, SecretError, SecretRecord};
 use crate::store::StoreWriter;
 use rusqlite::{params, OptionalExtension, Transaction};
+
+pub(crate) enum Revocation {
+    Thread(SecretRecord),
+    Task(TaskSecretRecord),
+}
 
 const MAX_RECEIPTS: i64 = 4096;
 const RECEIPT_RETENTION_SECONDS: i64 = 90 * 24 * 60 * 60;
@@ -26,31 +31,17 @@ impl StoreWriter {
         device: &str,
         creator: &str,
         asked: &RevokeParams,
-        observe: impl FnOnce(&Transaction<'_>, &SecretRecord) -> Result<(i64, bool)>,
-    ) -> Result<(SecretMetadata, Option<SecretRecord>)> {
-        if uuid::Uuid::parse_str(&asked.operation_id).is_err() {
+        observe: impl FnOnce(&Transaction<'_>, &Revocation) -> Result<(i64, bool)>,
+    ) -> Result<(SecretMetadata, Option<Revocation>)> {
+        if asked.scope.task_attachments {
+            crate::secrets::validate_uuid(&asked.operation_id)?;
+        } else if uuid::Uuid::parse_str(&asked.operation_id).is_err() {
             return Err(SecretError::Invalid);
         }
         let request = serde_json::to_string(&(&asked.scope, &asked.secret_id))
             .map_err(|_| SecretError::Invalid)?;
         writes::durable(self, |tx| {
-            metadata::authorize(tx, &asked.scope)?;
-            let query = ListParams {
-                include_environment: false,
-                scope: asked.scope.clone(),
-                secret_ids: vec![asked.secret_id.clone()],
-                request_ids: vec![],
-                after: None,
-                limit: 1,
-            };
-            if metadata::list(tx, device, creator, &query)?
-                .secrets
-                .is_empty()
-            {
-                return Err(SecretError::Unavailable);
-            }
-            let before = records::required(tx, &asked.secret_id)?;
-            let transitioned = before.revoked_at.is_none();
+            let before = Revocation::in_scope(tx, device, creator, asked)?;
             let (now, expired) = observe(tx, &before)?;
             prune_in(tx, now)?;
             let prior: Option<(String, String)> = tx.query_row(
@@ -66,19 +57,78 @@ impl StoreWriter {
                     serde_json::from_str(&response).map_err(|_| SecretError::Unavailable)?;
                 return Ok((response, None));
             }
-            let record = writes::tombstone_in(
-                tx,
-                &asked.secret_id,
-                now,
-                if expired { "expired" } else { "revoked" },
-            )?;
-            let mut projected = record.clone();
-            metadata::resolve_binding(tx, &mut projected, asked.scope.stage.as_ref())?;
-            let response = SecretMetadata::from_record(&projected, now);
+            let reason = if expired { "expired" } else { "revoked" };
+            let transitioned = !before.is_retired();
+            let (response, record) = before.tombstone(tx, creator, asked, now, reason)?;
             let json = serde_json::to_string(&response).map_err(|_| SecretError::Unavailable)?;
             tx.execute("INSERT INTO secret_revocations(device_id,creator,operation_id,request,response,secret_id,accepted_at) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![device,creator,asked.operation_id,request,json,asked.secret_id,now])?;
             cap_in(tx)?;
             Ok((response, transitioned.then_some(record)))
         })
+    }
+}
+
+impl Revocation {
+    fn in_scope(
+        tx: &Transaction<'_>,
+        device: &str,
+        creator: &str,
+        asked: &RevokeParams,
+    ) -> Result<Self> {
+        if asked.scope.task_attachments {
+            let record = metadata::task_in_scope(tx, device, &asked.scope, &asked.secret_id)?;
+            return Ok(Self::Task(record));
+        }
+        let query = ListParams {
+            include_environment: false,
+            scope: asked.scope.clone(),
+            secret_ids: vec![asked.secret_id.clone()],
+            request_ids: vec![],
+            after: None,
+            limit: 1,
+        };
+        if metadata::list(tx, device, creator, &query)?
+            .secrets
+            .is_empty()
+        {
+            return Err(SecretError::Unavailable);
+        }
+        records::required(tx, &asked.secret_id).map(Self::Thread)
+    }
+
+    fn is_retired(&self) -> bool {
+        match self {
+            Self::Thread(record) => record.revoked_at.is_some(),
+            Self::Task(task) => task.record.revoked_at.is_some(),
+        }
+    }
+
+    fn tombstone(
+        self,
+        tx: &Transaction<'_>,
+        creator: &str,
+        asked: &RevokeParams,
+        now: i64,
+        reason: &'static str,
+    ) -> Result<(SecretMetadata, Self)> {
+        match self {
+            Self::Task(_) => {
+                let task = task::retire_task_secret_in(tx, &asked.secret_id, creator, now, reason)?;
+                let at = task.record.revoked_at.unwrap_or(now);
+                Ok((
+                    SecretMetadata::from_record(&task.record, at),
+                    Self::Task(task),
+                ))
+            }
+            Self::Thread(_) => {
+                let record = writes::tombstone_in(tx, &asked.secret_id, now, reason)?;
+                let mut projected = record.clone();
+                metadata::resolve_binding(tx, &mut projected, asked.scope.stage.as_ref())?;
+                Ok((
+                    SecretMetadata::from_record(&projected, now),
+                    Self::Thread(record),
+                ))
+            }
+        }
     }
 }

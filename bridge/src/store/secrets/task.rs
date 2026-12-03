@@ -117,9 +117,9 @@ impl TaskSecretRecord {
 }
 
 pub(super) struct StageColumns<'a> {
-    target: &'static str,
+    pub(super) target: &'static str,
     pub(super) project: &'a str,
-    draft: &'a str,
+    pub(super) draft: &'a str,
     pub(super) task: Option<&'a str>,
 }
 
@@ -425,6 +425,16 @@ pub fn revoke_task_secret_in(
     device_user_id: &str,
     now: i64,
 ) -> Result<TaskSecretRecord> {
+    retire_task_secret_in(tx, id, device_user_id, now, "revoked")
+}
+
+pub(super) fn retire_task_secret_in(
+    tx: &Transaction<'_>,
+    id: &str,
+    device_user_id: &str,
+    now: i64,
+    reason: &'static str,
+) -> Result<TaskSecretRecord> {
     attach::require_full(tx)?;
     crate::secrets::validate_text(device_user_id)?;
     if now < 0 {
@@ -441,9 +451,9 @@ pub fn revoke_task_secret_in(
         .unwrap_or(record.record.created_at);
     let (_, now) = super::clock_observe_in(tx, now.max(latest_lifecycle_at))?;
     let changed = tx.execute(
-        "UPDATE secret_records SET revoked_at=?2,revocation_reason='revoked',revision=revision+1
+        "UPDATE secret_records SET revoked_at=?2,revocation_reason=?3,revision=revision+1
          WHERE id=?1 AND revoked_at IS NULL",
-        params![id, now],
+        params![id, now, reason],
     )?;
     if changed != 1 {
         return Err(SecretError::Unavailable);
@@ -462,7 +472,7 @@ pub fn revoke_task_secret_in(
     let revoker = TaskSecretCreator::DeviceUser {
         id: device_user_id.into(),
     };
-    append_audit(tx, &record, &revoker, "revoked", task_id, comment_id, now)?;
+    append_audit(tx, &record, &revoker, reason, task_id, comment_id, now)?;
     required(tx, id)
 }
 
@@ -494,16 +504,27 @@ fn append_audit(
 
 pub(super) fn load(connection: &Connection, id: &str) -> Result<Option<TaskSecretRecord>> {
     let sql = format!(
-        "SELECT {},stage_target,stage_project_id,stage_task_id,creator_kind,creator_id,
-         creator_generation,creator_incarnation
-         FROM secret_records WHERE id=?1 AND stage_kind='task'",
-        records::COLUMNS
+        "SELECT {} FROM secret_records WHERE id=?1 AND stage_kind='task'",
+        select_columns()
     );
-    let task = connection.query_row(&sql, [id], from_row).optional()?;
-    if let Some(task) = &task {
-        records::validate_loaded(&task.record)?;
-        task.validate_origin()?;
-    }
+    connection
+        .query_row(&sql, [id], from_row)
+        .optional()?
+        .map(validate_loaded)
+        .transpose()
+}
+
+pub(super) fn select_columns() -> String {
+    format!(
+        "{},stage_target,stage_project_id,stage_task_id,creator_kind,creator_id,
+         creator_generation,creator_incarnation",
+        records::COLUMNS
+    )
+}
+
+pub(super) fn validate_loaded(task: TaskSecretRecord) -> Result<TaskSecretRecord> {
+    records::validate_loaded(&task.record)?;
+    task.validate_origin()?;
     Ok(task)
 }
 
@@ -512,7 +533,7 @@ fn required(connection: &Connection, id: &str) -> Result<TaskSecretRecord> {
     load(connection, id)?.ok_or(SecretError::Unavailable)
 }
 
-fn from_row(row: &Row<'_>) -> rusqlite::Result<TaskSecretRecord> {
+pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<TaskSecretRecord> {
     let target: String = row.get("stage_target")?;
     let project_id = row.get("stage_project_id")?;
     let draft_id = row.get("stage_draft_id")?;

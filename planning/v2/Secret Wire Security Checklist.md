@@ -196,3 +196,31 @@ sealed-stage failure before the guard and stage writer were implemented.
 | Durable filing and assignment run in that order. | `task_secret_create_commits_two_refs_and_assigns_once_across_reopen` accepts two project descriptors with a file and user assignment. `task_secret_create_defers_assignment_once_with_prerequisites` checks one deferred intent and a conflict for a changed retry. |
 | Receipt preflight stays independent of the tracker writer. | `task_secret_create_off_lock_replay_and_existing_task_preflight_bypass_writer` holds the writer during replay and existing-task preflight. Cold replay retains the task ID, number, descriptors, expiry and assignment state. |
 | Failure has no partial filing, assignment or hint. The committed result and hint expose metadata only. | The injected failures cover the task row, last claim, lifecycle audit and receipt. The project hint regression checks the normal task invalidation, routing IDs and committed revision, plus a quiet exact replay. |
+
+## Task metadata selectors (#1281, slice 4b)
+
+**Scoped score 100/100.** Each row earns 10 points. The public carrier
+regressions exercise the closed rollout policy. Internal reads and revocation
+use synthetic grants under the same production query and writer paths.
+
+| # | Control | Targeted evidence |
+|---|---|---|
+| 1 | Authenticated HTTP preserves the task selector on all three verbs. List and audit return the fixed refusal before SQL. Revoke returns the same refusal with its request ID and leaves the staged row, audit and receipts intact. | `task_secret_guard_refuses_metadata_on_authenticated_http` |
+| 2 | Encrypted WebRTC applies the same guard before direct SQL admission and before revocation work. Legacy list still reaches the SQL lane on both carriers. | `task_secret_guard_refuses_metadata_on_encrypted_web_rtc` and the HTTP regression |
+| 3 | Every supported write marker alone triggers refusal through HTTP and the typed task handlers, including an empty expected set on update. | `task_secret_guard_refuses_each_lone_write_marker_on_http`, `task_secret_guard_refuses_each_lone_write_marker_on_typed_handlers` |
+| 4 | Project and device bind each task query. The task and legacy scopes exclude each other, and sibling projects cannot list, audit or revoke the grant. | `task_metadata_paginates_only_task_origin_in_the_canonical_project`, `task_metadata_audits_departed_agent_after_archive`, `task_metadata_revokes_departed_agent_grant_after_archive` |
+| 5 | Browser request-ID recovery uses the original creator and exact project, draft, target and task ID. Recovery works after reopening the vault service without resending the ciphertext. | `task_metadata_recovers_lost_browser_upload_by_exact_stage_and_request` |
+| 6 | ID filters and page size are bounded. List cursors refuse a change of project or selector mode. Audit cursors bind the task selector and secret. | `task_metadata_reads_use_a_scoped_sql_snapshot_and_bound_filters`, task list and audit pagination tests |
+| 7 | A departed agent’s grant remains visible to the device user. Archived projects retain audit and safety revoke. Agent creation and attachment retain their original attribution alongside a separate named user revocation. | `task_metadata_reads_use_a_scoped_sql_snapshot_and_bound_filters`, `task_metadata_audits_departed_agent_after_archive`, `task_metadata_revokes_departed_agent_grant_after_archive` |
+| 8 | An exact revoke replay freezes its metadata response. Retargeting the operation UUID conflicts. Shared receipt limits and retention keep the journal bounded. | Task revoke replay, `revoke_operation_replays_exact_response_and_refuses_retargeting`, `revoke_receipts_are_bounded_without_blocking_revocation_and_pruned_on_sweep` |
+| 9 | Receipt failure rolls back the tombstone and audit and preserves the encrypted blob. A committed transition unlinks and publishes one existing project hint carrying only the routing ID, revision and secret ID. | `task_metadata_revoke_commits_receipt_and_audit_before_unlink_and_hint` |
+| 10 | Legacy list and audit fixtures retain their existing DTOs and cursor shapes. Task reads return only allowlisted metadata and lifecycle facts from a bounded snapshot. | `secret_contract_fixtures_round_trip`, `store::secrets::metadata::tests`, task SQL snapshot and audit tests |
+
+On the pinned base, both carrier regressions and all three initial internal
+selector tests failed before implementation. The first implementation exposed
+the direct WebRTC SQL path. Moving fast reads through common admission fixed
+that refusal while preserving the dedicated SQL and observation lanes.
+
+The focused Rust runs passed 49 tests with zero failures or ignored tests.
+The HTTP manifest check verified all 172 routes. The Rust Semgrep scan
+reported zero findings.

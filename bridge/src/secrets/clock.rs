@@ -91,7 +91,11 @@ impl ClockState {
         })
     }
 
-    pub fn expired(&mut self, record: &SecretRecord, observation: &Observation) -> bool {
+    pub fn expired<S, D>(
+        &mut self,
+        record: &SecretRecord<S, D>,
+        observation: &Observation,
+    ) -> bool {
         let absolute = match record.attached_at {
             None => Some(record.created_at.saturating_add(STAGED_LIFETIME_SECONDS)),
             Some(_) => record.expires_at,

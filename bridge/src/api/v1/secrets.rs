@@ -3,13 +3,13 @@ use super::{Answer, Handler};
 use crate::api::ApiError;
 use crate::app::AppState;
 use crate::execution::CallContext;
-use crate::secrets::{GrantScope, SecretRecord, StageContext};
+use crate::secrets::{GrantScope, SecretRecord, StageContext, TaskStageContext};
 use crate::{v1_context_method, v1_methods};
 use serde::{Deserialize, Serialize};
 
 pub fn methods() -> &'static [(&'static str, Handler)] {
     v1_methods![
-        v1_context_method!("secrets.create", create, CreateParams, SecretMetadata),
+        v1_context_method!("secrets.create", create, CreateParams, UploadMetadata),
         v1_context_method!("secrets.list", list, ListParams, MetadataPage),
         v1_context_method!("secrets.revoke", revoke, RevokeParams, SecretMetadata),
         v1_context_method!("secrets.audit", audit, AuditParams, AuditPage),
@@ -58,14 +58,22 @@ impl SecretScope {
     }
 }
 
-// Upload bytes deliberately have no Debug implementation.
+// Upload bytes deliberately have no Debug implementation. Each scope decoder
+// rejects fields from the other variant.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum CreateParams {
+    Thread(UploadParams<StageContext>),
+    Task(UploadParams<TaskStageContext>),
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct CreateParams {
+pub struct UploadParams<S> {
     pub request_id: String,
     pub device_id: String,
     pub creator: String,
-    pub scope: StageContext,
+    pub scope: S,
     pub grant: GrantScope,
     pub name: String,
     pub ttl_seconds: Option<i64>,
@@ -118,13 +126,13 @@ pub struct AuditParams {
 /// Explicit allowlist: storage blob facts and ciphertext digests never escape.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct SecretMetadata {
+pub struct SecretMetadata<S = StageContext> {
     pub secret_id: String,
     pub request_id: String,
     pub name: String,
     pub ttl_seconds: Option<i64>,
     pub grant: GrantScope,
-    pub scope: StageContext,
+    pub scope: S,
     pub created_at: i64,
     pub attached_at: Option<i64>,
     pub expires_at: Option<i64>,
@@ -133,8 +141,8 @@ pub struct SecretMetadata {
     pub status: String,
 }
 
-impl SecretMetadata {
-    pub fn from_record(record: &SecretRecord, now: i64) -> Self {
+impl<S: Clone> SecretMetadata<S> {
+    pub fn from_record<D>(record: &SecretRecord<S, D>, now: i64) -> Self {
         let status = if record.revocation_reason.as_deref() == Some("expired") {
             "expired"
         } else if record.revoked_at.is_some() {
@@ -169,6 +177,13 @@ impl SecretMetadata {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum UploadMetadata {
+    Thread(SecretMetadata),
+    Task(SecretMetadata<TaskStageContext>),
+}
+
+#[derive(Deserialize, Serialize)]
 pub struct MetadataPage {
     pub secrets: Vec<SecretMetadata>,
     pub server_now: i64,
@@ -186,7 +201,7 @@ fn create(
     app: &mut AppState,
     context: &CallContext,
     params: CreateParams,
-) -> Result<Answer<SecretMetadata>, ApiError> {
+) -> Result<Answer<UploadMetadata>, ApiError> {
     app.secret_create(Some(context), params)
 }
 fn revoke(

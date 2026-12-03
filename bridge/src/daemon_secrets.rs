@@ -14,7 +14,7 @@ pub(super) fn with_upload_opener(
     private_key_b64: &str,
 ) -> build_bridge::app::AppState {
     match build_bridge::secrets::upload::SealedUploadOpener::new(private_key_b64) {
-        Ok(opener) => app.with_secret_upload_opener(std::sync::Arc::new(opener)),
+        Ok(opener) => app.with_sealed_upload_opener(std::sync::Arc::new(opener)),
         Err(_) => {
             eprintln!("secrets: upload opener unavailable");
             app

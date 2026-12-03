@@ -378,6 +378,8 @@ pub struct AppState {
     store: Option<Store>,
     secret_service: Option<crate::secrets::SecretService>,
     secret_upload_opener: Option<Arc<dyn crate::secrets::upload::UploadOpener>>,
+    task_secret_upload_opener:
+        Option<Arc<dyn crate::secrets::upload::UploadOpener<crate::secrets::TaskStageContext>>>,
     // Source admission keeps the vault fence even when secret startup degrades.
     secret_state_root: Option<std::path::PathBuf>,
     /// What the user said, before anything decided where it goes, keyed by
@@ -841,6 +843,7 @@ impl AppState {
             store: None,
             secret_service: None,
             secret_upload_opener: None,
+            task_secret_upload_opener: None,
             secret_state_root: None,
             captures: HashMap::new(),
             router_sessions: HashMap::new(),

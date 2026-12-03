@@ -403,3 +403,53 @@ async fn task_secret_guard_refuses_web_rtc_before_side_effects() {
     fixture.assert_ordinary_writes_ran();
     wire.close(&fixture.intake);
 }
+
+#[test]
+fn task_secret_guard_policy_is_shared_and_unadvertised() {
+    use crate::execution::dispatch::task_secret_writes_enabled;
+
+    assert!(!task_secret_writes_enabled());
+    for qa_agent in [false, true] {
+        assert!(!crate::api::capabilities(qa_agent).contains(&"tasks.secretAttachments"));
+    }
+}
+
+#[test]
+fn task_secret_guard_keeps_individual_markers_in_http_normalization() {
+    for (method, ordinary) in [
+        (
+            "tasks.create",
+            json!({"project_id":"proj-1","title":"Synthetic"}),
+        ),
+        (
+            "tasks.update",
+            json!({"task_id":"task-00000000000000000000000001"}),
+        ),
+        (
+            "tasks.comment",
+            json!({"task_id":"task-00000000000000000000000001","body":"Synthetic"}),
+        ),
+    ] {
+        for (field, value) in [
+            ("secret_ids", json!([])),
+            ("draft_id", json!(DRAFT)),
+            ("operation_id", json!(REQUEST)),
+        ] {
+            let mut protected = ordinary.clone();
+            protected[field] = value.clone();
+            let decoded = Invocation::decode(method, &protected).unwrap();
+            assert_eq!(decoded.params()[field], value);
+            protected[field] = Value::Null;
+            assert!(
+                Invocation::decode(method, &protected).is_err(),
+                "{method} {field}"
+            );
+        }
+    }
+    let decoded = Invocation::decode(
+        "tasks.update",
+        &json!({"task_id":"task-00000000000000000000000001","expected_secret_ids":[]}),
+    )
+    .unwrap();
+    assert_eq!(decoded.params()["expected_secret_ids"], json!([]));
+}

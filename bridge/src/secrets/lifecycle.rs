@@ -418,3 +418,6 @@ mod release;
 
 #[path = "staging.rs"]
 mod staging;
+
+#[path = "task_staging.rs"]
+mod task_staging;

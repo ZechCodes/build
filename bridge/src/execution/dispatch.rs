@@ -14,6 +14,29 @@ use super::SessionSender;
 use crate::timing::{FrameClock, FrameTimer, Priority, QueuedFrame, WaitTimer};
 use crate::transport::{Frame, CLOSE_FRAME_TYPE, SENDER_DEVICE};
 
+const TASK_SECRET_WRITES_ENABLED: bool = false;
+
+/// Shared by carrier admission and the independent private/MCP ingresses.
+/// Only the compiled release policy can enable task-secret writes.
+pub(crate) const fn task_secret_writes_enabled() -> bool {
+    TASK_SECRET_WRITES_ENABLED
+}
+
+fn requests_task_secret_write(method: &str, params: &Value) -> bool {
+    match method {
+        "secrets.create" => params["scope"]["kind"] == "task",
+        "tasks.create" | "tasks.update" | "tasks.comment" => [
+            "secret_ids",
+            "expected_secret_ids",
+            "draft_id",
+            "operation_id",
+        ]
+        .iter()
+        .any(|field| params.get(field).is_some()),
+        _ => false,
+    }
+}
+
 /// A frame's dispatcher and the clock shared by its queue and app-lock phases.
 #[derive(Clone)]
 pub struct FrameHandler {
@@ -756,6 +779,15 @@ impl Dispatcher {
             .as_str()
             .unwrap_or(&frame.frame_type);
         if !sender.method_is_live(method) {
+            return;
+        }
+        if !task_secret_writes_enabled()
+            && requests_task_secret_write(method, &frame.payload["params"])
+        {
+            sender.push_reply(
+                crate::api::ApiError::task_secret_writes_unsupported()
+                    .into_reply(frame.payload["id"].clone()),
+            );
             return;
         }
         if crate::api::effects::is_observation_read(&frame.payload) {

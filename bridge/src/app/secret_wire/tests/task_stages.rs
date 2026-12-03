@@ -5,12 +5,12 @@ use base64::{engine::general_purpose::STANDARD_NO_PAD as BASE64, Engine};
 use dryoc::classic::{crypto_box::crypto_box_seal, crypto_core::crypto_scalarmult_base};
 
 const TRANSPORT_KEY: [u8; 32] = [7; 32];
-const VALUE: &[u8] = b"synthetic task-stage fixture with newline\n";
+const STAGE_VALUE: &[u8] = b"synthetic task-stage fixture with newline\n";
 const DRAFT: &str = "22222222-2222-4222-8222-222222222222";
 
 fn sealed_fixture() -> Fixture {
     let mut f = fixture();
-    f.app = f.app.with_secret_upload_opener(Arc::new(
+    f.app = f.app.with_sealed_upload_opener(Arc::new(
         SealedUploadOpener::new(&BASE64.encode(TRANSPORT_KEY)).unwrap(),
     ));
     f
@@ -24,7 +24,7 @@ fn seal(params: &Value) -> String {
             "request_id":params["request_id"], "name":params["name"],
             "ttl_seconds":params["ttl_seconds"], "grant":params["grant"], "stage":params["scope"],
         },
-        "value_b64":BASE64.encode(VALUE)
+        "value_b64":BASE64.encode(STAGE_VALUE)
     }))
     .unwrap();
     let mut padded = vec![0; PADDED_BYTES];
@@ -68,7 +68,7 @@ fn database(f: &Fixture) -> rusqlite::Connection {
     rusqlite::Connection::open(f.root.path().join("tasks/build.db")).unwrap()
 }
 
-fn assert_no_admission(f: &Fixture) {
+fn assert_no_stage_rows(f: &Fixture) {
     let db = database(f);
     let counts: (i64, i64, i64) = db
         .query_row(
@@ -79,13 +79,35 @@ fn assert_no_admission(f: &Fixture) {
         )
         .unwrap();
     assert_eq!(counts, (0, 0, 0));
-    assert!(!std::fs::read_dir(f.root.path().join("secrets"))
+}
+
+fn blob_count(f: &Fixture) -> usize {
+    std::fs::read_dir(f.root.path().join("secrets"))
         .unwrap()
-        .any(|entry| entry
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with("sec_")));
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("sec_")
+        })
+        .count()
+}
+
+fn assert_no_admission(f: &Fixture) {
+    assert_no_stage_rows(f);
+    assert_eq!(blob_count(f), 0);
+}
+
+fn assert_only_metadata_persisted(f: &Fixture) {
+    let sealed = f.params["sealed_payload"].as_str().unwrap().as_bytes();
+    for path in ["tasks/build.db", "tasks/build.db-wal"] {
+        let bytes = std::fs::read(f.root.path().join(path)).unwrap();
+        for needle in [STAGE_VALUE, sealed] {
+            assert!(!bytes.windows(needle.len()).any(|window| window == needle));
+        }
+    }
 }
 
 #[test]
@@ -116,9 +138,10 @@ fn task_stage_user_upload_round_trips_each_sealed_target_and_replays_exactly() {
         let vault = Vault::open(f.root.path(), true).unwrap();
         assert_eq!(
             vault.read(&record.record.context).unwrap().as_bytes(),
-            VALUE
+            STAGE_VALUE
         );
         assert_eq!(create(&mut f).unwrap(), metadata);
+        assert_only_metadata_persisted(&f);
         f.params["sealed_payload"] = json!(seal(&f.params));
         assert_eq!(create(&mut f).err().unwrap().message(), "secret_conflict");
         let db = database(&f);
@@ -137,12 +160,7 @@ fn task_stage_user_upload_round_trips_each_sealed_target_and_replays_exactly() {
             )
         );
     }
-    for path in ["tasks/build.db", "tasks/build.db-wal"] {
-        let bytes = std::fs::read(f.root.path().join(path)).unwrap();
-        assert!(!bytes.windows(VALUE.len()).any(|window| window == VALUE));
-        let sealed = f.params["sealed_payload"].as_str().unwrap().as_bytes();
-        assert!(!bytes.windows(sealed.len()).any(|window| window == sealed));
-    }
+    assert_eq!(blob_count(&f), 3);
 }
 
 #[test]
@@ -154,16 +172,20 @@ fn task_stage_user_upload_refuses_wrong_principal_scope_draft_and_seal() {
     std::fs::create_dir(&sibling_path).unwrap();
     let sibling = f.app.add_project(sibling_path, "main".into());
     let original = task_params(&f, "body", Some(&task));
+    let error = f
+        .app
+        .dispatch_api("secrets.create", &original)
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), "unavailable");
     let ended = CallContext::detached("ended");
     ended.opening_ended();
-    for caller in [None, Some(&ended)] {
-        let error = f
-            .app
-            .dispatch_api_with_context("secrets.create", &original, caller)
-            .err()
-            .unwrap();
-        assert_eq!(error.message(), "unauthorized");
-    }
+    let error = f
+        .app
+        .dispatch_api_with_context("secrets.create", &original, Some(&ended))
+        .err()
+        .unwrap();
+    assert_eq!(error.message(), "unauthorized");
 
     for (pointer, value, reseal, error) in [
         (
@@ -224,4 +246,133 @@ fn task_stage_user_upload_refuses_wrong_principal_scope_draft_and_seal() {
         );
     }
     assert_no_admission(&f);
+}
+
+struct ChangeAfterOpen<F> {
+    opener: SealedUploadOpener,
+    change: F,
+}
+
+impl<F: Fn() + Send + Sync> UploadOpener<TaskStageContext> for ChangeAfterOpen<F> {
+    fn open(
+        &self,
+        sealed: &str,
+        expected: &UploadContext<TaskStageContext>,
+    ) -> crate::secrets::Result<SecretValue> {
+        let value = self.opener.open(sealed, expected)?;
+        (self.change)();
+        Ok(value)
+    }
+}
+
+#[test]
+fn task_stage_user_upload_rechecks_registry_and_destination_in_full_writer() {
+    for retire_project in [false, true] {
+        let mut f = sealed_fixture();
+        let project = f.params["grant"]["project_id"].as_str().unwrap().to_owned();
+        let task = file_task(&mut f, &project);
+        f.params = task_params(&f, "comment", Some(&task));
+        let db_path = f.root.path().join("tasks/build.db");
+        f.app.task_secret_upload_opener = Some(Arc::new(ChangeAfterOpen {
+            opener: SealedUploadOpener::new(&BASE64.encode(TRANSPORT_KEY)).unwrap(),
+            change: move || {
+                let db = rusqlite::Connection::open(&db_path).unwrap();
+                if retire_project {
+                    db.execute(
+                        "DELETE FROM device_project_ids WHERE project_id=?1",
+                        [&project],
+                    )
+                    .unwrap();
+                } else {
+                    db.execute("DELETE FROM tracker_tasks WHERE id=?1", [&task])
+                        .unwrap();
+                }
+            },
+        }));
+        assert_eq!(
+            create(&mut f).err().unwrap().message(),
+            "secret_unavailable"
+        );
+        assert_no_stage_rows(&f);
+        assert_eq!(blob_count(&f), 1);
+        assert_eq!(f.app.secret_service().unwrap().sweep().unwrap().deleted, 1);
+        assert_no_admission(&f);
+    }
+}
+
+#[test]
+fn task_stage_user_upload_refuses_session_ended_while_opening() {
+    let mut f = sealed_fixture();
+    let caller = CallContext::detached("closing-owner");
+    let opening = caller.clone();
+    f.params = task_params(&f, "new_body", None);
+    f.app.task_secret_upload_opener = Some(Arc::new(ChangeAfterOpen {
+        opener: SealedUploadOpener::new(&BASE64.encode(TRANSPORT_KEY)).unwrap(),
+        change: move || opening.opening_ended(),
+    }));
+    let result = f
+        .app
+        .dispatch_api_with_context("secrets.create", &f.params, Some(&caller));
+    assert_eq!(result.err().unwrap().message(), "unauthorized");
+    assert_no_admission(&f);
+}
+
+#[test]
+fn task_stage_user_upload_publishes_project_hint_only_after_atomic_metadata_and_audit() {
+    use crate::carrier::SessionSender;
+    use crate::changes::{ChangeBus, Kind, Scope, SubscriptionSpec};
+
+    let mut f = sealed_fixture();
+    f.params = task_params(&f, "new_body", None);
+    let project = f.params["grant"]["project_id"].as_str().unwrap().to_owned();
+    f.app.changes = Arc::new(ChangeBus::new(std::time::Duration::ZERO));
+    let (browser, mut updates, key) = SessionSender::observable("task-stage-project");
+    let (other, mut sibling_updates, _) = SessionSender::observable("task-stage-other");
+    for (sender, scope) in [(&browser, project.as_str()), (&other, "unrelated-project")] {
+        f.app.changes.subscribe(
+            sender,
+            SubscriptionSpec {
+                id: "task-stage".into(),
+                scope: Scope::Entity(scope.into()),
+                kinds: [Kind::SecretsChanged].into_iter().collect(),
+                mode: Default::default(),
+                priority: Default::default(),
+            },
+        );
+    }
+
+    let db = database(&f);
+    db.execute_batch(
+        "CREATE TRIGGER fail_task_stage_audit BEFORE INSERT ON secret_audit
+        WHEN NEW.stage_kind='task' BEGIN SELECT RAISE(ABORT,'test stage audit failure'); END;",
+    )
+    .unwrap();
+    assert_eq!(create(&mut f).err().unwrap().message(), "secret_database");
+    assert_no_stage_rows(&f);
+    assert_eq!(blob_count(&f), 1);
+    assert_eq!(f.app.changes.flush(), 0);
+    assert_eq!(f.app.secret_service().unwrap().sweep().unwrap().deleted, 1);
+
+    db.execute_batch("DROP TRIGGER fail_task_stage_audit")
+        .unwrap();
+    let accepted = create(&mut f).unwrap();
+    assert_eq!(f.app.changes.flush(), 1);
+    let hint = SessionSender::decrypt_push(&key, &updates.try_recv().unwrap());
+    assert_eq!(hint["type"], "secrets.changed");
+    assert_eq!(hint["project_id"], project);
+    assert_eq!(hint["revision"], 1);
+    assert_eq!(hint["secret_ids"], json!([accepted["secret_id"]]));
+    for field in [
+        "name",
+        "creator",
+        "grant",
+        "sealed_payload",
+        "request_id",
+        "task_id",
+    ] {
+        assert!(hint.get(field).is_none(), "{field}");
+    }
+    assert!(sibling_updates.try_recv().is_err());
+    assert_eq!(create(&mut f).unwrap(), accepted);
+    assert_eq!(f.app.changes.flush(), 0);
 }

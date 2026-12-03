@@ -319,6 +319,8 @@ pub enum ApiError {
         message: String,
         details: Option<Value>,
     },
+    /// A recognized feature that this bridge has not enabled.
+    UnsupportedFeature { message: &'static str },
     /// The WSS terminal snapshot exceeds the supported grid or message size.
     SnapshotTooLarge,
     /// No WSS snapshot slot was available during the admission window.
@@ -332,7 +334,7 @@ pub enum ApiError {
 
 impl ApiError {
     /// Every code, as a fixture may cite it.
-    pub const CODES: [&'static str; 15] = [
+    pub const CODES: [&'static str; 16] = [
         "unknown_method",
         "invalid_params",
         "not_found",
@@ -345,6 +347,7 @@ impl ApiError {
         "unavailable",
         "busy",
         "unsupported_version",
+        "unsupported_feature",
         "snapshot_too_large",
         "snapshot_busy",
         "internal",
@@ -420,6 +423,12 @@ impl ApiError {
         }
     }
 
+    pub(crate) fn task_secret_writes_unsupported() -> Self {
+        Self::UnsupportedFeature {
+            message: "Task secret writes are not supported",
+        }
+    }
+
     pub fn internal(message: impl Into<String>) -> ApiError {
         ApiError::Internal {
             message: message.into(),
@@ -442,6 +451,7 @@ impl ApiError {
             ApiError::Unavailable { .. } | ApiError::RetryableUnavailable { .. } => "unavailable",
             ApiError::Busy { .. } => "busy",
             ApiError::UnsupportedVersion { .. } => "unsupported_version",
+            ApiError::UnsupportedFeature { .. } => "unsupported_feature",
             ApiError::SnapshotTooLarge => "snapshot_too_large",
             ApiError::SnapshotBusy => "snapshot_busy",
             ApiError::Internal { .. } => "internal",
@@ -458,6 +468,7 @@ impl ApiError {
 
     fn parts(&self) -> (&str, Option<&Value>) {
         match self {
+            ApiError::UnsupportedFeature { message } => (message, None),
             ApiError::SnapshotTooLarge => ("This screen is too large to display", None),
             ApiError::SnapshotBusy => ("Terminal snapshot is busy", None),
             ApiError::UnknownMethod { message, details }
@@ -703,6 +714,7 @@ mod tests {
             ApiError::unavailable("m"),
             ApiError::busy("m"),
             ApiError::unsupported_version("m"),
+            ApiError::task_secret_writes_unsupported(),
             ApiError::SnapshotTooLarge,
             ApiError::SnapshotBusy,
             ApiError::internal("m"),

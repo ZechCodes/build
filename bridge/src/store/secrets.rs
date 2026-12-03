@@ -22,6 +22,8 @@ mod retirement;
 mod revoke;
 mod schema;
 mod task;
+mod task_upload;
+pub(super) use task::authorize_task_destination;
 pub use task::{
     attach_task_secrets_in, revoke_task_secret_in, stage_task_secret_in, TaskSecretClaim,
     TaskSecretCreator, TaskSecretOwner, TaskSecretRecord,

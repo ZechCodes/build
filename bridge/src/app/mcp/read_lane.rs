@@ -25,6 +25,9 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 pub(super) fn action(frame: &Value) -> Option<BridgeAction> {
+    if frame.get("discover").is_some() {
+        return None;
+    }
     // Avoid cloning/parsing potentially large writer payloads for scheduling.
     let name = frame.get("request")?.get("action")?.as_str()?;
     if !matches!(
@@ -54,6 +57,9 @@ pub(super) fn action(frame: &Value) -> Option<BridgeAction> {
         return None;
     }
     let action = super::parse_action_request(frame).ok()?;
+    if action.requires_task_secret_attachments() {
+        return None;
+    }
     (sql::supports(&action)
         || guarded::supports(&action)
         || snapshots::supports(&action)

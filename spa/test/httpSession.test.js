@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { openHttpSession } from "../src/core/httpSession.js";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
+import { selectAdapter } from "../src/core/bridgeApi/index.js";
+import { hello as taskSecretHello } from "./taskSecretFixtures.js";
 
 const manifest = { version: 1, operations: [
   { method: "ping", operationId: "ping", verb: "GET", path: "/v1/health", pathParams: [], queryParams: [], body: "remaining" },
@@ -200,3 +202,20 @@ function terminalOpening(protocol) {
     transport: { ...opening.transport, terminal_websocket: { version: 1, protocol } },
   };
 }
+
+it.each([
+  [false, true, false], [true, false, false], [true, true, true],
+])("gates task secrets on HTTP opening route %s and current greeting %s", async (mounted, supported, expected) => {
+  const readRoute = { method: "tasks.secretDetail", operationId: "tasks_secretDetail", verb: "POST",
+    path: "/v1/tasks/{task_id}/secret-detail-queries", pathParams: ["task_id"], queryParams: [], body: "remaining" };
+  const { endpoint } = make({ open: vi.fn().mockResolvedValue({
+    ...opening, transport: { ...opening.transport, operation_ids: [...opening.transport.operation_ids,
+      ...(mounted ? [readRoute.operationId] : [])] },
+  }) });
+  const routes = createHttpRoutes({ ...manifest, operations: [...manifest.operations, ...(mounted ? [readRoute] : [])] });
+  const session = await openHttpSession({ endpoint, routes });
+  const offered = supported ? taskSecretHello : { ...taskSecretHello, capabilities: [] };
+  const adapter = session.installAdapter(selectAdapter(offered));
+  expect(adapter.capabilities.tasks.secretAttachments).toBe(expected);
+  session.close();
+});

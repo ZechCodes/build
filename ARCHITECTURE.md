@@ -3910,6 +3910,22 @@ unchanged. If the outer
 tool-call deadline fires, it also warns to check the outcome before retrying.
 An authenticated action the daemon cannot parse gets an explicit error response,
 so a newer adapter's unsupported action does not wait for the reply deadline.
+
+On each `tools/list`, the stdio adapter asks the live daemon whether that
+session has `tasks.secretAttachments`. The private discovery frame carries its
+usual MCP owner and token. The daemon checks the issued conversation generation,
+current project binding and persisted surface. A short, bounded negotiation
+requires an affirmative response for the adapter's surface. Old peers, refused
+or malformed replies, and an unavailable socket select the legacy inventory.
+Router sessions have no task-secret capability.
+
+A protected action requires fresh discovery before the adapter sends it. The
+receiving daemon checks the same rollout policy and current session under the
+app guard before dispatching the action. Discovery replies travel only as
+answers to discovery requests. They grant no authority when supplied with an
+action. Discovery and action or completion report fields cannot share a frame.
+The shared task-secret switch remains closed during A0.
+
 MCP control-frame slow logs account for semaphore admission (`permit_wait`) and
 blocking pool scheduling (`pool_wait`). These fields appear only when measured;
 ordinary RPC frames omit them. Both MCP and ordinary RPC dispatch measure every

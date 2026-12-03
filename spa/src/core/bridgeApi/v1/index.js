@@ -10,6 +10,7 @@
 // becomes `ApiError("unknown")` with the text intact. A view therefore reads
 // `error.code` whatever it is talking to.
 
+import { usesTaskSecrets } from "../../taskSecretSupport.js";
 import { satisfies } from "../semver.js";
 import { compactionWriteError } from "./compactionParams.js";
 import { ackConfirmMethods, submitWrite } from "./writeMethods.js";
@@ -160,11 +161,28 @@ function secretCapabilities(names, version) {
   };
 }
 
+const taskSecretRequirements = [
+  "tasks.secretAttachments", "tasks.secretDetail",
+  "secrets.attachments", "secrets.sealedUpload", "secrets.metadataEvents",
+  "secrets.create", "secrets.list", "secrets.revoke", "secrets.audit",
+];
+
+function taskSecretCapability(names, greeting, taskSecretRoute) {
+  return taskSecretRoute && taskSecretRequirements.every(name => names.has(name))
+    && eventsOf(greeting).includes("secrets.changed");
+}
+
 /** The existing surface-facing flags, selected independently by name. Unknown
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
-export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0") {
+export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", { taskSecretRoute = true } = {}) {
   const names = namesOf(greeting, version);
+  const base = baseCapabilitiesOf(greeting, names, version);
+  const secretAttachments = base.secrets.attachments && taskSecretCapability(names, greeting, taskSecretRoute);
+  return { ...base, tasks: { ...base.tasks, secretAttachments } };
+}
+
+function baseCapabilitiesOf(greeting, names, version) {
   const subscriptions = names.has("changes.subscriptions");
   const kinds = greeting?.changes?.kinds;
   return {
@@ -263,6 +281,12 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
   };
 }
 
+function usesGenericWrite(capabilities, [method, params]) {
+  // Uploads and task-secret receipts have their own immediate wire path.
+  return method !== "secrets.create" && !usesTaskSecrets(method, params)
+    && capabilities.writes.ackConfirmMethods.includes(method);
+}
+
 /** The pushes the greeting names. A greeting that names none claims none. */
 function eventsOf(greeting) {
   return Array.isArray(greeting?.events) ? greeting.events.filter((name) => typeof name === "string") : [];
@@ -276,16 +300,16 @@ function eventsOf(greeting) {
  *   `{ok:false}` reply. Either becomes an ApiError.
  * @param greeting the `session.hello` reply this adapter was selected for.
  */
-export function create(call, greeting, { writeOperations } = {}) {
+export function create(call, greeting, { writeOperations, taskSecretRoute } = {}) {
   const reported = greeting?.api_version;
   const version = typeof reported === "string" && reported ? reported : "0.0.0";
-  const capabilities = capabilitiesOf(greeting, version);
+  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute });
   const wrapped = async (...args) => {
     const refusal = compactionWriteError(args[0], args[1], capabilities.compaction.harnessThresholds);
     if (refusal) throw new ApiError(refusal.code, refusal.message);
     let reply;
     try {
-      if (capabilities.writes.ackConfirmMethods.includes(args[0])) {
+      if (usesGenericWrite(capabilities, args)) {
         if (typeof writeOperations?.submit !== "function") throw new ApiError("unavailable", "Write operations are not ready.");
         reply = await submitWrite(writeOperations, ...args);
       } else reply = await call(...args);

@@ -158,6 +158,23 @@ filtered ID/request lookups reject without changing the retained metadata.
 `secretMetadataCache.test.js` reproduces all five cases before the fix and passes
 afterward. The expiry qualification remains unchanged; the score is 100/100.
 
+## Live MCP capability gate (#1296, slice A0)
+
+**Scoped score 100/100.** Each row earns 20 points. A test-only action sets a
+fixture agent's topic so refusals can assert that dispatch made no change.
+
+| # | Control | Targeted evidence |
+|---|---|---|
+| 1 | Discovery authenticates the issued token, generation and current project. Coding and Project discover and invoke on the real stdio/socket path with test policy open. Router, rotated credentials and a stale issuer with matching token bytes are refused. | `task_secret_mcp_stdio_discovers_and_invokes_on_both_working_surfaces`, `task_secret_mcp_router_denied_on_discovery_and_raw_call`, `task_secret_mcp_rotated_token_cannot_use_discovery_or_raw_call`, `task_secret_mcp_rejects_stale_issued_generation_even_when_token_matches` |
+| 2 | Older or closed peers and failed negotiation preserve ordinary calls and each surface's schemas. The pinned base includes `cancel_review_opening`, giving Coding and Project 26 shared tracker tools. Router retains six tools. A legacy adapter's action passes on a capable daemon without discovery. | `every_surface_advertises_its_exact_tool_inventory`, `task_secret_mcp_stdio_legacy_and_failed_discovery_preserve_ordinary_calls`, `task_secret_mcp_stdio_router_keeps_legacy_tools_without_a_probe`, `task_secret_mcp_capable_daemon_accepts_legacy_action_without_discovery` |
+| 3 | The stdio adapter rechecks each protected invocation. A downgrade after `tools/list` refuses the cached call locally and preserves the following ordinary call. | `task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade` |
+| 4 | A downgrade after invocation discovery still fails at the receiving daemon before dispatch. A raw action with a forged capability receives the same fixed refusal while the switch is closed. | `task_secret_mcp_daemon_rechecks_when_downgrade_follows_invocation_discovery`, `task_secret_mcp_closed_daemon_rejects_forged_capability_before_dispatch` |
+| 5 | Shipping discovery withholds the feature. Unknown queries and mixed frames cannot dispatch actions, including reads routed to the independent lane. | `task_secret_mcp_closed_daemon_advertises_no_capability`, `task_secret_mcp_unknown_discovery_cannot_select_an_action_or_a_capability`, `task_secret_mcp_mixed_discovery_frame_never_applies_an_action` |
+
+The tests-only revision `3fbb7e859` reproduced two regressions on the pinned
+base. A discovery request got the legacy invalid-action reply, and a mixed
+discovery and action frame executed its action.
+
 ## Device-user task-stage admission (#1280, slice 4a)
 
 **Scoped score 100/100.** Each row earns 10 points. Evidence covers the

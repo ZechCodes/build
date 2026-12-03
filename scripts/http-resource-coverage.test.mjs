@@ -528,8 +528,10 @@ const sourceFingerprintParts = {
   // Retired-frame picker cleanup and committed navigation release only the project settings opening.
   // #1100 review: confirmation follows the saved delete mode and offers only available archive guidance.
   // #1100 gate follow-up: retain Danger zone for archive-only devices while keeping delete hidden.
-  "sheets/projectSettings.js": ["96436897", "ed527be0", "5f25abcd", "7b17fa8b", "bcd5deb9", "b7189a24", "3318bada", "dd97eee4"],
-  "sheets/projectSources.js": ["a4f6f7f3", "6723c41a", "55fe0d44", "f6523ec9", "aafc77c8", "59c72d97", "0fe7e644", "87974ebe"],
+  "sheets/projectSettings.js": ["53eabcb8", "3dedaa7b", "06de1430", "2e0e3849", "911d2ff6", "f99a93b6", "44660704", "6fe8b185"],
+  // #1316 moves the existing project.add_source and settings.get calls into shared source controls.
+  "sheets/projectSourceControls.js": ["4d2dbaa0", "111b980b", "ef78d764", "451dd802", "b21c5647", "a9402cc4", "1bcdbdcb", "8596177c"],
+  "sheets/projectSources.js": ["0d1c599e", "bcc3aeb3", "aab5709c", "5392f7a5", "e3dbf3b9", "d0854abf", "605e190c", "7cbdedce"],
   // #1065: sheet-owned in-flight state blocks duplicate Sync requests; the accepted callback, RPC method and selectors are unchanged.
   "sheets/sourceSyncControls.js": ["8f215033", "417602bf", "3912d17f", "203c35ff", "25b65bcb", "29ee8bd5", "fbb9c91d", "6b1c51fe"],
   // #997 workspaceSettings.js:292: the existing project.list catalog loader delegates to owned device recovery.
@@ -550,6 +552,8 @@ const sourceFingerprintParts = {
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
   "views/projectLifecycle.js": ["6aad9a2e", "b91ddbdc", "834aa41d", "a7cff992", "a892f4d1", "aa41ea32", "36c9c727", "272ac78f"],
+  // #1316 shares the scoped source dispatch with the routed settings section.
+  "views/projectSettingsSources.js": ["8dac63f1", "842f750a", "da0c62f7", "4c0efbfe", "78e8bea5", "6f8d967c", "65ceb15c", "6607c0a3"],
   "views/projectView.js": ["161f3941", "414da8ea", "7a9ee081", "402deba5", "a55cd2d4", "c92a563e", "3baaa583", "b2b40065"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   "views/taskView.js": ["4b923ba1", "b951cd49", "cf886160", "2afd333d", "dd7b61bc", "40dbcdfb", "19494b00", "6f15dd58"],
@@ -594,6 +598,8 @@ const dynamicSites = {
   // #1065: all existing source/read methods pass through; four source writes gain an ownership fence.
   "core/sourceOwnership.js": ["callRpc ( method )", "callRpc ( method )"],
   "sheets/projectSettings.js": ["guardProjectSourceRpc ( deviceId )"],
+  // Uses the same project source guard for the route-owned controls.
+  "views/projectSettingsSources.js": ["callRpc ( method )", "guardProjectSourceRpc ( deviceId )", 'producer "project."'],
   "connection.js": [
     "context . rpc ( ... asked )",
     "session . call ( method )"

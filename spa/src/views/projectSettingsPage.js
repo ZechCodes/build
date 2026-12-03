@@ -22,6 +22,7 @@ import { openEnvironmentSettings } from "../sheets/environmentSettings.js";
 import { projectNameHtml, renameProject } from "../sheets/projectGeneral.js";
 import { mountProjectAgentDefaults, projectAgentDefaultsHtml } from "./projectAgentDefaults.js";
 import { mountProjectLifecycle } from "./projectLifecycle.js";
+import { mountProjectSettingsSources } from "./projectSettingsSources.js";
 import "../styles/projectSettingsPage.css";
 import "../styles/projectSettingsSections.css";
 
@@ -147,20 +148,19 @@ function wireFrame(host, route, state, context, rename) {
     if (!control) return;
     if (control.id === "psrename") void rename.save();
     if (control.matches("[data-settings-environment]")) {
-      openEnvironmentFromGeneral(host, route, state, context);
+      openSettingsEnvironment(host, route, context, projectOf(state).environment_id, control);
     }
     followSettingsReturn(event, control, route);
   });
 }
 
-function openEnvironmentFromGeneral(host, route, state, context) {
-  openEnvironmentSettings(projectOf(state).environment_id, {
+function openSettingsEnvironment(host, route, context, environmentId, trigger) {
+  openEnvironmentSettings(environmentId, {
     deviceId: context.deviceId,
     callRpc: context.rpc,
     onDismiss: () => {
       if (!host.isConnected || App.route !== route) return;
-      const trigger = host.querySelector("[data-settings-environment]");
-      if (trigger) trigger.focus({ preventScroll: true });
+      if (trigger.isConnected) trigger.focus({ preventScroll: true });
       else focusProjectSettingsHeading();
     },
   });
@@ -194,6 +194,7 @@ function settingsRecords(state, paint) {
 }
 
 function sectionHtml(section, project, state, rename, lifecycle) {
+  if (section === "sources") return '<div class="project-settings-sources" data-settings-sources></div>';
   if (!project) return missingProjectHtml(state);
   if (section === "general") return generalHtml(project, state, rename);
   if (section === "agent-defaults") return projectAgentDefaultsHtml();
@@ -225,6 +226,9 @@ export function renderProjectSettings(root, route, context) {
   let active = true;
   let defaults;
   const current = () => active && context.active();
+  let sources;
+  const projectRecord = () => records[0];
+  const refresh = () => pullProjectSettings(projectId, { deviceId, callRpc: context.rpc, record: projectRecord() });
   const paint = () => {
     if (!current()) return;
     const project = projectOf(state);
@@ -232,6 +236,7 @@ export function renderProjectSettings(root, route, context) {
     const projectName = project?.name || (state.projectRead ? projectId : "Project");
     retain(frameHtml(route, section, { projectName, returnHash: state.returnHash, content }));
     if (section === "agent-defaults") mountDefaults(project);
+    sources?.paint(state.project, missingProjectHtml(state));
   };
   function mountDefaults(project) {
     if (!project) {
@@ -251,11 +256,19 @@ export function renderProjectSettings(root, route, context) {
   wireFrame(host, route, state, context, rename);
   paint();
   const records = settingsRecords(state, paint);
+  if (section === "sources") {
+    const sourceHost = host.querySelector("[data-settings-sources]");
+    sources = mountProjectSettingsSources(sourceHost, overlay, {
+      state, callRpc: context.rpc, current, retain: retainSettingsPage(sourceHost),
+      read: () => projectRecord().read(), refresh,
+      openEnvironment: (environmentId, trigger) => openSettingsEnvironment(host, route, context, environmentId, trigger),
+    });
+  }
   void Promise.all(records.map(record => record.whenPainted())).then(() => {
     if (!current()) return;
     state.projectRead = true;
     paint();
-    return pullProjectSettings(projectId, { deviceId, callRpc: context.rpc, record: records[0] });
+    return refresh();
   }).catch(error => {
     state.refreshError = error.message;
     paint();
@@ -272,6 +285,7 @@ export function renderProjectSettings(root, route, context) {
     active = false;
     defaults?.dispose();
     lifecycle?.dispose();
+    sources?.dispose();
     for (const record of records) record.dispose();
     rail.dispose();
     overlay.replaceChildren();

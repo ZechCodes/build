@@ -5,19 +5,17 @@ import { confirmAction } from "../core/confirm.js";
 import { esc } from "../core/text.js";
 import { isolationFieldHtml, projectIsolationTarget, startIsolationEditor } from "../core/isolation.js";
 import { retainSettingsMarkup, settingsSheetHtml } from "./settingsSheet.js";
-import { openBrowser } from "./browser.js";
-import { deviceSettingsAddress, projectSettingsAddress, pullProjectSettings, watchSettingsRecord, writeProjectSetting } from "../core/settingsRecords.js";
-import { mergeCachedAtomically, readCached, subscribeCache } from "../core/localCache.js";
-import { uiAddress, watchUiState } from "../core/localUiState.js";
-import { fieldTraits } from "../core/fieldTraits.js";
+import { projectSettingsAddress, pullProjectSettings, watchSettingsRecord } from "../core/settingsRecords.js";
+import { readCached, subscribeCache } from "../core/localCache.js";
+import { watchUiState } from "../core/localUiState.js";
 import { refreshGithubRepos } from "../core/githubRepos.js";
-import { attachRepoPicker, disposeRepoPickers } from "./repoPicker.js";
+import { disposeRepoPickers } from "./repoPicker.js";
 import { readSourceSupport, SOURCE_EDIT_SUPPORT_KIND } from "../core/sourceEditSupport.js";
 import { environmentSupportAddress, readEnvironmentSupport } from "../core/environmentSupport.js";
 import { guardProjectSourceRpc, readSourceOwnershipEvidence } from "../core/sourceOwnership.js";
 import { environmentsAddress, readCachedEnvironments } from "../core/environmentCache.js";
-import { mountSourceCards, readSourceEdits, restoreSourceEdits, sourceEditing, sourcesSectionHtml, showSourceWriteError } from "./projectSources.js";
-import { withNewerSyncs } from "../core/sourceSyncModel.js";
+import { readSourceEdits, restoreSourceEdits, sourceEditing, sourcesSectionHtml, showSourceWriteError } from "./projectSources.js";
+import { adoptListedSourceSyncs, folderBrowserHtml, mountFolderBrowser, mountSourceControls, projectSourceDraftAddress } from "./projectSourceControls.js";
 import { onNavigationCommitted } from "../core/navigationLifetime.js";
 import { watchSheetLifetime } from "../core/sheetLifetime.js";
 
@@ -32,17 +30,6 @@ const isolationHtml = () => `<section class="ps-section" aria-labelledby="ps-iso
 
 const environmentNameOf = (project, environments) =>
   environments.find(row => (row.environment_id || row.id) === project.environment_id)?.name;
-
-/** Where to clone the remote from, and what to call the folder it lands in. A
- *  folder already on the device is picked in the browser instead. */
-const addSourceHtml = () => `<div class="field">
-    <label for="psremoteurl">Clone url</label>
-    <input id="psremoteurl" placeholder="git@github.com:org/repo.git" style="width:100%" ${fieldTraits("identifier")}>
-    <label for="pssourcelabel">Folder label</label>
-    <input id="pssourcelabel" style="width:100%" ${fieldTraits("identifier")} placeholder="What to call it">
-    <div class="row"><button class="btn" id="pssourcecancel" type="button">Cancel</button>
-      <button class="btn primary" id="pssourceadd" type="button" style="margin-left:auto">Add folder</button></div>
-  </div>`;
 
 /** Keep edits that have not been sent to the bridge when a project record
  * changes underneath this sheet: every card's, and the add-source form's. */
@@ -168,18 +155,9 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
     supportReady = true;
     if (painted) paint(painted);
   };
-  // The bridge's source sync service writes each sync onto the project's
-  // row, and the project list push brings the row to this device's list:
-  // the sheet takes each newer sync from there, and nothing else.
-  const adoptListedSyncs = async () => {
-    const listed = (await readCached({ deviceId, entityId: "", kind: "projects" }))?.value;
-    const row = Array.isArray(listed) ? listed.find((project) => project.project_id === projectId) : null;
-    await mergeCachedAtomically(projectSettingsAddress(deviceId, projectId), latest =>
-      current() && latest ? withNewerSyncs(latest, row) : null);
-  };
   const unsubscribeSupport = subscribeCache({ deviceId }, (address) => {
     if ([SOURCE_EDIT_SUPPORT_KIND, environmentSupportAddress(deviceId).kind, environmentsAddress(deviceId).kind].includes(address?.kind)) void readSupport();
-    if (address?.kind === "projects" && !address.entityId) void adoptListedSyncs();
+    if (address?.kind === "projects" && !address.entityId) void adoptListedSourceSyncs(deviceId, projectId, current);
   });
   let unsubscribeNavigation = () => {};
   const dispose = watchSheetLifetime(current, () => {
@@ -251,20 +229,22 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
       scope: "project", prefix: "project-compaction", ownerId: projectId, deviceId, callRpc,
     });
     if (!writesLocked(project)) unlockProjectControls(sheet, locked);
-    mountSources(project, {
-      callRpc: sourceRpc, record, deviceId, editing, refresh, syncInFlight, syncing, pending, current,
+    mountSourceControls(sheet, project, {
+      callRpc: sourceRpc, read: record.read, deviceId, editing, refresh, syncInFlight, syncing, pending, current: () => current() && view === "settings",
       saveDraft, writesLocked: writesLocked(project),
       showError: (error, sentence) => current() && showSourceWriteError(sheet, notices, error, sentence),
       onSaved: (sourceId, notice) => { notices[sourceId] = notice; },
       onSyncAccepted: (source) => { syncing.set(source.id, source.sync?.last_attempt_ms ?? null); },
       onSyncSettled: () => { void record.read(); },
-      onBrowse: () => { browserDraft = captureDraft(sheet, painted); },
-      onFrameChange: () => {
+      onBrowse: () => {
+        browserDraft = captureDraft(sheet, painted);
+        disposeRepoPickers(sheet);
+        sheet.innerHTML = settingsSheetHtml({ title: "Add folder", bodyHtml: folderBrowserHtml(project) });
         frame = sheet.firstElementChild; view = "browser";
         compactionEditor.dispose(); compactionEditor = null;
         isolationEditor.dispose(); isolationEditor = null;
+        void mountFolderBrowser(frame, project, { callRpc: sourceRpc, deviceId, current, onReturn: returnFromBrowser });
       },
-      onReturn: returnFromBrowser,
     });
     if (firstPaint) restoreInitialDraft(project);
     mountProjectGeneral(sheet, project, {
@@ -284,7 +264,7 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
   const record = watchSettingsRecord(projectSettingsAddress(deviceId, projectId), (project) => {
     if (project) paint(project);
   });
-  draftRecord = watchUiState(uiAddress({ deviceId, entityId: projectId, view: "project-settings", kind: "draft" }), (saved) => {
+  draftRecord = watchUiState(projectSourceDraftAddress(deviceId, projectId), (saved) => {
     if (!saved || !current()) return;
     cachedDraft = saved;
     if (view !== "settings" || !painted || !sheet.querySelector("#psproject")) return;
@@ -301,146 +281,6 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
     if (!$("#psproject")) paintMissing(error.message);
   });
   return { whenCachePainted: record.whenPainted };
-}
-
-/** The source controls: the cards, and the two ways a source is added.
- *
- *  Every write answers the project row itself, so the sheet repaints from what
- *  the bridge said rather than from what it hoped. */
-function mountSources(project, { callRpc, record, deviceId, editing, refresh, syncInFlight, syncing, pending, current, writesLocked, saveDraft, showError, onSaved, onSyncAccepted, onSyncSettled, onBrowse, onFrameChange, onReturn }) {
-  const showingSources = () => current() && $("#psproject");
-  const settled = async button => {
-    pending.delete(button);
-    if (!showingSources()) return;
-    if (button.isConnected && !button.matches("[data-sync-now]")) button.disabled = false;
-    await record.read();
-    if (showingSources()) saveDraft();
-  };
-  const write = async (send, button, error, onDone) => {
-    if (pending.has(button)) return null;
-    pending.add(button);
-    showError(error, "");
-    button.disabled = true;
-    try {
-      const changed = await send();
-      if (changed?.project_id) await writeProjectSetting(deviceId, changed);
-      await onDone?.(changed);
-      return changed;
-    } catch (thrown) {
-      if (!showError(error, thrown.message)) notifyError("The project's folders were not changed", thrown.message);
-      return null;
-    } finally {
-      await settled(button);
-    }
-  };
-  mountSourceCards($("#sheet"), project, { editing, callRpc, deviceId, write, syncInFlight, syncing, pending, writesLocked, saveDraft, onSaved, onSyncAccepted, onSyncSettled });
-  const refreshButton = $("#psrefreshsources");
-  if (refreshButton) refreshButton.onclick = () => void refreshSources(refreshButton, $("#pssrcerr"), refresh);
-  $("#psaddremote").onclick = () => openAddRemote(project, { write, callRpc, saveDraft, deviceId });
-  $("#psaddfolder").onclick = () => {
-    onBrowse();
-    void browseForSource(project, { callRpc, deviceId, onFrameChange, onReturn });
-  };
-}
-
-async function refreshSources(button, error, refresh) {
-  error.textContent = "";
-  button.disabled = true;
-  try {
-    await refresh();
-  } catch (thrown) {
-    error.textContent = thrown.message;
-  } finally {
-    button.disabled = false;
-  }
-}
-
-/** Say where to clone the remote from, and what to call it. */
-function openAddRemote(project, { write, callRpc, saveDraft, deviceId }) {
-  const host = $("#psaddsource");
-  disposeRepoPickers(host);
-  host.innerHTML = addSourceHtml();
-  attachRepoPicker($("#psremoteurl"), deviceId);
-  $("#pssourcecancel").onclick = () => { disposeRepoPickers(host); host.innerHTML = ""; saveDraft(); $("#psaddremote").focus(); };
-  $("#psremoteurl").oninput = () => saveDraft(true);
-  $("#pssourcelabel").oninput = () => saveDraft(true);
-  $("#pssourceadd").onclick = () => {
-    const name = $("#pssourcelabel").value.trim();
-    const remote = $("#psremoteurl").value.trim();
-    if (!remote) {
-      $("#pssrcerr").textContent = "A Git remote needs a clone url.";
-      return;
-    }
-    void write(
-      () => callRpc("project.add_source", { project_id: project.project_id, remote, ...(name ? { name } : {}) }),
-      $("#pssourceadd"),
-      $("#pssrcerr"),
-    );
-  };
-  $("#psremoteurl").focus();
-}
-
-/** Pick a folder on this device, in the browser the rest of the app uses. The
- *  sheet's body is handed over to it and comes back on Back or on a choice. */
-async function browseForSource(project, { callRpc, deviceId, onFrameChange, onReturn }) {
-  const sheet = $("#sheet");
-  disposeRepoPickers(sheet);
-  sheet.innerHTML = settingsSheetHtml({
-    title: "Add folder",
-    subtitleHtml: `Choose a folder to add to ${esc(project.name || "this project")}.`,
-    bodyHtml: '<div id="psbrowser"></div><div class="row"><button class="btn" id="psbrowseback" type="button">Back</button></div><div class="adderr" id="psbrowseerr" role="alert"></div>',
-  });
-  onFrameChange();
-  const browser = $("#psbrowser");
-  const scrim = $("#scrim");
-  const current = () => browser.isConnected && scrim.classList.contains("show");
-  $("#psbrowseback").onclick = onReturn;
-  const chosen = async (path) => {
-    try {
-      const changed = await callRpc("project.add_source", { project_id: project.project_id, path });
-      await writeProjectSetting(deviceId, changed);
-      if (current()) onReturn();
-    } catch (thrown) {
-      const error = $("#psbrowseerr");
-      if (error) error.textContent = thrown.message;
-      else notifyError("The folder was not added", thrown.message);
-    }
-  };
-  try {
-    const address = deviceSettingsAddress(deviceId);
-    let ready;
-    const cached = new Promise((resolve) => { ready = resolve; });
-    const settingsRecord = watchSettingsRecord(address, (settings) => {
-      if (settings?.projects_dir) ready();
-    });
-    const dispose = watchSheetLifetime(current, settingsRecord.dispose);
-    await settingsRecord.read();
-    if (!current()) return;
-    const pull = settingsRecord.pull(() => callRpc("settings.get"));
-    const result = await Promise.race([
-      cached.then(() => ({ ready: true })),
-      pull.then(() => ({ ready: true }), (error) => ({ error })),
-    ]);
-    if (result.error) dispose();
-    else void pull.catch(() => {}).finally(dispose);
-    if (result.error) throw result.error;
-    const startPath = (await readCached(address))?.value?.projects_dir;
-    if (!current()) return;
-    await openBrowser({
-      title: "Add folder",
-      gitOnly: false,
-      fallbackFromMissingStart: true,
-      startPath,
-      callRpc,
-      deviceId,
-      container: browser,
-      onCancel: onReturn,
-      onChoose: (path) => void chosen(path),
-    });
-  } catch (thrown) {
-    const error = $("#psbrowseerr");
-    if (error) error.textContent = thrown.message;
-  }
 }
 
 function mountProjectDeletion(sheet, project, options) {

@@ -19,6 +19,7 @@ struct Inner {
     closed: AtomicBool,
     state: Mutex<ClockState>,
     jobs: Arc<tokio::sync::Semaphore>,
+    stage_jobs: Arc<tokio::sync::Semaphore>,
     unauthenticated: Mutex<release::UnauthenticatedFailures>,
     change_observer: Mutex<Option<ChangeObserver>>,
 }
@@ -105,6 +106,7 @@ impl SecretService {
                 closed: AtomicBool::new(false),
                 state: Mutex::new(ClockState::new(clock, highwater)),
                 jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS)),
+                stage_jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS - 1)),
                 unauthenticated: Mutex::new(release::UnauthenticatedFailures::default()),
                 change_observer: Mutex::new(None),
             }),
@@ -383,6 +385,7 @@ impl SecretService {
                 }
             }
         }
+        self.sweep_private_task_stages(&mut state, &observation, &mut report)?;
         for entry in vault.entries()? {
             if !retained.contains(entry.as_str())
                 && !self.inner.writer.has_task_secret_blob(&entry)?
@@ -442,3 +445,7 @@ mod staging;
 
 #[path = "task_staging.rs"]
 mod task_staging;
+
+#[path = "agent_stage.rs"]
+mod agent_stage;
+pub(crate) use agent_stage::AgentStageJob;

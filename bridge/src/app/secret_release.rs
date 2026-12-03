@@ -1,4 +1,7 @@
-//! Private local release composition. Value reads never enter RPC or MCP dispatch.
+//! Private local runtime sockets. Values never enter RPC or MCP dispatch.
+mod stage_backend;
+mod stage_socket;
+use stage_backend::{SecretStageBackend, StageAdmission};
 mod transport;
 use super::runtime::sessions::SecretReleaseAuthority;
 use super::AppState;
@@ -35,31 +38,57 @@ impl transport::Backend for ReleaseBackend {
 impl AppState {
     pub fn spawn_secret_release_socket(state: Arc<Mutex<Self>>, control_path: String) {
         tokio::spawn(async move {
-            let backend = super::off_the_workers(move || {
+            let (release, stage) = super::off_the_workers(move || {
                 let app = state.lock().unwrap();
-                Arc::new(ReleaseBackend {
-                    authority: app.secret_release_authority(),
-                    service: app.secret_service(),
-                })
+                let authority = app.secret_release_authority();
+                let service = app.secret_service();
+                let release = Arc::new(transport::Plane::new(Arc::new(ReleaseBackend {
+                    authority: authority.clone(),
+                    service: service.clone(),
+                })));
+                let stage = Arc::new(stage_socket::Plane::new(
+                    Arc::new(SecretStageBackend {
+                        authority,
+                        service,
+                        changes: app.changes.clone(),
+                    }),
+                    release.connections(),
+                    crate::execution::dispatch::task_secret_writes_enabled(),
+                ));
+                (release, stage)
             })
             .await;
-            let path = format!("{control_path}.secrets");
-            // The standard-library validator applies this platform's sun_path
-            // length limit without echoing the configured path or connecting.
-            if let Err(error) = std::os::unix::net::SocketAddr::from_pathname(&path) {
-                eprintln!("secret release socket unavailable: invalid Unix socket path: {error}");
-                return;
-            }
-            let listener = match bind_private_listener(Path::new(&path)).await {
-                Ok(listener) => listener,
-                Err(_) => {
-                    eprintln!("secret release socket unavailable");
-                    return;
+            // Independently bind each listener so stage startup cannot delay get.
+            let stage_path = stage_socket_path(&control_path);
+            tokio::spawn(async move {
+                if let Some(listener) = open_listener(&stage_path, "stage").await {
+                    stage_socket::serve(listener, stage).await;
                 }
-            };
-            transport::serve(listener, backend).await;
+            });
+            if let Some(listener) =
+                open_listener(&format!("{control_path}.secrets"), "release").await
+            {
+                transport::serve(listener, release).await;
+            }
         });
     }
+}
+
+pub(super) fn stage_socket_path(control_path: &str) -> String {
+    format!("{control_path}.stage")
+}
+
+async fn open_listener(path: &str, purpose: &'static str) -> Option<tokio::net::UnixListener> {
+    let path = Path::new(path);
+    // Check the platform's sun_path limit without logging configured paths.
+    let valid = std::os::unix::net::SocketAddr::from_pathname(path).is_ok();
+    if valid {
+        if let Ok(listener) = bind_private_listener(path).await {
+            return Some(listener);
+        }
+    }
+    eprintln!("secret {purpose} socket unavailable");
+    None
 }
 
 async fn bind_private_listener(path: &Path) -> std::io::Result<tokio::net::UnixListener> {
@@ -108,10 +137,12 @@ fn bind_socket_file(path: &Path) -> std::io::Result<std::os::unix::net::UnixList
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
         Err(error) => return Err(error),
     }
-    let listener = std::os::unix::net::UnixListener::bind(path)?;
+    let listener = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
+    listener.bind(&socket2::SockAddr::unix(path)?)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
-    Ok(listener)
+    listener.listen(128)?;
+    Ok(listener.into())
 }
 
 #[cfg(test)]
@@ -188,5 +219,63 @@ mod tests {
         std::fs::write(&path, b"synthetic-file").unwrap();
         assert!(bind_private_listener(&path).await.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"synthetic-file");
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn private_agent_stage_shipping_socket_refuses_stage_and_status_before_value() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let root = tempfile::tempdir().unwrap();
+    let state = Arc::new(Mutex::new(AppState::new_unrooted(
+        root.path().join("worktrees"),
+        "dev",
+        true,
+        root.path().join("mcp.sock").to_string_lossy().into_owned(),
+    )));
+    let control = root.path().join("mcp.sock");
+    AppState::spawn_secret_release_socket(state, control.to_string_lossy().into());
+    let stage = root.path().join("mcp.sock.stage");
+    let connect = || async {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if let Ok(stream) = tokio::net::UnixStream::connect(&stage).await {
+                    return stream;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("private stage listener")
+    };
+    use std::os::unix::fs::PermissionsExt;
+    let first = connect().await;
+    assert_eq!(
+        std::fs::metadata(&stage).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    drop(first);
+    for request in [
+        serde_json::json!({
+            "op": "stage_task", "agent_id": "fixture", "capability": "fixture",
+            "request_id": uuid::Uuid::nil().to_string(), "length": 1, "name": "FIXTURE",
+            "destination": {"target": "new_body", "draft_id": uuid::Uuid::nil().to_string()},
+        }),
+        serde_json::json!({
+            "op": "stage_status", "agent_id": "fixture", "capability": "fixture",
+            "request_id": uuid::Uuid::nil().to_string(),
+        }),
+    ] {
+        let mut stream = BufReader::new(connect().await);
+        stream
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut line = String::new();
+        stream.read_line(&mut line).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&line).ok(),
+            Some(serde_json::json!({"ok":false,"error":"unsupported_feature"}))
+        );
     }
 }

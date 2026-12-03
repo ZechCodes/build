@@ -77,6 +77,10 @@ impl AppState {
 }
 
 impl TaskReadContext {
+    pub(in crate::app) fn secret_stage_project_key(&self, project: &str) -> Option<&str> {
+        self.project_paths.get(project).map(String::as_str)
+    }
+
     pub(in crate::app) fn sync_scope(
         &self,
         source: &impl TaskReadSource,

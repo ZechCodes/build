@@ -66,6 +66,7 @@ struct SecretLaunchContext {
     device: Option<String>,
     channel: String,
     socket: String,
+    stage_socket: String,
 }
 
 struct ProjectRetirement {
@@ -566,6 +567,9 @@ impl SessionRegistry {
             device: None,
             channel: context.channel.as_str().into(),
             socket: format!("{}.secrets", context.mcp_socket.display()),
+            stage_socket: crate::app::secret_release::stage_socket_path(
+                &context.mcp_socket.to_string_lossy(),
+            ),
         });
     }
 
@@ -588,12 +592,17 @@ impl SessionRegistry {
         ))
     }
 
+    pub(super) fn secret_stage_socket(&self) -> Option<&str> {
+        Some(&self.secret_launch.as_ref()?.stage_socket)
+    }
+
     pub(in crate::app) fn install_secret_token(
         &mut self,
         token: String,
+        stage_token: Option<String>,
         caller: crate::secrets::SecretCaller,
     ) {
-        self.secret_authority.install(token, caller);
+        self.secret_authority.install(token, stage_token, caller);
     }
 
     pub(in crate::app) fn secret_authority(&self) -> super::SecretSessionAuthority {

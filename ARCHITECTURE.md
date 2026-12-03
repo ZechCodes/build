@@ -1798,6 +1798,51 @@ unauthenticated failure counters are coalesced. The off-lock sweeper removes
 [the private release protocol](docs/device-secret-release.md) for framing,
 errors, launch authority, ordering and the intentional raw-output boundary.
 
+#### Private agent task staging (#1291)
+
+The mode-0600 sibling `<control socket>.stage` accepts one private stage
+operation per connection. The compiled task-secret policy currently refuses
+both stage operations. When it opens, a current Coding or Project launch can
+receive `BRIDGE_SECRET_STAGE_SOCKET` and a random
+`BRIDGE_SECRET_STAGE_TOKEN`. The release socket and `BRIDGE_SECRET_TOKEN`
+still authorize get. An agent's shell children inherit its staging authority.
+MCP binding uses its own session credential.
+
+The request is a JSON line of at most 2,048 bytes, including its LF. Both
+operations carry `op`, `agent_id`, `capability` and a canonical UUID
+`request_id`. A `stage_task` request also carries `name`, optional
+`ttl_seconds`, byte `length` and `destination`. The destination contains
+`target` and a canonical UUID `draft_id`. Target `body` or `comment`
+also requires `task_id`. The bridge derives the current agent, generation,
+incarnation, channel, device and project from the issued session and confirms
+membership and destination in SQLite.
+
+A new request gets `{"ok":true,"status":"ready"}`. The client then writes the
+declared 1–16,384 UTF-8 bytes without NUL and half-closes its write side.
+The one-second absolute deadline covers the ready reply, value and EOF.
+The header has a separate 250 ms budget. Stage and status share their own
+rate budget and can occupy at most three of four private connections and
+three of four vault jobs. Blocking jobs retain those permits after cancellation.
+
+Final success replies carry `ok: true`, `status` and a `secret` object with
+`secret_id`, `request_id`, `name`, `scope`, `stage`, `ttl_seconds`,
+`created_at`, `staged_until` and `expires_at`. The authenticated `stage`
+includes the canonical project. A fresh commit returns `staged`. A matching
+UUID returns `already_staged` with the saved metadata. The declared value
+length is framing information. It does not participate in replay identity.
+`stage_status` looks up the UUID under the current agent, generation and
+project and returns `status: "stage_status"` and the current `state` alongside
+the same metadata. Errors return `ok: false` and a fixed `error` code.
+
+The vault writes ciphertext before the FULL metadata and audit transaction.
+The transaction rechecks the live incarnation, committed agent and destination.
+The metadata carries a typed actor and a generation-scoped key. Private
+uploads have a null digest. At most 100 live unbound stages per canonical
+agent can span its generations, and 800 retained private blobs across the
+device leave 200 of 1,000 vault slots protected for device-user uploads.
+The existing 24-hour stage clock retires abandoned stages. The sweeper commits
+denial before unlink and also deletes ciphertext left by a failed publication.
+
 #### Durable write foundation (#739)
 
 Schema 18 adds `mutation_commands`, per-owner ordering, dependency edges,

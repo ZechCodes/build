@@ -495,6 +495,16 @@ fn removed_sync_error(error: crate::store::sync::SyncError, missing: &str) -> Ap
 }
 
 impl ReadContext {
+    pub(in crate::app) fn secret_stage_project_key(
+        &self,
+        caller: &crate::secrets::SecretCaller,
+    ) -> Option<&str> {
+        if !self.validates_secret_caller(caller) {
+            return None;
+        }
+        self.tasks.secret_stage_project_key(&caller.project_id)
+    }
+
     pub(in crate::app) fn validates_secret_caller(
         &self,
         caller: &crate::secrets::SecretCaller,

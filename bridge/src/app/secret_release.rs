@@ -117,6 +117,7 @@ fn bind_socket_file(path: &Path) -> std::io::Result<std::os::unix::net::UnixList
 #[cfg(test)]
 mod tests {
     use super::*;
+    use socket2::{Domain, SockAddr, Socket, Type};
     use std::os::unix::fs::{symlink, PermissionsExt};
     #[tokio::test]
     async fn full_backlog_probe_is_bounded_and_preserves_live_socket() {
@@ -165,8 +166,15 @@ mod tests {
         );
         assert!(bind_private_listener(&path).await.is_err());
         drop(first);
-        let stale = bind_private_listener(&path).await.unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        // Leave a socket inode that was never listening. Reclaim no longer
+        // depends on all copies of the previous listener having closed.
+        let stale = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+        stale.bind(&SockAddr::unix(&path).unwrap()).unwrap();
         drop(stale);
+        let replacement = bind_private_listener(&path).await.unwrap();
+        drop(replacement);
         std::fs::remove_file(&path).unwrap();
         let file = dir.path().join("synthetic-file");
         std::fs::write(&file, b"synthetic-data").unwrap();

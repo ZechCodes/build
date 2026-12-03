@@ -162,7 +162,7 @@ function refreshBody(held, entry) {
   const state = { again: false };
   state.promise = refreshScopedTaskBody({ deviceId: held.context.deviceId, projectId: entry.projectId, taskId,
     active: () => held.active() && token.current() && held.entries.get(JSON.stringify(entry.scope)) === entry,
-    callRpc: (method, params) => runtime.request(held.context.deviceId, method, params, entry.scope),
+    callRpc: (method, params, options) => runtime.request(held.context.deviceId, method, params, entry.scope, options),
   }).catch(() => false).finally(() => {
     if (held.bodies.get(taskId) === state) held.bodies.delete(taskId);
     if (state.again && held.active() && token.current()) void refreshBody(held, entry);

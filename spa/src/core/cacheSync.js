@@ -342,7 +342,7 @@ const beforeBackgroundRead = (context, scope) => context.syncTurn?.phases?.befor
 
 /** Recheck the record's visibility at admission and dispatch. All RPCs needed
  * to finish that record inherit its scope, including a thread's repairs. */
-const callWhileActive = (context, method, params, envelope, scope = context.readScope) => context.backgroundStreams.read({
+const callWhileActive = (context, method, params, envelope, scope = context.readScope, options) => context.backgroundStreams.read({
   active: context.active,
   priority: () => threadReadIsVisible(context, scope) ? {}
     : foregroundPlanner(context)?.priorityForRead(scope, envelope) || envelope,
@@ -353,7 +353,7 @@ const callWhileActive = (context, method, params, envelope, scope = context.read
       context.syncTurn.observed.add(group);
       observedReadGroups.get(context.deviceId)?.add(group);
     }
-    return context.call(method, params, priority);
+    return context.call(method, params, options ? { ...priority, ...options } : priority);
   },
 });
 
@@ -2801,10 +2801,10 @@ function onVisibilityChange() {
 export function startCacheSync() {
   stopCacheSync();
   startScopedSyncRuntime({ ownsLock: () => scopedWriterEligible, onError: pushError,
-    request: (deviceId, method, params, scope) => {
+    request: (deviceId, method, params, scope, options) => {
       const context = syncContext(contextFor(deviceId));
       const readScope = { deviceId, entityId: scope.project_id || scope.task_id, kind: "scoped-sync", sub: JSON.stringify(scope) };
-      return callWhileActive(context, method, params, requestPriorityFields("foreground"), readScope);
+      return callWhileActive(context, method, params, requestPriorityFields("foreground"), readScope, options);
     },
   });
   stopCacheWatch = subscribeCache({}, (address) => {

@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-const support = vi.hoisted(() => ({ paged: false }));
-vi.mock("../src/core/changeEvents.js", () => ({ bridgeCapabilities: () => ({ tasks: { timelinePaged: support.paged } }) }));
+const support = vi.hoisted(() => ({ paged: false, secretAttachments: false }));
+vi.mock("../src/core/changeEvents.js", () => ({ bridgeCapabilities: () => ({ tasks: { timelinePaged: support.paged, secretAttachments: support.secretAttachments } }) }));
 
 const deviceId = "body-device", projectId = "proj-1", taskId = "task-1";
 const detail = { deviceId, entityId: projectId, kind: "tracker-task", sub: taskId };
@@ -13,6 +13,7 @@ const deferred = () => { let resolve; const promise = new Promise((done) => { re
 beforeEach(async () => {
   vi.resetModules();
   support.paged = true;
+  support.secretAttachments = false;
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   cache = await import("../src/core/localCache.js");
@@ -114,4 +115,22 @@ it("persists a body basis so its own cache announcement and a reload do not refe
   const reloaded = await import("../src/core/scopedTaskBody.js?reload");
   expect(await reloaded.refreshScopedTaskBody({ deviceId, projectId, taskId, callRpc: call })).toBe(false);
   expect(call).not.toHaveBeenCalled();
+});
+
+it("hydrates body and journal comment coverage from the negotiated secret detail", async () => {
+  support.secretAttachments = true;
+  const refs = [{ secret_id: "sec_body", name: "BODY", scope: "project", ttl_seconds: 60, expires_at: "2026-11-03T12:01:00Z" }];
+  const bare = { type: "comment", id: "journal", body: "journal text" };
+  const previous = await read();
+  await cache.writeCached(detail, { ...previous, timeline: [bare] });
+  const call = vi.fn(async () => ({ ...answer({ secrets: refs }), timeline: [{ ...bare, body: "response text", secrets: [] }] }));
+  expect(await refresh(call)).toBe(true);
+  expect(call.mock.calls[0].slice(0, 2)).toEqual(["tasks.secretDetail", { task_id: taskId, timeline_paged: true, limit: 50 }]);
+  expect(await read()).toMatchObject({ task: { secrets: refs }, timeline: [{ ...bare, secrets: [] }] });
+  support.secretAttachments = false;
+  await refresh(async () => answer());
+  expect((await read()).task.secrets).toEqual(refs);
+  support.secretAttachments = true;
+  await refresh(async () => ({ ...answer({ secrets: [] }), timeline: [] }));
+  expect((await read()).task.secrets).toEqual([]);
 });

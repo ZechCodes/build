@@ -39,6 +39,7 @@ const commentRow = (entry, base) => ({
   mentionsUser: entry.mentions_user === true,
   refs: entry.refs || [],
   attachments: entry.attachments || [],
+  ...(Array.isArray(entry.secrets) ? { secrets: entry.secrets } : {}),
   anchor: entry.anchor || null,
   replyTo: entry.reply_to || null,
   opinion: entry.opinion || null,

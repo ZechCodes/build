@@ -8,6 +8,7 @@
 // Pure: HTML in, no DOM, no app imports. core/trackerTaskPage.js mounts it.
 
 import { taskBodyEditorHtml } from "./taskBodyEditor.js";
+import { taskSecretChipsHtml } from "./taskSecretRender.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { hashFromRoute } from "./router.js";
@@ -126,6 +127,7 @@ const commentHtml = (row, context) => `<li class="task-entry task-comment${row.m
       ${commentReplyHtml(row, context)}
       <div class="task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ taskMarkdownHtml(row.body, context, false, taskMarkdownScope(context, "comment", row.key))}</div>
       ${attachmentListHtml(row.attachments, { className: "task-comment-attachments" }) || '<div class="thread-attachments task-comment-attachments" hidden></div>'}
+      ${taskSecretChipsHtml(row.secrets, context.taskSecrets)}
       ${commentRepliesHtml(row, context)}
     </div>
   </li>`;
@@ -385,6 +387,8 @@ const TASK_BODY_PREVIEW = '<div data-task-body-preview></div>';
 const taskBodySection = (review, content) => review
   ? `<details class="task-review-description"><summary>Description</summary>${content}</details>`
   : `<section>${content}</section>`;
+const bodySecrets = (task, context) =>
+  ({ name: "secret-chips", html: taskSecretChipsHtml(task.secrets, context.taskSecrets) });
 const bodyRegion = (review) => ({
   name: "body", html: taskBodySection(review, taskBodyEditorHtml + TASK_BODY_PREVIEW),
 });
@@ -406,6 +410,7 @@ function reviewPageParts(task, context) {
     ],
     body: [
       { name: "description", html: taskBodyHtml(task, context) },
+      bodySecrets(task, context),
       { name: "attachments", html: taskAttachmentsHtml(task.attachments) },
     ],
     comments: [{ name: "composer", html: composerHtml(context.draft, context.sending, context.hasFiles), key: "composer" }],
@@ -441,7 +446,7 @@ export function taskPageParts(task, context) {
       { name: "waiting", html: waitingOnRegion, key: "waiting" },
       { name: "state", html: stateControlHtml(task, context.busy) },
     ],
-    body: [{ name: "description", html: taskBodyHtml(task, context) }],
+    body: [{ name: "description", html: taskBodyHtml(task, context) }, bodySecrets(task, context)],
     timeline: timeline.rows,
   };
 }
@@ -462,6 +467,7 @@ export function taskPageHtml(task, context) {
     <div class="task-page-main">
       ${taskHeadHtml(task, context)}
       ${taskBodyHtml(task, context)}
+      ${taskSecretChipsHtml(task.secrets, context.taskSecrets)}
       ${taskAttachmentsHtml(task.attachments)}
       ${subtaskParts(context).map((part) => part.html).join("")}
       <section data-task-review hidden></section>

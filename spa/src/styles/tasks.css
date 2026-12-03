@@ -556,6 +556,8 @@
   background:var(--panel2); border-radius:10px; padding:12px 14px; margin:0 0 20px;
 }
 .task-page-body.empty { color:var(--dim); font-style:italic; }
+.task-secret-chip { display:flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
+.task-secret-chip [data-task-secret-actions] { flex-basis:100%; }
 
 .task-body-editor > :not([hidden]) { margin:0 0 8px; }
 .task-body-editor textarea { display:block; }

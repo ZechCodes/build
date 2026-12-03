@@ -1,5 +1,6 @@
 // Timeline windows retain only history connected to the current head. An
 // explicitly sought comment has its own bounded section until paging joins it.
+import { cachedTaskComments, copyCommentSecrets } from "./taskSecretCoverage.js";
 import { changedSince } from "./trackerModel.js";
 import { latestTaskMark, taskUnreadKey } from "./trackerUnread.js";
 
@@ -19,7 +20,7 @@ function prependHeldPrefix(next, held, offset) {
   // Older scoped heads have no continuation. Only a complete legacy history
   // or a paged window from this incarnation can extend the arriving page.
   if (!canPrependHeld(held, next)) return;
-  next.timeline = [...held.timeline.slice(0, offset), ...next.timeline];
+  next.timeline = [...held.timeline.slice(0, offset), ...copyCommentSecrets(next.timeline, held.timeline)];
   next.has_more = held.has_more === true;
   if (held.timeline_legacy_complete && !Object.hasOwn(next, "next_cursor")) next.timeline_legacy_complete = true;
   if (Object.hasOwn(held, "next_cursor") || Object.hasOwn(next, "next_cursor")) next.next_cursor = held.next_cursor || null;
@@ -44,7 +45,9 @@ export function attachTaskTimelineAnchors(next, anchors) {
 
 export function mergeTaskTimeline(held, incoming) {
   const next = { ...incoming, timeline: incoming.timeline || [] };
-  if (incoming.has_more !== true || !sameGeneration(held, incoming)) return next;
+  if (!sameGeneration(held, incoming)) return next;
+  next.timeline = copyCommentSecrets(next.timeline, cachedTaskComments(held));
+  if (incoming.has_more !== true) return next;
   const offset = historyOffset(held, next.timeline[0]);
   if (offset >= 0) prependHeldPrefix(next, held, offset);
   return attachTaskTimelineAnchors(next, held?.timeline_anchor_pages);

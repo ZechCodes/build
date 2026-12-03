@@ -58,6 +58,7 @@ import { createOpeningPosition } from "./openingPosition.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { mountTaskReferenceLookups } from "./taskReferenceLookups.js";
 import { mountComposerAttachments } from "./composer.js";
+import { mountTaskSecrets } from "./taskSecretPage.js";
 import { taskAttachmentRefusal } from "./taskAttachments.js";
 import { carriesWatching, readThrough, watchStateOf } from "./trackerWatch.js";
 import { subscribeTaskMutations, taskMutationsPendingFor, wrapTaskMutationCall } from "./taskMutationFence.js";
@@ -89,6 +90,7 @@ import { mountMeasuredHeight } from "./measuredInset.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
 import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
+import { watchTaskCommentSecretCoverage } from "./taskCommentSecretCoverage.js";
 
 /** Whether one flush of `tasks` items says anything about this task. */
 const namesTask = (items, taskId) =>
@@ -470,6 +472,7 @@ export function mountTaskPage(host, options) {
     projectId: state.projectId,
     projectName: projectName(state.feed(), state.projectKey),
     rows: state.rows,
+    taskSecrets: taskSecrets.model(),
     anchorRows: state.anchorRows,
     timelineMore: Boolean(state.timelineCursor),
     partialTimeline: state.partialTimeline,
@@ -808,6 +811,7 @@ export function mountTaskPage(host, options) {
     const shown = new Set(state.rows.map((row) => row.key));
     state.anchorRows = timelineRows(anchor?.timeline).filter((row) => !shown.has(row.key));
     void referenceLookups.update({ body: record.task.body, rows: [...state.anchorRows, ...state.rows] });
+    commentSecrets.refresh();
   }
 
   function takeSelectedAnchor(record) {
@@ -1561,9 +1565,16 @@ export function mountTaskPage(host, options) {
 
   // ---- lifecycle -----------------------------------------------------------
 
+  const commentSecrets = watchTaskCommentSecretCoverage({
+    owner: () => captureTaskAction(state),
+    rows: () => [...state.rows, ...state.anchorRows],
+    active: () => !state.disposed && taskSecrets.model().supported,
+  });
+  const taskSecrets = mountTaskSecrets(host, { ...state, onChange: () => { paint(); commentSecrets.refresh(); } });
   const stopGreeting = onBridgeGreeted((deviceId) => {
     if (state.disposed || deviceId !== state.deviceId) return;
     canMarkRead = carriesWatching(state.deviceId);
+    commentSecrets.reconnect();
     openingHistoryCursor = null;
     continueOpeningHistory();
     markRead();
@@ -1607,6 +1618,7 @@ export function mountTaskPage(host, options) {
     dispose() {
       archiveView.dispose();
       state.disposed = true;
+      taskSecrets.dispose();
       releaseSyncTask();
       stopHeadMeasurement();
       replyNavigation.dispose();

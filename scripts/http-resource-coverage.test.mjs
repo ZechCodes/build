@@ -364,7 +364,7 @@ const sourceFingerprintParts = {
   "core/bridgeUpdates.js": ["279cb932", "0495aa46", "c347f93b", "10a492d5", "8d29b0a9", "e9309a9a", "91de7993", "e5f40ad3"],
   // #997 runtime-board cacheSync.js:754,783,1978: existing board.list also refreshes only runtime collections; durable scope/tip writers stay gated, no new method.
   // #1157: existing scoped thread and terminal reads catch up after coverage lands.
-  "core/cacheSync.js": ["055ce95f", "16226ae8", "cc3f2475", "6cb15a8d", "e7b487c5", "596d2c82", "87a6aa7a", "f52585d6"],
+  "core/cacheSync.js": ["7c1b0963", "d3b3b7c3", "21346dc1", "01aef9e5", "50a8f997", "a3803393", "964574a7", "719199b5"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["66de7f78", "fbbd155f", "c29e58b8", "da80c68a", "2069fabf", "03333d95", "69b155a6", "382df322"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -461,8 +461,11 @@ const sourceFingerprintParts = {
   // #1099: Existing secrets.list gains environment selector/inherited opt-in and cache keys; no new verb.
   // #1108: complete list publication and cache-owned expiry; existing secrets.list method/selectors only.
   // #1108 re-review: atomic acknowledged writes and strict snapshot validation; secrets.list dispatch unchanged.
-  "core/secretMetadataCache.js": ["f4979e92", "9b866f4c", "cfcedb52", "6e2b2c5e", "f81dc633", "a4c28587", "475534da", "9d8b730a"],
+  "core/secretMetadataCache.js": ["3d8c9c1f", "d80b8938", "b26efb8d", "984e4a9c", "6f678198", "e7d4253f", "db3286bb", "56c2c0d4"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
+  // #1289: the task page uses existing audit and revoke resources with the task selector.
+  "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],
+  "core/taskSecretRevocation.js": ["86589835", "2a043f37", "e1800035", "f40e5bc5", "31ec25b3", "07a5d84c", "b65c9721", "82dc7c15"],
   "core/taskSecretDrafts.js": ["16e057bc", "16f2c427", "cf5e1313", "6f821563", "4acb6bc1", "862d24e8", "97fc828c", "b618ce0a"],
   "core/session.js": ["3d180500", "f13f38ec", "64d5d01d", "ec44e3c7", "ef80b3cc", "85470f82", "ad7080e1", "69c47137"],
   "core/sessionRpc.js": ["11569cd1", "0840b413", "9f5e3cca", "af2c8f93", "9da0933e", "35717c2d", "41d6f18b", "2a893133"],
@@ -510,7 +513,7 @@ const sourceFingerprintParts = {
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
-  "core/trackerTaskPage.js": ["09da269c", "1df78c93", "58675c8e", "f141b80b", "180eb55d", "f5875e99", "d03e7d6a", "e1cf48cf"],
+  "core/trackerTaskPage.js": ["b78ea6a6", "56cfdf50", "595bfca4", "c36eb3ab", "f154567d", "d56dd7d6", "71eded5b", "b48fc3aa"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["1fce19a1", "c4a12a1f", "20dc535c", "25d7f590", "a69f7308", "4996eb21", "db55f5e5", "022a169f"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -578,7 +581,8 @@ const sourceFingerprintParts = {
   "views/worktreeReview.js": ["85ee8f63", "e33ae091", "1057ec2b", "8bd416bd", "d4b709ba", "71953ecd", "05807b6d", "ee80f4db"],
   "core/directoryPages.js": ["1114bcb9", "d7703490", "4542e5ef", "d06e4f25", "b52d6e2e", "4c206d81", "9586fd6a", "92ccc080"],
   "core/directoryWatcher.js": ["3016199e", "f2ebe782", "5731fa24", "665dba3a", "6fd96a9e", "f5a4ee11", "c6841b70", "db07db4f"],
-  "core/taskTimelinePages.js": ["da2840fb", "5992d7ce", "038bbc4d", "9c01a8ab", "c320a6f3", "7592e5be", "d5cbf08c", "4fcf8220"],
+  // #1289: secret-capable openings dispatch the existing bounded detail POST.
+  "core/taskTimelinePages.js": ["4ed6ca70", "e237e473", "e0a309c8", "bc361e7c", "f9303220", "529c1fc3", "b9b4c1d2", "c9893e7f"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
   "core/createWorkspaceProgress.js": ["774ea6cd", "e84b3539", "c76a7764", "831e2b3c", "98f58220", "bf239489", "5ad0cc33", "4ed21c74"],

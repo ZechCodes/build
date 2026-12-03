@@ -15462,7 +15462,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.43.0",
+                        "api_version": "3.44.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -15672,6 +15672,7 @@
                           "tasks.listWatched",
                           "tasks.lookup",
                           "tasks.read_through",
+                          "tasks.relationshipProgress",
                           "tasks.reopen",
                           "tasks.review.act",
                           "tasks.review.anchorCommit",
@@ -19061,6 +19062,52 @@
                       "ok": true,
                       "result": {
                         "task": {
+                          "progress": {
+                            "subtasks": {
+                              "done": 1,
+                              "total": 3,
+                              "states": [
+                                {
+                                  "status": "done"
+                                },
+                                {
+                                  "status": "in_progress"
+                                },
+                                {
+                                  "status": "open"
+                                }
+                              ]
+                            },
+                            "dependents": {
+                              "done": 1,
+                              "total": 3,
+                              "states": [
+                                {
+                                  "status": "done"
+                                },
+                                {
+                                  "status": "open",
+                                  "blocked": "this"
+                                },
+                                {
+                                  "status": "open",
+                                  "blocked": "other"
+                                }
+                              ]
+                            },
+                            "blockers": {
+                              "done": 1,
+                              "total": 2,
+                              "states": [
+                                {
+                                  "status": "done"
+                                },
+                                {
+                                  "status": "in_progress"
+                                }
+                              ]
+                            }
+                          },
                           "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
                           "project_id": "proj-1",
                           "number": 12,

@@ -716,6 +716,7 @@ pub(super) fn write_tracker_task(tx: &Transaction, task: &Task) -> Result<(), St
             != Some(after)
         {
             super::task_summaries::task_dependents_refresh(tx, &task.id)?;
+            super::task_summaries::task_prerequisites_refresh(tx, &task.id)?;
         }
     }
     Ok(())

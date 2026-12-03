@@ -18,8 +18,8 @@ pub use query_reads::{SubtaskDigest, TaskQueryFilter, TaskQueryOrder, TaskQueryP
 mod sql;
 pub(super) use maintenance::{
     dependency_refresh, history_append, history_repair, identity_refresh, identity_remove,
-    metadata_refresh, owner_refresh, task_dependents_refresh, task_refresh, task_remove,
-    task_written, HistoryKind,
+    metadata_refresh, owner_refresh, task_dependents_refresh, task_prerequisites_refresh,
+    task_refresh, task_remove, task_written, HistoryKind,
 };
 
 /// Hard bound on candidates, including one lookahead row.
@@ -113,6 +113,7 @@ impl Store {
                 history_repair(tx, id)?;
                 dependency_refresh(tx, id)?;
                 task_dependents_refresh(tx, id)?;
+                task_prerequisites_refresh(tx, id)?;
             }
             Ok(())
         })
@@ -326,6 +327,7 @@ fn projection_definition() -> &'static ProjectionDefinition {
         hash.update(include_str!("task_summaries/sql.rs"));
         hash.update(include_str!("task_summaries/sql/activity.rs"));
         hash.update(include_str!("task_summaries/sql/choices.rs"));
+        hash.update(include_str!("task_summaries/sql/progress.rs"));
         hash.update(include_str!("../session_summary.rs"));
         ProjectionDefinition {
             fingerprint: format!("{:x}", hash.finalize()),

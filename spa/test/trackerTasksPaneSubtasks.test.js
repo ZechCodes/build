@@ -45,10 +45,10 @@ const flush = async () => {
 };
 const filtersAddress = () => ui.uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
 
-async function seed({ support = true, saved = { view: "board" }, scopedChildren = null, whole = true, query = null } = {}) {
+async function seed({ support = true, saved = { view: "board" }, scopedChildren = null, whole = true, query = null, catalogue = [parent, childDone, childLater, loose] } = {}) {
   if (whole) {
     await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
-      trackerCache.tasksRecord([parent, childDone, childLater, loose], columns(), 100));
+      trackerCache.tasksRecord(catalogue, columns(), 100));
   }
   if (query) {
     await cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", query.params),
@@ -124,7 +124,7 @@ describe("a bridge that lists sub-tasks", () => {
     await mount();
 
     expect(cards().sort()).toEqual(["p-1", "t-4"]);
-    expect(card("p-1").querySelector(".task-progress-count").textContent).toBe("1 of 2");
+    expect(card("p-1").querySelector(".task-progress-count").textContent).toBe("1/2");
     expect(card("p-1").querySelector("[data-subtasks-toggle]").getAttribute("aria-expanded")).toBe("true");
     expect(childTitles("p-1")).toEqual(["First piece, as its scope says", "Someday"]);
     expect(card("t-4").querySelector(".task-card-subtasks")).toBeNull();
@@ -263,4 +263,30 @@ describe("a bridge that does not list sub-tasks", () => {
     expect(showPress().hidden).toBe(true);
     expect(durable.register).not.toHaveBeenCalledWith(expect.objectContaining({ queryParams: childParams }));
   });
+});
+
+it("repaints all three progress rows from cached summaries with no related task records", async () => {
+  const state = (status, blocked) => ({ status, blocked });
+  const main = { ...labelled(parent), progress: {
+    subtasks: { done: 1, total: 2, states: [state("done"), state("in_progress")] },
+    dependents: { done: 1, total: 4, states: [state("open", "this"), state("open", "other"), state("done"), state("in_progress")] },
+    blockers: { done: 1, total: 3, states: [state("done"), state("in_progress"), state("open")] },
+  } };
+  await seed({ catalogue: [main], saved: { view: "board", filters: { label: "x" } },
+    query: { params: await labelQuery(), tasks: [main] } });
+  await mount();
+
+  const rows = () => [...card(main.id).querySelectorAll("[data-progress-kind]")];
+  const states = (row) => [...row.querySelectorAll("[data-progress-state]")].map((dash) => dash.dataset.progressState);
+  expect(rows().map((row) => row.dataset.progressKind)).toEqual(["subtasks", "dependents", "blockers"]);
+  expect(rows().map(states)).toEqual([
+    ["done", "in-progress"], ["blocked-here", "blocked-elsewhere", "done", "in-progress"], ["done", "in-progress", "incomplete"],
+  ]);
+
+  const next = { ...main, progress: { ...main.progress, dependents: { ...main.progress.dependents,
+    states: [state("open", "this"), state("open", "this"), state("done"), state("in_progress")],
+  } } };
+  await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"), trackerCache.tasksRecord([next], columns(), 201));
+  await flush();
+  expect(states(rows()[1])).toEqual(["blocked-here", "blocked-here", "done", "in-progress"]);
 });

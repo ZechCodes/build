@@ -1181,6 +1181,10 @@ async fn subtask_selectors_scope_sync_membership_and_rows_carry_counts() {
         board["records"][0]["row"]["subtasks"],
         json!({"required":1,"required_done":0,"later_open":0,"reviews_open":0,"asks_open":0})
     );
+    assert_eq!(
+        board["records"][0]["row"]["progress"]["subtasks"],
+        json!({"done":0,"total":1,"states":[{"status":"open"}]})
+    );
     let children = scope(json!({"parent_task_id":parent.id}));
     let under = snapshot(&mut read, &children, None, 10);
     assert_eq!(ids(&under), vec![piece.id.clone()]);

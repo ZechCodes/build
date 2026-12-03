@@ -1622,3 +1622,6 @@ mod query_choices;
 
 #[path = "task_summaries/query_subtasks.rs"]
 mod query_subtasks;
+
+#[path = "task_summaries/progress.rs"]
+mod progress;

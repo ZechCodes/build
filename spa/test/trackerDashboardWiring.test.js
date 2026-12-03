@@ -101,7 +101,12 @@ it("moves a mounted task between Active groups when the cached feed changes", as
 it("repaints from cached sub-task support, with parent unread, progress and a direct link to the ask", async () => {
   const deviceId = "rollup-device";
   const projectId = "rollup-project";
-  const parent = task({ project_id: projectId, id: "parent", number: 1, title: "The ask", subtasks: { required: 2, required_done: 1 } });
+  const parent = task({ project_id: projectId, id: "parent", number: 1, title: "The ask", subtasks: { required: 2, required_done: 1 },
+    progress: {
+      subtasks: { done: 1, total: 2, states: [{ status: "done" }, { status: "open" }] },
+      dependents: { done: 0, total: 1, states: [{ status: "open", blocked: "this" }] },
+      blockers: { done: 0, total: 1, states: [{ status: "in_progress" }] },
+    } });
   const child = task({ project_id: projectId, id: "child", number: 2, title: "Review the draft", status: "in_review",
     links: { parent_task_id: parent.id }, assignee: { kind: "user" }, watched: true, unread_count: 3 });
   const later = task({ project_id: projectId, id: "later", number: 3, later: true });
@@ -133,6 +138,11 @@ it("repaints from cached sub-task support, with parent unread, progress and a di
   tab("active").click();
   await awaitPaint(() => expect(row()?.querySelector('[role="progressbar"]')?.getAttribute("aria-valuetext")).toBe("1 of 2 sub-tasks done"));
   expect(row().dataset.task).toBe(parent.id);
+  expect(row().querySelector('[data-progress-kind="subtasks"] .task-progress-count').textContent).toBe("1/2");
+  const dependent = row().querySelector('[data-progress-kind="dependents"]');
+  expect(dependent.querySelector('[data-progress-state="blocked-here"]')).toBeTruthy();
+  expect(dependent.querySelector(".task-progress-count").textContent).toBe("0/1");
+  expect(row().querySelector('[data-progress-kind="blockers"] [data-progress-state="in-progress"]')).toBeTruthy();
   await writeList({ ...child, unread_count: 1 });
   await awaitPaint(() => expect(row()?.querySelector(".task-unread")?.textContent).toBe("1"));
 

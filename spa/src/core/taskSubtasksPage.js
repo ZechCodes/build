@@ -17,7 +17,7 @@ import { patchList } from "./patchList.js";
 import { projectSyncScope, registerScopedSync } from "./scopedSyncRegistry.js";
 import { tasksAddress, tasksQueryAddress } from "./trackerCache.js";
 import { childrenOf, subtaskProgress } from "./trackerSubtaskProgress.js";
-import { barHtml } from "./trackerSubtaskCardRender.js";
+import { taskProgressRowsHtml } from "./trackerTaskProgressRender.js";
 import { readSubtaskSupport, subtaskSupportAddress } from "./taskSubtaskSupport.js";
 import { childListParams, createSubtaskActions } from "./taskSubtaskActions.js";
 import { subtaskLists, subtaskRowHtml, subtaskSectionFrameHtml } from "./taskSubtaskSectionRender.js";
@@ -47,7 +47,7 @@ function sectionParts(section) {
   };
 }
 
-/** The bar counts the rows drawn under it once the list that owns them is
+/** On an older bridge, use the rows drawn under the progress once their list is
  *  read (the parent's scoped list, or the whole list on a bridge with no
  *  such scope), so a placement moves it with the rows. Before that, and
  *  while the whole list stands in for the scope, it shows the detail's own
@@ -59,7 +59,7 @@ const progressHtml = (task, lists) => {
     required_done: lists.required.filter((child) => child.status === "done").length,
   };
   const progress = subtaskProgress(counts ? { ...task, subtasks: counts } : task);
-  return progress?.bar ? barHtml(progress.bar) : "";
+  return taskProgressRowsHtml(task, progress?.bar);
 };
 
 const setHtml = (element, html) => {

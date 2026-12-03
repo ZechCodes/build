@@ -92,7 +92,7 @@ describe("a cold paint", () => {
     expect(host.querySelector("[data-subtasks-later]").open).toBe(false);
     expect(host.querySelector("[data-subtasks-later-count]").textContent).toBe("(1)");
     expect(host.querySelector("[data-subtasks-reviews]").textContent).toContain("Review #5");
-    expect(host.querySelector(".task-progress-count").textContent).toBe("1 of 3");
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1/3");
     expect(call).not.toHaveBeenCalled();
   });
 
@@ -109,7 +109,7 @@ describe("a cold paint", () => {
       trackerCache.tasksRecord([parent, childDone, childLater, loose], columns(), 100));
     await mount();
     expect(ids("[data-subtasks-required]")).toEqual(["c-2"]);
-    expect(host.querySelector(".task-progress-count").textContent).toBe("1 of 3");
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1/3");
   });
 
   it("counts the whole list's rows when the bridge lists no sub-task scope", async () => {
@@ -120,7 +120,7 @@ describe("a cold paint", () => {
       trackerCache.tasksRecord([parent, childDone, childOpen, childLater, loose], columns(), 100));
     await mount();
     expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3"]);
-    expect(host.querySelector(".task-progress-count").textContent).toBe("1 of 2");
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1/2");
   });
 
   it("says so when a parent has none yet", async () => {
@@ -158,7 +158,7 @@ describe("placing a child", () => {
     expect(host.querySelector("[data-subtask-title]")).toBe(field);
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("half typed");
-    expect(host.querySelector(".task-progress-count").textContent).toBe("1 of 2");
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1/2");
   });
 
   it("puts a refused promotion back and says why", async () => {

@@ -216,7 +216,7 @@ fn task_secret_body_receipt_failure_rolls_back_body_claim_revocation_and_publica
     let task = file(&mut f, 1);
     let removed = task["secrets"][0]["secret_id"].as_str().unwrap();
     let next = stage(&mut f, "body", task["id"].as_str(), "NEW");
-    let request = edit(&task, "edited", &[next.clone()]);
+    let request = edit(&task, "edited", std::slice::from_ref(&next));
     let db = database(&f);
     let before = revision(&f, &task);
     db.execute_batch(

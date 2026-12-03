@@ -110,6 +110,26 @@ fn assert_only_metadata_persisted(f: &Fixture) {
     }
 }
 
+fn assert_staged_task_upload(f: &Fixture, metadata: &Value, id: &str) {
+    assert_eq!(metadata["status"], "staged");
+    assert_eq!(metadata["scope"], f.params["scope"]);
+    assert_eq!(metadata["grant"], f.params["grant"]);
+    assert_eq!(metadata["ttl_seconds"], 60);
+    assert!(metadata["attached_at"].is_null());
+    assert!(metadata["expires_at"].is_null());
+    assert!(metadata.get("sealed_payload").is_none());
+    assert!(metadata.get("upload_digest").is_none());
+    let store = f.app.store.as_ref().unwrap().writer();
+    let record = store.task_secret_record(id).unwrap().unwrap();
+    assert_eq!(record.creator.key(), "device_user");
+    assert!(store.secret_record(id).unwrap().is_none());
+    let vault = Vault::open(f.root.path(), true).unwrap();
+    assert_eq!(
+        vault.read(&record.record.context).unwrap().as_bytes(),
+        STAGE_VALUE
+    );
+}
+
 #[test]
 fn task_stage_user_upload_round_trips_each_sealed_target_and_replays_exactly() {
     let mut f = sealed_fixture();
@@ -122,24 +142,8 @@ fn task_stage_user_upload_round_trips_each_sealed_target_and_replays_exactly() {
     ] {
         f.params = task_params(&f, target, destination);
         let metadata = create(&mut f).unwrap();
-        assert_eq!(metadata["status"], "staged");
-        assert_eq!(metadata["scope"], f.params["scope"]);
-        assert_eq!(metadata["grant"], f.params["grant"]);
-        assert_eq!(metadata["ttl_seconds"], 60);
-        assert!(metadata["attached_at"].is_null());
-        assert!(metadata["expires_at"].is_null());
-        assert!(metadata.get("sealed_payload").is_none());
-        assert!(metadata.get("upload_digest").is_none());
         let id = metadata["secret_id"].as_str().unwrap();
-        let store = f.app.store.as_ref().unwrap().writer();
-        let record = store.task_secret_record(id).unwrap().unwrap();
-        assert_eq!(record.creator.key(), "device_user");
-        assert!(store.secret_record(id).unwrap().is_none());
-        let vault = Vault::open(f.root.path(), true).unwrap();
-        assert_eq!(
-            vault.read(&record.record.context).unwrap().as_bytes(),
-            STAGE_VALUE
-        );
+        assert_staged_task_upload(&f, &metadata, id);
         assert_only_metadata_persisted(&f);
         f.app = f
             .app
@@ -329,6 +333,23 @@ fn task_stage_user_upload_refuses_session_ended_while_opening() {
     assert_no_admission(&f);
 }
 
+fn assert_project_stage_hint(hint: &Value, project: &str, secret_id: &Value) {
+    assert_eq!(hint["type"], "secrets.changed");
+    assert_eq!(hint["project_id"], project);
+    assert_eq!(hint["revision"], 1);
+    assert_eq!(hint["secret_ids"], json!([secret_id]));
+    for field in [
+        "name",
+        "creator",
+        "grant",
+        "sealed_payload",
+        "request_id",
+        "task_id",
+    ] {
+        assert!(hint.get(field).is_none(), "{field}");
+    }
+}
+
 #[test]
 fn task_stage_user_upload_publishes_project_hint_only_after_atomic_metadata_and_audit() {
     use crate::carrier::SessionSender;
@@ -370,20 +391,7 @@ fn task_stage_user_upload_publishes_project_hint_only_after_atomic_metadata_and_
     let accepted = create(&mut f).unwrap();
     assert_eq!(f.app.changes.flush(), 1);
     let hint = SessionSender::decrypt_push(&key, &updates.try_recv().unwrap());
-    assert_eq!(hint["type"], "secrets.changed");
-    assert_eq!(hint["project_id"], project);
-    assert_eq!(hint["revision"], 1);
-    assert_eq!(hint["secret_ids"], json!([accepted["secret_id"]]));
-    for field in [
-        "name",
-        "creator",
-        "grant",
-        "sealed_payload",
-        "request_id",
-        "task_id",
-    ] {
-        assert!(hint.get(field).is_none(), "{field}");
-    }
+    assert_project_stage_hint(&hint, &project, &accepted["secret_id"]);
     assert!(sibling_updates.try_recv().is_err());
     assert_eq!(create(&mut f).unwrap(), accepted);
     assert_eq!(f.app.changes.flush(), 0);

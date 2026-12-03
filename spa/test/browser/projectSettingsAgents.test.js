@@ -1,0 +1,275 @@
+import { expect, it } from "vitest";
+import { useLayoutSession } from "./layoutHarness.mjs";
+import { deviceShim } from "./taskIdentityHarness.mjs";
+import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
+import { flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
+
+const session = await useLayoutSession([deviceShim, flowTerminalShim],
+  chatOverviewModuleGroups(projectFlowModules).map(Object.values));
+const settings = "#/device/flow-device/project/p/settings";
+const projectTask = "#/device/flow-device/project/p/tasks/task-7";
+const address = { deviceId: "flow-device", entityId: "p", kind: "project-settings" };
+const providers = ["claude", "claude_adk", "codex", "codex_app_server", "pi"];
+
+async function mountSettings(page, basePath, hash, { archived = false, legacy = false } = {}) {
+  await mountProjectFlow(page, basePath);
+  await page.evaluate(async ({ address, hash, providers, archived, legacy }) => {
+    const { app, cache, contexts } = window.__layoutModules;
+    const { record } = window.__flowDevices[address.deviceId];
+    const sibling = { ...record, id: "sibling", project_id: "sibling", name: "Sibling", environment_id: "env" };
+    const projects = ["projects", "environment-settings-projects", "device-projects"];
+    const thresholds = Object.fromEntries(providers.map((provider, index) => [provider, 150000 + index * 1000]));
+    const inherited = Object.fromEntries(providers.map(provider => [provider, { tokens: 200000, source: { kind: "device" } }]));
+    const effective = Object.fromEntries(providers.map(provider => [provider, { tokens: thresholds[provider], source: { kind: "project", id: "p" } }]));
+    const target = { ...record, name: "Cached Build", environment_id: "env", isolation: null,
+      archived_at: archived ? 123 : null, total_tasks: 8,
+      isolation_default: "worktree", isolation_effective: "worktree",
+      isolation_available: { rift: false, reason: "Rift CLI is missing" },
+      compaction_thresholds: thresholds, compaction: { inherited, effective },
+    };
+    window.__settingsTarget = target;
+    window.__settingsWrites = [];
+    for (const kind of projects) await cache.writeCached({ ...address, entityId: "", kind }, [target, sibling]);
+    await cache.writeCached(address, target);
+    await cache.writeCached({ ...address, entityId: "sibling" }, sibling);
+    await cache.writeCached({ ...address, entityId: "", kind: "environments" }, [
+      { environment_id: "env", name: "Shared environment", project_ids: ["p", "sibling"] },
+    ]);
+    const call = window.__flowCall;
+    window.__flowCall = async (deviceId, method, params) => {
+      if (method === "session.hello" && !legacy) {
+        const greeting = await call(deviceId, method, params);
+        return { ...greeting, capabilities: [...greeting.capabilities, "projects.archive", "projects.deleteTasks", "compaction.harnessThresholds"] };
+      }
+      if (method === "project.list" && deviceId === address.deviceId) {
+        window.__heldProjectRefresh = true;
+        if (!window.__deletedProject) return new Promise(() => {});
+        return { projects: [sibling] };
+      }
+      return call(deviceId, method, params);
+    };
+    await window.__flowGreet();
+    const context = contexts.contextFor(address.deviceId);
+    const rpc = context.rpc;
+    context.rpc = (method, params, options) => {
+      if (!["project.archive", "project.restore", "project.set_compaction", "project.set_isolation", "project.delete"].includes(method)) {
+        return rpc(method, params, options);
+      }
+      window.__settingsWrites.push({ method, params, options });
+      return new Promise((resolve, reject) => { window.__finishSettingsWrite = { resolve, reject }; });
+    };
+    history.replaceState(null, "", hash);
+    app.App.gated = false;
+    app.initRouter();
+    app.render();
+  }, { address, hash, providers, archived, legacy });
+}
+
+const writeCount = (page, count) => page.waitForFunction(count => window.__settingsWrites.length === count, count);
+
+function openSection(page, section) {
+  return page.evaluate(hash => { location.hash = hash; }, `${settings}/${section}`);
+}
+
+function openFromCaller(page, section) {
+  return page.evaluate(section => window.__layoutModules.app.go({
+    name: "project", projectId: "p", deviceId: "flow-device", tab: "settings", section,
+  }), section);
+}
+
+async function settleWrite(page, changed, refusal) {
+  await page.evaluate(({ changed, refusal }) => {
+    if (refusal) return window.__finishSettingsWrite.reject(new Error(refusal));
+    const reply = { ...window.__settingsTarget, ...changed };
+    window.__settingsTarget = reply;
+    window.__finishSettingsWrite.resolve(reply);
+  }, { changed, refusal });
+}
+
+it("paints routed agent defaults and retains a pending keyboard Save through a board update", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountSettings(page, basePath, `${settings}/agent-defaults`);
+    const isolation = page.getByRole("combobox", { name: "Work isolation" });
+    await isolation.waitFor({ timeout: 2000 });
+    await expect.poll(() => isolation.locator("option:checked").textContent())
+      .toBe("Inherit Shared environment's setting (Git worktree)");
+    expect(await isolation.locator('option[value="rift"]').isDisabled()).toBe(true);
+    expect(await page.getByText(/Rift CLI is missing/).isVisible()).toBe(true);
+    await page.waitForFunction(() => window.__heldProjectRefresh);
+
+    for (const [index, provider] of providers.entries()) {
+      const row = page.locator(`[data-compaction-provider="${provider}"]`);
+      expect(await row.locator("input").inputValue()).toBe(String(150000 + index * 1000));
+      expect(await row.locator("[data-compaction-effective]").textContent()).toContain(`${150 + index}k tokens`);
+      expect(await row.getByRole("button", { name: /Inherit.*200k tokens from device/ }).isEnabled()).toBe(true);
+    }
+
+    await isolation.selectOption("worktree");
+    await writeCount(page, 1);
+    expect(await isolation.isDisabled()).toBe(true);
+    await settleWrite(page, { isolation: "worktree" });
+    await expect.poll(() => isolation.isEnabled()).toBe(true);
+    await isolation.selectOption("");
+    await writeCount(page, 2);
+    await settleWrite(page, { isolation: null });
+    await expect.poll(() => isolation.isEnabled()).toBe(true);
+    expect(await isolation.inputValue()).toBe("");
+
+    const codex = page.locator('[data-compaction-provider="codex"]');
+    const input = codex.locator("input");
+    await input.fill("0");
+    await input.press("Enter");
+    expect(await codex.getByRole("status").textContent()).toMatch(/positive whole number/);
+    await input.fill("175000");
+    await input.evaluate(node => {
+      node.setSelectionRange(1, 4, "backward");
+      window.__settingsInput = node;
+    });
+    await input.press("Enter");
+    await writeCount(page, 3);
+    await page.evaluate(async address => {
+      const { cache } = window.__layoutModules;
+      await cache.writeCached({ ...address, entityId: "", kind: "projects" }, []);
+      await cache.writeCached(address, { ...window.__settingsTarget, name: "Updated Build" });
+    }, address);
+    await page.getByRole("link", { name: "Updated Build" }).waitFor();
+    expect(await input.evaluate(node => [node === window.__settingsInput, document.activeElement === node,
+      node.value, node.selectionStart, node.selectionEnd, node.selectionDirection])).toEqual([true, true, "175000", 1, 4, "backward"]);
+    expect(await page.locator("[data-compaction-save]:disabled").count()).toBe(5);
+    await input.press("Enter");
+    expect(await page.evaluate(() => window.__settingsWrites.length)).toBe(3);
+    await settleWrite(page, {
+      compaction_thresholds: { codex: 175000 },
+      compaction: { inherited: { codex: { tokens: 200000, source: { kind: "device" } } },
+        effective: { codex: { tokens: 175000, source: { kind: "project", id: "p" } } } },
+    });
+    await page.getByText("Effective: 175k tokens").waitFor();
+    const inherit = codex.getByRole("button", { name: /Inherit.*200k tokens from device/ });
+    await inherit.focus();
+    await page.keyboard.press("Enter");
+    await writeCount(page, 4);
+    await settleWrite(page, { compaction_thresholds: {}, compaction: { inherited: { codex: { tokens: 200000, source: { kind: "device" } } },
+      effective: { codex: { tokens: 200000, source: { kind: "device" } } } } });
+    await page.getByText("Effective: 200k tokens").waitFor();
+    expect(await page.evaluate(() => window.__settingsWrites.map(({ method, params }) => [method, params]))).toEqual([
+      ["project.set_isolation", { project_id: "p", isolation: "worktree" }],
+      ["project.set_isolation", { project_id: "p", isolation: null }],
+      ["project.set_compaction", { project_id: "p", compaction_thresholds: { codex: 175000 } }],
+      ["project.set_compaction", { project_id: "p", compaction_thresholds: { codex: null } }],
+    ]);
+  }, { width: 390, height: 700 });
+}, 30_000);
+
+it("retains archive pending state and refusal and reopens archived defaults as read-only until restore", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountSettings(page, basePath, `${settings}/lifecycle`);
+    const archive = page.getByRole("button", { name: "Archive project" });
+    const remove = page.getByRole("button", { name: "Delete project…" });
+    await archive.waitFor({ timeout: 2000 });
+    await archive.focus();
+    await page.keyboard.press("Enter");
+    await writeCount(page, 1);
+    await page.evaluate(async address => {
+      const { cache } = window.__layoutModules;
+      await cache.writeCached(address, { ...window.__settingsTarget, name: "Updated Build" });
+    }, address);
+    await page.getByRole("link", { name: "Updated Build" }).waitFor();
+    expect(await archive.isDisabled()).toBe(true);
+    expect(await remove.isDisabled()).toBe(true);
+    await settleWrite(page, {}, "Stop running agents before archiving this project.");
+    await page.getByRole("alert").filter({ hasText: "Stop running agents before archiving this project." }).waitFor();
+    expect(await archive.evaluate(node => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("Enter");
+    await writeCount(page, 2);
+    await settleWrite(page, { archived_at: 123 });
+    await page.getByRole("button", { name: "Restore", exact: true }).waitFor();
+    await openSection(page, "agent-defaults");
+    const isolation = page.getByRole("combobox", { name: "Work isolation" });
+    await isolation.waitFor();
+    await expect.poll(() => isolation.inputValue()).toBe("");
+    expect(await isolation.isDisabled()).toBe(true);
+    await expect.poll(() => page.locator("[data-compaction-tokens][readonly]").count()).toBe(5);
+    expect(await page.locator("[data-compaction-inherit]:disabled").count()).toBe(5);
+
+    await openSection(page, "lifecycle");
+    await page.getByRole("button", { name: "Restore", exact: true }).click();
+    await writeCount(page, 3);
+    await settleWrite(page, { archived_at: null });
+    await archive.waitFor();
+    await openSection(page, "agent-defaults");
+    await expect.poll(() => isolation.isEnabled()).toBe(true);
+    expect(await page.locator("[data-compaction-save]:enabled").count()).toBe(5);
+    expect(await page.evaluate(() => window.__settingsWrites.map(({ method, params }) => [method, params]))).toEqual([
+      ["project.archive", { project_id: "p" }], ["project.archive", { project_id: "p" }], ["project.restore", { project_id: "p" }],
+    ]);
+  }, { width: 1280, height: 800 });
+}, 30_000);
+
+it("confirms counts outside the retained frame, retries after reopening, and removes only the target before leaving for Inbox", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountSettings(page, basePath, projectTask, { archived: true });
+    await openFromCaller(page, "lifecycle");
+    const remove = page.getByRole("button", { name: "Delete project…" });
+    const dialog = page.getByRole("dialog", { name: "Delete Cached Build?" });
+    const confirm = dialog.getByRole("button", { name: "Delete project, tasks and workspaces" });
+    await remove.waitFor({ timeout: 2000 });
+    await remove.focus();
+    await page.keyboard.press("Enter");
+    await dialog.getByText("Delete 8 tasks belonging to this project.").waitFor();
+    expect(await dialog.getByText("Delete all workspaces belonging to this project (count unavailable).").isVisible()).toBe(true);
+    expect(await dialog.getByText(/Original project folders and external checkouts are kept/).isVisible()).toBe(true);
+    expect(await dialog.getByText(/already archived/).isVisible()).toBe(true);
+    expect(await dialog.evaluate(node => Boolean(node.closest("[data-settings-overlay]")))).toBe(true);
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    await expect.poll(() => cancel.evaluate(node => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await expect.poll(() => remove.evaluate(node => node === document.activeElement)).toBe(true);
+    expect(await page.evaluate(() => window.__settingsWrites.length)).toBe(0);
+
+    await page.keyboard.press("Enter");
+    await confirm.click();
+    await writeCount(page, 1);
+    expect(await remove.isDisabled()).toBe(true);
+    expect(await page.getByRole("button", { name: "Restore", exact: true }).isDisabled()).toBe(true);
+    await settleWrite(page, {}, "Reply lost");
+    await page.getByRole("alert").filter({ hasText: "Reply lost" }).waitFor();
+    await page.goBack();
+    await page.waitForFunction(hash => location.hash === hash, projectTask);
+    await openFromCaller(page, "lifecycle");
+    await remove.click();
+    await confirm.click();
+    await writeCount(page, 2);
+    const calls = await page.evaluate(() => window.__settingsWrites);
+    expect(calls).toEqual([calls[0], calls[0]]);
+    expect(calls[0]).toEqual({ method: "project.delete", params: { project_id: "p", confirm: true, tasks: "delete" },
+      options: { operationId: expect.any(String) } });
+    await page.evaluate(() => {
+      window.__deletedProject = true;
+      window.__finishSettingsWrite.resolve({ project_id: "p", deleted: true });
+    });
+    await page.waitForFunction(() => location.hash === "#/inbox");
+    expect(await page.evaluate(async address => {
+      const { readCached } = window.__layoutModules.cache;
+      const lists = ["projects", "environment-settings-projects", "device-projects"];
+      const values = await Promise.all(lists.map(kind => readCached({ ...address, entityId: "", kind })));
+      const env = await readCached({ ...address, entityId: "", kind: "environments" });
+      const target = await readCached(address);
+      const sibling = await readCached({ ...address, entityId: "sibling" });
+      const otherDevice = await readCached({ ...address, deviceId: "other-device", entityId: "", kind: "projects" });
+      return { lists: values.map(record => record?.value.map(row => row.project_id)), members: env.value[0].project_ids,
+        target: target?.value ?? null, sibling: sibling.value.name, otherDevice: otherDevice.value[0].project_id };
+    }, address)).toEqual({ lists: [["sibling"], ["sibling"], ["sibling"]], members: ["sibling"], target: null, sibling: "Sibling", otherDevice: "p" });
+  }, { width: 390, height: 700 });
+}, 30_000);
+
+it("shows the old-bridge compaction message and hides unsupported lifecycle actions", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountSettings(page, basePath, `${settings}/agent-defaults`, { legacy: true });
+    await page.getByText("Update the bridge to set compaction defaults by harness.").waitFor({ timeout: 2000 });
+    expect(await page.locator("[data-compaction-save]:disabled").count()).toBe(5);
+    await openSection(page, "lifecycle");
+    await page.getByRole("heading", { name: "Project lifecycle" }).waitFor();
+    expect(await page.getByRole("button", { name: /Archive project|Restore|Delete project/ }).count()).toBe(0);
+  }, { width: 1280, height: 800 });
+}, 30_000);

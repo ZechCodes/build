@@ -320,7 +320,14 @@ fn validate_claim_destination(tx: &Transaction<'_>, claim: &TaskSecretClaim<'_>)
         StoreError::Db(error) => SecretError::Database(error),
         _ => SecretError::Unavailable,
     })?;
-    if !membership::clean(tx)? || !membership::current_project(tx, owner.project_id)? {
+    authorize_current_task_project(tx, owner.project_id)
+}
+
+pub(in crate::store) fn authorize_current_task_project(
+    connection: &Connection,
+    project_id: &str,
+) -> Result<()> {
+    if !membership::clean(connection)? || !membership::current_project(connection, project_id)? {
         return Err(SecretError::Unavailable);
     }
     Ok(())

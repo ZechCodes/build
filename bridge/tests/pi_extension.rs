@@ -513,19 +513,19 @@ fn real_mcp_stdio_refuses_task_secret_mutations_before_forwarding() {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    for (id, (name, arguments)) in [
-        (
-            "comment_task",
-            serde_json::json!({"task_id":"task-fixture","body":"Text","secret_ids":[]}),
-        ),
-        (
-            "create_task",
-            serde_json::json!({"title":"Text","operation_id":"fixture"}),
-        ),
+    for (id, (name, field, value)) in [
+        ("comment_task", "task_id", "task-fixture"),
+        ("create_task", "title", "Text"),
     ]
     .into_iter()
     .enumerate()
     {
+        let mut arguments = serde_json::json!({
+            "secret_ids": ["sec_00000000-0000-0000-0000-000000000001"],
+            "draft_id": "00000000-0000-0000-0000-000000000002",
+            "operation_id": "00000000-0000-0000-0000-000000000003",
+        });
+        arguments[field] = serde_json::json!(value);
         writeln!(
             stdin,
             "{}",

@@ -43,6 +43,7 @@ mod client;
 mod compaction;
 mod model_tools;
 mod reviews;
+pub(crate) mod task_secret;
 mod waiting_on;
 
 pub use client::request_daemon;
@@ -431,6 +432,8 @@ pub enum BridgeAction {
         track: Option<bool>,
         notify_user: Option<bool>,
     },
+    TrackerCreateTaskWithSecrets(task_secret::Write),
+    TrackerCommentTaskWithSecrets(task_secret::Write),
     /// Say something on one, with typed references fenced by what it is about.
     TrackerCommentTask {
         task_id: String,
@@ -636,8 +639,10 @@ impl BridgeAction {
             BridgeAction::TrackerListTasks { .. } => "list_tasks",
             BridgeAction::TrackerGetTask { .. } => "get_task",
             BridgeAction::TrackerReadComment { .. } => "read_comment",
-            BridgeAction::TrackerCreateTask { .. } => "create_task",
-            BridgeAction::TrackerCommentTask { .. } => "comment_task",
+            BridgeAction::TrackerCreateTask { .. }
+            | BridgeAction::TrackerCreateTaskWithSecrets(_) => "create_task",
+            BridgeAction::TrackerCommentTask { .. }
+            | BridgeAction::TrackerCommentTaskWithSecrets(_) => "comment_task",
             BridgeAction::TrackerReviewCommentTask { .. } => "comment_task",
             BridgeAction::TrackerAssignTask { .. } => "assign_task",
             BridgeAction::TrackerMoveTask { .. } => "move_task",
@@ -729,6 +734,8 @@ impl BridgeAction {
             | BridgeAction::TrackerReadComment { .. }
             | BridgeAction::TrackerCreateTask { .. }
             | BridgeAction::TrackerCommentTask { .. }
+            | BridgeAction::TrackerCreateTaskWithSecrets(_)
+            | BridgeAction::TrackerCommentTaskWithSecrets(_)
             | BridgeAction::TrackerReviewCommentTask { .. }
             | BridgeAction::TrackerAssignTask { .. }
             | BridgeAction::TrackerMoveTask { .. }
@@ -756,13 +763,14 @@ impl BridgeAction {
 
     /// Only typed task-secret mutations use the live capability gate.
     pub(crate) fn requires_task_secret_attachments(&self) -> bool {
-        #[cfg(test)]
-        {
-            matches!(self, Self::TaskSecretProbe { .. })
-        }
-        #[cfg(not(test))]
-        {
-            false
+        match self {
+            Self::TrackerCreateTaskWithSecrets(_) | Self::TrackerCommentTaskWithSecrets(_) => true,
+            Self::TrackerWithWaitingOn { wrapped, .. } => {
+                wrapped.requires_task_secret_attachments()
+            }
+            #[cfg(test)]
+            Self::TaskSecretProbe { .. } => true,
+            _ => false,
         }
     }
 
@@ -1607,13 +1615,16 @@ impl DoneServer {
         self.tools_for_session(false)
     }
 
-    // This capability will select the task-secret schemas in A3 and A4.
-    fn tools_for_session(&self, _task_secret_attachments: bool) -> Value {
-        match self.surface {
+    fn tools_for_session(&self, task_secret_attachments: bool) -> Value {
+        let mut tools = match self.surface {
             McpSurface::Coding => Self::coding_tools(),
             McpSurface::Router => Self::router_tools(),
             McpSurface::Project => Self::project_tools(),
+        };
+        if task_secret_attachments && self.surface.supports_task_secret_attachments() {
+            task_secret::extend_tools(&mut tools);
         }
+        tools
     }
 
     /// The project agent's message schema: a status and a sentence. No phase —
@@ -1975,11 +1986,10 @@ impl DoneServer {
                 },
             );
         }
-        if matches!(name, "create_task" | "comment_task") {
-            if let Some(error) = legacy_task_secret_refusal(params.and_then(|p| p.get("arguments")))
-            {
-                return refused(id, error);
-            }
+        if matches!(name, "create_task" | "comment_task")
+            && legacy_task_secret_refusal(params.and_then(|p| p.get("arguments"))).is_some()
+        {
+            return task_secret::handle_call(id, self.surface, name, params);
         }
         match self.surface {
             McpSurface::Router => self.handle_router_tools_call(id, name, params),
@@ -2473,6 +2483,14 @@ pub(crate) fn legacy_task_secret_refusal(fields: Option<&Value>) -> Option<&'sta
 fn comment_task_action(params: Option<&Value>) -> Result<BridgeAction, String> {
     let task_id = current_id(&required_argument(params, "task_id")?);
     let body = required_argument(params, "body")?;
+    comment_task_with_body(params, task_id, body)
+}
+
+fn comment_task_with_body(
+    params: Option<&Value>,
+    task_id: String,
+    body: String,
+) -> Result<BridgeAction, String> {
     let refs = task_refs(params)?;
     let attachments = value_list_argument(params, "attachments");
     let track = optional_flag(params, "track");
@@ -3747,6 +3765,173 @@ mod tests {
         "refresh_review",
         "update_review_base",
     ];
+
+    #[test]
+    fn task_secret_mcp_create_comment_contract() {
+        let router = router();
+        assert_eq!(
+            router.tools_for_session(false),
+            router.tools_for_session(true)
+        );
+
+        for server in [server(), project()] {
+            let legacy = server.tools_for_session(false);
+            let capable = server.tools_for_session(true);
+            let names = |tools: &Value| {
+                tools
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|tool| tool["name"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(names(&legacy), names(&capable));
+            for (name, target, required) in [
+                ("create_task", "new_body", json!(["title"])),
+                ("comment_task", "comment", json!(["task_id"])),
+            ] {
+                assert_task_secret_mcp_tool_contract(&legacy, &capable, name, target, required);
+            }
+        }
+    }
+
+    fn assert_task_secret_mcp_tool_contract(
+        legacy: &Value,
+        capable: &Value,
+        name: &str,
+        target: &str,
+        required: Value,
+    ) {
+        let find = |tools: &Value| {
+            tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap()
+                .clone()
+        };
+        assert!(find(legacy)["inputSchema"]["properties"]["secret_ids"].is_null());
+        let tool = find(capable);
+        let schema = &tool["inputSchema"];
+        let properties = &schema["properties"];
+        assert_eq!(schema["required"], required);
+        assert_eq!(
+            schema["then"]["required"],
+            json!(["secret_ids", "draft_id", "operation_id"])
+        );
+        if name == "comment_task" {
+            assert_eq!(schema["else"]["required"], json!(["body"]));
+        }
+        assert_eq!(properties["secret_ids"]["minItems"], 1);
+        assert_eq!(properties["secret_ids"]["maxItems"], 10);
+        assert_eq!(properties["draft_id"]["format"], "uuid");
+        assert_eq!(properties["operation_id"]["format"], "uuid");
+        let description = tool["description"].as_str().unwrap();
+        assert!(description.contains("secrets stage-task"));
+        assert!(description.contains(target));
+    }
+
+    #[test]
+    fn task_secret_mcp_refuses_malformed_references_as_invalid() {
+        for (server, name, target) in [
+            (server(), "create_task", ("title", "Fixture")),
+            (project(), "comment_task", ("task_id", "task-fixture")),
+        ] {
+            let mut valid = json!({
+                "secret_ids": ["sec_00000000-0000-0000-0000-000000000001"],
+                "draft_id": "00000000-0000-0000-0000-000000000002",
+                "operation_id": "00000000-0000-0000-0000-000000000003",
+            });
+            valid[target.0] = json!(target.1);
+            for (field, value) in [
+                ("secret_ids", json!("fixture")),
+                ("secret_ids", json!(["noncanonical"])),
+                ("draft_id", json!(null)),
+                ("draft_id", json!("noncanonical")),
+                ("operation_id", json!(null)),
+                ("operation_id", json!("noncanonical")),
+            ] {
+                let mut arguments = valid.clone();
+                arguments[field] = value;
+                let request = json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": name, "arguments": arguments},
+                });
+                let handled = server.handle_message(&request.to_string());
+                assert!(handled.action.is_none());
+                let reply = parse(&handled.reply.unwrap());
+                assert_eq!(reply["result"]["isError"], true);
+                assert_eq!(
+                    reply["result"]["content"][0]["text"], "invalid MCP task secret arguments",
+                    "{name} with malformed {field}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn task_secret_mcp_actions_pin_names_surfaces_and_strict_arguments() {
+        let args = json!({
+            "secret_ids":["sec_00000000-0000-0000-0000-000000000001"],
+            "draft_id":"00000000-0000-0000-0000-000000000002",
+            "operation_id":"00000000-0000-0000-0000-000000000003",
+        });
+        for (name, key, wire_name) in [
+            ("create_task", "title", "tracker_create_task_with_secrets"),
+            (
+                "comment_task",
+                "task_id",
+                "tracker_comment_task_with_secrets",
+            ),
+        ] {
+            let mut arguments = args.clone();
+            arguments[key] = json!("fixture");
+            let request = |arguments: &Value| {
+                json!({
+                    "jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":name,"arguments":arguments},
+                })
+                .to_string()
+            };
+            let call = request(&arguments);
+            for server in [server(), project()] {
+                let action = server.handle_message(&call).action.unwrap();
+                assert_eq!(action.tool_name(), name);
+                assert_eq!(
+                    action.surfaces(),
+                    &[McpSurface::Coding, McpSurface::Project]
+                );
+                assert!(action.requires_task_secret_attachments());
+                let wire = serde_json::to_value(&action).unwrap();
+                assert_eq!(wire["action"], wire_name);
+                assert_eq!(
+                    serde_json::from_value::<BridgeAction>(wire).unwrap(),
+                    action
+                );
+            }
+            assert!(router().handle_message(&call).action.is_none());
+            for field in ["project_id", "actor", "sealed_payload", "value"] {
+                let mut invalid = arguments.clone();
+                invalid[field] = json!("synthetic input");
+                assert!(project()
+                    .handle_message(&request(&invalid))
+                    .action
+                    .is_none());
+            }
+            for ids in [
+                json!([]),
+                json!(["noncanonical"]),
+                json!([args["secret_ids"][0], args["secret_ids"][0]]),
+            ] {
+                arguments["secret_ids"] = ids;
+                assert!(project()
+                    .handle_message(&request(&arguments))
+                    .action
+                    .is_none());
+            }
+        }
+    }
 
     /// Every body a person reads says how to link a Build thing in it (#229):
     /// an agent writing a message, a comment or a task sees the shapes where

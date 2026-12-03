@@ -41,6 +41,7 @@ const LEGACY_TOPIC: &str = "Ordinary topic call";
 const LIST_TOOLS: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
 const CALL_PROBE: &str =
     r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"task_secret_probe"}}"#;
+const CALL_SECRET_CREATE: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"Closed task","secret_ids":["sec_00000000-0000-0000-0000-000000000001"],"draft_id":"00000000-0000-0000-0000-000000000002","operation_id":"00000000-0000-0000-0000-000000000003"}}}"#;
 const CALL_ORDINARY: &str = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_topic","arguments":{"topic":"Ordinary topic call"}}}"#;
 
 fn probe(agent: &str) -> Value {
@@ -88,6 +89,14 @@ async fn task_secret_mcp_router_denied_on_discovery_and_raw_call() {
     assert_eq!(
         answer_with_policy(&state, probe(&agent)).await,
         Some(unavailable())
+    );
+    let action = DoneServer::new(&agent)
+        .handle_message(CALL_SECRET_CREATE)
+        .action
+        .unwrap();
+    assert_eq!(
+        answer_with_policy(&state, frame(&agent, json!({"request": action}))).await,
+        Some(unavailable()),
     );
 }
 
@@ -216,6 +225,31 @@ fn assert_inventory(reply: &Value, agent: &str) {
     assert_eq!(reply, &expected);
 }
 
+fn assert_capable_inventory(reply: &Value, agent: &str) {
+    let mut without_secrets = reply.clone();
+    let tools = without_secrets["result"]["tools"].as_array_mut().unwrap();
+    let ordinary: Value = serde_json::from_str(
+        &DoneServer::for_owner(agent)
+            .handle_message(LIST_TOOLS)
+            .reply
+            .unwrap(),
+    )
+    .unwrap();
+    let legacy = ordinary["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), legacy.len());
+    for (tool, expected) in tools.iter_mut().zip(legacy) {
+        assert_eq!(tool["name"], expected["name"]);
+        if matches!(tool["name"].as_str(), Some("create_task" | "comment_task")) {
+            assert_eq!(
+                tool["inputSchema"]["properties"]["secret_ids"]["type"],
+                "array"
+            );
+            *tool = expected.clone();
+        }
+    }
+    assert_eq!(without_secrets, ordinary);
+}
+
 fn assert_tool_refused(reply: &Value) {
     assert_eq!(reply["id"], 2);
     assert_eq!(reply["result"]["isError"], true);
@@ -245,7 +279,7 @@ async fn task_secret_mcp_stdio_discovers_and_invokes_on_both_working_surfaces() 
         )
         .await;
         assert_eq!(replies.len(), 2);
-        assert_inventory(&replies[0], &agent);
+        assert_capable_inventory(&replies[0], &agent);
         assert_tool_topic(&replies[1], PROBE_TOPIC);
         assert_eq!(topic(&state, &agent).as_deref(), Some(PROBE_TOPIC));
     }
@@ -259,11 +293,11 @@ async fn task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
         &state,
         &agent,
         &[true, false, false],
-        &[LIST_TOOLS, CALL_PROBE, CALL_ORDINARY],
+        &[LIST_TOOLS, CALL_SECRET_CREATE, CALL_ORDINARY],
     )
     .await;
     assert_eq!(replies.len(), 3);
-    assert_inventory(&replies[0], &agent);
+    assert_capable_inventory(&replies[0], &agent);
     assert_tool_refused(&replies[1]);
     assert_tool_topic(&replies[2], LEGACY_TOPIC);
     assert_eq!(topic(&state, &agent).as_deref(), Some(LEGACY_TOPIC));

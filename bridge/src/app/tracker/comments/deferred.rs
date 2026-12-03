@@ -32,7 +32,7 @@ impl DeferredGitWork for DeferredCommentWrite {
             app.validate_deferred_comment_caller(post, &self.comment.task_id)?;
         }
         if let Some(request) = &self.secret_request {
-            app.recheck_task_secret_user(request)?;
+            app.recheck_task_secret_caller(request)?;
             if let Some(reply) = app.replay_secret_comment(request)? {
                 return Ok(reply);
             }

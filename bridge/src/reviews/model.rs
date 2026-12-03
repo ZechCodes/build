@@ -280,6 +280,13 @@ pub struct ReviewOpening {
     pub error: Option<String>,
 }
 
+impl ReviewOpening {
+    pub(crate) fn holds_workspace(&self) -> bool {
+        self.state == ReviewOpeningState::Preparing
+            || (self.state.is_claiming_workspace() && !self.bindings.is_empty())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewOpeningState {
@@ -291,7 +298,7 @@ pub enum ReviewOpeningState {
 }
 
 impl ReviewOpeningState {
-    /// Interrupted and failed openings still own recovery until cancellation.
+    /// States that can own unpublished setup until cancellation.
     pub fn is_claiming_workspace(&self) -> bool {
         matches!(self, Self::Preparing | Self::Interrupted | Self::Failed)
     }

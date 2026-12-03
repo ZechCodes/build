@@ -3062,10 +3062,15 @@ source's saved success. Recovery and publication retries require explicit calls.
 
 The opening service uses schema 15's journal to reserve a task identity by project and
 request ID, prepare dedicated branches in a managed workspace, then publish
-the task, PR header and first snapshot in one store transaction. Failed or
-interrupted preparations retain their recovery claim; retry resumes the same
-identity, and explicit cancellation removes only owned setup at expected
-values. The original workspace branches and dirty index/files are preserved.
+the task, PR header and first snapshot in one store transaction. Comparison
+bases resolve in the project source repository. Workspace HEAD supplies the
+committed work to publish. If preflight fails before a Git plan is saved, the
+journal retains the original request for retry and releases the workspace
+claim. A failed or interrupted opening with a saved plan retains its recovery
+claim. The creator or project coordinator can use `cancel_review_opening`
+with its workspace and request ID to unwind that setup and release the claim.
+Cancellation removes only owned setup at expected values. The original
+workspace branches and dirty index/files are preserved.
 Cancellation checks all original branches for checkout, rebase and bisect
 holders and validates owned receiver and tracking refs before removing setup.
 It repeats the original-branch holder check before restoring HEAD.
@@ -3077,7 +3082,10 @@ It also establishes the working repository's owned remote-tracking ref before
 success, including retries after the receiving write, so UI Push uses the local
 review remote.
 Git ref and config writes use registered Git locks that can
-recover a dead owner's exact inode while preserving replacement locks. A new
+recover a dead owner's exact inode while preserving replacement locks.
+Foreground waits for the Git recovery directory lock are bounded at 30 seconds
+per acquisition. A timed-out guard can record its released ownership for the
+next recovery pass. A new
 receiver is initialized in a separate staging directory and published only
 after its files are durable. Interrupted staging is retained without blocking
 retry. The caller holds the workspace mutation lease and supplies hooks for
@@ -3770,7 +3778,7 @@ overwrite the person's choice. This is an ordinary mutating control turn,
 like `set_name`; no provider or external work runs under a new lock scope.
 
 
-Review tools expose one workspace flow: `open_review`, `push_review`,
+Review tools expose one workspace flow: `open_review`, `cancel_review_opening`, `push_review`,
 `update_review_base`, `merge_review`, `close_review`, `reopen_review`,
 `refresh_review` and `retry_review_delivery`. Shared `get_review` and `read_review`
 read both current and legacy reviews. Legacy snapshot creation, selected Git

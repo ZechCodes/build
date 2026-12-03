@@ -218,6 +218,13 @@ pub struct ReviewOpenParams {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct ReviewCancelOpeningParams {
+    pub workspace_id: String,
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReviewPushSource {
     pub directory_id: String,
     pub expected_head: String,

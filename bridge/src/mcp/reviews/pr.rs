@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 
 use super::super::{BridgeAction, Handled};
 use crate::api::v1::reviews::{
-    ReviewCloseParams, ReviewMergeParams, ReviewOpenParams, ReviewPushParams,
-    ReviewRetryDeliveryParams, ReviewUpdateParams, ReviewVersionParams,
+    ReviewCancelOpeningParams, ReviewCloseParams, ReviewMergeParams, ReviewOpenParams,
+    ReviewPushParams, ReviewRetryDeliveryParams, ReviewUpdateParams, ReviewVersionParams,
 };
 use crate::renamed_ids::current_id;
 
@@ -26,7 +26,7 @@ fn head() -> Value {
 fn bases(minimum: usize) -> Value {
     json!({
         "type":"array","minItems":minimum,"maxItems":100,
-        "description":if minimum == 0 { "Optional local source base branches by directory ID. Omitted included Git directories use their configured base." } else { "Select unique Git directory IDs and their new local source base branches." },
+        "description":if minimum == 0 { "Optional comparison bases by directory ID. Each branch must exist as a local branch in the project source repository. Omit this field to use the configured base for each included Git directory." } else { "Select unique Git directory IDs and their new local source base branches." },
         "items":{"type":"object","additionalProperties":false,
             "properties":{"directory_id":string(),"branch":string()},
             "required":["directory_id","branch"]}
@@ -41,7 +41,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 
 pub(super) fn tools() -> Vec<Value> {
     vec![
-        tool("open_review", "Open a PR task from a managed workspace in your project. Build creates dedicated branches and durable local receivers, publishes the committed heads, and records you as creator. Included Git directories use their configured base unless you select another local source branch; explicitly exclude any Git directory outside the PR. Non-Git directories stay live. Reuse request_id only for the identical opening to recover a lost response. An optional reviewer is the user or an agent of this project; agent reviewers are dispatched after publication. Pass for_task_id naming the open, non-review task this work is for: the review becomes its sub-task, not a separate top-level task. Read the returned push instructions before your next push.", json!({
+        tool("open_review", "Open a PR task from a managed workspace in your project. Commit the work you want to review in that workspace. Build publishes its committed HEAD for each included Git directory on a dedicated review branch. Omit bases to use the configured comparison targets. An override must name a local branch in the project source repository. Explicitly exclude any Git directory outside the PR. Non-Git directories stay live. Reuse request_id only for the identical opening to recover a lost response. Use cancel_review_opening to abandon a failed or interrupted opening. An optional reviewer is the user or an agent of this project. Agent reviewers are dispatched after publication. Pass for_task_id naming the open, non-review task this work is for: the review becomes its sub-task, not a separate top-level task. Read the returned push instructions before your next push.", json!({
             "workspace_id":string(),"request_id":string(),
             "for_task_id":{"type":"string","minLength":1,"maxLength":200,"description":"An open non-review task in your project. The new review task links to it as its parent."},
             "title":{"type":"string","minLength":1,"description":"One nonempty line, at most 200 UTF-8 bytes."},
@@ -55,6 +55,7 @@ pub(super) fn tools() -> Vec<Value> {
             "bases":bases(0),
             "excluded_git_directory_ids":{"type":"array","maxItems":100,"uniqueItems":true,"items":string(),"description":"Git directory IDs intentionally excluded from this PR. Non-Git directories are included as live context."}
         }), &["workspace_id","request_id","title","description"]),
+        tool("cancel_review_opening", "Cancel an unpublished opening using the workspace_id and request_id from open_review. The creator or project coordinator can unwind Build's saved setup and release its workspace claim. Once cancelled, use a new request_id to open another review. For a published review use close_review.", json!({"workspace_id":string(),"request_id":string()}), &["workspace_id","request_id"]),
         tool("push_review", "Publish selected bound PR branches into Build's local review receivers. Supply the exact working expected_head from your checkout and latest expected_received_head from get_review; force_with_lease explicitly permits a rewrite against that received head. Each source has its own recorded outcome. Read get_review after an interrupted or partial result before trying again.", json!({
             "task_id":string(),"expected_version":version(),
             "sources":{"type":"array","minItems":1,"maxItems":100,"items":{
@@ -96,6 +97,12 @@ pub(super) fn handle_call(id: &Value, name: &str, arguments: Option<&Value>) -> 
             params.validate()?;
             Ok(BridgeAction::TrackerOpenReview { params })
         }),
+        "cancel_review_opening" => {
+            params::<ReviewCancelOpeningParams>(arguments).and_then(|params| {
+                params.validate()?;
+                Ok(BridgeAction::TrackerCancelReviewOpening { params })
+            })
+        }
         "push_review" => params::<ReviewPushParams>(arguments).and_then(|mut params| {
             params.task_id = current_id(&params.task_id);
             params.validate()?;

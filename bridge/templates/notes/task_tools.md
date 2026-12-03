@@ -18,15 +18,18 @@ empty and still have `next_cursor`; finish only when `next_cursor` is absent.
 Every listed row remains a full task record. Use `get_task` for its full
 detail and timeline.
 
-Workspace reviews have `open_review`, `push_review`, `merge_review`, `close_review`,
+Workspace reviews have `open_review`, `cancel_review_opening`, `push_review`, `merge_review`, `close_review`,
 `reopen_review`, `refresh_review`, `retry_review_delivery` and `update_review_base`. Use `open_review`
 from a managed workspace to create its PR task: give it a request ID, a title
-and a description. Included Git directories use their configured base unless
-you select another local source branch. Explicitly exclude any Git directory
+and a description. Commit the work to review in the workspace. Omit the base
+overrides to use the configured comparison targets. An override must name a
+local branch in the project source repository. Explicitly exclude any Git directory
 that is outside the PR; non-Git directories stay live context. Build creates
 dedicated branches and local receivers, publishes
 the committed heads, and returns the task and push instructions. Reuse the
 request ID only for the identical opening when recovering a lost response.
+Use `cancel_review_opening` with the same workspace and request ID to abandon
+an unpublished opening.
 An optional reviewer is dispatched after publication. The creator and every
 later actor are the authenticated caller.
 

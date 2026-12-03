@@ -506,8 +506,10 @@ impl Store {
                 .query_map([project_path], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
             let unfinished: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM review_openings WHERE project_key = ?1
-                 AND state IN ('preparing', 'failed', 'interrupted')) OR EXISTS(
+                "SELECT EXISTS(SELECT 1 FROM review_openings AS opening
+                 JOIN review_workspace_claims AS claim ON claim.task_id = opening.task_id
+                 WHERE opening.project_key = ?1
+                 AND opening.state IN ('preparing', 'failed', 'interrupted')) OR EXISTS(
                     SELECT 1 FROM review_sync_candidates AS candidates
                     JOIN tracker_tasks ON tracker_tasks.id = candidates.task_id
                     WHERE tracker_tasks.project_key = ?1) OR EXISTS(

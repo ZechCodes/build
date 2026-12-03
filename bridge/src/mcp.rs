@@ -16,6 +16,8 @@ use serde_json::{json, Value};
 
 use crate::renamed_ids::current_id;
 
+const TITLE_GUIDANCE: &str = "Keep the title short and glanceable, aiming for roughly 3–7 words. Lead with the overall idea; add brief context only where necessary. Put details in the body. For example, replace \"Project settings as a full settings view with secrets management (project + agent secrets), per-agent secrets view, editable secrets\" with \"Project Settings Refactor w/ Secrets Editor\".";
+
 /// The shared note every body a person reads ends with (#229): how to link a
 /// Build thing in it. The shapes are spa/src/core/markdownRefs.js's; the
 /// full note with an example of each is templates/notes/link_markup.md.
@@ -1249,7 +1251,7 @@ impl DoneServer {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "title": { "type": "string", "description": "One line saying what is wanted, in the user's terms." },
+                        "title": { "type": "string", "description": TITLE_GUIDANCE },
                         "body": { "type": "string", "description": concat!("Markdown. What you know: what happens, where you saw it, what you think is behind it.", reference_shapes_note!()) },
                         "status": status,
                         "labels": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
@@ -3815,6 +3817,32 @@ mod tests {
                 ),
                 "{description}"
             );
+        }
+    }
+
+    #[test]
+    fn task_and_review_titles_ask_for_glanceable_wording() {
+        let guidance = "Keep the title short and glanceable, aiming for roughly 3–7 words. Lead with the overall idea; add brief context only where necessary. Put details in the body. For example, replace \"Project settings as a full settings view with secrets management (project + agent secrets), per-agent secrets view, editable secrets\" with \"Project Settings Refactor w/ Secrets Editor\".";
+        for owner in ["agent-01H", "project-01H"] {
+            let tools = DoneServer::for_owner(owner).tools();
+            for (name, expected) in [
+                ("create_task", guidance.to_string()),
+                (
+                    "open_review",
+                    format!("{guidance} One nonempty line, at most 200 UTF-8 bytes."),
+                ),
+            ] {
+                let tool = tools
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|tool| tool["name"] == name)
+                    .unwrap();
+                assert_eq!(
+                    tool["inputSchema"]["properties"]["title"]["description"], expected,
+                    "{owner}: {name}"
+                );
+            }
         }
     }
 

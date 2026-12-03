@@ -421,11 +421,13 @@ mod tests {
 mod github_tests {
     use super::*;
     use crate::carrier::SessionSender;
+    use crate::github::{GithubCli, GH_DEADLINE};
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     fn handler(
         script: &str,
+        deadline: Duration,
     ) -> (
         tempfile::TempDir,
         Arc<std::sync::Mutex<AppState>>,
@@ -441,7 +443,9 @@ mod github_tests {
             true,
             "/tmp/observation-github.sock",
         )
-        .with_github_cli(crate::github::GithubCli::at(executable, "fixture-machine"));
+        .with_github_cli(
+            GithubCli::at(executable, "fixture-machine").with_deadline_for_test(deadline),
+        );
         let state = app.shared();
         let handler = AppState::handler(state.clone());
         (root, state, handler)
@@ -460,7 +464,7 @@ mod github_tests {
 
     #[test]
     fn independent_github_handler_preserves_refusal_while_the_app_is_held() {
-        let (_root, state, handler) = handler("exit 4");
+        let (_root, state, handler) = handler("exit 4", GH_DEADLINE);
         let _app = state.lock().unwrap();
         let answer = handler.call(SessionSender::detached("github-fixture"), request());
         assert_eq!(answer["id"], 7);
@@ -470,11 +474,15 @@ mod github_tests {
 
     #[test]
     fn independent_github_handler_preserves_the_external_command_deadline() {
-        let (_root, state, handler) = handler("exec /bin/sleep 30");
+        let (_root, state, handler) = handler("exec /bin/sleep 30", Duration::from_millis(250));
         let _app = state.lock().unwrap();
         let started = Instant::now();
         let answer = handler.call(SessionSender::detached("github-fixture"), request());
-        assert!(started.elapsed() < crate::github::GH_DEADLINE + Duration::from_secs(5));
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "fixture did not use its shortened command deadline: {elapsed:?}"
+        );
         assert_eq!(answer["error_code"], "unavailable", "{answer}");
         assert_eq!(answer["error"], "Build cannot list GitHub repositories on fixture-machine because gh did not answer within 20 seconds.");
     }

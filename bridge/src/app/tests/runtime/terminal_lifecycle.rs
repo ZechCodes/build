@@ -1,4 +1,74 @@
-use super::*;
+use super::{agent_tabs::agent_screen_text, *};
+
+#[tokio::test]
+async fn an_agent_tab_renders_startup_output_after_pty_eof_before_publication() {
+    struct WaitForPtyEof;
+
+    impl crate::harness::SessionLocator for WaitForPtyEof {
+        fn session_id(&self) -> Option<String> {
+            None
+        }
+
+        fn activity(
+            &self,
+            _known_session_id: Option<&str>,
+            terminal_alive: std::sync::Weak<Mutex<Option<broadcast::Sender<Vec<u8>>>>>,
+        ) -> Option<broadcast::Receiver<crate::harness::ActivityReport>> {
+            // The opener calls the activity locator before returning the tab. The
+            // reader clears this slot only after sending its last chunk at EOF.
+            let output = terminal_alive.upgrade().expect("the PTY is still owned");
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while output.lock().unwrap().is_some() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "PTY EOF never arrived"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            None
+        }
+    }
+
+    let (dir, repo) = init_repo();
+    let run_id = "run-startup-output";
+    let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), run_id);
+    let root = AppState::canonical_root(&root);
+    let agent_id = crate::agent::derived_agent_id(run_id);
+    let key = TabKey::agent(&root, &agent_id);
+    let spec = HarnessSpec::new("sh")
+        .arg("-c")
+        .arg("printf 'STARTUP-'; printf 'MARKER'");
+    let mut request = test_agent_session_request(
+        AgentProvider::default(),
+        spec,
+        root.clone(),
+        terminal_size(80, 24),
+    );
+    request.terminal.activity_locator = Some((Box::new(WaitForPtyEof), None));
+    let (mut tab, output) = Tab::spawn_agent(run_id.to_string(), agent_id.clone(), request)
+        .expect("the agent tab spawns");
+    {
+        let mut app = state.lock().unwrap();
+        tab.session_instance = app.record_agent_session_start(
+            run_id,
+            &agent_id,
+            &root,
+            &ModelChoice::default(),
+            "build",
+        );
+        app.session_registry.test_insert_tab(key.clone(), tab);
+    }
+    spawn_tab_pumps(&state, key.clone(), output);
+
+    wait_for(Duration::from_secs(5), || {
+        let app = state.lock().unwrap();
+        (!app.session_registry.test_tab(&key).unwrap().live).then_some(())
+    })
+    .await
+    .expect("the pump observes EOF and retains the ended agent tab");
+    let screen = agent_screen_text(&state, &root);
+    assert_eq!(screen.matches("STARTUP-MARKER").count(), 1, "{screen:?}");
+}
 
 #[tokio::test]
 async fn agent_attach_streams_a_live_run_and_retains_the_last_screen() {

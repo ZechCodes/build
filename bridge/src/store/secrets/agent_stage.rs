@@ -63,40 +63,6 @@ impl StoreWriter {
             Ok(saved)
         })
     }
-
-    pub(crate) fn private_task_stage_blobs(&self) -> Result<Vec<TaskSecretRecord>> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(
-            "SELECT id FROM secret_records WHERE origin='private' AND blob_present=1
-             AND (attached_at IS NULL OR revoked_at IS NOT NULL)",
-        )?;
-        let ids = statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ids.iter()
-            .map(|id| task::required(&connection, id))
-            .collect()
-    }
-
-    pub(crate) fn expire_private_task_stage(&self, id: &str, now: i64) -> Result<bool> {
-        writes::durable(self, |tx| {
-            let task = task::required(tx, id)?;
-            if task.record.revoked_at.is_some() {
-                return Ok(true);
-            }
-            let updated = tx.execute(
-                "UPDATE secret_records SET revoked_at=?2,revocation_reason='expired',revision=revision+1
-                 WHERE id=?1 AND origin='private' AND attached_at IS NULL",
-                (id, now),
-            )?;
-            if updated == 0 {
-                return Ok(false);
-            }
-            let target = task::StageColumns::from(&task.record.context.stage);
-            task::append_audit(tx, &task, &task.creator, "expired", target.task, None, now)?;
-            Ok(true)
-        })
-    }
 }
 
 fn authorize_request(

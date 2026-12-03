@@ -983,8 +983,8 @@ impl Store {
     /// times retained for it only after its configuration has been removed;
     /// until then a failed multi-step deletion can leave the project alive.
     pub fn clear_retained_project_messages(&self, project_id: &str) -> Result<(), StoreError> {
-        let retired = self.in_transaction(|tx| {
-            let retired = super::secrets::retire_project_in(tx, project_id)
+        let (threads, tasks) = self.writer.durable_transaction(|tx| {
+            let retired = super::secrets::retire_project_in(tx, project_id, false)
                 .map_err(super::secrets::store_error)?;
             tx.execute(
                 "DELETE FROM inbox_retained_messages WHERE project_id = ?1",
@@ -993,7 +993,8 @@ impl Store {
             super::sync::clear_device_project(tx, project_id)?;
             Ok(retired)
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.notify_secret_records(&threads);
+        self.writer.finish_task_secret_retirements(&tasks);
         Ok(())
     }
     pub fn save_capture(&self, record: &crate::capture::Capture) -> Result<(), StoreError> {

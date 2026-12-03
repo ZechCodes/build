@@ -30,6 +30,12 @@ impl AppState {
                 .set_secret_change_observer(Arc::new(move |record| {
                     changes.note_secret_records(std::slice::from_ref(record))
                 }));
+            let changes = Arc::clone(&self.changes);
+            store
+                .writer()
+                .set_task_secret_observer(Arc::new(move |project, id, revision| {
+                    changes.note_task_secret_change(project, id, revision);
+                }));
         }
         if self.validate_secret_storage_layout(state_root).is_err() {
             eprintln!("secret vault unavailable");

@@ -75,7 +75,10 @@ impl DeferredGitWork for RetireDeletionSessions {
         if self.deletion.phase == "prepared" {
             self.store
                 .writer()
-                .secrets_retire_project(&self.deletion.plan.project_id)
+                .secrets_retire_project_before_deletion(
+                    &self.deletion.plan.project_id,
+                    self.deletion.plan.delete_tasks,
+                )
                 .map_err(|e| e.to_string())?;
         }
         Ok(Value::Null)

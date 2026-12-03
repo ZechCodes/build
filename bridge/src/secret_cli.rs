@@ -1,4 +1,6 @@
-//! Raw retrieval using only the dedicated launch context and private socket.
+//! Secret runtime commands using only their dedicated launch contexts and sockets.
+mod stage;
+
 use crate::secrets::MAX_VALUE_BYTES;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -19,12 +21,7 @@ struct Context {
 impl Context {
     fn resolve(args: &[String]) -> Result<Self> {
         let (id, requested_env) = arguments(args)?;
-        let channel = required("BRIDGE_SECRET_CHANNEL")?;
-        if !matches!(channel.as_str(), "dev" | "prod")
-            || requested_env.is_some_and(|env| env != channel)
-        {
-            return Err("unauthorized");
-        }
+        check_channel(requested_env)?;
         let socket = PathBuf::from(required("BRIDGE_SECRET_SOCKET")?);
         if !socket.is_absolute() {
             return Err("unauthorized");
@@ -37,6 +34,16 @@ impl Context {
             secret_id: id.into(),
         })
     }
+}
+
+fn check_channel(requested_env: Option<&str>) -> Result<()> {
+    let channel = required("BRIDGE_SECRET_CHANNEL")?;
+    if !matches!(channel.as_str(), "dev" | "prod")
+        || requested_env.is_some_and(|env| env != channel)
+    {
+        return Err("unauthorized");
+    }
+    Ok(())
 }
 
 fn required(key: &str) -> Result<String> {
@@ -146,6 +153,12 @@ fn safe_error(code: Option<&str>) -> &'static str {
 
 /// No configuration, vault paths, identity keys or working-directory discovery.
 pub async fn run(args: &[String]) -> i32 {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("stage-task" | "stage-status")
+    ) {
+        return stage::run(args).await;
+    }
     let result = match Context::resolve(args) {
         Ok(context) => tokio::time::timeout(Duration::from_secs(6), retrieve(context))
             .await

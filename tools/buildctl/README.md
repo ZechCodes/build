@@ -4,13 +4,16 @@ One explicit environment for local bridges and hosted app/relay deployments.
 
 Agent sessions also have a checkout-independent `buildctl` in the private
 `.build-runtime/` directory beside their installed bridge, with that absolute
-directory first on agent PATH only. It supports only
-`buildctl --env dev|prod secrets get --id sec_…`, forwarding to the installed
-bridge via `../build-bridge`. The management facade here accepts the same command
-and execs the launch-supplied bridge path; neither facade selects identity from the checkout
-or registry. Missing or stale agent authority fails closed. Reads print exact
-value bytes without an added newline. This command does not change production
-deployment restrictions. Plain user terminal tabs receive no secret capability.
+directory first on agent PATH only. Its `secrets` commands forward to the
+installed bridge via `../build-bridge`. The management facade accepts the same
+commands and execs the launch-supplied bridge path. Both use the launch-supplied
+identity and require a matching explicit `--env dev` or `--env prod`. Missing
+or stale agent authority fails closed. `secrets get --id sec_…` prints exact
+value bytes without an added newline. `secrets stage-task --stdin` and
+`secrets stage-status` return task-stage metadata on a compatible bridge. See
+[the runtime contract](../../docs/device-secret-release.md#stage-a-task-secret)
+for their flags and replay outcomes. Plain user terminal tabs receive no secret
+capability. Production deployment restrictions still apply.
 Installers and updates leave global `buildctl` commands untouched. An unrelated
 file or symlink at the private runtime destination skips launcher installation
 with a warning; the bridge installation and update still succeed, and agents do

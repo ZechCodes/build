@@ -164,7 +164,7 @@ impl Fixture {
                 "PATCH",
                 format!("/v1/tasks/{}", self.task),
                 json!({"task_id":self.task,"body":"Ordinary edit"}),
-                json!([]),
+                json!([REFERENCE]),
             ),
             WireCall::with_fields(
                 "tasks.comment",
@@ -174,6 +174,17 @@ impl Fixture {
                 json!([REFERENCE]),
             ),
         ]
+    }
+
+    fn explicit_clear(&self) -> WireCall {
+        let params = json!({"task_id":self.task,"secret_ids":[]});
+        WireCall::new(
+            "tasks.update",
+            "PATCH",
+            format!("/v1/tasks/{}", self.task),
+            Value::Null,
+            params,
+        )
     }
 
     fn assert_refusals_had_no_effect(&self, before: (Vec<i64>, String, usize)) {
@@ -235,13 +246,17 @@ impl WireCall {
         protected["operation_id"] = json!(REQUEST);
         if method == "tasks.update" {
             protected["expected_secret_ids"] = json!([]);
+            protected["expected_body_hash"] =
+                json!("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         }
         Self::new(method, verb, path, ordinary, protected)
     }
 }
 
 #[track_caller]
-fn assert_refusal(reply: Value, id: &str) {
+fn assert_refusal(mut reply: Value, id: &str) {
+    let epoch = reply.as_object_mut().unwrap().remove("bridge_epoch");
+    assert_eq!(epoch, Some(json!(crate::bridge_epoch::current())));
     assert_eq!(
         reply,
         json!({"id":id,"ok":false,"error":"Task secret writes are not supported",
@@ -345,6 +360,16 @@ async fn task_secret_guard_refuses_http_before_side_effects() {
             &id,
         );
     }
+    let clear = fixture.explicit_clear();
+    let reply = http(
+        &router,
+        &session,
+        &clear,
+        "http-explicit-clear",
+        clear.protected.clone(),
+    )
+    .await;
+    assert_refusal(reply, "http-explicit-clear");
     fixture.assert_refusals_had_no_effect(before);
     for (i, call) in calls.iter().enumerate() {
         let id = format!("http-ordinary-{i}");
@@ -385,6 +410,19 @@ async fn task_secret_guard_refuses_web_rtc_before_side_effects() {
             &id,
         );
     }
+    let clear = fixture.explicit_clear();
+    let mut params = clear.protected.clone();
+    params["task_secret_writes_enabled"] = json!(true);
+    let reply = web_rtc(
+        &fixture.intake,
+        &mut wire,
+        &key,
+        &clear,
+        "rtc-explicit-clear",
+        params,
+    )
+    .await;
+    assert_refusal(reply, "rtc-explicit-clear");
     fixture.assert_refusals_had_no_effect(before);
     for (i, call) in calls.iter().enumerate() {
         let id = format!("rtc-ordinary-{i}");

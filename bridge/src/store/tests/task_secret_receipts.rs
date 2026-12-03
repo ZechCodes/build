@@ -354,7 +354,7 @@ fn task_secret_receipts_ordinary_writes_and_receipt_failure() {
 }
 
 #[test]
-fn task_secret_receipts_publish_schema_28() {
+fn task_secret_receipts_present_in_current_schema() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let version: String = store
@@ -365,7 +365,7 @@ fn task_secret_receipts_publish_schema_28() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "28");
+    assert_eq!(version, "29");
 }
 
 #[test]
@@ -541,18 +541,25 @@ fn task_secret_receipts_frozen_schema_28_replays() {
             "../../../tests/fixtures/task-secret-receipts-schema-28.sql"
         ))
         .unwrap();
+    connection
+        .execute_batch(include_str!(
+            "../../../tests/fixtures/secrets-schema-27.sql"
+        ))
+        .unwrap();
     drop(connection);
 
-    let store = Store::new(dir.path()).unwrap();
     let operation = uuid::Uuid::parse_str("33333333-3333-4333-8333-333333333333").unwrap();
     let mut params = fields(operation, Value::Null);
     params["title"] = json!("Schema 28 accepted filing");
     params["project_id"] = json!(PROJECT);
     let intent = request(TaskSecretMethod::Create, params);
 
-    let (acceptance, fresh) = create_attempt(&store, &intent).unwrap();
-    assert!(!fresh);
-    assert_eq!(acceptance.task_id, "task-00000000000000000000000001");
-    assert_eq!(acceptance.secrets, metadata());
-    assert_eq!(rows(&store, "tracker_tasks"), 1);
+    for _ in 0..2 {
+        let store = Store::new(dir.path()).unwrap();
+        let (acceptance, fresh) = create_attempt(&store, &intent).unwrap();
+        assert!(!fresh);
+        assert_eq!(acceptance.task_id, "task-00000000000000000000000001");
+        assert_eq!(acceptance.secrets, metadata());
+        assert_eq!(rows(&store, "tracker_tasks"), 1);
+    }
 }

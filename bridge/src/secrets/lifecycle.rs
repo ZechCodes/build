@@ -363,7 +363,9 @@ impl SecretService {
             }
         }
         for entry in vault.entries()? {
-            if !retained.contains(entry.as_str()) {
+            if !retained.contains(entry.as_str())
+                && !self.inner.writer.has_task_secret_blob(&entry)?
+            {
                 if vault.delete_entry(&entry).is_ok() {
                     report.deleted += 1;
                 } else {

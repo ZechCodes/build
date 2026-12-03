@@ -1,5 +1,6 @@
 use crate::secrets::{
-    validate_id, GrantScope, Result, SecretContext, SecretError, SecretRecord, StageContext,
+    validate_id, GrantScope, Result, SecretContext, SecretError, SecretRecord, SecretStage,
+    StageContext,
 };
 use crate::store::StoreWriter;
 use rusqlite::{Connection, OptionalExtension, Row};
@@ -16,7 +17,7 @@ impl StoreWriter {
     ) -> Result<Option<SecretRecord>> {
         let connection = self.connection();
         let id: Option<String> = connection.query_row(
-            "SELECT id FROM secret_records WHERE device_id=?1 AND creator=?2 AND upload_request_id=?3",
+            "SELECT id FROM secret_records WHERE stage_kind='thread' AND origin='browser' AND device_id=?1 AND creator=?2 AND upload_request_id=?3",
             rusqlite::params![device, creator, request], |row| row.get(0),
         ).optional()?;
         id.map(|id| required(&connection, &id)).transpose()
@@ -31,7 +32,7 @@ impl StoreWriter {
     pub fn secret_records(&self) -> Result<Vec<SecretRecord>> {
         let connection = self.connection();
         let mut query = connection.prepare(&format!(
-            "SELECT {COLUMNS} FROM secret_records WHERE blob_present=1 ORDER BY id"
+            "SELECT {COLUMNS} FROM secret_records WHERE stage_kind='thread' AND blob_present=1 ORDER BY id"
         ))?;
         let records = query
             .query_map([], from_row)?
@@ -40,6 +41,15 @@ impl StoreWriter {
             validate_loaded(record)?;
         }
         Ok(records)
+    }
+
+    // Keep task-stage ciphertext when checking for vault orphans.
+    pub(crate) fn has_task_secret_blob(&self, id: &str) -> Result<bool> {
+        Ok(self.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM secret_records WHERE id=?1 AND stage_kind='task' AND blob_present=1)",
+            [id],
+            |row| row.get(0),
+        )?)
     }
 
     /// Includes retained tombstones. Recovery authority instead comes from the
@@ -71,7 +81,7 @@ pub(super) fn highwater(connection: &Connection) -> Result<i64> {
 pub(super) fn load(connection: &Connection, id: &str) -> Result<Option<SecretRecord>> {
     let record = connection
         .query_row(
-            &format!("SELECT {COLUMNS} FROM secret_records WHERE id=?1"),
+            &format!("SELECT {COLUMNS} FROM secret_records WHERE stage_kind='thread' AND id=?1"),
             [id],
             from_row,
         )
@@ -83,6 +93,19 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Option<SecretRec
 }
 
 pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<SecretRecord> {
+    let stage = StageContext {
+        owner_id: row.get(10)?,
+        conversation_id: row.get(11)?,
+        generation: row.get(12)?,
+        draft_id: row.get(13)?,
+    };
+    from_row_with_stage(row, stage)
+}
+
+pub(super) fn from_row_with_stage<S, D: rusqlite::types::FromSql>(
+    row: &Row<'_>,
+    stage: S,
+) -> rusqlite::Result<SecretRecord<S, D>> {
     let scope: String = row.get(5)?;
     let grant = match scope.as_str() {
         "agent" => GrantScope::Agent {
@@ -106,12 +129,7 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<SecretRecord> {
             name: row.get(3)?,
             ttl_seconds: row.get(4)?,
             grant,
-            stage: StageContext {
-                owner_id: row.get(10)?,
-                conversation_id: row.get(11)?,
-                generation: row.get(12)?,
-                draft_id: row.get(13)?,
-            },
+            stage,
         },
         created_at: row.get(14)?,
         attached_at: row.get(15)?,
@@ -131,7 +149,7 @@ pub(super) fn required(connection: &Connection, id: &str) -> Result<SecretRecord
     load(connection, id)?.ok_or(SecretError::Unavailable)
 }
 
-pub(super) fn validate_loaded(record: &SecretRecord) -> Result<()> {
+pub(super) fn validate_loaded<S: SecretStage, D>(record: &SecretRecord<S, D>) -> Result<()> {
     record.context.validate()?;
     validate_revocation_reason(record)?;
     if record.created_at < 0 || record.revision < 1 || record.revoked_at.is_some_and(|at| at < 0) {
@@ -164,7 +182,7 @@ pub(super) fn validate_loaded(record: &SecretRecord) -> Result<()> {
     Ok(())
 }
 
-fn validate_revocation_reason(record: &SecretRecord) -> Result<()> {
+fn validate_revocation_reason<S, D>(record: &SecretRecord<S, D>) -> Result<()> {
     if let Some(reason) = &record.revocation_reason {
         if record.revoked_at.is_none()
             || !matches!(reason.as_str(), "key_lost" | "revoked" | "expired")

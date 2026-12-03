@@ -1452,12 +1452,13 @@ and its controls are
   their tables: `migrate_agents_to_v6` in `bridge/src/store/entities.rs` and
   `ensure_operation_receipt_columns` in `bridge/src/store/operations.rs`. The
   store refuses to open a newer schema before applying pragmas or DDL. The
-  current schema is 28 (secret-bearing task write receipts). Schema 27 added
-  environment secret grants and config-owned membership projections. Schema 26’s
+  current schema is 29 (task-secret stage and owner storage). Schema 28 added
+  secret-bearing task write receipts. Schema 27 added environment secret grants
+  and config-owned membership projections. Schema 26’s
   creation write-ahead effect-evidence migration marks
   older pending creation records without proof as unknown. Binaries supporting
-  a schema below 28 cannot open this store; startup fails rather than serving
-  without it. Restoring only an older config does not cross that boundary.
+  a schema below 29 refuse this store before startup writes. Restoring only an
+  older config does not cross that boundary.
   Task-summary initialization and its
   completion marker run during Store startup before the writer and read pool are
   published. Concurrent normal daemon opens of the same store are unsupported;
@@ -1705,6 +1706,30 @@ clear uses the same receipt with an empty descriptor list. Project or row
 deletion retains the operation identity and removes the descriptors.
 Only a fresh result carries the observation used for post-commit publication
 and assignment. The public verbs still follow the ordinary receipt-free path.
+
+#### Task secret stage storage (#1278)
+
+Schema 29 stores immutable task stages for new bodies, existing bodies, and
+comments. The task binding relation records the canonical project, final task
+and optional comment, ordinal, operation ID, and frozen descriptor. The
+binding is unique by secret ID. Each owner has ten distinct ordinal slots
+across all claims. Foreign keys enforce comment ownership and indexes support
+owner reads and retirement. A task with bindings cannot
+change projects. Trusted callers write the stage, claim, or revocation using
+the existing FULL writer. Task claims namespace the original operation UUID
+by device and creator kind/key. Thread claims retain their original operation
+strings in a separate kind.
+
+Browser stages require the sealed-envelope digest. Private stages leave that
+column null and retain the canonical agent ID, generation and incarnation.
+A versioned creator key binds the agent and generation into the existing
+vault AAD field. Task lifecycle audit rows retain the actual stage, attachment,
+or revocation actor and leave thread-specific columns null. User revocation
+appends a separate fact with its own actor and uses the durable clock
+high-water during rollback. The schema transaction copies
+legacy rows by name, preserves the audit sequence high-water and leaves the
+vault files untouched. Public admission, tracker integration and task release
+are subsequent slices.
 
 #### Private session secret release (#1002)
 

@@ -1,6 +1,7 @@
-use super::{attach_in, records, retirement};
+use super::{attach, attach_in, records, retirement};
 use crate::secrets::{
-    GrantScope, Result, SecretError, SecretRecord, MAX_RETAINED_BLOBS, MAX_STAGED_PER_CREATOR,
+    GrantScope, Result, SecretContext, SecretError, SecretRecord, SecretStage, MAX_RETAINED_BLOBS,
+    MAX_STAGED_PER_CREATOR,
 };
 use crate::store::StoreWriter;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
@@ -11,15 +12,20 @@ impl StoreWriter {
     pub fn secrets_stage_preflight(&self, record: &SecretRecord) -> Result<()> {
         validate_stage(record)?;
         let connection = self.connection();
-        check_conflict(&connection, record)?;
-        check_quota(&connection, record)
+        check_conflict(
+            &connection,
+            &record.context,
+            &record.upload_request_id,
+            "browser",
+        )?;
+        check_quota(&connection, &record.context, "browser")
     }
 
     pub fn secrets_stage(&self, record: &SecretRecord) -> Result<()> {
         validate_stage(record)?;
         durable(self, |tx| {
-            check_conflict(tx, record)?;
-            check_quota(tx, record)?;
+            check_conflict(tx, &record.context, &record.upload_request_id, "browser")?;
+            check_quota(tx, &record.context, "browser")?;
             insert(tx, record)?;
             super::append_metadata_in(tx, record, "created", record.created_at)
         })
@@ -38,8 +44,8 @@ impl StoreWriter {
             super::metadata::authorize(tx, scope)?;
             super::membership::authorize_active_project(tx, &scope.project_id)?;
             super::membership::authorize_grant(tx, &scope.project_id, &record.context.grant)?;
-            check_conflict(tx, record)?;
-            check_quota(tx, record)?;
+            check_conflict(tx, &record.context, &record.upload_request_id, "browser")?;
+            check_quota(tx, &record.context, "browser")?;
             insert(tx, record)?;
             super::append_metadata_in(tx, record, "created", record.created_at)
         })
@@ -69,11 +75,8 @@ impl StoreWriter {
         now: i64,
     ) -> Result<Vec<SecretRecord>> {
         durable(self, |tx| {
-            let already: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM secret_bindings WHERE operation_id=?1)",
-                [operation_id],
-                |row| row.get(0),
-            )?;
+            let already =
+                attach::existing_claim(tx, attach::ClaimKey::thread(operation_id))?.is_some();
             let records = attach_in(tx, ids, operation_id, now)?;
             if !already {
                 for record in &records {
@@ -181,11 +184,16 @@ pub(super) fn durable<T>(
 }
 
 fn validate_stage(record: &SecretRecord) -> Result<()> {
+    validate_new_record(record)?;
+    if !valid_digest(&record.upload_digest) {
+        return Err(SecretError::Invalid);
+    }
+    Ok(())
+}
+
+pub(super) fn validate_new_record<S: SecretStage, D>(record: &SecretRecord<S, D>) -> Result<()> {
     record.context.validate()?;
-    let canonical_request = uuid::Uuid::parse_str(&record.upload_request_id)
-        .map_err(|_| SecretError::Invalid)?
-        .hyphenated()
-        .to_string();
+    crate::secrets::validate_uuid(&record.upload_request_id)?;
     let clean = record.created_at >= 0
         && record.revision == 1
         && record.attached_at.is_none()
@@ -194,20 +202,34 @@ fn validate_stage(record: &SecretRecord) -> Result<()> {
         && record.revocation_reason.is_none()
         && record.message_operation_id.is_none()
         && record.blob_present;
-    let valid_digest = record.upload_digest.len() == 64
-        && record
-            .upload_digest
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit());
-    if !clean || !valid_digest || canonical_request != record.upload_request_id {
+    if !clean {
         return Err(SecretError::Invalid);
     }
     Ok(())
 }
 
-fn check_conflict(connection: &Connection, record: &SecretRecord) -> Result<()> {
-    let context = &record.context;
-    let conflict: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM secret_records WHERE id=?1 OR (device_id=?2 AND creator=?3 AND upload_request_id=?4))",params![context.id,context.device_id,context.creator,record.upload_request_id],|row|row.get(0))?;
+pub(super) fn valid_digest(digest: &str) -> bool {
+    digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub(super) fn check_conflict<S>(
+    connection: &Connection,
+    context: &SecretContext<S>,
+    request_id: &str,
+    origin: &str,
+) -> Result<()> {
+    let conflict: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM secret_records WHERE id=?1 OR
+         (device_id=?2 AND origin=?3 AND creator=?4 AND upload_request_id=?5))",
+        params![
+            context.id,
+            context.device_id,
+            origin,
+            context.creator,
+            request_id
+        ],
+        |row| row.get(0),
+    )?;
     if conflict {
         return Err(SecretError::Conflict);
     }
@@ -233,14 +255,17 @@ pub(super) fn with_staging_quotas_for_test(staged: usize, retained: usize, run: 
     run();
 }
 
-fn check_quota(tx: &Connection, record: &SecretRecord) -> Result<()> {
-    let context = &record.context;
+pub(super) fn check_quota<S>(
+    tx: &Connection,
+    context: &SecretContext<S>,
+    origin: &str,
+) -> Result<()> {
     let retained: i64 = tx.query_row(
         "SELECT COUNT(*) FROM secret_records WHERE device_id=?1 AND blob_present=1",
         [&context.device_id],
         |row| row.get(0),
     )?;
-    let staged: i64 = tx.query_row("SELECT COUNT(*) FROM secret_records WHERE device_id=?1 AND creator=?2 AND blob_present=1 AND attached_at IS NULL AND revoked_at IS NULL",params![context.device_id,context.creator],|row|row.get(0))?;
+    let staged: i64 = tx.query_row("SELECT COUNT(*) FROM secret_records WHERE device_id=?1 AND creator=?2 AND origin=?3 AND blob_present=1 AND attached_at IS NULL AND revoked_at IS NULL",params![context.device_id,context.creator,origin],|row|row.get(0))?;
     let quotas = (MAX_STAGED_PER_CREATOR, MAX_RETAINED_BLOBS);
     #[cfg(test)]
     let quotas = STAGING_QUOTAS_FOR_TEST.get().unwrap_or(quotas);

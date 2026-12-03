@@ -108,13 +108,7 @@ pub fn attach_post_in(
     binding: &SecretPostBinding,
     operation: &str,
 ) -> Result<Vec<SecretRecord>> {
-    let existing: Option<String> = tx
-        .query_row(
-            "SELECT secret_ids FROM secret_bindings WHERE operation_id=?1",
-            [operation],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let existing = super::attach::existing_claim(tx, super::attach::ClaimKey::thread(operation))?;
     if existing.is_some() {
         // attach_in validates the exact set; a replay never restarts TTL.
         return attach_in(tx, &binding.ids, operation, binding.attached_at);

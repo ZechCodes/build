@@ -1,0 +1,441 @@
+//! Task-stage persistence. Callers own authentication and the enclosing write.
+use super::{attach, records, writes};
+use crate::secrets::{Result, SecretError, SecretRecord, TaskStageContext, TaskStageTarget};
+use crate::thread::MessageSecret;
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+
+/// Canonical authenticated identity supplied by the task writer.
+#[derive(Clone, PartialEq, Eq)]
+pub enum TaskSecretCreator {
+    DeviceUser {
+        id: String,
+    },
+    Agent {
+        id: String,
+        generation: String,
+        incarnation: String,
+    },
+}
+
+impl TaskSecretCreator {
+    /// This is also the immutable creator field authenticated by the vault.
+    /// Incarnation is retained for audit. A fresh session in the same generation
+    /// can reconcile using the same creator key.
+    pub fn key(&self) -> String {
+        match self {
+            Self::DeviceUser { id } => id.clone(),
+            Self::Agent { id, generation, .. } => format!("agent:v1:{}:{id}{generation}", id.len()),
+        }
+    }
+
+    fn columns(&self) -> ActorColumns<'_> {
+        match self {
+            Self::DeviceUser { id } => ActorColumns {
+                kind: "device_user",
+                id,
+                generation: None,
+                incarnation: None,
+            },
+            Self::Agent {
+                id,
+                generation,
+                incarnation,
+            } => ActorColumns {
+                kind: "agent",
+                id,
+                generation: Some(generation),
+                incarnation: Some(incarnation),
+            },
+        }
+    }
+
+    fn origin(&self) -> &'static str {
+        match self {
+            Self::DeviceUser { .. } => "browser",
+            Self::Agent { .. } => "private",
+        }
+    }
+
+    fn validate(&self) -> Result<()> {
+        let actor = self.columns();
+        for text in [Some(actor.id), actor.generation, actor.incarnation]
+            .into_iter()
+            .flatten()
+        {
+            crate::secrets::validate_text(text)?;
+        }
+        Ok(())
+    }
+}
+
+struct ActorColumns<'a> {
+    kind: &'static str,
+    id: &'a str,
+    generation: Option<&'a str>,
+    incarnation: Option<&'a str>,
+}
+
+#[derive(Clone)]
+pub struct TaskSecretRecord {
+    pub record: SecretRecord<TaskStageContext, Option<String>>,
+    pub creator: TaskSecretCreator,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TaskSecretOwner<'a> {
+    pub project_id: &'a str,
+    pub task_id: &'a str,
+    pub comment_id: Option<&'a str>,
+}
+
+pub struct TaskSecretClaim<'a> {
+    pub device_id: &'a str,
+    pub creator: &'a TaskSecretCreator,
+    pub operation_id: &'a str,
+    pub owner: TaskSecretOwner<'a>,
+    pub first_ordinal: usize,
+}
+
+impl TaskSecretRecord {
+    fn validate_origin(&self) -> Result<()> {
+        self.creator.validate()?;
+        let matches_origin = match (&self.creator, &self.record.upload_digest) {
+            (TaskSecretCreator::DeviceUser { .. }, Some(digest)) => writes::valid_digest(digest),
+            (TaskSecretCreator::Agent { .. }, None) => true,
+            _ => false,
+        };
+        if !matches_origin || self.record.context.creator != self.creator.key() {
+            return Err(SecretError::Invalid);
+        }
+        Ok(())
+    }
+}
+
+struct StageColumns<'a> {
+    target: &'static str,
+    project: &'a str,
+    draft: &'a str,
+    task: Option<&'a str>,
+}
+
+impl<'a> From<&'a TaskStageContext> for StageColumns<'a> {
+    fn from(stage: &'a TaskStageContext) -> Self {
+        let TaskStageContext::Task(target) = stage;
+        match target {
+            TaskStageTarget::NewBody {
+                project_id,
+                draft_id,
+            } => Self {
+                target: "new_body",
+                project: project_id,
+                draft: draft_id,
+                task: None,
+            },
+            TaskStageTarget::Body {
+                project_id,
+                draft_id,
+                task_id,
+            } => Self {
+                target: "body",
+                project: project_id,
+                draft: draft_id,
+                task: Some(task_id),
+            },
+            TaskStageTarget::Comment {
+                project_id,
+                draft_id,
+                task_id,
+            } => Self {
+                target: "comment",
+                project: project_id,
+                draft: draft_id,
+                task: Some(task_id),
+            },
+        }
+    }
+}
+
+impl crate::store::StoreWriter {
+    pub fn task_secret_record(&self, id: &str) -> Result<Option<TaskSecretRecord>> {
+        crate::secrets::validate_id(id)?;
+        load(&self.connection(), id)
+    }
+}
+
+/// Insert metadata only, after the caller has durably encrypted the value.
+pub fn stage_task_secret_in(tx: &Transaction<'_>, task: &TaskSecretRecord) -> Result<()> {
+    attach::require_full(tx)?;
+    task.validate_origin()?;
+    let record = &task.record;
+    writes::validate_new_record(record)?;
+    let context = &record.context;
+    let origin = task.creator.origin();
+    writes::check_conflict(tx, context, &record.upload_request_id, origin)?;
+    writes::check_quota(tx, context, origin)?;
+    let stage = StageColumns::from(&context.stage);
+    let actor = task.creator.columns();
+    let staged = tx.execute(
+        "INSERT INTO secret_records (
+            id, device_id, creator, name, ttl_seconds, grant_scope, grant_project_id,
+            stage_kind, stage_project_id, stage_target, stage_task_id, stage_draft_id,
+            origin, creator_kind, creator_agent_id, creator_generation, creator_incarnation,
+            created_at, revision, upload_request_id, upload_digest, blob_present
+        ) VALUES (?1,?2,?3,?4,?5,'project',?6,'task',?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,1,?16,?17,1)",
+        params![context.id, context.device_id, context.creator, context.name, context.ttl_seconds,
+            stage.project, stage.target, stage.task, stage.draft, origin, actor.kind,
+            actor.generation.map(|_| actor.id), actor.generation, actor.incarnation,
+            record.created_at, record.upload_request_id, record.upload_digest],
+    )?;
+    if staged != 1 {
+        return Err(SecretError::Unavailable);
+    }
+    append_audit(
+        tx,
+        task,
+        &task.creator,
+        "created",
+        stage.task,
+        None,
+        record.created_at,
+    )
+}
+
+/// Claim only the additions selected by the enclosing tracker transaction.
+/// The caller revalidates the authenticated principal and exact draft/destination.
+pub fn attach_task_secrets_in(
+    tx: &Transaction<'_>,
+    ids: &[String],
+    claim: &TaskSecretClaim<'_>,
+    now: i64,
+) -> Result<Vec<TaskSecretRecord>> {
+    let end = claim
+        .first_ordinal
+        .checked_add(ids.len())
+        .ok_or(SecretError::Invalid)?;
+    if end > 10 {
+        return Err(SecretError::Invalid);
+    }
+    claim.creator.validate()?;
+    crate::secrets::validate_uuid(claim.operation_id)?;
+    let principal = claim.creator.key();
+    let key = attach::ClaimKey::task(
+        claim.device_id,
+        claim.creator.columns().kind,
+        &principal,
+        claim.operation_id,
+    );
+    let state = attach::prepare(tx, ids, key, now)?;
+    let tasks = ids
+        .iter()
+        .map(|id| required(tx, id))
+        .collect::<Result<Vec<_>>>()?;
+    if state.replay {
+        check_replay_owner(tx, &tasks, claim)?;
+        return Ok(tasks);
+    }
+    attach::save_claim(tx, key, &state.ids_json, now)?;
+    for (index, task) in tasks.iter().enumerate() {
+        bind_one(tx, task, claim, index, now)?;
+    }
+    writes::observe_in(tx, now)?;
+    ids.iter().map(|id| required(tx, id)).collect()
+}
+
+fn bind_one(
+    tx: &Transaction<'_>,
+    task: &TaskSecretRecord,
+    claim: &TaskSecretClaim<'_>,
+    index: usize,
+    now: i64,
+) -> Result<()> {
+    let context = &task.record.context;
+    if context.device_id != claim.device_id
+        || task.creator.origin() != claim.creator.origin()
+        || context.creator != claim.creator.key()
+    {
+        return Err(SecretError::Unavailable);
+    }
+    attach::claim_record(tx, &task.record, claim.operation_id, now)?;
+    let accepted = required(tx, &context.id)?;
+    let descriptor = serde_json::to_string(&MessageSecret::from_record(&accepted.record)?)
+        .map_err(|_| SecretError::Invalid)?;
+    let owner = claim.owner;
+    let ordinal = (claim.first_ordinal + index) as i64;
+    let linked = tx.execute(
+        "INSERT INTO secret_task_bindings(secret_id,project_id,task_id,comment_id,ordinal,operation_id,descriptor)
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.id, owner.project_id, owner.task_id, owner.comment_id, ordinal,
+            claim.operation_id, descriptor],
+    )?;
+    if linked != 1 {
+        return Err(SecretError::Unavailable);
+    }
+    append_audit(
+        tx,
+        task,
+        claim.creator,
+        "attached",
+        Some(owner.task_id),
+        owner.comment_id,
+        now,
+    )
+}
+
+fn check_replay_owner(
+    tx: &Transaction<'_>,
+    tasks: &[TaskSecretRecord],
+    claim: &TaskSecretClaim<'_>,
+) -> Result<()> {
+    for task in tasks {
+        let owner = claim.owner;
+        let matches: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM secret_task_bindings WHERE secret_id=?1
+             AND project_id=?2 AND task_id=?3 AND comment_id IS ?4 AND operation_id=?5)",
+            params![
+                task.record.context.id,
+                owner.project_id,
+                owner.task_id,
+                owner.comment_id,
+                claim.operation_id
+            ],
+            |row| row.get(0),
+        )?;
+        if !matches {
+            return Err(SecretError::Conflict);
+        }
+    }
+    Ok(())
+}
+
+/// Persist a user-authorized revocation. The binding and attacher fact remain
+/// for display and audit. The caller owns scope checks and post-commit unlink.
+pub fn revoke_task_secret_in(
+    tx: &Transaction<'_>,
+    id: &str,
+    device_user_id: &str,
+    now: i64,
+) -> Result<TaskSecretRecord> {
+    attach::require_full(tx)?;
+    crate::secrets::validate_text(device_user_id)?;
+    if now < 0 {
+        return Err(SecretError::Invalid);
+    }
+    let record = required(tx, id)?;
+    if record.record.revoked_at.is_some() {
+        return Ok(record);
+    }
+    // Safety revokes use the effective clock even during wall-clock rollback.
+    let latest_lifecycle_at = record
+        .record
+        .attached_at
+        .unwrap_or(record.record.created_at);
+    let (_, now) = super::clock_observe_in(tx, now.max(latest_lifecycle_at))?;
+    let changed = tx.execute(
+        "UPDATE secret_records SET revoked_at=?2,revocation_reason='revoked',revision=revision+1
+         WHERE id=?1 AND revoked_at IS NULL",
+        params![id, now],
+    )?;
+    if changed != 1 {
+        return Err(SecretError::Unavailable);
+    }
+    let owner: Option<(String, Option<String>)> = tx
+        .query_row(
+            "SELECT task_id,comment_id FROM secret_task_bindings WHERE secret_id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let (task_id, comment_id) = owner
+        .as_ref()
+        .map(|(task_id, comment_id)| (Some(task_id.as_str()), comment_id.as_deref()))
+        .unwrap_or_else(|| (StageColumns::from(&record.record.context.stage).task, None));
+    let revoker = TaskSecretCreator::DeviceUser {
+        id: device_user_id.into(),
+    };
+    append_audit(tx, &record, &revoker, "revoked", task_id, comment_id, now)?;
+    required(tx, id)
+}
+
+fn append_audit(
+    tx: &Transaction<'_>,
+    task: &TaskSecretRecord,
+    actor: &TaskSecretCreator,
+    outcome: &str,
+    task_id: Option<&str>,
+    comment_id: Option<&str>,
+    now: i64,
+) -> Result<()> {
+    let context = &task.record.context;
+    let stage = StageColumns::from(&context.stage);
+    let actor = actor.columns();
+    let request = uuid::Uuid::new_v4().to_string();
+    let changed = tx.execute(
+        "INSERT INTO secret_audit(secret_id,creator,project_id,stage_kind,task_id,comment_id,
+            actor_kind,actor_id,actor_generation,actor_incarnation,request_id,occurred_at,last_occurred_at,outcome)
+         VALUES (?1,?2,?3,'task',?4,?5,?6,?7,?8,?9,?10,?11,?11,?12)",
+        params![context.id, context.creator, stage.project, task_id, comment_id, actor.kind,
+            actor.id, actor.generation, actor.incarnation, request, now, outcome],
+    )?;
+    if changed != 1 {
+        return Err(SecretError::Unavailable);
+    }
+    Ok(())
+}
+
+fn load(connection: &Connection, id: &str) -> Result<Option<TaskSecretRecord>> {
+    let sql = format!(
+        "SELECT {},stage_target,stage_project_id,stage_task_id,creator_kind,creator_id,
+         creator_generation,creator_incarnation
+         FROM secret_records WHERE id=?1 AND stage_kind='task'",
+        records::COLUMNS
+    );
+    let task = connection.query_row(&sql, [id], from_row).optional()?;
+    if let Some(task) = &task {
+        records::validate_loaded(&task.record)?;
+        task.validate_origin()?;
+    }
+    Ok(task)
+}
+
+fn required(connection: &Connection, id: &str) -> Result<TaskSecretRecord> {
+    crate::secrets::validate_id(id)?;
+    load(connection, id)?.ok_or(SecretError::Unavailable)
+}
+
+fn from_row(row: &Row<'_>) -> rusqlite::Result<TaskSecretRecord> {
+    let target: String = row.get("stage_target")?;
+    let project_id = row.get("stage_project_id")?;
+    let draft_id = row.get("stage_draft_id")?;
+    let stage = TaskStageContext::Task(match target.as_str() {
+        "new_body" => TaskStageTarget::NewBody {
+            project_id,
+            draft_id,
+        },
+        "body" => TaskStageTarget::Body {
+            project_id,
+            draft_id,
+            task_id: row.get("stage_task_id")?,
+        },
+        "comment" => TaskStageTarget::Comment {
+            project_id,
+            draft_id,
+            task_id: row.get("stage_task_id")?,
+        },
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    });
+    let kind: String = row.get("creator_kind")?;
+    let id = row.get("creator_id")?;
+    let creator = match kind.as_str() {
+        "device_user" => TaskSecretCreator::DeviceUser { id },
+        "agent" => TaskSecretCreator::Agent {
+            id,
+            generation: row.get("creator_generation")?,
+            incarnation: row.get("creator_incarnation")?,
+        },
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
+    Ok(TaskSecretRecord {
+        record: records::from_row_with_stage(row, stage)?,
+        creator,
+    })
+}

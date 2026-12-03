@@ -309,7 +309,7 @@ pub enum StoreError {
 /// 24 adds device-local secret metadata, attachment bindings and clock high-water.
 /// 27 adds environment secret grants and config-owned membership projections.
 /// 28 adds the receipt for secret-bearing tracker mutations.
-pub const SCHEMA_VERSION: i64 = 28;
+pub const SCHEMA_VERSION: i64 = 29;
 
 /// The database file, inside the store directory beside the docs it does not
 /// hold.
@@ -397,6 +397,19 @@ impl Store {
         Ok(())
     }
 
+    fn upgrade_task_secret_schema(
+        conn: &mut Connection,
+        stored: Option<i64>,
+    ) -> Result<(), StoreError> {
+        if stored == Some(27) {
+            task_secret_receipts::initialize_schema_28(conn)?;
+        }
+        if matches!(stored, Some(27 | 28)) {
+            secrets::initialize_schema_29(conn)?;
+        }
+        Ok(())
+    }
+
     fn open(
         dir: PathBuf,
         restored: bool,
@@ -452,9 +465,7 @@ impl Store {
         if secrets_upgraded {
             secrets::initialize_store(&conn, secret_config)?;
         }
-        if stored == Some(27) {
-            task_secret_receipts::initialize_schema_28(&mut conn)?;
-        }
+        Self::upgrade_task_secret_schema(&mut conn, stored)?;
         // WAL is what makes an append cheap: the reader keeps reading while the
         // writer commits, and a commit appends to the log instead of rewriting
         // the page it touched. `synchronous = NORMAL` under WAL fsyncs at
@@ -511,7 +522,7 @@ impl Store {
             secrets::initialize_store(&conn, secret_config)?;
         }
         if stored.is_none_or(|found| found < 27) {
-            task_secret_receipts::initialize_schema_28(&mut conn)?;
+            Self::upgrade_task_secret_schema(&mut conn, Some(27))?;
         }
         tracker::initialize_list_key(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;

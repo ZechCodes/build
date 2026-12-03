@@ -231,13 +231,14 @@ fn task_stage_and_thread_post_claims_reject_same_project_same_draft_substitution
         draft_id: Some(DRAFT.into()),
         attached_at: 1030,
     };
-    let task = body_claim(&creator, OPERATION);
+    let operation = uuid::Uuid::new_v4().to_string();
+    let task = body_claim(&creator, &operation);
     assert!(matches!(
         writer.secrets_post_preflight(&post),
         Err(SecretError::Unavailable)
     ));
     assert!(matches!(
-        writes::durable(&writer, |tx| super::attach_post_in(tx, &post, OPERATION)),
+        writes::durable(&writer, |tx| super::attach_post_in(tx, &post, &operation)),
         Err(SecretError::Unavailable)
     ));
     assert!(matches!(
@@ -263,7 +264,7 @@ fn task_stage_and_thread_post_claims_reject_same_project_same_draft_substitution
     );
 
     post.ids = vec![thread_secret];
-    writes::durable(&writer, |tx| super::attach_post_in(tx, &post, OPERATION)).unwrap();
+    writes::durable(&writer, |tx| super::attach_post_in(tx, &post, &operation)).unwrap();
     writes::durable(&writer, |tx| {
         attach_task_secrets_in(tx, &[task_secret], &task, 1030)
     })

@@ -71,6 +71,20 @@ impl Store {
         self.in_waiting_on_transaction(|tx| create_task_in_tx(tx, draft, events, waiting_on))
     }
 
+    /// Seed a fixture in one commit while validating each task and its edges.
+    #[cfg(test)]
+    pub(crate) fn seed_tracker_tasks_waiting_on_for_test(
+        &self,
+        drafts: impl IntoIterator<Item = (Task, Vec<String>)>,
+    ) -> Result<Vec<Task>, StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            drafts
+                .into_iter()
+                .map(|(draft, blockers)| create_task_in_tx(tx, draft, &[], &blockers))
+                .collect()
+        })
+    }
+
     pub fn edit_waiting_on(
         &self,
         project: &str,

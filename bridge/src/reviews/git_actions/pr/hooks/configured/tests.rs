@@ -157,6 +157,67 @@ fn plain_script_preserves_dispatch_with_an_inherited_writer() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("exit"));
 }
 
+#[test]
+#[cfg(target_os = "linux")]
+fn native_configured_hook_runs_with_an_inherited_writer() {
+    crate::git_fixture::environment::isolated_git_test!();
+    let (home, repository) = init_repo();
+    if !native_commands_supported(&repository) {
+        return;
+    }
+    git_in(
+        &repository,
+        &["config", "hook.policy.event", "pre-merge-commit"],
+    );
+    git_in(
+        &repository,
+        &[
+            "config",
+            "hook.policy.command",
+            "printf honored > .git/configured-policy",
+        ],
+    );
+    let destination = home.path().join("shims with 'quotes'");
+    std::fs::create_dir(&destination).unwrap();
+    let overrides =
+        super::overrides(&repository, &destination, "unset GIT_CONFIG_PARAMETERS\n").unwrap();
+    let [(key, command)] = overrides.as_slice() else {
+        panic!("expected one configured hook override: {overrides:?}");
+    };
+    let shim = std::fs::read_dir(&destination)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let writer = std::fs::OpenOptions::new().write(true).open(&shim).unwrap();
+    let _inherited_writer = InheritedWriter::hold();
+    drop(writer);
+
+    let output = crate::git_fixture::git_command(
+        &repository,
+        &[
+            "-c",
+            &format!("{key}={command}"),
+            "hook",
+            "run",
+            "pre-merge-commit",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "configured hook exited with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(repository.join(".git/configured-policy")).unwrap(),
+        "honored"
+    );
+}
+
 #[cfg(target_os = "linux")]
 struct InheritedWriter(libc::pid_t);
 

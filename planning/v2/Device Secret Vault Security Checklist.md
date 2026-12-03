@@ -181,3 +181,15 @@ release, retirement and the private staging service.
 The initial targeted integration run failed all three migration and constraint
 regressions on schema 28 (exit 101). The final `task_stage_storage` and
 `task_secret_receipts` integration run passed all six tests (exit 0).
+
+## Atomic task creation (#1282, slice 5)
+
+**Scoped score 100/100.** Each control earns 20 points.
+
+| Control | Targeted evidence |
+|---|---|
+| The FULL tracker writer claims only stages for the authenticated device, creator, canonical project and exact new-body draft. | `task_secret_create_common_claim_checks_creator_and_attributes_the_live_incarnation` refuses a missing or substituted creator and checks the live agent's audit attribution. `task_secret_create_rejects_duplicate_names_and_wrong_task_target` and `task_secret_create_rejects_duplicate_ids_and_reused_or_wrong_draft_stages` refuse mismatched stages and duplicate refs. |
+| Each staged ID is usable for one owner. The final set has at most ten distinct IDs and names. | The create refusal tests exercise duplicates and an attempted second filing with the same stages. The task-stage storage tests exercise the ten-slot boundary and exact owner replay. |
+| Binding starts the original TTL and freezes the descriptor. Expired stages and clock rollback refuse a claim. | `task_secret_create_commits_two_refs_and_assigns_once_across_reopen` compares each bound descriptor and its expiry to the cold replay. `task_secret_create_common_claim_rejects_stage_deadline_and_clock_rollback` checks both clock refusals. |
+| Tracker rows, bindings, lifecycle audit and the receipt roll back as one unit. | `task_secret_create_rolls_back_row_last_claim_audit_and_receipt_failures` injects four SQL failures and checks tracker, vault and task sync state, plus the absence of assignment and hints. |
+| Only the durable fresh claim emits project metadata. | `task_secret_create_emits_scoped_metadata_and_task_hints_after_commit_once` checks persisted bindings and audit attribution before inspecting the hint, and verifies project scope, committed revision and a quiet replay. |

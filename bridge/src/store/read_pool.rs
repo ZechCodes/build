@@ -130,6 +130,17 @@ impl ReadPool {
             .acquire_owned()
             .await
             .expect("read pool stays open");
+        self.checkout(permit)
+    }
+
+    /// Synchronous tracker preflights must never wait for capacity while
+    /// holding application state. A saturated pool returns a retryable error.
+    pub(crate) fn try_acquire(&self) -> Option<ReadConnection> {
+        let permit = self.inner.permits.clone().try_acquire_owned().ok()?;
+        Some(self.checkout(permit))
+    }
+
+    fn checkout(&self, permit: OwnedSemaphorePermit) -> ReadConnection {
         let connection = self
             .inner
             .available

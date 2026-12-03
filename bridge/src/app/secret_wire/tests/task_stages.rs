@@ -425,7 +425,12 @@ fn task_secret_guard_typed_handlers_require_device_opening_and_refuse_secret_wri
             (Some(&live), "unsupported_feature"),
         ] {
             let reply = f.app.dispatch_api_with_context(method, &params, caller);
-            assert_eq!(reply.err().unwrap().code(), code, "{method}");
+            let expected = if method == "tasks.create" && code == "unsupported_feature" {
+                "invalid_params"
+            } else {
+                code
+            };
+            assert_eq!(reply.err().unwrap().code(), expected, "{method}");
         }
     }
     let db = database(&f);
@@ -439,3 +444,5 @@ fn task_secret_guard_typed_handlers_require_device_opening_and_refuse_secret_wri
         .unwrap();
     assert_eq!(counts, (1, 0, 0));
 }
+
+mod task_secret_create;

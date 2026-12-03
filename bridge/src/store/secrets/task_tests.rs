@@ -24,6 +24,7 @@ fn fixture() -> (tempfile::TempDir, Store) {
         .unwrap();
     drop(connection);
     let store = Store::new(dir.path()).unwrap();
+    super::seed_current_project_for_test(&store, PROJECT_ID);
     (dir, store)
 }
 
@@ -77,6 +78,11 @@ fn body_claim<'a>(creator: &'a TaskSecretCreator, operation_id: &'a str) -> Task
             task_id: TASK_ID,
             comment_id: None,
         },
+        stage: TaskStageContext::Task(TaskStageTarget::Body {
+            project_id: PROJECT_ID.into(),
+            draft_id: DRAFT.into(),
+            task_id: TASK_ID.into(),
+        }),
         first_ordinal: 0,
     }
 }
@@ -85,7 +91,13 @@ fn body_claim<'a>(creator: &'a TaskSecretCreator, operation_id: &'a str) -> Task
 fn task_stage_storage_rejects_an_occupied_owner_slot_across_claims() {
     let (_dir, store) = fixture();
     let creator = user();
-    let stages: Vec<_> = (0..11).map(|_| staged_body(creator.clone())).collect();
+    let stages: Vec<_> = (0..11)
+        .map(|index| {
+            let mut stage = staged_body(creator.clone());
+            stage.record.context.name = format!("SYNTHETIC_STAGE_{index}");
+            stage
+        })
+        .collect();
     writes::durable(&store.writer(), |tx| {
         for stage in &stages {
             stage_task_secret_in(tx, stage)?;
@@ -269,4 +281,101 @@ fn task_stage_and_thread_post_claims_reject_same_project_same_draft_substitution
         attach_task_secrets_in(tx, &[task_secret], &task, 1030)
     })
     .unwrap();
+}
+
+fn agent(generation: &str, incarnation: &str) -> TaskSecretCreator {
+    TaskSecretCreator::Agent {
+        id: "canonical-agent".into(),
+        generation: generation.into(),
+        incarnation: incarnation.into(),
+    }
+}
+
+#[test]
+fn task_secret_create_common_claim_checks_creator_and_attributes_the_live_incarnation() {
+    use crate::secrets::SecretError;
+
+    let (_dir, store) = fixture();
+    let writer = store.writer();
+    let mut stage = staged_body(agent("current-generation", "staging-session"));
+    stage.record.upload_digest = None;
+    let id = &stage.record.context.id;
+    writes::durable(&writer, |tx| stage_task_secret_in(tx, &stage)).unwrap();
+    let claim = |creator: TaskSecretCreator| {
+        writes::durable(&writer, |tx| {
+            attach_task_secrets_in(
+                tx,
+                std::slice::from_ref(id),
+                &body_claim(&creator, OPERATION),
+                1030,
+            )
+        })
+    };
+
+    assert!(matches!(
+        claim(agent("", "missing-generation")),
+        Err(SecretError::Invalid)
+    ));
+    assert!(matches!(
+        claim(agent("other-generation", "other-session")),
+        Err(SecretError::Unavailable)
+    ));
+    assert!(matches!(claim(user()), Err(SecretError::Unavailable)));
+    assert_eq!(
+        claim(agent("current-generation", "binding-session")).unwrap()[0]
+            .record
+            .expires_at,
+        Some(1090)
+    );
+
+    let actor: (String, String, String, String) = store
+        .writer_for_test()
+        .query_row(
+            "SELECT actor_kind,actor_id,actor_generation,actor_incarnation FROM secret_audit
+         WHERE outcome='attached' AND secret_id=?1 AND task_id=?2",
+            (id, TASK_ID),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        actor,
+        (
+            "agent".into(),
+            "canonical-agent".into(),
+            "current-generation".into(),
+            "binding-session".into()
+        )
+    );
+}
+
+#[test]
+fn task_secret_create_common_claim_rejects_stage_deadline_and_clock_rollback() {
+    use crate::secrets::{SecretError, STAGED_LIFETIME_SECONDS};
+
+    let (_dir, store) = fixture();
+    let creator = user();
+    let stage = staged_body(creator.clone());
+    let ids = std::slice::from_ref(&stage.record.context.id);
+    let claim = body_claim(&creator, OPERATION);
+    let writer = store.writer();
+    writes::durable(&writer, |tx| stage_task_secret_in(tx, &stage)).unwrap();
+
+    assert!(matches!(
+        writes::durable(&writer, |tx| {
+            attach_task_secrets_in(
+                tx,
+                ids,
+                &claim,
+                stage.record.created_at + STAGED_LIFETIME_SECONDS,
+            )
+        }),
+        Err(SecretError::Unavailable)
+    ));
+    assert!(writer.secret_clock_observe(1040).unwrap());
+    assert!(matches!(
+        writes::durable(&writer, |tx| {
+            attach_task_secrets_in(tx, ids, &claim, 1030)
+        }),
+        Err(SecretError::ClockRollback)
+    ));
 }

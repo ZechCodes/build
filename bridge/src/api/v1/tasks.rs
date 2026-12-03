@@ -916,6 +916,9 @@ pub struct TaskView {
     /// that dropped them, and `[]` says it carried none.
     #[serde(default)]
     pub attachments: Vec<TaskAttachment>,
+    /// Frozen descriptors on secret-bearing acceptances.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<Vec<crate::thread::MessageSecret>>,
     /// Whether the USER is watching this task — the inbox's flag, not
     /// `trackers`, which is the agents'. Absent means no, so a task nobody
     /// watches says nothing.
@@ -1713,8 +1716,10 @@ fn tasks_create(
     context: Option<&CallContext>,
     params: TasksCreateParams,
 ) -> Result<Answer<TaskAssigned>, ApiError> {
-    refuse_unimplemented_secret_write(app, context, params.secret_write.is_present())?;
     let wire = params.wire();
+    if params.secret_write.is_present() {
+        return answer(Ok(app.defer_task_secret_create(context, wire)?));
+    }
     answer(app.tasks_create(&wire).map(super::deferral_placeholder)).map_err(|error| {
         refine_waiting(
             app,

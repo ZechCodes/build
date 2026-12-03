@@ -1,12 +1,15 @@
 //! Receipt and tracker activity commit together on the existing FULL writer.
-use super::{secrets, Store, StoreError};
+use super::{secrets, ReadConnection, ReadTransaction, Store, StoreError};
 use crate::execution::CallContext;
+use crate::secrets::{SecretError, TaskStageContext, TaskStageTarget};
 use crate::thread::{MessageSecret, MessageSecretScope};
 use crate::tracker::{Actor, Task, TaskComment, TaskEvent};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use secrets::{TaskSecretClaim, TaskSecretCreator, TaskSecretOwner, TaskSecretRecord};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 const MAX_REFS: usize = 10;
 
@@ -215,7 +218,7 @@ impl TaskSecretRequest {
         Ok(())
     }
 
-    fn check_caller(&self) -> Result<(), StoreError> {
+    pub(crate) fn check_caller(&self) -> Result<(), StoreError> {
         if !self.caller.execution_is_live() {
             return Err(StoreError::TaskSecretUnauthorized);
         }
@@ -283,6 +286,41 @@ impl TaskSecretRequest {
         }))
     }
 
+    /// The receipt has already revalidated this opening and project's
+    /// registration on this same writer. Claim the exact new-body stage.
+    pub(crate) fn claim_new_body(
+        &self,
+        tx: &Transaction<'_>,
+        task: &Task,
+    ) -> Result<Vec<TaskSecretRecord>, StoreError> {
+        self.require_create()?;
+        let creator = TaskSecretCreator::DeviceUser {
+            id: self.creator.clone(),
+        };
+        let claim = TaskSecretClaim {
+            device_id: &self.device_id,
+            creator: &creator,
+            operation_id: &self.operation_id,
+            owner: TaskSecretOwner {
+                project_id: &self.project_id,
+                task_id: &task.id,
+                comment_id: None,
+            },
+            stage: TaskStageContext::Task(TaskStageTarget::NewBody {
+                project_id: self.project_id.clone(),
+                draft_id: self.draft_id.clone(),
+            }),
+            first_ordinal: 0,
+        };
+        secrets::attach_task_secrets_in(
+            tx,
+            &self.secret_ids,
+            &claim,
+            time::OffsetDateTime::now_utc().unix_timestamp(),
+        )
+        .map_err(task_claim_store_error)
+    }
+
     fn insert(
         &self,
         tx: &Transaction<'_>,
@@ -333,15 +371,33 @@ fn reference_ids(request: &Value, method: TaskSecretMethod) -> Result<Vec<String
     if ids.len() > MAX_REFS || (ids.is_empty() && method != TaskSecretMethod::Update) {
         return Err(StoreError::TaskSecretInvalid);
     }
+    let mut unique = HashSet::with_capacity(ids.len());
     ids.iter()
         .map(|value| {
             value
                 .as_str()
-                .filter(|id| !id.is_empty())
+                .filter(|id| !id.is_empty() && id.len() <= 128 && unique.insert(*id))
                 .map(str::to_owned)
                 .ok_or(StoreError::TaskSecretInvalid)
         })
         .collect()
+}
+
+fn task_claim_store_error(error: SecretError) -> StoreError {
+    match error {
+        SecretError::Unavailable => StoreError::TaskSecretUnavailable,
+        SecretError::Invalid => StoreError::TaskSecretInvalid,
+        error => secrets::store_error(error),
+    }
+}
+
+impl ReadTransaction<'_> {
+    pub(crate) fn replay_task_secret_write(
+        &self,
+        request: &TaskSecretRequest,
+    ) -> Result<Option<TaskSecretAcceptance>, StoreError> {
+        request.lookup(self.connection())
+    }
 }
 
 impl Store {
@@ -351,9 +407,14 @@ impl Store {
         &self,
         request: &TaskSecretRequest,
     ) -> Result<Option<TaskSecretAcceptance>, StoreError> {
-        let mut connection = self.connection();
-        let tx = connection.transaction()?;
-        request.lookup(&tx)
+        self.task_secret_reader()?
+            .read(|snapshot| snapshot.replay_task_secret_write(request))?
+    }
+
+    pub(crate) fn task_secret_reader(&self) -> Result<ReadConnection, StoreError> {
+        self.read_pool()
+            .try_acquire()
+            .ok_or(StoreError::MutationBusy)
     }
 
     /// Run the observed write and freeze its acceptance in the same transaction.

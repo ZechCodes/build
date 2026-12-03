@@ -184,3 +184,15 @@ ratchet. Eight JS sealed-upload tests and 23 HTTP coverage tests passed.
 The HTTP manifest check verified all 172 routes. The tests-only revision on
 the original base produced the expected two carrier failures and the internal
 sealed-stage failure before the guard and stage writer were implemented.
+
+## Atomic task creation (#1282, slice 5)
+
+**Scoped score 100/100.** Each control earns 20 points.
+
+| Control | Targeted evidence |
+|---|---|
+| The shipping switch refuses an authenticated secret-bearing filing with an assignee on both carriers. | `task_secret_guard_refuses_http_before_side_effects` and `task_secret_guard_refuses_web_rtc_before_side_effects` preserve the request ID and verify zero worker admission, task, assignment, receipt or vault changes. Both carriers still accept ordinary writes. |
+| The internal create accepts only a live device-user opening and a complete secret intent. | `task_secret_guard_typed_handlers_require_device_opening_and_refuse_secret_writes` refuses an absent or ended caller and a partial request. The duplicate ID, wrong draft and wrong target regressions reject the whole filing. |
+| Durable filing and assignment run in that order. | `task_secret_create_commits_two_refs_and_assigns_once_across_reopen` accepts two project descriptors with a file and user assignment. `task_secret_create_defers_assignment_once_with_prerequisites` checks one deferred intent and a conflict for a changed retry. |
+| Receipt preflight stays independent of the tracker writer. | `task_secret_create_off_lock_replay_and_existing_task_preflight_bypass_writer` holds the writer during replay and existing-task preflight. Cold replay retains the task ID, number, descriptors, expiry and assignment state. |
+| Failure has no partial filing, assignment or hint. The committed result and hint expose metadata only. | The injected failures cover the task row, last claim, lifecycle audit and receipt. The project hint regression checks the normal task invalidation, routing IDs and committed revision, plus a quiet exact replay. |

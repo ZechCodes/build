@@ -3831,6 +3831,45 @@ mod tests {
     }
 
     #[test]
+    fn task_secret_mcp_refuses_malformed_references_as_invalid() {
+        for (server, name, target) in [
+            (server(), "create_task", ("title", "Fixture")),
+            (project(), "comment_task", ("task_id", "task-fixture")),
+        ] {
+            let mut valid = json!({
+                "secret_ids": ["sec_00000000-0000-0000-0000-000000000001"],
+                "draft_id": "00000000-0000-0000-0000-000000000002",
+                "operation_id": "00000000-0000-0000-0000-000000000003",
+            });
+            valid[target.0] = json!(target.1);
+            for (field, value) in [
+                ("secret_ids", json!("fixture")),
+                ("secret_ids", json!(["noncanonical"])),
+                ("draft_id", json!(null)),
+                ("draft_id", json!("noncanonical")),
+                ("operation_id", json!(null)),
+                ("operation_id", json!("noncanonical")),
+            ] {
+                let mut arguments = valid.clone();
+                arguments[field] = value;
+                let request = json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": name, "arguments": arguments},
+                });
+                let handled = server.handle_message(&request.to_string());
+                assert!(handled.action.is_none());
+                let reply = parse(&handled.reply.unwrap());
+                assert_eq!(reply["result"]["isError"], true);
+                assert_eq!(
+                    reply["result"]["content"][0]["text"],
+                    "invalid MCP task secret arguments",
+                    "{name} with malformed {field}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn task_secret_mcp_actions_pin_names_surfaces_and_strict_arguments() {
         let args = json!({
             "secret_ids":["sec_00000000-0000-0000-0000-000000000001"],

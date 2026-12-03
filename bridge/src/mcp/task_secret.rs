@@ -103,8 +103,8 @@ fn parse_call(name: &str, mut params: Value) -> Result<BridgeAction, String> {
             .filter_map(|field| args.remove(*field).map(|value| (field.to_string(), value)))
             .collect(),
     ))
-    .map_err(|_| TASK_SECRET_MCP_UNAVAILABLE)?;
-    refs.validate().map_err(|_| TASK_SECRET_MCP_UNAVAILABLE)?;
+    .map_err(|_| INVALID)?;
+    refs.validate()?;
     validate_attachments(&params["arguments"])?;
     let mutation = if name == "create_task" {
         DoneServer::handle_task_tools_call(&Value::Null, name, Some(&params))

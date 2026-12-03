@@ -232,7 +232,7 @@ export function markRoute(route, { automaticReviewOpening = false, preserveHash 
   history.replaceState(taskReviewOpening ? { taskReviewOpening } : null, "", hash);
 }
 
-function routeHashAlreadyStands(hash, preserveHash) {
+export function routeHashAlreadyStands(hash, preserveHash) {
   return location.hash === hash || (preserveHash && hashFromRoute(routeFromHash(location.hash)) === hash);
 }
 

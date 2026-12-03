@@ -77,8 +77,13 @@ function environmentHtml(project, environments) {
   return `<div><dt>Environment</dt><dd><button class="btn mini" type="button" data-settings-environment>${esc(name)}</button></dd></div>`;
 }
 
+function missingProjectHtml({ projectRead, refreshError }) {
+  if (!projectRead) return "";
+  return `<p class="dim">${esc(refreshError || "No saved project settings yet.")}</p>`;
+}
+
 function generalHtml(project, state, rename) {
-  if (!project) return `<p class="dim">${esc(state.refreshError || "No saved project settings yet.")}</p>`;
+  if (!project) return missingProjectHtml(state);
   const label = (state.devices ?? App.devices)?.find(device => device.id === state.deviceId)?.name || state.deviceId;
   return `<section class="project-settings-general" data-patch-key="general" aria-label="Project details">
     ${projectNameHtml(project, state.support?.projectRename === true, rename.pending)}
@@ -200,14 +205,18 @@ export function renderProjectSettings(root, route, context) {
     const project = projectOf(state);
     const content = section === "general" ? generalHtml(project, state, rename)
       : '<p class="dim">This section is coming soon.</p>';
-    retain(frameHtml(route, section, { projectName: project?.name || projectId, returnHash: state.returnHash, content }));
+    const projectName = project?.name || (state.projectRead ? projectId : "Project");
+    retain(frameHtml(route, section, { projectName, returnHash: state.returnHash, content }));
   };
   const rename = manageName(host, context, state, paint, current);
   wireFrame(host, route, state, context, rename);
   paint();
   const records = settingsRecords(state, paint);
   void Promise.all(records.map(record => record.whenPainted())).then(() => {
-    if (current()) return pullProjectSettings(projectId, { deviceId, callRpc: context.rpc, record: records[0] });
+    if (!current()) return;
+    state.projectRead = true;
+    paint();
+    return pullProjectSettings(projectId, { deviceId, callRpc: context.rpc, record: records[0] });
   }).catch(error => {
     state.refreshError = error.message;
     paint();

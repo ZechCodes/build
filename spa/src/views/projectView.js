@@ -9,7 +9,7 @@ import { projectIsArchived } from "../core/archivedProjectModel.js";
 // The toolbar's + creates a workspace; Settings remains at the rail's foot.
 
 import { $ } from "../dom.js";
-import { App, go, markRoute } from "../app.js";
+import { App, go, markRoute, routeHashAlreadyStands } from "../app.js";
 import { esc } from "../core/text.js";
 import { collapseChatOverPage, shellSelection } from "../core/shell.js";
 import { surfaceContext } from "../core/surfaceContext.js";
@@ -39,6 +39,7 @@ import { readWorkspaceSizeSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/w
 import { ICON_PLUS } from "../core/icons.js";
 import { routeProjectKey } from "../core/deviceKey.js";
 import { mountTasksPane } from "../core/trackerTasksPane.js";
+import { hashFromRoute } from "../core/router.js";
 import { statusDotHtml } from "../core/inboxStatusDot.js";
 import "../styles/tasks.css";
 import "../styles/surfaces.css";
@@ -254,7 +255,9 @@ function writeTabHash(state) {
   const route = { ...state.route, tab: state.tab, view: state.view };
   if (state.tab === CHANGES_TAB) Object.assign(route, state.changesRoute);
   state.route = route;
-  markRoute(route, { preserveHash: true });
+  App.route = route;
+  const hash = hashFromRoute(route);
+  if (!routeHashAlreadyStands(hash, true)) history.replaceState(null, "", hash);
   void rememberProjectRailRoute(route);
 }
 

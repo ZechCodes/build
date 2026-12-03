@@ -4,10 +4,70 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use socket2::{Domain, SockAddr, Socket, Type};
+
+use super::{McpSurface, TASK_SECRET_ATTACHMENTS};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_DISCOVERY_REPLY: u64 = 4096;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscoveryReply {
+    surface: String,
+    capabilities: Vec<String>,
+}
+
+/// An older daemon can reject discovery, close the socket or remain silent.
+/// Every failure selects the legacy inventory and denies protected calls.
+pub(super) fn discovers_task_secret_attachments(
+    path: &str,
+    owner: &str,
+    token: &str,
+    surface: McpSurface,
+) -> bool {
+    let request = json!({
+        "task_id": owner,
+        "session_token": token,
+        "discover": TASK_SECRET_ATTACHMENTS,
+    });
+    discovery_reply(path, &request.to_string()).is_some_and(|reply| {
+        reply.surface == surface.as_str()
+            && reply
+                .capabilities
+                .iter()
+                .any(|name| name == TASK_SECRET_ATTACHMENTS)
+    })
+}
+
+fn discovery_reply(path: &str, request: &str) -> Option<DiscoveryReply> {
+    // A full listener backlog must also fall back promptly.
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None).ok()?;
+    socket.set_nonblocking(true).ok()?;
+    socket.connect(&SockAddr::unix(path).ok()?).ok()?;
+    socket.set_nonblocking(false).ok()?;
+    let mut stream = UnixStream::from(socket);
+    stream.set_write_timeout(Some(DISCOVERY_TIMEOUT)).ok()?;
+    write_request(&mut stream, request).ok()?;
+
+    let mut limited = stream.take(MAX_DISCOVERY_REPLY);
+    let started = Instant::now();
+    let reply = read_response(
+        |buffer, timeout| {
+            limited.get_ref().set_read_timeout(Some(timeout))?;
+            limited.read(buffer)
+        },
+        || started.elapsed(),
+        DISCOVERY_TIMEOUT,
+        DISCOVERY_TIMEOUT,
+    )
+    .ok()?;
+    serde_json::from_value(super::daemon_action_result(reply).ok()?).ok()
+}
 
 /// Send one action once and wait on that connection for its tool result.
 /// A read deadline is not a failed action: the daemon may already have applied

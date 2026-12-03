@@ -48,6 +48,9 @@ pub use client::request_daemon;
 /// The protocol version this server advertises when a client omits one.
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 
+pub(crate) const TASK_SECRET_ATTACHMENTS: &str = "tasks.secretAttachments";
+pub(crate) const TASK_SECRET_MCP_UNAVAILABLE: &str = "MCP task secret attachments are unavailable";
+
 /// The agent's claim about how its turn ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -143,6 +146,10 @@ pub struct Handled {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BridgeAction {
+    #[cfg(test)]
+    TaskSecretProbe {
+        topic: String,
+    },
     PostThreadMessage {
         /// Whether the agent keeps working after this post (a progress note)
         /// rather than handing the turn back. See the tool description.
@@ -593,6 +600,8 @@ impl BridgeAction {
             BridgeAction::SetTopic { .. } => "set_topic",
             BridgeAction::SetName { .. } => "set_name",
             BridgeAction::SetWorkspaceName { .. } => "set_workspace_name",
+            #[cfg(test)]
+            BridgeAction::TaskSecretProbe { .. } => "task_secret_probe",
             BridgeAction::CompactSelf { .. } => "compact_self",
             BridgeAction::CompactAgent { .. } => "compact_agent",
             BridgeAction::SetAgentModel { .. } => "set_agent_model",
@@ -665,6 +674,8 @@ impl BridgeAction {
     pub fn surfaces(&self) -> &'static [McpSurface] {
         match self {
             BridgeAction::SetWorkspaceName { .. } => &[McpSurface::Coding],
+            #[cfg(test)]
+            BridgeAction::TaskSecretProbe { .. } => &[McpSurface::Coding, McpSurface::Project],
             BridgeAction::PostThreadMessage { .. }
             | BridgeAction::SearchConversation { .. }
             | BridgeAction::SetTopic { .. }
@@ -741,6 +752,18 @@ impl BridgeAction {
         }
     }
 
+    /// Only typed task-secret mutations use the live capability gate.
+    pub(crate) fn requires_task_secret_attachments(&self) -> bool {
+        #[cfg(test)]
+        {
+            matches!(self, Self::TaskSecretProbe { .. })
+        }
+        #[cfg(not(test))]
+        {
+            false
+        }
+    }
+
     /// Whether a session on `surface` may call this action at all.
     pub fn allowed_on(&self, surface: McpSurface) -> bool {
         self.surfaces().contains(&surface)
@@ -775,6 +798,10 @@ pub enum McpSurface {
 }
 
 impl McpSurface {
+    pub(crate) fn supports_task_secret_attachments(self) -> bool {
+        matches!(self, Self::Coding | Self::Project)
+    }
+
     /// The surface an owner id names. The id itself carries the answer — a
     /// router session's id is prefixed, and so is a project agent's — so the
     /// surface can never disagree with the session it was resolved for.
@@ -1575,6 +1602,11 @@ impl DoneServer {
     /// from the id the session was opened with, so the list a harness is given
     /// and the calls the socket accepts can never be two different answers.
     fn tools(&self) -> Value {
+        self.tools_for_session(false)
+    }
+
+    // This capability will select the task-secret schemas in A3 and A4.
+    fn tools_for_session(&self, _task_secret_attachments: bool) -> Value {
         match self.surface {
             McpSurface::Coding => Self::coding_tools(),
             McpSurface::Router => Self::router_tools(),
@@ -1856,6 +1888,18 @@ impl DoneServer {
 
     /// Handle one newline-delimited JSON-RPC message.
     pub fn handle_message(&self, line: &str) -> Handled {
+        self.handle_message_with_discovery(line, || false)
+    }
+
+    fn task_secret_attachments_available(&self, discover: impl FnOnce() -> bool) -> bool {
+        self.surface.supports_task_secret_attachments() && discover()
+    }
+
+    fn handle_message_with_discovery(
+        &self,
+        line: &str,
+        discover: impl FnOnce() -> bool,
+    ) -> Handled {
         let msg: Value = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(_) => {
@@ -1896,11 +1940,16 @@ impl DoneServer {
                     ..Handled::default()
                 }
             }
-            "tools/list" => Handled {
-                reply: Some(result(id, json!({ "tools": self.tools() }))),
-                report: None,
-                ..Handled::default()
-            },
+            "tools/list" => {
+                let available = self.task_secret_attachments_available(discover);
+                Handled {
+                    reply: Some(result(
+                        id,
+                        json!({ "tools": self.tools_for_session(available) }),
+                    )),
+                    ..Handled::default()
+                }
+            }
             "tools/call" => self.handle_tools_call(id, msg.get("params")),
             _ => Handled {
                 reply: Some(error(id, -32601, "method not found")),
@@ -1915,6 +1964,15 @@ impl DoneServer {
             .and_then(|p| p.get("name"))
             .and_then(Value::as_str)
             .unwrap_or("");
+        #[cfg(test)]
+        if name == "task_secret_probe" {
+            return acted(
+                id,
+                BridgeAction::TaskSecretProbe {
+                    topic: "Protected probe call".into(),
+                },
+            );
+        }
         match self.surface {
             McpSurface::Router => self.handle_router_tools_call(id, name, params),
             McpSurface::Project => Self::handle_project_tools_call(id, name, params),
@@ -2201,20 +2259,81 @@ impl DoneServer {
     pub fn run_stdio(
         &self,
         input: impl BufRead,
+        output: impl Write,
+        on_report: impl FnMut(DoneReport),
+        on_action: impl FnMut(BridgeAction) -> Result<Value, String>,
+    ) -> std::io::Result<()> {
+        self.run_stdio_with_discovery(input, output, on_report, on_action, || false)
+    }
+
+    /// Serve a launched session, negotiating against its daemon socket when
+    /// listing tools and immediately before forwarding any protected action.
+    pub fn run_stdio_with_daemon(
+        &self,
+        input: impl BufRead,
+        output: impl Write,
+        on_report: impl FnMut(DoneReport),
+        socket: Option<&str>,
+        session_token: Option<&str>,
+    ) -> std::io::Result<()> {
+        self.run_stdio_with_discovery(
+            input,
+            output,
+            on_report,
+            |action| {
+                let path = socket.ok_or("Build daemon socket is not configured")?;
+                let request = json!({
+                    "task_id": self.owner_id,
+                    "session_token": session_token,
+                    "request": action,
+                });
+                request_daemon(path, &request.to_string())
+            },
+            || {
+                socket.zip(session_token).is_some_and(|(path, token)| {
+                    client::discovers_task_secret_attachments(
+                        path,
+                        &self.owner_id,
+                        token,
+                        self.surface,
+                    )
+                })
+            },
+        )
+    }
+
+    fn forward_action(
+        &self,
+        action: BridgeAction,
+        forward: impl FnOnce(BridgeAction) -> Result<Value, String>,
+        discover: impl FnOnce() -> bool,
+    ) -> Result<Value, String> {
+        if action.requires_task_secret_attachments()
+            && !self.task_secret_attachments_available(discover)
+        {
+            return Err(TASK_SECRET_MCP_UNAVAILABLE.into());
+        }
+        forward(action)
+    }
+
+    fn run_stdio_with_discovery(
+        &self,
+        input: impl BufRead,
         mut output: impl Write,
         mut on_report: impl FnMut(DoneReport),
         mut on_action: impl FnMut(BridgeAction) -> Result<Value, String>,
+        mut discover: impl FnMut() -> bool,
     ) -> std::io::Result<()> {
         for line in input.lines() {
             let line = line?;
             if line.trim().is_empty() {
                 continue;
             }
-            let handled = self.handle_message(&line);
+            let handled = self.handle_message_with_discovery(&line, &mut discover);
             let mut action_succeeded = true;
             let mut posted_message_id = None;
             if let (Some(id), Some(action)) = (handled.action_id, handled.action) {
-                let reply = match on_action(action) {
+                let reply = match self.forward_action(action, &mut on_action, &mut discover) {
                     Ok(value) => {
                         posted_message_id = value
                             .get("message_id")

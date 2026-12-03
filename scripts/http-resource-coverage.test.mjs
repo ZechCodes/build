@@ -324,7 +324,7 @@ const sourceFingerprintParts = {
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
-  "app.js": ["f383ce49", "58546409", "83a18f9d", "6048ba28", "32284314", "46fb305a", "8f887ded", "359e0b16"],
+  "app.js": ["cb2b2229", "f96ad054", "9ff9bc6b", "565f86b7", "dedb419f", "6991bc11", "1c5e2a36", "53d97aa0"],
   "appState.js": ["7133f08b", "ca8bfbc3", "d77d2960", "e6ce182d", "ecb4a898", "6dbd0056", "dfd70020", "b077675b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.

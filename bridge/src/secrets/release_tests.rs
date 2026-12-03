@@ -1161,21 +1161,24 @@ fn lifecycle_metadata_survives_denial_group_cap_and_retention_without_entering_d
             "synthetic-user",
             &crate::api::v1::secrets::AuditParams {
                 scope: crate::api::v1::secrets::SecretScope {
+                    task_attachments: false,
+                    task_stage: None,
                     environment_id: None,
                     project_id: f.caller.project_id.clone(),
                     stage: Some(expired.context.stage.clone()),
                 },
                 secret_id: expired.context.id.clone(),
-                after: 0,
+                after: Default::default(),
                 limit: 100,
             },
         )
         .unwrap();
     assert_eq!(page.events.len(), 3);
-    assert!(page
-        .events
-        .iter()
-        .all(|event| event.attempt_count == 1 && event.last_occurred_at == event.occurred_at));
+    assert!(page.events.iter().all(|event| matches!(
+        event,
+        crate::api::v1::secrets::AuditEvent::Legacy(event)
+            if event.attempt_count == 1 && event.last_occurred_at == event.occurred_at
+    )));
 }
 
 #[path = "environment_tests.rs"]

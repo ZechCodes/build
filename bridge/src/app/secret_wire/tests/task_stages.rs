@@ -446,3 +446,186 @@ fn task_secret_guard_typed_handlers_require_device_opening_and_refuse_secret_wri
 }
 
 mod task_secret_create;
+
+#[test]
+fn task_secret_guard_refuses_each_lone_write_marker_on_typed_handlers() {
+    let mut f = fixture();
+    let project = f.params["grant"]["project_id"].as_str().unwrap().to_owned();
+    let task = file_task(&mut f, &project);
+    let live = CallContext::detached("live");
+    for (method, ordinary, expected) in [
+        (
+            "tasks.create",
+            json!({"project_id":project,"title":"Protected"}),
+            "invalid_params",
+        ),
+        (
+            "tasks.update",
+            json!({"task_id":task,"body":"Protected"}),
+            "unsupported_feature",
+        ),
+        (
+            "tasks.comment",
+            json!({"task_id":task,"body":"Protected"}),
+            "unsupported_feature",
+        ),
+    ] {
+        for (field, value) in [
+            ("secret_ids", json!([])),
+            ("draft_id", json!(DRAFT)),
+            (
+                "operation_id",
+                json!("33333333-3333-4333-8333-333333333333"),
+            ),
+        ] {
+            assert_lone_typed_marker(&mut f, &live, method, &ordinary, field, value, expected);
+        }
+    }
+    assert_lone_typed_marker(
+        &mut f,
+        &live,
+        "tasks.update",
+        &json!({"task_id":task,"body":"Protected"}),
+        "expected_secret_ids",
+        json!([]),
+        "unsupported_feature",
+    );
+}
+
+fn assert_lone_typed_marker(
+    f: &mut Fixture,
+    caller: &CallContext,
+    method: &str,
+    ordinary: &Value,
+    field: &str,
+    value: Value,
+    expected: &str,
+) {
+    let mut params = ordinary.clone();
+    params[field] = value;
+    let reply = f
+        .app
+        .dispatch_api_with_context(method, &params, Some(caller));
+    assert_eq!(reply.unwrap_err().code(), expected, "{method} {field}");
+}
+
+#[test]
+fn task_metadata_recovers_lost_browser_upload_by_exact_stage_and_request() {
+    use crate::api::v1::secrets::ListParams;
+    let mut f = sealed_fixture();
+    let project = f.params["grant"]["project_id"].as_str().unwrap().to_owned();
+    let task = file_task(&mut f, &project);
+    f.params = task_params(&f, "body", Some(&task));
+    let expected = create(&mut f).unwrap();
+    f.app = f
+        .app
+        .with_secret_vault(f.root.path(), "synthetic-device")
+        .unwrap();
+    let store = f.app.store.as_ref().unwrap().writer();
+    let mut query = json!({
+        "scope":{"project_id":f.params["grant"]["project_id"],"task_attachments":true,
+                 "task_stage":f.params["scope"]},
+        "request_ids":[f.params["request_id"]]
+    });
+    let list = |query: &Value, creator| {
+        let query: ListParams = serde_json::from_value(query.clone()).unwrap();
+        serde_json::to_value(
+            store
+                .secret_metadata_page("synthetic-device", creator, &query)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(list(&query, "device_user")["secrets"], json!([expected]));
+    assert_eq!(list(&query, "other-creator")["secrets"], json!([]));
+    for (field, value) in [
+        ("draft_id", json!(uuid::Uuid::new_v4().to_string())),
+        ("target", json!("comment")),
+        ("task_id", json!("task-00000000000000000000000001")),
+    ] {
+        let mut changed = query.clone();
+        changed["scope"]["task_stage"][field] = value;
+        assert_eq!(list(&changed, "device_user")["secrets"], json!([]));
+    }
+    query["scope"].as_object_mut().unwrap().remove("task_stage");
+    let no_stage: ListParams = serde_json::from_value(query).unwrap();
+    assert!(matches!(
+        store.secret_metadata_page("synthetic-device", "device_user", &no_stage),
+        Err(SecretError::Invalid)
+    ));
+    assert_eq!(blob_count(&f), 1);
+}
+
+#[test]
+fn task_metadata_revoke_commits_receipt_and_audit_before_unlink_and_hint() {
+    use crate::carrier::SessionSender;
+    use crate::changes::{ChangeBus, Kind, Scope, SubscriptionSpec};
+
+    let mut f = sealed_fixture();
+    f.params = task_params(&f, "new_body", None);
+    let accepted = create(&mut f).unwrap();
+    let project = &f.params["scope"]["project_id"];
+    let id = &accepted["secret_id"];
+    f.app.changes = ChangeBus::new(std::time::Duration::ZERO);
+    let (browser, mut updates, key) = SessionSender::observable("task-revoke-project");
+    f.app.changes.subscribe(
+        &browser,
+        SubscriptionSpec {
+            id: "task-revoke".into(),
+            scope: Scope::Entity(project.as_str().unwrap().into()),
+            kinds: [Kind::SecretsChanged].into_iter().collect(),
+            mode: Default::default(),
+            priority: Default::default(),
+        },
+    );
+    let caller = CallContext::detached("live");
+    let params = json!({
+        "scope":{"project_id":project,"task_attachments":true},
+        "secret_id":id,
+        "operation_id":uuid::Uuid::new_v4().to_string(),
+    });
+    let db = database(&f);
+    db.execute_batch(
+        "CREATE TRIGGER fail_task_revoke_receipt BEFORE INSERT ON secret_revocations
+         BEGIN SELECT RAISE(ABORT,'fixture receipt failure'); END;",
+    )
+    .unwrap();
+    let failed = f
+        .app
+        .dispatch_api_with_context("secrets.revoke", &params, Some(&caller));
+    assert_eq!(failed.unwrap_err().message(), "secret_database");
+    assert_eq!(blob_count(&f), 1);
+    assert_eq!(f.app.changes.flush(), 0);
+    let facts: i64 = db
+        .query_row("SELECT count(*) FROM secret_audit", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(facts, 1);
+
+    db.execute_batch("DROP TRIGGER fail_task_revoke_receipt")
+        .unwrap();
+    let result = f
+        .app
+        .dispatch_api_with_context("secrets.revoke", &params, Some(&caller))
+        .unwrap();
+    assert_eq!(result["status"], "revoked");
+    assert_eq!(blob_count(&f), 0);
+    assert_eq!(f.app.changes.flush(), 1);
+    let hint = SessionSender::decrypt_push(&key, &updates.try_recv().unwrap());
+    assert_project_revoke_hint(&hint, project, id, &result["revision"]);
+    assert_eq!(
+        f.app
+            .dispatch_api_with_context("secrets.revoke", &params, Some(&caller))
+            .unwrap(),
+        result
+    );
+    assert_eq!(f.app.changes.flush(), 0);
+}
+
+fn assert_project_revoke_hint(hint: &Value, project: &Value, id: &Value, revision: &Value) {
+    assert_eq!(hint["type"], "secrets.changed");
+    assert_eq!(hint["scope"], "project");
+    assert_eq!(&hint["project_id"], project);
+    assert_eq!(&hint["revision"], revision);
+    assert_eq!(hint["secret_ids"], json!([id]));
+    assert!(hint.get("task_attachments").is_none());
+}

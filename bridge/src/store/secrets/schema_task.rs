@@ -135,6 +135,8 @@ CREATE INDEX IF NOT EXISTS secret_task_bindings_owner
     ON secret_task_bindings(task_id,comment_id,ordinal,secret_id);
 CREATE INDEX IF NOT EXISTS secret_task_bindings_project
     ON secret_task_bindings(project_id,task_id,comment_id,secret_id);
+CREATE INDEX IF NOT EXISTS secret_task_metadata_project
+    ON secret_records(device_id,stage_project_id,id) WHERE stage_kind='task';
 CREATE INDEX IF NOT EXISTS secret_audit_task_project
     ON secret_audit(project_id,sequence) WHERE stage_kind='task';
 

@@ -658,6 +658,8 @@ fn revoke_operation_preserves_expiry_when_only_monotonic_time_advances() {
     clock.mono.store(60, Ordering::SeqCst);
     let params = crate::api::v1::secrets::RevokeParams {
         scope: crate::api::v1::secrets::SecretScope {
+            task_attachments: false,
+            task_stage: None,
             environment_id: None,
             project_id: "synthetic-project".into(),
             stage: None,
@@ -693,6 +695,8 @@ fn revoke_operation_with_a_new_id_does_not_republish_an_existing_tombstone() {
     crate::store::secrets::seed_current_project_for_test(&store, "synthetic-project");
     let mut params = crate::api::v1::secrets::RevokeParams {
         scope: crate::api::v1::secrets::SecretScope {
+            task_attachments: false,
+            task_stage: None,
             environment_id: None,
             project_id: "synthetic-project".into(),
             stage: None,

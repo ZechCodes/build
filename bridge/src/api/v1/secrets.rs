@@ -3,7 +3,7 @@ use super::{Answer, Handler};
 use crate::api::ApiError;
 use crate::app::AppState;
 use crate::execution::CallContext;
-use crate::secrets::{GrantScope, SecretRecord, StageContext, TaskStageContext};
+use crate::secrets::{GrantScope, SecretRecord, SecretStage, StageContext, TaskStageContext};
 use crate::{v1_context_method, v1_methods};
 use serde::{Deserialize, Serialize};
 
@@ -25,10 +25,20 @@ pub struct SecretScope {
     pub environment_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<StageContext>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub task_attachments: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_stage: Option<TaskStageContext>,
 }
 
 impl SecretScope {
     pub fn validate(&self) -> crate::secrets::Result<()> {
+        if self.task_attachments {
+            return self.validate_task_selector();
+        }
+        if self.task_stage.is_some() {
+            return Err(crate::secrets::SecretError::Invalid);
+        }
         let mut fields = match (&*self.project_id, &self.environment_id, &self.stage) {
             ("", Some(environment), None) => vec![environment.as_str()],
             (project, None, _) if !project.is_empty() => vec![project],
@@ -52,6 +62,26 @@ impl SecretScope {
             .iter()
             .any(|field| field.is_empty() || field.len() > 128 || field.contains('\0'))
         {
+            return Err(crate::secrets::SecretError::Invalid);
+        }
+        Ok(())
+    }
+
+    fn validate_task_selector(&self) -> crate::secrets::Result<()> {
+        if self.environment_id.is_some() || self.stage.is_some() {
+            return Err(crate::secrets::SecretError::Invalid);
+        }
+        crate::secrets::validate_text(&self.project_id)?;
+        if let Some(stage) = &self.task_stage {
+            stage.validate(&GrantScope::Project {
+                project_id: self.project_id.clone(),
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_grant_selector(&self) -> crate::secrets::Result<()> {
+        if self.task_stage.is_some() {
             return Err(crate::secrets::SecretError::Invalid);
         }
         Ok(())
@@ -110,9 +140,22 @@ pub struct AuditParams {
     pub scope: SecretScope,
     pub secret_id: String,
     #[serde(default)]
-    pub after: i64,
+    pub after: AuditPosition,
     #[serde(default = "default_limit")]
     pub limit: usize,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum AuditPosition {
+    Legacy(i64),
+    Task(String),
+}
+
+impl Default for AuditPosition {
+    fn default() -> Self {
+        Self::Legacy(0)
+    }
 }
 
 /// Keep the thread and task shapes strict while preserving the common wire
@@ -201,9 +244,37 @@ pub struct MetadataPage {
 
 #[derive(Deserialize, Serialize)]
 pub struct AuditPage {
-    pub events: Vec<crate::secrets::SecretAuditRecord>,
+    pub events: Vec<AuditEvent>,
     pub server_now: i64,
-    pub next: Option<i64>,
+    pub next: Option<AuditPosition>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum AuditEvent {
+    Task(TaskAuditEvent),
+    Legacy(crate::secrets::SecretAuditRecord),
+}
+
+/// Task lifecycle facts carry the authenticated actor and any resolved task
+/// owner. The legacy thread event shape remains byte-compatible.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskAuditEvent {
+    pub sequence: i64,
+    pub secret_id: String,
+    pub project_id: String,
+    pub task_id: Option<String>,
+    pub comment_id: Option<String>,
+    pub actor_kind: String,
+    pub actor_id: String,
+    pub actor_generation: Option<String>,
+    pub actor_incarnation: Option<String>,
+    pub request_id: String,
+    pub occurred_at: i64,
+    pub attempt_count: i64,
+    pub last_occurred_at: i64,
+    pub outcome: String,
 }
 
 fn create(

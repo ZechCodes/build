@@ -97,6 +97,8 @@ impl AppState {
         let project = self.secret_stage_project(stage)?;
         self.refuse_archived_project(&project)?;
         let authority = SecretScope {
+            task_attachments: false,
+            task_stage: None,
             environment_id: None,
             project_id: project.clone(),
             stage: Some(stage.clone()),
@@ -211,11 +213,11 @@ impl AppState {
                 )
                 .map_err(|error| error.to_string())?;
             if created {
-                changes.note_secret_change(serde_json::json!({
-                    "type":crate::changes::SECRETS_CHANGED_EVENT, "scope":"project",
-                    "project_id":project, "revision":staged.record.revision,
-                    "secret_ids":[staged.record.context.id],
-                }));
+                changes.note_task_secret_change(
+                    &project,
+                    &staged.record.context.id,
+                    staged.record.revision,
+                );
             }
             upload_metadata(&staged.record)
         })))
@@ -237,12 +239,19 @@ impl AppState {
             .clone()
             .ok_or_else(|| ApiError::unavailable("secret_unavailable"))?;
         let caller = caller.clone();
+        let changes = Arc::clone(&self.changes);
         self.deferred_work = Some(DeferredWork::External(Box::new(move || {
             if !caller.execution_is_live() {
                 return Err("unauthorized".into());
             }
             let metadata = service
-                .revoke_operation(&creator, &params)
+                .revoke_operation_with_task_hint(&creator, &params, |record| {
+                    changes.note_task_secret_change(
+                        &params.scope.project_id,
+                        &record.secret_id,
+                        record.revision,
+                    );
+                })
                 .map_err(|error| error.to_string())?;
             serde_json::to_value(metadata).map_err(|_| "secret_unavailable".into())
         })));

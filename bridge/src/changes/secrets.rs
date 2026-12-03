@@ -94,6 +94,13 @@ impl ChangeBus {
         }
     }
 
+    pub(crate) fn note_task_secret_change(&self, project: &str, id: &str, revision: i64) {
+        self.note_secret_change(json!({
+            "type":SECRETS_CHANGED_EVENT, "scope":"project", "project_id":project,
+            "revision":revision, "secret_ids":[id],
+        }));
+    }
+
     pub(crate) fn note_secret_change(&self, payload: Value) {
         let events = self.secret_payloads(payload);
         // Environment-shaped hints are withheld from legacy All subscribers.

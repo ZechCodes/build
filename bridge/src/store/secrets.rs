@@ -19,6 +19,7 @@ pub(crate) use read_retries::SecretReadRetries;
 mod records;
 mod retirement;
 mod revoke;
+pub(crate) use revoke::Revocation;
 mod schema;
 mod task;
 mod task_upload;

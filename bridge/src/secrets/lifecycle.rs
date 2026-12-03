@@ -299,6 +299,17 @@ impl SecretService {
         creator: &str,
         params: &crate::api::v1::secrets::RevokeParams,
     ) -> Result<crate::api::v1::secrets::SecretMetadata> {
+        self.revoke_operation_with_task_hint(creator, params, |_| {})
+    }
+
+    pub(crate) fn revoke_operation_with_task_hint(
+        &self,
+        creator: &str,
+        params: &crate::api::v1::secrets::RevokeParams,
+        publish_task_hint: impl FnOnce(&crate::api::v1::secrets::SecretMetadata),
+    ) -> Result<crate::api::v1::secrets::SecretMetadata> {
+        use crate::store::secrets::Revocation;
+
         let mut state = self.state();
         let (response, record) = self.inner.writer.secrets_revoke_operation(
             &self.inner.device_id,
@@ -306,18 +317,28 @@ impl SecretService {
             params,
             |tx, record| {
                 let observation = state.observe_in(tx)?;
-                let expired = state.expired(record, &observation);
+                let expired = match record {
+                    Revocation::Thread(record) => state.expired(record, &observation),
+                    Revocation::Task(task) => state.expired(&task.record, &observation),
+                };
                 Ok((observation.effective_now, expired))
             },
         )?;
-        if let Some(record) = record {
-            self.delete_record(&record, &mut state);
-            self.changed(&record);
+        match record {
+            Some(Revocation::Thread(record)) => {
+                self.delete_record(&record, &mut state);
+                self.changed(&record);
+            }
+            Some(Revocation::Task(task)) => {
+                self.delete_record(&task.record, &mut state);
+                publish_task_hint(&response);
+            }
+            None => {}
         }
         Ok(response)
     }
 
-    fn delete_record(&self, record: &SecretRecord, state: &mut ClockState) -> bool {
+    fn delete_record<S, D>(&self, record: &SecretRecord<S, D>, state: &mut ClockState) -> bool {
         let Ok(vault) = self.vault() else {
             return false;
         };

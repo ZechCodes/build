@@ -1,0 +1,121 @@
+.project-settings-frame {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.project-settings-breadcrumb {
+  display: flex;
+  align-items: baseline;
+  gap: .5rem;
+  padding: .75rem var(--pane-gutter, 16px);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.project-settings-layout {
+  display: grid;
+  grid-template-columns: clamp(9rem, 24%, 14rem) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.project-settings-index,
+.project-settings-detail {
+  min-width: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  padding: var(--pane-gutter, 16px);
+}
+
+.project-settings-index {
+  border-inline-end: 1px solid var(--line);
+}
+
+.project-settings-index nav {
+  display: grid;
+  gap: 4px;
+}
+
+.project-settings-index a {
+  display: block;
+  padding: .6rem .75rem;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.project-settings-index a:hover {
+  background: var(--panel2);
+}
+
+.project-settings-index a[aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.project-settings-frame :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.project-settings-frame h1 {
+  font-size: 1.35rem;
+  margin: 0 0 1rem;
+}
+
+.project-settings-general {
+  max-width: 34rem;
+  overflow-wrap: anywhere;
+}
+
+.project-settings-general dl > div {
+  display: grid;
+  grid-template-columns: minmax(6rem, 1fr) minmax(0, 3fr);
+  align-items: baseline;
+  gap: .75rem;
+  margin-block: .55rem;
+}
+
+.project-settings-general dd {
+  margin: 0;
+}
+
+.project-settings-general button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.project-settings-index h1,
+.project-settings-index-link {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .project-settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .project-settings-index {
+    border: 0;
+  }
+
+  .project-settings-index h1,
+  .project-settings-index-link {
+    display: block;
+  }
+
+  .project-settings-index-link {
+    width: fit-content;
+    margin-bottom: .8rem;
+  }
+
+  [data-settings-mode="index"] .project-settings-detail,
+  [data-settings-mode="detail"] .project-settings-index {
+    display: none;
+  }
+}

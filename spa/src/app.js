@@ -1,7 +1,7 @@
 // App shell: shared state, the hash router wiring, and render dispatch.
 
 import { $ } from "./dom.js";
-import { routeFromHash, hashFromRoute, takePushOpenMark, withDeviceOrResolve } from "./core/router.js";
+import { routeFromHash, hashFromRoute, routeHashAlreadyStands, takePushOpenMark, withDeviceOrResolve } from "./core/router.js";
 import { renderInbox } from "./views/inbox.js";
 import { renderBranch } from "./views/branchView.js";
 import { renderWorkspace } from "./views/workspaceView.js";
@@ -24,6 +24,11 @@ import { resetNavigationVisits } from "./core/navigationVisits.js";
 import { routeChanged } from "./core/cacheSync.js";
 import { canAnswer, contextFor, deviceContextIdentity, onDeviceStateChanged, resetDeviceContexts } from "./core/deviceContexts.js";
 import { notifyNavigationCommitted } from "./core/navigationLifetime.js";
+import { isProjectSettings } from "./core/projectSettingsRoute.js";
+import {
+  focusProjectSettingsHeading, focusProjectSettingsSection, restoreProjectSettingsTrigger,
+  sameProjectSettings, writeProjectSettingsHistory,
+} from "./core/projectSettingsHistory.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
 export { App } from "./appState.js";
 import { forgetHomeFollow, forgetRendezvousSockets, forgetSecurityStops } from "./connection.js";
@@ -69,6 +74,7 @@ export function resetApplication() {
   void resetWriteOperationRuntime().then(() => wipePendingOperations()).catch(() => {});
   resetUiWriters();
   resetNavigationVisits();
+  if (isProjectSettings(mountedRoute)) unmountView();
   trackBridgeUpdateDevices([]);
   settingsReturnRoute = { name: "inbox" };
   modalDispose?.();
@@ -154,7 +160,14 @@ function standOn(route) {
 function applyRoute(route, { newEntry = false, automaticReviewOpening = false } = {}) {
   App.routeLeaveGuard = null;
   notifyNavigationCommitted();
+  const previous = App.route;
   const hash = standOn(route);
+  if (isProjectSettings(route)) {
+    writeProjectSettingsHistory(previous, route, hash);
+    acceptedHash = null;
+    renderProjectSettingsNavigation();
+    return;
+  }
   // Promotion from a workspace task to its default review keeps the current
   // entry a plain visit. A copied URL carries only the saved review target.
   if (automaticReviewOpening) {
@@ -174,6 +187,15 @@ function applyRoute(route, { newEntry = false, automaticReviewOpening = false } 
     acceptedHash = null;
     render();
   }
+}
+
+function renderProjectSettingsNavigation() {
+  const standing = App.route;
+  queueMicrotask(() => {
+    if (App.gated || App.route !== standing) return;
+    render();
+    focusProjectSettingsHeading();
+  });
 }
 
 /** Selection checks run synchronously at the commit boundary, after any leave
@@ -203,10 +225,11 @@ export function go(route, options) {
  * it again around the same tab, refetching everything it already holds and
  * losing the reader's place in it.
  */
-export function markRoute(route, { automaticReviewOpening = false } = {}) {
+export function markRoute(route, { automaticReviewOpening = false, preserveHash = false } = {}) {
   const hash = standOn(route);
   const taskReviewOpening = automaticReviewOpening ? hash : undefined;
-  if (location.hash === hash && history.state?.taskReviewOpening === taskReviewOpening) return;
+  if (history.state?.taskReviewOpening === taskReviewOpening
+    && (preserveHash ? routeHashAlreadyStands(location.hash, hash) : location.hash === hash)) return;
   history.replaceState(taskReviewOpening ? { taskReviewOpening } : null, "", hash);
 }
 
@@ -225,6 +248,11 @@ function readRoute() {
     history.replaceState(null, "", hash);
   }
   const route = routeFromHash(hash);
+  const settings = route.name === "resolve" ? route.route : route;
+  if (isProjectSettings(settings) && settings.section) {
+    const canonical = hashFromRoute(settings);
+    if (canonical !== hash) history.replaceState(history.state, "", canonical);
+  }
   if (route.term) markConsoleTerminal(route.term);
   return route;
 }
@@ -268,9 +296,23 @@ export function initRouter() {
     }
     notifyNavigationCommitted();
     App.viewingContext.clear();
+    const previous = App.route;
     App.route = readRoute();
-    if (!App.gated) render();
+    if (!App.gated) void renderHashChange(previous);
   });
+}
+
+async function renderHashChange(previous) {
+  const route = App.route;
+  if (!isProjectSettings(previous)) return render();
+  const hash = location.hash;
+  await render();
+  if (location.hash !== hash) return;
+  if (sameProjectSettings(previous, route)) {
+    if (route.section) focusProjectSettingsHeading();
+    else focusProjectSettingsSection(previous.section);
+  }
+  else if (!isProjectSettings(route)) restoreProjectSettingsTrigger(hash);
 }
 
 function followRouteLink(event) {
@@ -280,7 +322,8 @@ function followRouteLink(event) {
   const hash = routeLinkHash(link);
   if (!hash) return;
   event.preventDefault();
-  void go(routeFromHash(hash));
+  const route = routeFromHash(hash);
+  void go(isProjectSettings(route.route) ? route.route : route);
 }
 
 function routeLinkHash(link) {
@@ -468,7 +511,7 @@ export function render() {
   // Unless its machine was retired while the modal was open (#171): the page
   // under it stands over a context the registry has let go of.
   if (closeSettings() && routeIsStanding()) return;
-  renderPage();
+  return renderPage();
 }
 
 function renderPage() {
@@ -487,9 +530,10 @@ function renderPage() {
   $("#root").className = "";
   mountedRoute = { ...App.route };
   mountedIdentity = deviceContextIdentity(App.route.deviceId);
-  (VIEWS[App.route.name] || renderInbox)();
+  const mounted = (VIEWS[App.route.name] || renderInbox)();
   disposeFocus = mountFocusMemory($("#root"), hashFromRoute(App.route), {
     deviceId: App.route.deviceId || "",
     entityId: App.route.workspaceId || App.route.branchId || App.route.projectId || App.route.id || "",
   });
+  return mounted;
 }

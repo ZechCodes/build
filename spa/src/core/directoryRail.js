@@ -104,11 +104,12 @@ function writeSidebarCollapsed(collapsed, storage) {
  *  escaped — an SVG constant from core/icons.js, resolved at build time and
  *  never user data. */
 export function directoryRailHtml(tabs, active) {
+  const focusTab = tabs.find(tab => tab.id === active) || tabs[0];
   return tabs
     .map((tab) => {
       const selected = tab.id === active;
       const badge = tab.badge ? '<span class="badge dirtab-count"></span>' : "";
-      return `<button class="dirtab${selected ? " active" : ""}" type="button" role="tab" data-tab="${esc(tab.id)}" title="${esc(tab.label)}" aria-label="${esc(tab.label)}" aria-selected="${selected}" tabindex="${selected ? 0 : -1}">${tab.icon}${badge}</button>`;
+      return `<button class="dirtab${selected ? " active" : ""}" type="button" role="tab" data-tab="${esc(tab.id)}" title="${esc(tab.label)}" aria-label="${esc(tab.label)}" aria-selected="${selected}" tabindex="${tab === focusTab ? 0 : -1}">${tab.icon}${badge}</button>`;
     })
     .join("");
 }

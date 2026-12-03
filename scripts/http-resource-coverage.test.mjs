@@ -318,13 +318,13 @@ const sourceFingerprintParts = {
   "core/archivedProjectView.js": ["3752fb0a", "1bd74b83", "477027f9", "0caa3694", "75e564ba", "74d7a7f2", "668502e2", "c6f97911"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
-  "sheets/environmentSettings.js": ["8c110d93", "b1b82323", "bde889d5", "0220fd18", "93ffd69d", "63c78c3c", "9f00ae03", "4b67f34b"],
-  "sheets/projectGeneral.js": ["d34bb752", "ee9b47e6", "694ab071", "f884c386", "35e8c056", "510aefbd", "8b21b94d", "543ddabb"],
+  "sheets/environmentSettings.js": ["67bcc50d", "30bdcebe", "af861ef6", "64c49808", "5bdd3c7a", "7630f579", "058605e3", "bb749717"],
+  "sheets/projectGeneral.js": ["b0fe8ee1", "43c52611", "e3f4339d", "743a7fbe", "8fb6846b", "ca1c135a", "3aa52881", "c4d0d095"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
-  "app.js": ["75947742", "a81cd7f8", "ad38747c", "c0c82118", "839d27ad", "7733e07f", "4761cbb0", "acf20d55"],
+  "app.js": ["f383ce49", "58546409", "83a18f9d", "6048ba28", "32284314", "46fb305a", "8f887ded", "359e0b16"],
   "appState.js": ["7133f08b", "ca8bfbc3", "d77d2960", "e6ce182d", "ecb4a898", "6dbd0056", "dfd70020", "b077675b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
@@ -382,7 +382,7 @@ const sourceFingerprintParts = {
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
   "core/deviceContexts.js": ["1d780dd9", "d55ad7a9", "83325404", "44a99358", "26bebd68", "59bccdcd", "2ab033fc", "1c82c510"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
-  "core/directoryRail.js": ["98080c38", "f2152285", "3e025868", "10652120", "d12c8ead", "cfa571c6", "6c3476c8", "b6b56ef2"],
+  "core/directoryRail.js": ["e4a48410", "eea87bcc", "869d33ae", "610d7b75", "4b7106f0", "299ac866", "3af02dde", "e1a2f27c"],
   "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
   "core/fileDownload.js": ["e53778d8", "5f5c1cd3", "b3911bd3", "f6077ecf", "e0ca80d7", "a7c15c52", "6a9e47fb", "0a3df067"],
   "core/filesUploadActions.js": ["72ef10e6", "10f4e66d", "ded89a47", "f87d5613", "04552a89", "b07cd18c", "e5d0e144", "7e577de7"],
@@ -528,7 +528,7 @@ const sourceFingerprintParts = {
   // Retired-frame picker cleanup and committed navigation release only the project settings opening.
   // #1100 review: confirmation follows the saved delete mode and offers only available archive guidance.
   // #1100 gate follow-up: retain Danger zone for archive-only devices while keeping delete hidden.
-  "sheets/projectSettings.js": ["9f75f155", "73be4046", "dbee5c6b", "3865ce6f", "c5fe8480", "ed266e46", "8adeaf72", "4aad204a"],
+  "sheets/projectSettings.js": ["8e553bb8", "936363f0", "81760032", "9172f153", "d9316523", "bf0f1019", "f5b356f3", "a335d7bf"],
   "sheets/projectSources.js": ["a4f6f7f3", "6723c41a", "55fe0d44", "f6523ec9", "aafc77c8", "59c72d97", "0fe7e644", "87974ebe"],
   // #1065: sheet-owned in-flight state blocks duplicate Sync requests; the accepted callback, RPC method and selectors are unchanged.
   "sheets/sourceSyncControls.js": ["8f215033", "417602bf", "3912d17f", "203c35ff", "25b65bcb", "29ee8bd5", "fbb9c91d", "6b1c51fe"],
@@ -548,7 +548,7 @@ const sourceFingerprintParts = {
   "views/environmentsSettings.js": ["07c1f878", "bce66ccf", "0dda0ac9", "06fbd53e", "068b7ebc", "6f8dc395", "748efa1b", "6da5ef2d"],
   "views/files.js": ["211db034", "020a43d8", "de3dddd8", "de31eb4f", "7f8b2079", "ebe23947", "db165614", "20007ec3"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
-  "views/projectView.js": ["24538ac1", "a6a75ad3", "665099d8", "839998b0", "79a97193", "5e755b82", "4be8f527", "d1b8c73d"],
+  "views/projectView.js": ["161f3941", "414da8ea", "7a9ee081", "402deba5", "a55cd2d4", "c92a563e", "3baaa583", "b2b40065"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   "views/taskView.js": ["4b923ba1", "b951cd49", "cf886160", "2afd333d", "dd7b61bc", "40dbcdfb", "19494b00", "6f15dd58"],
   "views/workspaceView.js": ["c231dfe4", "25b9827f", "76205401", "d45022da", "20df0c39", "527894af", "d602f675", "5d5d8401"],
@@ -570,6 +570,8 @@ const sourceFingerprintParts = {
   // #1100 review: read the saved mode for confirmation; clear only the completed local attempt after cache publication.
   // #1100 gate follow-up: device caller preflight preserves away refusals on frozen params.
   "core/settingsDeletion.js": ["fbeb1c59", "62e9281d", "38b24d73", "14b4040f", "ffb3d14c", "bf61ce72", "9c3ed0d1", "753f5ab7"],
+  // #1315: the routed view and legacy sheet share the existing fenced project.list pull.
+  "core/settingsRecords.js": ["e2c6007d", "763773f1", "3407d7e3", "b2e06cfa", "06a5966a", "7f18bc11", "24c5c219", "c4333033"],
 };
 const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintParts)
   .map(([file, parts]) => [file, parts.join("")]));

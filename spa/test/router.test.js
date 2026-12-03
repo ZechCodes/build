@@ -934,3 +934,18 @@ describe("commit file diff routes", () => {
     expect(routeFromHash(`${base}?commit=abcd&path=a.js&side=wrong&line=-1`)).toEqual({ name: "workspace", deviceId: "d", projectId: "p", workspaceId: "w", tab: "changes", commit: "abcd", path: "a.js" });
   });
 });
+
+describe("project settings links", () => {
+  it.each(["one / desk", "two / desk"])("round-trips a section on %s without conflating equal project IDs", (deviceId) => {
+    const route = { name: "project", deviceId, projectId: "same / project", tab: "settings", section: "secrets", agent: "agent/1" };
+    const hash = hashFromRoute(route);
+    expect(hash).toBe(`#/device/${encodeURIComponent(deviceId)}/project/same%20%2F%20project/settings/secrets?agent=agent%2F1`);
+    expect(routeFromHash(hash)).toEqual(route);
+  });
+
+  it("keeps bare settings as the index URL and normalizes unknown sections to General", () => {
+    const root = "#/device/d/project/p/settings";
+    expect(routeFromHash(root)).toEqual({ name: "project", deviceId: "d", projectId: "p", tab: "settings" });
+    expect(hashFromRoute(routeFromHash(`${root}/constructor`))).toBe(`${root}/general`);
+  });
+});

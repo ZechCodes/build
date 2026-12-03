@@ -177,18 +177,28 @@ fn task_grant_retirement_sweeps_browser_stage_and_attached_private_grant() {
 }
 
 #[test]
-fn task_grant_retirement_canonical_project_includes_unbound_stages() {
+fn task_grant_retirement_canonical_project_unlinks_staged_and_bound_blobs() {
     let f = Fixture::new();
     let staged = f
         .service
         .seed_task_grant_for_test(&f.store, PROJECT, None, browser());
+    let bound = attached(&f, &task(&f), browser());
     let sibling =
         f.service
             .seed_task_grant_for_test(&f.store, "synthetic-other-project", None, browser());
+    let vault = f._dir.path().join("secrets");
+    for id in [&staged, &bound, &sibling] {
+        assert!(vault.join(id).is_file());
+    }
+
     let writer = f.store.writer();
     writer.secrets_retire_project(PROJECT).unwrap();
-    let saved = writer.task_secret_record(&staged).unwrap().unwrap().record;
-    assert_eq!(saved.revocation_reason.as_deref(), Some("revoked"));
+    for id in [&staged, &bound] {
+        let saved = writer.task_secret_record(id).unwrap().unwrap().record;
+        assert_eq!(saved.revocation_reason.as_deref(), Some("revoked"));
+        assert!(!saved.blob_present);
+        assert!(!vault.join(id).exists());
+    }
     assert!(writer
         .task_secret_record(&sibling)
         .unwrap()
@@ -196,6 +206,7 @@ fn task_grant_retirement_canonical_project_includes_unbound_stages() {
         .record
         .revoked_at
         .is_none());
+    assert!(vault.join(&sibling).is_file());
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use super::retirement::ProjectTaskRetirement;
 use super::{attach, attach_in, records, retirement};
 use crate::secrets::{
     GrantScope, Result, SecretContext, SecretError, SecretRecord, SecretStage, MAX_RETAINED_BLOBS,
@@ -119,11 +120,7 @@ impl StoreWriter {
 
     /// Retire project grants before committing removal of its external config.
     pub fn secrets_retire_project(&self, project_id: &str) -> Result<()> {
-        let tasks = self.retire_project_secrets(project_id, false)?;
-        for task in &tasks {
-            self.notify_task_secret_record(task);
-        }
-        Ok(())
+        self.retire_project_secrets(project_id, ProjectTaskRetirement::All)
     }
 
     pub(crate) fn secrets_retire_project_before_deletion(
@@ -131,21 +128,25 @@ impl StoreWriter {
         project_id: &str,
         deleting_history: bool,
     ) -> Result<()> {
-        let tasks = self.retire_project_secrets(project_id, deleting_history)?;
-        self.finish_task_secret_retirements(&tasks);
-        Ok(())
+        let task_retirement = if deleting_history {
+            ProjectTaskRetirement::UnboundOnly
+        } else {
+            ProjectTaskRetirement::All
+        };
+        self.retire_project_secrets(project_id, task_retirement)
     }
 
     fn retire_project_secrets(
         &self,
         project_id: &str,
-        deleting_history: bool,
-    ) -> Result<Vec<super::TaskSecretRecord>> {
+        task_retirement: ProjectTaskRetirement,
+    ) -> Result<()> {
         let (threads, tasks) = durable(self, |tx| {
-            retirement::retire_project_in(tx, project_id, deleting_history)
+            retirement::retire_project_in(tx, project_id, task_retirement)
         })?;
         self.notify_secret_records(&threads);
-        Ok(tasks)
+        self.finish_task_secret_retirements(&tasks);
+        Ok(())
     }
 
     pub fn secrets_retire_environment(&self, environment_id: &str) -> Result<()> {

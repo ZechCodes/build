@@ -460,6 +460,31 @@ impl SourceTree {
         scan
     }
 
+    fn scan_files(&self, files: &[PathBuf]) -> Vec<FileScan> {
+        let workers = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .min(4);
+        if workers == 1 || files.len() < 64 {
+            return files.iter().map(|file| self.scan(file)).collect();
+        }
+
+        // The scans are independent. Join batches in source order so the
+        // closure and its diagnostics see the same input as the serial scan.
+        std::thread::scope(|scope| {
+            let batches: Vec<_> = files
+                .chunks(files.len().div_ceil(workers))
+                .map(|batch| {
+                    scope
+                        .spawn(move || batch.iter().map(|file| self.scan(file)).collect::<Vec<_>>())
+                })
+                .collect();
+            batches
+                .into_iter()
+                .flat_map(|batch| batch.join().expect("relay source scan failed"))
+                .collect()
+        })
+    }
+
     fn relay_closure(&self) -> Result<BTreeSet<String>, Vec<String>> {
         let mut walk = Walk::new(self);
         walk.run();
@@ -548,13 +573,15 @@ impl<'a> Walk<'a> {
         let mut every_file = Vec::new();
         collect_rust_files(&self.tree.src, &mut every_file);
         every_file.sort();
-        for file in every_file {
-            if self.scan(&file).inner_macro_use {
+        let scans = self.tree.scan_files(&every_file);
+        for (file, scan) in every_file.into_iter().zip(scans) {
+            if scan.inner_macro_use {
                 let at = self.relative(&file);
                 self.errors.push(format!(
                     "{at}: `#![macro_use]` makes macros callable by a bare name the walk cannot follow"
                 ));
             }
+            self.scans.insert(file, scan);
         }
     }
 

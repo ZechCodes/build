@@ -22,7 +22,7 @@ impl SecretService {
         }
         require_live(caller)?;
         let digest = format!("{:x}", Sha256::digest(sealed.as_bytes()));
-        let preflight = || {
+        let preflight = || -> Result<Option<TaskSecretRecord>> {
             let replay = self
                 .inner
                 .writer

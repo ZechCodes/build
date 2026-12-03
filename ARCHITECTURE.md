@@ -93,6 +93,8 @@ the relay binary `bridge/src/bin/relay.rs`.
 | --- | --- |
 | `serve` (default) | runs the daemon |
 | `secrets get --id <id> [--env <channel>]` | reads a value from the private release socket using only launch-supplied `BRIDGE_SECRET_*` context; exact stdout bytes, fixed stderr errors |
+| `secrets stage-task --env <channel> --stdin --target <target> --draft-id <uuid> --request-id <uuid> --name <name>` | sends a bounded stdin value after `ready` on the purpose-specific staging socket. Existing targets require `--task-id`, and `--ttl-seconds` is optional. Stdout is tagged metadata. Exit 0 means `staged`, and exit 3 means `already_staged`. |
+| `secrets stage-status --env <channel> --request-id <uuid>` | looks up task-stage metadata and state using the current staging authority. Exit 0 reports `stage_status`. |
 | `mcp --task <owner>` | the stdio MCP server an agent's harness launches (`mcp_stdio`) |
 | `pair` | device-initiated pairing: prints a code, the short fingerprint and an approve link (`<web>/app/#/pair/<code>`), all within 80 columns, and waits for approval in Build (`bridge/src/pairing.rs`); an identity stored as approved that the api's status answer reports `revoked` or `unknown` (or, from an older api, just not approved) is renamed to `identity.json.retired-<device id>` and a new identity is paired in its place, when that answer comes from the api that approved it (`approved_by` in the identity file, recorded only when a pairing through that api completes, else the default api; urls compared by scheme, host and effective port) or `pair --retire` says so; another api's answer ends `pair` with the identity untouched and exit status 3, which `install.sh` answers with `pair --retire` |
 | `install-service` / `uninstall-service` | systemd user unit or launchd agent (`bridge/src/service/`); both gate on the same status answer as `pair`, and uninstalling keeps the identity file and says so |
@@ -187,8 +189,9 @@ The installer, management deploy/rollback and self-update install the embedded
 `bridge/runtime/buildctl` launcher at `<bin>/.build-runtime/buildctl`. Agent
 launches prepend only that private directory, after recognizing the Build
 wrapper; ordinary terminal PATH and global `buildctl` remain untouched. A
-foreign runtime destination is skipped with a warning. The launcher forwards `buildctl --env <channel> secrets get --id
-<id>` to `../build-bridge` without a checkout or language runtime. The
+foreign runtime destination is skipped with a warning. The launcher forwards
+`buildctl --env <channel> secrets get`, `stage-task` and `stage-status` to
+`../build-bridge` without a checkout or language runtime. The
 repository management facade execs the launch-supplied absolute
 `BRIDGE_SECRET_BRIDGE` and retains its production management restrictions.
 
@@ -198,9 +201,18 @@ context, checks any explicit environment against that channel, sends one bounded
 request, buffers at most 16 KiB under an absolute I/O deadline, and writes exact
 value bytes with no added newline. Diagnostics use a fixed error allowlist.
 Values are intentionally visible to stdout consumers and their transcripts.
+Task staging matches the explicit channel and uses only the issued stage socket
+and stage token. The CLI reads up to 16 KiB plus one overflow byte directly
+from stdin into wipeable memory, then sends a bounded header. It sends the
+value after `ready` and half-closes the write side. Both stdin acquisition and
+socket exchange have absolute six-second budgets. Status reads only the
+scoped request UUID and can reconcile a lost reply. Stage and status emit one
+validated metadata line on success and fixed diagnostics on failure. See
+[private agent task staging](#private-agent-task-staging-1291) for server-side
+admission, framing and quotas.
 Codex extends the user's effective shell policy, preserving inheritance,
-custom settings and filters while restoring only the six dedicated secret
-variables. Runtime PATH enters the harness environment, not the policy set.
+custom settings and filters while restoring the six release variables and the
+two stage variables when issued. Runtime PATH enters the harness environment, not the policy set.
 Secret setup is optional: home/probe/profile failures keep Codex launchable,
 with no secret environment, overlay or injected runtime PATH, and one fixed
 reason warning. The TUI uses a unique 0600 profile under CODEX_HOME, removed
@@ -3871,6 +3883,13 @@ one reset; cancelling the chooser keeps the conversation. Detail and compact
 settings are retained, and the empty conversation opens in the same place.
 
 ### MCP tools
+
+When task secret attachments are enabled, an agent's local producer feeds
+`buildctl --env <channel> secrets stage-task` via stdin. Staging and status
+use the private runtime socket. The agent passes the resulting staged ID and
+draft metadata to the authorized tracker tool over the separately authenticated
+MCP session. The rollout gate controls task stage admission and the compatible
+MCP tool surface.
 
 Coding agents have `set_workspace_name`, taking only `name`, for their own
 workspace when its creator left the name blank. It collapses whitespace and

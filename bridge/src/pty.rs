@@ -297,8 +297,8 @@ pub struct PtySession {
     master: Mutex<Box<dyn MasterPty + Send>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     /// The output broadcast sender, dropped by the reader thread at PTY EOF so
-    /// every subscriber observes `Closed` when the child exits — even while the
-    /// session itself is still held (the keyed-terminal pumps key off this).
+    /// subscribers observe `Closed` after draining queued output, even while
+    /// the session itself is still held.
     output_tx: Arc<Mutex<Option<broadcast::Sender<Vec<u8>>>>>,
     last_activity: Arc<Mutex<Instant>>,
     /// Set by the reader pump when the child enables bracketed-paste mode — the
@@ -381,6 +381,17 @@ impl PtySession {
         Self::spawn_placed(spec, cwd, size, ChildPlacement::current())
     }
 
+    /// Spawn with the screen pump's receiver already subscribed when the PTY
+    /// reader starts. It can drain startup bytes even if the child exits before
+    /// the screen is published.
+    pub(crate) fn spawn_with_output(
+        spec: &HarnessSpec,
+        cwd: Option<PathBuf>,
+        size: PtySize,
+    ) -> Result<(Self, broadcast::Receiver<Vec<u8>>), HarnessError> {
+        Self::spawn_placed_with_output(spec, cwd, size, ChildPlacement::current())
+    }
+
     /// [`spawn`](Self::spawn) under an explicit placement — the seam the tests
     /// use to prove the scoped path and its fallback without touching the
     /// process-wide choice.
@@ -390,6 +401,15 @@ impl PtySession {
         size: PtySize,
         placement: ChildPlacement,
     ) -> Result<PtySession, HarnessError> {
+        Self::spawn_placed_with_output(spec, cwd, size, placement).map(|(session, _)| session)
+    }
+
+    fn spawn_placed_with_output(
+        spec: &HarnessSpec,
+        cwd: Option<PathBuf>,
+        size: PtySize,
+        placement: ChildPlacement,
+    ) -> Result<(Self, broadcast::Receiver<Vec<u8>>), HarnessError> {
         if let Some(path) = spec.compaction_sidecar.as_ref() {
             prepare_observation_log(path, false)?;
         }
@@ -415,15 +435,15 @@ impl PtySession {
             .take_writer()
             .map_err(|e| HarnessError::Session(e.to_string()))?;
 
-        let (sender, _) = broadcast::channel(1024);
+        let (sender, output_rx) = broadcast::channel(1024);
         let output_tx = Arc::new(Mutex::new(Some(sender.clone())));
         let last_activity = Arc::new(Mutex::new(Instant::now()));
         let accepts_paste = Arc::new(AtomicBool::new(false));
 
         // Blocking reader pump: forward chunks and stamp activity. A dropped
         // receiver is fine (broadcast lag/closed is not fatal to the pump). At
-        // EOF the thread drops BOTH senders (the slot's and its own), so every
-        // subscriber sees `Closed` the moment the child exits.
+        // EOF the thread drops both senders (the slot's and its own), so
+        // subscribers see `Closed` after the last queued chunk.
         {
             let output_slot = Arc::clone(&output_tx);
             let last_activity = Arc::clone(&last_activity);
@@ -490,7 +510,7 @@ impl PtySession {
                 }
             });
         }
-        Ok(session)
+        Ok((session, output_rx))
     }
 
     /// Hand this session its launch-known or transcript-located conversation

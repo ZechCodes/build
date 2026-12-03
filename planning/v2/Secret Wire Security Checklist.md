@@ -219,8 +219,9 @@ The additional filters passed nine task-secret store tests and five task
 precondition, placement and API error tests. The `api_contract`,
 `complexity_ratchet` and `pi_extension` integration suites passed 78, two
 and 26 tests respectively. Each command exited zero. Strict Clippy
-(`--lib --tests -- -D warnings`) passed, and Semgrep reported zero findings
-across the 20 changed Rust files.
+(`--all-targets -- -D warnings`) passed, and Semgrep reported zero findings
+across the 20 changed Rust files. The `stale_secret_refs` wire pin passed
+38 SPA contract tests and 23 HTTP resource coverage tests.
 
 ## Task metadata selectors (#1281, slice 4b)
 

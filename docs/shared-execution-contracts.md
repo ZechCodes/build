@@ -425,7 +425,7 @@ extend `ApiError` incidentally or classify new errors by matching strings.
 | Bad HTTP body/media/size | 400 / 415 / 413 before execution | Adapter's frame/chunk limits; no handler effect |
 | `invalid_params`, `unknown_method` | 400, existing JSON error body | Existing ApiError body; preserve named unsupported method |
 | `not_found` after authorized resolution | 404 | Same ApiError body |
-| `already_exists`, `locked`, `conflict`, `stale_version`, `stale_body` | 409 | Same code/details; no automatic mutation retry |
+| `already_exists`, `locked`, `conflict`, `stale_version`, `stale_body`, `stale_secret_refs` | 409 | Same code/details; no automatic mutation retry |
 | `busy` from an existing eligible gate | 503, optional Retry-After | Existing `retryable:true`; SQL/I/O queue capacity still parks |
 | `unavailable`, `unsupported_version` | 503 / 426 | Existing nonretryable code with structured reason |
 | `internal` | 500, redacted message | Same typed error; retain diagnostic correlation internally |

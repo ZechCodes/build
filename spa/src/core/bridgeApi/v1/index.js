@@ -45,6 +45,7 @@ export const ERROR_CODES = Object.freeze([
   "conflict",
   "stale_version",
   "stale_body",
+  "stale_secret_refs",
   "unavailable",
   "busy",
   "unsupported_version",

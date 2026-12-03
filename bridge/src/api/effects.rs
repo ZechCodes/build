@@ -31,6 +31,7 @@ pub const SQL_READ_METHODS: &[&str] = &[
     "tasks.lookup",
     "tasks.filterChoices",
     "tasks.get",
+    "tasks.secretDetail",
     "tasks.waiting_on.blocks",
 ];
 
@@ -309,6 +310,8 @@ mod tests {
         assert_eq!(registered, classified, "audit new or removed RPC entries");
         assert_eq!(effect("made.up"), None);
         assert_eq!(requires_write_scope("tasks.lookup"), Some(false));
+        assert_eq!(effect("tasks.secretDetail"), Some(Effect::SqlRead));
+        assert_eq!(requires_write_scope("tasks.secretDetail"), Some(false));
         assert_eq!(requires_write_scope("settings.set"), Some(true));
         assert_eq!(requires_write_scope("made.up"), None);
     }

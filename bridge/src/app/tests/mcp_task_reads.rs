@@ -20,6 +20,7 @@ mod paging;
 mod races;
 mod reset_retirement;
 mod roster_observations;
+mod secret_detail;
 mod snapshot_reads;
 mod sql_isolation;
 

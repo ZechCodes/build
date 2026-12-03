@@ -101,7 +101,7 @@ fn retired_legacy_writes_keep_http_routes_for_structured_refusals() {
             "missing compatibility route {method}"
         );
     }
-    assert_eq!(manifest["operations"].as_array().unwrap().len(), 172);
+    assert_eq!(manifest["operations"].as_array().unwrap().len(), 173);
 }
 
 #[test]
@@ -173,4 +173,27 @@ fn terminal_contract_stays_outside_the_resource_manifest() {
         contract["opening"]["base"]["transport"]["terminal"]
     );
     assert!(manifest["transport"].get("terminal_websocket").is_none());
+}
+
+#[test]
+fn task_secret_detail_has_a_named_post_resource() {
+    let manifest = json(root().join("fixtures/api/http/resource-manifest.json"));
+    let path = "/v1/tasks/{task_id}/secret-detail-queries";
+    let operation = manifest["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|operation| operation["method"] == "tasks.secretDetail")
+        .unwrap();
+    assert_eq!(operation["operationId"], "tasks_secretDetail");
+    assert_eq!(operation["verb"], "POST");
+    assert_eq!(operation["path"], path);
+    assert_eq!(operation["pathParams"], serde_json::json!(["task_id"]));
+    assert_eq!(operation["requires_events"], false);
+    assert_eq!(operation["requestMaxBytes"], 8192);
+    let openapi = json(root().join("fixtures/api/http/openapi.json"));
+    assert_eq!(
+        openapi["paths"][path]["post"]["operationId"],
+        "tasks_secretDetail"
+    );
 }

@@ -207,7 +207,8 @@ export function compatibleTransport(manifest, transport) {
   )
     fail("incompatible_transport");
   const supported = new Set(transport.operation_ids);
-  if (manifest.operations.some((route) => !supported.has(route.operationId)))
+  if (manifest.operations.some(({ operationId }) =>
+    operationId !== "tasks_secretDetail" && !supported.has(operationId)))
     fail("incompatible_transport");
 }
 

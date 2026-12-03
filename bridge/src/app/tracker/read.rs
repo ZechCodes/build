@@ -242,7 +242,9 @@ impl TaskReadContext {
             require_str(params, "project_id")?
         } else {
             let id = require_str(params, "task_id")?;
-            if method == "tasks.get" && super::bounded_detail::requested(params)? {
+            if method == "tasks.secretDetail"
+                || method == "tasks.get" && super::bounded_detail::requested(params)?
+            {
                 let (path, _) = source
                     .task_project_authority(&id)
                     .stored()?
@@ -403,7 +405,7 @@ impl TaskReadContext {
         params: &Value,
     ) -> Result<Value, String> {
         if super::bounded_detail::requested(params)? {
-            return self.tasks_get_paged(source, params);
+            return self.tasks_get_paged(source, params, false);
         }
         let task_id = require_str(params, "task_id")?;
         let (project, task) = self.tracker_task(source, &task_id)?;

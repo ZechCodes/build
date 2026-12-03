@@ -771,25 +771,24 @@ impl AppState {
             ) {
                 mutations.call(sender, frame, connection)
             } else {
-                #[cfg(test)]
-                {
-                    _timer.sample_read_work(|| {
-                        reads.call_for_opening(
-                            frame,
-                            connection,
-                            &sender.opening().diagnostic_id().to_string(),
-                            sender.bridge_epoch(),
-                        )
-                    })
-                }
-                #[cfg(not(test))]
-                {
+                let read = || {
+                    if frame.payload["method"] == "tasks.secretDetail" {
+                        return secret_reads.task_detail(&reads, &sender, frame, connection);
+                    }
                     reads.call_for_opening(
                         frame,
                         connection,
                         &sender.opening().diagnostic_id().to_string(),
                         sender.bridge_epoch(),
                     )
+                };
+                #[cfg(test)]
+                {
+                    _timer.sample_read_work(read)
+                }
+                #[cfg(not(test))]
+                {
+                    read()
                 }
             }
         })

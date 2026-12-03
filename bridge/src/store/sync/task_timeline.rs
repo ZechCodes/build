@@ -1,5 +1,6 @@
 //! Bounded timeline windows and authenticated task-specific older-page cursors.
 use super::schema;
+use crate::store::secrets::TaskSecretDescriptors;
 use crate::store::{ReadTransaction, Store, StoreError};
 use crate::tracker::TimelineEntry;
 use aws_lc_rs::hmac;
@@ -13,10 +14,12 @@ pub const TASK_TIMELINE_MAX_LIMIT: usize = 100;
 const ROW_BYTES: usize = 65_536;
 const PAGE_BYTES: usize = 256 * 1024;
 const CURSOR_BYTES: usize = 2048;
+const SECRETS_FIELD_BYTES: usize = r#","secrets":"#.len();
 
 #[derive(Debug)]
 pub struct TaskTimelinePage {
     pub timeline: Vec<TimelineEntry>,
+    pub(crate) secrets: Option<TaskSecretDescriptors>,
     pub has_more: bool,
     pub next_cursor: Option<String>,
     pub timeline_incarnation: String,
@@ -81,6 +84,27 @@ fn decode(raw: &str, task: &str, incarnation: &str, key: &[u8]) -> Result<Positi
 type Row = (String, String, &'static str, usize, Option<String>);
 
 impl Store {
+    pub(crate) fn timeline_page(
+        &self,
+        task: &str,
+        before: Option<&str>,
+        anchor: Option<&str>,
+        limit: usize,
+        secret_project: Option<&str>,
+    ) -> Result<TaskTimelinePage, StoreError> {
+        let connection = self.connection();
+        let transaction = connection.unchecked_transaction()?;
+        let page = ReadTransaction::new(&transaction).timeline_page(
+            task,
+            before,
+            anchor,
+            limit,
+            secret_project,
+        )?;
+        transaction.commit()?;
+        Ok(page)
+    }
+
     pub fn task_timeline_page(
         &self,
         task: &str,
@@ -106,17 +130,7 @@ impl ReadTransaction<'_> {
         before: Option<&str>,
         limit: usize,
     ) -> Result<TaskTimelinePage, StoreError> {
-        validate_task(task)?;
-        if !(1..=TASK_TIMELINE_MAX_LIMIT).contains(&limit) {
-            return Err(StoreError::TaskSummaryInvalid(
-                "timeline page limit must be 1 to 100".into(),
-            ));
-        }
-        let (incarnation, key) = schema::identity(self.connection())?;
-        let position = before
-            .map(|raw| decode(raw, task, &incarnation, &key))
-            .transpose()?;
-        self.timeline_window(task, position, limit, incarnation, key)
+        self.timeline_page(task, before, None, limit, None)
     }
 
     pub fn task_timeline_anchor_page(
@@ -125,18 +139,44 @@ impl ReadTransaction<'_> {
         anchor: &str,
         limit: usize,
     ) -> Result<TaskTimelinePage, StoreError> {
+        self.timeline_page(task, None, Some(anchor), limit, None)
+    }
+
+    pub(crate) fn timeline_page(
+        &self,
+        task: &str,
+        before: Option<&str>,
+        anchor: Option<&str>,
+        limit: usize,
+        secret_project: Option<&str>,
+    ) -> Result<TaskTimelinePage, StoreError> {
         validate_task(task)?;
         if !(1..=TASK_TIMELINE_MAX_LIMIT).contains(&limit) {
             return Err(StoreError::TaskSummaryInvalid(
                 "timeline page limit must be 1 to 100".into(),
             ));
         }
+        let (incarnation, key) = schema::identity(self.connection())?;
+        let position = match anchor {
+            Some(anchor) => Some(self.timeline_anchor(task, anchor, &incarnation)?),
+            None => before
+                .map(|raw| decode(raw, task, &incarnation, &key))
+                .transpose()?,
+        };
+        self.timeline_window(task, position, limit, incarnation, key, secret_project)
+    }
+
+    fn timeline_anchor(
+        &self,
+        task: &str,
+        anchor: &str,
+        incarnation: &str,
+    ) -> Result<Position, StoreError> {
         if anchor.is_empty() || anchor.len() > 256 {
             return Err(StoreError::TaskSummaryInvalid(
                 "invalid timeline_anchor selector".into(),
             ));
         }
-        let (incarnation, key) = schema::identity(self.connection())?;
         let point: Option<(Option<String>,String)> = self.connection().prepare_cached("SELECT CASE WHEN length(CAST(created_at AS BLOB))<=128 THEN created_at END, 'comment' FROM tracker_comments WHERE id=?1 AND task_id=?2 UNION ALL SELECT CASE WHEN length(CAST(at AS BLOB))<=128 THEN at END, 'event' FROM tracker_events WHERE id=?1 AND task_id=?2 LIMIT 1")?.query_row(params![anchor,task], |row|Ok((row.get(0)?,row.get(1)?))).optional()?;
         let (at, kind) = point.ok_or_else(|| {
             StoreError::TaskSummaryInvalid("unknown timeline_anchor for task".into())
@@ -146,16 +186,15 @@ impl ReadTransaction<'_> {
                 "bounded task timeline ordering key exceeds its byte bound".into(),
             )
         })?;
-        let position = Position {
+        Ok(Position {
             purpose: "task-timeline-v1".into(),
-            incarnation: incarnation.clone(),
+            incarnation: incarnation.into(),
             task: task.into(),
             at,
             id: anchor.into(),
             kind,
             inclusive: true,
-        };
-        self.timeline_window(task, Some(position), limit, incarnation, key)
+        })
     }
 
     fn timeline_window(
@@ -165,45 +204,46 @@ impl ReadTransaction<'_> {
         limit: usize,
         incarnation: String,
         key: Vec<u8>,
+        secret_project: Option<&str>,
     ) -> Result<TaskTimelinePage, StoreError> {
-        let mut rows = Vec::new();
-        for (table, at, kind) in [
-            ("tracker_comments", "created_at", "comment"),
-            ("tracker_events", "at", "event"),
-        ] {
-            rows.extend(self.timeline_rows(task, table, at, kind, position.as_ref(), limit + 1)?);
-        }
-        rows.sort_by(|a, b| (&b.0, &b.1, &b.2).cmp(&(&a.0, &a.1, &a.2)));
+        let mut rows = self.timeline_candidates(task, position.as_ref(), limit)?;
         let available = rows.len();
+        rows.truncate(limit);
+        let secrets = secret_project
+            .map(|project| {
+                let comments: Vec<_> = rows
+                    .iter()
+                    .filter(|row| row.2 == "comment")
+                    .map(|row| row.1.as_str())
+                    .collect();
+                self.task_secret_descriptors(project, task, true, &comments)
+            })
+            .transpose()?;
         let mut timeline = Vec::new();
-        let mut bytes = 2;
+        let mut bytes = 2 + secrets.as_ref().map_or(0, |found| {
+            SECRETS_FIELD_BYTES + serialized_bytes(&found.body)
+        });
         let mut last = None;
-        for (at, id, kind, row_bytes, raw) in rows.into_iter().take(limit) {
+        for (at, id, kind, row_bytes, raw) in rows {
+            let descriptor_bytes = comment_descriptor_bytes(secrets.as_ref(), &id, kind);
             if !timeline.is_empty()
-                && (row_bytes > ROW_BYTES || bytes + row_bytes + 32 > PAGE_BYTES)
+                && (row_bytes > ROW_BYTES || bytes + row_bytes + descriptor_bytes + 32 > PAGE_BYTES)
             {
                 break;
             }
-            let raw = raw.ok_or_else(|| {
-                StoreError::TaskSummaryInvalid(
-                    "bounded task timeline row exceeds 65536 bytes".into(),
-                )
-            })?;
+            let raw = raw.ok_or_else(oversized_row)?;
             let entry = decode_entry(&raw, kind)?;
-            let entry_bytes = serde_json::to_vec(&entry)
-                .expect("timeline entries serialize")
-                .len();
+            let entry_bytes = serialized_bytes(&entry);
             if !timeline.is_empty()
-                && (entry_bytes > ROW_BYTES || bytes + entry_bytes + 1 > PAGE_BYTES)
+                && (entry_bytes > ROW_BYTES
+                    || bytes + entry_bytes + descriptor_bytes + 1 > PAGE_BYTES)
             {
                 break;
             }
             if entry_bytes > ROW_BYTES {
-                return Err(StoreError::TaskSummaryInvalid(
-                    "bounded task timeline row exceeds 65536 bytes".into(),
-                ));
+                return Err(oversized_row());
             }
-            bytes += entry_bytes + 1;
+            bytes += entry_bytes + descriptor_bytes + 1;
             timeline.push(entry);
             last = Some(Position {
                 purpose: "task-timeline-v1".into(),
@@ -223,12 +263,30 @@ impl ReadTransaction<'_> {
         let last_reviewed_snapshot_id = self.last_reviewed_snapshot(task)?;
         Ok(TaskTimelinePage {
             timeline,
+            secrets,
             has_more,
             next_cursor,
             timeline_read_through,
             timeline_incarnation: incarnation,
             last_reviewed_snapshot_id,
         })
+    }
+
+    fn timeline_candidates(
+        &self,
+        task: &str,
+        position: Option<&Position>,
+        limit: usize,
+    ) -> Result<Vec<Row>, StoreError> {
+        let mut rows = Vec::new();
+        for (table, at, kind) in [
+            ("tracker_comments", "created_at", "comment"),
+            ("tracker_events", "at", "event"),
+        ] {
+            rows.extend(self.timeline_rows(task, table, at, kind, position, limit + 1)?);
+        }
+        rows.sort_by(|a, b| (&b.0, &b.1, &b.2).cmp(&(&a.0, &a.1, &a.2)));
+        Ok(rows)
     }
 
     fn timeline_read_watermark(&self, task: &str) -> Result<Option<String>, StoreError> {
@@ -315,6 +373,30 @@ impl ReadTransaction<'_> {
             })
             .collect()
     }
+}
+
+fn serialized_bytes(value: &impl Serialize) -> usize {
+    serde_json::to_vec(value)
+        .expect("timeline entries and descriptors serialize")
+        .len()
+}
+
+fn comment_descriptor_bytes(
+    secrets: Option<&TaskSecretDescriptors>,
+    id: &str,
+    kind: &str,
+) -> usize {
+    match (secrets, kind) {
+        (Some(found), "comment") => {
+            let array_bytes = found.comments.get(id).map_or(2, serialized_bytes);
+            SECRETS_FIELD_BYTES + array_bytes
+        }
+        _ => 0,
+    }
+}
+
+fn oversized_row() -> StoreError {
+    StoreError::TaskSummaryInvalid("bounded task timeline row exceeds 65536 bytes".into())
 }
 
 fn decode_entry(raw: &str, kind: &str) -> Result<TimelineEntry, StoreError> {

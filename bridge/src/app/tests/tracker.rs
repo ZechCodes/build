@@ -305,24 +305,28 @@ pub(super) fn tracked_with_origin(state_root: &Path) -> (AppState, String) {
     (state, project_id)
 }
 
-pub(super) fn seed_waiting_task(
+pub(super) fn seed_waiting_tasks(
     state: &AppState,
     project_path: &str,
-    title: &str,
-    blockers: &[String],
-) -> String {
-    let draft = crate::tracker::Task::drafted(
-        project_path,
-        title,
-        crate::tracker::Actor::User,
-        &crate::store::now_rfc3339(),
-    );
+    fixtures: impl IntoIterator<Item = (String, Vec<String>)>,
+) -> Vec<String> {
+    let drafts = fixtures.into_iter().map(|(title, blockers)| {
+        let draft = crate::tracker::Task::drafted(
+            project_path,
+            &title,
+            crate::tracker::Actor::User,
+            &crate::store::now_rfc3339(),
+        );
+        (draft, blockers)
+    });
     state
         .tracker_store()
         .unwrap()
-        .create_tracker_task_waiting_on(draft, &[], blockers)
+        .seed_tracker_tasks_waiting_on_for_test(drafts)
         .unwrap()
-        .id
+        .into_iter()
+        .map(|task| task.id)
+        .collect()
 }
 
 pub(super) fn filed(state: &mut AppState, project_id: &str, title: &str) -> Value {

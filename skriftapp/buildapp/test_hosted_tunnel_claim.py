@@ -125,7 +125,7 @@ async def begin(db, device, key, report=HOSTED):
 
 async def submit(db, device, key, report=HOSTED):
     pending = await begin(db, device, key, report)
-    result = await claim.claim_assignment(
+    result, _ = await claim.claim_assignment(
         db, device.id, proof_for(key, device, pending, report), ISSUER, utc_now(),
     )
     await db.commit()
@@ -292,7 +292,7 @@ async def test_replay_expiry_and_wrong_audience_or_purpose_are_refused(db, assig
         with pytest.raises(NotAuthorizedException):
             await claim.claim_assignment(db, device.id, invalid, issuer, now)
         await reset(db, device)
-    expected = await claim.claim_assignment(db, device.id, raw, ISSUER, utc_now())
+    expected, _ = await claim.claim_assignment(db, device.id, raw, ISSUER, utc_now())
     assert expected == {"status": "setup", "reason": "provisioning"}
     await db.commit()
     for repeated in (raw, proof_for(key, device, pending)):
@@ -325,7 +325,7 @@ async def test_stale_generation_and_rotation_during_materialization_never_releas
     pending = await begin(db, device, key)
     assert pending["generation"] == GENERATION
     initial.generation = GENERATION + 1
-    result = await claim.claim_assignment(
+    result, _ = await claim.claim_assignment(
         db, device.id, proof_for(key, device, pending), ISSUER, utc_now(),
     )
     assert result == {"status": "setup", "reason": "assignment_changed"}
@@ -398,7 +398,7 @@ async def test_separate_workers_cannot_spend_one_challenge_with_distinct_proofs(
         async def compete(proof):
             async with maker() as db:
                 try:
-                    result = await claim.claim_assignment(db, device.id, proof, ISSUER, utc_now())
+                    result, _ = await claim.claim_assignment(db, device.id, proof, ISSUER, utc_now())
                     await db.commit()
                     return result["status"]
                 except NotAuthorizedException:
@@ -555,10 +555,19 @@ def test_claim_http_cache_bounds_and_secret_redaction(monkeypatch, assignments, 
         delivered = client.post(path, json={"proof": proof}, follow_redirects=False)
         assert delivered.status_code == 200
         assert delivered.headers["cache-control"] == "no-store"
+        assert delivered.headers["x-build-rtc-allowed"] == "true"
         assert delivered.json()["credentials"]["TunnelSecret"] == SYNTHETIC_SECRET
         replay = client.post(path, json={"proof": proof}, follow_redirects=False)
         assert replay.status_code == 401
+        assert "x-build-rtc-allowed" not in replay.headers
         assert SYNTHETIC_SECRET not in replay.text
+
+        monkeypatch.setenv("BUILD_RTC_BOOTSTRAP", "off")
+        fresh = client.post(path + "/challenge", json={"proof": signed(key, device, CHALLENGE, **HOSTED)})
+        denied = client.post(path, json={"proof": proof_for(key, device, fresh.json())})
+        assert denied.status_code == 200
+        assert denied.headers["x-build-rtc-allowed"] == "false"
+        assert denied.json() == delivered.json()
 
         def fail():
             raise RuntimeError(SYNTHETIC_SECRET)

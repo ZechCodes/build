@@ -61,16 +61,30 @@ impl DeploymentMode {
 
 #[derive(Clone)]
 pub struct LocalTransport {
-    rtc_allowed: Arc<watch::Sender<bool>>,
+    rtc_allowed: Arc<watch::Sender<RtcPermission>>,
     revision: Arc<watch::Sender<Option<u64>>>,
     mode: Arc<watch::Sender<DeploymentMode>>,
     invocation: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RtcPermission {
+    AwaitingIssuer,
+    Allowed,
+    HostedReady,
+    IssuerDenied,
+}
+
+impl RtcPermission {
+    fn allows_dial(self) -> bool {
+        self == Self::Allowed
+    }
+}
+
 impl LocalTransport {
     pub fn new() -> Self {
         Self {
-            rtc_allowed: Arc::new(watch::channel(true).0),
+            rtc_allowed: Arc::new(watch::channel(RtcPermission::Allowed).0),
             revision: Arc::new(watch::channel(None).0),
             mode: Arc::new(watch::channel(DeploymentMode::Checking).0),
             invocation: std::env::var("INVOCATION_ID")
@@ -80,14 +94,48 @@ impl LocalTransport {
     }
 
     pub(crate) fn hosted_endpoint_acknowledged(&self) {
-        self.rtc_allowed.send_replace(false);
+        self.rtc_allowed.send_if_modified(|permission| {
+            if matches!(
+                *permission,
+                RtcPermission::IssuerDenied | RtcPermission::HostedReady
+            ) {
+                return false;
+            }
+            *permission = RtcPermission::HostedReady;
+            true
+        });
     }
 
-    pub fn uses_hosted_heartbeat(&self) -> bool {
-        !*self.rtc_allowed.borrow()
+    pub fn begin_rtc_policy_check(&self) {
+        self.rtc_allowed.send_replace(RtcPermission::AwaitingIssuer);
     }
 
-    pub fn rtc_permission(&self) -> watch::Receiver<bool> {
+    fn apply_claim_permission(&self, allowed: Option<bool>, claim_off: bool) {
+        use RtcPermission::*;
+        self.rtc_allowed.send_if_modified(|permission| {
+            let next = match (allowed, *permission) {
+                (Some(false), _) => IssuerDenied,
+                // An assignment reply can overlap the connector's registration
+                // acknowledgment. That acknowledgment ends the bootstrap.
+                (Some(true), HostedReady) if !claim_off => HostedReady,
+                (Some(true), _) | (None, AwaitingIssuer) => Allowed,
+                (None, HostedReady) if claim_off => Allowed,
+                (None, current) => current,
+            };
+            let changed = *permission != next;
+            *permission = next;
+            changed
+        });
+    }
+
+    pub fn uses_https_heartbeat(&self) -> bool {
+        matches!(
+            *self.rtc_allowed.borrow(),
+            RtcPermission::HostedReady | RtcPermission::IssuerDenied
+        )
+    }
+
+    pub fn rtc_permission(&self) -> watch::Receiver<RtcPermission> {
         self.rtc_allowed.subscribe()
     }
 
@@ -161,18 +209,22 @@ fn valid_invocation(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Don't start a new RTC dial, and drop in-flight signaling once hosted takes
-/// over. The already-established peer channels own their own lifetimes.
+/// Wait for RTC permission before dialing and drop signaling when denied.
+/// The already-established peer channels own their own lifetimes.
 pub async fn allowed_rtc_dial<T>(
-    gate: &mut watch::Receiver<bool>,
+    gate: &mut watch::Receiver<RtcPermission>,
     dial: impl Future<Output = T>,
 ) -> Option<T> {
-    if gate.wait_for(|allowed| *allowed).await.is_err() {
+    if gate
+        .wait_for(|permission| permission.allows_dial())
+        .await
+        .is_err()
+    {
         return std::future::pending().await;
     }
     tokio::select! {
         biased;
-        _ = gate.wait_for(|allowed| !*allowed) => None,
+        _ = gate.wait_for(|permission| !permission.allows_dial()) => None,
         result = dial => Some(result),
     }
 }
@@ -198,8 +250,9 @@ impl Services {
         shutdown: watch::Receiver<bool>,
     ) -> Result<(), String> {
         self.clean_crashed_runtime();
-        let client =
-            ClaimClient::new(&self.identity, &self.issuer).map_err(|error| error.to_string())?;
+        let client = ClaimClient::new(&self.identity, &self.issuer)
+            .inspect_err(|_| self.transport.apply_claim_permission(None, false))
+            .map_err(|error| error.to_string())?;
         let report = Report {
             mode,
             hosted_capable: CAPABLE,
@@ -242,6 +295,11 @@ impl Services {
                 break;
             };
 
+            let (permission, off) = result.as_ref().map_or((None, false), |claim| {
+                (claim.rtc_allowed, matches!(&claim.reply, Reply::Off))
+            });
+            self.transport.apply_claim_permission(permission, off);
+            let result = result.map(|claim| claim.reply);
             let delay = schedule.delay(&result);
             if matches!(&result, Ok(Reply::Assigned(_))) {
                 // The new hosted registration supersedes the personal epoch.
@@ -296,11 +354,15 @@ impl Services {
             Ok(Reply::Assigned(assignment)) => {
                 assignments.select(self, assignment).await;
             }
-            Err(ClaimFailure::LegacyIssuer) if self.transport.uses_hosted_heartbeat() => {}
+            Err(ClaimFailure::LegacyIssuer) if self.transport.uses_https_heartbeat() => {}
             Ok(Reply::Off) | Err(ClaimFailure::LegacyIssuer) => {
                 assignments.stop().await;
-                self.transport.rtc_allowed.send_replace(true);
-                self.transport.set_mode(DeploymentMode::WebRtc);
+                self.transport
+                    .set_mode(if self.transport.uses_https_heartbeat() {
+                        DeploymentMode::Checking
+                    } else {
+                        DeploymentMode::WebRtc
+                    });
             }
             Ok(Reply::Personal) => {
                 self.transport.set_mode(if *personal_ready.borrow() {
@@ -447,7 +509,7 @@ mod tests {
         let can_dial = |mode, device, issuer| {
             let restarted = LocalTransport::new();
             restarted.restore_hosted_history(&path, mode, device, issuer);
-            let allowed = *restarted.rtc_permission().borrow();
+            let allowed = restarted.rtc_permission().borrow().allows_dial();
             allowed
         };
 
@@ -553,7 +615,7 @@ mod tests {
         let mut gate = transport.rtc_permission();
         let dial = || async { calls.fetch_add(1, Ordering::Relaxed) };
         assert_eq!(allowed_rtc_dial(&mut gate, dial()).await, Some(0));
-        transport.rtc_allowed.send_replace(false);
+        transport.hosted_endpoint_acknowledged();
         assert!(tokio::time::timeout(
             Duration::from_millis(5),
             allowed_rtc_dial(&mut gate, dial())
@@ -561,8 +623,54 @@ mod tests {
         .await
         .is_err());
         assert_eq!(calls.load(Ordering::Relaxed), 1);
-        transport.rtc_allowed.send_replace(true);
+        transport.apply_claim_permission(Some(true), true);
         assert_eq!(allowed_rtc_dial(&mut gate, dial()).await, Some(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn issuer_denial_blocks_rtc_until_an_authoritative_allow() {
+        let transport = LocalTransport::new();
+        transport.begin_rtc_policy_check();
+        let mut gate = transport.rtc_permission();
+        let dial = || async { true };
+        let blocked = |result: Result<Option<bool>, _>| assert!(result.is_err());
+        let wait = Duration::from_secs(30);
+        blocked(tokio::time::timeout(wait, allowed_rtc_dial(&mut gate, dial())).await);
+
+        transport.apply_claim_permission(Some(false), true);
+        assert!(transport.uses_https_heartbeat());
+        transport.apply_claim_permission(None, true);
+        blocked(tokio::time::timeout(wait, allowed_rtc_dial(&mut gate, dial())).await);
+
+        transport.apply_claim_permission(Some(true), false);
+        assert_eq!(allowed_rtc_dial(&mut gate, dial()).await, Some(true));
+    }
+
+    #[tokio::test]
+    async fn legacy_issuer_can_start_signaling_and_a_later_denial_stops_it() {
+        let transport = LocalTransport::new();
+        transport.begin_rtc_policy_check();
+        transport.apply_claim_permission(None, false);
+        let (started, signal) = tokio::sync::oneshot::channel();
+        let mut gate = transport.rtc_permission();
+        let active = tokio::spawn(async move {
+            allowed_rtc_dial(&mut gate, async {
+                started.send(()).unwrap();
+                std::future::pending::<()>().await
+            })
+            .await
+        });
+        signal.await.unwrap();
+        transport.apply_claim_permission(Some(false), false);
+        assert_eq!(active.await.unwrap(), None);
+    }
+
+    #[test]
+    fn hosted_acknowledgment_outweighs_an_in_flight_bootstrap_reply() {
+        let transport = LocalTransport::new();
+        transport.hosted_endpoint_acknowledged();
+        transport.apply_claim_permission(Some(true), false);
+        assert!(!transport.rtc_permission().borrow().allows_dial());
     }
 
     #[tokio::test]
@@ -591,12 +699,12 @@ mod tests {
             .apply(Ok(Reply::Off), &mut assignments, &ready)
             .await;
         assert_eq!(*transport.mode.borrow(), DeploymentMode::WebRtc);
-        assert!(*transport.rtc_permission().borrow());
+        assert!(transport.rtc_permission().borrow().allows_dial());
         service
             .apply(Ok(Reply::Personal), &mut assignments, &ready)
             .await;
         assert_eq!(*transport.mode.borrow(), DeploymentMode::PersonalReady);
-        assert!(*transport.rtc_permission().borrow());
+        assert!(transport.rtc_permission().borrow().allows_dial());
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 

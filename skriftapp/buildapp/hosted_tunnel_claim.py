@@ -10,7 +10,9 @@ from sqlalchemy import select
 
 from buildapp import bridge_http_auth as auth
 from buildapp import hosted_tunnel_source as source
+from buildapp.accounts import account_policy
 from buildapp.bridge_http_models import BridgeHttpChallenge
+from buildapp.device_transport import rtc_allowed
 from buildapp.hosted_tunnel_assignments import notify_hosted_tunnels_changed
 from buildapp.models import HostedModeReport
 
@@ -98,7 +100,9 @@ async def claim_assignment(db, device_id, proof, issuer, now):
     _check_challenge(challenge, device, saved, report, claims)
     await auth._spend(db, challenge, claims["nonce"], now)
     await _save_report(db, device, saved, report)
-    return await _claim_result(db, device, report, claims["generation"], now)
+    policy = await account_policy(db, device.owner_user_id)
+    payload = await _claim_result(db, device, report, claims["generation"], now, policy.tunnel_access)
+    return payload, await rtc_allowed(db, device, policy=policy)
 
 
 async def _save_report(db, device, saved, report):
@@ -117,9 +121,8 @@ async def _save_report(db, device, saved, report):
     await notify_hosted_tunnels_changed(db)
 
 
-async def _claim_result(db, device, report, generation, now):
+async def _claim_result(db, device, report, generation, now, entitled):
     mode, _ = report
-    entitled = await source.has_tunnel_access(db, device)
     if not entitled or report != ("hosted", True):
         endpoint = await auth._endpoint(db, device.id)
         if endpoint is not None and endpoint.assignment_generation is not None:

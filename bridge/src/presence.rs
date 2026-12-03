@@ -293,9 +293,9 @@ impl Beat {
                 }
             }
             self.came_round(interval);
-            // Free and personal bridges retain relay-backed presence.
-            // Hosted bridges keep receiving issuer revision hints during outages.
-            if !self.reachable.is_reachable() && !self.uses_hosted_heartbeat() {
+            // RTC bridges rely on relay-backed presence. HTTPS-only bridges
+            // keep receiving issuer revision hints during outages.
+            if !self.reachable.is_reachable() && !self.uses_https_heartbeat() {
                 continue;
             }
             last_sent = Some(tokio::time::Instant::now());
@@ -333,10 +333,10 @@ impl Beat {
         }
     }
 
-    fn uses_hosted_heartbeat(&self) -> bool {
+    fn uses_https_heartbeat(&self) -> bool {
         self.transport
             .as_ref()
-            .is_some_and(LocalTransport::uses_hosted_heartbeat)
+            .is_some_and(LocalTransport::uses_https_heartbeat)
     }
 
     async fn send(&self) -> Result<(), Dropped> {

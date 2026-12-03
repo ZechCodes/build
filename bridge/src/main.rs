@@ -624,6 +624,7 @@ fn start_http_service(
     };
     let state_path = runtime.tasks_dir.join("http-endpoint.json");
     let issuer = &runtime.config.api_url;
+    transport.begin_rtc_policy_check();
     transport.restore_hosted_history(&state_path, mode, &stored, issuer);
     transport.log_initial_check();
     let services = hosted::Services {
@@ -965,7 +966,7 @@ async fn relay_forever(
     identity: DeviceIdentity,
     intake: Arc<FrameIntake>,
     reachable: Reachability,
-    mut permission: tokio::sync::watch::Receiver<bool>,
+    mut permission: tokio::sync::watch::Receiver<hosted::RtcPermission>,
 ) {
     let mut backoff = relay::redial_backoff();
     loop {

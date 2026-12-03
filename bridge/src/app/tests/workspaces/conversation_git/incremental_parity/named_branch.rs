@@ -92,7 +92,13 @@ fn assert_literal(view: &ReadView, owner: &str, topic: &str) {
 fn incremental_named_branch_indexes_each_32_and_200_owner_payload_only_once() {
     let mut measurements = Vec::new();
     for count in [32, 200] {
-        let (_tmp, mut app) = fixture_with_count(count);
+        // The scale oracle starts with a complete fixture publication. Save
+        // the initial owners here and exercise live publication below.
+        let (_tmp, mut app) = fixture_with_run_seed(count, |app, owner, active| {
+            app.persist_run_record(&owner, &active)?;
+            app.runs.insert(owner, active);
+            Ok(())
+        });
         let requests = requests(&app);
         let old = app.read_view.load();
         let before = image(&old, &requests);

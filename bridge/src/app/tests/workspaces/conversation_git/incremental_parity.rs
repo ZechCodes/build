@@ -17,6 +17,13 @@ fn fixture() -> (tempfile::TempDir, AppState) {
 }
 
 fn fixture_with_count(count: usize) -> (tempfile::TempDir, AppState) {
+    fixture_with_run_seed(count, AppState::finish_run_mutation)
+}
+
+fn fixture_with_run_seed(
+    count: usize,
+    seed: impl Fn(&mut AppState, String, crate::orchestrator::ActiveRun) -> Result<(), String>,
+) -> (tempfile::TempDir, AppState) {
     let (tmp, mut state, _) = ownership_fixture(count, false);
     add_tip_agents(&mut state, 1);
     state.store = Some(crate::store::Store::new(tmp.path().join("tasks")).unwrap());
@@ -28,7 +35,7 @@ fn fixture_with_count(count: usize) -> (tempfile::TempDir, AppState) {
             .agents
             .sole_thread_mut()
             .post_user("initial user message", None, CLOCK);
-        state.finish_run_mutation(owner, active).unwrap();
+        seed(&mut state, owner, active).unwrap();
     }
     // Raw fixture runs have no attention clocks; avoid the intentional
     // clockless-owner fallback changing wall-clock fields between renders.

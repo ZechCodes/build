@@ -4,6 +4,8 @@ use crate::update::{
     InstallWhen, Release, UpdateBackend, UpdateConfig, UpdateService, UpdateState,
 };
 
+const READ_HANG_GUARD: Duration = Duration::from_secs(30);
+
 struct ReleaseFixture;
 
 #[async_trait::async_trait]
@@ -99,8 +101,12 @@ async fn reads_during_idle_probe(method: &'static str) {
     // Snapshot intake is synchronous. Isolate a blocked request from the
     // controller that must release the real service's busy callback on red.
     let mut reading = tokio::spawn(async move { reads.held_read(method, params).await });
-    let observed = tokio::time::timeout(Duration::from_millis(100), &mut reading).await;
+    // The probe stays held until the read replies, so a read that waited on the
+    // busy callback could never reply in time. The guard only bounds that hang;
+    // it is not a latency budget, so load cannot fail a correct read.
+    let observed = tokio::time::timeout(READ_HANG_GUARD, &mut reading).await;
     let elapsed = started.elapsed();
+    let probe_still_held = !ticker.is_finished();
     drop(held_probe);
     let tick = ticker.join().unwrap().unwrap();
     let timely = observed.is_ok();
@@ -110,12 +116,16 @@ async fn reads_during_idle_probe(method: &'static str) {
     };
     eprintln!(
         "{}",
-        json!({"method":method,"busy_probe_held_through_reply":timely,
-        "reply_us":elapsed.as_micros(),"deadline_us":100_000})
+        json!({"method":method,"busy_probe_held_through_reply":timely && probe_still_held,
+        "reply_us":elapsed.as_micros(),"hang_guard_us":READ_HANG_GUARD.as_micros()})
     );
     assert!(
         timely,
         "{method} waited for the update busy callback: {elapsed:?}"
+    );
+    assert!(
+        probe_still_held,
+        "{method} replied only after the busy callback returned"
     );
     let reply = reply.unwrap();
     assert_eq!(reply["ok"], true, "{reply}");

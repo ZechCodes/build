@@ -110,6 +110,11 @@ impl LocalTransport {
         self.rtc_allowed.send_replace(RtcPermission::AwaitingIssuer);
     }
 
+    /// Use legacy RTC if the first policy never arrived. Preserve any denial.
+    pub fn finish_initial_rtc_policy_check(&self) {
+        self.apply_claim_permission(None, false);
+    }
+
     fn apply_claim_permission(&self, allowed: Option<bool>, claim_off: bool) {
         use RtcPermission::*;
         self.rtc_allowed.send_if_modified(|permission| {
@@ -251,7 +256,7 @@ impl Services {
     ) -> Result<(), String> {
         self.clean_crashed_runtime();
         let client = ClaimClient::new(&self.identity, &self.issuer)
-            .inspect_err(|_| self.transport.apply_claim_permission(None, false))
+            .inspect_err(|_| self.transport.finish_initial_rtc_policy_check())
             .map_err(|error| error.to_string())?;
         let report = Report {
             mode,

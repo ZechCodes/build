@@ -15462,7 +15462,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.44.0",
+                        "api_version": "3.45.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -15698,6 +15698,7 @@
                           "tasks.review.update",
                           "tasks.review.verdictDelivery",
                           "tasks.reviewComments",
+                          "tasks.secretDetail",
                           "tasks.subtasks",
                           "tasks.timelinePaged",
                           "tasks.unreadCounts",
@@ -23711,6 +23712,228 @@
                           "actions": [],
                           "destinations": []
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/tasks/{task_id}/secret-detail-queries": {
+      "post": {
+        "operationId": "tasks_secretDetail",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to tasks.secretDetail. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "tasks.secretDetail",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/tasks.rs",
+          "params": "TasksSecretDetailParams",
+          "result": "TaskSecretDetail",
+          "fixture": "fixtures/api/v1/tasks.secretDetail.json"
+        },
+        "x-build-request-max-bytes": 8192,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "limit": 2,
+                "timeline_anchor": "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "task": {
+                          "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                          "project_id": "proj-1",
+                          "number": 12,
+                          "title": "Kanban drag does not persist",
+                          "body": "Dragging a card to In review puts it back on the next paint.",
+                          "state": "open",
+                          "status": "in_progress",
+                          "labels": [
+                            "bug",
+                            "ui"
+                          ],
+                          "priority": "high",
+                          "assignee": {
+                            "kind": "agent",
+                            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+                          },
+                          "links": {
+                            "workspace_ids": [
+                              "ws-3f2a91c4"
+                            ],
+                            "branches": [
+                              "build/tasks-board"
+                            ],
+                            "commits": [
+                              "c8381faa9b1d4e6f2a0c7b5e3d8f1a2c4b6d8e0f"
+                            ],
+                            "conversation_ids": [
+                              "run-5d90b1e7"
+                            ],
+                            "parent_task_id": null
+                          },
+                          "trackers": [
+                            "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+                          ],
+                          "attachments": [],
+                          "created_by": {
+                            "kind": "user"
+                          },
+                          "created_at": "2026-09-19T09:00:00Z",
+                          "updated_at": "2026-09-19T10:12:00Z",
+                          "closed_at": null,
+                          "identities": {},
+                          "secrets": [
+                            {
+                              "secret_id": "sec_22222222-2222-4222-8222-222222222222",
+                              "name": "SYNTHETIC_TASK_TOKEN",
+                              "scope": "project",
+                              "ttl_seconds": 60,
+                              "expires_at": "2026-09-19T09:01:00Z"
+                            }
+                          ]
+                        },
+                        "timeline": [
+                          {
+                            "type": "event",
+                            "id": "te-01K5ZQ8M4T0J7WQ2R6X3YB9C4A",
+                            "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                            "at": "2026-09-19T09:00:00Z",
+                            "actor": {
+                              "kind": "user"
+                            },
+                            "kind": "created",
+                            "payload": {
+                              "title": "Kanban drag does not persist"
+                            }
+                          },
+                          {
+                            "type": "comment",
+                            "id": "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4F",
+                            "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                            "author": {
+                              "kind": "agent",
+                              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+                            },
+                            "body": "Reproduced: the drop handler writes before the column read settles.",
+                            "mentions_user": true,
+                            "refs": [
+                              {
+                                "kind": "file",
+                                "path": "spa/src/views/board.js",
+                                "line_start": 88,
+                                "line_end": 94
+                              }
+                            ],
+                            "attachments": [],
+                            "created_at": "2026-09-19T10:11:00Z",
+                            "author_context": {
+                              "tokens": 190000,
+                              "window": 1000000,
+                              "compact_at": 200000,
+                              "at": "2026-09-19T10:10:40Z"
+                            },
+                            "secrets": []
+                          }
+                        ],
+                        "has_more": false,
+                        "next_cursor": null,
+                        "timeline_incarnation": "incarnation-example",
+                        "timeline_read_through": "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
                       }
                     }
                   }

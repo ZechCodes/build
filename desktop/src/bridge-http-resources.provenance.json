@@ -1,11 +1,11 @@
 {
-  "sourceTask": 1131,
+  "sourceTask": 1286,
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "df5b5a9ddc618a64b03aa7af84336e04cddccae9108f70760a3f197e74eee05c",
+  "sha256": "d7559397ea11269248becadcdf6d08f5d73a098786fea39e3a9e304bb5414b83",
   "predecessor": {
-    "sourceTask": 913,
-    "sourceCommit": "ac7be8780336698dae39bf7fe58272ee60bd595e",
-    "sha256": "bf75fca58d9ea75db89092d65621d99ca422bda7b164dfcabb3c40a1c713cd97"
+    "sourceTask": 1131,
+    "sourceCommit": "26920e1291c6628f9aef94003a87ff70aaa7b39e",
+    "sha256": "df5b5a9ddc618a64b03aa7af84336e04cddccae9108f70760a3f197e74eee05c"
   },
-  "scope": "#1131 synchronizes the desktop package with the generated 172-operation resource manifest. Terminal WSS remains a separately gated lifecycle contract."
+  "scope": "#1286 packages the 173-operation manifest. The bounded task secret detail POST is optional for baseline HTTP admission."
 }

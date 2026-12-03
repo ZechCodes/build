@@ -1086,7 +1086,14 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.44.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.45.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.45.0 advertises `tasks.secretDetail`, the bounded attachment-aware task
+  detail query. It accepts the existing timeline anchors and before cursors
+  and counts frozen descriptors against the page budget. The SQL lane reads
+  the task, timeline and project-scoped descriptors in one snapshot. HTTP
+  mounts it at `POST /v1/tasks/{task_id}/secret-detail-queries` and treats it
+  as optional when admitting an older opening. The path-only GET keeps its
+  existing detail shape. The `tasks.secretAttachments` release is separate.
   3.44.0 advertises `tasks.relationshipProgress`. Task summaries, task
   details and synced task rows carry optional `progress` with exact done/total
   counts and up to 50 states each for required direct sub-tasks, dependents and
@@ -4002,7 +4009,12 @@ Only an absent `next_cursor` ends the walk: a filtered page may be empty.
 The existing store/project/filter-scoped cursor seeks below an immutable task
 number, in descending order, so editing a task does not move it between pages.
 Selection and the cursor probe precede timeline, identity and summary hydration.
-`get_task` retains the complete task and timeline. This MCP paging contract
+`get_task` retains the complete task and timeline. It batches frozen
+attachment descriptors by body and comment inside the authorized project
+snapshot. `read_comment` returns that comment's descriptors in the same
+scope. Agents retrieve eligible values separately with
+`buildctl --env <channel> secrets get --id <secret_id>`.
+This MCP paging contract
 does not change the SPA's separate `tasks.list` RPC or its 100-row page requests.
 Router `list_work` selects its compact fields directly from the accepted shared
 board fragments, without materializing the full board first.

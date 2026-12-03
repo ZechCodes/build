@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.44.0");
+    expect(versions.current).toBe("3.45.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -226,6 +226,20 @@ describe("the v1 adapter against fixtures/api/v1", () => {
     expect(result.editable).toBe(false);
     expect(result.range.version).toMatch(/^[0-9a-f]{40}$/);
     expect(v1.ERROR_CODES).toContain("stale_version");
+  });
+
+  it("publishes bounded task secret detail in the read-only greeting", () => {
+    const previous = readJson(apiDirectory + "verbs-3.44.json");
+    const hello = methodFixtures.find(({ body }) => body.method === "session.hello").body;
+    const detail = methodFixtures.find(({ body }) => body.method === "tasks.secretDetail").body;
+    expect(previous.api_version).toBe("3.44.0");
+    expect(previous.verbs).toContain("tasks.get");
+    expect(previous.capabilities).not.toContain("tasks.secretDetail");
+    expect(detail.since).toBe(versions.current);
+    expect(hello.result.capabilities).toContain("tasks.secretDetail");
+    expect(hello.result.capabilities).not.toContain("tasks.secretAttachments");
+    expect(detail.result.task.secrets[0]).toMatchObject({ scope: "project" });
+    expect(detail.result.timeline.find((entry) => entry.type === "comment").secrets).toEqual([]);
   });
 
   it("finds fixtures at all", () => {

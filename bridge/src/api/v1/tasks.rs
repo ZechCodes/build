@@ -38,6 +38,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         ),
         v1_method!("tasks.get", tasks_get, TasksGetParams, TaskDetail),
         v1_optional_context_method!(
+            "tasks.secretDetail",
+            tasks_secret_detail,
+            TasksSecretDetailParams,
+            TaskSecretDetail
+        ),
+        v1_optional_context_method!(
             "tasks.create",
             tasks_create,
             TasksCreateParams,
@@ -128,6 +134,33 @@ pub struct TasksGetParams {
     pub timeline_anchor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u64>,
+}
+
+/// Attachment-aware detail always uses a bounded timeline window.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TasksSecretDetailParams {
+    #[serde(deserialize_with = "bounded_detail_task_id")]
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_anchor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    /// Existing page callers may send their paging flag. The read always pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_paged: Option<bool>,
+}
+
+fn bounded_detail_task_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let id = crate::renamed_ids::current(deserializer)?;
+    if id.is_empty() || id.len() > 256 {
+        return Err(serde::de::Error::custom("invalid task timeline selector"));
+    }
+    Ok(id)
 }
 
 /// One project's tasks, narrowed. Every filter is optional and they are ANDed.
@@ -1385,6 +1418,34 @@ pub struct TaskDetail {
     pub timeline_read_through: Option<Option<String>>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskSecretDetail {
+    pub task: TaskSecretView,
+    pub timeline: Vec<TaskSecretTimelineEntry>,
+    pub has_more: bool,
+    pub next_cursor: Option<String>,
+    pub timeline_incarnation: String,
+    pub timeline_read_through: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskSecretView {
+    #[serde(flatten)]
+    pub task: TaskView,
+    pub secrets: Vec<crate::thread::MessageSecret>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TaskSecretTimelineEntry {
+    Comment {
+        #[serde(flatten)]
+        comment: Box<crate::tracker::TaskComment>,
+        secrets: Vec<crate::thread::MessageSecret>,
+    },
+    Event(crate::tracker::TaskEvent),
+}
+
 /// One kanban column: the slug that is stored, the name that is shown.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskColumn {
@@ -1723,6 +1784,17 @@ fn tasks_filter_choices(
 
 fn tasks_get(app: &mut AppState, params: TasksGetParams) -> Result<Answer<TaskDetail>, ApiError> {
     answer(app.tasks_get(&params.wire())).map_err(refine)
+}
+
+fn tasks_secret_detail(
+    app: &mut AppState,
+    context: Option<&CallContext>,
+    params: TasksSecretDetailParams,
+) -> Result<Answer<TaskSecretDetail>, ApiError> {
+    let context = context.ok_or_else(|| ApiError::unavailable("unauthorized"))?;
+    app.secret_user_context(context)
+        .map_err(ApiError::classify)?;
+    answer(app.tasks_secret_detail(&params.wire())).map_err(refine)
 }
 
 fn tasks_create(

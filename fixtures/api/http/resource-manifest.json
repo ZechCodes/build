@@ -153,6 +153,7 @@
       "tasks_review_retryDelivery",
       "tasks_review_snapshot",
       "tasks_review_update",
+      "tasks_secretDetail",
       "tasks_unwatch",
       "tasks_update",
       "tasks_waiting_on_add",
@@ -2852,6 +2853,26 @@
         "source": "bridge/src/api/v1/reviews.rs",
         "params": "ReviewUpdateParams",
         "result": "ReviewResult"
+      }
+    },
+    {
+      "method": "tasks.secretDetail",
+      "operationId": "tasks_secretDetail",
+      "verb": "POST",
+      "path": "/v1/tasks/{task_id}/secret-detail-queries",
+      "pathParams": [
+        "task_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 8192,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/tasks.rs",
+        "params": "TasksSecretDetailParams",
+        "result": "TaskSecretDetail"
       }
     },
     {

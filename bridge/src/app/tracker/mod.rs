@@ -17,6 +17,7 @@ mod aggregates;
 mod attachments;
 mod bounded_detail;
 mod bounded_pages;
+mod secret_detail;
 pub(crate) mod sync_scopes;
 #[cfg(test)]
 mod sync_tests;

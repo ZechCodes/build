@@ -26,6 +26,7 @@ pub(crate) use revoke::Revocation;
 mod schema;
 mod task;
 mod task_body;
+mod task_detail;
 mod task_upload;
 pub(crate) use agent_stage::require_current;
 pub(super) use task::authorize_task_destination;
@@ -35,6 +36,9 @@ pub use task::{
 };
 pub use task_body::{edit_task_body_secrets_in, BodySecretChanges, BodySecretEdit};
 pub(crate) use task_body::{validate_body_ref_ids, MAX_TASK_SECRET_REFS};
+#[cfg(test)]
+pub(crate) use task_detail::testing as task_detail_testing;
+pub(crate) use task_detail::TaskSecretDescriptors;
 mod writes;
 
 pub use attach::attach_in;

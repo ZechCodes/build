@@ -56,7 +56,7 @@ impl TaskQuery {
 
     fn method(&self) -> &'static str {
         match self {
-            Self::Get { .. } => "tasks.get",
+            Self::Get { .. } => "tasks.secretDetail",
             Self::List { .. } => "tasks.list",
             Self::Dependents { .. } => "tasks.waiting_on.blocks",
         }
@@ -116,10 +116,11 @@ impl TaskQuery {
         &self,
         context: &TaskReadContext,
         transaction: &ReadTransaction<'_>,
+        project: &str,
         params: &Value,
     ) -> Result<Value, String> {
         match self {
-            Self::Get { .. } => context.tasks_get(transaction, params),
+            Self::Get { .. } => context.mcp_task_detail(transaction, project, params),
             Self::List { .. } => context.mcp_tasks_list(transaction, params),
             Self::Dependents { .. } => context.tasks_waiting_on_blocks(transaction, params),
         }
@@ -151,7 +152,7 @@ impl ReadService {
                 if fence.project_id() != project {
                     return Err(query.scope_error(project));
                 }
-                let value = query.read(&context.tasks, transaction, &params)?;
+                let value = query.read(&context.tasks, transaction, project, &params)?;
                 Ok((value, fence))
             })
             .map_err(|error| error.to_string())??;

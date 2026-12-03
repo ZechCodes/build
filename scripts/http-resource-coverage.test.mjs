@@ -409,7 +409,8 @@ const sourceFingerprintParts = {
   "core/httpBrowserEndpoint.js": ["6dbf2513", "c953c2cb", "1a3ccc74", "f16392a9", "245612eb", "df2e86a2", "f0d5b2de", "2962b792"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
-  "core/httpSession.js": ["411c0566", "1ad31211", "5c5bdb47", "077f62fe", "e213afc0", "2d9418d7", "b17a3166", "ec211a0f"],
+  // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
+  "core/httpSession.js": ["2fc5b446", "447fbbfa", "2b974b97", "0cb7c52e", "a28f21ef", "60c2006c", "521cc4fb", "bc578228"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   "core/inboxCaptures.js": ["48a7f5fb", "b2132a83", "5901fb31", "4fb0c5ae", "97005297", "2d0b9db6", "be2c3e6d", "1271b663"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
@@ -467,7 +468,8 @@ const sourceFingerprintParts = {
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
   "core/shell.js": ["6950f9ff", "47bb1d3c", "04a04602", "823b46ef", "c3f30664", "47331c43", "aa5e5b69", "442e1592"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
-  "core/sqlReadCredits.js": ["6c9b5955", "301a1704", "ef9798df", "3853302b", "edb5b267", "872386a6", "e8e0f30f", "8689421c"],
+  // #1286: The new detail read uses the existing SQL credit pool.
+  "core/sqlReadCredits.js": ["59e77539", "8ffdcb77", "d9613d84", "8912206c", "ae692d89", "4ac33e1d", "1344f4fd", "564a74b5"],
   // #997 syncDiagnostics.js:14: the device label extends diagnostics only; RPC verb inventory is unchanged.
   "core/syncDiagnostics.js": ["699d4595", "41400002", "6be4a4de", "45c68a8d", "f59ab913", "b68f7991", "936cad7b", "48ee7871"],
   "core/syncLists.js": ["3ec5f6bd", "8a60e37e", "19067862", "25306c63", "c4dbbc54", "c219e6a7", "2348f7b5", "faab500b"],
@@ -1361,9 +1363,25 @@ test("secrets metadata routes are explicit and sealed uploads are bounded", asyn
   assert.ok(!manifest.operations.some(({ method }) => method === "secrets.get"), "Value release has no public HTTP route");
 });
 
+test("task secret detail is a named POST and legacy task detail stays path-only", async () => {
+  const manifest = JSON.parse(await readFile(new URL("fixtures/api/http/resource-manifest.json", root), "utf8"));
+  const operation = (id) => manifest.operations.find(({ operationId }) => operationId === id);
+  const path = "/v1/tasks/{task_id}/secret-detail-queries";
+  assert.equal(operation("tasks_secretDetail")?.path, path);
+  assert.equal(operation("tasks_secretDetail")?.verb, "POST");
+  assert.deepEqual(operation("tasks_secretDetail")?.pathParams, ["task_id"]);
+  assert.equal(operation("tasks_secretDetail")?.requires_events, false);
+  assert.equal(operation("tasks_secretDetail")?.requestMaxBytes, 8192);
+  assert.equal(operation("tasks_get")?.verb, "GET");
+  assert.equal(operation("tasks_get")?.path, "/v1/tasks/{task_id}");
+  assert.deepEqual(operation("tasks_get")?.queryParams, []);
+  const openapi = JSON.parse(await readFile(new URL("fixtures/api/http/openapi.json", root), "utf8"));
+  assert.deepEqual(openapi.paths[path].post.requestBody.content["application/json"].example, { limit: 2, timeline_anchor: "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4F" });
+});
+
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /172 explicit resource routes; generated artifacts current/);
+  assert.match(output, /173 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1390,5 +1408,5 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 172);
+  assert.equal(manifest.operations.length, 173);
 });

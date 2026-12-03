@@ -85,13 +85,14 @@ it("matches the bridge's supported task write methods and excludes every task re
   for (const method of ["sync.head", "sync.snapshot", "sync.changes"]) expect(fence.isTaskMutationMethod(method)).toBe(false);
 });
 
-it.each(["tasks.list", "tasks.lookup", "tasks.counts", "tasks.get", "tasks.filterChoices", "tasks.waiting_on.blocks", "tasks.review.get", "tasks.review.diff", "sync.head", "sync.snapshot", "sync.changes"])(
+it.each(["tasks.list", "tasks.lookup", "tasks.counts", "tasks.get", "tasks.secretDetail", "tasks.filterChoices", "tasks.waiting_on.blocks", "tasks.review.get", "tasks.review.diff", "sync.head", "sync.snapshot", "sync.changes"])(
   "does not change epoch or result semantics for read %s", async (method) => {
     const before = fence.taskMutationEpoch(deviceId), pending = deferred();
     expect(call(method, () => pending.promise)).toBe(pending.promise);
     expect(fence.taskMutationEpoch(deviceId)).toBe(before);
     expect(fence.taskMutationsPending(deviceId)).toBe(0);
     pending.resolve({}); await pending.promise;
+    expect(fence.taskMutationsPending(deviceId)).toBe(0);
     expect(fence.taskMutationEpoch(deviceId)).toBe(before);
   },
 );

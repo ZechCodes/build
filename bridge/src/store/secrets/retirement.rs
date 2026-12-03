@@ -26,7 +26,7 @@ pub(in crate::store) fn retire_owner_in(
     retire(tx, ids)
 }
 
-pub(in crate::store) enum ProjectTaskRetirement {
+pub(crate) enum ProjectTaskRetirement {
     All,
     UnboundOnly,
 }

@@ -126,13 +126,8 @@ impl StoreWriter {
     pub(crate) fn secrets_retire_project_before_deletion(
         &self,
         project_id: &str,
-        deleting_history: bool,
+        task_retirement: ProjectTaskRetirement,
     ) -> Result<()> {
-        let task_retirement = if deleting_history {
-            ProjectTaskRetirement::UnboundOnly
-        } else {
-            ProjectTaskRetirement::All
-        };
         self.retire_project_secrets(project_id, task_retirement)
     }
 

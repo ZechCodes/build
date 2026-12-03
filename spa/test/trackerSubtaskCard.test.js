@@ -32,7 +32,7 @@ describe("a parent's card", () => {
     expect(bar.getAttribute("aria-valuemax")).toBe("5");
     expect(bar.getAttribute("aria-valuetext")).toBe("3 of 5 sub-tasks done");
     expect(bar.previousElementSibling.textContent).toBe("3/5");
-    expect(dashStates(bar)).toEqual(["done", "in-progress", "done", "done", "incomplete"]);
+    expect(dashStates(bar)).toEqual(["done", "done", "done", "in-progress", "incomplete"]);
   });
 
   it("says Done with what is left for later", () => {
@@ -121,8 +121,8 @@ describe("a card without sub-task facts", () => {
 it("draws dependents and blockers without sub-task support", () => {
   const one = parent({ progress: {
     dependents: { done: 1, total: 5, states: [
-      { status: "done" }, { status: "in_progress" }, { status: "open", blocked: "this" },
-      { status: "open", blocked: "other" }, { status: "open" },
+      { status: "open", blocked: "other" }, { status: "open" }, { status: "open", blocked: "this" },
+      { status: "in_progress" }, { status: "done" },
     ] },
     blockers: { done: 1, total: 3, states: [{ status: "done" }, { status: "in_progress" }, { status: "open" }] },
   } });

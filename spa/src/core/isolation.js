@@ -70,9 +70,11 @@ export function isolationOptionsHtml(selected, available, { inheritLabel } = {})
  *  — rendering it pre-filled would show a choice nobody has confirmed — and the
  *  three lines the lock, the save and a refusal speak through. Both views paint
  *  it, so neither names the hooks the mount reaches for. */
-export function isolationFieldHtml() {
-  return `<div class="field"><label>Work isolation</label>
-        <select data-isolation="select" style="width:100%" disabled><option>loading…</option></select></div>
+export function isolationFieldHtml(id) {
+  const label = id ? ` for="${esc(id)}"` : "";
+  const control = id ? ` id="${esc(id)}"` : "";
+  return `<div class="field"><label${label}>Work isolation</label>
+        <select${control} data-isolation="select" style="width:100%" disabled><option>loading…</option></select></div>
       <div class="dim" data-isolation="lock" style="font-size:12px"></div>
       <div class="dim" data-isolation="saved" style="font-size:12px;min-height:16px"></div>
       <div class="adderr" data-isolation="error"></div>`;

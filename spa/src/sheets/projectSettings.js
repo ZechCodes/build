@@ -24,6 +24,7 @@ import { watchSheetLifetime } from "../core/sheetLifetime.js";
 import { projectGeneralHtml, projectArchiveHtml, mountProjectGeneral } from "./projectGeneral.js";
 import { openEnvironmentSettings } from "./environmentSettings.js";
 import { deleteFromSettings, settingsDeleteParams } from "../core/settingsDeletion.js";
+import { projectDangerHtml, projectDeleteConfirmation } from "../core/projectDeletionPresentation.js";
 import { projectIsArchived } from "../core/environmentWrites.js";
 
 const isolationHtml = () => `<section class="ps-section" aria-labelledby="ps-isolation-h"><h4 id="ps-isolation-h">Isolation</h4>
@@ -31,15 +32,6 @@ const isolationHtml = () => `<section class="ps-section" aria-labelledby="ps-iso
 
 const environmentNameOf = (project, environments) =>
   environments.find(row => (row.environment_id || row.id) === project.environment_id)?.name;
-
-function dangerHtml(support) {
-  if (!support.deleteProject && !support.archive) return "";
-  const content = support.deleteProject
-    ? `<p class="sub">Delete this project, its tasks and all of its workspaces from Build. Files and unsaved changes in Build-managed workspaces will be permanently removed. Original project folders and external checkouts are kept.</p>
-      <button class="btn danger" id="psdelete">Delete project…</button><div class="adderr" id="pserr" role="alert"></div>`
-    : '<p class="sub">Archive keeps this project’s history. Permanent deletion is unavailable on this device.</p>';
-  return `<section class="ps-section ps-danger" aria-labelledby="ps-danger-h"><h4 id="ps-danger-h">Danger zone</h4>${content}</section>`;
-}
 
 /** Where to clone the remote from, and what to call the folder it lands in. A
  *  folder already on the device is picked in the browser instead. */
@@ -243,7 +235,7 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
       ${isolationHtml()}
       ${scopedCompactionEditorHtml({ scope: "project", prefix: "project-compaction" })}
       ${projectArchiveHtml(project, actionSupport, archiveAction)}
-      ${dangerHtml(actionSupport)}
+      ${projectDangerHtml(actionSupport)}
       <div class="row"><button class="btn" id="pscancel" style="margin-left:auto">Close</button></div>`);
     painted = project;
     disposeRepoPickers(null);
@@ -487,32 +479,6 @@ async function deleteProject(project, { callRpc, onDeleted, close, deviceId, cur
     settled();
   }
 }
-
-function projectDeleteConfirmation(project, params, archiveAvailable) {
-  const deletesTasks = params.tasks === "delete";
-  return {
-    title: `Delete ${project.name || "project"}?`,
-    intro: projectDeleteIntro(project, archiveAvailable),
-    warnings: ["This cannot be undone. Files and unsaved changes in Build-managed workspaces will be permanently removed."],
-    actions: [
-      ...(deletesTasks ? [deleteCount(project.total_tasks, "tasks")] : []),
-      deleteCount(project.workspaces, "workspaces"),
-      "Remove the project from Build. Original project folders and external checkouts are kept.",
-    ],
-    confirmLabel: deletesTasks ? "Delete project, tasks and workspaces" : "Delete project and workspaces",
-    danger: true,
-  };
-}
-
-function projectDeleteIntro(project, archiveAvailable) {
-  if (projectIsArchived(project)) return "This project is already archived. Keep it to retain its history.";
-  if (!archiveAvailable) return "Keep this project to retain its history.";
-  return "Archive is recommended to keep this project's history. Cancel and choose Archive project in settings to keep it.";
-}
-
-const deleteCount = (count, noun) => Number.isSafeInteger(count) && count >= 0
-  ? `Delete ${count} ${count === 1 ? noun.slice(0, -1) : noun} belonging to this project.`
-  : `Delete all ${noun} belonging to this project (count unavailable).`;
 
 function lockArchivedSettings(sheet, locked) {
   lockProjectControls(sheet.querySelectorAll("button:not(#psarchive):not(#pscancel):not(#psdelete), select, textarea, input:not([readonly])"), locked);

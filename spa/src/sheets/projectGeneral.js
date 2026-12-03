@@ -30,12 +30,14 @@ export function renameProject(project, name, { deviceId, callRpc, current = () =
   }).then(reply => writeEnvironmentProject(deviceId, reply));
 }
 
-export function projectArchiveHtml(project, support, action) {
+export function projectArchiveHtml(project, support, action, routed = false) {
   if (!support.archive) return "";
   const archived = projectIsArchived(project);
-  return `<section class="ps-section" data-patch-key="archive"><h4>${archived ? "Archived" : "Archive"}</h4>
+  const heading = routed ? "h2" : "h4";
+  const disabled = routed ? ' aria-disabled="true"' : " disabled";
+  return `<section class="ps-section" data-patch-key="archive"><${heading}>${archived ? "Archived" : "Archive"}</${heading}>
     <p class="sub">${archived ? "Restore this project to make changes." : "Keep this project's history and hide it from active work."}</p>
-    <button class="btn" id="psarchive"${action.pending ? " disabled" : ""}>${archived ? "Restore" : "Archive project"}</button>
+    <button class="btn" id="psarchive"${action.pending ? disabled : ""}>${archived ? "Restore" : "Archive project"}</button>
     <div class="adderr" id="psarchiveerr" role="alert">${esc(action.message || "")}</div></section>`;
 }
 
@@ -79,10 +81,7 @@ function mountArchive(sheet, project, { deviceId, callRpc, archiveAction, onArch
     archiveAction.pending = true; archiveAction.message = "";
     button.disabled = true; sheet.querySelector("#psarchiveerr").textContent = "";
     try {
-      const reply = await environmentAction(deviceId, "archive", () => projectIsArchived(project)
-        ? callRpc("project.restore", { project_id: project.project_id })
-        : callRpc("project.archive", { project_id: project.project_id }));
-      await writeEnvironmentProject(deviceId, reply);
+      await writeProjectArchive(project, { deviceId, callRpc });
     } catch (failure) {
       archiveAction.message = failure.message;
     } finally {
@@ -91,4 +90,13 @@ function mountArchive(sheet, project, { deviceId, callRpc, archiveAction, onArch
       onArchiveSettled();
     }
   };
+}
+
+export async function writeProjectArchive(project, { deviceId, callRpc, current = () => true }) {
+  const reply = await environmentAction(deviceId, "archive", () => {
+    if (!current()) throw new Error("Project settings changed. Try again.");
+    const params = { project_id: project.project_id };
+    return projectIsArchived(project) ? callRpc("project.restore", params) : callRpc("project.archive", params);
+  });
+  await writeEnvironmentProject(deviceId, reply);
 }

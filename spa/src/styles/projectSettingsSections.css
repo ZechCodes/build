@@ -1,0 +1,28 @@
+.project-settings-section {
+  max-width: 34rem;
+  overflow-wrap: anywhere;
+}
+
+.project-settings-section h2 {
+  font-size: 1rem;
+  margin: 0 0 .5rem;
+}
+
+.project-settings-section button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: default;
+}
+
+[data-settings-overlay] .modal-scrim.modal-scrim-local {
+  position: fixed;
+  z-index: 150;
+}
+
+[data-settings-overlay] .modal {
+  max-height: 100%;
+  overflow: auto;
+}
+
+[data-settings-overlay] .modal .row {
+  flex-wrap: wrap;
+}

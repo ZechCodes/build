@@ -6,8 +6,10 @@ import {
   adoptBridgeSelection, adoptDeviceSession, greetingInFlight, resetDeviceContexts,
 } from "../src/core/deviceContexts.js";
 import { wipeCache } from "../src/core/localCache.js";
-import { readSecretSupport } from "../src/core/secretSupport.js";
+import * as secretSupport from "../src/core/secretSupport.js";
 import { deviceId, hello, readResult, required, submit } from "./taskSecretFixtures.js";
+
+const { readSecretSupport } = secretSupport;
 
 afterEach(async () => {
   resetDeviceContexts();
@@ -40,6 +42,19 @@ it("requires the metadata event and records a complete, per-device greeting for 
   const next = adopt().context;
   publish(next, { ...hello, events: [] });
   await vi.waitFor(async () => expect(await readSecretSupport(deviceId)).toMatchObject({ taskAttachments: false, taskBodyAttachments: false }));
+});
+
+it("keeps the cached support record when the current greeting is incompatible", async () => {
+  const { context } = adopt();
+  await secretSupport.rememberTaskSecretSupport(deviceId, capabilitiesOf(hello));
+  const save = vi.spyOn(secretSupport, "rememberTaskSecretSupport");
+  try {
+    adoptBridgeSelection(context, { version: "4.0.0", unsupported: "app" }, null, greetingInFlight(context));
+    await Promise.all(save.mock.results.map(result => result.value));
+    expect(await readSecretSupport(deviceId)).toMatchObject({ taskAttachments: true, taskBodyAttachments: true });
+  } finally {
+    save.mockRestore();
+  }
 });
 
 it("refuses a held secret submit after a downgrade and keeps the ordinary path available", async () => {

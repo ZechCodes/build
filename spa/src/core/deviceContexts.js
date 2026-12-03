@@ -314,17 +314,16 @@ export function adoptBridgeSelection(context, selection, adapter, authority = gr
   context.unsupported = verdict.unsupported || null;
   authority.compatible = Boolean(selection) && !context.unsupported;
   rememberCountsGreeting(context, authority);
-  rememberTaskSecretGreeting(context, authority, selection);
+  rememberTaskSecretGreeting(context, authority);
   releaseGreeting(context, authority); // only this greeting has said what it speaks
   announceDeviceState(); // an unsupported bridge is a machine that cannot answer
   context.answering?.(); // what a surface wanted while it could not be asked
   return context;
 }
 
-function rememberTaskSecretGreeting(context, authority, selection) {
-  if (selection) {
-    void rememberTaskSecretSupport(context.deviceId, context.adapter?.capabilities, authority.current).catch(() => {});
-  }
+function rememberTaskSecretGreeting(context, authority) {
+  void rememberTaskSecretSupport(context.deviceId, context.adapter?.capabilities,
+    () => authority.current() && authority.compatible && context.active()).catch(() => {});
 }
 
 function rememberCountsGreeting(context, authority) {

@@ -126,8 +126,12 @@ export function createTaskSecretDraftService({
       throw stageUnresolved();
     }
     guard();
-    if (!Array.isArray(page?.secrets) || page.secrets.length > 1 || page.next) throw stageMismatch();
-    return page.secrets.length ? stageAccepted(request, page.secrets[0], guard) : null;
+    if (!Array.isArray(page?.secrets) || page.secrets.length > 1 || page.next !== null) throw stageMismatch();
+    if (page.secrets.length) return stageAccepted(request, page.secrets[0], guard);
+    // The exact request lookup completed without a stage. Release the slot so
+    // the user can enter the value again and stage it under a fresh request ID.
+    await finishUpload(request, null, guard);
+    return null;
   }
 
   async function dispatchUpload(request, envelope, guard) {

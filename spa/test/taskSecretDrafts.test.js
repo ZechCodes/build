@@ -95,12 +95,49 @@ it("persists only safe metadata and recovers a lost upload by exact request and 
   stop();
 });
 
+it("releases an offline upload after a complete empty lookup and lets the user restage the same name", async () => {
+  const offline = make({ call: vi.fn().mockRejectedValue(new Error("offline")) });
+  await expect(offline.service.stage(input())).rejects.toMatchObject({ code: "stage_unresolved" });
+  await expect(offline.service.submission()).rejects.toMatchObject({ code: "stage_unresolved" });
+
+  const nextRequestId = "55555555-5555-4555-8555-555555555555";
+  const nextDescriptor = { ...descriptor, request_id: nextRequestId };
+  const call = vi.fn().mockResolvedValueOnce({ secrets: [], next: null, server_now: 1800000000 })
+    .mockResolvedValueOnce(nextDescriptor);
+  const sealUpload = vi.fn(async () => "new synthetic envelope");
+  const reloaded = make({ call, createRequestId: () => nextRequestId, sealUpload });
+  await reloaded.service.reconcile();
+  await reloaded.service.reconcile();
+
+  expect(call).toHaveBeenCalledExactlyOnceWith("secrets.list", {
+    scope: { project_id: form.projectId, task_attachments: true, task_stage: stageScope },
+    request_ids: [requestId], limit: 1,
+  }, expect.objectContaining({ assertCurrent: expect.any(Function) }));
+  expect(sealUpload).not.toHaveBeenCalled();
+  await expect(reloaded.service.submission()).resolves.toEqual({ secret_ids: [], draft_id: draftId });
+
+  await expect(reloaded.service.stage(input())).resolves.toEqual(nextDescriptor);
+  expect(sealUpload).toHaveBeenCalledOnce();
+  expect(call).toHaveBeenLastCalledWith("secrets.create", expect.objectContaining({
+    name: descriptor.name, request_id: nextRequestId, sealed_payload: "new synthetic envelope",
+  }), expect.objectContaining({ assertCurrent: expect.any(Function) }));
+});
+
+it.each([{}, { next: "another-page" }])("keeps an unresolved upload when an empty lookup is incomplete (%j)", async page => {
+  await expect(make({ call: vi.fn().mockRejectedValue(new Error("offline")) }).service.stage(input()))
+    .rejects.toMatchObject({ code: "stage_unresolved" });
+  const call = vi.fn().mockResolvedValue({ secrets: [], server_now: 1800000000, ...page });
+  const { service } = make({ call });
+  await expect(service.reconcile()).rejects.toMatchObject({ code: "stage_mismatch" });
+  await expect(service.submission()).rejects.toMatchObject({ code: "stage_unresolved" });
+});
+
 it("retains an unresolved request when a lookup returns a different stage", async () => {
   await expect(make({ call: vi.fn().mockRejectedValue(new Error("lost reply")) }).service.stage(input())).rejects.toThrow(/confirmed/);
-  const bad = make({ call: vi.fn(async () => ({ secrets: [{ ...descriptor, scope: { ...stageScope, task_id: "different" } }] })) });
+  const bad = make({ call: vi.fn(async () => ({ secrets: [{ ...descriptor, scope: { ...stageScope, task_id: "different" } }], next: null, server_now: 1800000000 })) });
   await expect(bad.service.reconcile()).rejects.toMatchObject({ code: "stage_mismatch" });
   expect(await bad.service.entries()).toEqual([]);
-  const resumed = make({ call: vi.fn(async () => ({ secrets: [descriptor] })) });
+  const resumed = make({ call: vi.fn(async () => ({ secrets: [descriptor], next: null, server_now: 1800000000 })) });
   await resumed.service.reconcile();
   expect(await resumed.service.entries()).toEqual([descriptor]);
 });

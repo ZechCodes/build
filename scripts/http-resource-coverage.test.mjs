@@ -391,7 +391,7 @@ const sourceFingerprintParts = {
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["bcee7bfd", "5a72da73", "394e4e9f", "5028d69f", "418101d5", "da64a443", "497ada7b", "ed89680b"],
+  "core/deviceContexts.js": ["b67b8ba9", "bd4bdbfb", "fa41a88f", "1467eaf3", "91034d38", "0a505de0", "ff95a258", "6c795d01"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
   "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
@@ -460,7 +460,7 @@ const sourceFingerprintParts = {
   // #1108 re-review: atomic acknowledged writes and strict snapshot validation; secrets.list dispatch unchanged.
   "core/secretMetadataCache.js": ["f4979e92", "9b866f4c", "cfcedb52", "6e2b2c5e", "f81dc633", "a4c28587", "475534da", "9d8b730a"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
-  "core/taskSecretDrafts.js": ["e837782c", "0c44cfcb", "688b3254", "d68f7ff0", "87a3d2c0", "23c6970b", "7f75f9a1", "11f8ee19"],
+  "core/taskSecretDrafts.js": ["16e057bc", "16f2c427", "cf5e1313", "6f821563", "4acb6bc1", "862d24e8", "97fc828c", "b618ce0a"],
   "core/session.js": ["3d180500", "f13f38ec", "64d5d01d", "ec44e3c7", "ef80b3cc", "85470f82", "ad7080e1", "69c47137"],
   "core/sessionRpc.js": ["11569cd1", "0840b413", "9f5e3cca", "af2c8f93", "9da0933e", "35717c2d", "41d6f18b", "2a893133"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],

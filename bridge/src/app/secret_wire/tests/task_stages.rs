@@ -280,7 +280,14 @@ impl<F: Fn() + Send + Sync> UploadOpener<TaskStageContext> for ChangeAfterOpen<F
 
 #[test]
 fn task_stage_user_upload_rechecks_registry_and_destination_in_full_writer() {
-    for retire_project in [false, true] {
+    for (statement, project_selected) in [
+        ("DELETE FROM tracker_tasks WHERE id=?1", false),
+        ("DELETE FROM device_project_ids WHERE project_id=?1", true),
+        (
+            "UPDATE secret_project_membership SET archived=1 WHERE project_id=?1",
+            true,
+        ),
+    ] {
         let mut f = sealed_fixture();
         let project = f.params["grant"]["project_id"].as_str().unwrap().to_owned();
         let task = file_task(&mut f, &project);
@@ -290,16 +297,8 @@ fn task_stage_user_upload_rechecks_registry_and_destination_in_full_writer() {
             opener: SealedUploadOpener::new(&BASE64.encode(TRANSPORT_KEY)).unwrap(),
             change: move || {
                 let db = rusqlite::Connection::open(&db_path).unwrap();
-                if retire_project {
-                    db.execute(
-                        "DELETE FROM device_project_ids WHERE project_id=?1",
-                        [&project],
-                    )
-                    .unwrap();
-                } else {
-                    db.execute("DELETE FROM tracker_tasks WHERE id=?1", [&task])
-                        .unwrap();
-                }
+                let selected = if project_selected { &project } else { &task };
+                assert_eq!(db.execute(statement, [selected]).unwrap(), 1);
             },
         }));
         assert_eq!(

@@ -1,7 +1,7 @@
 //! The only secret authority transport into an agent is its launch environment.
 use crate::pty::HarnessSpec;
 
-pub const SECRET_ENVIRONMENT: [&str; 6] = [
+const SECRET_ENVIRONMENT: [&str; 6] = [
     "BRIDGE_SECRET_SOCKET",
     "BRIDGE_SECRET_CHANNEL",
     "BRIDGE_SECRET_AGENT",
@@ -9,6 +9,8 @@ pub const SECRET_ENVIRONMENT: [&str; 6] = [
     "BRIDGE_SECRET_TOKEN",
     "BRIDGE_SECRET_BRIDGE",
 ];
+
+const STAGE_ENVIRONMENT: [&str; 2] = ["BRIDGE_SECRET_STAGE_SOCKET", "BRIDGE_SECRET_STAGE_TOKEN"];
 
 // Deliberately no Debug or Serialize: this owns an unlogged capability.
 #[derive(Clone)]
@@ -19,6 +21,7 @@ pub struct SecretLaunchEnvironment {
     owner: String,
     token: String,
     bridge: String,
+    stage: Option<[String; 2]>,
 }
 
 impl SecretLaunchEnvironment {
@@ -37,13 +40,20 @@ impl SecretLaunchEnvironment {
             owner,
             token,
             bridge,
+            stage: None,
         }
+    }
+
+    pub(crate) fn with_stage(mut self, socket: String, token: String) -> Self {
+        self.stage = Some([socket, token]);
+        self
     }
 }
 
 pub(crate) fn inherited_keys() -> Vec<std::ffi::OsString> {
     let mut keys: Vec<_> = SECRET_ENVIRONMENT
         .into_iter()
+        .chain(STAGE_ENVIRONMENT)
         .map(std::ffi::OsString::from)
         .collect();
     keys.extend(std::env::vars_os().filter_map(|(name, _)| {
@@ -69,6 +79,11 @@ pub(crate) fn apply(mut spec: HarnessSpec, launch: Option<SecretLaunchEnvironmen
             launch.bridge,
         ]) {
             spec = spec.env(key, value);
+        }
+        if let Some(stage) = launch.stage {
+            for (key, value) in STAGE_ENVIRONMENT.into_iter().zip(stage) {
+                spec = spec.env(key, value);
+            }
         }
     }
     spec
@@ -132,7 +147,7 @@ pub(crate) fn remove_runtime_path(spec: &mut HarnessSpec) {
     }
 }
 
-/// Preserve Codex's effective user policy, adding only this launch's six names.
+/// Preserve Codex's effective user policy, adding this launch's exact capability names.
 pub(crate) fn codex_thread_config(
     spec: &HarnessSpec,
     config: Option<serde_json::Value>,
@@ -155,19 +170,26 @@ pub(crate) fn codex_thread_config(
 pub(crate) fn secret_values(
     spec: &HarnessSpec,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
-    SECRET_ENVIRONMENT
+    let get = |name| {
+        spec.env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| serde_json::Value::String(value.clone()))
+    };
+    let mut launch: serde_json::Map<_, _> = SECRET_ENVIRONMENT
         .into_iter()
-        .map(|name| {
-            let value = spec
-                .env
-                .iter()
-                .rev()
-                .find(|(key, _)| key == name)?
-                .1
-                .clone();
-            Some((name.into(), value.into()))
-        })
-        .collect()
+        .map(|name| Some((name.into(), get(name)?)))
+        .collect::<Option<_>>()?;
+    if let [Some(socket), Some(token)] = STAGE_ENVIRONMENT.map(get) {
+        launch.extend(
+            STAGE_ENVIRONMENT
+                .map(str::to_owned)
+                .into_iter()
+                .zip([socket, token]),
+        );
+    }
+    Some(launch)
 }
 
 fn extend_codex_policy(
@@ -183,20 +205,24 @@ fn extend_codex_policy(
         .get("filters")
         .is_some_and(serde_json::Value::is_object)
     {
-        extend_modern_filters(&mut policy)?;
+        extend_modern_filters(&mut policy, launch.keys())?;
     } else {
-        extend_legacy_filters(&mut policy)?;
+        extend_legacy_filters(&mut policy, launch.keys())?;
     }
     let set = policy
         .entry("set")
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()?;
-    // Explicit user settings remain theirs; replace only this launch's names.
+    // Scrub stale capability settings before adding the issued launch names.
+    set.retain(|name, _| !name.to_ascii_uppercase().starts_with("BRIDGE_SECRET_"));
     set.extend(launch);
     Some(policy.into())
 }
 
-fn extend_legacy_filters(policy: &mut serde_json::Map<String, serde_json::Value>) -> Option<()> {
+fn extend_legacy_filters<'a>(
+    policy: &mut serde_json::Map<String, serde_json::Value>,
+    names: impl Iterator<Item = &'a String>,
+) -> Option<()> {
     let excludes = policy
         .entry("exclude")
         .or_insert_with(|| serde_json::json!([]))
@@ -205,7 +231,7 @@ fn extend_legacy_filters(policy: &mut serde_json::Map<String, serde_json::Value>
     if let Some(includes) = policy.get_mut("include_only") {
         let includes = includes.as_array_mut()?;
         if !includes.is_empty() {
-            for name in SECRET_ENVIRONMENT {
+            for name in names {
                 append_pattern(includes, name);
             }
         }
@@ -223,7 +249,10 @@ fn append_pattern(patterns: &mut Vec<serde_json::Value>, name: &str) {
     }
 }
 
-fn extend_modern_filters(policy: &mut serde_json::Map<String, serde_json::Value>) -> Option<()> {
+fn extend_modern_filters<'a>(
+    policy: &mut serde_json::Map<String, serde_json::Value>,
+    names: impl Iterator<Item = &'a String>,
+) -> Option<()> {
     let mut filters = policy.remove("filters")?.as_object()?.clone();
     merge_legacy_patterns(&mut filters, policy.remove("exclude"), "exclude")?;
     merge_legacy_patterns(&mut filters, policy.remove("include_only"), "include")?;
@@ -232,7 +261,7 @@ fn extend_modern_filters(policy: &mut serde_json::Map<String, serde_json::Value>
         .any(|value| value.as_str() == Some("include"));
     insert_filter(&mut filters, "BRIDGE_*", "exclude");
     if allowlist {
-        for name in SECRET_ENVIRONMENT {
+        for name in names {
             insert_filter(&mut filters, name, "include");
         }
     }
@@ -528,4 +557,47 @@ mod tests {
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn private_agent_stage_launch_replaces_inherited_entries_and_only_overlays_issued_pair() {
+    let make = || {
+        SecretLaunchEnvironment::new(
+            "/fixture.release".into(),
+            "dev".into(),
+            "fixture-agent".into(),
+            "fixture-owner".into(),
+            "fixture-release".into(),
+            "/fixture-bridge".into(),
+        )
+    };
+    let spec = HarnessSpec::new("codex")
+        .env("BRIDGE_SECRET_STAGE_SOCKET", "/inherited-stage")
+        .env("BRIDGE_SECRET_STAGE_TOKEN", "stale-stage");
+    let config = serde_json::json!({"shell_environment_policy":{"set":{
+        "bridge_secret_stage_token":"stale-policy"
+    },"include_only":["PATH"]}});
+    let closed = apply(spec.clone(), Some(make()));
+    let closed_policy = codex_thread_config(&closed, Some(config.clone())).unwrap();
+    let closed_set = closed_policy["shell_environment_policy"]["set"]
+        .as_object()
+        .unwrap();
+    assert!(STAGE_ENVIRONMENT
+        .iter()
+        .all(|name| !closed_set.contains_key(*name)));
+    assert!(!closed_set.contains_key("bridge_secret_stage_token"));
+    let active = apply(
+        spec,
+        Some(make().with_stage("/fixture.stage".into(), "issued-stage".into())),
+    );
+    let policy = codex_thread_config(&active, Some(config)).unwrap();
+    let shell = &policy["shell_environment_policy"];
+    assert!(shell["set"]["BRIDGE_SECRET_STAGE_SOCKET"].as_str() == Some("/fixture.stage"));
+    assert!(shell["set"]["BRIDGE_SECRET_STAGE_TOKEN"].as_str() == Some("issued-stage"));
+    assert!(shell["include_only"]
+        .as_array()
+        .unwrap()
+        .contains(&"BRIDGE_SECRET_STAGE_TOKEN".into()));
+    assert!(!format!("{active:?}").contains("issued-stage"));
 }

@@ -240,3 +240,17 @@ or ignored. The all-target Clippy warnings gate, formatting, 51-rule Semgrep sca
 of both changed Rust files, gitleaks range scan and diff checks all exited zero.
 All test, lint and scan commands used the task's private temp/target roots where
 applicable and reduced priority.
+
+## Private staging transport (#1291, slice A1)
+
+**Scoped score 100/100.** This is the socket, framing and launch inheritance
+evidence for the runtime command.
+
+| Control | Passing evidence |
+|---|---|
+| Separate mode-0600 socket and exact launch capability names. | The closed-policy socket test inspects the mode. `private_agent_stage_launch_replaces_inherited_entries_and_only_overlays_issued_pair` checks the inherited environment and Codex shell policy, including capability redaction in Debug. |
+| Header authentication precedes value intake. | The token-purpose, forged-identity and foreign-task cases return a fixed error before `ready`. The frame tests enforce the 16 KiB cap and refuse truncation, extra bytes, NUL and invalid UTF-8. |
+| Partial reads consume an absolute budget. | Virtual-clock tests cover the 250 ms header window and one-second post-ready window with bytes arriving mid-window. |
+| Stage load preserves get capacity. | The three-ready client test holds all three stage jobs, closes the fourth stage connection and completes legacy get. The partial-header test also completes get while three stage connections are held. The cancelled blocking-job test checks that its permit stays held until that worker exits. |
+
+The A1 protocol is pinned in the [private agent task staging architecture](../../ARCHITECTURE.md#private-agent-task-staging-1291).

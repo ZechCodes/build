@@ -294,7 +294,7 @@ fn ending_or_removing_the_exact_session_revokes_its_secret_capability() {
     let (key, session, instance) =
         insert_agent(&mut registry, root, "owner-a", "agent-a", "agent-a");
     let caller = super::secret_tests::caller();
-    registry.install_secret_token("synthetic-token".into(), caller.clone());
+    registry.install_secret_token("synthetic-token".into(), None, caller.clone());
     let authority = registry.secret_authority();
     assert!(authority
         .authenticate("agent-a", "synthetic-token")
@@ -315,7 +315,7 @@ fn ending_or_removing_the_exact_session_revokes_its_secret_capability() {
     assert!(authority
         .authenticate("agent-a", "synthetic-token")
         .is_none());
-    registry.install_secret_token("synthetic-replacement".into(), caller);
+    registry.install_secret_token("synthetic-replacement".into(), None, caller);
     registry.test_remove_tab(&key);
     assert!(authority
         .authenticate("agent-a", "synthetic-replacement")

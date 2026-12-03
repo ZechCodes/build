@@ -16,12 +16,14 @@ pub(crate) use membership::seed_current_project_for_test;
 mod metadata;
 mod read_retries;
 pub(crate) use read_retries::SecretReadRetries;
+mod agent_stage;
 mod records;
 mod retirement;
 mod revoke;
 mod schema;
 mod task;
 mod task_upload;
+pub(crate) use agent_stage::require_current;
 pub(super) use task::authorize_task_destination;
 pub use task::{
     attach_task_secrets_in, revoke_task_secret_in, stage_task_secret_in, TaskSecretClaim,

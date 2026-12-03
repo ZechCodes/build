@@ -151,3 +151,15 @@ and explicit environment selectors retain audit/revoke authority.
 Historical migration fixtures supply their synthetic authoritative config; the
 partial-migration regression asserts the injected malformed-JSON SQLite error.
 Task #1095 records the widened complete `store::` and `app::tests` results.
+
+## Private stage authority (#1291, slice A1)
+
+**Scoped score 100/100.** These controls cover private stage and metadata-only
+status authorization.
+
+| Control | Passing evidence |
+|---|---|
+| Stage and release credentials authorize their own purposes. | `private_agent_stage_rejects_release_token_claimed_actor_and_foreign_target_before_ready` rejects a release token, forged selectors and a foreign task. `private_agent_stage_child_can_stage_and_cannot_use_token_for_release_or_mcp` stages using the inherited capability and proves it fails the get and MCP authentication paths. |
+| Only current eligible launches get the separate capability. | `private_agent_stage_launch_requires_an_eligible_current_issuer_and_policy` checks Router and the closed policy. The replay and rotation test verifies a new incarnation can reconcile the same generation and the old capability fails. |
+| Commit checks the current session and registered destination. | The rotation, saved-generation, committed-membership and target tests change authority after `ready` and assert zero private records. The service revalidates both the launch snapshot and SQL agent/project facts inside the FULL writer. |
+| Closed rollout leaves the private stage ingress unavailable. | `private_agent_stage_shipping_socket_refuses_stage_and_status_before_value` sends both operations to the daemon listener and checks the fixed refusal. |

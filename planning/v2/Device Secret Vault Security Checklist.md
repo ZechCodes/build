@@ -193,3 +193,20 @@ regressions on schema 28 (exit 101). The final `task_stage_storage` and
 | Binding starts the original TTL and freezes the descriptor. Expired stages and clock rollback refuse a claim. | `task_secret_create_commits_two_refs_and_assigns_once_across_reopen` compares each bound descriptor and its expiry to the cold replay. `task_secret_create_common_claim_rejects_stage_deadline_and_clock_rollback` checks both clock refusals. |
 | Tracker rows, bindings, lifecycle audit and the receipt roll back as one unit. | `task_secret_create_rolls_back_row_last_claim_audit_and_receipt_failures` injects four SQL failures and checks tracker, vault and task sync state, plus the absence of assignment and hints. |
 | Only the durable fresh claim emits project metadata. | `task_secret_create_emits_scoped_metadata_and_task_hints_after_commit_once` checks persisted bindings and audit attribution before inspecting the hint, and verifies project scope, committed revision and a quiet replay. |
+
+## Private agent task stages (#1291, slice A1)
+
+**Scoped score 100/100.** These controls cover the private stage writer and
+its 24-hour lifecycle.
+
+| Control | Passing evidence |
+|---|---|
+| Private origin is attributable and persists no plaintext, envelope or value digest. | `private_agent_stage_race_preserves_winning_bytes_metadata_and_single_audit_fact` decrypts through the vault, checks the null digest and typed actor fact, and scans the DB, WAL and audit for the synthetic marker. |
+| Quota checks serialize allocations and preserve device-user capacity. | `private_agent_stage_live_quota_races_across_generations` races the 100th live slot across generations. `private_agent_stage_retained_quota_counts_attached_and_leaves_thread_headroom` races the 800th private slot with attached and revoked rows counted and then stages and releases a device-user thread secret. |
+| Reconciliation preserves the accepted ID, value, deadline and audit. | The race gets one fresh `staged` and one `already_staged` for different byte frames. The replay and rotation test checks the saved metadata through status and rejects a changed draft. |
+| Expiry and interrupted writes leave durable denial. | `private_agent_stage_status_and_sweep_use_existing_24_hour_lifetime` checks the expiry boundary, tombstone and blob removal. `private_agent_stage_failed_metadata_allocation_leaves_only_sweepable_ciphertext` forces the metadata insert to roll back, then checks cleanup and scans for the marker. |
+
+The closed-socket regression failed on the pinned base because the stage
+listener was absent. The final targeted `app::secret_release` run passed
+32 tests. The focused launch, session-authority, browser task-stage and task
+store filters passed 27 more tests.

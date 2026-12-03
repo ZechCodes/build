@@ -22,6 +22,14 @@ pub enum TaskSecretCreator {
 }
 
 impl TaskSecretCreator {
+    pub(crate) fn from_agent(caller: &crate::secrets::SecretCaller) -> Self {
+        Self::Agent {
+            id: caller.agent_id.clone(),
+            generation: caller.generation.clone(),
+            incarnation: caller.session_incarnation.clone(),
+        }
+    }
+
     /// This is also the immutable creator field authenticated by the vault.
     /// Incarnation is retained for audit. A fresh session in the same generation
     /// can reconcile using the same creator key.
@@ -214,6 +222,9 @@ pub fn stage_task_secret_in(tx: &Transaction<'_>, task: &TaskSecretRecord) -> Re
     writes::check_quota(tx, context, origin)?;
     let stage = StageColumns::from(&context.stage);
     let actor = task.creator.columns();
+    if actor.kind == "agent" {
+        super::agent_stage::check_quota(tx, &context.device_id, actor.id)?;
+    }
     let staged = tx.execute(
         "INSERT INTO secret_records (
             id, device_id, creator, name, ttl_seconds, grant_scope, grant_project_id,
@@ -466,7 +477,7 @@ pub fn revoke_task_secret_in(
     required(tx, id)
 }
 
-fn append_audit(
+pub(super) fn append_audit(
     tx: &Transaction<'_>,
     task: &TaskSecretRecord,
     actor: &TaskSecretCreator,
@@ -507,7 +518,7 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Option<TaskSecre
     Ok(task)
 }
 
-fn required(connection: &Connection, id: &str) -> Result<TaskSecretRecord> {
+pub(super) fn required(connection: &Connection, id: &str) -> Result<TaskSecretRecord> {
     crate::secrets::validate_id(id)?;
     load(connection, id)?.ok_or(SecretError::Unavailable)
 }

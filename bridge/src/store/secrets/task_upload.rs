@@ -63,15 +63,28 @@ fn require_live(caller: &CallContext) -> Result<()> {
     Ok(())
 }
 
-fn authorize(connection: &Connection, stage: &TaskStageContext, project_key: &str) -> Result<()> {
+pub(super) fn authorize(
+    connection: &Connection,
+    stage: &TaskStageContext,
+    project_key: &str,
+) -> Result<()> {
     let target = task::StageColumns::from(stage);
-    task::authorize_task_destination(connection, target.project, project_key, target.task)
-        .map_err(|error| match error {
+    authorize_project(connection, target.project, project_key, target.task)
+}
+
+pub(super) fn authorize_project(
+    connection: &Connection,
+    project: &str,
+    project_key: &str,
+    task_id: Option<&str>,
+) -> Result<()> {
+    task::authorize_task_destination(connection, project, project_key, task_id).map_err(
+        |error| match error {
             StoreError::Db(error) => SecretError::Database(error),
             _ => SecretError::Unavailable,
-        })?;
-    if !membership::clean(connection)? || !membership::current_project(connection, target.project)?
-    {
+        },
+    )?;
+    if !membership::clean(connection)? || !membership::current_project(connection, project)? {
         return Err(SecretError::Unavailable);
     }
     Ok(())

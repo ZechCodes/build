@@ -1,7 +1,7 @@
 //! User-only sealed upload admission. Value and file work runs off the app lock.
 use super::{AppState, DeferredWork};
 use crate::api::v1::secrets::{
-    CreateParams, RevokeParams, SecretMetadata, SecretScope, UploadParams, WireStageContext,
+    CreateParams, RevokeParams, SecretMetadata, SecretScope, WireStageContext,
 };
 use crate::api::v1::{answer, Answer};
 use crate::api::ApiError;
@@ -140,15 +140,13 @@ impl AppState {
             .secret_user_context(caller)
             .map_err(ApiError::classify)?;
         let service = self.secret_service.clone().ok_or_else(secret_unavailable)?;
-        let work = match params.scope {
-            WireStageContext::Thread(scope) => {
-                let (expected, sealed) =
-                    authorized_upload(UploadParams { scope, ..params }, device, creator)?;
+        let work = match params.scope.clone() {
+            WireStageContext::Thread(stage) => {
+                let (expected, sealed) = authorized_upload(params, stage, device, creator)?;
                 self.prepare_thread_upload(caller.clone(), service, expected, sealed)?
             }
-            WireStageContext::Task(scope) => {
-                let (expected, sealed) =
-                    authorized_upload(UploadParams { scope, ..params }, device, creator)?;
+            WireStageContext::Task(stage) => {
+                let (expected, sealed) = authorized_upload(params, stage, device, creator)?;
                 self.prepare_task_upload(caller.clone(), service, expected, sealed)?
             }
         };
@@ -257,7 +255,8 @@ fn secret_unavailable() -> ApiError {
 }
 
 fn authorized_upload<S: SecretStage>(
-    params: UploadParams<S>,
+    params: CreateParams,
+    stage: S,
     device: String,
     creator: String,
 ) -> Result<(UploadContext<S>, String), ApiError> {
@@ -273,7 +272,7 @@ fn authorized_upload<S: SecretStage>(
         name: params.name,
         ttl_seconds: params.ttl_seconds,
         grant: params.grant,
-        stage: params.scope,
+        stage,
     };
     Ok((expected, params.sealed_payload))
 }
@@ -288,7 +287,7 @@ fn upload_metadata<S: Clone + Into<WireStageContext>, D>(
     .map_err(|_| "secret_unavailable".into())
 }
 
-fn validate_create_size<S: serde::Serialize>(params: &UploadParams<S>) -> Result<(), ApiError> {
+fn validate_create_size(params: &CreateParams) -> Result<(), ApiError> {
     let size = serde_json::to_vec(params)
         .map_err(|_| ApiError::invalid_params("secret_invalid"))?
         .len();

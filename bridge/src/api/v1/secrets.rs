@@ -58,16 +58,14 @@ impl SecretScope {
     }
 }
 
-pub type CreateParams = UploadParams<WireStageContext>;
-
 // Upload bytes deliberately have no Debug implementation.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct UploadParams<S> {
+pub struct CreateParams {
     pub request_id: String,
     pub device_id: String,
     pub creator: String,
-    pub scope: S,
+    pub scope: WireStageContext,
     pub grant: GrantScope,
     pub name: String,
     pub ttl_seconds: Option<i64>,

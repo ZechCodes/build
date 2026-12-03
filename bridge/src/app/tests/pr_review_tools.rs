@@ -127,7 +127,22 @@ fn creator_or_coordinator_can_cancel_an_unpublished_workspace_claim() {
                 },
             )
             .unwrap();
-        let args = json!({"workspace_id":workspace_id,"request_id":"interrupted"});
+        let arguments = open_arguments(&state, &workspace_id, "replacement");
+        let open = action(&coordinator, "open_review", arguments);
+        let blocked = crate::api::ApiError::classify(
+            state
+                .agent_action(&coordinator_owner, &coordinator, open)
+                .unwrap_err(),
+        );
+        assert_eq!(blocked.code(), "conflict");
+        let details = blocked.details().unwrap();
+        assert_eq!(details["reason"], "active_workspace_review");
+        assert_eq!(details["request_id"], "interrupted", "{blocked:?}");
+        assert_eq!(details["workspace_id"], workspace_id);
+        let args = json!({
+            "workspace_id": details["workspace_id"],
+            "request_id": details["request_id"],
+        });
         let call = |state: &mut AppState, owner: &str, agent: &str| {
             state.agent_action(
                 owner,
@@ -156,6 +171,15 @@ fn creator_or_coordinator_can_cancel_an_unpublished_workspace_claim() {
             .agent_action(owner, agent, action(agent, "open_review", arguments))
             .unwrap();
         assert_eq!(opened["opening_state"], "published");
+
+        let arguments = open_arguments(&state, &workspace_id, "third-opening");
+        let conflict = state
+            .agent_action(owner, agent, action(agent, "open_review", arguments))
+            .unwrap_err();
+        let conflict = crate::api::ApiError::classify(conflict);
+        let details = conflict.details().unwrap();
+        assert_eq!(details["reason"], "active_workspace_review");
+        assert!(details.get("request_id").is_none(), "{conflict:?}");
     }
 }
 

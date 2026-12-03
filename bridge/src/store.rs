@@ -254,6 +254,7 @@ pub enum StoreError {
     ReviewWorkspaceBusy {
         workspace_id: String,
         task_id: String,
+        request_id: Option<String>,
     },
     #[error("review request {request_id} was already used with different arguments")]
     ReviewRequestConflict { request_id: String },

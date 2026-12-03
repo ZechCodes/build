@@ -65,7 +65,10 @@ function retainSettingsPage(host) {
 }
 
 const rowId = row => row.project_id || row.id;
-const projectOf = state => state.project || state.projects?.find(row => rowId(row) === state.projectId);
+function projectOf(state) {
+  const matches = row => rowId(row) === state.projectId;
+  return state.project || state.projects?.find(matches) || state.boardProjects?.find(matches);
+}
 
 function environmentHtml(project, environments) {
   if (!project.environment_id) return "";
@@ -173,6 +176,7 @@ function settingsRecords(state, paint) {
   return [
     watch("project", projectSettingsAddress(deviceId, projectId)),
     watch("projects", deviceProjectsAddress(deviceId)),
+    watch("boardProjects", { deviceId, entityId: "", kind: "projects" }),
     watch("environments", environmentsAddress(deviceId)),
     watch("support", environmentSupportAddress(deviceId)),
     watch("devices", DEVICES_ADDRESS),

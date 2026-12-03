@@ -311,7 +311,10 @@ async function renderHashChange(previous) {
   const hash = location.hash;
   await render();
   if (location.hash !== hash) return;
-  if (sameProjectSettings(previous, route) && !route.section) focusProjectSettingsSection(previous.section);
+  if (sameProjectSettings(previous, route)) {
+    if (route.section) focusProjectSettingsHeading();
+    else focusProjectSettingsSection(previous.section);
+  }
   else if (!isProjectSettings(route)) restoreProjectSettingsTrigger(hash);
 }
 

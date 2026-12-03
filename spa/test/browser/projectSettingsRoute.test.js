@@ -58,6 +58,7 @@ it("paints cached General under a held refresh and retains the live input, scrol
       await window.__layoutModules.cache.writeCached(address, { project_id: "p", name: "Renamed elsewhere", environment_id: "env", archived_at: "2026-11-30" });
     }, address);
     await page.getByText("Archived", { exact: true }).waitFor();
+    expect(await page.getByText("The saved name changed while you were editing.").isVisible()).toBe(true);
     expect(await input.evaluate(node => {
       const held = window.__liveSettings;
       return {

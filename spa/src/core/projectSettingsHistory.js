@@ -5,6 +5,7 @@ export const sameProjectSettings = (a, b) => isProjectSettings(a) && isProjectSe
 
 const opening = () => history.state?.projectSettings;
 let trigger;
+const RAIL_COG = "#dir-rail [data-rail-settings]";
 
 // Advance from the index to one detail entry. Switching details replaces that
 // entry, so Back visits the index once before returning to the opening caller.
@@ -27,14 +28,8 @@ export function writeProjectSettingsHistory(previous, route, hash) {
 function pushOpening(hash) {
   const origin = location.hash;
   const element = document.activeElement;
-  const selector = triggerSelector(element);
-  trigger = { origin, element, selector };
+  trigger = { origin, id: element?.id, railCog: element?.matches(RAIL_COG) };
   history.pushState({ projectSettings: { origin } }, "", hash);
-}
-
-function triggerSelector(element) {
-  if (element?.id) return `#${CSS.escape(element.id)}`;
-  return element?.matches("#dir-rail [data-rail-settings]") ? "#dir-rail [data-rail-settings]" : null;
 }
 
 export const projectSettingsOrigin = () => opening()?.origin ?? null;
@@ -53,8 +48,8 @@ export function returnToSettingsIndex() {
 
 export function restoreProjectSettingsTrigger(hash) {
   if (trigger?.origin !== hash) return;
-  const { element, selector } = trigger;
-  const target = element.isConnected ? element : selector && document.querySelector(selector);
+  const { id, railCog } = trigger;
+  const target = (id && document.getElementById(id)) || (railCog && document.querySelector(RAIL_COG));
   if (target) target.focus({ preventScroll: true });
   else {
     const header = document.querySelector("#root h1, #root h2");

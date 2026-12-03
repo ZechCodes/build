@@ -355,8 +355,12 @@ async fn archived_review_autosync_waits_for_restore() {
     state.projects.at_mut(0).archived_at = Some(1);
     let before = serde_json::to_value(store.load_tracker_timeline(&task).unwrap()).unwrap();
     let shared = state.shared();
-    let sync = AppState::spawn_review_sync(shared.clone()).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let mut sync = AppState::spawn_review_sync(shared.clone()).await.unwrap();
+    let watchdog = Duration::from_secs(30);
+    // The initial worker turn discovers and attempts the queued review.
+    tokio::time::timeout(watchdog, sync.wait_for_completed_turn())
+        .await
+        .expect("review sync completes a turn while the project is archived");
     assert_eq!(store.load_review(&task).unwrap().unwrap().version, 1);
     assert_eq!(
         serde_json::to_value(store.load_tracker_timeline(&task).unwrap()).unwrap(),
@@ -367,14 +371,17 @@ async fn archived_review_autosync_waits_for_restore() {
         "project.restore",
         json!({"project_id":project}),
     );
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while store.load_review(&task).unwrap().unwrap().version == 1 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+    tokio::time::timeout(watchdog, async {
+        // Persistence can finish before the worker finishes publication.
+        loop {
+            sync.wait_for_completed_turn().await;
+            if store.load_review(&task).unwrap().unwrap().version != 1 {
+                break;
+            }
         }
     })
     .await
-    .unwrap();
-    tokio::time::sleep(Duration::from_millis(350)).await;
+    .expect("review sync publishes the retained push after restore");
     drop(sync);
     assert_eq!(store.load_review(&task).unwrap().unwrap().version, 2);
 }

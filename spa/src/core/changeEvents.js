@@ -158,7 +158,7 @@ function newBridgeState(deviceId) {
     apiVersion: PRE_ALPHA_API_VERSION,
     subscriptions: false, // whether this session is serving the contract
     live: new Map(), // subscription_id → the spec this bridge is holding
-    busy: new Map(),
+    refusalRetries: new Map(),
     deferred: new Set(),
     http: false,
     boardRevision: null, // the newest revision this device's feed has read for
@@ -377,6 +377,7 @@ const CALL_STALE = "stale";
 /// `error_code` from a 1.1+ bridge, `code` once an adapter has made it an
 /// ApiError, and "unknown" for a refusal that named none.
 const refusalCode = (thrown) => thrown?.code || thrown?.error_code || "unknown";
+const keepsSubscriptionPending = (state, code) => code === "busy" || (state.http && code === "timeout");
 
 /// A refused subscribe, on the record.
 ///
@@ -391,7 +392,7 @@ function noteRefusedSubscription(state, method, params, thrown) {
   if (method !== "changes.subscribe") return;
   const code = refusalCode(thrown);
   const id = params.subscription_id;
-  if (code === "busy" && typeof state.busy.get(id)?.wire === "string") return;
+  if (keepsSubscriptionPending(state, code) && typeof state.refusalRetries.get(id)?.wire === "string") return;
   recordConnectionDiagnostic(`${state.deviceId}:subscriptions`, "subscription", {
     state: "refused",
     subscription: id,
@@ -443,45 +444,47 @@ async function subscribeSpec(state, spec) {
 
 function clearSubscriptionState(state) {
   state.live.clear();
-  for (const id of state.busy.keys()) clearBusyRefusal(state, id);
+  for (const id of state.refusalRetries.keys()) clearRefusalRetry(state, id);
   state.deferred.clear();
 }
 
-const BUSY_INITIAL_RETRY_MS = 500;
-const BUSY_PUSH_BACKOFF_MS = 2_000;
+const INITIAL_SUBSCRIPTION_RETRY_MS = 500;
+const SUBSCRIPTION_RETRY_BACKOFF_MS = 2_000;
 
-function clearBusyRefusal(state, id) {
-  const episode = state.busy.get(id);
+function clearRefusalRetry(state, id) {
+  const episode = state.refusalRetries.get(id);
   clearTimeout(episode?.timer);
-  state.busy.delete(id);
+  state.refusalRetries.delete(id);
   return episode;
 }
 
 function shouldRetrySubscription(state, id, wire) {
-  const episode = state.busy.get(id);
+  const episode = state.refusalRetries.get(id);
   return episode?.wire !== wire || episode.retryAt <= performance.now();
 }
 
-// A transient refusal gets one delayed retry. After that, pushes may retry
-// after a cooldown. A real slot release or a changed spec can retry sooner.
-function rememberBusyRefusal(state, id, wire) {
-  const previous = clearBusyRefusal(state, id);
-  if (previous?.wire === wire) {
-    state.busy.set(id, { wire, retryAt: performance.now() + BUSY_PUSH_BACKOFF_MS });
+// A busy refusal gets one timed retry. A timed-out HTTPS subscription keeps
+// its timer because a stream without active subscriptions may receive no pushes.
+function rememberRefusalRetry(state, id, wire, keepTimer = false) {
+  const previous = clearRefusalRetry(state, id);
+  const repeated = previous?.wire === wire;
+  const delay = repeated ? SUBSCRIPTION_RETRY_BACKOFF_MS : INITIAL_SUBSCRIPTION_RETRY_MS;
+  if (repeated && !keepTimer) {
+    state.refusalRetries.set(id, { wire, retryAt: performance.now() + delay });
     return;
   }
   const episode = { wire, retryAt: Infinity };
   episode.timer = setTimeout(() => {
     episode.retryAt = 0;
     scheduleSync(state.deviceId);
-  }, BUSY_INITIAL_RETRY_MS);
-  state.busy.set(id, episode);
+  }, delay);
+  state.refusalRetries.set(id, episode);
 }
 
 function releaseSubscription(state, id) {
   state.live.delete(id);
-  clearBusyRefusal(state, id);
-  for (const episode of state.busy.values()) episode.retryAt = 0;
+  clearRefusalRetry(state, id);
+  for (const episode of state.refusalRetries.values()) episode.retryAt = 0;
 }
 
 async function dropStale(state, desired) {
@@ -490,7 +493,7 @@ async function dropStale(state, desired) {
     const { outcome, refusal } = await askBridge(state, "changes.unsubscribe", { subscription_id: id });
     if (outcome === CALL_STALE) return false;
     if (outcome === CALL_DONE) releaseSubscription(state, id);
-    else if (refusalCode(refusal) === "busy") rememberBusyRefusal(state, id, null);
+    else if (refusalCode(refusal) === "busy") rememberRefusalRetry(state, id, null);
   }
   return true;
 }
@@ -500,19 +503,23 @@ function canAddSubscription(state, id) {
   return state.live.size - Number(state.live.has(MOUNTED_THREAD_SUBSCRIPTION)) < HTTP_ORDINARY_SLOTS;
 }
 
+function confirmSubscription(state, id, wire, watcher) {
+  const uncertain = state.http && state.live.get(id) === null;
+  state.live.set(id, wire);
+  const retried = clearRefusalRetry(state, id)?.wire === wire;
+  const deferred = state.deferred.delete(id);
+  announceHeld(state.deviceId, id);
+  if (uncertain || retried || deferred) refreshCoveredWatcher(state, watcher);
+}
+
 function settleSubscription(state, id, wire, watcher, { outcome, refusal }) {
-  if (outcome === CALL_DONE) {
-    state.live.set(id, wire);
-    const busy = clearBusyRefusal(state, id)?.wire === wire;
-    const deferred = state.deferred.delete(id);
-    announceHeld(state.deviceId, id);
-    if (busy || deferred) refreshCoveredWatcher(state, watcher);
-    return;
-  }
-  // A timed-out subscribe might have installed the id. Keep its slot
-  // accounted for until an upsert or unsubscribe is acknowledged.
-  if (refusal?.uncertain && !state.live.has(id)) state.live.set(id, null);
-  if (refusalCode(refusal) === "busy") rememberBusyRefusal(state, id, wire);
+  if (outcome === CALL_DONE) return confirmSubscription(state, id, wire, watcher);
+  // A timed-out subscribe might have installed the id or replaced its spec.
+  // Keep the slot, and require a fresh acknowledgment of HTTPS coverage.
+  if (refusal?.uncertain && (state.http || !state.live.has(id))) state.live.set(id, null);
+  const code = refusalCode(refusal);
+  if (keepsSubscriptionPending(state, code)) rememberRefusalRetry(state, id, wire, code === "timeout");
+  else if (state.http) clearRefusalRetry(state, id);
 }
 
 function refreshCoveredWatcher(state, watcher) {
@@ -526,7 +533,7 @@ function refreshCoveredWatcher(state, watcher) {
 async function addSubscription(state, id, { spec, watcher }) {
   const wire = JSON.stringify(spec);
   if (state.live.get(id) === wire) {
-    clearBusyRefusal(state, id);
+    clearRefusalRetry(state, id);
     return true;
   }
   if (!shouldRetrySubscription(state, id, wire)) return true;
@@ -567,7 +574,7 @@ function announceHeld(deviceId, subscriptionId) {
  *  not moved costs nothing. */
 function updateDeferredCoverage(state, desired, admitted) {
   for (const id of state.deferred) if (!desired.has(id)) state.deferred.delete(id);
-  for (const id of state.busy.keys()) if (!desired.has(id) && !state.live.has(id)) clearBusyRefusal(state, id);
+  for (const id of state.refusalRetries.keys()) if (!desired.has(id) && !state.live.has(id)) clearRefusalRetry(state, id);
   for (const id of desired.keys()) if (!admitted.has(id)) state.deferred.add(id);
 }
 
@@ -579,8 +586,8 @@ async function syncSubscriptions(state) {
   const mounted = admitted.get(MOUNTED_THREAD_SUBSCRIPTION);
   if (mounted && !await addSubscription(state, MOUNTED_THREAD_SUBSCRIPTION, mounted)) return;
   if (!await dropStale(state, admitted)) return;
-  // If the mounted thread was busy, the unsubscribe may have freed its slot.
-  if (!state.busy.has(MOUNTED_THREAD_SUBSCRIPTION)) admitted.delete(MOUNTED_THREAD_SUBSCRIPTION);
+  // A pending mounted thread can retry if the unsubscribe freed a slot.
+  if (!state.refusalRetries.has(MOUNTED_THREAD_SUBSCRIPTION)) admitted.delete(MOUNTED_THREAD_SUBSCRIPTION);
   for (const [id, entry] of admitted) {
     if (!await addSubscription(state, id, entry)) return;
   }
@@ -1174,14 +1181,16 @@ function publishGreeting(call, deviceId, greeting, adapter, onGreeting, isCurren
   return changeEventsArmed(deviceId);
 }
 
-// HTTP settles the first subscription diff before releasing reads. Busy
-// coverage can land later and catch up without replacing the opening.
+// HTTP settles the first subscription diff before releasing reads. A busy or
+// timed-out subscription can land later and catch up on this opening.
 async function refreshAfterSubscriptions(state, call, isCurrent, beforeRefresh) {
   await subscriptionsSettledFor(state.deviceId);
   if (state.call !== call || !isCurrent()) return false;
   const desired = admittedSubscriptions(state, desiredSubscriptions(state.deviceId));
-  const complete = [...desired].every(([id, { spec }]) =>
-    state.live.get(id) === JSON.stringify(spec) || state.busy.has(id) || state.deferred.has(id));
+  const complete = [...desired].every(([id, { spec }]) => {
+    const wire = JSON.stringify(spec);
+    return state.live.get(id) === wire || state.refusalRetries.get(id)?.wire === wire || state.deferred.has(id);
+  });
   if (!state.subscriptions || !complete) throw new Error("The bridge could not establish live subscriptions.");
   beforeRefresh();
   if (state.call !== call || !isCurrent()) return false;

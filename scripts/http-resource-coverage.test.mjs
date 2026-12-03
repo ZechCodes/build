@@ -372,7 +372,9 @@ const sourceFingerprintParts = {
   // #1099: Default environment secret flag is false; event dispatch is unchanged.
   // #1157: prioritization, retries and recovery use the existing change subscription resources.
   // #1224: sub-task support record and top-level board; no new resources.
-  "core/changeEvents.js": ["5d4aa655", "3861da36", "76a81aa9", "5b503b56", "df169c6e", "e532fbbb", "ec3155b2", "0bf13afd"],
+  // #1372: HTTPS timeouts reschedule the existing subscription diff for the
+  // current opening. Subscribe/unsubscribe dispatch and push producers stay fixed.
+  "core/changeEvents.js": ["15ef5d4e", "44c25b79", "fddc84ad", "623eee8c", "90f17b20", "54711842", "948ae64d", "6bad00db"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["efa3d8fd", "2f936aea", "3c017fef", "5e7e463e", "5b6485cf", "abc5c809", "6e9a2636", "42ac75ec"],

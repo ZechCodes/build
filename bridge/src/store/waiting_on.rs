@@ -85,6 +85,20 @@ impl Store {
         })
     }
 
+    /// Seed filed tasks and their creation events in one transaction.
+    #[cfg(test)]
+    pub(crate) fn seed_tracker_tasks_with_activity_for_test(
+        &self,
+        drafts: impl IntoIterator<Item = (Task, Vec<TaskEvent>)>,
+    ) -> Result<(), StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            for (draft, events) in drafts {
+                create_task_in_tx(tx, draft, &events, &[])?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn edit_waiting_on(
         &self,
         project: &str,

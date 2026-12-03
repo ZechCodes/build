@@ -120,7 +120,9 @@ fn a_running_worker_holds_the_sources(bridge: &Bridge, project: &Project, worker
 fn a_folder_away_at_boot_comes_back(project: &Project) {
     let away = project.repo.with_extension("away");
     std::fs::rename(&project.repo, &away).unwrap();
-    let bridge = Bridge::boot(&project.root);
+    let bridge = Bridge::boot_configured(&project.root, |app| {
+        app.with_snapshot_maintenance_interval_for_test(Duration::from_millis(100))
+    });
     let listed = bridge.ok("project.list", json!({}));
     assert_eq!(listed["projects"], json!([]), "{listed}");
     bridge.ok("settings.set", json!({ "workspace_idle_secs": 86400 }));

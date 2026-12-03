@@ -1550,7 +1550,7 @@ fn mcp_stdio(dev_config: Option<&BridgeConfig>) {
     let server = build_bridge::mcp::DoneServer::launched(&owner_id, declared.as_deref());
     let stdin = std::io::stdin().lock();
     let stdout = std::io::stdout().lock();
-    let _ = server.run_stdio(
+    let _ = server.run_stdio_with_daemon(
         stdin,
         stdout,
         |report| {
@@ -1571,18 +1571,8 @@ fn mcp_stdio(dev_config: Option<&BridgeConfig>) {
                 None => eprintln!("[mcp] done: {line}"),
             }
         },
-        |action| {
-            let Some(path) = &socket else {
-                return Err("Build daemon socket is not configured".to_string());
-            };
-            let line = serde_json::json!({
-                "task_id": owner_id,
-                "session_token": session_token,
-                "request": action
-            })
-            .to_string();
-            build_bridge::mcp::request_daemon(path, &line)
-        },
+        socket.as_deref(),
+        session_token.as_deref(),
     );
 }
 

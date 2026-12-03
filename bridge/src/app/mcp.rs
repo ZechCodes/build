@@ -1,5 +1,6 @@
 #[cfg(unix)]
 mod read_lane;
+mod task_secret_capability;
 #[cfg(all(test, unix))]
 pub(in crate::app) use read_lane::probe::{SqlReadProbe, SqlReadProbeEvent};
 
@@ -7,7 +8,7 @@ use crate::app::{
     apply_thread_action, off_the_workers, AppState, DeferredJob, DeferredNext, DeliveryRunner,
     SessionRegistry,
 };
-use crate::mcp::{BridgeAction, DoneReport};
+use crate::mcp::{BridgeAction, DoneReport, TASK_SECRET_MCP_UNAVAILABLE};
 use crate::store::now_rfc3339;
 use crate::timing::{FrameClock, FrameTimer, WaitTimer};
 use serde_json::{json, Value};
@@ -86,6 +87,7 @@ pub(in crate::app) fn probe_guarded_mcp_executables(
 pub(in crate::app) struct ControlPlane {
     clock: Arc<FrameClock>,
     turns: Arc<tokio::sync::Semaphore>,
+    task_secret_writes: bool,
     #[cfg(unix)]
     reads: Arc<read_lane::service::McpReadService>,
     #[cfg(test)]
@@ -103,12 +105,20 @@ impl ControlPlane {
         plane
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn with_task_secret_writes(app: &AppState) -> Arc<Self> {
+        let mut plane = Self::new(app);
+        Arc::get_mut(&mut plane).unwrap().task_secret_writes = true;
+        plane
+    }
+
     pub(in crate::app) fn new(app: &AppState) -> Arc<ControlPlane> {
         Arc::new(ControlPlane {
             clock: Arc::clone(&app.frame_clock),
             #[cfg(unix)]
             reads: read_lane::service::McpReadService::capture(app),
             turns: Arc::new(tokio::sync::Semaphore::new(CONTROL_FRAMES_AT_THE_LOCK)),
+            task_secret_writes: crate::execution::dispatch::task_secret_writes_enabled(),
             #[cfg(test)]
             at_the_lock: Default::default(),
             #[cfg(test)]
@@ -385,6 +395,14 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
         },
         None => None,
     };
+    if frame.get("discover").is_some() {
+        let app = timer.lock(state);
+        return Some(mcp_action_response(task_secret_capability::discover(
+            &app,
+            frame,
+            turn.plane.task_secret_writes,
+        )));
+    }
     let addressed = {
         let app = timer.lock(state);
         authenticated_mcp_owner(frame, &app.session_registry)
@@ -419,6 +437,9 @@ pub(in crate::app) async fn handle_router_mcp_frame(
         Ok(action) => action,
         Err(error) => return Some(mcp_action_response(Err(error))),
     };
+    if action.requires_task_secret_attachments() {
+        return Some(mcp_action_response(Err(TASK_SECRET_MCP_UNAVAILABLE.into())));
+    }
     let (answered, deferred) = timer.lock(state).router_deferring(capture_id, action);
     let result = match deferred {
         Some(deferred) => apply_off_the_socket(state, timer, turn, deferred).await,
@@ -465,7 +486,13 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
     };
     let (answered, deferred) = {
         let mut app = timer.lock(state);
-        if let Err(error) = generation.guard(&app) {
+        if let Err(error) = task_secret_capability::guard_action(
+            &app,
+            frame,
+            generation,
+            &action,
+            turn.plane.task_secret_writes,
+        ) {
             return Some(mcp_action_response(Err(error)));
         }
         app.agent_action_deferring(&generation.entity_id, &generation.agent_id, action)
@@ -645,6 +672,11 @@ impl AppState {
     ) -> (Result<Value, String>, Option<DeferredJob>) {
         let queued_before = self.delivery_queue.checkpoint();
         self.device_lifecycle_holds += 1;
+        #[cfg(test)]
+        let action = match action {
+            BridgeAction::TaskSecretProbe { topic } => BridgeAction::SetTopic { topic },
+            action => action,
+        };
         let answered = self.on_agent_mcp_action(entity_id, agent_id, action);
         self.device_lifecycle_holds -= 1;
         if answered.is_err() {

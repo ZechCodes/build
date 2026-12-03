@@ -386,6 +386,29 @@ fn missing_runtime_environment_aborts_before_spawning_mcp() {
     }
 }
 
+fn real_mcp_daemon_reply(index: usize, frame: &Value) -> Option<Value> {
+    if index == 0 {
+        assert_eq!(
+            frame,
+            &serde_json::json!({
+                "task_id": "agent-real-mcp",
+                "session_token": "rotated-real-token",
+                "discover": "tasks.secretAttachments"
+            })
+        );
+        return Some(serde_json::json!({
+            "ok": true,
+            "result": { "surface": "coding", "capabilities": [] }
+        }));
+    }
+    frame.get("request").map(|_| {
+        serde_json::json!({
+            "ok": true,
+            "result": { "message_id": "message-real-mcp" }
+        })
+    })
+}
+
 #[test]
 fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
     let temp = tempfile::tempdir().unwrap();
@@ -396,14 +419,14 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
     let received = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut frames = Vec::new();
-        while frames.len() < 2 {
+        while frames.len() < 3 {
             let (mut stream, _) = loop {
                 match listener.accept() {
                     Ok(accepted) => break accepted,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         assert!(
                             Instant::now() < deadline,
-                            "real MCP child did not send both the message action and report"
+                            "real MCP child did not send discovery, the message action and report"
                         );
                         std::thread::sleep(Duration::from_millis(10));
                     }
@@ -418,16 +441,8 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
                 .read_line(&mut line)
                 .unwrap();
             let frame = serde_json::from_str::<Value>(&line).unwrap();
-            if frame.get("request").is_some() {
-                writeln!(
-                    stream,
-                    "{}",
-                    serde_json::json!({
-                        "ok": true,
-                        "result": { "message_id": "message-real-mcp" }
-                    })
-                )
-                .unwrap();
+            if let Some(reply) = real_mcp_daemon_reply(frames.len(), &frame) {
+                writeln!(stream, "{reply}").unwrap();
             }
             frames.push(frame);
         }
@@ -453,7 +468,9 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
         r#"{"message_id":"message-real-mcp"}"#
     );
     let forwarded = received.join().unwrap();
-    let request = &forwarded[0];
+    let [_, request, report] = forwarded.as_slice() else {
+        panic!("expected discovery, action and report: {forwarded:?}");
+    };
     assert_eq!(request["task_id"], "agent-real-mcp");
     assert_eq!(request["session_token"], "rotated-real-token");
     assert_eq!(request["request"]["action"], "post_thread_message");
@@ -462,7 +479,6 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
         request["request"]["body"],
         "waiting for deterministic input"
     );
-    let report = &forwarded[1];
     assert_eq!(report["task_id"], "agent-real-mcp");
     assert_eq!(report["session_token"], "rotated-real-token");
     assert_eq!(report["report"]["status"], "blocked");

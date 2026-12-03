@@ -18,7 +18,7 @@ export function syncControlsHtml(source, index, { syncsBase, syncing = new Map()
   const waiting = inFlight.has(source.id) || awaitingSync(source, syncing);
   const status = waiting ? "Syncing…" : syncStatusLine(source, now);
   return `<div class="ps-sync" data-source-sync>
-      <label class="toggle ps-sync-toggle" for="${id}"><input type="checkbox" id="${id}" data-sync-base${source.sync_base ? " checked" : ""}>
+      <label class="toggle ps-sync-toggle" for="${id}"><input type="checkbox" id="${id}" data-patch-key="sync-base" data-sync-base${source.sync_base ? " checked" : ""}>
         Keep the base branch up to date with the remote</label>
       <div class="dim ps-hint" data-sync-status role="status">${esc(status)}</div>
       <div class="row"><button class="btn mini" type="button" data-sync-now${waiting ? " disabled" : ""}>Sync now</button></div></div>`;
@@ -26,9 +26,10 @@ export function syncControlsHtml(source, index, { syncsBase, syncing = new Map()
 
 /** Wire one card's controls: the setting saves the moment it is changed, and
  *  Sync now asks the bridge to sync the source at once. */
-export function mountSyncControls(card, source, { callRpc, projectId, write, syncInFlight, onSyncAccepted, onSyncSettled }) {
+export function mountSyncControls(card, source, { callRpc, projectId, write, syncInFlight, syncing, pending, writesLocked, onSyncAccepted, onSyncSettled }) {
   const toggle = card.querySelector("[data-sync-base]");
   if (!toggle) return;
+  if (!pending.has(toggle) && toggle.checked !== Boolean(source.sync_base)) toggle.checked = Boolean(source.sync_base);
   const error = card.querySelector("[data-source-error]");
   const ids = { project_id: projectId, source_id: source.id };
   toggle.onchange = () => void write(
@@ -37,6 +38,8 @@ export function mountSyncControls(card, source, { callRpc, projectId, write, syn
     error,
   );
   const syncNow = card.querySelector("[data-sync-now]");
+  const disabled = Boolean(writesLocked) || syncInFlight.has(source.id) || awaitingSync(source, syncing);
+  if (syncNow.disabled !== disabled) syncNow.disabled = disabled;
   // Only an accepted write creates the pending marker. A greeting or ownership
   // refusal must leave the source idle and retryable through later repaints.
   syncNow.onclick = async () => {
@@ -49,7 +52,7 @@ export function mountSyncControls(card, source, { callRpc, projectId, write, syn
       );
     } finally {
       syncInFlight.delete(source.id);
-      if (!syncNow.isConnected) onSyncSettled();
+      onSyncSettled();
     }
   };
 }

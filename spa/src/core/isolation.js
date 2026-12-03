@@ -12,6 +12,7 @@
 // label, an RPC shape or a locked look.
 
 import { watchSheetLifetime } from "./sheetLifetime.js";
+import { retainMarkup } from "./retainedMarkup.js";
 import { esc } from "./text.js";
 import { deviceSettingsAddress, projectSettingsAddress, watchSettingsRecord, writeProjectSetting } from "./settingsRecords.js";
 
@@ -125,7 +126,17 @@ const lockLine = (available) => {
  *  answer, so it shows what the bridge holds rather than what was merely asked
  *  for; a refusal is the bridge's own sentence, and the control goes back to the
  *  answer it last had. */
-export async function mountIsolation(host, { callRpc, target, settings, deviceId = "", fromProjectRecord = false, readOnly, current: ownerCurrent = () => true }) {
+export async function mountIsolation(host, options) {
+  const editor = startIsolationEditor(host, options);
+  await editor?.ready;
+  return editor;
+}
+
+// The project sheet also needs the lifecycle controls while its read is pending.
+export function startIsolationEditor(host, {
+  callRpc, target, settings, deviceId = "", fromProjectRecord = false, readOnly,
+  presentation = () => ({ readOnly, inheritLabel: target.inheritLabel }), current: ownerCurrent = () => true,
+}) {
   const select = host.querySelector("[data-isolation=select]");
   if (!select) return;
   const lock = host.querySelector("[data-isolation=lock]");
@@ -133,14 +144,17 @@ export async function mountIsolation(host, { callRpc, target, settings, deviceId
   const error = host.querySelector("[data-isolation=error]");
 
   const current = () => select.isConnected && ownerCurrent();
-  let held;
-  const paint = (state) => {
-    held = state;
-    const available = state && state.isolation_available;
-    select.innerHTML = isolationOptionsHtml(chosenIsolation(state, target), available, {
-      inheritLabel: target.inheritLabel,
-    });
-    lock.textContent = lockLine(available);
+  const render = retainMarkup(select);
+  let held, saving = false;
+  const repaint = () => {
+    if (!held || !current()) return;
+    const { inheritLabel, readOnly } = presentation(held);
+    const available = held.isolation_available;
+    render(isolationOptionsHtml(chosenIsolation(held, target), available, { inheritLabel }));
+    const message = lockLine(available);
+    if (lock.textContent !== message) lock.textContent = message;
+    const disabled = saving || Boolean(readOnly);
+    if (select.disabled !== disabled) select.disabled = disabled;
   };
   const address = target.inherits
     ? projectSettingsAddress(deviceId, target.params.project_id)
@@ -148,14 +162,23 @@ export async function mountIsolation(host, { callRpc, target, settings, deviceId
   const record = watchSettingsRecord(address, (state) => {
     if (!current()) { dispose(); return; }
     if (!state) return;
-    paint(state);
-    select.disabled = readOnly;
+    held = state;
+    repaint();
   });
   const dispose = watchSheetLifetime(current, record.dispose);
+  const settle = () => {
+    saving = false;
+    if (!current()) return;
+    // The saved choice can be the one already declared by the options.
+    const selected = chosenIsolation(held, target) || "";
+    if (select.value !== selected) select.value = selected;
+    repaint();
+  };
   select.onchange = async () => {
-    if (readOnly) return;
+    if (select.disabled || saving) return;
     const chosen = select.value || null;
-    select.disabled = true;
+    saving = true;
+    repaint();
     error.textContent = "";
     saved.textContent = "Saving…";
     try {
@@ -171,14 +194,11 @@ export async function mountIsolation(host, { callRpc, target, settings, deviceId
       error.textContent = refusal.message;
       saved.textContent = "";
       await record.read();
+    } finally {
+      settle();
     }
-    select.disabled = readOnly;
   };
-  try {
-    if (fromProjectRecord) await record.read();
-    else if (settings) await record.pull(async () => settings);
-    else await record.pull(() => callRpc("settings.get"));
-  } catch (refusal) {
-    if (!held) error.textContent = refusal.message;
-  }
+  const initialRead = fromProjectRecord ? record.read() : record.pull(settings ? async () => settings : () => callRpc("settings.get"));
+  const ready = initialRead.catch(refusal => { if (!held && current()) error.textContent = refusal.message; });
+  return { ready, repaint, dispose };
 }

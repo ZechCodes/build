@@ -5211,12 +5211,17 @@ push content or chip markup.
   retaining unrelated roster fields and clearing removed overrides. Rendering
   support is the per-device `compaction-support` record from
   `compactionSupport.js`; dispatch requires the current greeting separately.
+- **Project and environment settings** (#1306). Cache readers render into the
+  mounted sheet body. The keyed patch compares successive renderings, retains
+  source cards and secret actions by ID, and writes only changed markup.
+  Embedded editors and remote or folder pickers own their live controls.
+  Unsubmitted text and selection remain on the same inputs, and sheet
+  scroll positions survive content updates.
 - **Compaction editors** (#661). `scopedCompactionEditor.js` mounts the same five
   harness rows in device, project and workspace settings. It reads the scope's
   settings record and `compaction-support`; existing readers and invalidations
   own network refreshes. Drafts stay in the mounted editor, and project settings
-  retains its section across surrounding sheet paints, with stable action IDs for
-  the sheet’s keyboard focus restoration. Positive safe integers
+  keeps its section mounted across surrounding sheet paints. Positive safe integers
   set an override; Inherit sends null. Setters use the current adapter, and replies
   publish only while the captured record and push fence still hold. No compaction
   preferences are stored in localStorage. The conversation menu uses the digest's

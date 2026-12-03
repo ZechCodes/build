@@ -16,7 +16,7 @@ export function projectGeneralHtml(project, { projectRename, environmentRename, 
 export function projectArchiveHtml(project, support, action) {
   if (!support.archive) return "";
   const archived = projectIsArchived(project);
-  return `<section class="ps-section"><h4>${archived ? "Archived" : "Archive"}</h4>
+  return `<section class="ps-section" data-patch-key="archive"><h4>${archived ? "Archived" : "Archive"}</h4>
     <p class="sub">${archived ? "Restore this project to make changes." : "Keep this project's history and hide it from active work."}</p>
     <button class="btn" id="psarchive"${action.pending ? " disabled" : ""}>${archived ? "Restore" : "Archive project"}</button>
     <div class="adderr" id="psarchiveerr" role="alert">${esc(action.message || "")}</div></section>`;
@@ -39,6 +39,7 @@ export function mountProjectGeneral(sheet, project, options) {
     try { await writeEnvironmentProject(deviceId, await send()); }
     catch (failure) {
       error.textContent = failure.message;
+    } finally {
       button.disabled = false;
     }
   }
@@ -69,6 +70,7 @@ function mountArchive(sheet, project, { deviceId, callRpc, archiveAction, onArch
       archiveAction.message = failure.message;
     } finally {
       archiveAction.pending = false;
+      button.disabled = false;
       onArchiveSettled();
     }
   };

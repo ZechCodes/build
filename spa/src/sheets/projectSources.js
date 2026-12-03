@@ -11,7 +11,7 @@ import { esc } from "../core/text.js";
 import { readCached } from "../core/localCache.js";
 import { workspaceDisplayName } from "../core/workspaceModel.js";
 import { fieldTraits } from "../core/fieldTraits.js";
-import { attachRepoPicker } from "./repoPicker.js";
+import { attachRepoPicker, detachRepoPicker } from "./repoPicker.js";
 import { mountSyncControls, syncControlsHtml } from "./sourceSyncControls.js";
 import { sourceOwnershipState } from "../core/sourceOwnership.js";
 
@@ -65,17 +65,17 @@ function fieldHtml(source, index, field, editing) {
   const hint = field === "path" && index === 0
     ? '<div class="dim ps-hint">The first folder is the project\'s home and cannot move.</div>'
     : "";
-  return `<div class="field"><label for="${id}">${LABELS[field]}</label>
-      <input id="${id}" data-field="${field}" style="width:100%" ${fieldTraits("identifier")}${placeholder}
+  return `<div class="field" data-patch-key="${field}"><label for="${id}">${LABELS[field]}</label>
+      <input id="${id}" data-patch-key="${field}" data-field="${field}" style="width:100%" ${fieldTraits("identifier")}${placeholder}
         value="${esc(paintedValue(source, field))}"${editable ? "" : " readonly"}>${hint}</div>`;
 }
 
 const sourceErrorHtml = notice => `<div class="adderr" data-source-error role="alert">${esc(notice?.error || "")}</div>`;
 
-function cardHtml(source, index, { editing, removable, notice, sync }) {
+function cardHtml(source, index, { editing, removable, notice, sync, note = "" }) {
   const kind = source.is_git === false ? "Folder" : "Git repository";
   const editable = shownFields(source).some((field) => editing.editable(field, index));
-  return `<article class="ps-source" data-source-id="${esc(source.id)}" data-source-index="${index}">
+  return `<article class="ps-source" data-patch-key="${esc(source.id)}" data-source-id="${esc(source.id)}" data-source-index="${index}">
     <header class="ps-source-head"><span class="ps-source-title">${esc(paintedValue(source, "name") || `Folder ${index + 1}`)}</span>
       <span class="ps-source-tag">${kind}</span></header>
     ${shownFields(source).map((field) => fieldHtml(source, index, field, editing)).join("")}
@@ -84,14 +84,14 @@ function cardHtml(source, index, { editing, removable, notice, sync }) {
     <div class="dim" data-source-status role="status">${esc(notice?.status || "")}</div>
     <div class="ps-source-warning" data-source-warning role="alert">${esc(notice?.warning || "")}</div>
     <footer class="row ps-source-foot">${[
-      removable ? `<button class="btn danger mini" type="button" data-remove-source="${esc(source.id)}">Remove</button>` : "",
-      editable ? `<button class="btn primary mini" type="button" data-save-source="${esc(source.id)}" disabled>Save</button>` : "",
-    ].join("")}</footer></article>`;
+      removable ? `<button class="btn danger mini" type="button" data-patch-key="remove" data-remove-source="${esc(source.id)}">Remove</button>` : "",
+      editable ? `<button class="btn primary mini" type="button" data-patch-key="save" data-save-source="${esc(source.id)}" disabled>Save</button>` : "",
+    ].join("")}</footer>${note}</article>`;
 }
 
-export function sourceCardsHtml(project, editing, { notices = {}, sync = {} } = {}) {
+export function sourceCardsHtml(project, editing, { notices = {}, sync = {}, note = () => "" } = {}) {
   return (project.sources || []).map((source, index) => cardHtml(source, index, {
-    editing, removable: index > 0 && project.sources.length > 1, notice: notices[source.id], sync,
+    editing, removable: index > 0 && project.sources.length > 1, notice: notices[source.id], sync, note: note(source),
   })).join("");
 }
 
@@ -176,21 +176,23 @@ export function readSourceEdits(sheet, project) {
   return edits;
 }
 
-function markDirty(card, source) {
+function markDirty(card, source, pending, writesLocked) {
   const save = card.querySelector("[data-save-source]");
-  if (save) save.disabled = !Object.keys(cardChanges(card, source)).length;
+  if (!save) return;
+  const disabled = Boolean(writesLocked || pending?.has(save)) || !Object.keys(cardChanges(card, source)).length;
+  if (save.disabled !== disabled) save.disabled = disabled;
 }
 
 /** Put unsaved edits back into the cards they were typed into. */
-export function restoreSourceEdits(sheet, project, edits = {}) {
+export function restoreSourceEdits(sheet, project, edits = {}, pending, writesLocked) {
   Object.entries(edits).forEach(([sourceId, changes]) => {
     const card = cardOf(sheet, sourceId);
     if (!card) return;
     Object.entries(changes).filter(([field]) => FIELDS.includes(field)).forEach(([field, value]) => {
       const input = card.querySelector(`input[data-field="${field}"]:not([readonly])`);
-      if (input) input.value = value;
+      if (input && input.value.trim() !== value) input.value = value;
     });
-    markDirty(card, sourceOf(project, card));
+    markDirty(card, sourceOf(project, card), pending, writesLocked);
   });
 }
 
@@ -228,17 +230,19 @@ async function cachedWorkspaces(deviceId) {
  * onDone)` puts in the cache; the sheet repaints from there once `onDone`
  * has settled.
  */
-export function mountSourceCards(sheet, project, { editing, callRpc, deviceId, write, syncInFlight, saveDraft, onSaved, onSyncAccepted, onSyncSettled }) {
+export function mountSourceCards(sheet, project, { editing, callRpc, deviceId, write, syncInFlight, syncing, pending, writesLocked, saveDraft, onSaved, onSyncAccepted, onSyncSettled }) {
   sheet.querySelectorAll(".ps-source").forEach((card) => {
     const source = sourceOf(project, card);
     if (!source) return;
-    mountSyncControls(card, source, { callRpc, projectId: project.project_id, write, syncInFlight, onSyncAccepted, onSyncSettled });
+    mountSyncControls(card, source, { callRpc, projectId: project.project_id, write, syncInFlight, syncing, pending, writesLocked, onSyncAccepted, onSyncSettled });
     card.querySelectorAll("input[data-field]:not([readonly])").forEach((input) => {
-      input.oninput = () => { markDirty(card, source); saveDraft(true); };
+      input.oninput = () => { markDirty(card, source, pending, writesLocked); saveDraft(true); };
     });
-    const remote = card.querySelector('input[data-field="remote"]:not([readonly])');
-    if (remote) attachRepoPicker(remote, deviceId);
+    const remote = card.querySelector('input[data-field="remote"]');
+    if (remote?.readOnly) detachRepoPicker(remote);
+    else if (remote) attachRepoPicker(remote, deviceId);
     const save = card.querySelector("[data-save-source]");
+    markDirty(card, source, pending, writesLocked);
     if (save) save.onclick = () => void saveCard(card, source, { editing, callRpc, deviceId, project, write, onSaved });
   });
   sheet.querySelectorAll("[data-remove-source]").forEach((button) => {
@@ -250,13 +254,27 @@ export function mountSourceCards(sheet, project, { editing, callRpc, deviceId, w
   });
 }
 
+function settleSavedFields(card, accepted, submitted) {
+  const saved = (accepted?.sources || []).find(source => source.id === card.dataset.sourceId);
+  if (!saved) return;
+  for (const [input, value] of submitted) {
+    const acceptedValue = paintedValue(saved, input.dataset.field);
+    if (input.value === value && value !== acceptedValue) input.value = acceptedValue;
+  }
+}
+
 async function saveCard(card, source, { editing, callRpc, deviceId, project, write, onSaved }) {
   const changes = cardChanges(card, source);
+  const submitted = [...card.querySelectorAll("input[data-field]")]
+    .filter(input => Object.hasOwn(changes, input.dataset.field)).map(input => [input, input.value]);
   const error = card.querySelector("[data-source-error]");
   await write(
     () => editing.save(callRpc, project.project_id, source, changes),
     card.querySelector("[data-save-source]"),
     error,
-    async (changed) => onSaved(source.id, savedNotice(changed, await cachedWorkspaces(deviceId))),
+    async (changed) => {
+      settleSavedFields(card, changed, submitted);
+      onSaved(source.id, savedNotice(changed, await cachedWorkspaces(deviceId)));
+    },
   );
 }

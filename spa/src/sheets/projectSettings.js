@@ -4,8 +4,8 @@ import { $ } from "../dom.js";
 import { notifyError } from "../core/notify.js";
 import { confirmAction } from "../core/confirm.js";
 import { esc } from "../core/text.js";
-import { isolationFieldHtml, mountIsolation, projectIsolationTarget } from "../core/isolation.js";
-import { settingsSheetHtml } from "./settingsSheet.js";
+import { isolationFieldHtml, projectIsolationTarget, startIsolationEditor } from "../core/isolation.js";
+import { retainSettingsMarkup, settingsSheetHtml } from "./settingsSheet.js";
 import { openBrowser } from "./browser.js";
 import { deviceSettingsAddress, projectSettingsAddress, watchSettingsRecord, writeProjectSetting } from "../core/settingsRecords.js";
 import { mergeCachedAtomically, readCached, subscribeCache } from "../core/localCache.js";
@@ -60,7 +60,7 @@ function focusedDraft(sheet) {
   const typed = focused && sheet.contains(focused) && typeof focused.selectionStart === "number";
   return {
     focusId: focused && sheet.contains(focused) ? focused.id : "",
-    selection: typed ? [focused.selectionStart, focused.selectionEnd] : null,
+    selection: typed ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null,
   };
 }
 
@@ -92,8 +92,9 @@ const combineDraft = (live, saved, displayed = {}) => ({
 function restoreAddSource(sheet, source) {
   if (source) {
     if (!sheet.querySelector("#psremoteurl")) sheet.querySelector("#psaddremote").click();
-    sheet.querySelector("#psremoteurl").value = source.url;
-    sheet.querySelector("#pssourcelabel").value = source.name;
+    const url = sheet.querySelector("#psremoteurl"), label = sheet.querySelector("#pssourcelabel");
+    if (url.value !== source.url) url.value = source.url;
+    if (label.value !== source.name) label.value = source.name;
   } else if (sheet.querySelector("#psremoteurl")) {
     disposeRepoPickers(sheet.querySelector("#psaddsource"));
     sheet.querySelector("#psaddsource").innerHTML = "";
@@ -104,16 +105,16 @@ function restoreFocus(sheet, draft) {
   const found = draft.focusId && sheet.ownerDocument.getElementById(draft.focusId);
   const focused = found && sheet.contains(found) ? found : null;
   const free = sheet.ownerDocument.activeElement === sheet.ownerDocument.body || sheet.contains(sheet.ownerDocument.activeElement);
-  if (!focused || !free) return;
-  focused.focus();
+  if (!focused || !free || sheet.ownerDocument.activeElement === focused) return;
+  focused.focus({ preventScroll: true });
   if (draft.selection && typeof focused.setSelectionRange === "function") focused.setSelectionRange(...draft.selection);
 }
 
-function restoreDraft(sheet, project, draft) {
-  restoreSourceEdits(sheet, project, draft.edits);
+function restoreDraft(sheet, project, draft, pending, writesLocked) {
+  restoreSourceEdits(sheet, project, draft.edits, pending, writesLocked);
   restoreAddSource(sheet, draft.source);
-  sheet.querySelector("#pssrcerr").textContent = draft.sourceError || "";
-  restoreFocus(sheet, draft);
+  const error = sheet.querySelector("#pssrcerr");
+  if (error.textContent !== (draft.sourceError || "")) error.textContent = draft.sourceError || "";
 }
 
 /** Opened with the caller of the machine this project is on: whoever opens the
@@ -126,9 +127,13 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
   $("#scrim").classList.add("show");
   let disposed = false;
   let frame = sheet.firstElementChild;
+  let render = retainSettingsMarkup(frame.querySelector(".settings-sheet-body"));
   let view = "settings";
+  let firstPaint = true;
+  let browserDraft;
   let painted = null;
   let compactionEditor = null;
+  let isolationEditor = null;
   let editsSources = false;
   let syncsBase = false;
   let environmentSupport = null;
@@ -137,15 +142,18 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
   // Sources whose Sync now was accepted, by the last attempt their row showed
   // then: "Syncing…" until the row says a newer one.
   const syncing = new Map();
-  // Requests outlive the card nodes replaced by cache-driven repaints.
   const syncInFlight = new Set();
+  const pending = new Set();
+  const locked = new WeakSet();
   const notices = {};
   let actionSupport = {};
   const archiveAction = { pending: false, message: "" };
-  const deleteAction = { pending: false, message: "" };
+  const deleteAction = { pending: false, deleting: false, message: "" };
+  const writesLocked = project => projectIsArchived(project) || deleteAction.deleting;
   let cachedDraft = null;
   let displayedDraft = {};
   let draftRecord;
+  let loadingDraft = true;
   const saveDraft = (debounced = false) => {
     const snapshot = captureDraft(sheet, painted);
     if (debounced) draftRecord?.schedule(snapshot);
@@ -190,6 +198,7 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
     unsubscribeSupport();
     disposeRepoPickers(frame);
     compactionEditor?.dispose();
+    isolationEditor?.dispose();
     record.dispose();
     draftRecord?.dispose();
   });
@@ -202,68 +211,84 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
 
   const paintMissing = (message) => {
     if (!current() || view !== "settings") return;
-    disposeRepoPickers(sheet);
-    sheet.innerHTML = settingsSheetHtml({
-      title: "Project settings",
-      bodyHtml: `<div class="sub">${esc(message)}</div>
-        <div class="row"><button class="btn" id="pscancel" style="margin-left:auto">Close</button></div>`,
-    });
-    frame = sheet.firstElementChild;
+    render(`<div class="sub">${esc(message)}</div>
+      <div class="row"><button class="btn" id="pscancel" style="margin-left:auto">Close</button></div>`);
     $("#pscancel").onclick = close;
+  };
+
+  const returnFromBrowser = () => {
+    view = "settings";
+    sheet.innerHTML = settingsSheetHtml({ title: "Project settings" });
+    frame = sheet.firstElementChild;
+    render = retainSettingsMarkup(frame.querySelector(".settings-sheet-body"));
+    firstPaint = true;
+    void record.read();
+  };
+
+  const restoreInitialDraft = project => {
+    const draft = combineDraft(browserDraft || captureDraft(sheet, project), cachedDraft);
+    restoreDraft(sheet, project, draft, pending, writesLocked(project));
+    restoreFocus(sheet, draft);
+    displayedDraft = { edits: draft.edits, source: draft.source };
+    browserDraft = null;
+    firstPaint = false;
   };
 
   const paint = (project) => {
     if (!current() || view !== "settings") return;
     if (!supportReady) { painted = project; return; }
-    const live = captureDraft(sheet, painted);
-    const nameDraft = projectNameDraft(sheet, painted);
-    const draft = combineDraft(live, cachedDraft, displayedDraft);
     const editing = sourceEditing(project, editsSources, environmentSupport);
     const environmentName = environmentNameOf(project, environments);
-    const compactionSection = sheet.querySelector('[data-compaction-editor="project-compaction"]');
-    disposeRepoPickers(sheet);
-    sheet.innerHTML = settingsSheetHtml({
-      title: "Project settings",
-      bodyHtml: `${projectGeneralHtml(project, { ...actionSupport, environmentName, deviceId })}
+    render(`${projectGeneralHtml(project, { ...actionSupport, environmentName, deviceId })}
       ${sourcesSectionHtml(project, { editing, editsSources, environmentSupport, environmentName, editEnvironment: actionSupport.environmentRename, notices, sync: { syncsBase, syncing, inFlight: syncInFlight } })}
       ${isolationHtml()}
       ${scopedCompactionEditorHtml({ scope: "project", prefix: "project-compaction" })}
       ${projectArchiveHtml(project, actionSupport, archiveAction)}
       ${dangerHtml(actionSupport)}
-      <div class="row"><button class="btn" id="pscancel" style="margin-left:auto">Close</button></div>`,
-    });
-    frame = sheet.firstElementChild;
-    if (compactionSection) {
-      sheet.querySelector('[data-compaction-editor="project-compaction"]').replaceWith(compactionSection);
-    } else {
-      compactionEditor?.dispose();
-      compactionEditor = mountScopedCompactionEditor(sheet, {
-        scope: "project", prefix: "project-compaction", ownerId: projectId, deviceId, callRpc,
-      });
-    }
+      <div class="row"><button class="btn" id="pscancel" style="margin-left:auto">Close</button></div>`);
     painted = project;
-    mountIsolation(sheet, { callRpc, target: namedIsolationTarget(project, environmentName), deviceId, fromProjectRecord: true, readOnly: projectIsArchived(project), current });
+    disposeRepoPickers(null);
+    isolationEditor ??= startIsolationEditor(sheet, {
+      callRpc, target: projectIsolationTarget(project), deviceId, fromProjectRecord: true, current,
+      presentation: state => ({
+        inheritLabel: namedIsolationTarget(state, environmentNameOf(state, environments)).inheritLabel,
+        readOnly: projectIsArchived(state),
+      }),
+    });
+    isolationEditor.repaint();
+    compactionEditor ??= mountScopedCompactionEditor(sheet, {
+      scope: "project", prefix: "project-compaction", ownerId: projectId, deviceId, callRpc,
+    });
+    if (!writesLocked(project)) unlockProjectControls(sheet, locked);
     mountSources(project, {
-      callRpc: sourceRpc, record, deviceId, editing, refresh, syncInFlight,
-      saveDraft,
+      callRpc: sourceRpc, record, deviceId, editing, refresh, syncInFlight, syncing, pending, current,
+      saveDraft, writesLocked: writesLocked(project),
       showError: (error, sentence) => current() && showSourceWriteError(sheet, notices, error, sentence),
       onSaved: (sourceId, notice) => { notices[sourceId] = notice; },
       onSyncAccepted: (source) => { syncing.set(source.id, source.sync?.last_attempt_ms ?? null); },
       onSyncSettled: () => { void record.read(); },
-      onFrameChange: () => { frame = sheet.firstElementChild; view = "browser"; },
-      onReturn: () => { view = "settings"; void record.read(); },
+      onBrowse: () => { browserDraft = captureDraft(sheet, painted); },
+      onFrameChange: () => {
+        frame = sheet.firstElementChild; view = "browser";
+        compactionEditor.dispose(); compactionEditor = null;
+        isolationEditor.dispose(); isolationEditor = null;
+      },
+      onReturn: returnFromBrowser,
     });
-    restoreDraft(sheet, project, draft);
-    restoreProjectNameDraft(sheet, nameDraft);
-    if (draft.edits === cachedDraft?.edits) displayedDraft.edits = draft.edits;
-    if (draft.source === cachedDraft?.source) displayedDraft.source = draft.source;
+    if (firstPaint) restoreInitialDraft(project);
     mountProjectGeneral(sheet, project, {
       deviceId, callRpc, archiveAction, onArchiveSettled: () => { void record.read(); },
       openEnvironment: () => { close(); openEnvironmentSettings(project.environment_id, { deviceId, callRpc }); },
     });
-    lockArchivedSettings(sheet, project);
+    if (projectIsArchived(project)) lockArchivedSettings(sheet, locked);
     $("#pscancel").onclick = close;
-    mountProjectDeletion(sheet, project, { callRpc, onDeleted, close, deviceId, current, deleteAction, archiveAvailable: actionSupport.archive, settled: record.read });
+    mountProjectDeletion(sheet, project, {
+      callRpc, onDeleted, close, deviceId, current, deleteAction, locked, archiveAvailable: actionSupport.archive,
+      settled: () => {
+        if (current()) unlockProjectControls(sheet, locked);
+        void record.read();
+      },
+    });
   };
   const record = watchSettingsRecord(projectSettingsAddress(deviceId, projectId), (project) => {
     if (project) paint(project);
@@ -273,9 +298,12 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
     cachedDraft = saved;
     if (view !== "settings" || !painted || !sheet.querySelector("#psproject")) return;
     const live = captureDraft(sheet, painted);
-    restoreDraft(sheet, painted, combineDraft(live, saved, displayedDraft));
+    const draft = combineDraft(live, saved, displayedDraft);
+    restoreDraft(sheet, painted, draft, pending, writesLocked(painted));
+    if (loadingDraft) restoreFocus(sheet, draft);
     displayedDraft = { edits: saved.edits ?? {}, source: saved.source };
   }, { debounceMs: 180 });
+  void draftRecord.ready.finally(() => { loadingDraft = false; }).catch(() => {});
   void readSupport();
   void refresh().catch((error) => {
     // The refusal is the sentence: the sheet's title already says what it is.
@@ -297,28 +325,40 @@ function pullProjectSettings(projectId, { callRpc, deviceId, record }) {
  *
  *  Every write answers the project row itself, so the sheet repaints from what
  *  the bridge said rather than from what it hoped. */
-function mountSources(project, { callRpc, record, deviceId, editing, refresh, syncInFlight, saveDraft, showError, onSaved, onSyncAccepted, onSyncSettled, onFrameChange, onReturn }) {
+function mountSources(project, { callRpc, record, deviceId, editing, refresh, syncInFlight, syncing, pending, current, writesLocked, saveDraft, showError, onSaved, onSyncAccepted, onSyncSettled, onBrowse, onFrameChange, onReturn }) {
+  const showingSources = () => current() && $("#psproject");
+  const settled = async button => {
+    pending.delete(button);
+    if (!showingSources()) return;
+    if (button.isConnected && !button.matches("[data-sync-now]")) button.disabled = false;
+    await record.read();
+    if (showingSources()) saveDraft();
+  };
   const write = async (send, button, error, onDone) => {
+    if (pending.has(button)) return null;
+    pending.add(button);
     showError(error, "");
     button.disabled = true;
     try {
       const changed = await send();
       if (changed?.project_id) await writeProjectSetting(deviceId, changed);
       await onDone?.(changed);
-      await record.read();
-      saveDraft();
       return changed;
     } catch (thrown) {
-      button.disabled = false;
       if (!showError(error, thrown.message)) notifyError("The project's folders were not changed", thrown.message);
       return null;
+    } finally {
+      await settled(button);
     }
   };
-  mountSourceCards($("#sheet"), project, { editing, callRpc, deviceId, write, syncInFlight, saveDraft, onSaved, onSyncAccepted, onSyncSettled });
+  mountSourceCards($("#sheet"), project, { editing, callRpc, deviceId, write, syncInFlight, syncing, pending, writesLocked, saveDraft, onSaved, onSyncAccepted, onSyncSettled });
   const refreshButton = $("#psrefreshsources");
   if (refreshButton) refreshButton.onclick = () => void refreshSources(refreshButton, $("#pssrcerr"), refresh);
   $("#psaddremote").onclick = () => openAddRemote(project, { write, callRpc, saveDraft, deviceId });
-  $("#psaddfolder").onclick = () => void browseForSource(project, { callRpc, deviceId, onFrameChange, onReturn });
+  $("#psaddfolder").onclick = () => {
+    onBrowse();
+    void browseForSource(project, { callRpc, deviceId, onFrameChange, onReturn });
+  };
 }
 
 async function refreshSources(button, error, refresh) {
@@ -424,13 +464,14 @@ async function browseForSource(project, { callRpc, deviceId, onFrameChange, onRe
 function mountProjectDeletion(sheet, project, options) {
   const button = sheet.querySelector("#psdelete");
   if (!button) return;
-  if (options.deleteAction.pending) sheet.querySelectorAll("button, input, select").forEach(control => { control.disabled = true; });
-  button.disabled = options.deleteAction.pending;
-  sheet.querySelector("#pserr").textContent = options.deleteAction.message;
+  if (options.deleteAction.deleting) lockProjectControls(sheet.querySelectorAll("button, input, select"), options.locked);
+  if (button.disabled !== options.deleteAction.pending) button.disabled = options.deleteAction.pending;
+  const error = sheet.querySelector("#pserr");
+  if (error.textContent !== options.deleteAction.message) error.textContent = options.deleteAction.message;
   button.onclick = () => void deleteProject(project, options);
 }
 
-async function deleteProject(project, { callRpc, onDeleted, close, deviceId, current, deleteAction, archiveAvailable, settled }) {
+async function deleteProject(project, { callRpc, onDeleted, close, deviceId, current, deleteAction, archiveAvailable, settled, locked }) {
   if (deleteAction.pending) return;
   deleteAction.pending = true; deleteAction.message = "";
   const button = $("#psdelete");
@@ -441,7 +482,8 @@ async function deleteProject(project, { callRpc, onDeleted, close, deviceId, cur
     if (!current()) return;
     const confirmed = await confirmAction(projectDeleteConfirmation(project, params, archiveAvailable));
     if (!confirmed || !current()) return;
-    $("#sheet").querySelectorAll("button, input, select").forEach(control => { control.disabled = true; });
+    deleteAction.deleting = true;
+    lockProjectControls($("#sheet").querySelectorAll("button, input, select"), locked);
     await deleteFromSettings({ deviceId, method: "project.delete", params, callRpc });
     if (current()) close();
     try { await onDeleted?.(project); }
@@ -451,6 +493,7 @@ async function deleteProject(project, { callRpc, onDeleted, close, deviceId, cur
     if (!current()) notifyError("Project deletion failed", error.message);
   } finally {
     deleteAction.pending = false;
+    deleteAction.deleting = false;
     settled();
   }
 }
@@ -481,18 +524,23 @@ const deleteCount = (count, noun) => Number.isSafeInteger(count) && count >= 0
   ? `Delete ${count} ${count === 1 ? noun.slice(0, -1) : noun} belonging to this project.`
   : `Delete all ${noun} belonging to this project (count unavailable).`;
 
-function lockArchivedSettings(sheet, project) {
-  if (!projectIsArchived(project)) return;
-  sheet.querySelectorAll("button:not(#psarchive):not(#pscancel):not(#psdelete), select, textarea, input:not([readonly])").forEach(control => { control.disabled = true; });
+function lockArchivedSettings(sheet, locked) {
+  lockProjectControls(sheet.querySelectorAll("button:not(#psarchive):not(#pscancel):not(#psdelete), select, textarea, input:not([readonly])"), locked);
+}
+
+function lockProjectControls(controls, locked) {
+  for (const control of controls) {
+    if (control.disabled) continue;
+    locked.add(control);
+    control.disabled = true;
+  }
+}
+
+function unlockProjectControls(sheet, locked) {
+  for (const control of sheet.querySelectorAll(":disabled")) {
+    if (!locked.delete(control)) continue;
+    control.disabled = false;
+  }
 }
 
 const namedIsolationTarget = (project, name) => projectIsolationTarget({ ...project, environment_name: name || project.environment_name });
-
-function projectNameDraft(sheet, project) {
-  const input = sheet.querySelector("#psproject");
-  return input && !input.readOnly && input.value !== project?.name ? input.value : null;
-}
-function restoreProjectNameDraft(sheet, draft) {
-  const input = sheet.querySelector("#psproject");
-  if (draft !== null && input && !input.readOnly) input.value = draft;
-}

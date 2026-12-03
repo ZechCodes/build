@@ -242,16 +242,16 @@ describe("a press on a machine that is away", () => {
     modules.deviceContexts.setContextOffline(DEVICE, { offline: true });
     call.mockClear();
     saveFirstRemote("git@example.com:build.git");
-    await vi.waitFor(() => expect(firstCardError().textContent).not.toBe(""), WAIT);
-    expect(firstCardError().textContent).toBe("Build cannot save this folder's remote because this machine is away.");
+    const refusal = "Build cannot save this folder's remote because this machine is away.";
+    await vi.waitFor(() => expect(firstCardError().textContent).toBe(refusal), WAIT);
     expect(sentVerbs()).toEqual([]);
+
     const refusedCard = firstCard();
-    const { environmentSupportAddress } = await import("../src/core/environmentSupport.js");
-    const { readCached, writeCached } = await import("../src/core/localCache.js");
-    const support = environmentSupportAddress(DEVICE);
-    await writeCached(support, (await readCached(support)).value);
-    await vi.waitFor(() => expect(firstCard()).not.toBe(refusedCard), WAIT);
-    expect(firstCardError().textContent).toBe("Build cannot save this folder's remote because this machine is away.");
+    const [first, ...otherSources] = project.sources;
+    await writeProjectSetting(DEVICE, { ...project, sources: [{ ...first, base_branch: "release" }, ...otherSources] });
+    await vi.waitFor(() => expect(firstCard().querySelector('input[data-field="base_branch"]').value).toBe("release"), WAIT);
+    expect(firstCard()).toBe(refusedCard);
+    expect(firstCardError().textContent).toBe(refusal);
   });
 
   it("says the machine went, when it goes while the press is in flight", async () => {

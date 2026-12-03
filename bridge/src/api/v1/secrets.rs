@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub fn methods() -> &'static [(&'static str, Handler)] {
     v1_methods![
-        v1_context_method!("secrets.create", create, CreateParams, UploadMetadata),
+        v1_context_method!("secrets.create", create, CreateParams, SecretMetadata),
         v1_context_method!("secrets.list", list, ListParams, MetadataPage),
         v1_context_method!("secrets.revoke", revoke, RevokeParams, SecretMetadata),
         v1_context_method!("secrets.audit", audit, AuditParams, AuditPage),
@@ -123,16 +123,35 @@ pub struct AuditParams {
     pub limit: usize,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum MetadataStage {
+    Thread(StageContext),
+    Task(TaskStageContext),
+}
+
+impl From<StageContext> for MetadataStage {
+    fn from(stage: StageContext) -> Self {
+        Self::Thread(stage)
+    }
+}
+
+impl From<TaskStageContext> for MetadataStage {
+    fn from(stage: TaskStageContext) -> Self {
+        Self::Task(stage)
+    }
+}
+
 /// Explicit allowlist: storage blob facts and ciphertext digests never escape.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct SecretMetadata<S = StageContext> {
+pub struct SecretMetadata {
     pub secret_id: String,
     pub request_id: String,
     pub name: String,
     pub ttl_seconds: Option<i64>,
     pub grant: GrantScope,
-    pub scope: S,
+    pub scope: MetadataStage,
     pub created_at: i64,
     pub attached_at: Option<i64>,
     pub expires_at: Option<i64>,
@@ -141,8 +160,11 @@ pub struct SecretMetadata<S = StageContext> {
     pub status: String,
 }
 
-impl<S: Clone> SecretMetadata<S> {
-    pub fn from_record<D>(record: &SecretRecord<S, D>, now: i64) -> Self {
+impl SecretMetadata {
+    pub fn from_record<S: Clone + Into<MetadataStage>, D>(
+        record: &SecretRecord<S, D>,
+        now: i64,
+    ) -> Self {
         let status = if record.revocation_reason.as_deref() == Some("expired") {
             "expired"
         } else if record.revoked_at.is_some() {
@@ -165,7 +187,7 @@ impl<S: Clone> SecretMetadata<S> {
             name: record.context.name.clone(),
             ttl_seconds: record.context.ttl_seconds,
             grant: record.context.grant.clone(),
-            scope: record.context.stage.clone(),
+            scope: record.context.stage.clone().into(),
             created_at: record.created_at,
             attached_at: record.attached_at,
             expires_at: record.expires_at,
@@ -174,13 +196,6 @@ impl<S: Clone> SecretMetadata<S> {
             status: status.into(),
         }
     }
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum UploadMetadata {
-    Thread(SecretMetadata),
-    Task(SecretMetadata<TaskStageContext>),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -201,7 +216,7 @@ fn create(
     app: &mut AppState,
     context: &CallContext,
     params: CreateParams,
-) -> Result<Answer<UploadMetadata>, ApiError> {
+) -> Result<Answer<SecretMetadata>, ApiError> {
     app.secret_create(Some(context), params)
 }
 fn revoke(

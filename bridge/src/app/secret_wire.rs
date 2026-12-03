@@ -1,7 +1,7 @@
 //! User-only sealed upload admission. Value and file work runs off the app lock.
 use super::{AppState, DeferredWork};
 use crate::api::v1::secrets::{
-    CreateParams, RevokeParams, SecretMetadata, SecretScope, UploadMetadata, UploadParams,
+    CreateParams, MetadataStage, RevokeParams, SecretMetadata, SecretScope, UploadParams,
 };
 use crate::api::v1::{answer, Answer};
 use crate::api::ApiError;
@@ -134,7 +134,7 @@ impl AppState {
         &mut self,
         context: Option<&CallContext>,
         params: CreateParams,
-    ) -> Result<Answer<UploadMetadata>, ApiError> {
+    ) -> Result<Answer<SecretMetadata>, ApiError> {
         let caller = context.ok_or_else(|| ApiError::unavailable("unauthorized"))?;
         let (device, creator) = self
             .secret_user_context(caller)
@@ -276,10 +276,9 @@ fn authorized_upload<S: SecretStage>(
     Ok((expected, params.sealed_payload))
 }
 
-fn upload_metadata<S: Clone, D>(record: &SecretRecord<S, D>) -> Result<Value, String>
-where
-    S: serde::Serialize,
-{
+fn upload_metadata<S: Clone + Into<MetadataStage>, D>(
+    record: &SecretRecord<S, D>,
+) -> Result<Value, String> {
     serde_json::to_value(SecretMetadata::from_record(
         record,
         time::OffsetDateTime::now_utc().unix_timestamp(),

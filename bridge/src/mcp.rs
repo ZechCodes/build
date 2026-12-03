@@ -3766,7 +3766,13 @@ mod tests {
 
     #[test]
     fn task_secret_mcp_create_comment_contract() {
-        for server in [server(), project(), router()] {
+        let router = router();
+        assert_eq!(
+            router.tools_for_session(false),
+            router.tools_for_session(true)
+        );
+
+        for server in [server(), project()] {
             let legacy = server.tools_for_session(false);
             let capable = server.tools_for_session(true);
             let names = |tools: &Value| {
@@ -3778,54 +3784,50 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             assert_eq!(names(&legacy), names(&capable));
-            if server.surface == McpSurface::Router {
-                assert_eq!(legacy, capable);
-                continue;
-            }
             for (name, target, required) in [
                 ("create_task", "new_body", json!(["title"])),
                 ("comment_task", "comment", json!(["task_id"])),
             ] {
-                let find = |tools: &Value| {
-                    tools
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|tool| tool["name"] == name)
-                        .unwrap()
-                        .clone()
-                };
-                assert!(find(&legacy)["inputSchema"]["properties"]["secret_ids"].is_null());
-                let tool = find(&capable);
-                assert_eq!(tool["inputSchema"]["required"], required);
-                assert_eq!(
-                    tool["inputSchema"]["then"]["required"],
-                    json!(["secret_ids", "draft_id", "operation_id"])
-                );
-                if name == "comment_task" {
-                    assert_eq!(tool["inputSchema"]["else"]["required"], json!(["body"]));
-                }
-                assert_eq!(
-                    tool["inputSchema"]["properties"]["secret_ids"]["minItems"],
-                    1
-                );
-                assert_eq!(
-                    tool["inputSchema"]["properties"]["secret_ids"]["maxItems"],
-                    10
-                );
-                assert_eq!(
-                    tool["inputSchema"]["properties"]["draft_id"]["format"],
-                    "uuid"
-                );
-                assert_eq!(
-                    tool["inputSchema"]["properties"]["operation_id"]["format"],
-                    "uuid"
-                );
-                let description = tool["description"].as_str().unwrap();
-                assert!(description.contains("secrets stage-task"));
-                assert!(description.contains(target));
+                assert_task_secret_mcp_tool_contract(&legacy, &capable, name, target, required);
             }
         }
+    }
+
+    fn assert_task_secret_mcp_tool_contract(
+        legacy: &Value,
+        capable: &Value,
+        name: &str,
+        target: &str,
+        required: Value,
+    ) {
+        let find = |tools: &Value| {
+            tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap()
+                .clone()
+        };
+        assert!(find(legacy)["inputSchema"]["properties"]["secret_ids"].is_null());
+        let tool = find(capable);
+        let schema = &tool["inputSchema"];
+        let properties = &schema["properties"];
+        assert_eq!(schema["required"], required);
+        assert_eq!(
+            schema["then"]["required"],
+            json!(["secret_ids", "draft_id", "operation_id"])
+        );
+        if name == "comment_task" {
+            assert_eq!(schema["else"]["required"], json!(["body"]));
+        }
+        assert_eq!(properties["secret_ids"]["minItems"], 1);
+        assert_eq!(properties["secret_ids"]["maxItems"], 10);
+        assert_eq!(properties["draft_id"]["format"], "uuid");
+        assert_eq!(properties["operation_id"]["format"], "uuid");
+        let description = tool["description"].as_str().unwrap();
+        assert!(description.contains("secrets stage-task"));
+        assert!(description.contains(target));
     }
 
     #[test]

@@ -41,13 +41,21 @@ async function headGeometry(page) {
 
 async function revealHeadActions(page) {
   await page.locator(`${BUILD} .inbox-project-head`).hover();
-  await page.waitForFunction((selector) =>
-    getComputedStyle(document.querySelector(`${selector} .inbox-project-actions`)).opacity === "1", BUILD);
+  await waitForHeadActionsOpacity(page, "1");
+}
+
+async function waitForHeadActionsOpacity(page, opacity) {
+  await page.waitForFunction(({ selector, opacity }) => {
+    const head = document.querySelector(selector);
+    return [".inbox-project-chat", ".inbox-project-actions"].every((action) => {
+      const element = head?.querySelector(action);
+      return element && getComputedStyle(element).opacity === opacity;
+    });
+  }, { selector: `${BUILD} .inbox-project-head`, opacity });
 }
 
 it("reveals Chat on hover and keyboard focus while keeping its slot reserved", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" });
     await mountProjectsFace(page, basePath);
     const resting = await headGeometry(page);
     const [chat, hide, create] = resting.actions;
@@ -66,16 +74,17 @@ it("reveals Chat on hover and keyboard focus while keeping its slot reserved", a
     expect(hovered.name).toEqual(resting.name);
     await captureLayout(page, "project-head-chat-hovered.png");
     await page.mouse.move(0, 0);
-    await page.waitForFunction((selector) =>
-      getComputedStyle(document.querySelector(`${selector} .inbox-project-actions`)).opacity === "0", BUILD);
+    await waitForHeadActionsOpacity(page, "0");
     expect((await headGeometry(page)).actions[0]).toMatchObject({ x: chat.x, shown: false });
     const head = page.locator(`${BUILD} .inbox-project-head`);
     await head.locator(".inbox-project-name").focus();
     await page.keyboard.press("Tab");
     expect(await head.locator(".inbox-project-chat").evaluate((button) => button === document.activeElement)).toBe(true);
+    await waitForHeadActionsOpacity(page, "1");
     expect((await headGeometry(page)).actions.map((action) => action.shown)).toEqual([true, true, true]);
 
     await head.locator(".inbox-project-chat").blur();
+    await waitForHeadActionsOpacity(page, "0");
     const setCachedStatus = (status) => page.evaluate((status) => {
       const { app, cache } = window.__layoutModules;
       return cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices.map((device) => ({ ...device, status })));

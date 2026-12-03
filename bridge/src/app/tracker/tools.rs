@@ -1057,11 +1057,6 @@ fn replace_task_reply(answer: &mut Value, mut updated: Value) {
     }
 }
 
-/// Whether this action is one of the tracker's twelve.
-///
-/// Asked only where the scope could not be resolved at all: an agent whose
-/// owner is bound to no project has no tasks to reach, and must still be able
-/// to call every tool that is not about a project.
 /// Whether this write asked for the user to be told about the task.
 ///
 /// A create answers for itself — the draft is already marked watched or not,

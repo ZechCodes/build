@@ -1,7 +1,10 @@
 //! Preserve the target checkout's hooks around the command's ref fence.
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::ffi::{CStr, CString};
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::Stdio;
 
 mod configured;
 
@@ -156,16 +159,42 @@ fn link_resource(source: &Path, destination: &Path) -> Result<(), String> {
     }
 }
 
-fn write_hook(path: &Path, script: &str) -> Result<(), String> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o700);
+pub(super) fn write_hook(path: &Path, script: &str) -> Result<(), String> {
+    let path = CString::new(path.as_os_str().as_bytes()).map_err(|error| error.to_string())?;
+    let script = script.as_bytes().to_owned();
+    let mut writer = crate::core_dump::command("/bin/sh");
+    writer
+        .args(["-c", "exit 0"])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Git execs traditional hooks by path. Open their writers only in this
+    // child, so other children forked by the bridge cannot inherit them.
+    // SAFETY: the callback uses copied bytes and async-signal-safe syscalls.
+    // Command reports their errors to the parent and reaps the writer.
+    unsafe {
+        writer.pre_exec(move || write_hook_in_child(&path, &script).map_err(Into::into));
     }
-    let mut file = options.open(path).map_err(|error| error.to_string())?;
-    file.write_all(script.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|error| error.to_string())
+    let status = writer.status().map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err(format!("PR hook writer exited with {status}"));
+    }
+    Ok(())
+}
+
+fn write_hook_in_child(path: &CStr, mut script: &[u8]) -> rustix::io::Result<()> {
+    use rustix::fs::{fsync, open, Mode, OFlags};
+    use rustix::io::{retry_on_intr, write, Errno};
+
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
+    let file = retry_on_intr(|| open(path, flags, Mode::RWXU))?;
+    while !script.is_empty() {
+        let written = retry_on_intr(|| write(&file, script))?;
+        if written == 0 {
+            return Err(Errno::IO);
+        }
+        script = &script[written..];
+    }
+    retry_on_intr(|| fsync(&file))
 }

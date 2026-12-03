@@ -12,7 +12,7 @@ const address = { deviceId: "flow-device", entityId: "p", kind: "project-setting
 
 async function seedSettings(page, basePath, hash) {
   await mountProjectFlow(page, basePath);
-  await page.evaluate(async ({ address, hash }) => {
+  return page.evaluate(async ({ address, hash }) => {
     const { app, cache } = window.__layoutModules;
     for (const [deviceId, name] of [["flow-device", "Cached Build"], ["other-device", "Cached sibling"]]) {
       await cache.writeCached({ ...address, deviceId }, { project_id: "p", name, environment_id: "env" });
@@ -29,12 +29,13 @@ async function seedSettings(page, basePath, hash) {
     app.App.gated = false;
     app.initRouter();
     app.render();
+    return document.querySelector("[data-settings-content]")?.textContent;
   }, { address, hash });
 }
 
 it("paints cached General under a held refresh and retains the live input, scroll and overlay through cache writes", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await seedSettings(page, basePath, settings);
+    expect(await seedSettings(page, basePath, settings)).toBe("");
     expect(await page.evaluate(() => window.__layoutModules.app.App.route.tab)).toBe("settings");
     const input = page.getByLabel("Project name");
     expect(await input.inputValue()).toBe("Cached Build");
@@ -87,6 +88,14 @@ it("paints cached General under a held refresh and retains the live input, scrol
   }, { width: 1280, height: 800 });
 }, 30_000);
 
+it("shows the empty settings message only after the project cache read misses", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    expect(await seedSettings(page, basePath, "#/device/flow-device/project/unlisted/settings/general")).toBe("");
+    await page.getByText("No saved project settings yet.").waitFor();
+    await page.waitForFunction(() => window.__settingsRefreshes?.some(call => call.deviceId === "flow-device"));
+  });
+}, 30_000);
+
 it("opens a narrow section index, focuses detail, and returns to the exact caller and trigger", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await seedSettings(page, basePath, origin);
@@ -122,7 +131,7 @@ it("opens a direct narrow section and gives it a project breadcrumb and an index
     expect(await page.evaluate(() => window.__layoutModules.app.App.route.section)).toBe("sources");
     expect(await page.getByRole("heading", { name: "Sources", level: 1 }).isVisible()).toBe(true);
     const project = page.getByRole("navigation", { name: "Project breadcrumb" }).getByRole("link", { name: "Cached Build" });
-    expect(await project.getAttribute("href")).toBe("#/device/flow-device/project/p/changes?source=code");
+    await expect.poll(() => project.getAttribute("href")).toBe("#/device/flow-device/project/p/changes?source=code");
     await page.getByRole("link", { name: "Settings sections", exact: true }).click();
     await page.getByRole("navigation", { name: "Settings sections" }).waitFor();
     await page.evaluate(hash => { location.hash = `${hash}/unknown`; }, settings);

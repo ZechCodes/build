@@ -54,7 +54,7 @@ vi.mock("../src/core/taskFeed.js", () => ({
   joinFeed: () => {},
 }));
 
-import { App } from "../src/app.js";
+import { App, render, unmountView } from "../src/app.js";
 import { renderProject } from "../src/views/projectView.js";
 import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts } from "../src/core/deviceContexts.js";
 import { standShell, stopShell } from "../src/core/shell.js";
@@ -147,6 +147,20 @@ const rail = () => document.querySelector("#dir-rail");
 const pressProjectTab = (tab) => rail().querySelector(`[data-tab="${tab}"]`).click();
 
 describe("the project surface", () => {
+  it("leaves viewing context alone when switching project tabs in place", async () => {
+    const clear = vi.spyOn(App.viewingContext, "clear");
+    try {
+      await render();
+      pressProjectTab("workspaces");
+      expect(location.hash).toBe("#/device/dev-1/project/proj-1/workspaces");
+      pressProjectTab("tasks");
+      expect(location.hash).toBe("#/device/dev-1/project/proj-1");
+      expect(clear).not.toHaveBeenCalled();
+    } finally {
+      unmountView();
+    }
+  });
+
   it("uses one name-line status dot for workspace unread and running activity", async () => {
     snapshot = {
       ...snapshot,

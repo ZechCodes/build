@@ -19,7 +19,8 @@
 use super::{answer, Answer, Handler, WireParams};
 use crate::api::ApiError;
 use crate::app::AppState;
-use crate::{v1_method, v1_methods};
+use crate::execution::CallContext;
+use crate::{v1_method, v1_methods, v1_optional_context_method};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -36,14 +37,14 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             TasksFilterChoices
         ),
         v1_method!("tasks.get", tasks_get, TasksGetParams, TaskDetail),
-        v1_method!(
+        v1_optional_context_method!(
             "tasks.create",
             tasks_create,
             TasksCreateParams,
             TaskAssigned
         ),
-        v1_method!("tasks.update", tasks_update, TasksUpdateParams, TaskAnswer),
-        v1_method!(
+        v1_optional_context_method!("tasks.update", tasks_update, TasksUpdateParams, TaskAnswer),
+        v1_optional_context_method!(
             "tasks.comment",
             tasks_comment,
             TasksCommentParams,
@@ -519,6 +520,51 @@ pub struct TasksAttachmentParams {
     pub length: Option<u64>,
 }
 
+/// Presence survives HTTP normalization, including an explicit empty set.
+#[derive(Debug, Deserialize, Serialize)]
+struct TaskSecretWriteFields {
+    #[serde(
+        default,
+        deserialize_with = "nonnull_provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    secret_ids: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nonnull_provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    draft_id: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "nonnull_provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    operation_id: Option<String>,
+}
+
+impl TaskSecretWriteFields {
+    fn is_present(&self) -> bool {
+        self.secret_ids.is_some() || self.draft_id.is_some() || self.operation_id.is_some()
+    }
+}
+
+// The shared dispatcher closes carrier ingress. The typed facade also keeps
+// internal invocations with secret fields out of the ordinary tracker writers.
+fn refuse_unimplemented_secret_write(
+    app: &AppState,
+    context: Option<&CallContext>,
+    requested: bool,
+) -> Result<(), ApiError> {
+    if !requested {
+        return Ok(());
+    }
+    let caller = context.ok_or_else(|| ApiError::unavailable("unauthorized"))?;
+    app.secret_user_context(caller)
+        .map_err(ApiError::classify)?;
+    Err(ApiError::task_secret_writes_unsupported())
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TasksCreateParams {
     pub project_id: String,
@@ -557,6 +603,8 @@ pub struct TasksCreateParams {
     /// Since 3.43.0: non-essential, kept for later. Absent leaves it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<bool>,
+    #[serde(flatten)]
+    secret_write: TaskSecretWriteFields,
 }
 
 /// Only the fields present are applied. An absent field is not "set this to
@@ -594,6 +642,14 @@ pub struct TasksUpdateParams {
     /// Since 3.43.0: non-essential, kept for later. Absent leaves it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<bool>,
+    #[serde(flatten)]
+    secret_write: TaskSecretWriteFields,
+    #[serde(
+        default,
+        deserialize_with = "nonnull_provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    expected_secret_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -613,6 +669,8 @@ pub struct TasksCommentParams {
     /// The files said with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<TaskAttachmentRef>>,
+    #[serde(flatten)]
+    secret_write: TaskSecretWriteFields,
 }
 
 /// One attachment as a REQUEST names it: the path it was stored at, and
@@ -1652,8 +1710,10 @@ fn tasks_get(app: &mut AppState, params: TasksGetParams) -> Result<Answer<TaskDe
 
 fn tasks_create(
     app: &mut AppState,
+    context: Option<&CallContext>,
     params: TasksCreateParams,
 ) -> Result<Answer<TaskAssigned>, ApiError> {
+    refuse_unimplemented_secret_write(app, context, params.secret_write.is_present())?;
     let wire = params.wire();
     answer(app.tasks_create(&wire).map(super::deferral_placeholder)).map_err(|error| {
         refine_waiting(
@@ -1682,8 +1742,14 @@ fn tasks_attachment(
 
 fn tasks_update(
     app: &mut AppState,
+    context: Option<&CallContext>,
     params: TasksUpdateParams,
 ) -> Result<Answer<TaskAnswer>, ApiError> {
+    refuse_unimplemented_secret_write(
+        app,
+        context,
+        params.secret_write.is_present() || params.expected_secret_ids.is_some(),
+    )?;
     let wire = params.wire();
     answer(app.tasks_update(&wire))
         .map_err(|error| refine_waiting(app, error, Some(&params.task_id), None, &[]))
@@ -1691,8 +1757,10 @@ fn tasks_update(
 
 fn tasks_comment(
     app: &mut AppState,
+    context: Option<&CallContext>,
     params: TasksCommentParams,
 ) -> Result<Answer<TaskComment>, ApiError> {
+    refuse_unimplemented_secret_write(app, context, params.secret_write.is_present())?;
     answer(app.tasks_comment(&params.wire())).map_err(refine)
 }
 

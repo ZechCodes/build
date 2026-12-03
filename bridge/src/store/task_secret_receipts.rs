@@ -1,5 +1,5 @@
 //! Receipt and tracker activity commit together on the existing FULL writer.
-use super::{secrets, ReadTransaction, Store, StoreError};
+use super::{secrets, Store, StoreError};
 use crate::execution::CallContext;
 use crate::thread::{MessageSecret, MessageSecretScope};
 use crate::tracker::{Actor, Task, TaskComment, TaskEvent};
@@ -224,33 +224,12 @@ impl TaskSecretRequest {
 
     fn check_scope(&self, connection: &Connection) -> Result<(), StoreError> {
         self.check_caller()?;
-        let registered: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM device_project_ids WHERE path=?1 AND project_id=?2)",
-            (&self.project_key, &self.project_id),
-            |row| row.get(0),
-        )?;
-        if !registered
-            || ReadTransaction::new(connection).project_deletion_pending(&self.project_id)?
-        {
-            return Err(StoreError::TaskSecretUnavailable);
-        }
-        secrets::authorize_active_project(connection, &self.project_id).map_err(
-            |error| match error {
-                crate::secrets::SecretError::ProjectArchived => StoreError::TaskSecretUnavailable,
-                error => secrets::store_error(error),
-            },
-        )?;
-        if let Some(task) = &self.task_id {
-            let owns_task: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tracker_tasks WHERE id=?1 AND project_key=?2)",
-                (task, &self.project_key),
-                |row| row.get(0),
-            )?;
-            if !owns_task {
-                return Err(StoreError::TaskSecretUnavailable);
-            }
-        }
-        Ok(())
+        secrets::authorize_task_destination(
+            connection,
+            &self.project_id,
+            &self.project_key,
+            self.task_id.as_deref(),
+        )
     }
 
     fn lookup(&self, connection: &Connection) -> Result<Option<TaskSecretAcceptance>, StoreError> {

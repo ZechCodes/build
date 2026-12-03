@@ -1,21 +1,31 @@
 //! User-only sealed upload admission. Value and file work runs off the app lock.
 use super::{AppState, DeferredWork};
-use crate::api::v1::secrets::{CreateParams, RevokeParams, SecretMetadata, SecretScope};
+use crate::api::v1::secrets::{
+    CreateParams, RevokeParams, SecretMetadata, SecretScope, WireStageContext,
+};
 use crate::api::v1::{answer, Answer};
 use crate::api::ApiError;
 use crate::execution::CallContext;
-use crate::secrets::upload::{UploadContext, UploadOpener};
-use crate::secrets::{GrantScope, StageContext};
+use crate::secrets::upload::{SealedUploadOpener, UploadContext, UploadOpener};
+use crate::secrets::{
+    GrantScope, SecretRecord, SecretService, SecretStage, StageContext, TaskStageContext,
+};
 use serde_json::Value;
 use std::sync::Arc;
 
 impl AppState {
+    pub fn with_sealed_upload_opener(mut self, opener: Arc<SealedUploadOpener>) -> Self {
+        self.secret_upload_opener = Some(opener.clone());
+        self.task_secret_upload_opener = Some(opener);
+        self
+    }
+
     pub fn with_secret_upload_opener(mut self, opener: Arc<dyn UploadOpener>) -> Self {
         self.secret_upload_opener = Some(opener);
         self
     }
 
-    pub(in crate::app) fn secret_user_context(
+    pub(crate) fn secret_user_context(
         &self,
         context: &CallContext,
     ) -> Result<(String, String), String> {
@@ -82,15 +92,17 @@ impl AppState {
         Ok(())
     }
 
-    fn authorize_secret_upload(&self, params: &CreateParams) -> Result<(), ApiError> {
-        let project = self.secret_stage_project(&params.scope)?;
+    fn authorize_thread_upload(&self, expected: &UploadContext) -> Result<SecretScope, ApiError> {
+        let stage = &expected.stage;
+        let project = self.secret_stage_project(stage)?;
         self.refuse_archived_project(&project)?;
-        self.authorize_secret_scope(&SecretScope {
+        let authority = SecretScope {
             environment_id: None,
             project_id: project.clone(),
-            stage: Some(params.scope.clone()),
-        })?;
-        let valid = match &params.grant {
+            stage: Some(stage.clone()),
+        };
+        self.authorize_secret_scope(&authority)?;
+        let valid = match &expected.grant {
             GrantScope::Project { project_id } => project_id == &project,
             GrantScope::Environment { environment_id } => self
                 .projects
@@ -101,13 +113,13 @@ impl AppState {
                 conversation_id,
                 generation,
             } => {
-                let same = conversation_id == &params.scope.conversation_id
-                    && generation == &params.scope.generation;
-                if params.scope.draft_id.is_some() {
+                let same =
+                    conversation_id == &stage.conversation_id && generation == &stage.generation;
+                if stage.draft_id.is_some() {
                     same && !agent_id.is_empty()
                 } else {
                     same && self
-                        .resolve_conversation_address(&params.scope.owner_id, Some(agent_id))
+                        .resolve_conversation_address(&stage.owner_id, Some(agent_id))
                         .is_ok_and(|address| address.conversation_id == *conversation_id)
                 }
             }
@@ -115,7 +127,7 @@ impl AppState {
         if !valid {
             return Err(ApiError::invalid_params("secret_invalid"));
         }
-        Ok(())
+        Ok(authority)
     }
 
     pub(crate) fn secret_create(
@@ -127,57 +139,86 @@ impl AppState {
         let (device, creator) = self
             .secret_user_context(caller)
             .map_err(ApiError::classify)?;
-        canonical_uuid(&params.request_id)?;
-        if params.device_id != device || params.creator != creator {
-            return Err(ApiError::unavailable("unauthorized"));
-        }
-        validate_create_size(&params)?;
-        self.authorize_secret_upload(&params)?;
-        let authority = SecretScope {
-            environment_id: None,
-            project_id: self.secret_stage_project(&params.scope)?,
-            stage: Some(params.scope.clone()),
+        let service = self.secret_service.clone().ok_or_else(secret_unavailable)?;
+        let work = match params.scope.clone() {
+            WireStageContext::Thread(stage) => {
+                let (expected, sealed) = authorized_upload(params, stage, device, creator)?;
+                self.prepare_thread_upload(caller.clone(), service, expected, sealed)?
+            }
+            WireStageContext::Task(stage) => {
+                let (expected, sealed) = authorized_upload(params, stage, device, creator)?;
+                self.prepare_task_upload(caller.clone(), service, expected, sealed)?
+            }
         };
-        let expected = UploadContext {
-            device_id: device,
-            creator,
-            request_id: params.request_id,
-            name: params.name,
-            ttl_seconds: params.ttl_seconds,
-            grant: params.grant,
-            stage: params.scope,
-        };
+        self.deferred_work = Some(work);
+        answer(Ok(Value::Null))
+    }
+
+    fn prepare_thread_upload(
+        &self,
+        caller: CallContext,
+        service: SecretService,
+        expected: UploadContext,
+        sealed: String,
+    ) -> Result<DeferredWork, ApiError> {
+        let authority = self.authorize_thread_upload(&expected)?;
         expected
             .validate()
             .map_err(|error| ApiError::classify(error.to_string()))?;
-        let service = self
-            .secret_service
-            .clone()
-            .ok_or_else(|| ApiError::unavailable("secret_unavailable"))?;
         let opener = self
             .secret_upload_opener
             .clone()
-            .ok_or_else(|| ApiError::unavailable("secret_unavailable"))?;
-        let caller = caller.clone();
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+            .ok_or_else(secret_unavailable)?;
+        Ok(DeferredWork::External(Box::new(move || {
             if !caller.execution_is_live() {
                 return Err("unauthorized".into());
             }
             let record = service
-                .stage_upload_authorized(
+                .stage_upload_authorized(&expected, &sealed, opener.as_ref(), &authority)
+                .map_err(|error| error.to_string())?;
+            upload_metadata(&record)
+        })))
+    }
+
+    fn prepare_task_upload(
+        &self,
+        caller: CallContext,
+        service: SecretService,
+        expected: UploadContext<TaskStageContext>,
+        sealed: String,
+    ) -> Result<DeferredWork, ApiError> {
+        expected
+            .validate()
+            .map_err(|error| ApiError::classify(error.to_string()))?;
+        let project = expected.stage.project_id().to_owned();
+        let project_key = self
+            .tracker_project_path(&project)
+            .map_err(|_| secret_unavailable())?;
+        self.refuse_archived_project(&project)?;
+        let opener = self
+            .task_secret_upload_opener
+            .clone()
+            .ok_or_else(secret_unavailable)?;
+        let changes = Arc::clone(&self.changes);
+        Ok(DeferredWork::External(Box::new(move || {
+            let (staged, created) = service
+                .stage_task_upload_authorized(
                     &expected,
-                    &params.sealed_payload,
+                    &sealed,
                     opener.as_ref(),
-                    &authority,
+                    &project_key,
+                    &caller,
                 )
                 .map_err(|error| error.to_string())?;
-            serde_json::to_value(SecretMetadata::from_record(
-                &record,
-                time::OffsetDateTime::now_utc().unix_timestamp(),
-            ))
-            .map_err(|_| "secret_unavailable".into())
-        })));
-        answer(Ok(Value::Null))
+            if created {
+                changes.note_secret_change(serde_json::json!({
+                    "type":crate::changes::SECRETS_CHANGED_EVENT, "scope":"project",
+                    "project_id":project, "revision":staged.record.revision,
+                    "secret_ids":[staged.record.context.id],
+                }));
+            }
+            upload_metadata(&staged.record)
+        })))
     }
 
     pub(crate) fn secret_revoke(
@@ -207,6 +248,43 @@ impl AppState {
         })));
         answer(Ok(Value::Null))
     }
+}
+
+fn secret_unavailable() -> ApiError {
+    ApiError::unavailable("secret_unavailable")
+}
+
+fn authorized_upload<S: SecretStage>(
+    params: CreateParams,
+    stage: S,
+    device: String,
+    creator: String,
+) -> Result<(UploadContext<S>, String), ApiError> {
+    canonical_uuid(&params.request_id)?;
+    if params.device_id != device || params.creator != creator {
+        return Err(ApiError::unavailable("unauthorized"));
+    }
+    validate_create_size(&params)?;
+    let expected = UploadContext {
+        device_id: device,
+        creator,
+        request_id: params.request_id,
+        name: params.name,
+        ttl_seconds: params.ttl_seconds,
+        grant: params.grant,
+        stage,
+    };
+    Ok((expected, params.sealed_payload))
+}
+
+fn upload_metadata<S: Clone + Into<WireStageContext>, D>(
+    record: &SecretRecord<S, D>,
+) -> Result<Value, String> {
+    serde_json::to_value(SecretMetadata::from_record(
+        record,
+        time::OffsetDateTime::now_utc().unix_timestamp(),
+    ))
+    .map_err(|_| "secret_unavailable".into())
 }
 
 fn validate_create_size(params: &CreateParams) -> Result<(), ApiError> {

@@ -11,7 +11,6 @@ mod release;
 pub(crate) use release::{clock_observe_in, expire_in, scope_allows};
 mod key_state;
 mod membership;
-pub(super) use membership::authorize_active_project;
 #[cfg(test)]
 pub(crate) use membership::seed_current_project_for_test;
 mod metadata;
@@ -22,6 +21,8 @@ mod retirement;
 mod revoke;
 mod schema;
 mod task;
+mod task_upload;
+pub(super) use task::authorize_task_destination;
 pub use task::{
     attach_task_secrets_in, revoke_task_secret_in, stage_task_secret_in, TaskSecretClaim,
     TaskSecretCreator, TaskSecretOwner, TaskSecretRecord,

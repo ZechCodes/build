@@ -1728,8 +1728,24 @@ or revocation actor and leave thread-specific columns null. User revocation
 appends a separate fact with its own actor and uses the durable clock
 high-water during rollback. The schema transaction copies
 legacy rows by name, preserves the audit sequence high-water and leaves the
-vault files untouched. Public admission, tracker integration and task release
-are subsequent slices.
+vault files untouched.
+
+#### Device-user task stages (#1280)
+
+HTTP and WebRTC refuse task scopes on `secrets.create` and task-secret
+fields on `tasks.create`, `tasks.update` and `tasks.comment` with the
+request ID and a fixed `unsupported_feature` reply before worker admission.
+HTTP normalization preserves the task scope and reference fields, including
+an explicit empty set. The compiled policy can also be queried by the private
+runtime and MCP ingress. The greeting withholds `tasks.secretAttachments`.
+
+Internal sealed staging requires a live device-user opening. It checks the
+canonical project, exact Project grant, draft UUID and any existing task
+through the registered project key. The service opens the complete sealed
+context off the app lock and rechecks the caller, membership and destination
+inside the FULL writer. The encrypted blob precedes the metadata and audit
+commit. Exact browser request replay returns the same metadata. Only a fresh
+commit publishes a project hint with the secret ID and revision.
 
 #### Private session secret release (#1002)
 
@@ -1747,12 +1763,12 @@ on every config write and at startup/reconciliation. Synchronous config persiste
 and config migration mark a dedicated `secrets/membership` dirty fence before
 writing the file; projection rewrite and marker clear commit together afterwards.
 A refused file write cancels the marker without changing the old projection.
-Only environment-dependent operations consult that fence, including the whole
-`include_environment:true` list. The independent registry/lifecycle fence and
-long-running registry jobs never block secrets. The writer transaction rechecks
-membership, grant and project-name override before environment release.
-Project/agent/stage operations do not depend on environment membership or either
-fence. Archive refuses create/release with `project_archived`, while project list,
+Environment-dependent operations consult that fence, including the whole
+`include_environment:true` list. Internal task staging also checks it when
+authorizing a new project stage. The writer transaction rechecks membership,
+grant and project-name override before environment release.
+Legacy Project, Agent and thread-stage operations retain their independent
+authority checks. Archive refuses create/release with `project_archived`, while project list,
 audit and safety revoke remain available. Environment revoke/audit require the
 explicit environment selector; project/stage selectors never reach those grants.
 A live project grant with the same name hides the inherited environment grant.

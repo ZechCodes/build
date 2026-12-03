@@ -60,6 +60,17 @@ pub enum TaskStageTarget {
     },
 }
 
+impl TaskStageContext {
+    pub(crate) fn project_id(&self) -> &str {
+        let Self::Task(target) = self;
+        match target {
+            TaskStageTarget::NewBody { project_id, .. }
+            | TaskStageTarget::Body { project_id, .. }
+            | TaskStageTarget::Comment { project_id, .. } => project_id,
+        }
+    }
+}
+
 mod sealed {
     pub trait Sealed {}
     impl Sealed for super::StageContext {}

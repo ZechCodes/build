@@ -1,6 +1,7 @@
 //! Task-stage persistence. Callers own authentication and the enclosing write.
 use super::{attach, records, writes};
 use crate::secrets::{Result, SecretError, SecretRecord, TaskStageContext, TaskStageTarget};
+use crate::store::{ReadTransaction, StoreError};
 use crate::thread::MessageSecret;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
@@ -111,11 +112,11 @@ impl TaskSecretRecord {
     }
 }
 
-struct StageColumns<'a> {
+pub(super) struct StageColumns<'a> {
     target: &'static str,
-    project: &'a str,
+    pub(super) project: &'a str,
     draft: &'a str,
-    task: Option<&'a str>,
+    pub(super) task: Option<&'a str>,
 }
 
 impl<'a> From<&'a TaskStageContext> for StageColumns<'a> {
@@ -153,6 +154,41 @@ impl<'a> From<&'a TaskStageContext> for StageColumns<'a> {
             },
         }
     }
+}
+
+/// Check the registered project and task identity against the same connection
+/// used by the upload or acceptance writer.
+pub(in crate::store) fn authorize_task_destination(
+    connection: &Connection,
+    project_id: &str,
+    project_key: &str,
+    task_id: Option<&str>,
+) -> std::result::Result<(), StoreError> {
+    let registered: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM device_project_ids WHERE path=?1 AND project_id=?2)",
+        (project_key, project_id),
+        |row| row.get(0),
+    )?;
+    if !registered || ReadTransaction::new(connection).project_deletion_pending(project_id)? {
+        return Err(StoreError::TaskSecretUnavailable);
+    }
+    super::membership::authorize_active_project(connection, project_id).map_err(
+        |error| match error {
+            SecretError::ProjectArchived => StoreError::TaskSecretUnavailable,
+            error => super::store_error(error),
+        },
+    )?;
+    if let Some(task_id) = task_id {
+        let owns_task: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tracker_tasks WHERE id=?1 AND project_key=?2)",
+            (task_id, project_key),
+            |row| row.get(0),
+        )?;
+        if !owns_task {
+            return Err(StoreError::TaskSecretUnavailable);
+        }
+    }
+    Ok(())
 }
 
 impl crate::store::StoreWriter {
@@ -382,7 +418,7 @@ fn append_audit(
     Ok(())
 }
 
-fn load(connection: &Connection, id: &str) -> Result<Option<TaskSecretRecord>> {
+pub(super) fn load(connection: &Connection, id: &str) -> Result<Option<TaskSecretRecord>> {
     let sql = format!(
         "SELECT {},stage_target,stage_project_id,stage_task_id,creator_kind,creator_id,
          creator_generation,creator_incarnation

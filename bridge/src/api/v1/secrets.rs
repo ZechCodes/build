@@ -3,7 +3,7 @@ use super::{Answer, Handler};
 use crate::api::ApiError;
 use crate::app::AppState;
 use crate::execution::CallContext;
-use crate::secrets::{GrantScope, SecretRecord, StageContext};
+use crate::secrets::{GrantScope, SecretRecord, StageContext, TaskStageContext};
 use crate::{v1_context_method, v1_methods};
 use serde::{Deserialize, Serialize};
 
@@ -65,7 +65,7 @@ pub struct CreateParams {
     pub request_id: String,
     pub device_id: String,
     pub creator: String,
-    pub scope: StageContext,
+    pub scope: WireStageContext,
     pub grant: GrantScope,
     pub name: String,
     pub ttl_seconds: Option<i64>,
@@ -115,6 +115,27 @@ pub struct AuditParams {
     pub limit: usize,
 }
 
+/// Keep the thread and task shapes strict while preserving the common wire
+/// envelope's named field refusals.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum WireStageContext {
+    Thread(StageContext),
+    Task(TaskStageContext),
+}
+
+impl From<StageContext> for WireStageContext {
+    fn from(stage: StageContext) -> Self {
+        Self::Thread(stage)
+    }
+}
+
+impl From<TaskStageContext> for WireStageContext {
+    fn from(stage: TaskStageContext) -> Self {
+        Self::Task(stage)
+    }
+}
+
 /// Explicit allowlist: storage blob facts and ciphertext digests never escape.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -124,7 +145,7 @@ pub struct SecretMetadata {
     pub name: String,
     pub ttl_seconds: Option<i64>,
     pub grant: GrantScope,
-    pub scope: StageContext,
+    pub scope: WireStageContext,
     pub created_at: i64,
     pub attached_at: Option<i64>,
     pub expires_at: Option<i64>,
@@ -134,7 +155,10 @@ pub struct SecretMetadata {
 }
 
 impl SecretMetadata {
-    pub fn from_record(record: &SecretRecord, now: i64) -> Self {
+    pub fn from_record<S: Clone + Into<WireStageContext>, D>(
+        record: &SecretRecord<S, D>,
+        now: i64,
+    ) -> Self {
         let status = if record.revocation_reason.as_deref() == Some("expired") {
             "expired"
         } else if record.revoked_at.is_some() {
@@ -157,7 +181,7 @@ impl SecretMetadata {
             name: record.context.name.clone(),
             ttl_seconds: record.context.ttl_seconds,
             grant: record.context.grant.clone(),
-            scope: record.context.stage.clone(),
+            scope: record.context.stage.clone().into(),
             created_at: record.created_at,
             attached_at: record.attached_at,
             expires_at: record.expires_at,

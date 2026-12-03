@@ -157,3 +157,30 @@ descriptors validate before snapshot publication; malformed later pages and
 filtered ID/request lookups reject without changing the retained metadata.
 `secretMetadataCache.test.js` reproduces all five cases before the fix and passes
 afterward. The expiry qualification remains unchanged; the score is 100/100.
+
+## Device-user task-stage admission (#1280, slice 4a)
+
+**Scoped score 100/100.** Each row earns 10 points. Evidence covers the
+closed write boundary and the internal browser stage writer.
+
+| # | Control | Targeted evidence |
+|---|---|---|
+| 1 | Authenticated HTTP preserves the task scope and each reference marker. The fixed refusal echoes the request ID and leaves workers, tracker rows, receipts, audit and vault blobs untouched. | `task_secret_guard_refuses_http_before_side_effects`, `task_secret_guard_keeps_individual_markers_in_http_normalization` |
+| 2 | Encrypted WebRTC gives the same refusal before worker admission. An explicit empty set is protected and a request field cannot open the compiled switch. | `task_secret_guard_refuses_web_rtc_before_side_effects` |
+| 3 | Ordinary create, edit, comment and thread uploads work through both carriers. Independent ingress can read the same compiled policy. The greeting withholds the capability. | Both carrier tests and `task_secret_guard_policy_is_shared_and_unadvertised` |
+| 4 | Internal staging requires a live device-user context and authenticates the device and creator. A session that ends while the upload opens cannot stage it. | `task_stage_user_upload_refuses_wrong_principal_scope_draft_and_seal`, `task_stage_user_upload_refuses_session_ended_while_opening`, `task_secret_guard_typed_handlers_require_device_opening_and_refuse_secret_writes` |
+| 5 | All three exact task targets open from a sealed envelope. The Project grant and canonical draft UUID are required. Changed authenticated draft and target fields fail. | Sealed-target round trips, user upload refusal matrix and Rust/JS task-stage vectors |
+| 6 | The committed registry, active project and saved task must agree. Archive, registry retirement and task deletion during upload opening veto acceptance in the FULL writer. | `task_stage_user_upload_rechecks_registry_and_destination_in_full_writer` |
+| 7 | Exact sealed request replay returns the same staged ID after a vault service reopen. Changed envelope bytes conflict. The legacy selector omits task stages. | `task_stage_user_upload_round_trips_each_sealed_target_and_replays_exactly` |
+| 8 | Project and draft equality cannot substitute thread and task stages. Both directions fail at the vault and claim boundaries. | `task_stage_vault_binds_every_authenticated_field`, `task_stage_vault_rejects_thread_ciphertext_with_matching_common_context`, `task_stage_and_thread_post_claims_reject_same_project_same_draft_substitution` |
+| 9 | The encrypted blob precedes the FULL metadata and lifecycle audit commit. A failed audit rolls back the stage and leaves an encrypted orphan that the sweeper can remove. | `task_stage_user_upload_publishes_project_hint_only_after_atomic_metadata_and_audit` |
+| 10 | The result and project hint carry allowlisted metadata. The ID and revision publish once after commit. The value and sealed envelope are absent from DB/WAL. | Sealed-target round trips and the post-commit project hint regression |
+
+On code revision `b8ac299d1be4b694269ab5611eee4c8cf6a4422d`, the targeted
+Rust lane passed 54 tests with zero failures or ignored tests. This covers
+five guard tests, 16 stage tests, 11 receipt tests, 17 legacy secret-wire
+tests, the SQL publication guard, three API contract tests and the complexity
+ratchet. Eight JS sealed-upload tests and 23 HTTP coverage tests passed.
+The HTTP manifest check verified all 172 routes. The tests-only revision on
+the original base produced the expected two carrier failures and the internal
+sealed-stage failure before the guard and stage writer were implemented.

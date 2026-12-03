@@ -27,7 +27,9 @@ fn request(method: TaskSecretMethod, fields: Value) -> TaskSecretRequest {
     TaskSecretRequest::new(
         crate::execution::CallContext::detached("receipt-fixture"),
         "device-fixture".into(),
-        "device_user".into(),
+        crate::store::secrets::TaskSecretCreator::DeviceUser {
+            id: "device_user".into(),
+        },
         PROJECT.into(),
         KEY.into(),
         method,
@@ -508,7 +510,9 @@ fn task_secret_receipts_recheck_live_caller_before_publication() {
     let intent = TaskSecretRequest::new(
         caller.clone(),
         "device-fixture".into(),
-        "device_user".into(),
+        crate::store::secrets::TaskSecretCreator::DeviceUser {
+            id: "device_user".into(),
+        },
         PROJECT.into(),
         KEY.into(),
         TaskSecretMethod::Create,

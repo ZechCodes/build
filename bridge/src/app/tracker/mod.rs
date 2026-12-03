@@ -59,6 +59,7 @@ mod refs;
 mod reminder;
 mod reviews;
 mod said;
+mod secret_comment;
 mod secret_create;
 mod secret_receipts;
 mod selections;
@@ -81,10 +82,8 @@ pub(in crate::app) use inbox::unread_since_mark;
 pub(in crate::app) use views::columns_json;
 
 use crate::app::{require_str, AppState};
-use crate::store::Store;
-use crate::tracker::{
-    Actor, Task, TaskComment, TaskEvent, TaskEventKind, TaskState, MAX_BODY_BYTES,
-};
+use crate::store::{Store, TaskSecretRequest};
+use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind, TaskState};
 use serde_json::{json, Value};
 
 /// What a verb is about to write: the record as it now stands, and everything
@@ -234,9 +233,20 @@ impl AppState {
 
     /// `tasks.comment` — say something, with typed references fenced twice.
     pub(crate) fn tasks_comment(&mut self, params: &Value) -> Result<Value, String> {
+        if crate::execution::dispatch::has_task_secret_write_fields(params) {
+            return Err("unauthorized".into());
+        }
+        self.write_user_comment(params, None)
+    }
+
+    fn write_user_comment(
+        &mut self,
+        params: &Value,
+        secret_request: Option<TaskSecretRequest>,
+    ) -> Result<Value, String> {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
-        let body = edits::required_text(params, "body", MAX_BODY_BYTES)?;
+        let body = edits::comment_body(params, secret_request.is_some())?;
         let refs = refs::fenced_refs(params, &task, &self.task_checkout_ids(&task))?;
         let attachments = self.parse_task_attachments(params)?;
         let metadata = comments::CommentMetadata::from_params(self, &task.id, params)?;
@@ -264,22 +274,11 @@ impl AppState {
                 expected_review_version: metadata.expected_review_version,
                 check,
                 post: None,
+                secret_request,
             });
         }
-        let mut write = TaskWrite::by(Actor::User, task);
-        write.expected_review_version = metadata.expected_review_version;
-        write.comments.push(comment.clone());
-        // Saying something on a task is caring about it, so the user watches
-        // it from here on. Folded into this write rather than done after it:
-        // one change to the record, one push, one notice.
-        if write.task.set_watched(true) {
-            write.event(&Actor::User, TaskEventKind::Watched, json!({}), &now);
-        }
-        let answered = self.commit_task_write(&project_id, write, &now)?;
-        Ok(json!({
-            "task": answered["task"],
-            "comment": serde_json::to_value(&comment).map_err(|error| error.to_string())?,
-        }))
+        let write = comments::comment_write(task, comment, metadata.expected_review_version, &now);
+        self.commit_comment_write(&project_id, write, &now, secret_request.as_ref())
     }
 
     /// What the retired `tasks.link` did (#207), for the tests that link a
@@ -339,6 +338,22 @@ impl AppState {
         mut write: TaskWrite,
         now: &str,
     ) -> Result<Value, String> {
+        self.prepare_task_write(&mut write, now)?;
+        let (observation, additional) = self
+            .tracker_store()?
+            .save_review_task_activity_observed(
+                &write.task,
+                &write.comments,
+                &write.events,
+                &write.actor,
+                write.expected_review_version,
+                now,
+            )
+            .stored()?;
+        Ok(self.finish_task_write(project_id, write, observation, additional))
+    }
+
+    fn prepare_task_write(&self, write: &mut TaskWrite, now: &str) -> Result<(), String> {
         write.task.updated_at = now.to_string();
         let mut timeline = self
             .tracker_store()?
@@ -365,21 +380,20 @@ impl AppState {
                 crate::session_summary::message_millis(now).map(|ts| session.updated(ts));
         }
         self.capture_task_identities(&mut write.task, &timeline);
-        let (observation, additional) = self
-            .tracker_store()?
-            .save_review_task_activity_observed(
-                &write.task,
-                &write.comments,
-                &write.events,
-                &write.actor,
-                write.expected_review_version,
-                now,
-            )
-            .stored()?;
+        Ok(())
+    }
+
+    fn finish_task_write(
+        &mut self,
+        project_id: &str,
+        mut write: TaskWrite,
+        observation: crate::store::TrackerTaskPublication,
+        additional: Vec<TaskEvent>,
+    ) -> Value {
         write.task = observation.current.task.clone();
         write.events.extend(additional);
         self.publish_observed_task_write(project_id, &write, &observation);
-        Ok(json!({ "task": self.observed_task_json(project_id, &observation.current) }))
+        json!({ "task": self.observed_task_json(project_id, &observation.current) })
     }
 
     pub(in crate::app) fn observed_task_json(

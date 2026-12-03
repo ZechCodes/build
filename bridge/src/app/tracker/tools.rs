@@ -709,6 +709,7 @@ impl AppState {
                 expected_review_version: metadata.expected_review_version,
                 check,
                 post: asks.post,
+                secret_request: None,
             });
         }
         let mut write = TaskWrite::by(scope.actor.clone(), task);

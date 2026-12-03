@@ -496,3 +496,60 @@ fn compaction_hook_and_default_export_contracts_run_with_the_bridge_suite() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
 }
+
+#[test]
+fn real_mcp_stdio_refuses_task_secret_mutations_before_forwarding() {
+    use std::process::Stdio;
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_build-bridge"))
+        .args(["mcp", "--task", "agent-real-mcp"])
+        .env_clear()
+        .env("HOME", temp.path())
+        .env("BRIDGE_MCP_SOCKET", temp.path().join("no-daemon.sock"))
+        .env("BRIDGE_MCP_TOKEN", "test-mcp-capability")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for (id, (name, arguments)) in [
+        (
+            "comment_task",
+            serde_json::json!({"task_id":"task-fixture","body":"Text","secret_ids":[]}),
+        ),
+        (
+            "create_task",
+            serde_json::json!({"title":"Text","operation_id":"fixture"}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({
+                "jsonrpc":"2.0","id":id,"method":"tools/call",
+                "params":{"name":name,"arguments":arguments}
+            })
+        )
+        .unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let replies = std::io::BufReader::new(output.stdout.as_slice())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    for (id, reply) in replies.iter().enumerate() {
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["result"]["isError"], true);
+        assert_eq!(
+            reply["result"]["content"][0]["text"],
+            "MCP task secret attachments are unavailable"
+        );
+    }
+}

@@ -1281,6 +1281,8 @@ pub struct TaskAnswer {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskCommentView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<Vec<crate::thread::MessageSecret>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_notice: Option<crate::tracker::ReviewNoticeKind>,
     pub id: String,
     pub task_id: String,
@@ -1765,7 +1767,9 @@ fn tasks_comment(
     context: Option<&CallContext>,
     params: TasksCommentParams,
 ) -> Result<Answer<TaskComment>, ApiError> {
-    refuse_unimplemented_secret_write(app, context, params.secret_write.is_present())?;
+    if params.secret_write.is_present() {
+        return answer(Ok(app.tasks_comment_with_secrets(context, params)?));
+    }
     answer(app.tasks_comment(&params.wire())).map_err(refine)
 }
 

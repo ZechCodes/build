@@ -1973,6 +1973,12 @@ impl DoneServer {
                 },
             );
         }
+        if matches!(name, "create_task" | "comment_task") {
+            if let Some(error) = legacy_task_secret_refusal(params.and_then(|p| p.get("arguments")))
+            {
+                return refused(id, error);
+            }
+        }
         match self.surface {
             McpSurface::Router => self.handle_router_tools_call(id, name, params),
             McpSurface::Project => Self::handle_project_tools_call(id, name, params),
@@ -2452,6 +2458,14 @@ fn refused(id: Value, message: impl Into<String>) -> Handled {
         reply: Some(tool_error(id, message.into())),
         ..Handled::default()
     }
+}
+
+// Reject secret fields before either ingress decodes a legacy action as a
+// text-only mutation.
+pub(crate) fn legacy_task_secret_refusal(fields: Option<&Value>) -> Option<&'static str> {
+    fields
+        .is_some_and(crate::execution::dispatch::has_task_secret_write_fields)
+        .then_some(TASK_SECRET_MCP_UNAVAILABLE)
 }
 
 fn comment_task_action(params: Option<&Value>) -> Result<BridgeAction, String> {

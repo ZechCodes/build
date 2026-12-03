@@ -1,9 +1,10 @@
 //! Review context attached to ordinary task comments. The snapshot identity
 //! is checked on write; older comments remain readable after replacement.
 
+use super::TaskWrite;
 use crate::app::AppState;
-use crate::tracker::{ReviewCommentAnchor, ReviewOpinion};
-use serde_json::Value;
+use crate::tracker::{Actor, ReviewCommentAnchor, ReviewOpinion, Task, TaskComment, TaskEventKind};
+use serde_json::{json, Value};
 use std::path::{Component, Path};
 
 // The same four-KiB path bound used for a thread's viewing context.
@@ -24,6 +25,22 @@ pub(super) struct CommentMetadata {
     pub opinion: Option<ReviewOpinion>,
     pub expected_review_version: Option<u64>,
     pub commit_check: Option<AnchorCommitCheck>,
+}
+
+pub(super) fn comment_write(
+    task: Task,
+    comment: TaskComment,
+    expected_review_version: Option<u64>,
+    now: &str,
+) -> TaskWrite {
+    let mut write = TaskWrite::by(comment.author.clone(), task);
+    write.expected_review_version = expected_review_version;
+    // A user comment starts watching in the same tracker transaction.
+    if comment.author == Actor::User && write.task.set_watched(true) {
+        write.event(&Actor::User, TaskEventKind::Watched, json!({}), now);
+    }
+    write.comments.push(comment);
+    write
 }
 
 impl CommentMetadata {

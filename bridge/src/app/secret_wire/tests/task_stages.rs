@@ -1,0 +1,227 @@
+use super::*;
+use crate::secrets::upload::{SealedUploadOpener, PADDED_BYTES};
+use crate::secrets::vault::Vault;
+use base64::{engine::general_purpose::STANDARD_NO_PAD as BASE64, Engine};
+use dryoc::classic::{crypto_box::crypto_box_seal, crypto_core::crypto_scalarmult_base};
+
+const TRANSPORT_KEY: [u8; 32] = [7; 32];
+const VALUE: &[u8] = b"synthetic task-stage fixture with newline\n";
+const DRAFT: &str = "22222222-2222-4222-8222-222222222222";
+
+fn sealed_fixture() -> Fixture {
+    let mut f = fixture();
+    f.app = f.app.with_secret_upload_opener(Arc::new(
+        SealedUploadOpener::new(&BASE64.encode(TRANSPORT_KEY)).unwrap(),
+    ));
+    f
+}
+
+fn seal(params: &Value) -> String {
+    let body = serde_json::to_vec(&json!({
+        "domain":"build.secrets.upload", "version":1,
+        "context":{
+            "device_id":params["device_id"], "creator":params["creator"],
+            "request_id":params["request_id"], "name":params["name"],
+            "ttl_seconds":params["ttl_seconds"], "grant":params["grant"], "stage":params["scope"],
+        },
+        "value_b64":BASE64.encode(VALUE)
+    }))
+    .unwrap();
+    let mut padded = vec![0; PADDED_BYTES];
+    padded[..4].copy_from_slice(&(body.len() as u32).to_be_bytes());
+    padded[4..4 + body.len()].copy_from_slice(&body);
+    let mut public = [0; 32];
+    crypto_scalarmult_base(&mut public, &TRANSPORT_KEY);
+    let mut ciphertext = vec![0; PADDED_BYTES + 48];
+    crypto_box_seal(&mut ciphertext, &padded, &public).unwrap();
+    BASE64.encode(ciphertext)
+}
+
+fn task_params(f: &Fixture, target: &str, task: Option<&str>) -> Value {
+    let mut params = f.params.clone();
+    params["request_id"] = json!(uuid::Uuid::new_v4().to_string());
+    params["scope"] = json!({
+        "kind":"task", "target":target, "project_id":f.params["grant"]["project_id"], "draft_id":DRAFT,
+    });
+    if let Some(id) = task {
+        params["scope"]["task_id"] = json!(id);
+    }
+    params["ttl_seconds"] = json!(60);
+    params["sealed_payload"] = json!(seal(&params));
+    params
+}
+
+fn file_task(f: &mut Fixture, project: &str) -> String {
+    let result = f
+        .app
+        .dispatch_api(
+            "tasks.create",
+            &json!({
+                "project_id":project,"title":"Task stage target"
+            }),
+        )
+        .unwrap();
+    result["task"]["id"].as_str().unwrap().to_owned()
+}
+
+fn database(f: &Fixture) -> rusqlite::Connection {
+    rusqlite::Connection::open(f.root.path().join("tasks/build.db")).unwrap()
+}
+
+fn assert_no_admission(f: &Fixture) {
+    let db = database(f);
+    let counts: (i64, i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM secret_records),
+         (SELECT count(*) FROM secret_audit), (SELECT count(*) FROM secret_task_bindings)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (0, 0, 0));
+    assert!(!std::fs::read_dir(f.root.path().join("secrets"))
+        .unwrap()
+        .any(|entry| entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("sec_")));
+}
+
+#[test]
+fn task_stage_user_upload_round_trips_each_sealed_target_and_replays_exactly() {
+    let mut f = sealed_fixture();
+    let project = f.params["grant"]["project_id"].as_str().unwrap().to_owned();
+    let task = file_task(&mut f, &project);
+    for (target, destination) in [
+        ("new_body", None),
+        ("body", Some(task.as_str())),
+        ("comment", Some(task.as_str())),
+    ] {
+        f.params = task_params(&f, target, destination);
+        let metadata = create(&mut f).unwrap();
+        assert_eq!(metadata["status"], "staged");
+        assert_eq!(metadata["scope"], f.params["scope"]);
+        assert_eq!(metadata["grant"], f.params["grant"]);
+        assert_eq!(metadata["ttl_seconds"], 60);
+        assert!(metadata["attached_at"].is_null());
+        assert!(metadata["expires_at"].is_null());
+        assert!(metadata.get("sealed_payload").is_none());
+        assert!(metadata.get("upload_digest").is_none());
+        let id = metadata["secret_id"].as_str().unwrap();
+        let store = f.app.store.as_ref().unwrap().writer();
+        let record = store.task_secret_record(id).unwrap().unwrap();
+        assert_eq!(record.creator.key(), "device_user");
+        assert!(store.secret_record(id).unwrap().is_none());
+        let vault = Vault::open(f.root.path(), true).unwrap();
+        assert_eq!(
+            vault.read(&record.record.context).unwrap().as_bytes(),
+            VALUE
+        );
+        assert_eq!(create(&mut f).unwrap(), metadata);
+        f.params["sealed_payload"] = json!(seal(&f.params));
+        assert_eq!(create(&mut f).err().unwrap().message(), "secret_conflict");
+        let db = database(&f);
+        let audit: (i64, String, Option<String>, String) = db.query_row(
+            "SELECT count(*),project_id,task_id,actor_kind FROM secret_audit
+             WHERE secret_id=?1 AND stage_kind='task' AND outcome='created' AND actor_id='device_user'",
+            [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap();
+        assert_eq!(
+            audit,
+            (
+                1,
+                project.clone(),
+                destination.map(str::to_owned),
+                "device_user".into()
+            )
+        );
+    }
+    for path in ["tasks/build.db", "tasks/build.db-wal"] {
+        let bytes = std::fs::read(f.root.path().join(path)).unwrap();
+        assert!(!bytes.windows(VALUE.len()).any(|window| window == VALUE));
+        let sealed = f.params["sealed_payload"].as_str().unwrap().as_bytes();
+        assert!(!bytes.windows(sealed.len()).any(|window| window == sealed));
+    }
+}
+
+#[test]
+fn task_stage_user_upload_refuses_wrong_principal_scope_draft_and_seal() {
+    let mut f = sealed_fixture();
+    let project = f.params["grant"]["project_id"].as_str().unwrap().to_owned();
+    let task = file_task(&mut f, &project);
+    let sibling_path = f.root.path().join("sibling");
+    std::fs::create_dir(&sibling_path).unwrap();
+    let sibling = f.app.add_project(sibling_path, "main".into());
+    let original = task_params(&f, "body", Some(&task));
+    let ended = CallContext::detached("ended");
+    ended.opening_ended();
+    for caller in [None, Some(&ended)] {
+        let error = f
+            .app
+            .dispatch_api_with_context("secrets.create", &original, caller)
+            .err()
+            .unwrap();
+        assert_eq!(error.message(), "unauthorized");
+    }
+
+    for (pointer, value, reseal, error) in [
+        (
+            "/creator",
+            json!("forged-device-user"),
+            true,
+            "unauthorized",
+        ),
+        ("/device_id", json!("other-device"), true, "unauthorized"),
+        ("/grant/project_id", json!(sibling), true, "secret_invalid"),
+        (
+            "/grant",
+            json!({"scope":"environment","environment_id":"env-1"}),
+            true,
+            "secret_invalid",
+        ),
+        (
+            "/grant",
+            json!({"scope":"agent","agent_id":"a","conversation_id":"c","generation":"g"}),
+            true,
+            "secret_invalid",
+        ),
+        (
+            "/scope/task_id",
+            json!("task-00000000000000000000000001"),
+            true,
+            "secret_unavailable",
+        ),
+        (
+            "/scope/draft_id",
+            json!("not-a-uuid"),
+            true,
+            "secret_invalid",
+        ),
+        (
+            "/scope/draft_id",
+            json!("44444444-4444-4444-8444-444444444444"),
+            false,
+            "secret_invalid",
+        ),
+        ("/scope/target", json!("comment"), false, "secret_invalid"),
+    ] {
+        f.params = original.clone();
+        *f.params.pointer_mut(pointer).unwrap() = value;
+        if reseal {
+            f.params["sealed_payload"] = json!(seal(&f.params));
+        }
+        assert_eq!(create(&mut f).err().unwrap().message(), error, "{pointer}");
+    }
+    for claimed_project in [sibling.as_str(), "nonexistent-project"] {
+        f.params = original.clone();
+        f.params["scope"]["project_id"] = json!(claimed_project);
+        f.params["grant"]["project_id"] = json!(claimed_project);
+        f.params["sealed_payload"] = json!(seal(&f.params));
+        assert_eq!(
+            create(&mut f).err().unwrap().message(),
+            "secret_unavailable"
+        );
+    }
+    assert_no_admission(&f);
+}

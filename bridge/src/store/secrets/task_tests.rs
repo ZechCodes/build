@@ -179,3 +179,93 @@ fn task_stage_storage_revoke_uses_the_durable_clock_floor() {
     ).unwrap();
     assert_eq!(audit, (1, 1050));
 }
+
+#[test]
+fn task_stage_and_thread_post_claims_reject_same_project_same_draft_substitution() {
+    use crate::secrets::{SecretError, SecretPostBinding, StageContext};
+
+    let (_dir, store) = fixture();
+    let creator = user();
+    let staged_task = staged_body(creator.clone());
+    let task_secret = staged_task.record.context.id.clone();
+    let thread_secret = format!("sec_{}", uuid::Uuid::new_v4());
+    let thread = SecretRecord {
+        context: SecretContext {
+            id: thread_secret.clone(),
+            device_id: DEVICE_ID.into(),
+            creator: creator.key(),
+            name: "SYNTHETIC_THREAD_STAGE".into(),
+            ttl_seconds: Some(60),
+            grant: staged_task.record.context.grant.clone(),
+            stage: StageContext {
+                owner_id: PROJECT_ID.into(),
+                conversation_id: "draft-agent".into(),
+                generation: "draft-generation".into(),
+                draft_id: Some(DRAFT.into()),
+            },
+        },
+        created_at: 1020,
+        attached_at: None,
+        expires_at: None,
+        revoked_at: None,
+        revocation_reason: None,
+        revision: 1,
+        upload_request_id: uuid::Uuid::new_v4().to_string(),
+        message_operation_id: None,
+        upload_digest: "ab".repeat(32),
+        blob_present: true,
+    };
+    let writer = store.writer();
+    writer.secrets_stage(&thread).unwrap();
+    writes::durable(&writer, |tx| stage_task_secret_in(tx, &staged_task)).unwrap();
+
+    let mut post = SecretPostBinding {
+        ids: vec![task_secret.clone()],
+        device_id: DEVICE_ID.into(),
+        creator: creator.key(),
+        project_id: PROJECT_ID.into(),
+        owner_id: PROJECT_ID.into(),
+        agent_id: "test-agent".into(),
+        conversation_id: "test-conversation".into(),
+        generation: "test-generation".into(),
+        draft_id: Some(DRAFT.into()),
+        attached_at: 1030,
+    };
+    let task = body_claim(&creator, OPERATION);
+    assert!(matches!(
+        writer.secrets_post_preflight(&post),
+        Err(SecretError::Unavailable)
+    ));
+    assert!(matches!(
+        writes::durable(&writer, |tx| super::attach_post_in(tx, &post, OPERATION)),
+        Err(SecretError::Unavailable)
+    ));
+    assert!(matches!(
+        writes::durable(&writer, |tx| attach_task_secrets_in(
+            tx,
+            std::slice::from_ref(&thread_secret),
+            &task,
+            1030
+        )),
+        Err(SecretError::Unavailable)
+    ));
+    assert_eq!(
+        writer
+            .task_secret_record(&task_secret)
+            .unwrap()
+            .unwrap()
+            .record,
+        staged_task.record
+    );
+    assert_eq!(
+        writer.secret_record(&thread_secret).unwrap().unwrap(),
+        thread
+    );
+
+    post.ids = vec![thread_secret];
+    writes::durable(&writer, |tx| super::attach_post_in(tx, &post, OPERATION)).unwrap();
+    writes::durable(&writer, |tx| {
+        attach_task_secrets_in(tx, &[task_secret], &task, 1030)
+    })
+    .unwrap();
+}

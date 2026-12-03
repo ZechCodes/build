@@ -1062,6 +1062,7 @@ mod tests {
     mod discovery;
     mod project_unread;
     mod subscriptions;
+    mod task_secret_guard;
 
     use super::*;
     use crate::{execution::FrameHandler, timing::FrameClock};

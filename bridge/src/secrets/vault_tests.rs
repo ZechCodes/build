@@ -833,6 +833,32 @@ fn task_stage_vault_binds_every_authenticated_field() {
     assert_task_blob_mismatch(&vault, original, "project and grant");
 }
 
+#[test]
+fn task_stage_vault_rejects_thread_ciphertext_with_matching_common_context() {
+    let root = fixture();
+    let vault = Vault::open(root.path(), false).unwrap();
+    let task: SecretContext<TaskStageContext> =
+        serde_json::from_value(task_vault_vector("new_body")).unwrap();
+    let thread = SecretContext {
+        id: task.id.clone(),
+        device_id: task.device_id.clone(),
+        creator: task.creator.clone(),
+        name: task.name.clone(),
+        ttl_seconds: task.ttl_seconds,
+        grant: task.grant.clone(),
+        stage: StageContext {
+            owner_id: "project-test".into(),
+            conversation_id: "provisional-agent".into(),
+            generation: "provisional-thread".into(),
+            draft_id: Some("557ab895-85e0-4c94-82ad-f16fcb0dd11e".into()),
+        },
+    };
+    let value = SecretValue::new(b"synthetic thread fixture".to_vec()).unwrap();
+    vault.write(&thread, &value).unwrap();
+    assert_eq!(vault.read(&thread).unwrap().as_bytes(), value.as_bytes());
+    assert!(matches!(vault.read(&task), Err(SecretError::Unavailable)));
+}
+
 fn assert_task_blob_mismatch(vault: &Vault, changed: Value, field: &str) {
     let changed: SecretContext<TaskStageContext> = serde_json::from_value(changed).unwrap();
     changed.validate().unwrap();

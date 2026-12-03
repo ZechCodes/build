@@ -751,3 +751,5 @@ fn upload_archive_after_admission_reports_archive_at_deferred_boundary() {
         .secrets_have_records()
         .unwrap());
 }
+
+mod task_stages;

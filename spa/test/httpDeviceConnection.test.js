@@ -4,6 +4,7 @@ import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
 import { greetLiveBridge } from "../src/connection.js";
+import * as bridgeUpdates from "../src/core/bridgeUpdates.js";
 import { resetChangeEvents, subscriptionsSettled, watchChanges } from "../src/core/changeEvents.js";
 import { createDeviceConnectionAttempts } from "../src/core/deviceConnectionAttempts.js";
 import { contextFor, onDeviceStateChanged, resetDeviceContexts } from "../src/core/deviceContexts.js";
@@ -77,6 +78,8 @@ afterEach(async () => {
 });
 
 it("keeps the authenticated opening through two subscription timeouts and catches up without a push", async () => {
+  // A live greeting starts a detached update-status refresh whose cache reread can outlive jsdom.
+  vi.spyOn(bridgeUpdates, "refreshBridgeUpdateStatus").mockResolvedValue(null);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const hello = manifest.operations.find(({ method }) => method === "session.hello");
   const subscribe = manifest.operations.find(({ method }) => method === "changes.subscribe");

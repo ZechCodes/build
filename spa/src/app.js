@@ -1,7 +1,7 @@
 // App shell: shared state, the hash router wiring, and render dispatch.
 
 import { $ } from "./dom.js";
-import { routeFromHash, hashFromRoute, takePushOpenMark, withDeviceOrResolve } from "./core/router.js";
+import { routeFromHash, hashFromRoute, routeHashAlreadyStands, takePushOpenMark, withDeviceOrResolve } from "./core/router.js";
 import { renderInbox } from "./views/inbox.js";
 import { renderBranch } from "./views/branchView.js";
 import { renderWorkspace } from "./views/workspaceView.js";
@@ -228,12 +228,9 @@ export function go(route, options) {
 export function markRoute(route, { automaticReviewOpening = false, preserveHash = false } = {}) {
   const hash = standOn(route);
   const taskReviewOpening = automaticReviewOpening ? hash : undefined;
-  if (history.state?.taskReviewOpening === taskReviewOpening && routeHashAlreadyStands(hash, preserveHash)) return;
+  if (history.state?.taskReviewOpening === taskReviewOpening
+    && (preserveHash ? routeHashAlreadyStands(location.hash, hash) : location.hash === hash)) return;
   history.replaceState(taskReviewOpening ? { taskReviewOpening } : null, "", hash);
-}
-
-export function routeHashAlreadyStands(hash, preserveHash) {
-  return location.hash === hash || (preserveHash && hashFromRoute(routeFromHash(location.hash)) === hash);
 }
 
 /** The route the URL names.

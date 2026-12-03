@@ -595,3 +595,8 @@ export function hashFromRoute(route) {
   const write = HASH_WRITERS[route.name];
   return (write && write(route)) || "#/inbox";
 }
+
+/** Keep the original spelling and query order if it still names this route. */
+export function routeHashAlreadyStands(currentHash, hash) {
+  return currentHash === hash || hashFromRoute(routeFromHash(currentHash)) === hash;
+}

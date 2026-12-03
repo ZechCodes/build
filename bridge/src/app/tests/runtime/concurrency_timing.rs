@@ -18,6 +18,7 @@ use crate::carrier::testing::{
 };
 use crate::carrier::{FrameHandler, FrameIntake, OutboundEnvelope, SessionSender};
 use crate::timing::FrameClock;
+use crate::tracker::{Actor, Placement, Task, TaskEvent, TaskEventKind};
 use serde_json::{json, Value};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -731,15 +732,29 @@ async fn task_reads_measure_queue_behind_off_lock_git_worker_work() {
 async fn unbounded_task_list_reports_full_query_transaction_duration() {
     let dir = tempfile::tempdir().unwrap();
     let (_repo_home, mut app, project) = tracked(dir.path());
-    for number in 0..501 {
-        filed(
-            &mut app,
-            &project,
-            &format!("unbounded timing task {number}"),
-        );
-    }
-    let context = app.task_read_context();
+    let project_path = app.tracker_project_path(&project).unwrap();
+    let drafts = (0..501)
+        .map(|number| {
+            let now = crate::store::now_rfc3339();
+            let title = format!("unbounded timing task {number}");
+            let mut draft = Task::drafted(&project_path, &title, Actor::User, &now);
+            draft.watched = true;
+            let created = TaskEvent::new(
+                &draft.id,
+                Actor::User,
+                TaskEventKind::Created,
+                json!({"title": title}),
+                &now,
+            );
+            app.placed_draft(draft, created, &Placement::default(), &now)
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
     let store = app.tracker_store().unwrap().clone();
+    store
+        .seed_tracker_tasks_with_activity_for_test(drafts)
+        .unwrap();
+    let context = app.task_read_context();
     drop(app);
     let params =
         crate::api::v1::normalize_read_params("tasks.list", &json!({ "project_id": project }))
@@ -765,11 +780,13 @@ async fn unbounded_task_list_reports_full_query_transaction_duration() {
     let transaction_us = transaction_started.elapsed().as_micros();
     context.validate_fence(&fence).unwrap();
     let answer = crate::api::v1::check_read_result("tasks.list", answer).unwrap();
-    let count = answer["tasks"].as_array().unwrap().len();
+    let rows = answer["tasks"].as_array().unwrap();
+    let count = rows.len();
     assert_eq!(
         count, 501,
         "omitting the wire limit preserves the whole list"
     );
+    assert!(rows.iter().all(|row| row["watched"] == true));
     assert!(answer.get("next_cursor").is_none());
     assert_eq!(
         store.total_changes(),

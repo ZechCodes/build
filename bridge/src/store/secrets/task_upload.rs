@@ -15,9 +15,10 @@ impl StoreWriter {
         project_key: &str,
         digest: &str,
     ) -> Result<Option<TaskSecretRecord>> {
-        let connection = self.connection();
-        authorize(&connection, &expected.stage, project_key)?;
-        let id: Option<String> = connection
+        let mut connection = self.connection();
+        let tx = connection.transaction()?;
+        authorize(&tx, &expected.stage, project_key)?;
+        let id: Option<String> = tx
             .query_row(
                 "SELECT id FROM secret_records WHERE device_id=?1 AND origin='browser'
                  AND creator=?2 AND upload_request_id=?3",
@@ -27,10 +28,10 @@ impl StoreWriter {
             .optional()?;
         let Some(id) = id else {
             let context = expected.secret_context(format!("sec_{}", uuid::Uuid::nil()));
-            writes::check_quota(&connection, &context, "browser")?;
+            writes::check_quota(&tx, &context, "browser")?;
             return Ok(None);
         };
-        let saved = task::load(&connection, &id)?.ok_or(SecretError::Conflict)?;
+        let saved = task::load(&tx, &id)?.ok_or(SecretError::Conflict)?;
         if saved.record.upload_digest.as_deref() != Some(digest)
             || saved.record.context != expected.secret_context(id)
         {

@@ -140,8 +140,12 @@ fn task_stage_user_upload_round_trips_each_sealed_target_and_replays_exactly() {
             vault.read(&record.record.context).unwrap().as_bytes(),
             STAGE_VALUE
         );
-        assert_eq!(create(&mut f).unwrap(), metadata);
         assert_only_metadata_persisted(&f);
+        f.app = f
+            .app
+            .with_secret_vault(f.root.path(), "synthetic-device")
+            .unwrap();
+        assert_eq!(create(&mut f).unwrap(), metadata);
         f.params["sealed_payload"] = json!(seal(&f.params));
         assert_eq!(create(&mut f).err().unwrap().message(), "secret_conflict");
         let db = database(&f);
@@ -161,6 +165,15 @@ fn task_stage_user_upload_round_trips_each_sealed_target_and_replays_exactly() {
         );
     }
     assert_eq!(blob_count(&f), 3);
+    let legacy = f
+        .app
+        .dispatch_api_with_context(
+            "secrets.list",
+            &json!({"scope":{"project_id":project}}),
+            Some(&CallContext::detached("legacy-reader")),
+        )
+        .unwrap();
+    assert_eq!(legacy["secrets"], json!([]));
 }
 
 #[test]
@@ -375,4 +388,47 @@ fn task_stage_user_upload_publishes_project_hint_only_after_atomic_metadata_and_
     assert!(sibling_updates.try_recv().is_err());
     assert_eq!(create(&mut f).unwrap(), accepted);
     assert_eq!(f.app.changes.flush(), 0);
+}
+
+#[test]
+fn task_secret_guard_typed_handlers_require_device_opening_and_refuse_secret_writes() {
+    let mut f = fixture();
+    let project = f.params["grant"]["project_id"].as_str().unwrap().to_owned();
+    let task = file_task(&mut f, &project);
+    let ended = CallContext::detached("ended");
+    ended.opening_ended();
+    let live = CallContext::detached("live");
+    for (method, params) in [
+        (
+            "tasks.create",
+            json!({"project_id":project,"title":"Protected","secret_ids":[]}),
+        ),
+        (
+            "tasks.update",
+            json!({"task_id":task,"body":"Protected","secret_ids":[]}),
+        ),
+        (
+            "tasks.comment",
+            json!({"task_id":task,"body":"Protected","secret_ids":[]}),
+        ),
+    ] {
+        for (caller, code) in [
+            (None, "unavailable"),
+            (Some(&ended), "unavailable"),
+            (Some(&live), "unsupported_feature"),
+        ] {
+            let reply = f.app.dispatch_api_with_context(method, &params, caller);
+            assert_eq!(reply.err().unwrap().code(), code, "{method}");
+        }
+    }
+    let db = database(&f);
+    let counts: (i64, i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM tracker_tasks), (SELECT count(*) FROM tracker_comments),
+                (SELECT count(*) FROM task_secret_receipts)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (1, 0, 0));
 }

@@ -22,10 +22,13 @@ import { needsCompactionSupport } from "./bridgeApi/v1/compactionParams.js";
 import { ApiError } from "./bridgeApi/v1/index.js";
 import { TASK_BODY_UPDATE_REQUIRED } from "./taskChecklistSupport.js";
 import { TASK_WAITING_ON_UPDATE } from "./taskWaitingOnSupport.js";
+import { authenticatedAccountId } from "./accountIdentity.js";
 import { deviceWriteOperations } from "./writeOperationRuntime.js";
 import { resetTaskMutationFences, retireTaskMutationFence, retargetTaskMutationFence,
   wrapTaskMutationCall } from "./taskMutationFence.js";
 import { rememberTaskCountsSupport } from "./taskCountsSupport.js";
+import { rememberTaskSecretSupport } from "./secretSupport.js";
+import { taskSecretsAvailable, TASK_SECRET_UPDATE_REQUIRED, usesTaskSecrets } from "./taskSecretSupport.js";
 import { createSecretMetadataCache, secretFeaturesAvailable } from "./secretMetadataCache.js";
 
 const contexts = new Map(); // deviceId → context, in the order they were adopted
@@ -88,6 +91,7 @@ const asking = (context, transport) => (...asked) => {
 };
 
 function askContext(context, transport, asked) {
+  if (usesTaskSecrets(asked[0], asked[1])) return askTaskSecrets(context, transport, asked);
   if (needsCompactionSupport(asked[0], asked[1])) return askCompaction(context, transport, asked);
   if (ownerRequests.has(asked[0])) return askOwner(context, transport, asked);
   if (needsTaskWaitingOn(asked[0], asked[1])) return askTaskWaitingOn(context, transport, asked);
@@ -106,6 +110,52 @@ const needsProjectWorkerAssignment = (method, params) => method === "tasks.assig
 const needsTaskWaitingOn = (method, params = {}) => method.startsWith("tasks.waiting_on.")
   || method === "tasks.create" && Object.hasOwn(params, "waiting_on")
   || method === "tasks.assign" && Object.hasOwn(params, "retry_deferred_id");
+
+const taskSecretTarget = (method, params) => method === "tasks.update" ? "body"
+  : params?.scope?.task_stage?.target ?? params?.scope?.target;
+
+function requireTaskSecretPlacement(capabilities, method, params = {}) {
+  if (!["tasks.create", "tasks.update"].includes(method) || capabilities.tasks.subtasks === true) return;
+  if (["parent_task_id", "later"].some(field => Object.hasOwn(params, field))) {
+    throw new ApiError("unknown_method", "Update this device’s bridge to set task placement.");
+  }
+}
+
+function requireTaskSecretGreeting(greeting, method, params) {
+  const target = taskSecretTarget(method, params);
+  if (!taskSecretsAvailable(greeting?.capabilities, target)) {
+    throw new ApiError("unknown_method", TASK_SECRET_UPDATE_REQUIRED);
+  }
+  if (needsTaskWaitingOn(method, params) && !greeting.capabilities.tasks.waitingOn) {
+    throw new ApiError("unknown_method", TASK_WAITING_ON_UPDATE);
+  }
+  requireTaskSecretPlacement(greeting.capabilities, method, params);
+}
+
+async function askTaskSecrets(context, transport, [method, params, options]) {
+  const request = await whenGreeted(context, () => {
+    const greeting = acceptedDeviceGreeting(context);
+    const call = transport();
+    const assertCurrent = () => {
+      options?.assertCurrent?.();
+      if (!greeting?.current() || call !== context.call) {
+        throw new ApiError("scope_ended", "The device greeting changed.");
+      }
+    };
+    requireTaskSecretGreeting(greeting, method, params);
+    assertCurrent();
+    return Promise.resolve(call(method, params, { ...taskSecretCallOptions(options), assertCurrent })).then(answer => {
+      try { assertCurrent(); }
+      catch { throw new ApiError("scope_ended", "The task secret request lost its current scope.", { uncertain: true }); }
+      return answer;
+    });
+  });
+  if (!request) throw new ApiError("unavailable", deviceAwayMark(context));
+  return request.sent;
+}
+
+const taskSecretCallOptions = options => typeof options === "number" || options === null
+  ? { timeoutMs: options } : options;
 
 // Cached support paints controls; only the current greeting admits writes.
 async function askCompaction(context, transport, asked) {
@@ -212,13 +262,24 @@ function createDeviceContext(deviceId) {
     whenGreeted: (dispatch) => whenGreeted(context, dispatch),
   }));
   contexts.set(deviceId, context);
+  const taskAccountId = authenticatedAccountId();
+  const accountEpoch = App.accountEpoch;
+  const taskActive = () => Boolean(taskAccountId) && accountEpoch === App.accountEpoch && taskAccountId === authenticatedAccountId();
   context.secretMetadataCache = createSecretMetadataCache({
+    taskAccountId,
+    taskActive,
+    taskGreeting: () => taskMetadataGreeting(context),
     deviceId,
     call: (...asked) => context.rpc(...asked),
     capabilities: () => context.adapter?.capabilities?.secrets || {},
     active: context.active,
   });
   return context;
+}
+
+function taskMetadataGreeting(context) {
+  const greeting = acceptedDeviceGreeting(context);
+  return taskSecretsAvailable(greeting?.capabilities) ? greeting : null;
 }
 
 export function contextFor(deviceId) {
@@ -253,10 +314,17 @@ export function adoptBridgeSelection(context, selection, adapter, authority = gr
   context.unsupported = verdict.unsupported || null;
   authority.compatible = Boolean(selection) && !context.unsupported;
   rememberCountsGreeting(context, authority);
+  rememberTaskSecretGreeting(context, authority, selection);
   releaseGreeting(context, authority); // only this greeting has said what it speaks
   announceDeviceState(); // an unsupported bridge is a machine that cannot answer
   context.answering?.(); // what a surface wanted while it could not be asked
   return context;
+}
+
+function rememberTaskSecretGreeting(context, authority, selection) {
+  if (selection) {
+    void rememberTaskSecretSupport(context.deviceId, context.adapter?.capabilities, authority.current).catch(() => {});
+  }
 }
 
 function rememberCountsGreeting(context, authority) {

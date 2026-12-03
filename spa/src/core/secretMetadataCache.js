@@ -1,5 +1,6 @@
 // Secret values never enter this module. It owns only the bridge's explicit
 // metadata DTO and writes every pull before a consumer paints it.
+import { taskSecretSelector, taskSecretStageOf } from "./taskSecretStage.js";
 import { readCached, subscribeCache } from "./localCache.js";
 import { admitSecretRead, publishSecretGroups, mergeSecretWrite, createSecretExpiry } from "./secretMetadataRecords.js";
 import { onSecretsChanged } from "./secretMetadataEvents.js";
@@ -55,13 +56,16 @@ export function secretMetadataOf(value) {
     STATUSES.has(source.status),
   ].every(Boolean);
   if (!valid) invalidMetadata();
+  const grant = grantMetadata(source.grant);
+  const scope = source.scope?.kind === "task" ? taskSecretStageOf(source.scope) : stageMetadata(source.scope);
+  if (!scope || (scope.kind === "task" && (grant.scope !== "project" || grant.project_id !== scope.project_id))) invalidMetadata();
   return Object.freeze({
     secret_id: source.secret_id,
     request_id: source.request_id,
     name: source.name,
     ttl_seconds: source.ttl_seconds,
-    grant: grantMetadata(source.grant),
-    scope: stageMetadata(source.scope),
+    grant,
+    scope,
     created_at: source.created_at,
     attached_at: source.attached_at,
     expires_at: source.expires_at,
@@ -74,7 +78,16 @@ export function secretMetadataOf(value) {
 export const secretFeaturesAvailable = (features) => features?.attachments === true
   && features.sealedUpload === true && features.metadataEvents === true;
 
+function taskProjectScope({ projectId, accountId }) {
+  if (![projectId, accountId].every(presentText)) throw new Error("Task secret metadata requires a project and account");
+  return Object.freeze({ projectId, accountId, taskAttachments: true });
+}
+
 function normalizedScope(scope) {
+  return scope?.taskAttachments === true ? taskProjectScope(scope) : threadMetadataScope(scope);
+}
+
+function threadMetadataScope(scope) {
   if (presentText(scope?.environmentId) && !scope.projectId) return Object.freeze({ environmentId: scope.environmentId });
   if (!presentText(scope?.projectId)) throw new Error("Secret metadata requires a project");
   const project = { projectId: scope.projectId, ...(presentText(scope.environmentId) ? { environmentId: scope.environmentId } : {}) };
@@ -97,6 +110,9 @@ const scopeKey = (scope) => JSON.stringify(normalizedScope(scope));
 export function secretMetadataAddress(deviceId, rawScope) {
   const scope = normalizedScope(rawScope);
   if (!scope.projectId) return { deviceId, entityId: scope.environmentId, kind: SECRET_METADATA_KIND, sub: "environment" };
+  if (scope.taskAttachments) {
+    return { deviceId, entityId: scope.projectId, kind: SECRET_METADATA_KIND, sub: JSON.stringify(["task", scope.accountId]) };
+  }
   return scope.conversationId
     ? { deviceId, entityId: scope.conversationId, kind: SECRET_METADATA_KIND, sub: `${scope.ownerId}:${scope.agentId}:${scope.generation}` }
     : { deviceId, entityId: scope.projectId, kind: SECRET_METADATA_KIND, sub: "project" };
@@ -112,6 +128,7 @@ const stageOf = (scope) => scope.conversationId ? {
 
 function wireScope(rawScope) {
   const scope = normalizedScope(rawScope);
+  if (scope.taskAttachments) return taskSecretSelector(scope.projectId);
   if (!scope.projectId) return { environment_id: scope.environmentId };
   return {
     project_id: scope.projectId,
@@ -120,6 +137,7 @@ function wireScope(rawScope) {
 }
 
 function entryScope(metadata, queryScope) {
+  if (metadata.scope.kind === "task") return taskProjectScope({ ...queryScope, projectId: metadata.grant.project_id });
   if (metadata.grant.scope === "environment") return { environmentId: metadata.grant.environment_id };
   if (metadata.grant.scope === "project") return projectScope(metadata.grant.project_id);
   const stage = metadata.scope;
@@ -134,6 +152,11 @@ function entryScope(metadata, queryScope) {
 }
 
 function belongsTo(metadata, scope) {
+  if (scope.taskAttachments) return metadata.scope.kind === "task" && metadata.scope.project_id === scope.projectId;
+  return metadata.scope.kind !== "task" && belongsToThreadScope(metadata, scope);
+}
+
+function belongsToThreadScope(metadata, scope) {
   if (metadata.grant.scope === "environment") return metadata.grant.environment_id === scope.environmentId;
   if (metadata.grant.scope === "project") return metadata.grant.project_id === scope.projectId;
   return Boolean(scope.conversationId)
@@ -159,7 +182,7 @@ function hintMatches(hint, scope) {
 const trackedActive = (entry) => [...entry.registrations].some((registration) => registration.active());
 
 function targetScopes(scope) {
-  if (!scope.projectId) return [scope];
+  if (scope.taskAttachments || !scope.projectId) return [scope];
   const scopes = [projectScope(scope.projectId)];
   if (scope.conversationId) scopes.push(scope);
   if (scope.environmentId) scopes.push({ environmentId: scope.environmentId });
@@ -186,7 +209,9 @@ function safeReadError(code = "metadata_unavailable") {
 /** A per-device cache coordinator. `track` names scopes views can paint; a
  * reconnect calls `refreshTracked`, and invalidation pushes only schedule the
  * same authoritative list read. */
-export function createSecretMetadataCache({ deviceId, call, capabilities, active = () => true }) {
+export function createSecretMetadataCache({
+  deviceId, call, capabilities, active = () => true, taskAccountId, taskActive = () => true, taskGreeting = () => null,
+}) {
   if (!presentText(deviceId) || typeof call !== "function" || typeof capabilities !== "function") {
     throw new Error("Secret metadata cache requires a device, call, and capabilities");
   }
@@ -194,37 +219,43 @@ export function createSecretMetadataCache({ deviceId, call, capabilities, active
   let disposed = false;
   const current = () => !disposed && active();
   const supported = () => current() && secretFeaturesAvailable(capabilities());
+  const ownsScope = scope => current() && (!scope.taskAttachments || (scope.accountId === taskAccountId && taskActive()));
   const scopeSupported = scope => !scope.environmentId || capabilities()?.environmentScope === true;
   const expiry = createSecretExpiry(current);
   const watchGroups = groups => Promise.all(groups.map(group => expiry.watch(group.address)));
 
-  async function upsert(raw, queryScope) {
+  async function upsert(raw, queryScope, { current: callerCurrent = () => true } = {}) {
     const metadata = secretMetadataOf(raw);
     const normalized = normalizedScope(queryScope || entryScope(metadata, queryScope || {}));
     if (!belongsTo(metadata, normalized)) invalidMetadata();
     const target = normalizedScope(entryScope(metadata, normalized));
-    if (!current()) return null;
+    const stillOwns = () => ownsScope(target) && callerCurrent();
+    if (!stillOwns()) return null;
     const address = secretMetadataAddress(deviceId, target);
-    const committed = await mergeSecretWrite(address, [metadata], current);
-    if (!committed && current()) throw safeReadError();
+    const committed = await mergeSecretWrite(address, [metadata], stillOwns);
+    if (!committed && stillOwns()) throw safeReadError();
     await expiry.watch(address);
-    return current() ? metadata : null;
+    return stillOwns() ? metadata : null;
   }
 
   function entriesOfPage(scope, page) {
     if (!page || !Array.isArray(page.secrets) || !Number.isSafeInteger(page.server_now)) throw safeReadError("invalid_metadata_page");
     // Parse the entire page before filtering scope transitions. A malformed
     // descriptor makes the snapshot incomplete and must not remove cached rows.
-    return page.secrets.map(secretMetadataOf).filter(metadata => belongsTo(metadata, scope));
+    const entries = page.secrets.map(secretMetadataOf);
+    const matched = entries.filter(metadata => belongsTo(metadata, scope));
+    if (scope.taskAttachments && matched.length !== entries.length) throw safeReadError("invalid_metadata_page");
+    return matched;
   }
 
-  async function readPage(scope, secretIds, requestIds, after) {
+  async function readPage(scope, secretIds, requestIds, after, stillOwns) {
+    const assertCurrent = () => { if (!stillOwns()) throw safeReadError(); };
     try {
       return await call("secrets.list", {
         scope: wireScope(scope),
         ...(scope.projectId && scope.environmentId && capabilities()?.environmentScope === true ? { include_environment: true } : {}),
         secret_ids: [...secretIds], request_ids: [...requestIds], after, limit: 100,
-      });
+      }, ...(scope.taskAttachments ? [{ assertCurrent }] : []));
     } catch {
       throw safeReadError();
     }
@@ -235,28 +266,39 @@ export function createSecretMetadataCache({ deviceId, call, capabilities, active
     const trackedScope = tracked.get(scopeKey(scope));
     return current() && (!trackedScope || trackedActive(trackedScope));
   };
+  function refreshOwner(scope) {
+    if (!scope.taskAttachments) return () => refreshCurrent(scope);
+    const greeting = taskGreeting();
+    const key = scopeKey(scope);
+    const registration = tracked.get(key);
+    return () => ownsScope(scope) && greeting?.current() === true
+      && tracked.get(key) === registration && (!registration || trackedActive(registration));
+  }
+
   const nextCursor = (page) => page.next === undefined ? null : page.next;
 
   async function refresh(rawScope, { secretIds = [], requestIds = [] } = {}) {
     if (!supported()) return [];
     const scope = normalizedScope(rawScope);
-    if (!scopeSupported(scope)) return [];
+    const stillOwns = refreshOwner(scope);
+    if (!scopeSupported(scope) || !stillOwns()) return [];
     const addresses = targetScopes(scope).map(target => secretMetadataAddress(deviceId, target));
-    const token = await admitSecretRead(addresses, current, secretMetadataAddress(deviceId, scope));
-    const page = await collectPages(scope, secretIds, requestIds);
-    if (!refreshCurrent(scope)) return [];
+    const token = await admitSecretRead(addresses, stillOwns, secretMetadataAddress(deviceId, scope));
+    if (!stillOwns()) return [];
+    const page = await collectPages(scope, secretIds, requestIds, stillOwns);
+    if (!stillOwns()) return [];
     const groups = groupsFor(deviceId, scope, page.entries);
-    await publishSecretGroups(groups, { token, serverNow: page.serverNow, replace: !secretIds.length && !requestIds.length, selection: { secretIds, requestIds }, observe: expiry.now, active: () => refreshCurrent(scope) });
+    await publishSecretGroups(groups, { token, serverNow: page.serverNow, replace: !secretIds.length && !requestIds.length, selection: { secretIds, requestIds }, observe: expiry.now, active: stillOwns });
     await watchGroups(groups);
     return page.entries;
   }
 
-  async function collectPages(scope, secretIds, requestIds) {
+  async function collectPages(scope, secretIds, requestIds, stillOwns) {
     const entries = [];
     let after = null, serverNow = 0;
     do {
-      const page = await readPage(scope, secretIds, requestIds, after);
-      if (!refreshCurrent(scope)) return { entries: [], serverNow };
+      const page = await readPage(scope, secretIds, requestIds, after, stillOwns);
+      if (!stillOwns()) return { entries: [], serverNow };
       entries.push(...entriesOfPage(scope, page));
       serverNow = Math.max(serverNow, page.server_now);
       after = nextCursor(page);
@@ -267,6 +309,7 @@ export function createSecretMetadataCache({ deviceId, call, capabilities, active
 
   function track(rawScope, { active: scopeActive = () => true } = {}) {
     const scope = normalizedScope(rawScope);
+    if (!ownsScope(scope)) return () => {};
     void Promise.all(targetScopes(scope).map(target => expiry.watch(secretMetadataAddress(deviceId, target)))).catch(() => {});
     const key = scopeKey(scope);
     const entry = tracked.get(key) || { scope, registrations: new Set() };
@@ -301,12 +344,16 @@ export function createSecretMetadataCache({ deviceId, call, capabilities, active
     refreshTracked,
     track,
     upsert,
-    async read(scope) {
+    async read(rawScope) {
+      const scope = normalizedScope(rawScope);
+      if (!ownsScope(scope)) return [];
       await expiry.watch(secretMetadataAddress(deviceId, scope));
-      return readCachedSecrets(deviceId, scope);
+      const entries = await readCachedSecrets(deviceId, scope);
+      return ownsScope(scope) ? entries : [];
     },
     async findRequest(rawScope, requestId) {
       const scope = normalizedScope(rawScope);
+      if (!ownsScope(scope) || scope.taskAttachments) return null;
       const scopes = [scope];
       if (scope.conversationId) scopes.push(projectScope(scope.projectId));
       if (scope.projectId && scope.environmentId) scopes.push({ environmentId: scope.environmentId });
@@ -314,8 +361,12 @@ export function createSecretMetadataCache({ deviceId, call, capabilities, active
       return lists.flat().find((entry) => entry.request_id === requestId) || null;
     },
     subscribe(rawScope, listener) {
-      const address = secretMetadataAddress(deviceId, rawScope);
-      return subscribeCache(address, () => { void readCachedSecrets(deviceId, rawScope).then(listener); });
+      const scope = normalizedScope(rawScope);
+      const address = secretMetadataAddress(deviceId, scope);
+      return subscribeCache(address, () => {
+        if (!ownsScope(scope)) return;
+        void readCachedSecrets(deviceId, scope).then(entries => { if (ownsScope(scope)) listener(entries); });
+      });
     },
     dispose() {
       disposed = true;

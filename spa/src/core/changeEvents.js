@@ -111,7 +111,7 @@ const NO_CAPABILITIES = Object.freeze({
   tasks: Object.freeze({
     timelinePaged: false,
     attachments: false, watching: false, context: false, doneSinceLeft: false, commentUserNotifies: false,
-    listPaged: false, bodyPrecondition: false, waitingOn: false, assignProjectAgent: false,
+    listPaged: false, bodyPrecondition: false, secretAttachments: false, waitingOn: false, assignProjectAgent: false,
   }),
   compaction: Object.freeze({ harnessThresholds: false }),
   secrets: Object.freeze({ attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false }),

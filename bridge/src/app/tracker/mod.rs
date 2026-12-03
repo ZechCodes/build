@@ -586,13 +586,7 @@ impl AppState {
     /// A parent is one task of the same project, never the task itself and
     /// never a link that closes a loop: a cycle makes "the tasks under this
     /// one" a question with no answer.
-    fn link_parent(&mut self, write: &mut TaskWrite, parent_id: &str) -> Result<bool, String> {
-        Self::link_parent_with(write, parent_id, |id| {
-            self.tracker_store()?.load_tracker_task(id).stored()
-        })
-    }
-
-    fn link_parent_with(
+    fn link_parent(
         write: &mut TaskWrite,
         parent_id: &str,
         load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,

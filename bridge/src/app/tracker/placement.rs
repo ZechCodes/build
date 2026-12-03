@@ -82,7 +82,7 @@ impl AppState {
         let from = write.task.links.parent_task_id.clone();
         let moved = match parent {
             ParentChange::Under(parent_id) => {
-                Self::link_parent_with(write, parent_id, load_parent)?
+                Self::link_parent(write, parent_id, load_parent)?
             }
             ParentChange::TopLevel => write.task.links.parent_task_id.take().is_some(),
         };

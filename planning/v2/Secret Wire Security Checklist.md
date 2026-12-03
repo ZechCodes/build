@@ -199,10 +199,9 @@ sealed-stage failure before the guard and stage writer were implemented.
 
 ## Atomic body edits and removal (#1283, slice 6)
 
-Each control earns 20 points after its focused regressions pass. Acceptance
-runs through the typed internal handler in an isolated vault. The carrier
-tests exercise the compiled rollout gate against a task with an existing
-project grant.
+**Scoped score 100/100.** Each control earns 20 points. Acceptance runs through
+the typed internal handler in an isolated vault. The carrier tests exercise the
+compiled rollout gate against a task with an existing project grant.
 
 | Control | Targeted evidence |
 |---|---|
@@ -214,7 +213,14 @@ project grant.
 
 The tests-only run on `9b294d4f96386cf5945f7ba74549e8894618b1d3` passed both
 carrier guards and failed all six initial internal acceptance regressions.
-The focused acceptance run is pending the serial merge gate.
+On code revision `1a26218cb7ef9d8e0cf6bcd90ec1520040f95ff1`, the
+`task_secret_` filter passed 42 tests, including all 13 body edit tests.
+The additional filters passed nine task-secret store tests and five task
+precondition, placement and API error tests. The `api_contract`,
+`complexity_ratchet` and `pi_extension` integration suites passed 78, two
+and 26 tests respectively. Each command exited zero. Strict Clippy
+(`--lib --tests -- -D warnings`) passed, and Semgrep reported zero findings
+across the 20 changed Rust files.
 
 ## Task metadata selectors (#1281, slice 4b)
 

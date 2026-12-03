@@ -337,7 +337,7 @@ fn task_stage_user_upload_publishes_project_hint_only_after_atomic_metadata_and_
     let mut f = sealed_fixture();
     f.params = task_params(&f, "new_body", None);
     let project = f.params["grant"]["project_id"].as_str().unwrap().to_owned();
-    f.app.changes = Arc::new(ChangeBus::new(std::time::Duration::ZERO));
+    f.app.changes = ChangeBus::new(std::time::Duration::ZERO);
     let (browser, mut updates, key) = SessionSender::observable("task-stage-project");
     let (other, mut sibling_updates, _) = SessionSender::observable("task-stage-other");
     for (sender, scope) in [(&browser, project.as_str()), (&other, "unrelated-project")] {

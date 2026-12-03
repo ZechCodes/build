@@ -129,7 +129,7 @@ beforeEach(async () => {
   modules.inboxView.setInboxView("projects");
   modules.inboxView.mountInboxList();
   await modules.taskFeed.startFeed();
-  await vi.waitFor(() => expect(block()?.classList.contains("inbox-offline")).toBe(true), WAIT);
+  await vi.waitFor(() => expect(block()).toBeTruthy(), WAIT);
   call.mockClear();
 });
 
@@ -196,7 +196,6 @@ describe("a press on a machine that is away", () => {
 
     it("sends the remote once the machine is back, though the sheet opened while it was away", async () => {
       await connect();
-      await vi.waitFor(() => expect(block().classList.contains("inbox-offline")).toBe(false), WAIT);
       saveFirstRemote("git@example.com:build.git");
       await vi.waitFor(() => expect(sentVerbs()).toContain("project.set_remote"), WAIT);
       expect(call).toHaveBeenCalledWith("project.set_remote", { project_id: PROJECT, url: "git@example.com:build.git" });
@@ -236,7 +235,6 @@ describe("a press on a machine that is away", () => {
     const { writeProjectSetting } = await import("../src/core/settingsRecords.js");
     await writeProjectSetting(DEVICE, project);
     await connect();
-    await vi.waitFor(() => expect(block().classList.contains("inbox-offline")).toBe(false), WAIT);
     openSettings();
     await vi.waitFor(() => expect(firstCard()?.querySelector("[data-save-source]")).toBeTruthy(), WAIT);
     modules.deviceContexts.setContextOffline(DEVICE, { offline: true });
@@ -256,7 +254,6 @@ describe("a press on a machine that is away", () => {
 
   it("says the machine went, when it goes while the press is in flight", async () => {
     await connect();
-    await vi.waitFor(() => expect(block().classList.contains("inbox-offline")).toBe(false), WAIT);
     const key = `workspace:${DEVICE}/ws-1`;
     let drop;
     call.mockImplementation((method) => (method === "workspace.finish"

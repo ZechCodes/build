@@ -47,8 +47,8 @@ const { DEVICES_ADDRESS, mergeCachedTogether, readCached, takeCachedCount, wipeC
 async function cacheTestState() {
   App.devices = [];
   App.deviceTransportPolicy = null;
-  await readCachedDevices({ offline: true });
-  expect(App.devices).toMatchObject([{ id: "current", status: "offline" }]);
+  await readCachedDevices({ clearMissing: true });
+  expect(App.devices).toMatchObject([{ id: "current", status: "online" }]);
   expect(App.deviceTransportPolicy.promotionRevision).toBe(3);
 }
 
@@ -73,7 +73,7 @@ afterEach(async () => {
   await wipeCache();
   document.head.replaceChildren();
   // Wait for the empty list to reach the real picker before jsdom is torn down.
-  await readCachedDevices({ offline: true });
+  await readCachedDevices({ clearMissing: true });
   App.deviceTransportPolicy = null;
 });
 
@@ -156,7 +156,7 @@ describe("the account's device list on disk", () => {
     expect(App.deviceTransportPolicy?.accountId).toBe(firstAccount);
 
     setAccount(nextAccount);
-    await expect(readCachedDevices({ offline: true })).resolves.toEqual([]);
+    await expect(readCachedDevices({ clearMissing: true })).resolves.toEqual([]);
     expect(App.devices).toEqual([]);
     expect(App.deviceTransportPolicy).toBeNull();
     expect((await readCached(DEVICES_ADDRESS)).value).toEqual([row]);

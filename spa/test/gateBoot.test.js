@@ -162,7 +162,8 @@ describe("booting from the cache", () => {
     expect(document.body.classList.contains("gated")).toBe(false);
     expect(document.getElementById("devpick").hidden).toBe(false);
     // The account list is still in flight — nothing here waited on it.
-    expect(App.devices.map((each) => each.id)).toEqual(["dev-1"]);
+    expect(App.devices).toEqual([device("dev-1")]);
+    expect(document.querySelector('[data-key="workspace:dev-1/ws-1"] .inbox-away')).toBeNull();
   });
 
   it("hydrates each cached device's operation namespace once and shows pending overlays on the first paint", async () => {
@@ -218,6 +219,7 @@ describe("booting from the cache", () => {
     expect(App.gated).toBe(false);
     expect(document.getElementById("waitlist")).toBeNull();
     expect(railEntries()).toEqual(["workspace:dev-1/ws-1"]);
+    expect(document.querySelector('[data-key="workspace:dev-1/ws-1"] .inbox-away')?.textContent).toBe("offline");
     expect(unreachableMark()).not.toBeNull();
   });
 

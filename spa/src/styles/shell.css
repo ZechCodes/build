@@ -556,9 +556,7 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
 .inbox-project-head > .inbox-status-dot { position:absolute;
   left:calc(var(--inbox-row-inset-left) - 10px); top:50%; transform:translateY(-50%); }
 .inbox-project-tools { flex:none; display:grid; align-items:center; justify-items:end; margin-left:auto; }
-/* Chat is always shown (#1215): it is the way to a quiet project agent, so it
-   stands in its own column ahead of the device tag and the hover-revealed Hide
-   and +. Those two keep their space while faded, so Chat never moves. */
+/* Chat reserves its own column ahead of the device tag and the other actions. */
 .inbox-project-chat { grid-area:1 / 1; }
 .inbox-project-device, .inbox-project-actions { grid-area:1 / 2; }
 /* Which machine a block is on is a secondary tag, not a second name: it reads
@@ -570,15 +568,15 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
   padding:0 4px; pointer-events:none; transition:opacity 120ms ease;
   font-size:10px; font-weight:400; opacity:.72; }
 .inbox-device { font-size:.86em; font-weight:400; opacity:.78; }
-.inbox-project-actions { display:flex; opacity:0; pointer-events:none; transition:opacity 120ms ease; }
+.inbox-project-actions { display:flex; }
+.inbox-project-chat, .inbox-project-actions { opacity:0; pointer-events:none; transition:opacity 120ms ease; }
 .inbox-project-head:hover .inbox-project-device,
 .inbox-project-head:focus-within .inbox-project-device { opacity:0; }
-.inbox-project-head:hover .inbox-project-actions,
-.inbox-project-head:focus-within .inbox-project-actions { opacity:1; pointer-events:auto; }
+.inbox-project-head:is(:hover, :focus-within) :is(.inbox-project-chat, .inbox-project-actions) { opacity:1; pointer-events:auto; }
 .inbox-project-chat, .inbox-project-create, .inbox-project-hide { flex:none; }
 @media (hover:none) {
   .inbox-project-device { opacity:0; }
-  .inbox-project-actions { opacity:1; pointer-events:auto; }
+  .inbox-project-chat, .inbox-project-actions { opacity:1; pointer-events:auto; }
 }
 .inbox-project-rows { display:flex; flex-direction:column; gap:4px; }
 .inbox-folded .inbox-project-rows, .inbox-folded .inbox-recent { display:none; }

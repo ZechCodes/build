@@ -5883,7 +5883,10 @@ connected. Other data timers are the device presence poll against skriftapp
 and the served-version check. The presence poll runs
 every 15 s in the app and every 3 s on the waiting screen, and every second
 after this page approves a device, until the cached list calls it online or
-90 s pass (`spa/src/core/pendingPairing.js`, #321). The transport has its own:
+90 s pass (`spa/src/core/pendingPairing.js`, #321). The inbox redraws when
+the committed account device listing is read back. Only a device listed
+offline greys its project heads and rows. Action refusals still check the
+session at the time of the press. The transport has its own:
 the reconnect backoff (`spa/src/core/deviceRecovery.js`) and the peer's open
 timeout and TURN-to-direct upgrade (`spa/src/core/peerLink.js`). Two more
 touch data without polling for it: the persistence debounce in
@@ -5926,8 +5929,8 @@ them into new code; each is a candidate to bring under the rule.
   `LOCK_WAIT_MS` (4 s) syncs anyway, in case the holder is frozen, and a
   browser without the Locks API syncs every tab. The cost is duplicate reads.
 - **Connection-aware rendering.** Some surfaces still show device state:
-  - greyed "offline" rows and the strip over a surface whose machine is away
-    and not being dialled, worded by `spa/src/core/deviceAway.js`;
+  - the strip over a surface whose machine is away and not being dialled,
+    worded by `spa/src/core/deviceAway.js`;
   - the notice a link to a machine with no records here shows ("Connecting
     to …" or away), `spa/src/core/deviceNotice.js`;
   - the connection icon (`spa/src/connectionStatus.js`);
@@ -6509,9 +6512,10 @@ a bare head: the same height as a folded block, its chevron disabled. If the
 agent's conversation is open when it goes quiet, its row leaves and the block
 keeps its active fill. The ungrouped Inbox face still lists every project agent.
 Every project head carries a Chat button (a Lucide message circle, accessible name and
-tooltip "Chat"), always shown on every head, in its own column before the
-device tag and the hover-revealed Hide and New workspace; those keep their
-space while faded, so Chat never moves. It opens the project agent's conversation through the same
+tooltip "Chat") in its own column before the device tag, Hide, and New
+workspace. These actions keep their space and appear on head hover or focus
+within the head, and stay visible on devices without hover. It opens the
+project agent's conversation through the same
 `openEntry` path as pressing the agent's row, falling back to the project route
 when the cache holds no agent entry, and it carries no connection, unread or
 working state. The Projects face's side insets are its own variables on

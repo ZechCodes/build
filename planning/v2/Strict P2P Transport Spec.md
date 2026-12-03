@@ -44,9 +44,10 @@ Stated once each. Every stage's review checks them.
    no `RTCPeerConnection`, ICE servers unavailable, the offer refused, channels not
    open within the deadline, connection `failed` — that device's context goes
    **blocked**: `setContextOffline(deviceId, blockedMark(reason))` using the existing
-   per-device away vocabulary (`core/deviceAway.js`), so its rows grey, its surfaces show
-   the device strip with the reason, and `canAnswer` refuses its calls. Its relay
-   session is closed. The account-wide waiting screen appears only when no device is
+   per-device away vocabulary (`core/deviceAway.js`). Its surfaces show the device
+   strip with the reason, and `canAnswer` refuses its calls. The Inbox paints device
+   presence from the cached account list ([render from cache](../../ARCHITECTURE.md#render-from-cache)).
+   Its relay session is closed. The account-wide waiting screen appears only when no device is
    live, exactly as today. No silent fallback, no retry loop: a Retry action on the
    device strip / waiting screen, or the presence poll seeing the device come back,
    runs the connect sequence again.

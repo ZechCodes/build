@@ -19,6 +19,7 @@ import { followEnvironmentNavigation } from "./environmentNavigation.js";
 import { projectEnvironmentIdentity } from "./environmentIdentity.js";
 import { $, el } from "../dom.js";
 import { App } from "../app.js";
+import { onDevicesChanged } from "../devices.js";
 import { refreshFeed, subscribeFeed } from "./taskFeed.js";
 import { confirmAction } from "./confirm.js";
 import {
@@ -52,10 +53,10 @@ import { patchElement } from "./domPatch.js";
 import { goFromInbox } from "./inboxShell.js";
 import { routeProjectKey } from "./deviceKey.js";
 import { indexRowsByEntity, markSeen, noteSelfAction } from "./inboxSeen.js";
-import { canAnswer, contextFor, deviceContextIdentity, deviceFeedView, onDeviceStateChanged, whenGreeted } from "./deviceContexts.js";
+import { contextFor, deviceContextIdentity, deviceFeedView, whenGreeted } from "./deviceContexts.js";
 import { deviceSession } from "./deviceReconnect.js";
 import { filterByDevice, onlyDeviceRows } from "./deviceFilter.js";
-import { awayRefusal, creationCall, paintDeviceState, verbCall } from "./inboxDevices.js";
+import { awayRefusal, creationCall, paintOfflineRows, verbCall } from "./inboxDevices.js";
 import { CAPTURE_CONTROLS, captureError, disposeCaptureRows, initCaptureRows, onCaptureInput, onCaptureKeydown,
   rememberCaptureDrafts, reroutePicker, restoreCaptureDrafts } from "./inboxCaptures.js";
 import { projectRoute } from "./projectModel.js";
@@ -264,6 +265,7 @@ function draw() {
   rememberCaptureDrafts(list);
   const restoreFocus = preserveRowFocus(list);
   const shown = withDeviceNames(painted);
+  const offlineDeviceIds = new Set(App.devices.filter((device) => device.id && device.status === "offline").map((device) => device.id));
   list.onclick = onListClick;
   list.oninput = onCaptureInput;
   list.addEventListener("focusout", onCaptureBlur);
@@ -276,11 +278,11 @@ function draw() {
   }
   const scroll = list.scrollTop;
   const heldActiveKey = focusedActiveCapture(list);
-  if (view === "projects") drawProjects(list, shown, heldActiveKey);
+  if (view === "projects") drawProjects(list, shown, heldActiveKey, offlineDeviceIds);
   else drawWorkspaceList(list, shown, heldActiveKey);
   list.scrollTop = scroll;
   paintErrors(list);
-  paintDeviceState(list, { entryFor: entryOf, blockFor: blockOf });
+  paintOfflineRows(list, entryOf, offlineDeviceIds);
   restoreCaptureDrafts(list);
   restoreFocus();
   placeMenuFocus(list);
@@ -346,20 +348,12 @@ function activeProjectKey(activeKey) {
   return routeProjectKey(App.route);
 }
 
-/** The machines that cannot be asked anything right now, by id — the account's
- *  own list is the set of machines there are, and a machine's context says
- *  whether it can answer (core/deviceContexts.js). A project whose machine is
- *  not on the list at all is offline by the same rule: nothing can answer for
- *  it, and deviceTags reads that off the list it is already handed. */
-const offlineDeviceIds = () =>
-  new Set(App.devices.map((device) => device.id).filter((id) => id && !canAnswer(contextFor(id))));
-
 /** The projects face: any workspaces whose project nothing lists, then one
  *  block per project — every machine's, each head naming its machine where two
  *  machines use that project name. */
-function drawProjects(list, shown, heldActiveKey) {
+function drawProjects(list, shown, heldActiveKey, offlineDeviceIds) {
   const { unsorted, blocks } = workspaceProjectBlocks(
-    shown, projects, App.devices, offlineDeviceIds(), Date.now(), watchedTasks?.runningProjectKeys(),
+    shown, projects, App.devices, offlineDeviceIds, Date.now(), watchedTasks?.runningProjectKeys(),
     heldActiveKey, environmentNavigation,
   );
   entries = [...unsorted, ...blocks.flatMap((block) => [...block.entries, ...block.recent])];
@@ -404,6 +398,7 @@ function paintBlocks(host, blocks, ui) {
     } else {
       element.classList.toggle("inbox-folded", ui.folded.has(block.projectKey));
       element.classList.toggle("active", ui.activeProjectId === block.projectKey);
+      element.classList.toggle("inbox-offline", block.offline);
       patchElement(element.querySelector(":scope > .inbox-project-head"), el(projectHeadHtml(block, ui)));
       if (element.nextSibling !== anchor) host.insertBefore(element, anchor);
     }
@@ -1029,11 +1024,9 @@ export function mountInboxList() {
   });
   initCaptureRows({ onChange: draw, entryOf });
   watchedTasks = followWatchedTasks({ onChange: draw });
-  // A machine going or coming back changes no row, so the feed never says it:
-  // the rail hears it from the registry and repaints, greying what the lost
-  // device holds. Its verbs stay as they were; each refuses at the press.
+  // The account listing is a separate cache record from the feed.
   stopSubscriptions = [
-    onDeviceStateChanged(draw),
+    onDevicesChanged(draw),
     subscribePendingCaptures(draw),
     subscribeOptimistic(INBOX_SCOPE, draw),
     subscribeFeed((next) => {

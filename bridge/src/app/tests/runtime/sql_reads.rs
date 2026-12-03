@@ -932,6 +932,7 @@ async fn restored_older_store_resets_a_missing_task_scope_by_incarnation() {
     let dir = tempfile::tempdir().unwrap();
     let backup = dir.path().join("before-task.db");
     let (home, mut app, project_id) = tracked(dir.path());
+    let repo = app.projects.get(&project_id).unwrap().repo_path.clone();
     app.store.as_ref().unwrap().backup_to(&backup).unwrap();
     let task = filed(&mut app, &project_id, "newer than backup");
     let task_id = task["id"].as_str().unwrap().to_owned();
@@ -966,9 +967,23 @@ async fn restored_older_store_resets_a_missing_task_scope_by_incarnation() {
         answer["result"]["cursor"].as_str().unwrap().to_owned()
     };
 
-    std::fs::copy(&backup, dir.path().join("store/build.db")).unwrap();
-    drop(crate::store::Store::new_after_restore(dir.path().join("store")).unwrap());
-    let (_new_home, restored, restored_project) = tracked(dir.path());
+    // Carrier workers can still hold SQLite handles to the original store.
+    // Restore into a cold directory so its backup is read independently.
+    let restored_root = dir.path().join("restored");
+    let restored_dir = restored_root.join("store");
+    std::fs::create_dir_all(&restored_dir).unwrap();
+    std::fs::copy(&backup, restored_dir.join("build.db")).unwrap();
+    let restored_store = crate::store::Store::new_after_restore(&restored_dir).unwrap();
+    assert!(restored_store
+        .load_tracker_task(&task_id)
+        .unwrap()
+        .is_none());
+    drop(restored_store);
+
+    let mut restored = rooted(&restored_root)
+        .with_task_store(restored_dir)
+        .unwrap();
+    let restored_project = added_project(&mut restored, &repo);
     assert_eq!(restored_project, project_id);
     let state = restored.shared();
     let transport = crate::transport::generate_transport_keypair();

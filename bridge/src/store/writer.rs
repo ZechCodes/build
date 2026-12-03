@@ -1,8 +1,12 @@
 //! The sole writable SQLite connection. Legacy Store calls and journal work
 //! share this boundary; journal callers must enter it outside app/domain locks.
+use super::secrets::TaskSecretRecord;
 use super::StoreError;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::sync::{Arc, Mutex, MutexGuard};
+
+type TaskSecretObserver = Arc<dyn Fn(&str, &str, i64) + Send + Sync>;
+type TaskSecretCleanup = Arc<dyn Fn(&TaskSecretRecord) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct StoreWriter {
@@ -10,6 +14,8 @@ pub struct StoreWriter {
     pub(super) wakeup: Arc<tokio::sync::Notify>,
     pub(crate) secret_read_retries: Arc<super::secrets::SecretReadRetries>,
     secret_change_observer: Arc<Mutex<Option<crate::secrets::ChangeObserver>>>,
+    task_secret_observer: Arc<Mutex<Option<TaskSecretObserver>>>,
+    task_secret_cleanup: Arc<Mutex<Option<TaskSecretCleanup>>>,
     #[cfg(test)]
     pub(super) fail_next_write: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -21,6 +27,8 @@ impl StoreWriter {
             wakeup: Arc::new(tokio::sync::Notify::new()),
             secret_read_retries: Arc::new(super::secrets::SecretReadRetries::default()),
             secret_change_observer: Arc::new(Mutex::new(None)),
+            task_secret_observer: Arc::new(Mutex::new(None)),
+            task_secret_cleanup: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             fail_next_write: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -51,6 +59,48 @@ impl StoreWriter {
         for record in records {
             if let Ok(record) = self.secret_metadata_resolve(record) {
                 observer(&record);
+            }
+        }
+    }
+
+    pub(crate) fn set_task_secret_observer(&self, observer: TaskSecretObserver) {
+        *self
+            .task_secret_observer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(observer);
+    }
+
+    pub(crate) fn set_task_secret_cleanup(&self, cleanup: TaskSecretCleanup) {
+        *self
+            .task_secret_cleanup
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(cleanup);
+    }
+
+    pub(crate) fn notify_task_secret_record(&self, task: &TaskSecretRecord) {
+        let observer = self
+            .task_secret_observer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let (Some(observer), crate::secrets::GrantScope::Project { project_id }) =
+            (observer, &task.record.context.grant)
+        {
+            observer(project_id, &task.record.context.id, task.record.revision);
+        }
+    }
+
+    // Only after the writer and all enclosing publication transactions commit.
+    pub(super) fn finish_task_secret_retirements(&self, retired: &[TaskSecretRecord]) {
+        let cleanup = self
+            .task_secret_cleanup
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        for task in retired {
+            self.notify_task_secret_record(task);
+            if let Some(cleanup) = &cleanup {
+                cleanup(task);
             }
         }
     }

@@ -88,7 +88,7 @@ impl TaskSecretMethod {
 pub struct TaskSecretRequest {
     caller: CallContext,
     device_id: String,
-    creator: String,
+    creator: TaskSecretCreator,
     project_id: String,
     project_key: String,
     operation_id: String,
@@ -152,7 +152,7 @@ impl TaskSecretRequest {
     pub(crate) fn new(
         caller: CallContext,
         device_id: String,
-        creator: String,
+        creator: TaskSecretCreator,
         project_id: String,
         project_key: String,
         method: TaskSecretMethod,
@@ -187,10 +187,6 @@ impl TaskSecretRequest {
             digest,
             secret_ids,
         })
-    }
-
-    pub(crate) fn project_id(&self) -> &str {
-        &self.project_id
     }
 
     pub(super) fn require_create(&self) -> Result<(), StoreError> {
@@ -231,6 +227,19 @@ impl TaskSecretRequest {
         Ok(())
     }
 
+    pub(crate) fn caller(&self) -> &CallContext {
+        &self.caller
+    }
+
+    pub(crate) fn matches_device_user(&self, device_id: &str, creator: &str) -> bool {
+        self.device_id == device_id
+            && matches!(&self.creator, TaskSecretCreator::DeviceUser { id } if id == creator)
+    }
+
+    pub(crate) fn project_id(&self) -> &str {
+        &self.project_id
+    }
+
     fn check_scope(&self, connection: &Connection) -> Result<(), StoreError> {
         self.check_caller()?;
         secrets::authorize_task_destination(
@@ -252,7 +261,7 @@ impl TaskSecretRequest {
             .query_row(
                 params![
                     self.device_id,
-                    self.creator,
+                    self.creator.key(),
                     self.operation_id,
                     self.project_id,
                     self.method.as_str(),
@@ -300,22 +309,55 @@ impl TaskSecretRequest {
         task: &Task,
     ) -> Result<Vec<TaskSecretRecord>, StoreError> {
         self.require_create()?;
-        let creator = TaskSecretCreator::DeviceUser {
-            id: self.creator.clone(),
-        };
+        self.claim(
+            tx,
+            task,
+            None,
+            TaskStageTarget::NewBody {
+                project_id: self.project_id.clone(),
+                draft_id: self.draft_id.clone(),
+            },
+        )
+    }
+
+    pub(crate) fn claim_comment(
+        &self,
+        tx: &Transaction<'_>,
+        task: &Task,
+        comment: &TaskComment,
+    ) -> Result<Vec<TaskSecretRecord>, StoreError> {
+        self.check_write_target(task)?;
+        self.activity_comment(std::slice::from_ref(comment))?
+            .ok_or(StoreError::TaskSecretInvalid)?;
+        self.claim(
+            tx,
+            task,
+            Some(&comment.id),
+            TaskStageTarget::Comment {
+                project_id: self.project_id.clone(),
+                task_id: task.id.clone(),
+                draft_id: self.draft_id.clone(),
+            },
+        )
+    }
+
+    fn claim(
+        &self,
+        tx: &Transaction<'_>,
+        task: &Task,
+        comment_id: Option<&str>,
+        stage: TaskStageTarget,
+    ) -> Result<Vec<TaskSecretRecord>, StoreError> {
         let claim = TaskSecretClaim {
             device_id: &self.device_id,
-            creator: &creator,
+            creator: &self.creator,
             operation_id: &self.operation_id,
             owner: TaskSecretOwner {
                 project_id: &self.project_id,
                 task_id: &task.id,
-                comment_id: None,
+                comment_id,
             },
-            stage: TaskStageContext::Task(TaskStageTarget::NewBody {
-                project_id: self.project_id.clone(),
-                draft_id: self.draft_id.clone(),
-            }),
+            stage: TaskStageContext::Task(stage),
             first_ordinal: 0,
         };
         secrets::attach_task_secrets_in(
@@ -337,12 +379,9 @@ impl TaskSecretRequest {
             return Err(StoreError::TaskSecretInvalid);
         }
         self.check_write_target(task)?;
-        let creator = TaskSecretCreator::DeviceUser {
-            id: self.creator.clone(),
-        };
         let claim = TaskSecretClaim {
             device_id: &self.device_id,
-            creator: &creator,
+            creator: &self.creator,
             operation_id: &self.operation_id,
             owner: TaskSecretOwner {
                 project_id: &self.project_id,
@@ -391,7 +430,7 @@ impl TaskSecretRequest {
              (device_id,creator,operation_id,method,project_id,draft_id,destination_task_id,request_digest,
               task_id,task_number,comment_id,descriptors)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-            params![self.device_id, self.creator, self.operation_id, self.method.as_str(), self.project_id,
+            params![self.device_id, self.creator.key(), self.operation_id, self.method.as_str(), self.project_id,
                     self.draft_id, self.task_id, self.digest.as_slice(), acceptance.task_id,
                     task_number, acceptance.comment_id, descriptors],
         )?;

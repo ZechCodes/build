@@ -314,3 +314,6 @@ fn secret_sql_membership_accepts_app_minted_project_coordinator() {
         super::project_agent::project_agent(&mut fixture.app, &fixture.project);
     assert_app_minted_secret_member(&mut fixture);
 }
+
+#[path = "task_grant_lifecycle.rs"]
+mod task_grant_lifecycle;

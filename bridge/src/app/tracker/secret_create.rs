@@ -1,5 +1,10 @@
 //! Device-user create admission, receipt preflight and atomic task-stage claim.
-use super::{create::PreparedTaskCreate, read, views};
+use super::{
+    create::PreparedTaskCreate,
+    read,
+    secret_receipts::{claim_descriptors, task_secret_store_message},
+    views,
+};
 use crate::api::ApiError;
 use crate::app::{git::deferred::DeferredGitWork, AppState, DeferredGit, DeferredWork};
 use crate::execution::CallContext;
@@ -95,13 +100,7 @@ impl SecretTaskCreate {
                 |_| Ok(draft),
                 |tx, task| {
                     records = self.request.claim_new_body(tx, task)?;
-                    records
-                        .iter()
-                        .map(|record| {
-                            MessageSecret::from_record(&record.record)
-                                .map_err(|_| StoreError::TaskSecretInvalid)
-                        })
-                        .collect()
+                    claim_descriptors(&records)
                 },
             )
             .map_err(task_secret_store_message)?;
@@ -113,13 +112,7 @@ impl SecretTaskCreate {
             return self.replay();
         };
         let acceptance = acceptance.expect("secret-bearing create has a receipt");
-        for attached in records {
-            app.changes.note_secret_change(json!({
-                "type":crate::changes::SECRETS_CHANGED_EVENT, "scope":"project",
-                "project_id":project, "revision":attached.record.revision,
-                "secret_ids":[attached.record.context.id],
-            }));
-        }
+        app.publish_task_secret_claims(project, records);
         let reply = app.finish_task_create(project, observed, target, note)?;
         Ok(with_create_secrets(app, reply, acceptance.secrets))
     }
@@ -191,18 +184,5 @@ impl DeferredGitWork for SecretCreateDelivery {
 
     fn invalidates_on_error(&self) -> bool {
         self.call.invalidates_on_error()
-    }
-}
-
-pub(super) fn task_secret_store_error(error: StoreError) -> ApiError {
-    ApiError::classify(task_secret_store_message(error))
-}
-
-pub(super) fn task_secret_store_message(error: StoreError) -> String {
-    match error {
-        StoreError::Db(_) => "secret_database".into(),
-        StoreError::Io(error) => error.to_string(),
-        StoreError::OperationConflict { .. } => "secret_conflict".into(),
-        error => error.to_string(),
     }
 }

@@ -210,3 +210,17 @@ The closed-socket regression failed on the pinned base because the stage
 listener was absent. The final targeted `app::secret_release` run passed
 32 tests. The focused launch, session-authority, browser task-stage and task
 store filters passed 27 more tests.
+
+## Task binding retirement (#1285, slice 8)
+
+Slice qualification is **100/100**.
+
+| Control | Evidence |
+| --- | --- |
+| Owner-scoped FULL retirement (25/25) | `task_grant_retirement_comment_scope_is_full_and_keeps_body_and_sibling` and `task_grant_retirement_task_scope_keeps_other_tasks_in_the_project` preserve grants outside the deleted owner. `task_grant_retirement_store_refuses_cross_project_transfer` also proves a path change within the same canonical project succeeds. |
+| Project deletion and isolation (25/25) | The real project-delete tests exercise both history modes and preserve grants from a sibling project. `task_grant_retirement_project_delete_retries_rolled_back_history` verifies bound grants and ciphertext survive a failed history checkpoint and retire on retry. The environment-deletion integration tests preserve shared environment grants. |
+| Commit precedes unlink (25/25) | The comment-scope test checks ciphertext after the FULL commit and before post-commit cleanup. `task_grant_retirement_failed_unlink_remains_denied_and_retries_on_restart` preserves a tombstone at the durable clock floor after hard deletion, denies release even when the original ciphertext is restored and retries cleanup on restart with one retirement audit fact. |
+| Sweep covers task grants (25/25) | The sweep test expires an unbound browser stage and a bound private grant, checks the terminal reason and removes both blobs. The existing private stage expiry and orphan regressions remain green. |
+
+Reproduce with `cargo test --lib task_grant_`, `cargo test --lib private_agent_stage`
+and `cargo test --lib environment_secret_deletion`.

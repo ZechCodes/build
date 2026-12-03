@@ -1,9 +1,83 @@
-use super::{audit, records, writes};
+use super::{audit, membership, records, task, writes, TaskSecretRecord};
 use crate::secrets::{GrantScope, Result, SecretCaller, SecretError, SecretRecord};
 use crate::store::StoreWriter;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
+pub(crate) enum ReleaseRecord {
+    Thread(SecretRecord),
+    Task(TaskSecretRecord, (String, Option<String>)),
+}
+
+impl ReleaseRecord {
+    fn authorized(
+        connection: &Connection,
+        caller: &SecretCaller,
+        id: &str,
+    ) -> Result<Option<Self>> {
+        if crate::secrets::validate_id(id).is_err() {
+            return Ok(None);
+        }
+        if let Some(record) = records::load(connection, id)? {
+            return Ok(
+                super::post::final_scope_allows(connection, caller, &record)?
+                    .then_some(Self::Thread(record)),
+            );
+        }
+        let Some(task) = task::load(connection, id)? else {
+            return Ok(None);
+        };
+        if !scope_allows(caller, &task.record) || task.record.attached_at.is_none() {
+            return Ok(None);
+        }
+        if !membership::clean(connection)?
+            || !membership::current_project(connection, &caller.project_id)?
+        {
+            return Ok(None);
+        }
+        let owner = release_task_owner(connection, &task)?;
+        Ok(owner.map(|owner| Self::Task(task, owner)))
+    }
+}
+
+fn release_task_owner(
+    connection: &Connection,
+    task: &TaskSecretRecord,
+) -> Result<Option<(String, Option<String>)>> {
+    let id = &task.record.context.id;
+    let owner = connection
+        .query_row(
+            "SELECT b.task_id,b.comment_id FROM secret_task_bindings b
+         JOIN tracker_tasks t ON t.id=b.task_id
+         JOIN device_project_ids p ON p.path=t.project_key AND p.project_id=b.project_id
+         WHERE b.secret_id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if owner.is_some() || task.record.revoked_at.is_none() {
+        return Ok(owner);
+    }
+    // A hard-deleted owner loses its binding. Its original audit preserves the
+    // target of later, same-project denials without reopening the grant.
+    Ok(connection
+        .query_row(
+            "SELECT task_id,comment_id FROM secret_audit
+         WHERE secret_id=?1 AND stage_kind='task' AND outcome='attached' LIMIT 1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 impl StoreWriter {
+    pub(crate) fn secret_release_candidate(
+        &self,
+        caller: &SecretCaller,
+        id: &str,
+    ) -> Result<Option<ReleaseRecord>> {
+        ReleaseRecord::authorized(&self.connection(), caller, id)
+    }
+
     /// The writer/IMMEDIATE transaction is the shared linearization boundary
     /// with every revoke, reset, roster removal and project retirement.
     pub(crate) fn secrets_release<T>(
@@ -13,7 +87,7 @@ impl StoreWriter {
         client_request_id: &str,
         observed_at: i64,
         is_current: impl FnOnce() -> bool,
-        read: impl FnOnce(&Transaction<'_>, &SecretRecord) -> Result<T>,
+        read: impl FnOnce(&Transaction<'_>, &ReleaseRecord) -> Result<T>,
     ) -> Result<T> {
         validate_request(caller, client_request_id)?;
         let result = writes::durable(self, |tx| {
@@ -22,24 +96,21 @@ impl StoreWriter {
             }
             super::membership::authorize_active_project(tx, &caller.project_id)?;
             clock_observe_in(tx, observed_at)?;
-            // A malformed identifier is indistinguishable from an absent one.
-            let record = if crate::secrets::validate_id(id).is_ok() {
-                records::load(tx, id)?
-            } else {
-                None
-            };
-            let authorized = match record.as_ref() {
-                Some(record) if super::post::final_scope_allows(tx, caller, record)? => {
-                    Some(record)
-                }
-                _ => None,
-            };
-            let result = match authorized {
+            let authorized = ReleaseRecord::authorized(tx, caller, id)?;
+            let result = match authorized.as_ref() {
                 Some(record) => read(tx, record),
                 None => Err(SecretError::Unavailable),
             };
             let outcome = outcome(&result);
-            audit::append_in(tx, caller, authorized, outcome)?;
+            match authorized.as_ref() {
+                Some(ReleaseRecord::Thread(record)) => {
+                    audit::append_in(tx, caller, Some(record), outcome)?
+                }
+                Some(ReleaseRecord::Task(task, owner)) => {
+                    audit::append_task_release_in(tx, caller, task, owner, outcome)?
+                }
+                None => audit::append_in(tx, caller, None, outcome)?,
+            }
             Ok(result)
         })?;
         result
@@ -116,7 +187,7 @@ fn saved_agent(connection: &Connection, id: &str) -> Result<Option<(String, crat
     .transpose()
 }
 
-pub(crate) fn scope_allows(caller: &SecretCaller, record: &SecretRecord) -> bool {
+pub(crate) fn scope_allows<S, D>(caller: &SecretCaller, record: &SecretRecord<S, D>) -> bool {
     if caller.device_id != record.context.device_id {
         return false;
     }
@@ -152,6 +223,14 @@ pub(crate) fn clock_observe_in(tx: &Transaction<'_>, now: i64) -> Result<(bool, 
     let highwater = records::highwater(tx)?;
     writes::observe_in(tx, now)?;
     Ok((now >= highwater, now.max(highwater)))
+}
+
+pub(crate) fn expire_task_in(
+    tx: &Transaction<'_>,
+    task: &TaskSecretRecord,
+    now: i64,
+) -> Result<TaskSecretRecord> {
+    task::retire_task_secret_as_system_in(tx, task.clone(), now, "expired")
 }
 
 pub(crate) fn expire_in(tx: &Transaction<'_>, id: &str, now: i64) -> Result<()> {

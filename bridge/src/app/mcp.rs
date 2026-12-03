@@ -509,8 +509,27 @@ fn parse_action_request(frame: &Value) -> Result<BridgeAction, String> {
     // Serde errors can echo untrusted action names and field contents. Return
     // one fixed refusal after session authentication, including for actions
     // introduced by an adapter newer than this daemon.
-    serde_json::from_value(frame.get("request").cloned().unwrap_or(Value::Null))
-        .map_err(|_| "invalid MCP action request".to_string())
+    let request = &frame["request"];
+    check_legacy_task_secret_action(request)?;
+    serde_json::from_value(request.clone()).map_err(|_| "invalid MCP action request".to_string())
+}
+
+fn check_legacy_task_secret_action(mut request: &Value) -> Result<(), String> {
+    while request["action"] == "tracker_with_waiting_on" {
+        if let Some(error) = crate::mcp::legacy_task_secret_refusal(Some(request)) {
+            return Err(error.into());
+        }
+        request = &request["wrapped"];
+    }
+    if matches!(
+        request["action"].as_str(),
+        Some("tracker_create_task" | "tracker_comment_task" | "tracker_review_comment_task")
+    ) {
+        if let Some(error) = crate::mcp::legacy_task_secret_refusal(Some(request)) {
+            return Err(error.into());
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::app) fn mcp_action_response(result: Result<Value, String>) -> Value {

@@ -1,5 +1,5 @@
 //! Device-user receipt path for an explicit task-body attachment set.
-use super::secret_create::{task_secret_store_error, task_secret_store_message};
+use super::secret_receipts::{task_secret_store_error, task_secret_store_message};
 use super::{read, views, AppState, TaskWrite};
 use crate::api::ApiError;
 use crate::app::DeferredWork;
@@ -58,7 +58,7 @@ impl AppState {
                 observed: (observation, additional),
                 acceptance,
             } => {
-                let mut reply = self.finish_observed_task_write(
+                let mut reply = self.finish_task_write(
                     project,
                     write.expect("fresh task write"),
                     observation,

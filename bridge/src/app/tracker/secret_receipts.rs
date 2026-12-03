@@ -2,7 +2,11 @@
 use crate::api::ApiError;
 use crate::app::AppState;
 use crate::execution::CallContext;
-use crate::store::{TaskSecretMethod, TaskSecretRequest};
+use crate::store::{
+    secrets::{TaskSecretCreator, TaskSecretRecord},
+    StoreError, TaskSecretMethod, TaskSecretRequest,
+};
+use crate::thread::MessageSecret;
 use serde_json::Value;
 
 impl AppState {
@@ -24,13 +28,46 @@ impl AppState {
         TaskSecretRequest::new(
             caller.clone(),
             device,
-            creator,
+            TaskSecretCreator::DeviceUser { id: creator },
             project_id,
             project_key,
             method,
             normalized_request,
         )
         .map_err(|error| ApiError::classify(error.to_string()))
+    }
+
+    /// Deferred jobs retain the initiating opening and the captured principal.
+    pub(super) fn recheck_task_secret_user(
+        &self,
+        request: &TaskSecretRequest,
+    ) -> Result<(), String> {
+        let (device, creator) = self.secret_user_context(request.caller())?;
+        if !request.matches_device_user(&device, &creator) {
+            return Err("unauthorized".into());
+        }
+        self.refuse_archived_project(request.project_id())
+            .map_err(|error| {
+                crate::api::v1::reviews::errors::encode(
+                    error.code(),
+                    error.message(),
+                    serde_json::json!({"project_id":request.project_id()}),
+                )
+            })
+    }
+
+    pub(super) fn publish_task_secret_claims(
+        &mut self,
+        project: &str,
+        records: Vec<TaskSecretRecord>,
+    ) {
+        for attached in records {
+            self.changes.note_secret_change(serde_json::json!({
+                "type":crate::changes::SECRETS_CHANGED_EVENT, "scope":"project",
+                "project_id":project, "revision":attached.record.revision,
+                "secret_ids":[attached.record.context.id],
+            }));
+        }
     }
 
     fn task_secret_project(
@@ -49,7 +86,7 @@ impl AppState {
             .tracker_store()
             .map_err(|_| unavailable())?
             .task_secret_reader()
-            .map_err(super::secret_create::task_secret_store_error)?
+            .map_err(task_secret_store_error)?
             .read(|snapshot| snapshot.load_tracker_task_bounded(task_id))
             .map_err(|_| unavailable())?
             .map_err(|_| unavailable())?
@@ -58,5 +95,29 @@ impl AppState {
             .project_by_key(&task.project_path)
             .ok_or_else(unavailable)?;
         Ok((project.id.clone(), task.project_path))
+    }
+}
+
+pub(super) fn claim_descriptors(
+    records: &[TaskSecretRecord],
+) -> Result<Vec<MessageSecret>, StoreError> {
+    records
+        .iter()
+        .map(|record| {
+            MessageSecret::from_record(&record.record).map_err(|_| StoreError::TaskSecretInvalid)
+        })
+        .collect()
+}
+
+pub(super) fn task_secret_store_error(error: StoreError) -> ApiError {
+    ApiError::classify(task_secret_store_message(error))
+}
+
+pub(super) fn task_secret_store_message(error: StoreError) -> String {
+    match error {
+        StoreError::Db(_) => "secret_database".into(),
+        StoreError::Io(error) => error.to_string(),
+        StoreError::OperationConflict { .. } => "secret_conflict".into(),
+        error => error.to_string(),
     }
 }

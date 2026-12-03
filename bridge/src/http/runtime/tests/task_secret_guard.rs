@@ -152,13 +152,7 @@ impl Fixture {
                 thread,
                 upload,
             ),
-            WireCall::with_fields(
-                "tasks.create",
-                "POST",
-                format!("/v1/projects/{}/tasks", self.project),
-                json!({"project_id":self.project,"title":"Ordinary create"}),
-                json!([REFERENCE]),
-            ),
+            self.protected_create(),
             WireCall::with_fields(
                 "tasks.update",
                 "PATCH",
@@ -174,6 +168,18 @@ impl Fixture {
                 json!([REFERENCE]),
             ),
         ]
+    }
+
+    fn protected_create(&self) -> WireCall {
+        let mut call = WireCall::with_fields(
+            "tasks.create",
+            "POST",
+            format!("/v1/projects/{}/tasks", self.project),
+            json!({"project_id":self.project,"title":"Ordinary create"}),
+            json!([REFERENCE]),
+        );
+        call.protected["assignee"] = json!({"kind":"new_workspace"});
+        call
     }
 
     fn explicit_clear(&self) -> WireCall {

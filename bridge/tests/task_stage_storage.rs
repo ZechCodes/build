@@ -356,6 +356,20 @@ fn full_tx<T>(
     Ok(result)
 }
 
+fn register_claim_project(store: &Store) {
+    let db = store.writer_for_test();
+    db.execute(
+        "INSERT OR IGNORE INTO secret_environments VALUES ('fixture-environment')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT OR IGNORE INTO secret_project_membership VALUES (?1,'fixture-environment',0)",
+        [PROJECT_ID],
+    )
+    .unwrap();
+}
+
 #[test]
 fn task_stage_storage_claim_namespaces_and_audit_survive_reopen_and_backup() {
     let dir = tempfile::tempdir().unwrap();
@@ -370,7 +384,8 @@ fn task_stage_storage_claim_namespaces_and_audit_survive_reopen_and_backup() {
             draft_id: DRAFT.into(),
         },
     );
-    let private = staged_task(project_agent, body());
+    let mut private = staged_task(project_agent, body());
+    private.record.context.name = "SYNTHETIC_AGENT_STAGE".into();
     let store = Store::new(dir.path()).unwrap();
     let vault = Vault::open(dir.path(), false).unwrap();
     let value = SecretValue::new(b"synthetic task-stage witness".to_vec()).unwrap();
@@ -381,14 +396,16 @@ fn task_stage_storage_claim_namespaces_and_audit_survive_reopen_and_backup() {
     drop(vault);
     drop(store);
 
-    let first_claim = |creator, ordinal| TaskSecretClaim {
+    let first_claim = |creator, ordinal, stage| TaskSecretClaim {
         device_id: "fixture-device",
         creator,
         operation_id: OPERATION,
         owner: task_owner(None),
+        stage,
         first_ordinal: ordinal,
     };
     let store = Store::new(dir.path()).unwrap();
+    register_claim_project(&store);
     let vault = Vault::open(dir.path(), true).unwrap();
     for stage in [&browser, &private] {
         let stored = store
@@ -412,7 +429,7 @@ fn task_stage_storage_claim_namespaces_and_audit_survive_reopen_and_backup() {
             .into_iter()
             .enumerate()
         {
-            let claim = first_claim(creator, ordinal);
+            let claim = first_claim(creator, ordinal, stage.record.context.stage.clone());
             let ids = std::slice::from_ref(&stage.record.context.id);
             let accepted = attach_task_secrets_in(tx, ids, &claim, 1030)?;
             assert_eq!(accepted[0].record.expires_at, Some(1090));
@@ -540,6 +557,7 @@ fn task_stage_storage_enforces_comment_owner_and_rolls_back_failed_claim() {
     let dir = tempfile::tempdir().unwrap();
     seed_legacy(dir.path(), 28);
     let store = Store::new(dir.path()).unwrap();
+    register_claim_project(&store);
     let creator = user();
     let stage = staged_task(
         creator.clone(),
@@ -556,6 +574,7 @@ fn task_stage_storage_enforces_comment_owner_and_rolls_back_failed_claim() {
         creator: &creator,
         operation_id: OPERATION,
         owner: task_owner(Some(comment)),
+        stage: stage.record.context.stage.clone(),
         first_ordinal: 0,
     };
     {

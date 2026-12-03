@@ -1,9 +1,12 @@
 //! Task-stage persistence. Callers own authentication and the enclosing write.
-use super::{attach, records, writes};
-use crate::secrets::{Result, SecretError, SecretRecord, TaskStageContext, TaskStageTarget};
+use super::{attach, membership, records, writes};
+use crate::secrets::{
+    GrantScope, Result, SecretError, SecretRecord, TaskStageContext, TaskStageTarget,
+};
 use crate::store::{ReadTransaction, StoreError};
 use crate::thread::MessageSecret;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use std::collections::HashSet;
 
 /// Canonical authenticated identity supplied by the task writer.
 #[derive(Clone, PartialEq, Eq)]
@@ -94,6 +97,7 @@ pub struct TaskSecretClaim<'a> {
     pub creator: &'a TaskSecretCreator,
     pub operation_id: &'a str,
     pub owner: TaskSecretOwner<'a>,
+    pub stage: TaskStageContext,
     pub first_ordinal: usize,
 }
 
@@ -237,7 +241,8 @@ pub fn stage_task_secret_in(tx: &Transaction<'_>, task: &TaskSecretRecord) -> Re
 }
 
 /// Claim only the additions selected by the enclosing tracker transaction.
-/// The caller revalidates the authenticated principal and exact draft/destination.
+/// The caller supplies the authenticated principal and expected stage. The
+/// writer requires them to match the staged rows and the registered owner.
 pub fn attach_task_secrets_in(
     tx: &Transaction<'_>,
     ids: &[String],
@@ -252,6 +257,7 @@ pub fn attach_task_secrets_in(
         return Err(SecretError::Invalid);
     }
     claim.creator.validate()?;
+    validate_claim_destination(tx, claim)?;
     crate::secrets::validate_uuid(claim.operation_id)?;
     let principal = claim.creator.key();
     let key = attach::ClaimKey::task(
@@ -265,16 +271,90 @@ pub fn attach_task_secrets_in(
         .iter()
         .map(|id| required(tx, id))
         .collect::<Result<Vec<_>>>()?;
+    for task in &tasks {
+        validate_staged_creator(task, claim)?;
+    }
     if state.replay {
         check_replay_owner(tx, &tasks, claim)?;
         return Ok(tasks);
     }
+    validate_distinct_names(tx, &tasks, claim.owner)?;
     attach::save_claim(tx, key, &state.ids_json, now)?;
     for (index, task) in tasks.iter().enumerate() {
         bind_one(tx, task, claim, index, now)?;
     }
     writes::observe_in(tx, now)?;
     ids.iter().map(|id| required(tx, id)).collect()
+}
+
+fn validate_claim_destination(tx: &Transaction<'_>, claim: &TaskSecretClaim<'_>) -> Result<()> {
+    let owner = claim.owner;
+    let stage = StageColumns::from(&claim.stage);
+    crate::secrets::validate_uuid(stage.draft)?;
+    if stage.project != owner.project_id
+        || stage.task.is_some_and(|id| id != owner.task_id)
+        || (stage.target == "comment") != owner.comment_id.is_some()
+    {
+        return Err(SecretError::Unavailable);
+    }
+    let key: String = tx
+        .query_row(
+            "SELECT project_key FROM tracker_tasks WHERE id=?1",
+            [owner.task_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(SecretError::Unavailable)?;
+    authorize_task_destination(tx, owner.project_id, &key, None).map_err(|error| match error {
+        StoreError::Db(error) => SecretError::Database(error),
+        _ => SecretError::Unavailable,
+    })?;
+    if !membership::clean(tx)? || !membership::current_project(tx, owner.project_id)? {
+        return Err(SecretError::Unavailable);
+    }
+    Ok(())
+}
+
+fn validate_staged_creator(task: &TaskSecretRecord, claim: &TaskSecretClaim<'_>) -> Result<()> {
+    let context = &task.record.context;
+    if context.device_id != claim.device_id
+        || task.creator.origin() != claim.creator.origin()
+        || context.creator != claim.creator.key()
+        || context.stage != claim.stage
+        || !matches!(&context.grant, GrantScope::Project { project_id } if project_id == claim.owner.project_id)
+    {
+        return Err(SecretError::Unavailable);
+    }
+    Ok(())
+}
+
+fn validate_distinct_names(
+    tx: &Transaction<'_>,
+    tasks: &[TaskSecretRecord],
+    owner: TaskSecretOwner<'_>,
+) -> Result<()> {
+    let mut statement = tx.prepare_cached(
+        "SELECT r.name FROM secret_task_bindings b JOIN secret_records r ON r.id=b.secret_id
+         WHERE b.task_id=?1 AND b.comment_id IS ?2 LIMIT 11",
+    )?;
+    let existing = statement.query_map((owner.task_id, owner.comment_id), |row| {
+        row.get::<_, String>(0)
+    })?;
+    let mut names = HashSet::with_capacity(10);
+    for name in existing {
+        if !names.insert(name?) {
+            return Err(SecretError::Invalid);
+        }
+    }
+    for task in tasks {
+        if !names.insert(task.record.context.name.clone()) {
+            return Err(SecretError::Invalid);
+        }
+    }
+    if names.len() > 10 {
+        return Err(SecretError::Invalid);
+    }
+    Ok(())
 }
 
 fn bind_one(
@@ -285,12 +365,6 @@ fn bind_one(
     now: i64,
 ) -> Result<()> {
     let context = &task.record.context;
-    if context.device_id != claim.device_id
-        || task.creator.origin() != claim.creator.origin()
-        || context.creator != claim.creator.key()
-    {
-        return Err(SecretError::Unavailable);
-    }
     attach::claim_record(tx, &task.record, claim.operation_id, now)?;
     let accepted = required(tx, &context.id)?;
     let descriptor = serde_json::to_string(&MessageSecret::from_record(&accepted.record)?)

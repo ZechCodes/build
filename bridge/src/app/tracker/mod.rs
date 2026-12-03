@@ -25,6 +25,7 @@ mod closure_context;
 mod comment_addressee;
 mod comments;
 mod completion_authority;
+mod create;
 pub(in crate::app) use completion_authority::{
     PendingTaskCompletionAuthority, TaskCompletionAuthority,
 };
@@ -58,6 +59,7 @@ mod refs;
 mod reminder;
 mod reviews;
 mod said;
+mod secret_create;
 mod secret_receipts;
 mod selections;
 mod subtask_notices;
@@ -205,70 +207,6 @@ impl AppState {
     }
 
     // ------------------------------------------------------------ writes ---
-
-    /// `tasks.create` — file one, mint its number, say it was created, and
-    /// hand it over when it was filed with an assignee.
-    ///
-    /// Filing and assigning are one call because they are one thought: most
-    /// tasks an agent files are for somebody, and making the client do two
-    /// round trips would leave a task assigned to nobody in between for every
-    /// failure of the second. The assignment is the WHOLE of `tasks.assign` —
-    /// the same delivery, the same events, the same deferral when it cuts a
-    /// checkout — so there is one answer to what assigning means.
-    pub(crate) fn tasks_create(&mut self, params: &Value) -> Result<Value, String> {
-        let project_id = require_str(params, "project_id")?;
-        let project_path = self.tracker_project_path(&project_id)?;
-        let actor = Actor::User;
-        let now = crate::store::now_rfc3339();
-        let mut draft = edits::drafted_task(params, &project_path, actor.clone(), &now)?;
-        // Before the write, like the assignee below it: a file this bridge
-        // cannot resolve must refuse the whole call rather than leave a filed
-        // task whose reason for being filed is missing from it.
-        draft.attachments = self.parse_task_attachments(params)?;
-        // The user filed it, so the user watches it. Nobody has to ask.
-        draft.watched = true;
-        // Read BEFORE the task is written: an assignee this bridge cannot make
-        // sense of must refuse the whole call rather than leave a filed task
-        // nobody asked for.
-        let target = match params.get("assignee") {
-            None | Some(Value::Null) => None,
-            Some(assignee) => Some(AssignTarget::parse(Some(assignee))?),
-        };
-        if let Some(target) = &target {
-            self.validate_task_delivery_target(&project_id, target)?;
-        }
-        let note = crate::app::optional_nonempty_string(params, "note")?.map(str::to_string);
-        let waiting_on = waiting_on_api::waiting_ids(params)?;
-        self.validate_task_waiting_ids(&project_path, &waiting_on)?;
-        let placement = crate::tracker::Placement::from_params(params)?;
-        let created = TaskEvent::new(
-            &draft.id,
-            actor.clone(),
-            TaskEventKind::Created,
-            json!({ "title": draft.title }),
-            &now,
-        );
-        let (draft, events) = self.placed_draft(draft, created, &placement, &now)?;
-        let publication = self
-            .tracker_store()?
-            .create_tracker_task_waiting_on_observed(draft, &events, &waiting_on)
-            .stored()?;
-        self.note_observed_tasks_changed(&project_id, &publication);
-        let Some(target) = target else {
-            return Ok(json!({
-                "task": self.observed_task_json(&project_id, &publication.current),
-                "dispatch": Value::Null,
-            }));
-        };
-        self.assign_task_to(
-            &project_id,
-            publication.current.task,
-            target,
-            handoff::Handoff::noted(note),
-            actor,
-            None,
-        )
-    }
 
     /// `tasks.update` — title, body, labels, priority, status, state.
     ///

@@ -48,7 +48,10 @@ impl AppState {
         let task = self
             .tracker_store()
             .map_err(|_| unavailable())?
-            .load_tracker_task_bounded(task_id)
+            .task_secret_reader()
+            .map_err(super::secret_create::task_secret_store_error)?
+            .read(|snapshot| snapshot.load_tracker_task_bounded(task_id))
+            .map_err(|_| unavailable())?
             .map_err(|_| unavailable())?
             .ok_or_else(unavailable)?;
         let project = self

@@ -544,7 +544,7 @@ fn extend_subtasks(
     Ok(())
 }
 
-fn extend_assignment(
+pub(super) fn extend_assignment(
     source: &impl TaskReadSource,
     id: &str,
     row: &mut Value,

@@ -8,7 +8,9 @@ mod audit;
 mod audit_metadata;
 pub(crate) use audit_metadata::append_metadata_in;
 mod release;
-pub(crate) use release::{clock_observe_in, expire_in, scope_allows};
+pub(crate) use release::{
+    clock_observe_in, expire_in, expire_task_in, scope_allows, ReleaseRecord,
+};
 mod key_state;
 mod membership;
 #[cfg(test)]
@@ -35,6 +37,7 @@ mod writes;
 pub use attach::attach_in;
 pub(super) use retirement::{
     retire_agent_in, retire_conversation_in, retire_owner_in, retire_project_in,
+    retire_project_task_bindings_in,
 };
 pub(super) use schema::{initialize_schema_29, initialize_store};
 

@@ -119,9 +119,33 @@ impl StoreWriter {
 
     /// Retire project grants before committing removal of its external config.
     pub fn secrets_retire_project(&self, project_id: &str) -> Result<()> {
-        let retired = durable(self, |tx| retirement::retire_project_in(tx, project_id))?;
-        self.notify_secret_records(&retired);
+        let tasks = self.retire_project_secrets(project_id, false)?;
+        for task in &tasks {
+            self.notify_task_secret_record(task);
+        }
         Ok(())
+    }
+
+    pub(crate) fn secrets_retire_project_before_deletion(
+        &self,
+        project_id: &str,
+        deleting_history: bool,
+    ) -> Result<()> {
+        let tasks = self.retire_project_secrets(project_id, deleting_history)?;
+        self.finish_task_secret_retirements(&tasks);
+        Ok(())
+    }
+
+    fn retire_project_secrets(
+        &self,
+        project_id: &str,
+        deleting_history: bool,
+    ) -> Result<Vec<super::TaskSecretRecord>> {
+        let (threads, tasks) = durable(self, |tx| {
+            retirement::retire_project_in(tx, project_id, deleting_history)
+        })?;
+        self.notify_secret_records(&threads);
+        Ok(tasks)
     }
 
     pub fn secrets_retire_environment(&self, environment_id: &str) -> Result<()> {

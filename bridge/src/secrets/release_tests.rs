@@ -1183,3 +1183,6 @@ fn lifecycle_metadata_survives_denial_group_cap_and_retention_without_entering_d
 
 #[path = "environment_tests.rs"]
 mod environments;
+
+#[path = "task_grant_release_tests.rs"]
+mod task_grant_release_tests;

@@ -163,3 +163,24 @@ status authorization.
 | Only current eligible launches get the separate capability. | `private_agent_stage_launch_requires_an_eligible_current_issuer_and_policy` checks Router and the closed policy. The replay and rotation test verifies a new incarnation can reconcile the same generation and the old capability fails. |
 | Commit checks the current session and registered destination. | The rotation, saved-generation, committed-membership and target tests change authority after `ready` and assert zero private records. The service revalidates both the launch snapshot and SQL agent/project facts inside the FULL writer. |
 | Closed rollout leaves the private stage ingress unavailable. | `private_agent_stage_shipping_socket_refuses_stage_and_status_before_value` sends both operations to the daemon listener and checks the fixed refusal. |
+
+## Task-origin project release (#1285, slice 8)
+
+Slice qualification is **100/100**. The public task-write gate stays closed through
+this slice. Synthetic fixtures exercise the current private release service with
+committed body and comment bindings.
+
+| Control | Evidence |
+| --- | --- |
+| Current project authority (25/25) | `task_grant_release_app_minted_workspace_worker_keeps_access_after_reassignment` and `task_grant_release_archive_restore_and_close_reopen_keep_deadline` exercise app-minted worker and coordinator authority. Workflow changes preserve the original grant and deadline. Archive denies release and restore permits a still-eligible grant. |
+| Scope before status (25/25) | `task_grant_release_only_current_project_members_with_durable_audit` denies stale sessions and durably removed members. `task_grant_release_foreign_selectors_share_fixed_denial_and_audit` verifies the fixed unavailable error and audit target for sibling and unknown selectors. `task_grant_retirement_sweeps_browser_stage_and_attached_private_grant` verifies that an unbound upload cannot release. |
+| Final writer audit and expiry (25/25) | `task_grant_release_only_current_project_members_with_durable_audit` injects an audit insert failure and verifies release fails. `task_grant_release_rechecks_expiry_at_final_audit` advances the clock after decryption and verifies the committed expiry denies the candidate. |
+| Retirement ordering and value boundary (25/25) | `task_grant_release_drops_decrypted_candidate_when_revoke_or_delete_commits_first` exercises both races between decryption and final audit. `release_and_revoke_have_one_linearization_order` covers release winning the audit transaction. The `secret_cli` integration target pins exact stdout and fixed errors. [Runtime CLI checklist](Secret%20Runtime%20CLI%20Security%20Checklist.md) |
+
+The authenticated HTTP and encrypted WebRTC refusal tests verify that the
+dispatch gate returns the fixed error with the original request ID before an
+attachment, audit fact, blob or task mutation can land. The release route
+continues to use the private launch capability and the existing CLI value
+boundary.
+
+Run `cargo test --lib -- task_grant_ task_secret_guard release_tests failed_audit_sends_only_fixed_error` and `cargo test --test secret_cli` from `bridge/`.

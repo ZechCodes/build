@@ -446,20 +446,47 @@ pub(super) fn retire_task_secret_in(
     now: i64,
     reason: &'static str,
 ) -> Result<TaskSecretRecord> {
-    attach::require_full(tx)?;
     crate::secrets::validate_text(device_user_id)?;
+    let record = required(tx, id)?;
+    let revoker = TaskSecretCreator::DeviceUser {
+        id: device_user_id.into(),
+    };
+    retire_with_actor_in(tx, record, revoker.columns(), now, reason)
+}
+
+pub(super) fn retire_task_secret_as_system_in(
+    tx: &Transaction<'_>,
+    record: TaskSecretRecord,
+    now: i64,
+    reason: &'static str,
+) -> Result<TaskSecretRecord> {
+    let actor = ActorColumns {
+        kind: "system",
+        id: "build",
+        generation: None,
+        incarnation: None,
+    };
+    retire_with_actor_in(tx, record, actor, now, reason)
+}
+
+fn retire_with_actor_in(
+    tx: &Transaction<'_>,
+    task: TaskSecretRecord,
+    actor: ActorColumns<'_>,
+    now: i64,
+    reason: &'static str,
+) -> Result<TaskSecretRecord> {
+    attach::require_full(tx)?;
     if now < 0 {
         return Err(SecretError::Invalid);
     }
-    let record = required(tx, id)?;
-    if record.record.revoked_at.is_some() {
-        return Ok(record);
+    let record = &task.record;
+    if record.revoked_at.is_some() {
+        return Ok(task);
     }
-    // Safety revokes use the effective clock even during wall-clock rollback.
-    let latest_lifecycle_at = record
-        .record
-        .attached_at
-        .unwrap_or(record.record.created_at);
+    let id = &record.context.id;
+    let latest_lifecycle_at = record.attached_at.unwrap_or(record.created_at);
+    // Retirement timestamps follow the durable clock floor, even on rollback.
     let (_, now) = super::clock_observe_in(tx, now.max(latest_lifecycle_at))?;
     let changed = tx.execute(
         "UPDATE secret_records SET revoked_at=?2,revocation_reason=?3,revision=revision+1
@@ -469,22 +496,23 @@ pub(super) fn retire_task_secret_in(
     if changed != 1 {
         return Err(SecretError::Unavailable);
     }
-    let owner: Option<(String, Option<String>)> = tx
+    let owner = binding_owner(tx, id)?;
+    let target = owner
+        .as_ref()
+        .map(|(task, comment)| (Some(task.as_str()), comment.as_deref()))
+        .unwrap_or_else(|| (StageColumns::from(&record.context.stage).task, None));
+    append_actor_audit(tx, &task, actor, reason, target, now)?;
+    required(tx, id)
+}
+
+fn binding_owner(connection: &Connection, id: &str) -> Result<Option<(String, Option<String>)>> {
+    Ok(connection
         .query_row(
             "SELECT task_id,comment_id FROM secret_task_bindings WHERE secret_id=?1",
             [id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()?;
-    let (task_id, comment_id) = owner
-        .as_ref()
-        .map(|(task_id, comment_id)| (Some(task_id.as_str()), comment_id.as_deref()))
-        .unwrap_or_else(|| (StageColumns::from(&record.record.context.stage).task, None));
-    let revoker = TaskSecretCreator::DeviceUser {
-        id: device_user_id.into(),
-    };
-    append_audit(tx, &record, &revoker, reason, task_id, comment_id, now)?;
-    required(tx, id)
+        .optional()?)
 }
 
 pub(super) fn append_audit(
@@ -496,9 +524,26 @@ pub(super) fn append_audit(
     comment_id: Option<&str>,
     now: i64,
 ) -> Result<()> {
+    append_actor_audit(
+        tx,
+        task,
+        actor.columns(),
+        outcome,
+        (task_id, comment_id),
+        now,
+    )
+}
+
+fn append_actor_audit(
+    tx: &Transaction<'_>,
+    task: &TaskSecretRecord,
+    actor: ActorColumns<'_>,
+    outcome: &str,
+    (task_id, comment_id): (Option<&str>, Option<&str>),
+    now: i64,
+) -> Result<()> {
     let context = &task.record.context;
     let stage = StageColumns::from(&context.stage);
-    let actor = actor.columns();
     let request = uuid::Uuid::new_v4().to_string();
     let changed = tx.execute(
         "INSERT INTO secret_audit(secret_id,creator,project_id,stage_kind,task_id,comment_id,

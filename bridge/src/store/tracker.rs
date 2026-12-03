@@ -485,7 +485,7 @@ impl Store {
         ) -> Result<crate::reviews::history_pins::HistoryPins, StoreError>,
         deletion: Option<&super::ProjectDeletion>,
     ) -> Result<Vec<crate::reviews::history_pins::HistoryPins>, StoreError> {
-        self.in_waiting_on_transaction_with_durability(deletion.is_some(), |tx| {
+        let (pins, retired) = self.in_waiting_on_transaction_with_durability(true, |tx| {
             if let Some(deletion)=deletion {
                 super::mutations::project_deletion::verify_history(tx,deletion)?;
                 super::task_secret_receipts::retire_project_in(tx, &deletion.plan.project_id)?;
@@ -493,7 +493,7 @@ impl Store {
             if let Some(deletion) = deletion.filter(|d| !d.plan.delete_tasks) {
                 super::delivery_intents::cancel_project(tx, project_path)?;
                 super::mutations::project_deletion::checkpoint(tx, deletion)?;
-                return Ok(vec![]);
+                return Ok((Vec::new(), Vec::new()));
             }
             // Capture endpoints before FK cascades remove their edge rows.
             let deleted = tx.prepare("SELECT id FROM tracker_tasks WHERE project_key=?1")?
@@ -528,6 +528,8 @@ impl Store {
                 pins.push(plan_pins(&review)?);
                 super::reviews::clear_tracking_expectations(tx, &review.task_id)?;
             }
+            let retired = super::secrets::retire_project_task_bindings_in(tx, project_path)
+                .map_err(super::secrets::store_error)?;
             for table in [
                 "tracker_comments",
                 "tracker_events",
@@ -571,8 +573,10 @@ impl Store {
                 deletion.pending_pins = pins.clone();
                 super::mutations::project_deletion::checkpoint(tx, &deletion)?;
             }
-            Ok(pins)
-        })
+            Ok((pins, retired))
+        })?;
+        self.writer.finish_task_secret_retirements(&retired);
+        Ok(pins)
     }
 }
 

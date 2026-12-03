@@ -1,6 +1,6 @@
 {
-  "api_version": "3.43.0",
-  "commit": "533df7d7",
+  "api_version": "3.44.0",
+  "commit": "ac1c275f",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -379,6 +379,7 @@
     "tasks.listWatched",
     "tasks.lookup",
     "tasks.read_through",
+    "tasks.relationshipProgress",
     "tasks.reopen",
     "tasks.review.act",
     "tasks.review.anchorCommit",

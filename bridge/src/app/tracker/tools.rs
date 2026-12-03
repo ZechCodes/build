@@ -75,11 +75,7 @@ impl AppState {
                 self.tracker_store()
                     .and_then(|store| self.task_read_context().mcp_tasks_list(store, &params))
             }
-            BridgeAction::TrackerGetTask { task_id } => {
-                self.scoped_task_call(&scope, task_id, json!({}), |app, params| {
-                    app.tasks_get(params)
-                })
-            }
+            BridgeAction::TrackerGetTask { task_id } => self.get_task_as_agent(&scope, task_id),
             BridgeAction::TrackerReadComment { comment_id } => {
                 self.read_comment_as_agent(&scope, comment_id)
             }
@@ -462,6 +458,18 @@ impl AppState {
         Ok(task)
     }
 
+    fn get_task_as_agent(&self, scope: &TaskScope, task_id: &str) -> Result<Value, String> {
+        let context = self.task_read_context();
+        let params = json!({"task_id":task_id});
+        self.tracker_store()?.read_task_projection(|read| {
+            let fence = context.validate_scope(read, "tasks.secretDetail", &params)?;
+            if fence.project_id() != scope.project_id {
+                return Err(format!("unknown task_id: {task_id}"));
+            }
+            context.mcp_task_detail(read, &scope.project_id, &params)
+        })
+    }
+
     /// One comment, with enough of its task to know what it is about.
     ///
     /// Scoped like every other read here: a comment on another project's task
@@ -472,17 +480,10 @@ impl AppState {
         scope: &TaskScope,
         comment_id: &str,
     ) -> Result<Value, String> {
-        let unknown = || format!("There is no comment {comment_id} on this project's tasks.");
-        let comment = self
-            .tracker_store()?
-            .load_tracker_comment(comment_id)
-            .stored()?
-            .ok_or_else(unknown)?;
-        let (project_id, task) = self.tracker_task(&comment.task_id).map_err(|_| unknown())?;
-        if project_id != scope.project_id {
-            return Err(unknown());
-        }
-        let mut read = Self::comment_read_value(&task, &comment);
+        let context = self.task_read_context();
+        let (mut read, comment, _) = self.tracker_store()?.read_task_projection(|read| {
+            context.mcp_comment(read, &scope.project_id, comment_id)
+        })?;
         self.decorate_comment_read(
             scope.actor.agent_id().unwrap_or_default(),
             &comment,

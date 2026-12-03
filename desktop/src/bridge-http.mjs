@@ -382,6 +382,8 @@ export function createBridgeHttp({
   async function request(owner, id, operationId, params = {}, options = {}) {
     const handle = handleFor(owner, id);
     if (!handle.opening) fail("not_open");
+    if (!handle.opening.transport.operation_ids.includes(operationId))
+      fail("unsupported_operation");
     const route = buildRoute(manifest, operationId, params);
     const extra = requestOptions(options);
     Object.assign(extra, events.requestHeader(handle, route.requiresEvents));

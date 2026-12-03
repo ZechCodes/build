@@ -91,6 +91,33 @@ fn read_error(error: SecretError) -> ApiError {
 }
 
 impl SecretReadService {
+    pub(in crate::app) fn task_detail(
+        &self,
+        reads: &super::read_context::ReadService,
+        sender: &CallContext,
+        frame: Frame,
+        connection: Option<ReadConnection>,
+    ) -> Value {
+        let id = frame.payload["id"].clone();
+        if let Err(error) = self.authorize(sender) {
+            return api::reply(id, Err(error));
+        }
+        let answer = reads.call(frame, connection);
+        match self.authorize(sender) {
+            Ok(_) => answer,
+            Err(error) => api::reply(id, Err(error)),
+        }
+    }
+
+    fn authorize(&self, sender: &CallContext) -> Result<&str, ApiError> {
+        if !sender.read_is_live() {
+            return Err(ApiError::unavailable("request authorization has ended"));
+        }
+        self.device
+            .as_deref()
+            .ok_or_else(|| ApiError::unavailable("secret_unavailable"))
+    }
+
     pub(in crate::app) fn call(
         &self,
         sender: &CallContext,
@@ -107,13 +134,7 @@ impl SecretReadService {
         payload: &Value,
         connection: Option<&mut ReadConnection>,
     ) -> Result<Value, ApiError> {
-        if !sender.read_is_live() {
-            return Err(ApiError::unavailable("request authorization has ended"));
-        }
-        let device = self
-            .device
-            .as_deref()
-            .ok_or_else(|| ApiError::unavailable("secret_unavailable"))?;
+        let device = self.authorize(sender)?;
         let _lease = self
             .admission
             .as_ref()

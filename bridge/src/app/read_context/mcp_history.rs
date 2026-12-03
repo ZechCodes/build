@@ -35,29 +35,7 @@ impl McpHistoryContext {
         project: &str,
         id: &str,
     ) -> Result<(Value, TaskComment, TaskReadFence), String> {
-        let unknown = || format!("There is no comment {id} on this project's tasks.");
-        let comment = transaction
-            .load_tracker_comment(id)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(unknown)?;
-        let params = serde_json::json!({"task_id":comment.task_id});
-        let fence = self
-            .0
-            .tasks
-            .validate_scope(transaction, "tasks.get", &params)
-            .map_err(|_| unknown())?;
-        if fence.project_id() != project {
-            return Err(unknown());
-        }
-        let task = transaction
-            .load_tracker_task(&comment.task_id)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(unknown)?;
-        Ok((
-            AppState::comment_read_value(&task, &comment),
-            comment,
-            fence,
-        ))
+        self.0.tasks.mcp_comment(transaction, project, id)
     }
 }
 

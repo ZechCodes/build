@@ -1225,7 +1225,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "get_task",
-                "description": "One task and its whole timeline: every comment and everything that has happened to it, oldest first. Read this before you act on a task somebody handed you — the body says what is wanted and the timeline says what has already been tried.",
+                "description": "One task and its whole timeline: every comment and everything that has happened to it, oldest first. Read this before you act on a task somebody handed you — the body says what is wanted and the timeline says what has already been tried. Attached secrets are listed as metadata. Read an eligible value privately with buildctl --env <channel> secrets get --id <secret_id>.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id },
@@ -1234,7 +1234,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "read_comment",
-                "description": "One comment on one task, by the id a notice gave you. A notice is one line and carries no comment text on purpose — this is how you read the words when you decide you care, and not reading it costs nothing. Use get_task instead when you want the whole timeline rather than the one comment.",
+                "description": "One comment on one task, by the id a notice gave you. A notice is one line and carries no comment text on purpose — this is how you read the words when you decide you care, and not reading it costs nothing. Use get_task instead when you want the whole timeline rather than the one comment. Attached secrets are listed as metadata. Read an eligible value privately with buildctl --env <channel> secrets get --id <secret_id>.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

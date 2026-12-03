@@ -23,6 +23,7 @@ mod revoke;
 pub(crate) use revoke::Revocation;
 mod schema;
 mod task;
+mod task_detail;
 mod task_upload;
 pub(crate) use agent_stage::require_current;
 pub(super) use task::authorize_task_destination;
@@ -30,6 +31,9 @@ pub use task::{
     attach_task_secrets_in, revoke_task_secret_in, stage_task_secret_in, TaskSecretClaim,
     TaskSecretCreator, TaskSecretOwner, TaskSecretRecord,
 };
+#[cfg(test)]
+pub(crate) use task_detail::testing as task_detail_testing;
+pub(crate) use task_detail::TaskSecretDescriptors;
 mod writes;
 
 pub use attach::attach_in;

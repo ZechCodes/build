@@ -723,3 +723,5 @@ async fn assert_lone_markers_http(router: &Router, session: &str, call: &WireCal
         assert_refusal(http(router, session, call, &id, params).await, &id);
     }
 }
+
+mod detail;

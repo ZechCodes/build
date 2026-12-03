@@ -241,3 +241,39 @@ that refusal while preserving the dedicated SQL and observation lanes.
 The focused Rust runs passed 49 tests with zero failures or ignored tests.
 The HTTP manifest check verified all 172 routes. The Rust Semgrep scan
 reported zero findings.
+
+## Bounded task detail and agent discovery (#1286, slice 9)
+
+**Scoped score 100/100.** Each control earns 10 points. The evidence covers frozen descriptors on the
+authorized read surfaces and the pre-consumer wire release.
+
+| # | Control | Targeted evidence |
+|---|---|---|
+| 1 | An authenticated opening can read the same task detail on HTTP and WebRTC. The ordinary context-less dispatch refuses it. | `task_secret_detail_routes_keep_legacy_get_path_only_and_page_on_both_carriers`, `task_secret_detail_mcp_sql_and_fallback_share_only_the_callers_project` |
+| 2 | The projection matches exact project, task and comment ownership. Both MCP adapters deny a foreign caller before descriptor hydration. | `task_secret_detail_mcp_sql_and_fallback_share_only_the_callers_project` |
+| 3 | Body and comment owners carry only the frozen descriptor fields. An empty array records coverage on an owner with no bindings. Events carry their ordinary timeline shape. | Carrier detail regression, `tasks.secretDetail.json`, both API contract suites |
+| 4 | Page size is bounded and before and anchor are mutually exclusive. An older anchor returns its binding, and an invalid cursor or anchor yields a refusal. | Carrier detail regression and existing task-timeline cursor regressions |
+| 5 | An indexed batch seeks only the body and selected comment candidates. Unique ordinals limit each owner to ten rows. Each descriptor is capped at 1 KiB. Added bytes consume the 256 KiB page budget, and the serialized detail is capped at 1 MiB. | `task_secret_detail_batches_bounded_seeks_and_charges_descriptors_to_page_bytes` |
+| 6 | Legacy detail and task lists and sync projections omit descriptor coverage. Task notices and web push keep their existing payload format. | MCP scoped read regression, `a_comment_notice_names_the_comment_and_carries_none_of_it`, `a_comment_pushes_the_task_title_and_the_first_line_said` |
+| 7 | Authenticated MCP reads expose frozen IDs in the writer-backed fallback and the independent SQL lane. The SQL lane answers with the mutation turns held. Value release stays on the private runtime command. | MCP scoped read regression, `pi_extension` and `dev_channel` |
+| 8 | Legacy GET permits only path selectors. The named POST checks path/body agreement, caps its HTTP request at 8 KiB and accepts page selectors in the body. Both generated and desktop manifests have 173 operations. | Carrier detail regression, manifest generator check, both manifest suites and HTTP coverage |
+| 9 | The 3.44 opening retains its baseline inventory. The 3.45 greeting adds the read method. Task attachment writes retain their separate feature gate. SPA and desktop each admit older openings and reject a missing baseline operation. | `task_secret_detail_is_an_additive_read_without_the_write_capability`, SPA API and opening tests, native desktop opening tests |
+| 10 | Detail uses read authority and SQL credits. Its dispatch and settlement leave the SPA task mutation epoch and pending count unchanged. | API effect registry, `sessionSqlReads.test.js`, `taskMutationFence.test.js` |
+
+The generated and packaged resource manifest SHA-256 is
+`d7559397ea11269248becadcdf6d08f5d73a098786fea39e3a9e304bb5414b83`.
+
+
+Verification on the branch rebased onto `ac1c275f` finished with exit code 0
+for each recorded run. The three new detail tests passed. The focused bridge
+regressions passed 89 tests with three scheduled timing cases ignored. The
+integration runs passed 79 API contracts, six HTTP manifest contracts, two
+complexity ratchets, 26 `pi_extension` cases and 25 `dev_channel` cases.
+The Pi runs exercised the Cargo-built MCP stdio adapter. Clippy and Rust
+formatting passed.
+
+The focused SPA runs passed 331 tests, including the landed task-secret
+dispatch gate. Desktop and HTTP coverage passed 56 tests. The HTTP generator
+reported 173 current routes, and the desktop artifact matched byte for byte.
+The pinned Pi JavaScript fixtures passed 46 cases and type checking. The
+changed-source ESLint, Semgrep and Gitleaks checks passed.

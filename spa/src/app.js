@@ -25,9 +25,10 @@ import { routeChanged } from "./core/cacheSync.js";
 import { canAnswer, contextFor, deviceContextIdentity, onDeviceStateChanged, resetDeviceContexts } from "./core/deviceContexts.js";
 import { notifyNavigationCommitted } from "./core/navigationLifetime.js";
 import { isProjectSettings } from "./core/projectSettingsRoute.js";
+import { routeProjectKey } from "./core/deviceKey.js";
 import {
   focusProjectSettingsHeading, focusProjectSettingsSection, restoreProjectSettingsTrigger,
-  sameProjectSettings, writeProjectSettingsHistory,
+  leaveProjectSettings, projectSettingsOrigin, projectSettingsReturn, sameProjectSettings, writeProjectSettingsHistory,
 } from "./core/projectSettingsHistory.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
 export { App } from "./appState.js";
@@ -77,6 +78,7 @@ export function resetApplication() {
   if (isProjectSettings(mountedRoute)) unmountView();
   trackBridgeUpdateDevices([]);
   settingsReturnRoute = { name: "inbox" };
+  deletedProjects.clear();
   modalDispose?.();
   modalDispose = null;
   mountedRoute = null;
@@ -157,15 +159,15 @@ function standOn(route) {
   return hashFromRoute(route);
 }
 
-function applyRoute(route, { newEntry = false, automaticReviewOpening = false } = {}) {
+function applyRoute(route, { newEntry = false, automaticReviewOpening = false, trigger } = {}) {
+  route = survivingRoute(route);
   App.routeLeaveGuard = null;
   notifyNavigationCommitted();
   const previous = App.route;
+  rememberSettingsBackground(previous, route);
   const hash = standOn(route);
   if (isProjectSettings(route)) {
-    writeProjectSettingsHistory(previous, route, hash);
-    acceptedHash = null;
-    renderProjectSettingsNavigation();
+    acceptProjectSettings(previous, route, hash, trigger);
     return;
   }
   // Promotion from a workspace task to its default review keeps the current
@@ -189,7 +191,16 @@ function applyRoute(route, { newEntry = false, automaticReviewOpening = false } 
   }
 }
 
-function renderProjectSettingsNavigation() {
+function rememberSettingsBackground(previous, next) {
+  // A page can change faces and sources without remounting. Save where it is
+  // now so a returned settings panel closes onto the last selected place.
+  if (mountedRoute && isSettingsRoute(next) && !isSettingsRoute(previous)) settingsReturnRoute = previous;
+}
+
+function acceptProjectSettings(previous, route, hash, trigger) {
+  const backgroundHash = isSettingsRoute(previous) ? hashFromRoute(settingsReturnRoute) : undefined;
+  writeProjectSettingsHistory(previous, route, hash, { trigger, backgroundHash });
+  acceptedHash = null;
   const standing = App.route;
   queueMicrotask(() => {
     if (App.gated || App.route !== standing) return;
@@ -216,16 +227,17 @@ export function go(route, options) {
   });
 }
 
-// Account and device settings open over the standing page. Give them a
-// surviving background when their old project has just been deleted.
+// A deleted project may still be named by a Back or Forward entry, including
+// the page underneath an Account or Device settings panel.
+const deletedProjects = new Set();
+const survivingRoute = route => deletedProjects.has(routeProjectKey(route)) ? { name: "inbox" } : route;
+
 export function returnAfterProjectDeletion(route) {
-  return go(route, {
-    beforeCommit: () => {
-      if (!isSettingsRoute(route)) return;
-      App.route = { name: "inbox" };
-      render();
-    },
-  });
+  deletedProjects.add(routeProjectKey(route));
+  if (survivingRoute(App.route) === App.route) return;
+  const origin = routeFromHash(projectSettingsOrigin());
+  if (survivingRoute(origin) === origin && leaveProjectSettings()) return;
+  return go({ name: "inbox" });
 }
 
 /**
@@ -259,7 +271,9 @@ function readRoute() {
     askToOpenLinkedAgent();
     history.replaceState(null, "", hash);
   }
-  const route = routeFromHash(hash);
+  const requested = routeFromHash(hash);
+  const route = survivingRoute(requested);
+  if (route !== requested) history.replaceState(null, "", hashFromRoute(route));
   const settings = route.name === "resolve" ? route.route : route;
   if (isProjectSettings(settings) && settings.section) {
     const canonical = hashFromRoute(settings);
@@ -324,7 +338,7 @@ async function renderHashChange(previous) {
     if (route.section) focusProjectSettingsHeading();
     else focusProjectSettingsSection(previous.section);
   }
-  else if (!isProjectSettings(route)) restoreProjectSettingsTrigger(hash);
+  else if (!isProjectSettings(route) && !isSettingsRoute(route)) restoreProjectSettingsTrigger();
 }
 
 function followRouteLink(event) {
@@ -335,7 +349,7 @@ function followRouteLink(event) {
   if (!hash) return;
   event.preventDefault();
   const route = routeFromHash(hash);
-  void go(isProjectSettings(route.route) ? route.route : route);
+  void go(isProjectSettings(route.route) ? route.route : route, { trigger: link });
 }
 
 function routeLinkHash(link) {
@@ -452,14 +466,17 @@ function sameRoute(a, b) {
  * somewhere real, and the frame behind the scrim is never bare.
  */
 function openSettingsOver() {
-  if (!mountedRoute) {
+  if (modalDispose) return; // already open — the modal owns which section shows
+  const returned = projectSettingsReturn();
+  const background = returned?.backgroundHash ? routeFromHash(returned.backgroundHash) : settingsReturnRoute;
+  const surviving = survivingRoute(background);
+  if (!mountedRoute || surviving !== background || (returned?.backgroundHash && !sameRoute(mountedRoute, surviving))) {
     const opened = App.route;
-    App.route = settingsReturnRoute;
+    App.route = surviving;
     renderPage();
     App.route = opened;
   }
-  if (modalDispose) return; // already open — the modal owns which section shows
-  modalDispose = renderSettingsModal(settingsReturnRoute);
+  modalDispose = renderSettingsModal(settingsReturnRoute, { returnTriggerId: returned?.id });
 }
 
 /** Shut the modal, and say whether there was one. */
@@ -542,7 +559,11 @@ function renderPage() {
   $("#root").className = "";
   mountedRoute = { ...App.route };
   mountedIdentity = deviceContextIdentity(App.route.deviceId);
-  const mounted = (VIEWS[App.route.name] || renderInbox)();
+  const route = App.route;
+  const standing = mountedRoute;
+  const mounted = (VIEWS[route.name] || renderInbox)({
+    isCurrent: () => mountedRoute === standing && (App.route === route || isSettingsRoute(App.route)),
+  });
   disposeFocus = mountFocusMemory($("#root"), hashFromRoute(App.route), {
     deviceId: App.route.deviceId || "",
     entityId: App.route.workspaceId || App.route.branchId || App.route.projectId || App.route.id || "",

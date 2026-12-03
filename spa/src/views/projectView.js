@@ -476,9 +476,10 @@ function openWorkspace(state, workspaceKey) {
   if (row?.route) go(row.route);
 }
 
-export async function renderProject() {
+export async function renderProject({ isCurrent } = {}) {
   const root = $("#root");
   const route = App.route;
+  const current = isCurrent ?? (() => App.route === route);
   const context = surfaceContext(route);
   void rememberProjectRailRoute(route);
   // The surface paints what the records hold of this machine whether or not it
@@ -491,7 +492,7 @@ export async function renderProject() {
   }
   if (isProjectSettings(route)) return renderProjectSettings(root, route, context);
   const projectSources = await readProjectFilesSupport(context.deviceId);
-  if (App.route !== route || !context.active()) return;
+  if (!current() || !context.active()) return;
   root.className = "surface";
   const state = {
     route, context, disposed: false, selection: shellSelection(),

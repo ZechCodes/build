@@ -7,7 +7,6 @@ vi.mock("../src/devices.js", () => ({ readCachedDevices: async () => state.devic
 vi.mock("../src/core/inboxDevices.js", () => ({ deviceCall: id => (...args) => state.calls.get(id)(...args) }));
 vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: vi.fn() }));
 vi.mock("../src/sheets/newRepo.js", () => ({ openNewRepo: vi.fn() }));
-vi.mock("../src/sheets/projectSettings.js", () => ({ openProjectSettings: vi.fn() }));
 vi.mock("../src/core/changeEvents.js", () => ({ bridgeCapabilities: id => ({ environments: { list: state.support.get(id), archive: true, projectRename: true, environmentRename: true, deleteEnvironment: true } }),
   onBridgeGreeted: fn => { state.greetings.add(fn); return () => state.greetings.delete(fn); } }));
 vi.mock("../src/core/scopedSyncRuntime.js", () => ({ deviceScopedSyncOwns: () => state.deviceOwned, wakeScopedSync: vi.fn(async () => []) }));
@@ -15,7 +14,6 @@ const confirmDelete = vi.hoisted(() => vi.fn());
 vi.mock("../src/core/confirm.js", () => ({ confirmAction: (...args) => confirmDelete(...args) }));
 import { readUiRecord, wipeUiRecords } from "../src/core/localUiStore.js";
 import { renderEnvironmentsSettings } from "../src/views/environmentsSettings.js";
-import { openProjectSettings } from "../src/sheets/projectSettings.js";
 import { readCached, writeCached, wipeCache } from "../src/core/localCache.js";
 import { routeFromHash, hashFromRoute } from "../src/core/router.js";
 const address = (deviceId, kind) => ({ deviceId, entityId: "", kind });
@@ -52,8 +50,8 @@ it("paints read-only cached cards per device while pulls are outstanding", async
   for (const text of ["Laptop", "Desktop", "/work/source", "2 sources · 1 projects · 2 workspaces", "+1 folders", "2 workspaces · 3 open tasks", "2 workspaces · 7 tasks"]) expect(document.body.textContent).toContain(text);
   expect(document.body.textContent).not.toMatch(/loading…|Resume|New environment|New project/);
   expect([...document.querySelectorAll("[data-environment-project]")].every(button => button.textContent === "Settings…")).toBe(true);
-  document.querySelector('[data-environments-device="desktop"] button').click();
-  expect(openProjectSettings).toHaveBeenCalledWith("proj-1", expect.objectContaining({ deviceId: "desktop", callRpc: expect.any(Function) }));
+  const settings = document.querySelector('[data-environments-device="desktop"] a[data-environment-project]');
+  expect(settings.getAttribute("href")).toBe("#/device/desktop/project/proj-1/settings");
 });
 it("shows empty devices and environments without projects without Resume", async () => {
   await seed("laptop", [], []); await seed("desktop", [{ ...environment(), project_ids: [] }], []);
@@ -86,8 +84,9 @@ it("shows old-bridge projects and settings without requesting environment.list",
   await seed("laptop", [], [project], false); await seed("desktop", [], [], false);
   await mount();
   await vi.waitFor(() => expect(document.body.textContent).toContain("Projects (this device needs an update to use environments)"));
-  expect(document.body.textContent).toContain("Release"); document.querySelector("button").click();
-  expect(openProjectSettings).toHaveBeenCalledWith("proj-1", expect.objectContaining({ deviceId: "laptop" }));
+  expect(document.body.textContent).toContain("Release");
+  const settings = document.querySelector('a[data-environment-project]');
+  expect(settings.getAttribute("href")).toBe("#/device/laptop/project/proj-1/settings");
   expect(state.calls.get("laptop").mock.calls.map(([method]) => method)).not.toContain("environment.list");
 });
 it("pulls each device's lists independently into cache", async () => {

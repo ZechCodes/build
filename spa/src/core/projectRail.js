@@ -14,24 +14,8 @@
 import { PROJECT_TABS, paintDirectoryRail, releaseDirectoryRail } from "./directoryRail.js";
 import { followProjectTasksUnread } from "./projectTasksUnread.js";
 import { followProjectTaskCounts } from "./taskCountReaderRuntime.js";
-import { PROJECT_SETTINGS } from "./projectSettingsRoute.js";
+import { PROJECT_SETTINGS, projectSettingsRoute } from "./projectSettingsRoute.js";
 import { projectSettingsLabel } from "./text.js";
-import { refreshFeed } from "./taskFeed.js";
-import { openProjectSettings } from "../sheets/projectSettings.js";
-
-/** The cog's sheet, on the project the route names and the machine it is on.
- *  A deleted project has no page left to stand on, so the reader is put back
- *  on the inbox and the feed is told to catch up. */
-export function openRouteProjectSettings(route, context, { navigate }) {
-  openProjectSettings(route.projectId, {
-    callRpc: context.rpc,
-    deviceId: context.deviceId,
-    onDeleted: async () => {
-      navigate({ name: "inbox" });
-      await refreshFeed(context.deviceId);
-    },
-  });
-}
 
 /**
  * mountProjectRail(host, { route, context, onSelect, navigate }) — the rail for
@@ -40,7 +24,10 @@ export function openRouteProjectSettings(route, context, { navigate }) {
  * marked and says the Tasks count on the cell it drew.
  */
 export function mountProjectRail(host, { route, context, onSelect, navigate }) {
-  const settings = { onOpen: () => openRouteProjectSettings(route, context, { navigate }), label: projectSettingsLabel };
+  const settings = {
+    onOpen: trigger => navigate(projectSettingsRoute(route.deviceId, route.projectId), { trigger }),
+    label: projectSettingsLabel,
+  };
   const tasks = followProjectTasksUnread(() => sayCount());
 
   function sayCount() {

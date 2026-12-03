@@ -25,7 +25,7 @@ export function isSettingsRoute(route) {
  * claiming `App.viewDispose`: that slot belongs to the page underneath, which
  * never went away and must not be torn down by a modal opening over it.
  */
-export function renderSettingsModal(returnRoute = { name: "inbox" }) {
+export function renderSettingsModal(returnRoute = { name: "inbox" }, { returnTriggerId } = {}) {
   const previousFocus = document.activeElement;
   const background = document.querySelector("#shell") || document.querySelector("#root");
   const wasInert = background.inert;
@@ -152,6 +152,7 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }) {
   const unsubscribeState = onDeviceStateChanged(paintSidebar);
   const unsubscribeDevices = onDevicesChanged(paintSidebar);
   const unsubscribeUpdates = onBridgeUpdatesChanged(paintSidebar);
+  const stopReturningFocus = restoreProjectRowFocus(scrim, returnTriggerId);
   void readCachedDevices();
   const dispose = () => {
     generation += 1;
@@ -159,6 +160,7 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }) {
     unsubscribeState();
     unsubscribeDevices();
     unsubscribeUpdates();
+    stopReturningFocus?.();
     document.removeEventListener("keydown", onKeydown, true);
     background.inert = wasInert;
     document.body.classList.remove("settings-open");
@@ -168,6 +170,24 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }) {
   void select(selected);
   scrim.querySelector("[data-settings-close]").focus();
   return dispose;
+}
+
+// The returned panel reads its rows asynchronously. Restore the row once it
+// exists, provided focus is still on the modal's initial close control.
+function restoreProjectRowFocus(scrim, id) {
+  if (!id) return;
+  const close = scrim.querySelector("[data-settings-close]");
+  const observer = new MutationObserver(() => {
+    if (document.activeElement !== close) return observer.disconnect();
+    const trigger = document.getElementById(id);
+    if (!scrim.contains(trigger)) return;
+    const archived = trigger.closest("details");
+    if (archived) archived.open = true;
+    trigger.focus();
+    observer.disconnect();
+  });
+  observer.observe(scrim, { childList: true, subtree: true });
+  return () => observer.disconnect();
 }
 
 function trapFocus(container, event) {

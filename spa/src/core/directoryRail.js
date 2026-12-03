@@ -180,7 +180,7 @@ export function paintDirectoryRail(host, { tabs = DIRECTORY_TABS, active, onSele
   if (sidebar) wireSidebarToggle(host, storage);
   if (keyboardCell) host.querySelector(keyboardCell)?.focus();
   const cog = host.querySelector("[data-rail-settings]");
-  if (cog) cog.onclick = () => settings.onOpen();
+  if (cog) cog.onclick = event => settings.onOpen(event.currentTarget);
   wireFaces(host, onSelect);
 }
 

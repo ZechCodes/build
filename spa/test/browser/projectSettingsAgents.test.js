@@ -264,6 +264,9 @@ it("confirms counts outside the retained frame, retries after reopening, and rem
       return { lists: values.map(record => record?.value.map(row => row.project_id)), members: env.value[0].project_ids,
         target: target?.value ?? null, sibling: sibling.value.name, otherDevice: otherDevice.value[0].project_id };
     }, address)).toEqual({ lists: [["sibling"], ["sibling"], ["sibling"]], members: ["sibling"], target: null, sibling: "Sibling", otherDevice: "p" });
+    await page.goBack();
+    await page.waitForFunction(() => location.hash === "#/inbox" && window.__layoutModules.app.App.route.name === "inbox");
+
   }, { width: 390, height: 700 });
 }, 30_000);
 
@@ -304,4 +307,37 @@ it("dismisses confirmation on navigation and returns successful deletion to the 
     await page.getByRole("button", { name: "Close settings" }).click();
     await page.waitForFunction(() => location.hash === "#/inbox");
   }, { width: 390, height: 700 });
+}, 30_000);
+
+it("returns a deletion to Account Environments and closes it over Inbox when its background project was deleted", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountSettings(page, basePath, projectTask);
+    await page.evaluate(async address => {
+      const { app, cache } = window.__layoutModules;
+      const support = { ...window.__layoutModules.events.bridgeCapabilities(address.deviceId).environments, list: true };
+      await cache.writeCached({ deviceId: address.deviceId, entityId: "", kind: "environment-support" }, support);
+      await app.go({ name: "account", page: "environments" });
+    }, address);
+    const member = page.locator('[data-environments-device="flow-device"] [data-environment-project="p"]');
+    await member.click();
+    const section = page.getByRole("link", { name: "Project lifecycle" });
+    await section.click();
+    await page.getByRole("button", { name: "Delete project…" }).click();
+    await page.getByRole("button", { name: "Delete project, tasks and workspaces" }).click();
+    await writeCount(page, 1);
+    await page.evaluate(() => {
+      window.__deletedProject = true;
+      window.__finishSettingsWrite.resolve({ project_id: "p", deleted: true });
+    });
+
+    await page.waitForFunction(() => location.hash === "#/account/environments");
+    const modal = page.getByRole("dialog", { name: "Settings" });
+    await modal.locator('[data-environments-device="flow-device"] [data-environment-project="sibling"]').waitFor();
+    expect(await member.count()).toBe(0);
+    await expect.poll(() => modal.getByRole("button", { name: "Close settings" }).evaluate(node => node === document.activeElement)).toBe(true);
+    await modal.getByRole("button", { name: "Close settings" }).click();
+    await page.waitForFunction(() => location.hash === "#/inbox");
+    await page.goForward();
+    await page.waitForFunction(() => location.hash === "#/inbox" && window.__layoutModules.app.App.route.name === "inbox");
+  }, { width: 1280, height: 800 });
 }, 30_000);

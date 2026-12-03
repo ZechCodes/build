@@ -265,3 +265,11 @@ describe("resolveLegacyRoute for a project with no device named", () => {
     expect(resolveLegacyRoute(parked, feed, policy)).toEqual({ ...parked.route, deviceId: "dev-b" });
   });
 });
+
+it("resolves a device-less settings section against the chosen copy of a project", () => {
+  const ref = routeFromHash("#/project/p1/settings/agent-defaults?agent=agent%2F1");
+  const projects = ["one", "two"].map(deviceId => ({ project_id: "p1", deviceId }));
+  expect(resolveLegacyRoute(ref, { projects }, { homeDeviceId: "two" })).toEqual({
+    name: "project", projectId: "p1", tab: "settings", section: "agent-defaults", deviceId: "two", agent: "agent/1",
+  });
+});

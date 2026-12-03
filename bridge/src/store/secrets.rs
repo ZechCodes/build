@@ -40,6 +40,7 @@ pub(crate) use task_detail::TaskSecretDescriptors;
 mod writes;
 
 pub use attach::attach_in;
+pub(crate) use retirement::ProjectTaskRetirement;
 pub(super) use retirement::{
     retire_agent_in, retire_conversation_in, retire_owner_in, retire_project_in,
     retire_project_task_bindings_in,

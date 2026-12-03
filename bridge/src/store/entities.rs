@@ -984,8 +984,12 @@ impl Store {
     /// until then a failed multi-step deletion can leave the project alive.
     pub fn clear_retained_project_messages(&self, project_id: &str) -> Result<(), StoreError> {
         let (threads, tasks) = self.writer.durable_transaction(|tx| {
-            let retired = super::secrets::retire_project_in(tx, project_id, false)
-                .map_err(super::secrets::store_error)?;
+            let retired = super::secrets::retire_project_in(
+                tx,
+                project_id,
+                super::secrets::ProjectTaskRetirement::All,
+            )
+            .map_err(super::secrets::store_error)?;
             tx.execute(
                 "DELETE FROM inbox_retained_messages WHERE project_id = ?1",
                 [project_id],

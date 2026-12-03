@@ -510,7 +510,11 @@ impl ReadContext {
         &self,
         caller: &crate::secrets::SecretCaller,
     ) -> bool {
-        if self.deleting_project {
+        if self.deleting_project
+            || self.deletion_addresses.contains(&caller.project_id)
+            || self.deletion_addresses.contains(&caller.owner_id)
+            || self.deletion_addresses.contains(&caller.canonical_owner_id)
+        {
             return false;
         }
         let address = IssuedCodingAddress {

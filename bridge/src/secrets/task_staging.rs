@@ -84,6 +84,7 @@ impl SecretService {
         self.inner
             .writer
             .stage_task_upload(&staged, project_key, caller)?;
+        // Initialize the stage's monotonic expiry deadline at creation.
         state.expired(&staged.record, &observation);
         Ok(staged)
     }

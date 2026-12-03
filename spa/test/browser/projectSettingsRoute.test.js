@@ -83,7 +83,7 @@ it("paints cached General under a held refresh and retains the live input, scrol
       const { cache } = window.__layoutModules;
       return (await cache.readCached(address)).value.name;
     }, address)).toBe("Renamed elsewhere");
-  }, { viewport: { width: 1280, height: 800 } });
+  }, { width: 1280, height: 800 });
 }, 30_000);
 
 it("opens a narrow section index, focuses detail, and returns to the exact caller and trigger", async () => {
@@ -111,8 +111,8 @@ it("opens a narrow section index, focuses detail, and returns to the exact calle
     expect(await general.evaluate(node => node === document.activeElement)).toBe(true);
     await page.getByRole("navigation", { name: "Project breadcrumb" }).getByRole("link", { name: "Cached Build" }).click();
     await page.waitForFunction(hash => location.hash === hash, origin);
-    expect(await trigger.evaluate(node => node === document.activeElement)).toBe(true);
-  }, { viewport: { width: 390, height: 700 } });
+    await page.waitForFunction(() => document.activeElement?.id === "settings-trigger");
+  }, { width: 390, height: 700 });
 }, 30_000);
 
 it("opens a direct narrow section and gives it a project breadcrumb and an index return", async () => {
@@ -127,5 +127,61 @@ it("opens a direct narrow section and gives it a project breadcrumb and an index
     await page.evaluate(hash => { location.hash = `${hash}/unknown`; }, settings);
     await page.getByRole("heading", { name: "General", level: 1 }).waitFor();
     expect(await page.evaluate(() => location.hash)).toBe(`${settings}/general`);
-  }, { viewport: { width: 390, height: 700 } });
+  }, { width: 390, height: 700 });
+}, 30_000);
+
+it("saves the canonical project name on the routed device and restores focus from its environment sheet", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await seedSettings(page, basePath, `${settings}/general`);
+    await page.evaluate(async () => {
+      const call = window.__flowCall;
+      window.__flowCall = async (deviceId, method, params) => {
+        if (method === "session.hello") {
+          const greeting = await call(deviceId, method, params);
+          return { ...greeting, capabilities: [...greeting.capabilities, "projects.rename"] };
+        }
+        if (method === "project.rename") {
+          window.__renameParams = { deviceId, ...params };
+          return { project_id: params.project_id, name: params.name };
+        }
+        return call(deviceId, method, params);
+      };
+      await window.__flowGreet();
+      document.body.insertAdjacentHTML("beforeend", '<div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>');
+    });
+    await page.getByLabel("Project name").fill("  Renamed Build  ");
+    await page.getByRole("button", { name: "Save name" }).click();
+    const breadcrumb = page.getByRole("navigation", { name: "Project breadcrumb" });
+    await breadcrumb.getByRole("link", { name: "Renamed Build" }).waitFor();
+    expect(await page.getByLabel("Project name").inputValue()).toBe("Renamed Build");
+    expect(await page.evaluate(() => window.__renameParams)).toEqual({
+      deviceId: "flow-device", project_id: "p", name: "Renamed Build",
+    });
+    const environment = page.getByRole("button", { name: "Cached Build environment" });
+    await environment.click();
+    await page.getByRole("heading", { name: "Environment settings" }).waitFor();
+    await page.locator("#esclose").click();
+    await page.waitForFunction(() => document.activeElement?.hasAttribute("data-settings-environment"));
+    expect(await page.evaluate(() => location.hash)).toBe(`${settings}/general`);
+  });
+}, 30_000);
+
+it("returns with browser Back to an anchored project task in the same project shell", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const task = "#/device/flow-device/project/p/tasks/task-7/c/comment-2";
+    await seedSettings(page, basePath, task);
+    await page.evaluate(hash => {
+      window.__settingsShell = document.querySelector(".rail-strip");
+      document.querySelector("#toolbar").insertAdjacentHTML("beforeend", `<a id="settings-trigger" href="${hash}/general">Open project settings</a>`);
+    }, settings);
+    await page.getByRole("link", { name: "Open project settings" }).click();
+    await page.getByRole("heading", { name: "General", level: 1 }).waitFor();
+    expect(await page.evaluate(() => window.__settingsShell === document.querySelector(".rail-strip"))).toBe(true);
+    await page.goBack();
+    await page.waitForFunction(() => document.activeElement?.id === "settings-trigger");
+    expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({
+      name: "trackerTask", taskId: "task-7", commentId: "comment-2", deviceId: "flow-device",
+    });
+    expect(await page.evaluate(() => location.hash)).toBe(task);
+  });
 }, 30_000);

@@ -42,6 +42,8 @@ import { mountNavigationVisits } from "./navigationVisits.js";
 import { followNavigationTaskUnread } from "./navigationTaskUnread.js";
 import { setInboxCollapsed } from "./inboxShell.js";
 import { navigationSelectionTarget, projectReturnTarget } from "./navigationRoutes.js";
+import { leaveProjectSettings } from "./projectSettingsHistory.js";
+import { isProjectSettings } from "./projectSettingsRoute.js";
 import { hashFromRoute, routeFromHash } from "./router.js";
 import { mountMeasuredHeight } from "./measuredInset.js";
 import { taskAddress } from "./trackerCache.js";
@@ -456,7 +458,7 @@ async function openProjectPage(project = returnProject(), { newEntry = false } =
   const target = await projectReturnTarget(project, { route: standing, currentHash: currentHash() });
   if (App.route !== standing || target.current) return;
   if (newEntry) void navigateDestination(target.route, { kind: "project", key: deviceKey(project.deviceId, project.id) });
-  else go(target.route);
+  else if (!isProjectSettings(standing) || !leaveProjectSettings()) go(target.route);
 }
 
 // ---- the menu each selector opens -------------------------------------------

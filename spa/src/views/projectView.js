@@ -17,6 +17,8 @@ import { mountDeviceNotice, mountDeviceStrip } from "../core/deviceNotice.js";
 import { clearToolbarVerb, setToolbarVerb } from "../core/toolbar.js";
 import { openCreateWorkspaceWizard } from "../core/createWorkspaceWizard.js";
 import { mountProjectChanges } from "./projectChanges.js";
+import { renderProjectSettings } from "./projectSettingsPage.js";
+import { isProjectSettings } from "../core/projectSettingsRoute.js";
 import { renderFilesTab } from "./files.js";
 import { rememberProjectRailRoute } from "../core/projectRailState.js";
 import { projectFilesRoots } from "../core/filesRoots.js";
@@ -37,7 +39,6 @@ import { readWorkspaceSizeSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/w
 import { ICON_PLUS } from "../core/icons.js";
 import { routeProjectKey } from "../core/deviceKey.js";
 import { mountTasksPane } from "../core/trackerTasksPane.js";
-import { hashFromRoute } from "../core/router.js";
 import { statusDotHtml } from "../core/inboxStatusDot.js";
 import "../styles/tasks.css";
 import "../styles/surfaces.css";
@@ -252,10 +253,9 @@ function writeTabHash(state) {
   // out (core/router.js `projectTabPath`).
   const route = { ...state.route, tab: state.tab, view: state.view };
   if (state.tab === CHANGES_TAB) Object.assign(route, state.changesRoute);
-  App.route = route;
   state.route = route;
+  markRoute(route, { preserveHash: true });
   void rememberProjectRailRoute(route);
-  history.replaceState(null, "", hashFromRoute(route));
 }
 
 /** The cached project's folders, always narrowed to the route's machine. */
@@ -275,7 +275,7 @@ function markFile(state, path, sourceId) {
   const same = state.route.file === path && (!state.route.sourceId || state.route.sourceId === sourceId);
   state.route = { ...state.route, tab: FILES_TAB, file: path, sourceId,
     line: same ? state.route.line : undefined };
-  markRoute(state.route);
+  markRoute(state.route, { preserveHash: true });
   void rememberProjectRailRoute(state.route);
 }
 
@@ -486,6 +486,7 @@ export async function renderProject() {
     mountDeviceNotice(root, route.deviceId);
     return;
   }
+  if (isProjectSettings(route)) return renderProjectSettings(root, route, context);
   const projectSources = await readProjectFilesSupport(context.deviceId);
   if (App.route !== route || !context.active()) return;
   root.className = "surface";

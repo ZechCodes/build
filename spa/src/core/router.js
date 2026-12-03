@@ -4,6 +4,7 @@
 //   #/project/<projectId>[?view=list|board]     — the project: its task tracker
 //   #/project/<projectId>/changes[?source=<id>&commit=<sha>] — original-source Git
 //   #/project/<projectId>/files[?source=<id>&path=<path>&line=<n>] — original-source files
+//   #/project/<projectId>/settings[/<section>] — project settings
 //   #/project/<projectId>/workspaces            — the project: its named children
 //   #/project/<projectId>/tasks[?view=board]    — an alias for the tracker
 //   #/project/<projectId>/tasks/<taskId>[/c/<commentId>]
@@ -29,6 +30,7 @@
 //
 // Pure mapping both ways; the app shell owns the hashchange listener.
 
+import { PROJECT_SETTINGS, isProjectSettings, projectSettingsSection } from "./projectSettingsRoute.js";
 import { currentId } from "./renamedIds.js";
 import { parseReviewRoute, reviewRoutePath, reviewRouteQuery } from "./taskReviewSelection.js";
 
@@ -398,11 +400,19 @@ function insideProject(projectId, parts) {
   if (collection === "workspace") return workspaceRoute(projectId, [id, ...tail]);
   if (collection === "branch") return branchRoute(projectId, id ? [id, ...tail] : []);
   if (isTasksSegment(collection)) return trackerRoute(projectId, id, tail);
-  if (collection === WORKSPACES_TAB) return projectPage(projectId, WORKSPACES_TAB);
+  const face = extraProjectFace(projectId, collection, id);
+  if (face) return face;
   if (!id) return projectSurface(projectId, collection);
   if (collection === LEGACY_PLAN_COLLECTION || collection === "plan") return taskRoute(projectId, id, tail);
   const kind = LEGACY_ID_COLLECTIONS[collection];
   return kind ? resolveRoute(kind, { projectId, id, tabSegment: tail[0] }) : projectSurface(projectId, collection);
+}
+
+function extraProjectFace(projectId, collection, section) {
+  if (collection === WORKSPACES_TAB) return projectPage(projectId, WORKSPACES_TAB);
+  if (collection !== PROJECT_SETTINGS) return null;
+  const route = projectPage(projectId, PROJECT_SETTINGS);
+  return section ? { ...route, section: projectSettingsSection(section) } : route;
 }
 
 // eslint-disable-next-line complexity -- ratchet: surfaceFromSegments is at 19, cap 10 — reduce it, then drop this line
@@ -474,7 +484,10 @@ const tasksViewPairs = (route, standing = TASKS_TAB) => {
 
 /// Tasks is the project default and writes no path. The checkout faces and
 /// the named-child collection write their own names.
-const projectTabPath = (route) => ([WORKSPACES_TAB, ...BRANCH_TABS].includes(route.tab) ? `/${route.tab}` : "");
+function projectTabPath(route) {
+  if (isProjectSettings(route)) return route.section ? `/settings/${projectSettingsSection(route.section)}` : "/settings";
+  return [WORKSPACES_TAB, ...BRANCH_TABS].includes(route.tab) ? `/${route.tab}` : "";
+}
 
 function projectPlacePairs(route) {
   if (!BRANCH_TABS.has(route.tab)) return [];

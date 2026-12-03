@@ -44,7 +44,7 @@ function sharedSourceNote(source, environmentId, projects) {
   return users.length ? `<p class="dim">${esc(users.map(name => `also used by ${name}`).join(" · "))}</p>` : "";
 }
 
-export function openEnvironmentSettings(environmentId, { deviceId, callRpc }) {
+export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDismiss }) {
   const sheet = $("#sheet"), scrim = $("#scrim");
   scrim.classList.add("show");
   sheet.innerHTML = settingsSheetHtml({ title: "Environment settings", bodyHtml: '<p class="dim">loading…</p>' });
@@ -67,6 +67,9 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc }) {
   const navigation = onNavigationCommitted(close);
   const dispose = watchSheetLifetime(current, () => {
     active = false; secrets.dispose(); record.dispose(); unsubscribe(); navigation(); disposeRepoPickers(frame);
+    if (onDismiss) queueMicrotask(() => {
+      if (!scrim.classList.contains("show")) onDismiss();
+    });
   });
   async function readSupport() {
     const [actions, held, sourceSupport] = await Promise.all([readEnvironmentSupport(deviceId), readCached({ deviceId, entityId: "", kind: "projects" }), readSourceSupport(deviceId)]);

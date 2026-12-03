@@ -2,6 +2,7 @@
 // opening Tasks. This belongs to local UI state, separate from file replicas.
 import { projectLayoutCacheId } from "./directoryScope.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
+import { isProjectSettings } from "./projectSettingsRoute.js";
 import { projectRoute } from "./projectModel.js";
 
 const FACES = new Set(["tasks", "changes", "files", "workspaces"]);
@@ -41,7 +42,7 @@ async function storeLocation(route, location) {
 }
 
 export function rememberProjectRailRoute(route) {
-  if (route?.name !== "project" || !route.deviceId || !route.projectId) return Promise.resolve(false);
+  if (route?.name !== "project" || !route.deviceId || !route.projectId || isProjectSettings(route)) return Promise.resolve(false);
   const key = keyOf(route);
   const location = locationOf(route);
   const write = (pendingWrites.get(key) || Promise.resolve())

@@ -1,4 +1,3 @@
-import { pullDeviceProjection } from "../core/scopedDeviceReads.js";
 import { scopedCompactionEditorHtml, mountScopedCompactionEditor } from "../core/scopedCompactionEditor.js";
 import { $ } from "../dom.js";
 import { notifyError } from "../core/notify.js";
@@ -7,7 +6,7 @@ import { esc } from "../core/text.js";
 import { isolationFieldHtml, projectIsolationTarget, startIsolationEditor } from "../core/isolation.js";
 import { retainSettingsMarkup, settingsSheetHtml } from "./settingsSheet.js";
 import { openBrowser } from "./browser.js";
-import { deviceSettingsAddress, projectSettingsAddress, watchSettingsRecord, writeProjectSetting } from "../core/settingsRecords.js";
+import { deviceSettingsAddress, projectSettingsAddress, pullProjectSettings, watchSettingsRecord, writeProjectSetting } from "../core/settingsRecords.js";
 import { mergeCachedAtomically, readCached, subscribeCache } from "../core/localCache.js";
 import { uiAddress, watchUiState } from "../core/localUiState.js";
 import { fieldTraits } from "../core/fieldTraits.js";
@@ -310,15 +309,6 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
     if (!$("#psproject")) paintMissing(error.message);
   });
   return { whenCachePainted: record.whenPainted };
-}
-
-function pullProjectSettings(projectId, { callRpc, deviceId, record }) {
-  return pullDeviceProjection(deviceId, record, async () => {
-    const listed = await callRpc("project.list");
-    const project = (listed.projects || []).find(candidate => candidate.project_id === projectId);
-    if (!project) throw new Error("This project is no longer registered on this device.");
-    return project;
-  });
 }
 
 /** The source controls: the cards, and the two ways a source is added.

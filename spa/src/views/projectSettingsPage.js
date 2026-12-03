@@ -1,4 +1,4 @@
-import { App, go } from "../app.js";
+import { App, go, returnAfterProjectDeletion } from "../app.js";
 import { $ } from "../dom.js";
 import { esc } from "../core/text.js";
 import { DEVICES_ADDRESS } from "../core/localCache.js";
@@ -9,16 +9,21 @@ import { mountProjectRail } from "../core/projectRail.js";
 import { projectReturnRoute } from "../core/projectRailState.js";
 import { PROJECT_SETTINGS_SECTIONS, projectSettingsSection } from "../core/projectSettingsRoute.js";
 import {
-  focusProjectSettingsHeading, focusProjectSettingsSection, leaveProjectSettings, projectSettingsOrigin, returnToSettingsIndex,
+  focusProjectSettingsHeading, focusProjectSettingsSection, leaveProjectSettings, projectSettingsOrigin, returnToSettingsIndex, sameProjectSettings,
 } from "../core/projectSettingsHistory.js";
 import {
   deviceProjectsAddress, projectSettingsAddress, pullProjectSettings, watchSettingsRecord,
 } from "../core/settingsRecords.js";
-import { hashFromRoute } from "../core/router.js";
+import { refreshFeed } from "../core/taskFeed.js";
+import { notifyError } from "../core/notify.js";
+import { hashFromRoute, routeFromHash } from "../core/router.js";
 import { retainMarkup } from "../core/retainedMarkup.js";
 import { openEnvironmentSettings } from "../sheets/environmentSettings.js";
 import { projectNameHtml, renameProject } from "../sheets/projectGeneral.js";
+import { mountProjectAgentDefaults, projectAgentDefaultsHtml } from "./projectAgentDefaults.js";
+import { mountProjectLifecycle } from "./projectLifecycle.js";
 import "../styles/projectSettingsPage.css";
+import "../styles/projectSettingsSections.css";
 
 const settingsLink = (route, section) => hashFromRoute({ ...route, section });
 const defaultReturn = (route) => hashFromRoute({
@@ -67,7 +72,8 @@ function retainSettingsPage(host) {
 const rowId = row => row.project_id || row.id;
 function projectOf(state) {
   const matches = row => rowId(row) === state.projectId;
-  return state.project || state.projects?.find(matches) || state.boardProjects?.find(matches);
+  const project = state.project || state.projects?.find(matches) || state.boardProjects?.find(matches);
+  return project && (project.project_id ? project : { ...project, project_id: state.projectId });
 }
 
 function environmentHtml(project, environments) {
@@ -83,7 +89,6 @@ function missingProjectHtml({ projectRead, refreshError }) {
 }
 
 function generalHtml(project, state, rename) {
-  if (!project) return missingProjectHtml(state);
   const label = (state.devices ?? App.devices)?.find(device => device.id === state.deviceId)?.name || state.deviceId;
   return `<section class="project-settings-general" data-patch-key="general" aria-label="Project details">
     ${projectNameHtml(project, state.support?.projectRename === true, rename.pending)}
@@ -188,6 +193,25 @@ function settingsRecords(state, paint) {
   ];
 }
 
+function sectionHtml(section, project, state, rename, lifecycle) {
+  if (!project) return missingProjectHtml(state);
+  if (section === "general") return generalHtml(project, state, rename);
+  if (section === "agent-defaults") return projectAgentDefaultsHtml();
+  if (section === "lifecycle") return lifecycle.html(project, state.support);
+  return '<p class="dim">This section is coming soon.</p>';
+}
+
+async function finishProjectDeletion(route, context, origin) {
+  if (!context.active()) return;
+  if (App.route.projectId === route.projectId && App.route.deviceId === route.deviceId) {
+    const caller = routeFromHash(origin);
+    const deletedOrigin = caller.projectId === route.projectId && (!caller.deviceId || caller.deviceId === route.deviceId);
+    await returnAfterProjectDeletion(deletedOrigin ? { name: "inbox" } : caller);
+  }
+  try { await refreshFeed(context.deviceId); }
+  catch (error) { notifyError("Project deleted, but refreshing the project list failed", error.message); }
+}
+
 export function renderProjectSettings(root, route, context) {
   root.className = "surface";
   root.innerHTML = '<div class="project-settings-frame" data-settings-frame></div><div data-settings-overlay></div>';
@@ -199,16 +223,31 @@ export function renderProjectSettings(root, route, context) {
   const origin = projectSettingsOrigin();
   const state = { deviceId, projectId, devices: App.devices, returnHash: origin === null ? defaultReturn(route) : origin || "#/inbox" };
   let active = true;
+  let defaults;
   const current = () => active && context.active();
   const paint = () => {
     if (!current()) return;
     const project = projectOf(state);
-    const content = section === "general" ? generalHtml(project, state, rename)
-      : '<p class="dim">This section is coming soon.</p>';
+    const content = sectionHtml(section, project, state, rename, lifecycle);
     const projectName = project?.name || (state.projectRead ? projectId : "Project");
     retain(frameHtml(route, section, { projectName, returnHash: state.returnHash, content }));
+    if (section === "agent-defaults") mountDefaults(project);
   };
+  function mountDefaults(project) {
+    if (!project) {
+      defaults?.dispose();
+      defaults = null;
+      return;
+    }
+    defaults ??= mountProjectAgentDefaults(host, { context, project, environments: () => state.environments, current });
+    defaults.repaint();
+  }
   const rename = manageName(host, context, state, paint, current);
+  const lifecycle = section === "lifecycle" ? mountProjectLifecycle(host, overlay, {
+    context, paint, current: () => current() && sameProjectSettings(App.route, route) && App.route.section === route.section,
+    project: () => projectOf(state), support: () => state.support,
+    onDeleted: () => finishProjectDeletion(route, context, origin),
+  }) : null;
   wireFrame(host, route, state, context, rename);
   paint();
   const records = settingsRecords(state, paint);
@@ -231,6 +270,8 @@ export function renderProjectSettings(root, route, context) {
   rail.paint(route.tab);
   App.viewDispose = () => {
     active = false;
+    defaults?.dispose();
+    lifecycle?.dispose();
     for (const record of records) record.dispose();
     rail.dispose();
     overlay.replaceChildren();

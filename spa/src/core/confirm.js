@@ -53,14 +53,26 @@ export function isConfirmOpen() {
 /** Show the confirmation modal; resolves true on Confirm, false on Cancel,
  *  scrim click, or Escape. Focus lands on Cancel (safe default for
  *  destructive verbs); Enter confirms only when focus is on the ok button. */
-export function confirmAction(opts) {
+export function confirmAction(opts, { host, signal } = {}) {
+  if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
     let confirmed = false;
-    const { body, close } = openModal({
+    const { body, close, setVisible } = openModal({
       dialogHtml: confirmModalHtml(opts),
       scrimId: CONFIRM_SCRIM_ID,
-      onClose: () => resolve(confirmed),
+      host,
+      onClose: () => {
+        signal?.removeEventListener("abort", abort);
+        resolve(confirmed);
+      },
     });
+    const abort = () => {
+      confirmed = false;
+      setVisible(false);
+      void close();
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (opts?.title) body.setAttribute("aria-label", opts.title);
     const settle = (answer) => {
       confirmed = answer;
       close();

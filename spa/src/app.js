@@ -216,6 +216,18 @@ export function go(route, options) {
   });
 }
 
+// Account and device settings open over the standing page. Give them a
+// surviving background when their old project has just been deleted.
+export function returnAfterProjectDeletion(route) {
+  return go(route, {
+    beforeCommit: () => {
+      if (!isSettingsRoute(route)) return;
+      App.route = { name: "inbox" };
+      render();
+    },
+  });
+}
+
 /**
  * Record where the reader is standing, without re-rendering.
  *

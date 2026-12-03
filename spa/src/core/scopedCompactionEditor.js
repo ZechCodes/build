@@ -25,7 +25,7 @@ const thresholdText = (value) => positiveCompactionTokens(value) ? String(value)
 
 function rowHtml([provider, label], prefix) {
   const id = `${prefix}-${provider}`;
-  return `<div class="scoped-compaction-row" data-compaction-provider="${provider}" data-compaction-harness="${provider}">
+  return `<div class="scoped-compaction-row" data-patch-key="${provider}" data-compaction-provider="${provider}" data-compaction-harness="${provider}">
     <h4>${label}</h4>
     <div class="scoped-compaction-controls">
       <label for="${esc(id)}">Compact at</label>
@@ -39,9 +39,10 @@ function rowHtml([provider, label], prefix) {
   </div>`;
 }
 
-export function scopedCompactionEditorHtml({ scope, prefix = `compaction-${scope}` }) {
+export function scopedCompactionEditorHtml({ scope, prefix = `compaction-${scope}`, routed = false }) {
+  const heading = routed ? "h2" : "h3";
   return `<section class="scoped-compaction" data-compaction-editor="${esc(prefix)}" aria-labelledby="${esc(prefix)}-heading">
-    <h3 id="${esc(prefix)}-heading">${scopes[scope].heading}</h3>
+    <${heading} id="${esc(prefix)}-heading">${scopes[scope].heading}</${heading}>
     <p class="sub">${COMPACTION_TIMING}</p>
     <p class="sub" data-compaction-support role="status" hidden></p>
     ${harnesses.map((harness) => rowHtml(harness, prefix)).join("")}

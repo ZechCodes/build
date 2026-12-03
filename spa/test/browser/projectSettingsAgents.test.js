@@ -129,10 +129,14 @@ it("paints routed agent defaults and retains a pending keyboard Save through a b
     await writeCount(page, 3);
     await page.evaluate(async address => {
       const { cache } = window.__layoutModules;
-      await cache.writeCached({ ...address, entityId: "", kind: "projects" }, []);
-      await cache.writeCached(address, { ...window.__settingsTarget, name: "Updated Build" });
+      const list = { ...address, entityId: "", kind: "projects" };
+      await cache.writeCached(list, (await cache.readCached(list)).value);
+      await cache.writeCached({ ...list, kind: "environments" }, [
+        { environment_id: "env", name: "Updated environment", project_ids: ["p", "sibling"] },
+      ]);
     }, address);
-    await page.getByRole("link", { name: "Updated Build" }).waitFor();
+    await expect.poll(() => isolation.locator("option:checked").textContent())
+      .toBe("Inherit Updated environment's setting (Git worktree)");
     expect(await input.evaluate(node => [node === window.__settingsInput, document.activeElement === node,
       node.value, node.selectionStart, node.selectionEnd, node.selectionDirection])).toEqual([true, true, "175000", 1, 4, "backward"]);
     expect(await page.locator("[data-compaction-save]:disabled").count()).toBe(5);
@@ -266,10 +270,38 @@ it("confirms counts outside the retained frame, retries after reopening, and rem
 it("shows the old-bridge compaction message and hides unsupported lifecycle actions", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountSettings(page, basePath, `${settings}/agent-defaults`, { legacy: true });
-    await page.getByText("Update the bridge to set compaction defaults by harness.").waitFor({ timeout: 2000 });
+    await page.locator("[data-compaction-support]").filter({ hasText: "Update the bridge to set compaction defaults by harness." }).waitFor();
     expect(await page.locator("[data-compaction-save]:disabled").count()).toBe(5);
     await openSection(page, "lifecycle");
     await page.getByRole("heading", { name: "Project lifecycle" }).waitFor();
     expect(await page.getByRole("button", { name: /Archive project|Restore|Delete project/ }).count()).toBe(0);
   }, { width: 1280, height: 800 });
+}, 30_000);
+
+it("dismisses confirmation on navigation and returns successful deletion to the originating account panel", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const caller = "#/account/environments";
+    await mountSettings(page, basePath, caller);
+    await openFromCaller(page, "lifecycle");
+    const remove = page.getByRole("button", { name: "Delete project…" });
+    const dialog = page.getByRole("dialog", { name: "Delete Cached Build?" });
+    await remove.click();
+    await dialog.getByText(/Archive is recommended/).waitFor();
+    await page.goBack();
+    await dialog.waitFor({ state: "detached" });
+    expect(await page.evaluate(() => window.__settingsWrites.length)).toBe(0);
+    await page.waitForFunction(hash => location.hash === hash, caller);
+
+    await openFromCaller(page, "lifecycle");
+    await remove.click();
+    await dialog.getByRole("button", { name: "Delete project, tasks and workspaces" }).click();
+    await writeCount(page, 1);
+    await page.evaluate(() => {
+      window.__deletedProject = true;
+      window.__finishSettingsWrite.resolve({ project_id: "p", deleted: true });
+    });
+    await page.waitForFunction(hash => location.hash === hash, caller);
+    await page.getByRole("button", { name: "Close settings" }).click();
+    await page.waitForFunction(() => location.hash === "#/inbox");
+  }, { width: 390, height: 700 });
 }, 30_000);

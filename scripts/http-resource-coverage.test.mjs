@@ -319,7 +319,7 @@ const sourceFingerprintParts = {
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["67bcc50d", "30bdcebe", "af861ef6", "64c49808", "5bdd3c7a", "7630f579", "058605e3", "bb749717"],
-  "sheets/projectGeneral.js": ["b0fe8ee1", "43c52611", "e3f4339d", "743a7fbe", "8fb6846b", "ca1c135a", "3aa52881", "c4d0d095"],
+  "sheets/projectGeneral.js": ["5671150f", "5f75094d", "5a588139", "b8302eac", "293c778e", "c1dae8ec", "a2f3fdd0", "ec2d0d40"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
@@ -411,7 +411,7 @@ const sourceFingerprintParts = {
   // #1310: redraw from the device cache readback with the existing RPC call sites.
   "core/inboxView.js": ["3a578c07", "f566b5e3", "b74f69e1", "8b32e0ee", "4646ecb1", "003ae28c", "3d12012d", "313608ca"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
-  "core/isolation.js": ["7937201c", "a9e686f1", "866b744c", "3a04c5ce", "d3d746f0", "30d042cb", "9923ffa9", "dd558e5e"],
+  "core/isolation.js": ["01514f04", "0d56054d", "998a3859", "2de9ab6f", "4dcaf22a", "b30c10ca", "51351480", "f9b3362b"],
   "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],
   "core/modelCatalog.js": ["c293ea11", "fff0969f", "7852c8cd", "0c252f82", "fe666159", "95919417", "25a661ec", "c93fd9b4"],
   "core/navigationVisits.js": ["f8d32f7a", "6bf64af6", "81866475", "02ebd8fc", "3a0be61c", "c9f0d9f3", "e1cc0c06", "dd4dc05a"],
@@ -433,7 +433,7 @@ const sourceFingerprintParts = {
   "core/revisionBodies.js": ["60606411", "ec3a6f2c", "7c923581", "f22c39cd", "43dd8a04", "69ff5c40", "e4e490cb", "e3119193"],
   "core/rtcTerminalLink.js": ["9e8a6c70", "266666d9", "45b2f045", "4f29f5fc", "6293c562", "d2f0ed25", "15a05fd6", "a43dd438"],
   // #1065: project replies share the atomic identity-preserving writer; dispatch and acceptance fences are unchanged.
-  "core/scopedCompactionEditor.js": ["77f9796d", "9c702de1", "86ab5088", "501dcc26", "4e1b6832", "c927a68b", "5a856324", "d74fc8c0"],
+  "core/scopedCompactionEditor.js": ["07b1812f", "39c80792", "2628f407", "98d564f8", "9bb566d1", "be1418e8", "1dd97857", "c2f8ba99"],
   "core/scopedProjectColumns.js": ["050be4f1", "7bc93888", "92cfb0a6", "eec46373", "f5b4c3f8", "22bbd079", "a8a0081b", "cf9db94a"],
   // #997 scopedSyncDiagnostics.js:4: device is a closed diagnostic label, never a resource selector.
   "core/scopedSyncDiagnostics.js": ["6cc8fdb6", "b09c4e34", "fe7d1304", "b21f55d1", "28d9740b", "71c566cd", "db179dcd", "ef3bd1bf"],
@@ -528,7 +528,7 @@ const sourceFingerprintParts = {
   // Retired-frame picker cleanup and committed navigation release only the project settings opening.
   // #1100 review: confirmation follows the saved delete mode and offers only available archive guidance.
   // #1100 gate follow-up: retain Danger zone for archive-only devices while keeping delete hidden.
-  "sheets/projectSettings.js": ["8e553bb8", "936363f0", "81760032", "9172f153", "d9316523", "bf0f1019", "f5b356f3", "a335d7bf"],
+  "sheets/projectSettings.js": ["96436897", "ed527be0", "5f25abcd", "7b17fa8b", "bcd5deb9", "b7189a24", "3318bada", "dd97eee4"],
   "sheets/projectSources.js": ["a4f6f7f3", "6723c41a", "55fe0d44", "f6523ec9", "aafc77c8", "59c72d97", "0fe7e644", "87974ebe"],
   // #1065: sheet-owned in-flight state blocks duplicate Sync requests; the accepted callback, RPC method and selectors are unchanged.
   "sheets/sourceSyncControls.js": ["8f215033", "417602bf", "3912d17f", "203c35ff", "25b65bcb", "29ee8bd5", "fbb9c91d", "6b1c51fe"],
@@ -548,6 +548,8 @@ const sourceFingerprintParts = {
   "views/environmentsSettings.js": ["07c1f878", "bce66ccf", "0dda0ac9", "06fbd53e", "068b7ebc", "6f8dc395", "748efa1b", "6da5ef2d"],
   "views/files.js": ["211db034", "020a43d8", "de3dddd8", "de31eb4f", "7f8b2079", "ebe23947", "db165614", "20007ec3"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
+  // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
+  "views/projectLifecycle.js": ["6aad9a2e", "b91ddbdc", "834aa41d", "a7cff992", "a892f4d1", "aa41ea32", "36c9c727", "272ac78f"],
   "views/projectView.js": ["161f3941", "414da8ea", "7a9ee081", "402deba5", "a55cd2d4", "c92a563e", "3baaa583", "b2b40065"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   "views/taskView.js": ["4b923ba1", "b951cd49", "cf886160", "2afd333d", "dd7b61bc", "40dbcdfb", "19494b00", "6f15dd58"],

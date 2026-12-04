@@ -83,10 +83,20 @@ impl TaskSecretMethod {
     }
 }
 
+enum TaskSecretCaller {
+    DeviceUser(Box<CallContext>),
+    Agent(Box<AgentTaskSecretCaller>),
+}
+
+struct AgentTaskSecretCaller {
+    principal: crate::secrets::SecretCaller,
+    current: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
 /// Server-resolved scope and a digest of the complete normalized, reference-only
 /// mutation. This handle lives only for the initiating call, including deferral.
 pub struct TaskSecretRequest {
-    caller: CallContext,
+    caller: TaskSecretCaller,
     device_id: String,
     creator: TaskSecretCreator,
     project_id: String,
@@ -156,6 +166,50 @@ impl TaskSecretRequest {
         project_id: String,
         project_key: String,
         method: TaskSecretMethod,
+        normalized_request: Value,
+    ) -> Result<Self, StoreError> {
+        Self::for_caller(
+            TaskSecretCaller::DeviceUser(Box::new(caller)),
+            device_id,
+            creator,
+            project_id,
+            project_key,
+            method,
+            normalized_request,
+        )
+    }
+
+    pub(crate) fn new_agent(
+        principal: crate::secrets::SecretCaller,
+        current: impl Fn() -> bool + Send + Sync + 'static,
+        project_key: String,
+        method: TaskSecretMethod,
+        normalized_request: Value,
+    ) -> Result<Self, StoreError> {
+        let creator = TaskSecretCreator::from_agent(&principal);
+        let (device_id, project_id) = (principal.device_id.clone(), principal.project_id.clone());
+        let caller = TaskSecretCaller::Agent(Box::new(AgentTaskSecretCaller {
+            principal,
+            current: Box::new(current),
+        }));
+        Self::for_caller(
+            caller,
+            device_id,
+            creator,
+            project_id,
+            project_key,
+            method,
+            normalized_request,
+        )
+    }
+
+    fn for_caller(
+        caller: TaskSecretCaller,
+        device_id: String,
+        creator: TaskSecretCreator,
+        project_id: String,
+        project_key: String,
+        method: TaskSecretMethod,
         mut normalized_request: Value,
     ) -> Result<Self, StoreError> {
         let operation_id = canonical_uuid(&normalized_request, "operation_id")?;
@@ -174,6 +228,15 @@ impl TaskSecretRequest {
         let secret_ids = reference_ids(&normalized_request, method)?;
         normalized_request.sort_all_objects();
         let digest = Sha256::digest(normalized_request.to_string()).into();
+        if !matches!(
+            (&caller, &creator),
+            (
+                TaskSecretCaller::DeviceUser(_),
+                TaskSecretCreator::DeviceUser { .. }
+            ) | (TaskSecretCaller::Agent(_), TaskSecretCreator::Agent { .. })
+        ) {
+            return Err(StoreError::TaskSecretUnauthorized);
+        }
         Ok(Self {
             caller,
             device_id,
@@ -221,14 +284,21 @@ impl TaskSecretRequest {
     }
 
     pub(crate) fn check_caller(&self) -> Result<(), StoreError> {
-        if !self.caller.execution_is_live() {
+        let live = match &self.caller {
+            TaskSecretCaller::DeviceUser(context) => context.execution_is_live(),
+            TaskSecretCaller::Agent(agent) => (agent.current)(),
+        };
+        if !live {
             return Err(StoreError::TaskSecretUnauthorized);
         }
         Ok(())
     }
 
-    pub(crate) fn caller(&self) -> &CallContext {
-        &self.caller
+    pub(crate) fn device_user_context(&self) -> Option<&CallContext> {
+        match &self.caller {
+            TaskSecretCaller::DeviceUser(context) => Some(context),
+            TaskSecretCaller::Agent(_) => None,
+        }
     }
 
     pub(crate) fn matches_device_user(&self, device_id: &str, creator: &str) -> bool {
@@ -242,6 +312,15 @@ impl TaskSecretRequest {
 
     fn check_scope(&self, connection: &Connection) -> Result<(), StoreError> {
         self.check_caller()?;
+        if let TaskSecretCaller::Agent(caller) = &self.caller {
+            if !secrets::committed_member(connection, &caller.principal)
+                .map_err(task_claim_store_error)?
+            {
+                return Err(StoreError::TaskSecretUnauthorized);
+            }
+            secrets::authorize_current_task_project(connection, &self.project_id)
+                .map_err(task_claim_store_error)?;
+        }
         secrets::authorize_task_destination(
             connection,
             &self.project_id,

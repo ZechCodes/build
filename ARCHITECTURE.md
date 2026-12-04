@@ -6241,9 +6241,10 @@ subscriptions. For HTTPS it holds at most seven ordinary subscriptions, so the
 mounted conversation fits even when talking to an older eight-slot bridge.
 It releases stale coverage before adding other watches and accounts for an
 uncertain subscribe until the ID is acknowledged or unsubscribed. A `busy`
-refusal stays pending on the current opening and records one `subscription`
-diagnostic per refusal episode with the ID and code. It gets one retry after
-500 ms even on a quiet opening. Subsequent pushes can trigger a retry after
+refusal or HTTPS subscription timeout stays pending on the current opening and
+records one `subscription` diagnostic per episode with the ID and code. Both get
+a retry after 500 ms. A repeated HTTPS timeout retries after two seconds even
+without a push. After repeated `busy` refusals, pushes can trigger a retry after
 a two-second cooldown. A slot release or an updated spec can retry sooner.
 Restored coverage triggers a catch-up read into the cache. On a normal
 conversation switch, the mounted conversation uses its regular foreground

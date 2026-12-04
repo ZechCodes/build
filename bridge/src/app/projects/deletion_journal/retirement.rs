@@ -2,6 +2,7 @@
 //! every attempt. Removed tabs' unreaped receipts survive a failed attempt.
 use super::*;
 use crate::app::git::deferred::DeferredGitWork;
+use crate::store::secrets::ProjectTaskRetirement;
 
 struct RetireDeletionSessions {
     operation: DeletionOperation,
@@ -73,11 +74,16 @@ impl DeferredGitWork for RetireDeletionSessions {
             .mark_sync_dirty("registry", "lifecycle", crate::store::sync::now_ms())
             .map_err(|e| e.to_string())?;
         if self.deletion.phase == "prepared" {
+            let task_retirement = if self.deletion.plan.delete_tasks {
+                ProjectTaskRetirement::UnboundOnly
+            } else {
+                ProjectTaskRetirement::All
+            };
             self.store
                 .writer()
                 .secrets_retire_project_before_deletion(
                     &self.deletion.plan.project_id,
-                    self.deletion.plan.delete_tasks,
+                    task_retirement,
                 )
                 .map_err(|e| e.to_string())?;
         }

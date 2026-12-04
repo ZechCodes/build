@@ -26,10 +26,15 @@ pub(in crate::store) fn retire_owner_in(
     retire(tx, ids)
 }
 
+pub(crate) enum ProjectTaskRetirement {
+    All,
+    UnboundOnly,
+}
+
 pub(in crate::store) fn retire_project_in(
     tx: &Transaction<'_>,
     project: &str,
-    deleting_history: bool,
+    task_retirement: ProjectTaskRetirement,
 ) -> Result<(Vec<SecretRecord>, Vec<TaskSecretRecord>)> {
     let thread_ids = ids(tx, "SELECT id FROM secret_records WHERE stage_kind='thread' AND grant_scope='project' AND grant_project_id=?1 AND revoked_at IS NULL", [project])?;
     let mut threads = retire(tx, thread_ids)?;
@@ -41,7 +46,10 @@ pub(in crate::store) fn retire_project_in(
          AND revoked_at IS NULL AND (?2=0 OR NOT EXISTS (
              SELECT 1 FROM secret_task_bindings WHERE secret_id=secret_records.id
          ))",
-        params![project, deleting_history],
+        params![
+            project,
+            matches!(task_retirement, ProjectTaskRetirement::UnboundOnly)
+        ],
     )?;
     Ok((threads, retire_tasks(tx, task_ids)?))
 }

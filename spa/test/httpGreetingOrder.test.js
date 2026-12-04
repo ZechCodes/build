@@ -152,6 +152,26 @@ describe("HTTP greeting subscribes before refresh", () => {
     expect(catchUp).not.toHaveBeenCalled();
   });
 
+  it("reasserts and catches up the previous thread when a timed-out upsert might have replaced it", async () => {
+    vi.useFakeTimers();
+    let entity = "first";
+    const catchUp = vi.fn();
+    watchChanges({ id: "s-thread", deviceId: "device", entity: () => entity, kinds: ["thread"], refresh() {}, catchUp });
+    const call = vi.fn(async (method, spec) => {
+      if (method === "session.hello") return greeting;
+      if (spec.scope.id === "second") throw Object.assign(Error("timed out"), { code: "timeout", uncertain: true });
+    });
+    await greetBridge(call, { deviceId: "device", beforeRefresh() {} });
+    for (const wanted of ["second", "first"]) {
+      entity = wanted;
+      dispatchChangeEvent({ type: "changes", subscription_id: "s-thread", items: [{ entity_id: "first", thread: [] }] }, "device");
+      await subscriptionsSettled();
+    }
+    expect(call.mock.calls.filter(([method]) => method === "changes.subscribe").map(([, spec]) => spec.scope.id))
+      .toEqual(["first", "second", "first"]);
+    expect(catchUp).toHaveBeenCalledOnce();
+  });
+
   it("does not release or refresh after its opening is retired", async () => {
     let accept; let active = true;
     const refresh = vi.fn(); const ready = vi.fn();

@@ -8,6 +8,7 @@ mod audit;
 mod audit_metadata;
 pub(crate) use audit_metadata::append_metadata_in;
 mod release;
+pub(super) use release::committed_member;
 pub(crate) use release::{
     clock_observe_in, expire_in, expire_task_in, scope_allows, ReleaseRecord,
 };
@@ -42,11 +43,13 @@ pub(crate) use task_detail::TaskSecretDescriptors;
 mod writes;
 
 pub use attach::attach_in;
+pub(crate) use retirement::ProjectTaskRetirement;
 pub(super) use retirement::{
     retire_agent_in, retire_conversation_in, retire_owner_in, retire_project_in,
     retire_project_task_bindings_in,
 };
 pub(super) use schema::{initialize_schema_29, initialize_store};
+pub(super) use task::authorize_current_task_project;
 
 pub(super) fn store_error(error: crate::secrets::SecretError) -> super::StoreError {
     match error {

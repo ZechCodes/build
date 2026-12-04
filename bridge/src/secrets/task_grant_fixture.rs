@@ -17,6 +17,17 @@ impl SecretService {
         owner: Option<TaskSecretOwner<'_>>,
         creator: TaskSecretCreator,
     ) -> String {
+        self.seed_task_grant_with_ttl_for_test(store, project, owner, creator, Some(10))
+    }
+
+    pub(crate) fn seed_task_grant_with_ttl_for_test(
+        &self,
+        store: &Store,
+        project: &str,
+        owner: Option<TaskSecretOwner<'_>>,
+        creator: TaskSecretCreator,
+        ttl_seconds: Option<i64>,
+    ) -> String {
         let draft_id = uuid::Uuid::new_v4().to_string();
         let target = match owner.filter(|owner| owner.comment_id.is_some()) {
             Some(owner) => TaskStageTarget::Comment {
@@ -39,7 +50,7 @@ impl SecretService {
                     device_id: self.device_id().into(),
                     creator: creator.key(),
                     name: "SYNTHETIC_TASK".into(),
-                    ttl_seconds: Some(10),
+                    ttl_seconds,
                     grant: GrantScope::Project {
                         project_id: project.into(),
                     },

@@ -486,16 +486,10 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
     };
     let (answered, deferred) = {
         let mut app = timer.lock(state);
-        if let Err(error) = task_secret_capability::guard_action(
-            &app,
-            frame,
-            generation,
-            &action,
-            turn.plane.task_secret_writes,
-        ) {
-            return Some(mcp_action_response(Err(error)));
+        match app.authorized_agent_action(frame, generation, action, &turn.plane) {
+            Ok(dispatched) => dispatched,
+            Err(error) => return Some(mcp_action_response(Err(error))),
         }
-        app.agent_action_deferring(&generation.entity_id, &generation.agent_id, action)
     };
     let result = match deferred {
         Some(deferred) => apply_off_the_socket(state, timer, turn, deferred).await,
@@ -550,6 +544,8 @@ pub(in crate::app) fn mcp_action_response(result: Result<Value, String>) -> Valu
         },
     }
 }
+
+type AgentActionReply = (Result<Value, String>, Option<DeferredJob>);
 
 impl AppState {
     pub(in crate::app) fn mcp_conversation_generation(
@@ -678,17 +674,51 @@ impl AppState {
         self.on_agent_mcp_action(entity_id, &agent_id, action)
     }
 
+    pub(in crate::app) fn authorized_agent_action(
+        &mut self,
+        frame: &Value,
+        generation: &McpConversationGeneration,
+        action: BridgeAction,
+        plane: &ControlPlane,
+    ) -> Result<AgentActionReply, String> {
+        let session = task_secret_capability::guard_action(
+            self,
+            frame,
+            generation,
+            &action,
+            plane.task_secret_writes,
+        )?;
+        let (action, secret) = task_secret_capability::prepare_write(self, frame, action, session)?;
+        Ok(self.agent_action_with_secret_deferring(
+            &generation.entity_id,
+            &generation.agent_id,
+            action,
+            secret,
+        ))
+    }
+
     /// One agent's tool, without draining: the coding and project surfaces'
     /// twin of [`AppState::router_deferring`]. A project agent's write tool can
     /// hand back git the way a verb does — cutting a workspace is the same
     /// `workspace.create` the browser calls — and the socket is the one place
     /// that can run it with the guard released.
+    #[cfg(test)]
     pub(in crate::app) fn agent_action_deferring(
         &mut self,
         entity_id: &str,
         agent_id: &str,
         action: BridgeAction,
-    ) -> (Result<Value, String>, Option<DeferredJob>) {
+    ) -> AgentActionReply {
+        self.agent_action_with_secret_deferring(entity_id, agent_id, action, None)
+    }
+
+    fn agent_action_with_secret_deferring(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        action: BridgeAction,
+        secret: Option<crate::store::TaskSecretRequest>,
+    ) -> AgentActionReply {
         let queued_before = self.delivery_queue.checkpoint();
         self.device_lifecycle_holds += 1;
         #[cfg(test)]
@@ -696,7 +726,12 @@ impl AppState {
             BridgeAction::TaskSecretProbe { topic } => BridgeAction::SetTopic { topic },
             action => action,
         };
-        let answered = self.on_agent_mcp_action(entity_id, agent_id, action);
+        let answered = match secret {
+            Some(request) => self
+                .task_surface_action(entity_id, agent_id, &action, Some(request))
+                .unwrap_or_else(|| Err("invalid MCP action request".into())),
+            None => self.on_agent_mcp_action(entity_id, agent_id, action),
+        };
         self.device_lifecycle_holds -= 1;
         if answered.is_err() {
             self.drop_turns_queued_since(queued_before);
@@ -942,7 +977,7 @@ impl AppState {
         if let Some(answered) = self.review_surface_action(entity_id, agent_id, &action) {
             return answered;
         }
-        if let Some(answered) = self.task_surface_action(entity_id, agent_id, &action) {
+        if let Some(answered) = self.task_surface_action(entity_id, agent_id, &action, None) {
             return answered;
         }
         if let Some(answered) = self.project_scoped_action(entity_id, agent_id, &action) {

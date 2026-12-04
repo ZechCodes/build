@@ -44,7 +44,7 @@ pub(super) fn tools() -> Vec<Value> {
         tool("open_review", "Open a PR task from a managed workspace in your project. Commit the work you want to review in that workspace. Build publishes its committed HEAD for each included Git directory on a dedicated review branch. Omit bases to use the configured comparison targets. An override must name a local branch in the project source repository. Explicitly exclude any Git directory outside the PR. Non-Git directories stay live. Reuse request_id only for the identical opening to recover a lost response. Use cancel_review_opening to abandon a failed or interrupted opening. An optional reviewer is the user or an agent of this project. Agent reviewers are dispatched after publication. Pass for_task_id naming the open, non-review task this work is for: the review becomes its sub-task, not a separate top-level task. Read the returned push instructions before your next push.", json!({
             "workspace_id":string(),"request_id":string(),
             "for_task_id":{"type":"string","minLength":1,"maxLength":200,"description":"An open non-review task in your project. The new review task links to it as its parent."},
-            "title":{"type":"string","minLength":1,"description":"One nonempty line, at most 200 UTF-8 bytes."},
+            "title":{"type":"string","minLength":1,"description":format!("{} One nonempty line, at most 200 UTF-8 bytes.", super::super::TITLE_GUIDANCE)},
             "description":{"type":"string","description":"Task description, at most 32000 UTF-8 bytes."},
             "reviewer":{"oneOf":[
                 {"type":"null"},

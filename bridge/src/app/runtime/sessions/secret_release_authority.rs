@@ -27,6 +27,19 @@ impl SecretReleaseAuthority {
         Some(caller)
     }
 
+    pub(in crate::app) fn stage_principal(
+        &self,
+        issued: &crate::app::read_context::IssuedCodingAddress,
+    ) -> Option<SecretCaller> {
+        let caller = self.sessions.stage_principal(&issued.agent)?;
+        (caller.owner_id == issued.owner
+            && caller.canonical_owner_id == issued.canonical_owner
+            && caller.conversation_id == issued.conversation
+            && caller.thread_id == issued.thread_id
+            && caller.generation_revision == issued.generation)
+            .then_some(caller)
+    }
+
     pub(in crate::app) fn stage_project_key(&self, caller: &SecretCaller) -> Option<String> {
         if !self.sessions.is_stage_current(caller)
             || self.resets.load().is_resetting(&caller.conversation_id)

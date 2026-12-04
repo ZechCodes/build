@@ -301,7 +301,7 @@ async fn private_agent_stage_race_preserves_winning_bytes_metadata_and_single_au
     let status = send_header(&mut connect(&f.plane), &f.status(&request)).await;
     assert_eq!(status["secret"], fresh["secret"]);
     assert_encrypted_stage(&f, &fresh, winner);
-    assert_no_marker(&f, winner);
+    assert_no_marker(f.store(), winner);
 }
 
 fn assert_encrypted_stage(f: &Fixture, reply: &Value, winner: &[u8]) {
@@ -319,8 +319,8 @@ fn assert_encrypted_stage(f: &Fixture, reply: &Value, winner: &[u8]) {
     assert_eq!(f.retained(), 1);
 }
 
-fn assert_no_marker(f: &Fixture, marker: &[u8]) {
-    let connection = f.store().writer_for_test();
+fn assert_no_marker(store: &Store, marker: &[u8]) {
+    let connection = store.writer_for_test();
     let db: String = connection
         .query_row(
             "SELECT file FROM pragma_database_list WHERE name='main'",
@@ -700,7 +700,7 @@ async fn private_agent_stage_failed_metadata_allocation_leaves_only_sweepable_ci
     assert_eq!(finish(stream, MARKER).await["error"], "secret_unavailable");
     assert_eq!(f.retained(), 0);
     assert_eq!(f.service().sweep().unwrap().deleted, 1);
-    assert_no_marker(&f, MARKER);
+    assert_no_marker(f.store(), MARKER);
 }
 
 #[tokio::test]
@@ -785,3 +785,5 @@ fn private_agent_stage_launch_requires_an_eligible_current_issuer_and_policy() {
         .authenticate_stage(&f.agent, &f.stage_token)
         .is_none());
 }
+
+mod binding;

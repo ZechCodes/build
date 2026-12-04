@@ -38,11 +38,15 @@ impl AppState {
     }
 
     /// Deferred jobs retain the initiating opening and the captured principal.
-    pub(super) fn recheck_task_secret_user(
+    pub(super) fn recheck_task_secret_caller(
         &self,
         request: &TaskSecretRequest,
     ) -> Result<(), String> {
-        let (device, creator) = self.secret_user_context(request.caller())?;
+        request.check_caller().map_err(task_secret_store_message)?;
+        let Some(context) = request.device_user_context() else {
+            return Ok(());
+        };
+        let (device, creator) = self.secret_user_context(context)?;
         if !request.matches_device_user(&device, &creator) {
             return Err("unauthorized".into());
         }

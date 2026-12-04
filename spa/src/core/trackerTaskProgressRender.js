@@ -18,6 +18,8 @@ const dashLabels = {
   unknown: "Status unavailable",
 };
 
+const dashRank = Object.fromEntries(Object.keys(dashLabels).map((state, rank) => [state, rank]));
+
 function dashState(state) {
   if (!state) return "unknown";
   if (state.status === "done") return "done";
@@ -33,8 +35,9 @@ function progressRowHtml(kind, row) {
   const states = Array.isArray(row.states) ? row.states : [];
   const name = rowNames[kind];
   const visible = Math.min(total, DASH_LIMIT);
+  const orderedStates = states.slice(0, visible).map(dashState).sort((a, b) => dashRank[a] - dashRank[b]);
   const dashes = Array.from({ length: visible }, (_value, index) => {
-    const state = dashState(states[index]);
+    const state = orderedStates[index] ?? "unknown";
     return `<span class="task-progress-dash" data-progress-state="${state}" title="${dashLabels[state]}"></span>`;
   }).join("");
   const overflow = total - visible;

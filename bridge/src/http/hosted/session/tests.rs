@@ -275,7 +275,7 @@ async fn hosted_session_keeps_rtc_until_enabled_registration_acknowledgement() {
         .unwrap()
         .to_owned();
     assert!(
-        *rtc.borrow(),
+        rtc.borrow().allows_dial(),
         "disabled publication must leave the bootstrap relay open"
     );
     disabled.acknowledge();
@@ -283,15 +283,18 @@ async fn hosted_session_keeps_rtc_until_enabled_registration_acknowledgement() {
     let enabled = issuer.next(true).await;
     assert_named_predecessor(&enabled, &previous);
     assert!(
-        *rtc.borrow(),
+        rtc.borrow().allows_dial(),
         "RTC must stay open while the enabled acknowledgement is pending"
     );
     assert!(!test.read_record().hosted_ready_once);
     enabled.acknowledge();
-    tokio::time::timeout(DEADLINE, rtc.wait_for(|allowed| !*allowed))
-        .await
-        .expect("enabled acknowledgement closes RTC")
-        .unwrap();
+    tokio::time::timeout(
+        DEADLINE,
+        rtc.wait_for(|permission| !permission.allows_dial()),
+    )
+    .await
+    .expect("enabled acknowledgement closes RTC")
+    .unwrap();
     let acknowledged = test.read_record();
     assert!(acknowledged.hosted_ready_once);
     assert_eq!(
@@ -312,10 +315,13 @@ async fn hosted_session_persists_fatal_quarantine_before_withdrawal() {
     issuer.next(false).await.acknowledge();
     issuer.next(true).await.acknowledge();
     let mut rtc = test.services.transport.rtc_permission();
-    tokio::time::timeout(DEADLINE, rtc.wait_for(|allowed| !*allowed))
-        .await
-        .unwrap()
-        .unwrap();
+    tokio::time::timeout(
+        DEADLINE,
+        rtc.wait_for(|permission| !permission.allows_dial()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
 
     fs::write(test.runtime().join("config-push"), b"").unwrap();
     let withdrawal = issuer.next(false).await;

@@ -156,20 +156,6 @@ BEFORE UPDATE OF secret_id ON secret_final_bindings
 WHEN (SELECT stage_kind FROM secret_records WHERE id=NEW.secret_id)!='thread'
 BEGIN SELECT RAISE(ABORT,'thread secret stage required'); END;
 
-CREATE TRIGGER IF NOT EXISTS secret_task_bindings_owner_insert BEFORE INSERT ON secret_task_bindings
-WHEN NOT EXISTS (
-    SELECT 1 FROM secret_records r
-    JOIN secret_bindings b ON b.kind='task' AND b.device_id=r.device_id
-        AND b.creator_kind=r.creator_kind AND b.creator=r.creator AND b.operation_id=NEW.operation_id
-    JOIN tracker_tasks t ON t.id=NEW.task_id
-    JOIN device_project_ids p ON p.path=t.project_key AND p.project_id=NEW.project_id
-    WHERE r.id=NEW.secret_id AND r.stage_kind='task' AND r.revoked_at IS NULL
-        AND r.stage_project_id=NEW.project_id AND r.message_operation_id=NEW.operation_id
-        AND (r.stage_task_id IS NULL OR r.stage_task_id=NEW.task_id)
-        AND (r.stage_target='comment')=(NEW.comment_id IS NOT NULL)
-)
-BEGIN SELECT RAISE(ABORT,'task secret stage and owner mismatch'); END;
-
 CREATE TRIGGER IF NOT EXISTS secret_task_bindings_owner_immutable
 BEFORE UPDATE OF secret_id,project_id,task_id,comment_id,operation_id,descriptor ON secret_task_bindings
 BEGIN SELECT RAISE(ABORT,'immutable task secret owner'); END;
@@ -184,6 +170,28 @@ WHEN OLD.project_key!=NEW.project_key AND EXISTS (
     )
 )
 BEGIN SELECT RAISE(ABORT,'task with secrets cannot change projects'); END;
+";
+
+// A reorder may restore a retired chip to its original owner. A prior
+// attachment fact is required for a tombstoned record, and the tombstone stays.
+const OWNER_INSERT: &str = "
+CREATE TRIGGER secret_task_bindings_owner_insert BEFORE INSERT ON secret_task_bindings
+WHEN NOT EXISTS (
+    SELECT 1 FROM secret_records r
+    JOIN secret_bindings b ON b.kind='task' AND b.device_id=r.device_id
+        AND b.creator_kind=r.creator_kind AND b.creator=r.creator AND b.operation_id=NEW.operation_id
+    JOIN tracker_tasks t ON t.id=NEW.task_id
+    JOIN device_project_ids p ON p.path=t.project_key AND p.project_id=NEW.project_id
+    WHERE r.id=NEW.secret_id AND r.stage_kind='task' AND (r.revoked_at IS NULL OR EXISTS (
+        SELECT 1 FROM secret_audit a WHERE a.project_id=NEW.project_id AND a.secret_id=NEW.secret_id
+            AND a.stage_kind='task' AND a.outcome='attached'
+            AND a.task_id=NEW.task_id AND a.comment_id IS NEW.comment_id
+    ))
+        AND r.stage_project_id=NEW.project_id AND r.message_operation_id=NEW.operation_id
+        AND (r.stage_task_id IS NULL OR r.stage_task_id=NEW.task_id)
+        AND (r.stage_target='comment')=(NEW.comment_id IS NOT NULL)
+)
+BEGIN SELECT RAISE(ABORT,'task secret stage and owner mismatch'); END;
 ";
 
 // Ten legal ordinals per owner, including task bodies with a NULL comment ID.
@@ -209,7 +217,29 @@ pub(super) fn upgrade(connection: &Connection) -> rusqlite::Result<()> {
     if needs_upgrade(connection)? {
         rebuild_tables(connection)?;
     }
+    ensure_owner_insert(connection)?;
     connection.execute_batch(OWNER_ORDINALS)
+}
+
+fn ensure_owner_insert(connection: &Connection) -> rusqlite::Result<()> {
+    let installed: Option<String> = connection
+        .query_row(
+            "SELECT sql FROM sqlite_schema
+             WHERE type='trigger' AND name='secret_task_bindings_owner_insert'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let expected = OWNER_INSERT.trim().trim_end_matches(';');
+    if installed.as_deref() != Some(expected) {
+        drop_owner_insert(connection)?;
+        connection.execute_batch(OWNER_INSERT)?;
+    }
+    Ok(())
+}
+
+pub(super) fn drop_owner_insert(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch("DROP TRIGGER IF EXISTS secret_task_bindings_owner_insert")
 }
 
 fn rebuild_tables(connection: &Connection) -> rusqlite::Result<()> {
@@ -217,9 +247,9 @@ fn rebuild_tables(connection: &Connection) -> rusqlite::Result<()> {
     if !has_column(connection, "secret_records", "stage_kind")? {
         connection.execute_batch(
             "DROP TRIGGER IF EXISTS secret_final_bindings_thread_insert;
-             DROP TRIGGER IF EXISTS secret_final_bindings_thread_update;
-             DROP TRIGGER IF EXISTS secret_task_bindings_owner_insert;",
+             DROP TRIGGER IF EXISTS secret_final_bindings_thread_update;",
         )?;
+        drop_owner_insert(connection)?;
         rebuild(connection, "secret_records", RECORDS, records::COLUMNS)?;
     }
     if !has_column(connection, "secret_bindings", "kind")? {

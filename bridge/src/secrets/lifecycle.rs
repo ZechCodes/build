@@ -350,6 +350,16 @@ impl SecretService {
         Ok(response)
     }
 
+    pub(crate) fn delete_retired_task_blobs(
+        &self,
+        retired: &[crate::store::secrets::TaskSecretRecord],
+    ) {
+        let mut state = self.state();
+        for task in retired {
+            self.delete_record(&task.record, &mut state);
+        }
+    }
+
     fn delete_record<S, D>(&self, record: &SecretRecord<S, D>, state: &mut ClockState) -> bool {
         let Ok(vault) = self.vault() else {
             return false;

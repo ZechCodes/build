@@ -166,6 +166,10 @@ pub enum StoreError {
     TaskSecretUnavailable,
     #[error("unauthorized")]
     TaskSecretUnauthorized,
+    #[error("stale_secret_refs")]
+    StaleTaskSecretRefs,
+    #[error("{0}")]
+    TaskEditRejected(String),
     #[error("invalid waiting-on dependency: {0}")]
     WaitingOnInvalid(String),
     #[error("conflict: unresolved waiting-on dependencies")]

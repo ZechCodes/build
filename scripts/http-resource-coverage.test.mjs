@@ -357,7 +357,7 @@ const sourceFingerprintParts = {
   "core/bridgeApi/v1/compactionParams.js": ["506db6e2", "f8148bc4", "925e889b", "61c6fe15", "d8cf74e2", "ef7e468f", "b610115f", "7132ce5b"],
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.
   // #1224: sub-task support record and top-level board; no new resources.
-  "core/bridgeApi/v1/index.js": ["2505700d", "80b2a589", "67491df9", "7907495f", "87ff49e0", "ddd76f8f", "652b3094", "34cf226a"],
+  "core/bridgeApi/v1/index.js": ["bd6108a6", "7645a427", "70dfb880", "323b582c", "684f3cc3", "d2acc40b", "418ef3c9", "108e492d"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],

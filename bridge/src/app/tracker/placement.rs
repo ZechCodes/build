@@ -47,9 +47,20 @@ impl AppState {
         placement: &Placement,
         now: &str,
     ) -> Result<(), String> {
+        Self::apply_placement_with(write, placement, now, |id| {
+            self.tracker_store()?.load_tracker_task(id).stored()
+        })
+    }
+
+    pub(super) fn apply_placement_with(
+        write: &mut TaskWrite,
+        placement: &Placement,
+        now: &str,
+        load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,
+    ) -> Result<(), String> {
         let mut payload = Map::new();
         if let Some(parent) = &placement.parent {
-            self.place_parent(write, parent, &mut payload)?;
+            Self::place_parent(write, parent, &mut payload, load_parent)?;
         }
         if let Some(later) = placement.later.filter(|later| *later != write.task.later) {
             write.task.later = later;
@@ -63,14 +74,14 @@ impl AppState {
     }
 
     fn place_parent(
-        &mut self,
         write: &mut TaskWrite,
         parent: &ParentChange,
         payload: &mut Map<String, Value>,
+        load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,
     ) -> Result<(), String> {
         let from = write.task.links.parent_task_id.clone();
         let moved = match parent {
-            ParentChange::Under(parent_id) => self.link_parent(write, parent_id)?,
+            ParentChange::Under(parent_id) => Self::link_parent(write, parent_id, load_parent)?,
             ParentChange::TopLevel => write.task.links.parent_task_id.take().is_some(),
         };
         if moved {

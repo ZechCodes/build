@@ -263,13 +263,23 @@ pub fn attach_task_secrets_in(
     let end = claim
         .first_ordinal
         .checked_add(ids.len())
+        .filter(|end| *end <= 10)
         .ok_or(SecretError::Invalid)?;
-    if end > 10 {
+    let ordinals = (claim.first_ordinal..end).collect::<Vec<_>>();
+    attach_task_secrets_at_in(tx, ids, claim, &ordinals, now)
+}
+
+pub(super) fn attach_task_secrets_at_in(
+    tx: &Transaction<'_>,
+    ids: &[String],
+    claim: &TaskSecretClaim<'_>,
+    ordinals: &[usize],
+    now: i64,
+) -> Result<Vec<TaskSecretRecord>> {
+    if ordinals.len() != ids.len() || ordinals.iter().any(|ordinal| *ordinal >= 10) {
         return Err(SecretError::Invalid);
     }
-    claim.creator.validate()?;
     validate_claim_destination(tx, claim)?;
-    crate::secrets::validate_uuid(claim.operation_id)?;
     let principal = claim.creator.key();
     let key = attach::ClaimKey::task(
         claim.device_id,
@@ -291,14 +301,19 @@ pub fn attach_task_secrets_in(
     }
     validate_distinct_names(tx, &tasks, claim.owner)?;
     attach::save_claim(tx, key, &state.ids_json, now)?;
-    for (index, task) in tasks.iter().enumerate() {
-        bind_one(tx, task, claim, index, now)?;
+    for (task, ordinal) in tasks.iter().zip(ordinals.iter().copied()) {
+        bind_one(tx, task, claim, ordinal, now)?;
     }
     writes::observe_in(tx, now)?;
     ids.iter().map(|id| required(tx, id)).collect()
 }
 
-fn validate_claim_destination(tx: &Transaction<'_>, claim: &TaskSecretClaim<'_>) -> Result<()> {
+pub(super) fn validate_claim_destination(
+    tx: &Transaction<'_>,
+    claim: &TaskSecretClaim<'_>,
+) -> Result<()> {
+    claim.creator.validate()?;
+    crate::secrets::validate_uuid(claim.operation_id)?;
     let owner = claim.owner;
     let stage = StageColumns::from(&claim.stage);
     crate::secrets::validate_uuid(stage.draft)?;
@@ -379,7 +394,7 @@ fn bind_one(
     tx: &Transaction<'_>,
     task: &TaskSecretRecord,
     claim: &TaskSecretClaim<'_>,
-    index: usize,
+    ordinal: usize,
     now: i64,
 ) -> Result<()> {
     let context = &task.record.context;
@@ -388,7 +403,7 @@ fn bind_one(
     let descriptor = serde_json::to_string(&MessageSecret::from_record(&accepted.record)?)
         .map_err(|_| SecretError::Invalid)?;
     let owner = claim.owner;
-    let ordinal = (claim.first_ordinal + index) as i64;
+    let ordinal = ordinal as i64;
     let linked = tx.execute(
         "INSERT INTO secret_task_bindings(secret_id,project_id,task_id,comment_id,ordinal,operation_id,descriptor)
          VALUES (?1,?2,?3,?4,?5,?6,?7)",

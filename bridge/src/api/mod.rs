@@ -300,6 +300,11 @@ pub enum ApiError {
         message: String,
         details: Option<Value>,
     },
+    /// The ordered body attachment set changed after the caller read it.
+    StaleSecretRefs {
+        message: String,
+        details: Option<Value>,
+    },
     /// A backend this verb needs is not available (isolation, harness).
     Unavailable {
         message: String,
@@ -335,7 +340,7 @@ pub enum ApiError {
 
 impl ApiError {
     /// Every code, as a fixture may cite it.
-    pub const CODES: [&'static str; 16] = [
+    pub const CODES: [&'static str; 17] = [
         "unknown_method",
         "invalid_params",
         "not_found",
@@ -345,6 +350,7 @@ impl ApiError {
         "conflict",
         "stale_version",
         "stale_body",
+        "stale_secret_refs",
         "unavailable",
         "busy",
         "unsupported_version",
@@ -449,6 +455,7 @@ impl ApiError {
             ApiError::Conflict { .. } => "conflict",
             ApiError::StaleVersion { .. } => "stale_version",
             ApiError::StaleBody { .. } => "stale_body",
+            ApiError::StaleSecretRefs { .. } => "stale_secret_refs",
             ApiError::Unavailable { .. } | ApiError::RetryableUnavailable { .. } => "unavailable",
             ApiError::Busy { .. } => "busy",
             ApiError::UnsupportedVersion { .. } => "unsupported_version",
@@ -481,6 +488,7 @@ impl ApiError {
             | ApiError::Conflict { message, details }
             | ApiError::StaleVersion { message, details }
             | ApiError::StaleBody { message, details }
+            | ApiError::StaleSecretRefs { message, details }
             | ApiError::Unavailable { message, details }
             | ApiError::RetryableUnavailable { message, details }
             | ApiError::Busy { message, details }
@@ -618,6 +626,11 @@ fn secret_refusal(message: &str) -> Option<ApiError> {
             details: None,
         },
         "secret_invalid" => ApiError::invalid_params(message),
+        "stale_secret_refs" => ApiError::StaleSecretRefs {
+            message: "The task's secret attachments changed. Refresh the task before editing it."
+                .into(),
+            details: None,
+        },
         "secret_conflict" => ApiError::conflict(message, None),
         "secret_limit" => ApiError::busy(message),
         "secret_unavailable"
@@ -709,6 +722,10 @@ mod tests {
                 details: None,
             },
             ApiError::StaleBody {
+                message: "m".into(),
+                details: None,
+            },
+            ApiError::StaleSecretRefs {
                 message: "m".into(),
                 details: None,
             },

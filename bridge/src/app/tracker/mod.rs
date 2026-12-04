@@ -63,6 +63,7 @@ mod said;
 mod secret_comment;
 mod secret_create;
 mod secret_receipts;
+mod secret_update;
 mod selections;
 mod subtask_notices;
 mod summaries;
@@ -224,12 +225,25 @@ impl AppState {
     ) -> Result<Value, String> {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
+        let write = self.prepare_task_update(task, params, now, |id| {
+            self.tracker_store()?.load_tracker_task(id).stored()
+        })?;
+        self.commit_task_write(&project_id, write, now)
+    }
+
+    fn prepare_task_update(
+        &self,
+        task: Task,
+        params: &Value,
+        now: &str,
+        load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,
+    ) -> Result<TaskWrite, String> {
         edits::check_body_precondition(&task.body, params)?;
         let mut write = TaskWrite::by(Actor::User, task);
         edits::apply_update(&mut write, params, &Actor::User, now)?;
         let placement = crate::tracker::Placement::from_params(params)?;
-        self.apply_placement(&mut write, &placement, now)?;
-        self.commit_task_write(&project_id, write, now)
+        Self::apply_placement_with(&mut write, &placement, now, load_parent)?;
+        Ok(write)
     }
 
     /// `tasks.comment` — say something, with typed references fenced twice.
@@ -355,11 +369,21 @@ impl AppState {
     }
 
     fn prepare_task_write(&self, write: &mut TaskWrite, now: &str) -> Result<(), String> {
-        write.task.updated_at = now.to_string();
         let mut timeline = self
             .tracker_store()?
             .load_tracker_timeline(&write.task.id)
             .stored()?;
+        Self::prepare_task_activity(write, &mut timeline, now);
+        self.capture_task_identities(&mut write.task, &timeline);
+        Ok(())
+    }
+
+    fn prepare_task_activity(
+        write: &mut TaskWrite,
+        timeline: &mut Vec<crate::tracker::TimelineEntry>,
+        now: &str,
+    ) {
+        write.task.updated_at = now.to_string();
         timeline.extend(
             write
                 .comments
@@ -376,12 +400,10 @@ impl AppState {
                 .collect::<Vec<_>>(),
         );
         if write.content_changed {
-            let session = inbox::task_activity_session(&write.task, &timeline);
+            let session = inbox::task_activity_session(&write.task, timeline);
             write.task.activity_session =
                 crate::session_summary::message_millis(now).map(|ts| session.updated(ts));
         }
-        self.capture_task_identities(&mut write.task, &timeline);
-        Ok(())
     }
 
     fn finish_task_write(
@@ -569,21 +591,29 @@ impl AppState {
     /// A parent is one task of the same project, never the task itself and
     /// never a link that closes a loop: a cycle makes "the tasks under this
     /// one" a question with no answer.
-    fn link_parent(&mut self, write: &mut TaskWrite, parent_id: &str) -> Result<bool, String> {
+    fn link_parent(
+        write: &mut TaskWrite,
+        parent_id: &str,
+        load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,
+    ) -> Result<bool, String> {
         if parent_id == write.task.id {
             return Err("a task cannot be its own parent".to_string());
         }
         if write.task.links.parent_task_id.as_deref() == Some(parent_id) {
             return Ok(false);
         }
-        self.refuse_parent_cycle(&write.task, parent_id)?;
+        Self::refuse_parent_cycle(&write.task, parent_id, load_parent)?;
         write.task.links.parent_task_id = Some(parent_id.to_string());
         Ok(true)
     }
 
     /// Walk up from the proposed parent: reaching this task would close a
     /// loop. Bounded by the chain it walks, which a refusal keeps acyclic.
-    fn refuse_parent_cycle(&mut self, task: &Task, parent_id: &str) -> Result<(), String> {
+    fn refuse_parent_cycle(
+        task: &Task,
+        parent_id: &str,
+        mut load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,
+    ) -> Result<(), String> {
         let mut at = Some(parent_id.to_string());
         let mut seen = 0usize;
         while let Some(id) = at {
@@ -592,7 +622,7 @@ impl AppState {
                     "task {parent_id} is already below this one — a parent link cannot close a loop"
                 ));
             }
-            let Some(next) = self.tracker_store()?.load_tracker_task(&id).stored()? else {
+            let Some(next) = load_parent(&id)? else {
                 return Err(format!("unknown parent_task_id: {parent_id}"));
             };
             if next.project_path != task.project_path {

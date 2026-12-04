@@ -28,6 +28,43 @@ fn fixture() -> (tempfile::TempDir, Store) {
     (dir, store)
 }
 
+#[test]
+fn task_secret_owner_insert_guard_upgrades_once_on_schema_29() {
+    let (dir, store) = fixture();
+    store
+        .writer_for_test()
+        .execute_batch(
+            "DROP TRIGGER secret_task_bindings_owner_insert;
+         CREATE TRIGGER secret_task_bindings_owner_insert BEFORE INSERT ON secret_task_bindings
+         WHEN (SELECT revoked_at FROM secret_records WHERE id=NEW.secret_id) IS NOT NULL
+         BEGIN SELECT RAISE(ABORT,'retired grant'); END;",
+        )
+        .unwrap();
+    drop(store);
+
+    let schema_cookie = |store: &Store| -> i64 {
+        store
+            .writer_for_test()
+            .pragma_query_value(None, "schema_version", |row| row.get(0))
+            .unwrap()
+    };
+    let upgraded = Store::new(dir.path()).unwrap();
+    let sql: String = upgraded
+        .writer_for_test()
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='secret_task_bindings_owner_insert'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(sql.contains("FROM secret_audit a"));
+    let cookie = schema_cookie(&upgraded);
+    drop(upgraded);
+
+    let reopened = Store::new(dir.path()).unwrap();
+    assert_eq!(schema_cookie(&reopened), cookie);
+}
+
 fn user() -> TaskSecretCreator {
     TaskSecretCreator::DeviceUser {
         id: "canonical-actor".into(),

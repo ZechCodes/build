@@ -113,7 +113,7 @@ pub(super) fn claim_descriptors(
         .collect()
 }
 
-fn task_secret_store_error(error: StoreError) -> ApiError {
+pub(super) fn task_secret_store_error(error: StoreError) -> ApiError {
     ApiError::classify(task_secret_store_message(error))
 }
 

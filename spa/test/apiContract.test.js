@@ -333,6 +333,12 @@ describe("the v1 adapter against fixtures/api/v1", () => {
     }
   });
 
+  it("recognizes stale task secret references", () => {
+    const { body: fixture } = methodFixtures.find(({ body }) => body.method === "tasks.update");
+    expect(v1.ERROR_CODES).toContain("stale_secret_refs");
+    expect(fixture.errors).toContain("stale_secret_refs");
+  });
+
   it("refuses with codes the adapter knows", () => {
     for (const { name, body } of methodFixtures) {
       for (const code of body.errors || []) {

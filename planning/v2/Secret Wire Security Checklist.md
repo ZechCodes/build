@@ -230,6 +230,32 @@ sealed-stage failure before the guard and stage writer were implemented.
 | Receipt preflight stays independent of the tracker writer. | `task_secret_create_off_lock_replay_and_existing_task_preflight_bypass_writer` holds the writer during replay and existing-task preflight. Cold replay retains the task ID, number, descriptors, expiry and assignment state. |
 | Failure has no partial filing, assignment or hint. The committed result and hint expose metadata only. | The injected failures cover the task row, last claim, lifecycle audit and receipt. The project hint regression checks the normal task invalidation, routing IDs and committed revision, plus a quiet exact replay. |
 
+## Atomic body edits and removal (#1283, slice 6)
+
+**Scoped score 100/100.** Each control earns 20 points. Acceptance runs through
+the typed internal handler in an isolated vault. The carrier tests exercise the
+compiled rollout gate against a task with an existing project grant.
+
+| Control | Targeted evidence |
+|---|---|
+| Authenticated HTTP and encrypted WebRTC refuse an explicit clear before dispatch. The request ID, body, ordered binding, grant revision and audit stay intact. | `task_secret_body_guard_refuses_clear_of_bound_grant_on_authenticated_http`, `task_secret_body_guard_refuses_clear_of_bound_grant_on_encrypted_web_rtc` |
+| Replacements require a live device-user opening, a complete typed intent, the current body hash and the ordered reference set. Older text edits keep their references. Competing edits with identical text return nonretryable `stale_secret_refs` for the losing editor. | `task_secret_body_refuses_untrusted_incomplete_and_raw_inputs`, `task_secret_body_legacy_edits_preserve_refs_and_stale_body_refuses_clear`, `task_secret_body_competing_identical_text_edits_conflict_on_refs` |
+| The FULL writer retains original deadlines, stores the requested order, claims eligible additions and supports a ten-reference final body. It rejects eleven and forces a task revision for an edit with identical text and timestamp. Reordering a revoked chip preserves its tombstone. | `task_secret_body_replacement_retains_reorders_removes_and_replays`, `task_secret_body_accepts_ten_and_rejects_eleven_without_any_mutation`, `task_secret_body_same_timestamp_and_text_force_revision`, `task_secret_body_reorders_already_revoked_refs_without_resurrecting_them` |
+| A failed receipt leaves the body, prior binding, staged addition, lifecycle audit, sync revision and encrypted blob intact. Successful removal publishes the existing project hint after commit. An exact cold replay returns the frozen descriptors with no extra revision or hint. | `task_secret_body_receipt_failure_rolls_back_body_claim_revocation_and_publication`, `task_secret_body_publishes_project_invalidation_after_commit_only`, `task_secret_body_replacement_retains_reorders_removes_and_replays` |
+| The append operation keeps the existing text and references and refuses replacement by an agent. Device-user removal retires the agent-origin Project grant for the whole project and records the device user separately from the original attacher. A concurrent safety revoke produces one retirement fact. | `task_secret_body_user_removes_agent_origin_project_grant_with_separate_audit`, `task_secret_body_concurrent_revoke_and_clear_have_one_retirement` |
+
+The tests-only run on `9b294d4f96386cf5945f7ba74549e8894618b1d3` passed both
+carrier guards and failed all six initial internal acceptance regressions.
+On code revision `1a26218cb7ef9d8e0cf6bcd90ec1520040f95ff1`, the
+`task_secret_` filter passed 42 tests, including all 13 body edit tests.
+The additional filters passed nine task-secret store tests and five task
+precondition, placement and API error tests. The `api_contract`,
+`complexity_ratchet` and `pi_extension` integration suites passed 78, two
+and 26 tests respectively. Each command exited zero. Strict Clippy
+(`--all-targets -- -D warnings`) passed, and Semgrep reported zero findings
+across the 20 changed Rust files. The `stale_secret_refs` wire pin passed
+38 SPA contract tests and 23 HTTP resource coverage tests.
+
 ## Task metadata selectors (#1281, slice 4b)
 
 **Scoped score 100/100.** Each row earns 10 points. The public carrier

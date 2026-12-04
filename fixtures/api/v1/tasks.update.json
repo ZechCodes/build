@@ -65,6 +65,7 @@
     "invalid_params",
     "conflict",
     "stale_body",
+    "stale_secret_refs",
     "unavailable",
     "internal"
   ],

@@ -1019,9 +1019,8 @@ fn route_refusal(error: super::routes::RouteError) -> Response {
 fn api_refusal(error: crate::api::ApiError) -> Response {
     let status = match error.code() {
         "not_found" => StatusCode::NOT_FOUND,
-        "already_exists" | "locked" | "conflict" | "stale_version" | "stale_body" => {
-            StatusCode::CONFLICT
-        }
+        "already_exists" | "locked" | "conflict" | "stale_version" | "stale_body"
+        | "stale_secret_refs" => StatusCode::CONFLICT,
         "busy" => StatusCode::TOO_MANY_REQUESTS,
         "unavailable" => StatusCode::SERVICE_UNAVAILABLE,
         "internal" => StatusCode::INTERNAL_SERVER_ERROR,

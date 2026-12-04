@@ -595,9 +595,16 @@ fn agent_merge_requires_current_approval_while_user_merge_is_unchanged() {
     request.actor = Actor::Agent {
         agent_id: "author".into(),
     };
-    assert!(store
+    let refusal = store
         .reserve_review_merge("/repo", "agent-before-approval", request)
-        .is_err());
+        .unwrap_err();
+    assert!(matches!(
+        refusal,
+        StoreError::ReviewPullRequestInvalid(message)
+            if message.contains("The review is Open and needs approval.")
+                && message.contains("other agents' opinions are advisory")
+                && message.contains("Use assign_task")
+    ));
     let user = store
         .reserve_review_merge("/repo", "user-open", merge_request(&review))
         .unwrap();

@@ -5,15 +5,12 @@ use std::collections::BTreeMap;
 /// Admission and every retry require approval for an agent. User RPC merges
 /// retain their existing active-review contract.
 pub(super) fn validate_actor(review: &Review, actor: &crate::tracker::Actor) -> Result<(), String> {
+    let status = review.pull_request.as_ref().map(|metadata| metadata.status);
     if matches!(actor, crate::tracker::Actor::Agent { .. })
-        && review
-            .pull_request
-            .as_ref()
-            .is_none_or(|metadata| metadata.status != PullRequestStatus::Approved)
+        && status != Some(PullRequestStatus::Approved)
     {
-        return Err(
-            "conflict: agent merge_review requires the current PR status to be Approved".into(),
-        );
+        let message = crate::reviews::lifecycle::agent_merge_approval_message(status);
+        return Err(format!("conflict: {message}"));
     }
     Ok(())
 }

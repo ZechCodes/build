@@ -175,7 +175,6 @@ BEGIN SELECT RAISE(ABORT,'task with secrets cannot change projects'); END;
 // A reorder may restore a retired chip to its original owner. A prior
 // attachment fact is required for a tombstoned record, and the tombstone stays.
 const OWNER_INSERT: &str = "
-DROP TRIGGER IF EXISTS secret_task_bindings_owner_insert;
 CREATE TRIGGER secret_task_bindings_owner_insert BEFORE INSERT ON secret_task_bindings
 WHEN NOT EXISTS (
     SELECT 1 FROM secret_records r
@@ -218,8 +217,29 @@ pub(super) fn upgrade(connection: &Connection) -> rusqlite::Result<()> {
     if needs_upgrade(connection)? {
         rebuild_tables(connection)?;
     }
-    connection.execute_batch(OWNER_INSERT)?;
+    ensure_owner_insert(connection)?;
     connection.execute_batch(OWNER_ORDINALS)
+}
+
+fn ensure_owner_insert(connection: &Connection) -> rusqlite::Result<()> {
+    let installed: Option<String> = connection
+        .query_row(
+            "SELECT sql FROM sqlite_schema
+             WHERE type='trigger' AND name='secret_task_bindings_owner_insert'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let expected = OWNER_INSERT.trim().trim_end_matches(';');
+    if installed.as_deref() != Some(expected) {
+        drop_owner_insert(connection)?;
+        connection.execute_batch(OWNER_INSERT)?;
+    }
+    Ok(())
+}
+
+pub(super) fn drop_owner_insert(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch("DROP TRIGGER IF EXISTS secret_task_bindings_owner_insert")
 }
 
 fn rebuild_tables(connection: &Connection) -> rusqlite::Result<()> {
@@ -227,9 +247,9 @@ fn rebuild_tables(connection: &Connection) -> rusqlite::Result<()> {
     if !has_column(connection, "secret_records", "stage_kind")? {
         connection.execute_batch(
             "DROP TRIGGER IF EXISTS secret_final_bindings_thread_insert;
-             DROP TRIGGER IF EXISTS secret_final_bindings_thread_update;
-             DROP TRIGGER IF EXISTS secret_task_bindings_owner_insert;",
+             DROP TRIGGER IF EXISTS secret_final_bindings_thread_update;",
         )?;
+        drop_owner_insert(connection)?;
         rebuild(connection, "secret_records", RECORDS, records::COLUMNS)?;
     }
     if !has_column(connection, "secret_bindings", "kind")? {

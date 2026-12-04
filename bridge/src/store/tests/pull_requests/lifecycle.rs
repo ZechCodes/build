@@ -568,6 +568,19 @@ fn assigned_agent_rejects_and_rejected_review_can_reopen() {
     );
     assert_eq!(rejected.bindings, review.bindings);
     assert!(rejected.actions.is_empty());
+    let mut request = merge_request(&rejected);
+    request.actor = Actor::Agent {
+        agent_id: "author".into(),
+    };
+    let refusal = store
+        .reserve_review_merge("/repo", "agent-merge-after-rejection", request)
+        .unwrap_err();
+    assert!(matches!(
+        refusal,
+        StoreError::ReviewPullRequestInvalid(message)
+            if message.contains("The review is Rejected and must be reopened first.")
+                && !message.contains("assign_task")
+    ));
     let mut next = snapshot();
     next.id = "after-rejection".into();
     let reopened = store

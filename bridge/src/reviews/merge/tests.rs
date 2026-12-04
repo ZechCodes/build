@@ -504,10 +504,11 @@ fn agent_merge_refuses_open_and_changes_requested_then_accepts_approved() {
         if verdict == "request_changes" {
             let refusal = merge(&f.store, &selected, || {}).unwrap_err();
             assert!(
-                refusal.contains("The review status is Changes requested. Resolve the feedback and get an updated verdict."),
+                refusal.contains("Address the requested changes and push a new revision, or ask the user how to proceed."),
                 "{refusal}"
             );
-            assert!(refusal.contains("Use assign_task"), "{refusal}");
+            assert!(refusal.contains("The review status is Changes requested."));
+            assert!(!refusal.contains("assign_task"), "{refusal}");
         } else {
             assert_eq!(
                 merge(&f.store, &selected, || {})
@@ -519,6 +520,16 @@ fn agent_merge_refuses_open_and_changes_requested_then_accepts_approved() {
             );
         }
     }
+    let mut already_merged = job(&f);
+    already_merged.request_id = "merge-already-merged".into();
+    already_merged.request.actor = actor.clone();
+    already_merged.caller = actor;
+    let refusal = merge(&f.store, &already_merged, || {}).unwrap_err();
+    assert!(
+        refusal.contains("The review is already merged."),
+        "{refusal}"
+    );
+    assert!(!refusal.contains("assign_task"), "{refusal}");
 }
 
 #[test]

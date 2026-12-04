@@ -7,7 +7,7 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::reviews::actions::{ActionStatus, StepKind, StepStatus};
 use crate::reviews::merge::progress::{publication_settled, unresolved_actions};
-use crate::reviews::merge::MergeJob;
+use crate::reviews::merge::{agent_merge_approval_refusal, MergeJob};
 use crate::reviews::model::{
     ReviewMergeIntent, ReviewMergePush, ReviewMergeRequest, ReviewMergeSource, ReviewMergeState,
 };
@@ -161,13 +161,15 @@ fn resolve_plan(
     }
     refuse_changed_obligations(store, review, params)?;
     version(review, params.expected_version)?;
-    if !review
-        .pull_request
-        .as_ref()
-        .expect("PR checked")
-        .status
-        .is_active()
-    {
+    let status = review.pull_request.as_ref().expect("PR checked").status;
+    if !status.is_active() {
+        if matches!(actor, Actor::Agent { .. }) {
+            return Err(agent_merge_approval_refusal(
+                &params.task_id,
+                &params.snapshot_id,
+                Some(status),
+            ));
+        }
         return Err(errors::encode(
             "conflict",
             "Merge requires an active unmerged PR",

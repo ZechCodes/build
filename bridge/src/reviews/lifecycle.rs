@@ -33,19 +33,23 @@ pub fn is_deciding_reviewer(actor: &Actor, assignee: Option<&Assignee>) -> bool 
 }
 
 pub(crate) fn agent_merge_approval_message(status: Option<PullRequestStatus>) -> String {
-    let status_guidance = match status {
-        Some(PullRequestStatus::Open) => " The review is Open and needs approval.",
-        Some(PullRequestStatus::ChangesRequested) => {
-            " The review status is Changes requested. Resolve the feedback and get an updated verdict."
+    let guidance = match status {
+        Some(PullRequestStatus::Open) => {
+            "The review is Open and needs approval. Only the review task's assignee and the user decide, \
+             and other agents' opinions are advisory. Use assign_task to assign the review task to yourself \
+             or another reviewer agent. Once assigned, that agent's latest verdict on the current revision counts. \
+             You can also ask the user for a verdict."
         }
-        _ => "",
+        Some(PullRequestStatus::ChangesRequested) => {
+            "The review status is Changes requested. Address the requested changes and push a new revision, \
+             or ask the user how to proceed."
+        }
+        Some(PullRequestStatus::Closed) => "The review is Closed and must be reopened first.",
+        Some(PullRequestStatus::Rejected) => "The review is Rejected and must be reopened first.",
+        Some(PullRequestStatus::Merged) => "The review is already merged.",
+        Some(PullRequestStatus::Approved) | None => "Read get_review for the current review state.",
     };
-    format!(
-        "agent merge_review requires the current PR status to be Approved.{status_guidance} \
-         Only the review task's assignee and the user decide, and other agents' opinions are advisory. \
-         Use assign_task to assign the review task to yourself or another reviewer agent. Once assigned, \
-         that agent's latest verdict on the current revision counts. You can also ask the user for a verdict."
-    )
+    format!("agent merge_review requires the current PR status to be Approved. {guidance}")
 }
 
 /// Only each deciding reviewer's latest opinion on the current immutable

@@ -49,6 +49,38 @@ fn pr_close_publishes_committed_workspace_review_summary() {
 }
 
 #[test]
+fn agent_merge_of_closed_pr_explains_that_it_must_be_reopened() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo_home, mut state, project) = tracked(home.path());
+    let (owner, agent) = project_agent(&mut state, &project);
+    let workspace_id = workspace(&mut state, &project, "closed-merge");
+    let pr = opened(&mut state, &workspace_id);
+    let closed = review_call(
+        &mut state,
+        "tasks.review.close",
+        json!({
+            "task_id": pr["task"]["id"], "expected_version": 1, "description": "Closed for now"
+        }),
+    );
+    let mut params = super::wire_actions::merge_params(&pr);
+    params["expected_version"] = closed["review"]["version"].clone();
+    let refusal = state
+        .agent_action(
+            &owner,
+            &agent,
+            crate::mcp::BridgeAction::TrackerMergeReview {
+                params: serde_json::from_value(params).unwrap(),
+            },
+        )
+        .unwrap_err();
+    assert!(
+        refusal.contains("The review is Closed and must be reopened first."),
+        "{refusal}"
+    );
+    assert!(!refusal.contains("assign_task"), "{refusal}");
+}
+
+#[test]
 fn pr_reopen_publishes_committed_workspace_review_summary() {
     let home = tempfile::tempdir().unwrap();
     let (_repo_home, mut state, project) = tracked(home.path());

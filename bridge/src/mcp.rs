@@ -1301,7 +1301,7 @@ impl DoneServer {
                             "commit": {"type": "string", "description": "Full commit OID in this saved directory revision’s base..head range."}
                         }, "required": ["snapshot_id", "directory_id", "path", "side", "line"]},
                         "reply_to": {"type": "string", "description": "Comment ID on this task to reply to."},
-                        "opinion": {"type": "object", "description": "Only the review task's assignee and the user decide on the current revision, and other agents' opinions are advisory. Use assign_task to become the deciding reviewer. Only a deciding reviewer may reject, with a nonempty body explaining why.", "properties": {
+                        "opinion": {"type": "object", "description": "Opinion on one saved snapshot. Only the review task's assignee and the user decide on the current revision, and other agents' opinions are advisory. Use assign_task to become the deciding reviewer. Only a deciding reviewer may reject, with a nonempty body explaining why.", "properties": {
                             "snapshot_id": {"type": "string"}, "verdict": {"type": "string", "enum": ["approve", "request_changes", "reject"]}
                         }, "required": ["snapshot_id", "verdict"]},
                         "track": track,
@@ -4323,6 +4323,7 @@ mod tests {
                     "comment_task.opinion",
                     text(&tool("comment_task")["inputSchema"]["properties"]["opinion"]["description"]),
                     &[
+                        "Opinion on one saved snapshot.",
                         "Only the review task's assignee and the user decide",
                         "other agents' opinions are advisory",
                         "Use assign_task to become the deciding reviewer",

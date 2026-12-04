@@ -125,7 +125,7 @@ fn validate_merge(
         && metadata.status != PullRequestStatus::Approved
     {
         return Err(invalid(
-            "agent merge_review requires the current PR status to be Approved",
+            &crate::reviews::lifecycle::agent_merge_approval_message(Some(metadata.status)),
         ));
     }
     if !metadata.status.is_active()

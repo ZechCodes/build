@@ -1301,7 +1301,7 @@ impl DoneServer {
                             "commit": {"type": "string", "description": "Full commit OID in this saved directory revision’s base..head range."}
                         }, "required": ["snapshot_id", "directory_id", "path", "side", "line"]},
                         "reply_to": {"type": "string", "description": "Comment ID on this task to reply to."},
-                        "opinion": {"type": "object", "description": "Opinion on one saved snapshot. The assigned reviewer and user decide; other agents are advisory. Only a deciding reviewer may reject, with a nonempty body explaining why.", "properties": {
+                        "opinion": {"type": "object", "description": "Opinion on one saved snapshot. Only the review task's assignee and the user decide on the current revision, and other agents' opinions are advisory. Use assign_task to become the deciding reviewer. Only a deciding reviewer may reject, with a nonempty body explaining why.", "properties": {
                             "snapshot_id": {"type": "string"}, "verdict": {"type": "string", "enum": ["approve", "request_changes", "reject"]}
                         }, "required": ["snapshot_id", "verdict"]},
                         "track": track,
@@ -1333,7 +1333,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "assign_task",
-                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own.",
+                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -4314,7 +4314,20 @@ mod tests {
                 (
                     "assign_task",
                     text(&tool("assign_task")["description"]),
-                    &["Assigning a sub-task to an agent does not put it in front of the user."],
+                    &[
+                        "Assigning a sub-task to an agent does not put it in front of the user.",
+                        "The assignee of a review task becomes its deciding reviewer.",
+                    ],
+                ),
+                (
+                    "comment_task.opinion",
+                    text(&tool("comment_task")["inputSchema"]["properties"]["opinion"]["description"]),
+                    &[
+                        "Opinion on one saved snapshot.",
+                        "Only the review task's assignee and the user decide",
+                        "other agents' opinions are advisory",
+                        "Use assign_task to become the deciding reviewer",
+                    ],
                 ),
                 (
                     "assign_task.notify_user",
@@ -4329,7 +4342,19 @@ mod tests {
                 (
                     "open_review",
                     text(&tool("open_review")["description"]),
-                    &["Pass for_task_id naming the open, non-review task this work is for: the review becomes its sub-task, not a separate top-level task."],
+                    &[
+                        "Pass for_task_id naming the open, non-review task this work is for: the review becomes its sub-task, not a separate top-level task.",
+                        "Use the optional reviewer parameter to assign the user or an agent in this project as the deciding reviewer.",
+                    ],
+                ),
+                (
+                    "merge_review",
+                    text(&tool("merge_review")["description"]),
+                    &[
+                        "Agent calls require the current review status to be Approved.",
+                        "Only the review task's assignee and the user decide",
+                        "other agents' opinions are advisory",
+                    ],
                 ),
             ];
             for (name, description, rules) in &expectations {

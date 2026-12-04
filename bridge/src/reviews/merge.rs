@@ -23,6 +23,23 @@ pub struct MergeJob {
     pub sources: Vec<ActionSource>,
 }
 
+pub(crate) fn agent_merge_approval_refusal(
+    task_id: &str,
+    snapshot_id: &str,
+    status: Option<PullRequestStatus>,
+) -> String {
+    let message = super::lifecycle::agent_merge_approval_message(status);
+    crate::api::v1::reviews::errors::encode(
+        "conflict",
+        message,
+        serde_json::json!({
+            "task_id":task_id,
+            "snapshot_id":snapshot_id,
+            "recovery":"Read get_review for the current review state."
+        }),
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeCheckpoint {
     Admitted,
@@ -67,7 +84,7 @@ fn merge_prepared_observed(
         return Ok(review);
     }
     let review = load(store, &job.request.task_id)?;
-    plan::validate_actor(&review, &job.caller)?;
+    plan::validate_actor(&review, job)?;
     let _lease = fence::lease(&review)?;
     let existing = store
         .load_review_merge_intent(&job.project_path, &job.request_id)
@@ -84,7 +101,7 @@ fn merge_prepared_observed(
         notify();
     }
     let review = load(store, &job.request.task_id)?;
-    plan::validate_actor(&review, &job.caller)?;
+    plan::validate_actor(&review, job)?;
     plan::validate_sources(&review, job)?;
     let mut intent = match existing {
         Some(intent) => intent,

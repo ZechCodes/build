@@ -14,7 +14,7 @@ use crate::store::task_secret_receipts::{ObservedTaskActivity, TaskSecretMutatio
 use crate::store::{
     ReadTransaction, StoreError, TaskSecretAcceptance, TaskSecretMethod, TaskSecretRequest,
 };
-use crate::tracker::TaskComment;
+use crate::tracker::{Actor, Task, TaskComment};
 use serde_json::{json, Value};
 
 impl AppState {
@@ -71,11 +71,12 @@ impl AppState {
             .load_tracker_comment(id)?
             .filter(|comment| comment.task_id == task.id)
             .ok_or(StoreError::TaskSecretUnavailable)?;
+        let advisory = is_advisory_opinion(&comment, &task);
         let observation = snapshot.tracker_task_observation(task)?;
         let task = self.observed_task_json(request.project_id(), &observation);
         let mut reply = json!({"task":task, "comment":comment});
         reply["comment"]["secrets"] = json!(acceptance.secrets);
-        Ok(reply)
+        Ok(with_opinion_guidance(reply, advisory))
     }
 
     pub(super) fn commit_comment_write(
@@ -85,13 +86,17 @@ impl AppState {
         now: &str,
         request: Option<&TaskSecretRequest>,
     ) -> Result<Value, String> {
-        let comment = json!(&write.comments[0]);
-        let Some(request) = request else {
+        let comment = &write.comments[0];
+        let advisory = is_advisory_opinion(comment, &write.task);
+        let comment = json!(comment);
+        let reply = if let Some(request) = request {
+            self.commit_secret_comment(write, now, request, comment)?
+        } else {
             let mut reply = self.commit_task_write(project_id, write, now)?;
             reply["comment"] = comment;
-            return Ok(reply);
+            reply
         };
-        self.commit_secret_comment(write, now, request, comment)
+        Ok(with_opinion_guidance(reply, advisory))
     }
 
     fn commit_secret_comment(
@@ -141,6 +146,22 @@ impl AppState {
         self.publish_task_secret_claims(request.project_id(), records);
         Ok(reply)
     }
+}
+
+fn is_advisory_opinion(comment: &TaskComment, task: &Task) -> bool {
+    comment.opinion.is_some()
+        && matches!(comment.author, Actor::Agent { .. })
+        && !crate::reviews::lifecycle::is_deciding_reviewer(&comment.author, task.assignee.as_ref())
+}
+
+fn with_opinion_guidance(mut reply: Value, advisory: bool) -> Value {
+    if advisory && reply["task"]["review_summary"].is_object() {
+        reply["guidance"] = json!(
+            "Your opinion was saved as advisory. Use assign_task to become the review task's assignee \
+             so your latest verdict on the current revision counts."
+        );
+    }
+    reply
 }
 
 fn recheck_reply(snapshot: &ReadTransaction<'_>, comment: &TaskComment) -> Result<(), StoreError> {

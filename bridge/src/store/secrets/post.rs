@@ -27,7 +27,12 @@ fn preflight(connection: &Connection, binding: &SecretPostBinding) -> Result<Vec
         validate_context(&record, binding)?;
         super::membership::authorize_grant(connection, &binding.project_id, &record.context.grant)?;
         if matches!(record.context.grant, GrantScope::Environment { .. })
-            && super::membership::overridden(connection, &binding.project_id, &record)?
+            && super::membership::overridden(
+                connection,
+                &binding.project_id,
+                &record,
+                binding.attached_at.max(records::highwater(connection)?),
+            )?
         {
             return Err(SecretError::Unavailable);
         }
@@ -118,6 +123,7 @@ pub(super) fn final_scope_allows(
     connection: &Connection,
     caller: &crate::secrets::SecretCaller,
     record: &SecretRecord,
+    now: i64,
 ) -> Result<bool> {
     if let GrantScope::Environment { environment_id } = &record.context.grant {
         return Ok(caller.device_id == record.context.device_id
@@ -126,7 +132,7 @@ pub(super) fn final_scope_allows(
                 &caller.project_id,
                 environment_id,
             )?
-            && !super::membership::overridden(connection, &caller.project_id, record)?);
+            && !super::membership::overridden(connection, &caller.project_id, record, now)?);
     }
     if record.context.stage.draft_id.is_none()
         || matches!(record.context.grant, GrantScope::Project { .. })

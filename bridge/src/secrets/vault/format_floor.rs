@@ -15,6 +15,37 @@ const IMMUTABLE_VERSIONS: u32 = 2;
 // E3 (#1330) raises this with the production publish transaction that writes the floor.
 pub const SUPPORTED_FORMAT: u32 = LEGACY_BLOBS;
 
+fn supported_format() -> u32 {
+    #[cfg(test)]
+    {
+        TEST_SUPPORTED_FORMAT.get()
+    }
+    #[cfg(not(test))]
+    {
+        SUPPORTED_FORMAT
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SUPPORTED_FORMAT: std::cell::Cell<u32> = const { std::cell::Cell::new(SUPPORTED_FORMAT) };
+}
+
+#[cfg(test)]
+pub(in crate::secrets) fn allow_immutable_versions_for_test() -> impl Drop {
+    use std::{marker::PhantomData, rc::Rc};
+
+    struct RestoreFormat(u32, PhantomData<Rc<()>>);
+    impl Drop for RestoreFormat {
+        fn drop(&mut self) {
+            TEST_SUPPORTED_FORMAT.set(self.0);
+        }
+    }
+
+    let previous = TEST_SUPPORTED_FORMAT.replace(SUPPORTED_FORMAT.max(IMMUTABLE_VERSIONS));
+    RestoreFormat(previous, PhantomData)
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct FormatFloor {
     required_format: u32,
@@ -89,7 +120,7 @@ impl FormatFloor {
             .and_then(|record| record.split_once('\n'))
             .ok_or(SecretError::VaultFormatFloor)?;
         let required_format = format.parse().map_err(|_| SecretError::VaultFormatFloor)?;
-        if !(LEGACY_BLOBS..=SUPPORTED_FORMAT).contains(&required_format) {
+        if !(LEGACY_BLOBS..=supported_format()).contains(&required_format) {
             return Err(SecretError::VaultFormatFloor);
         }
         let uuid = Uuid::parse_str(generation).map_err(|_| SecretError::VaultFormatFloor)?;
@@ -130,7 +161,7 @@ fn next_floor(tx: &Transaction<'_>, previous: Option<FormatFloor>) -> Result<For
     let required_format = previous
         .map_or(LEGACY_BLOBS, FormatFloor::required_format)
         .max(selected_format);
-    if required_format > SUPPORTED_FORMAT {
+    if required_format > supported_format() {
         return Err(SecretError::Unavailable);
     }
     Ok(FormatFloor {

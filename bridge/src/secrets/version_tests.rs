@@ -1,4 +1,5 @@
 use super::*;
+use crate::secrets::vault::format_floor::allow_immutable_versions_for_test;
 use crate::secrets::{GrantScope, VersionOrigin};
 use crate::store::secrets::{TaskSecretCreator, TaskSecretOwner, TaskSecretRecord};
 use rusqlite::params;
@@ -11,12 +12,17 @@ fn value() -> SecretValue {
     SecretValue::new(REPLACEMENT.to_vec()).unwrap()
 }
 
-fn rotate_in(tx: &Transaction<'_>, id: &str, physical_id: &str) -> Result<()> {
+fn rotate_in(
+    tx: &Transaction<'_>,
+    id: &str,
+    physical_id: &str,
+    expires_at: Option<i64>,
+) -> Result<()> {
     let updated = tx.execute(
         "UPDATE secret_records SET active_blob_id=?2,
          original_ttl_seconds=CASE WHEN active_blob_id IS NULL THEN ttl_seconds ELSE original_ttl_seconds END,
-         revision=revision+1 WHERE id=?1",
-        params![id, physical_id],
+         expires_at=?3, ttl_seconds=?3-attached_at, revision=revision+1 WHERE id=?1",
+        params![id, physical_id, expires_at],
     )?;
     assert_eq!(updated, 1);
     Ok(())
@@ -24,13 +30,16 @@ fn rotate_in(tx: &Transaction<'_>, id: &str, physical_id: &str) -> Result<()> {
 
 #[test]
 fn v2a_sweep_between_fsync_and_publication_preserves_both_selections() {
+    let _format = allow_immutable_versions_for_test();
     let (dir, store, clock, service) = super::super::tests::fixture();
     let original = super::super::tests::stage(&service, None);
     super::super::tests::attach(&service, &original);
     let id = &original.context.id;
     let writer = store.writer();
     let context = writer.secret_version_context(id).unwrap();
-    let candidate = service.prepare_secret_version(context, 3, value()).unwrap();
+    let candidate = service
+        .prepare_secret_version(id, 2, context, 3, value())
+        .unwrap();
     let vault_dir = dir.path().join("secrets");
     let selected_path = vault_dir.join(&candidate.version.physical_id);
     let old_path = vault_dir.join(id);
@@ -42,7 +51,7 @@ fn v2a_sweep_between_fsync_and_publication_preserves_both_selections() {
     );
 
     candidate
-        .publish(id, 2, |tx, physical| rotate_in(tx, id, physical))
+        .publish(|tx, physical| rotate_in(tx, id, physical, None))
         .unwrap();
     assert!(!old_path.exists());
     assert_eq!(service.read(id).unwrap().as_bytes(), REPLACEMENT);
@@ -65,7 +74,7 @@ fn v2a_failed_file_or_directory_fsync_keeps_prior_pointer_and_recovers_reservati
     let id = &original.context.id;
     for fail_directory in [false, true] {
         let context = store.writer().secret_version_context(id).unwrap();
-        let result = service.prepare_version_with_sync(context, 3, value(), |file| {
+        let result = service.prepare_version_with_sync((id, 2), context, 3, value(), |file| {
             if file.metadata()?.is_dir() == fail_directory {
                 Err(io::Error::other("synthetic fsync failure"))
             } else {
@@ -100,7 +109,9 @@ fn v2a_version_rejects_swapped_ids_context_and_unsafe_leaves() {
         .writer()
         .secret_version_context(&original.context.id)
         .unwrap();
-    let candidate = service.prepare_secret_version(context, 3, value()).unwrap();
+    let candidate = service
+        .prepare_secret_version(&original.context.id, 2, context, 3, value())
+        .unwrap();
     let vault = service.vault().unwrap();
     assert_eq!(
         vault.read_version(&candidate.version).unwrap().as_bytes(),
@@ -182,7 +193,8 @@ fn v2a_total_cap_counts_unpublished_reservations_and_never_evicts() {
     let original = super::super::tests::stage(&service, None);
     super::super::tests::attach(&service, &original);
     let writer = store.writer();
-    let context = writer.secret_version_context(&original.context.id).unwrap();
+    let id = &original.context.id;
+    let context = writer.secret_version_context(id).unwrap();
     for _ in 0..998 {
         writer
             .reserve_secret_blob(
@@ -194,11 +206,11 @@ fn v2a_total_cap_counts_unpublished_reservations_and_never_evicts() {
             .unwrap();
     }
     let candidate = service
-        .prepare_secret_version(context.clone(), 3, value())
+        .prepare_secret_version(id, 2, context.clone(), 3, value())
         .unwrap();
     assert_eq!(allocations(&store), (1000, 0));
     assert!(matches!(
-        service.prepare_secret_version(context, 3, value()),
+        service.prepare_secret_version(id, 2, context, 3, value()),
         Err(SecretError::Limit)
     ));
     assert!(matches!(
@@ -220,6 +232,7 @@ fn v2a_total_cap_counts_unpublished_reservations_and_never_evicts() {
 
 #[test]
 fn v2a_old_agent_allocation_survives_failed_unlink_until_sweep_confirms_absence() {
+    let _format = allow_immutable_versions_for_test();
     let f = super::super::release_tests::Fixture::new();
     let owner = f
         .store
@@ -250,22 +263,22 @@ fn v2a_old_agent_allocation_survives_failed_unlink_until_sweep_confirms_absence(
 
     let writer = f.store.writer();
     let context = writer.secret_version_context(&id).unwrap();
-    let candidate = f
-        .service
-        .prepare_secret_version(context, 3, value())
-        .unwrap();
-    let old = f._dir.path().join("secrets").join(&id);
-    std::fs::remove_file(&old).unwrap();
-    std::fs::create_dir(&old).unwrap();
-
     let revision = writer
         .task_secret_record(&id)
         .unwrap()
         .unwrap()
         .record
         .revision;
+    let candidate = f
+        .service
+        .prepare_secret_version(&id, revision, context, revision + 1, value())
+        .unwrap();
+    let old = f._dir.path().join("secrets").join(&id);
+    std::fs::remove_file(&old).unwrap();
+    std::fs::create_dir(&old).unwrap();
+
     candidate
-        .publish(&id, revision, |tx, physical| rotate_in(tx, &id, physical))
+        .publish(|tx, physical| rotate_in(tx, &id, physical, None))
         .unwrap();
     assert_eq!(allocations(&f.store), (801, 800));
     assert!(matches!(agent_stage_admission(&f), Err(SecretError::Limit)));
@@ -336,9 +349,11 @@ fn v2a_sql_refusal_leaves_no_selected_candidate_and_sweep_releases_its_charge() 
     let id = &original.context.id;
     let writer = store.writer();
     let context = writer.secret_version_context(id).unwrap();
-    let candidate = service.prepare_secret_version(context, 3, value()).unwrap();
-    let failed = candidate.publish(id, 2, |tx, physical| {
-        rotate_in(tx, id, physical)?;
+    let candidate = service
+        .prepare_secret_version(id, 2, context, 3, value())
+        .unwrap();
+    let failed = candidate.publish(|tx, physical| {
+        rotate_in(tx, id, physical, None)?;
         Err::<(), _>(SecretError::Unavailable)
     });
     assert!(matches!(failed, Err(SecretError::Unavailable)));
@@ -354,6 +369,7 @@ fn v2a_sql_refusal_leaves_no_selected_candidate_and_sweep_releases_its_charge() 
 
 #[test]
 fn v2a_private_get_opens_a_successor_for_its_committed_recipient() {
+    let _format = allow_immutable_versions_for_test();
     let f = super::super::release_tests::Fixture::new();
     let source = f.secret(
         GrantScope::Project {
@@ -363,29 +379,15 @@ fn v2a_private_get_opens_a_successor_for_its_committed_recipient() {
     );
     let writer = f.store.writer();
     let source_id = &source.context.id;
-    let mut context = writer.secret_version_context(source_id).unwrap();
-    let successor = format!("sec_{}", uuid::Uuid::new_v4());
-    let operation = uuid::Uuid::new_v4().to_string();
-    context.id = successor.clone();
-    context.grant = GrantScope::Environment {
-        environment_id: "synthetic-environment".into(),
-    };
-    context.origin = VersionOrigin::SettingsMove {
-        predecessor_id: source_id.clone(),
-        operation_id: operation.clone(),
-        actor_id: "synthetic-editor".into(),
-        agent_project_id: None,
-        agent_owner_id: None,
-    };
-    let candidate = f
-        .service
-        .prepare_secret_version(context, 1, value())
-        .unwrap();
-    candidate
-        .publish(source_id, 2, |tx, physical| {
-            move_to_environment_in(tx, source_id, &successor, &operation, physical)
-        })
-        .unwrap();
+    let (successor, _) = publish_move(
+        &f,
+        source_id,
+        GrantScope::Environment {
+            environment_id: "synthetic-environment".into(),
+        },
+        1000,
+        None,
+    );
     assert!(matches!(f.release(source_id), Err(SecretError::Revoked)));
     assert_eq!(f.release(&successor).unwrap().as_bytes(), REPLACEMENT);
     let audit = writer.secret_audit_summary(&successor).unwrap().unwrap();
@@ -393,26 +395,78 @@ fn v2a_private_get_opens_a_successor_for_its_committed_recipient() {
     assert_eq!(f.service.sweep().unwrap().deleted, 0);
 }
 
-fn move_to_environment_in(
+fn publish_move(
+    f: &super::super::release_tests::Fixture,
+    source: &str,
+    grant: GrantScope,
+    now: i64,
+    expires_at: Option<i64>,
+) -> (String, String) {
+    let writer = f.store.writer();
+    let mut context = writer.secret_version_context(source).unwrap();
+    context.id = format!("sec_{}", uuid::Uuid::new_v4());
+    context.grant = grant;
+    context.created_at = now;
+    context.attached_at = now;
+    context.expires_at = expires_at;
+    context.origin = VersionOrigin::SettingsMove {
+        predecessor_id: source.into(),
+        operation_id: uuid::Uuid::new_v4().to_string(),
+        actor_id: "synthetic-editor".into(),
+        agent_project_id: None,
+        agent_owner_id: None,
+    };
+    let candidate = f
+        .service
+        .prepare_secret_version(source, 2, context.clone(), 1, value())
+        .unwrap();
+    let physical_id = candidate
+        .publish(|tx, physical| {
+            seed_move_in(tx, source, &context, physical)?;
+            Ok(physical.into())
+        })
+        .unwrap();
+    (context.id, physical_id)
+}
+
+fn seed_move_in(
     tx: &Transaction<'_>,
     source: &str,
-    id: &str,
-    operation: &str,
+    target: &VersionContext,
     physical_id: &str,
 ) -> Result<()> {
+    let (scope, project, environment) = match &target.grant {
+        GrantScope::Project { project_id } => ("project", Some(project_id), None),
+        GrantScope::Environment { environment_id } => ("environment", None, Some(environment_id)),
+        GrantScope::Agent { .. } => unreachable!("fixture uses project and environment"),
+    };
+    let VersionOrigin::SettingsMove {
+        operation_id,
+        actor_id,
+        ..
+    } = &target.origin
+    else {
+        unreachable!("fixture writes a successor");
+    };
     tx.execute(
-        "UPDATE secret_records SET revoked_at=1000,revocation_reason='revoked',revision=revision+1 WHERE id=?1",
-        [source],
+        "UPDATE secret_records SET revoked_at=?2,revocation_reason='revoked',revision=revision+1 WHERE id=?1",
+        params![source, target.attached_at],
     )?;
     tx.execute(
         "INSERT INTO secret_records (
-            id,device_id,creator,name,grant_scope,grant_environment_id,created_at,attached_at,
-            revision,blob_present,stage_kind,origin,active_blob_id,predecessor_id,
-            activation_operation_id,activation_actor_id
-         ) SELECT ?2,device_id,creator,name,'environment','synthetic-environment',1000,1000,
-                1,1,'settings_move',NULL,?3,id,?4,'synthetic-editor'
-           FROM secret_records WHERE id=?1",
-        params![source, id, physical_id, operation],
+            id,device_id,creator,name,grant_scope,grant_project_id,grant_environment_id,created_at,
+            attached_at,revision,blob_present,stage_kind,origin,active_blob_id,predecessor_id,
+            activation_operation_id,activation_actor_id,expires_at,ttl_seconds,creator_kind,
+            creator_agent_id,creator_generation,creator_incarnation
+         ) SELECT :id,device_id,creator,name,:scope,:project,:environment,:now,:now,
+                1,1,'settings_move',NULL,:physical,id,:operation,:actor,:expiry,:expiry-:now,
+                creator_kind,creator_agent_id,creator_generation,creator_incarnation
+           FROM secret_records WHERE id=:source",
+        rusqlite::named_params! {
+            ":id":target.id, ":source":source, ":scope":scope, ":project":project,
+            ":environment":environment, ":now":target.attached_at, ":physical":physical_id,
+            ":operation":operation_id, ":actor":actor_id, ":expiry":target.expires_at,
+        },
     )?;
     Ok(())
 }
@@ -463,3 +517,43 @@ fn v2a_discovered_legacy_orphan_remains_charged_through_failed_unlink() {
     assert_eq!(service.sweep().unwrap().deleted, 1);
     assert_eq!(allocations(&store), (0, 0));
 }
+
+#[test]
+fn v3_kept_move_expires_at_predecessors_monotonic_deadline() {
+    let _format = allow_immutable_versions_for_test();
+    let f = super::super::release_tests::Fixture::new();
+    let before = f.secret(
+        GrantScope::Project {
+            project_id: f.caller.project_id.clone(),
+        },
+        Some(60),
+    );
+    let id = &before.context.id;
+    assert!(f.release(id).is_ok());
+    f.set_time(1000, 59);
+
+    let (successor, _) = publish_move(
+        &f,
+        id,
+        GrantScope::Environment {
+            environment_id: "synthetic-environment".into(),
+        },
+        1000,
+        Some(1060),
+    );
+    assert_eq!(f.release(&successor).unwrap().as_bytes(), REPLACEMENT);
+
+    f.set_time(1000, 60);
+    assert!(
+        matches!(f.release(&successor), Err(SecretError::Expired)),
+        "the successor must expire using its predecessor's monotonic deadline"
+    );
+    let f = f.restart(1000);
+    assert!(matches!(f.release(&successor), Err(SecretError::Expired)));
+}
+
+#[path = "version_tests/expiry.rs"]
+mod expiry;
+
+#[path = "version_tests/predicates.rs"]
+mod predicates;

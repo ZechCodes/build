@@ -138,12 +138,14 @@ pub(super) fn overridden(
     connection: &Connection,
     project: &str,
     record: &SecretRecord,
+    now: i64,
 ) -> Result<bool> {
     overridden_name(
         connection,
         project,
         &record.context.device_id,
         &record.context.name,
+        now,
     )
 }
 
@@ -152,8 +154,8 @@ pub(super) fn overridden_name(
     project: &str,
     device: &str,
     name: &str,
+    now: i64,
 ) -> Result<bool> {
-    let now = super::records::highwater(connection)?;
     Ok(connection.query_row(
         &format!(
             "SELECT EXISTS(SELECT 1 FROM secret_records p

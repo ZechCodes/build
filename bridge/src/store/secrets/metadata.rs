@@ -259,12 +259,7 @@ pub(super) fn list(
         return Err(SecretError::Unavailable);
     }
     let (owner, conversation, generation, draft) = stage_values(asked.scope.stage.as_ref());
-    let server_now = now();
-    let effective_now = if asked.include_environment {
-        server_now.max(records::highwater(connection)?)
-    } else {
-        server_now
-    };
+    let server_now = now().max(records::highwater(connection)?);
     let live_project_override = super::membership::LIVE_PROJECT_OVERRIDE;
     let sql = format!("SELECT {} FROM secret_records WHERE stage_kind='thread' AND device_id=?1 AND creator=?2 AND id>?3 AND (
         (grant_scope='project' AND grant_project_id=?4)
@@ -290,7 +285,7 @@ pub(super) fn list(
                 requests,
                 asked.limit as i64 + 1,
                 asked.scope.environment_id.as_deref().unwrap_or(""),
-                effective_now,
+                server_now,
                 asked.include_environment
             ],
             records::from_row,

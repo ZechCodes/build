@@ -6,7 +6,7 @@ use super::{
 };
 use crate::store::{
     secrets::{ExpiredBlob, Payer},
-    StoreError, StoreWriter,
+    StoreWriter,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -145,22 +145,26 @@ impl SecretService {
         self.inner.vault.as_ref().ok_or(SecretError::Unavailable)
     }
 
-    /// Commit a value or grant edit and its receipts in one FULL transaction.
-    /// After the SQL writes and projections, the vault's durable floor advances
-    /// before commit. Use the ordinary writer for receipt-only transactions.
-    pub fn commit_edit<T>(
+    fn check_edit_barrier(&self, vault: &Vault, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        crate::update::installer::require_edit_admission(&self.inner.state_root)?;
+        vault.advance_format_floor(tx)
+    }
+
+    /// Exercise the edit barrier without preparing material in vault fixtures.
+    #[cfg(test)]
+    pub(crate) fn commit_edit<T>(
         &self,
-        edit: impl FnOnce(&rusqlite::Transaction<'_>) -> std::result::Result<T, StoreError>,
-    ) -> std::result::Result<T, StoreError> {
-        let vault = self.vault().map_err(std::io::Error::other)?;
+        edit: impl FnOnce(
+            &rusqlite::Transaction<'_>,
+        ) -> std::result::Result<T, crate::store::StoreError>,
+    ) -> std::result::Result<T, crate::store::StoreError> {
+        use crate::store::secrets::store_error;
+
+        let vault = self.vault().map_err(store_error)?;
         self.inner
             .writer
-            .durable_transaction_with_barrier(edit, |tx| {
-                crate::update::installer::require_edit_admission(&self.inner.state_root)?;
-                vault
-                    .advance_format_floor(tx)
-                    .map_err(std::io::Error::other)?;
-                Ok(())
+            .durable_transaction_with_barrier(edit, |tx, _| {
+                self.check_edit_barrier(vault, tx).map_err(store_error)
             })
     }
 
@@ -280,7 +284,8 @@ impl SecretService {
         Ok(records)
     }
 
-    pub fn read(&self, id: &str) -> Result<SecretValue> {
+    #[cfg(test)]
+    pub(crate) fn read(&self, id: &str) -> Result<SecretValue> {
         let vault = self.vault()?;
         let _job = self.job()?;
         validate_id(id)?;
@@ -298,15 +303,28 @@ impl SecretService {
         {
             return Err(SecretError::Unavailable);
         }
+        let value = self
+            .inner
+            .writer
+            .secret_selected_version(id)?
+            .map(|version| {
+                if version.context.expires_at != record.expires_at {
+                    return Err(SecretError::Unavailable);
+                }
+                vault.read_version(&version)
+            })
+            .transpose()
+            .map_err(|_| SecretError::Unavailable)?;
         self.require_unexpired(&record, &mut state, &observation)?;
-        if observation.rollback && record.context.ttl_seconds.is_some() {
+        if observation.rollback && record.expires_at.is_some() {
             return Err(SecretError::ClockRollback);
         }
-        let value = match self.inner.writer.secret_selected_version(id)? {
-            Some(version) => vault.read_version(&version),
-            None => vault.read(&record.context),
-        };
-        value.map_err(|_| SecretError::Unavailable)
+        match value {
+            Some(value) => Ok(value),
+            None => vault
+                .read(&record.context)
+                .map_err(|_| SecretError::Unavailable),
+        }
     }
 
     fn require_unexpired(
@@ -442,7 +460,7 @@ impl SecretService {
         observation: &Observation,
     ) -> Result<Vec<String>> {
         let mut retired = Vec::new();
-        for (status, origin) in self.inner.writer.selected_blob_statuses()? {
+        for status in self.inner.writer.selected_blob_statuses()? {
             if status.revoked_at.is_some() {
                 retired.push(status.id);
                 continue;
@@ -462,7 +480,6 @@ impl SecretService {
             };
             if let Some(change) = self.inner.writer.retire_blob_if_unchanged(
                 &status,
-                origin,
                 observation.effective_now,
                 reason,
             )? {

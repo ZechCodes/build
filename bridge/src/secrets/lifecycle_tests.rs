@@ -778,62 +778,6 @@ fn v2a_carry_unlink_clears_only_the_selected_version_once() {
     assert_eq!(persisted().revision, revision);
 }
 
-fn seed_expiring_successor(store: &Store, predecessor: &SecretRecord) -> String {
-    let id = context(None).id;
-    let physical = context(None).id;
-    let db = store.writer_for_test();
-    db.execute(
-        "UPDATE secret_records SET revoked_at=1000, revocation_reason='revoked' WHERE id=?1",
-        [&predecessor.context.id],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO secret_records (
-            id, device_id, creator, name, grant_scope, grant_project_id, created_at,
-            attached_at, ttl_seconds, expires_at, revision, blob_present, stage_kind,
-            origin, active_blob_id, predecessor_id, activation_operation_id, activation_actor_id
-        ) SELECT ?2,device_id,creator,name,'project',grant_project_id,1000,1000,60,1060,1,1,
-                 'settings_move',NULL,?3,id,?4,'synthetic-user'
-          FROM secret_records WHERE id=?1",
-        rusqlite::params![
-            predecessor.context.id,
-            id,
-            physical,
-            uuid::Uuid::new_v4().to_string()
-        ],
-    )
-    .unwrap();
-    id
-}
-
-#[test]
-fn v2a_carry_expiry_sweep_retires_versioned_and_successor_rows() {
-    let (_dir, store, clock, service) = fixture();
-    let edited = stage(&service, Some(60));
-    let predecessor = stage(&service, None);
-    attach(&service, &edited);
-    attach(&service, &predecessor);
-    seed_selected_blob(&store, &edited);
-    let successor = seed_expiring_successor(&store, &predecessor);
-
-    clock.wall.store(1060, Ordering::SeqCst);
-    service.sweep().unwrap();
-    let statuses: Vec<_> = [&edited.context.id, &successor]
-        .into_iter()
-        .map(|id| {
-            store
-                .writer_for_test()
-                .query_row(
-                    "SELECT revocation_reason,blob_present FROM secret_records WHERE id=?1",
-                    [id],
-                    |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
-                )
-                .unwrap()
-        })
-        .collect();
-    assert_eq!(statuses, vec![(Some("expired".into()), 0); 2]);
-}
-
 #[test]
 fn v2a_carry_read_never_falls_back_to_the_legacy_file_after_pointer_change() {
     let (_dir, store, _, service) = fixture();

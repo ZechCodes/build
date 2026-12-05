@@ -116,30 +116,36 @@ impl StoreWriter {
         &self,
         work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        self.transaction_with_durability(false, work, |_| Ok(()))
+        self.transaction_with_durability(false, work, |_, _| Ok(()))
     }
 
     pub(super) fn durable_transaction<T>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        self.durable_transaction_with_barrier(work, |_| Ok(()))
+        self.durable_transaction_with_barrier(work, |_, _| Ok(()))
     }
 
-    pub(crate) fn durable_transaction_with_barrier<T>(
+    pub(crate) fn durable_transaction_with_barrier<T, E>(
         &self,
-        work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
-        before_commit: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
-    ) -> Result<T, StoreError> {
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+        before_commit: impl FnOnce(&Transaction<'_>, &T) -> Result<(), E>,
+    ) -> Result<T, E>
+    where
+        E: From<StoreError> + From<rusqlite::Error>,
+    {
         self.transaction_with_durability(true, |tx, _| work(tx), before_commit)
     }
 
-    fn transaction_with_durability<T>(
+    fn transaction_with_durability<T, E>(
         &self,
         full: bool,
-        work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, StoreError>,
-        before_commit: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
-    ) -> Result<T, StoreError> {
+        work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, E>,
+        before_commit: impl FnOnce(&Transaction<'_>, &T) -> Result<(), E>,
+    ) -> Result<T, E>
+    where
+        E: From<StoreError> + From<rusqlite::Error>,
+    {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("sql.write");
         #[cfg(test)]
@@ -147,9 +153,7 @@ impl StoreWriter {
             .fail_next_write
             .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
-            return Err(StoreError::Io(std::io::Error::other(
-                "injected store failure",
-            )));
+            return Err(StoreError::Io(std::io::Error::other("injected store failure")).into());
         }
         self.with_connection_durability(full, |connection| {
             let transaction =
@@ -159,7 +163,7 @@ impl StoreWriter {
             super::sync::collect_tasks(&transaction, &mut batch)?;
             super::sync::collect_device(&transaction, &mut batch)?;
             batch.publish(&transaction, super::sync::now_ms())?;
-            before_commit(&transaction)?;
+            before_commit(&transaction, &result)?;
             transaction.commit()?;
             Ok(result)
         })

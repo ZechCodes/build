@@ -24,7 +24,10 @@ mod blobs;
 mod records;
 pub(crate) use blobs::Payer;
 mod material;
-pub(crate) use material::{retire_in as retire_blob_in, BlobOrigin, BlobStatus, ExpiredBlob};
+pub(crate) use material::{
+    publish_secret_version_in, retire_in as retire_blob_in, BlobOrigin, BlobStatus, ExpiredBlob,
+    VersionPublication, VersionSource,
+};
 mod retirement;
 mod revoke;
 pub(crate) use revoke::Revocation;
@@ -55,7 +58,7 @@ pub(super) use retirement::{
 pub(super) use schema::{initialize_store, upgrade_edit_schema};
 pub(super) use task::authorize_current_task_project;
 
-pub(super) fn store_error(error: crate::secrets::SecretError) -> super::StoreError {
+pub(crate) fn store_error(error: crate::secrets::SecretError) -> super::StoreError {
     match error {
         crate::secrets::SecretError::Database(error) => super::StoreError::Db(error),
         crate::secrets::SecretError::Io(error) => super::StoreError::Io(error),

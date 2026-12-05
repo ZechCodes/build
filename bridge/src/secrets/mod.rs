@@ -38,6 +38,16 @@ pub enum SecretError {
     #[error("secret_clock_rollback")]
     ClockRollback,
 }
+
+impl From<crate::store::StoreError> for SecretError {
+    fn from(error: crate::store::StoreError) -> Self {
+        match error {
+            crate::store::StoreError::Db(error) => Self::Database(error),
+            crate::store::StoreError::Io(error) => Self::Io(error),
+            _ => Self::Unavailable,
+        }
+    }
+}
 mod lifecycle;
 pub use lifecycle::*;
 #[cfg(test)]

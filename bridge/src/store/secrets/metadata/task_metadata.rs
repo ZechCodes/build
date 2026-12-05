@@ -126,7 +126,7 @@ pub(super) fn audit(
     let hash = query_digest(("task-audit", device, &asked.scope, &asked.secret_id))?;
     let after: i64 = match &asked.after {
         AuditPosition::Legacy(0) => 0,
-        AuditPosition::Task(after) => decode_cursor(after, &hash)?,
+        AuditPosition::Scoped(after) => decode_cursor(after, &hash)?,
         AuditPosition::Legacy(_) => return Err(SecretError::Invalid),
     };
     if after < 0 {
@@ -154,7 +154,7 @@ pub(super) fn audit(
         events.truncate(asked.limit);
         events
             .last()
-            .map(|event| encode_cursor(hash, event.sequence).map(AuditPosition::Task))
+            .map(|event| encode_cursor(hash, event.sequence).map(AuditPosition::Scoped))
             .transpose()?
     } else {
         None

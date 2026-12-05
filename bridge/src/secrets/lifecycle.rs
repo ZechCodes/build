@@ -4,6 +4,7 @@ use super::{
     validate_id, Clock, Result, SecretContext, SecretError, SecretRecord, SecretValue,
     MAX_CONCURRENT_JOBS,
 };
+use crate::api::v1::secrets::{ManagementRevokeParams, ManagementRevokeReceipt};
 use crate::store::{
     secrets::{ExpiredBlob, Payer},
     StoreWriter,
@@ -399,6 +400,40 @@ impl SecretService {
                 publish_task_hint(&response);
             }
             None => {}
+        }
+        Ok(response)
+    }
+
+    pub(crate) fn revoke_management(
+        &self,
+        principal: &str,
+        params: &ManagementRevokeParams,
+        live: impl Fn() -> bool,
+        publish: impl FnOnce(&ManagementRevokeReceipt),
+    ) -> Result<ManagementRevokeReceipt> {
+        let mut state = self.state();
+        let (response, changed) = self.inner.writer.secret_management_revoke(
+            &self.inner.device_id,
+            principal,
+            params,
+            live,
+            |tx, record| {
+                let clock = state.observe_in(tx)?;
+                let expired = state.expired_at(
+                    &record.id,
+                    record.created_at,
+                    record.attached_at,
+                    record.expires_at,
+                    &clock,
+                );
+                Ok((clock.effective_now, expired))
+            },
+        )?;
+        if changed {
+            if self.delete_retired_blob(&response.secret.secret_id).is_ok() {
+                state.forget(&response.secret.secret_id);
+            }
+            publish(&response);
         }
         Ok(response)
     }

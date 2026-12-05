@@ -292,6 +292,15 @@ impl Fixture {
         })
     }
 
+    fn management_calls(&self) -> [WireCall; 2] {
+        let [_, audit, revoke] = self.metadata_calls();
+        [audit, revoke].map(|mut call| {
+            call.protected = call.ordinary.clone();
+            call.protected["scope"]["kind"] = json!("task");
+            call
+        })
+    }
+
     fn explicit_clear(&self) -> WireCall {
         let params = json!({"task_id":self.task,"secret_ids":[]});
         WireCall::new(
@@ -640,6 +649,18 @@ async fn task_secret_guard_refuses_metadata_on_authenticated_http() {
             call.method,
         );
     }
+    for call in fixture.management_calls() {
+        let reply = http(
+            &router,
+            &session,
+            &call,
+            "management",
+            call.protected.clone(),
+        )
+        .await;
+        assert_eq!(reply["error_code"], "unsupported_feature", "{reply}");
+        assert_eq!(reply["error"], "Secret management is not supported");
+    }
     fixture.assert_refusals_had_no_effect(before);
     fixture.assert_metadata_untouched();
     let legacy = http(
@@ -683,6 +704,19 @@ async fn task_secret_guard_refuses_metadata_on_encrypted_web_rtc() {
             .await,
             call.method,
         );
+    }
+    for call in fixture.management_calls() {
+        let reply = web_rtc(
+            &fixture.intake,
+            &mut wire,
+            &key,
+            &call,
+            "management",
+            call.protected.clone(),
+        )
+        .await;
+        assert_eq!(reply["error_code"], "unsupported_feature", "{reply}");
+        assert_eq!(reply["error"], "Secret management is not supported");
     }
     fixture.assert_refusals_had_no_effect(before);
     fixture.assert_metadata_untouched();

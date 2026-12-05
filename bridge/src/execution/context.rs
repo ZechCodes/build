@@ -16,6 +16,7 @@ type Liveness = Arc<dyn Fn() -> bool + Send + Sync>;
 #[derive(Clone)]
 pub struct CallContext {
     session_id: String,
+    verified_device: Option<Arc<str>>,
     bridge_epoch: Arc<str>,
     opening: Opening,
     events: EventOutput,
@@ -41,6 +42,10 @@ impl CallContext {
     pub fn session_id(&self) -> &str {
         &self.session_id
     }
+    pub(crate) fn is_verified_device(&self, device: &str) -> bool {
+        self.verified_device.as_deref() == Some(device)
+    }
+
     pub(crate) fn bridge_epoch(&self) -> &str {
         &self.bridge_epoch
     }
@@ -131,6 +136,7 @@ impl CallContext {
         let event = send.clone();
         Self {
             session_id: session_id.into(),
+            verified_device: None,
             bridge_epoch: crate::bridge_epoch::current().into(),
             opening,
             events: Arc::new(move |payload, _| event(payload)),
@@ -161,6 +167,7 @@ impl CallContext {
         let scope = events.as_ref().and_then(|events| events.read_scope().1);
         Self {
             session_id: session.id().into(),
+            verified_device: Some(session.device_id().into()),
             bridge_epoch: crate::bridge_epoch::current().into(),
             opening: session.opening().clone(),
             has_events: events.is_some(),

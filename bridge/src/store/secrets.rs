@@ -16,6 +16,7 @@ mod membership;
 #[cfg(test)]
 pub(crate) use membership::seed_current_project_for_test;
 pub mod inventory;
+pub(crate) mod management;
 mod metadata;
 mod read_retries;
 pub(crate) use read_retries::SecretReadRetries;

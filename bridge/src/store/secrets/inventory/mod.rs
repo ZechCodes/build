@@ -218,14 +218,7 @@ fn read_at(
 ) -> Result<InventoryPage> {
     let (coverage, limit, cursor) = query.parts()?;
     crate::secrets::validate_text(device)?;
-    let authority = coverage.authority();
-    metadata::remember_refusal(
-        connection,
-        retries,
-        &authority,
-        authority.environment_id.is_some(),
-        metadata::authorize(connection, &authority),
-    )?;
+    authorize_coverage(connection, retries, &coverage)?;
     let server_now = now.max(records::highwater(connection)?);
     let basis = basis(connection, device, &coverage, server_now)?;
     let after = position(cursor, &basis, server_now)?;
@@ -252,6 +245,53 @@ fn read_at(
         server_now,
         next,
     })
+}
+
+pub(super) fn source_row(
+    connection: &Connection,
+    retries: Option<&super::SecretReadRetries>,
+    device: &str,
+    source: &InventorySource,
+    secret_id: &str,
+    now: i64,
+) -> Result<InventoryRow> {
+    crate::secrets::validate_text(device)?;
+    crate::secrets::validate_id(secret_id)?;
+    let audience = match source {
+        InventorySource::Project { project_id }
+        | InventorySource::Agent { project_id }
+        | InventorySource::Task { project_id } => InventoryAudience::Project {
+            project_id: project_id.clone(),
+            include_task_attachments: matches!(source, InventorySource::Task { .. }),
+        },
+        InventorySource::Environment { environment_id } => InventoryAudience::Environment {
+            environment_id: environment_id.clone(),
+        },
+    };
+    let coverage = InventoryCoverage {
+        audience,
+        secret_ids: Some(vec![secret_id.to_owned()]),
+    };
+    authorize_coverage(connection, retries, &coverage)?;
+    rows::page(connection, device, &coverage, "", 1, now)?
+        .into_iter()
+        .find(|row| &row.source == source)
+        .ok_or(SecretError::Unavailable)
+}
+
+fn authorize_coverage(
+    connection: &Connection,
+    retries: Option<&super::SecretReadRetries>,
+    coverage: &InventoryCoverage,
+) -> Result<()> {
+    let authority = coverage.authority();
+    metadata::remember_refusal(
+        connection,
+        retries,
+        &authority,
+        authority.environment_id.is_some(),
+        metadata::authorize(connection, &authority),
+    )
 }
 
 fn position(cursor: Option<&str>, basis: &str, server_now: i64) -> Result<String> {

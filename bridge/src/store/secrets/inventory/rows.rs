@@ -3,9 +3,9 @@ use super::InventoryCoverage;
 use crate::api::v1::secrets::SecretLifecycle;
 use crate::secrets::{validate_id, validate_text, Result, SecretError};
 use rusqlite::{params, Connection, Row};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InventoryGrant {
     Project,
@@ -13,7 +13,8 @@ pub enum InventoryGrant {
     Environment,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct InventoryRecipient {
     pub owner_id: String,
     pub agent_id: String,
@@ -21,8 +22,8 @@ pub struct InventoryRecipient {
     pub generation: String,
 }
 
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum InventoryOrigin {
     Thread {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,8 +42,8 @@ pub enum InventoryOrigin {
     ScopeMove,
 }
 
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum InventorySource {
     Project { project_id: String },
     Agent { project_id: String },
@@ -50,7 +51,8 @@ pub enum InventorySource {
     Environment { environment_id: String },
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct InventoryRow {
     pub secret_id: String,
     pub name: String,
@@ -61,7 +63,7 @@ pub struct InventoryRow {
     pub attaching_agent_id: Option<String>,
     pub origin: InventoryOrigin,
     pub expires_at: Option<i64>,
-    pub status: &'static str,
+    pub status: String,
     pub revision: i64,
     pub source: InventorySource,
 }
@@ -179,7 +181,7 @@ fn entry(row: &Row<'_>, scope_id: &str, now: i64) -> Result<InventoryRow> {
         attaching_agent_id,
         origin: origin(row, &stage_kind)?,
         expires_at: lifecycle.expires_at,
-        status: lifecycle.status(now),
+        status: lifecycle.status(now).into(),
         revision: row.get("revision")?,
         source,
     })

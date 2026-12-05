@@ -1860,6 +1860,26 @@ restore incarnation, scoped change versions and the next status transition.
 A changed basis requires a new first page. Pages contain only management
 metadata.
 
+#### Management audit and safety revoke (#1325)
+
+The opt-in forms of `secrets.audit` and `secrets.revoke` take the inventory
+row's tagged `source` as `scope` and the exact `secret_id`. Authority comes
+from the committed inventory ownership index and the authenticated device-user
+opening. Historical Agent grants keep their recorded project after chat
+removal. Task grants use the shared task-origin selection across creators.
+Environment grants require the explicit Environment selector and the current
+membership fence. Archived projects remain eligible for audit and safety revoke.
+
+Management audit pages use a cursor bound to the store incarnation, device,
+principal, selector and ID. Revoke rechecks scope before recovering a receipt
+or changing the grant. Its FULL transaction stores the tombstone, attributable
+audit and frozen management row together. Existing task facts carry the
+authenticated actor directly. A link to the lifecycle sequence preserves user
+attribution on thread and scope-move facts through the existing audit
+retention policy. Cleanup and change hints follow a fresh commit. The staged
+rollout keeps management admission closed on both carriers until the
+management capability is advertised.
+
 #### Private session secret release (#1002)
 
 Agent launches mint dedicated `BRIDGE_SECRET_*` environment capabilities bound

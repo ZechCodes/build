@@ -1,7 +1,8 @@
 //! User-only sealed upload admission. Value and file work runs off the app lock.
 use super::{AppState, DeferredWork};
 use crate::api::v1::secrets::{
-    CreateParams, RevokeParams, SecretMetadata, SecretScope, WireStageContext,
+    CreateParams, ManagementRevokeParams, RevokeParams, RevokeReply, SecretMetadata, SecretScope,
+    WireStageContext,
 };
 use crate::api::v1::{answer, Answer};
 use crate::api::ApiError;
@@ -227,7 +228,7 @@ impl AppState {
         &mut self,
         context: Option<&CallContext>,
         params: RevokeParams,
-    ) -> Result<Answer<SecretMetadata>, ApiError> {
+    ) -> Result<Answer<RevokeReply>, ApiError> {
         let caller = context.ok_or_else(|| ApiError::unavailable("unauthorized"))?;
         let (_device, creator) = self
             .secret_user_context(caller)
@@ -257,10 +258,52 @@ impl AppState {
         })));
         answer(Ok(Value::Null))
     }
+
+    pub(crate) fn secret_management_revoke(
+        &mut self,
+        caller: &CallContext,
+        params: ManagementRevokeParams,
+    ) -> Result<Answer<RevokeReply>, ApiError> {
+        let (device, creator) = self
+            .secret_user_context(caller)
+            .map_err(ApiError::classify)?;
+        if !caller.is_verified_device(&device) {
+            return Err(secret_unavailable());
+        }
+        canonical_uuid(&params.operation_id)?;
+        let service = self.secret_service.clone().ok_or_else(secret_unavailable)?;
+        let caller = caller.clone();
+        let changes = Arc::clone(&self.changes);
+        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+            let receipt = service
+                .revoke_management(
+                    &creator,
+                    &params,
+                    || caller.execution_is_live(),
+                    |receipt| changes.note_management_secret_change(&receipt.secret),
+                )
+                .map_err(management_revoke_error)?;
+            if !caller.execution_is_live() {
+                return Err("unauthorized".into());
+            }
+            serde_json::to_value(receipt).map_err(|_| "secret_unavailable".into())
+        })));
+        answer(Ok(Value::Null))
+    }
 }
 
 fn secret_unavailable() -> ApiError {
     ApiError::unavailable("secret_unavailable")
+}
+
+fn management_revoke_error(error: crate::secrets::SecretError) -> String {
+    use crate::secrets::SecretError;
+    match error {
+        SecretError::Invalid | SecretError::Conflict | SecretError::Unauthorized => {
+            error.to_string()
+        }
+        _ => "secret_unavailable".into(),
+    }
 }
 
 fn authorized_upload<S: SecretStage>(

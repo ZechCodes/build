@@ -779,6 +779,12 @@ impl Dispatcher {
         if !sender.method_is_live(method) {
             return;
         }
+        if let Err(error) =
+            crate::api::v1::secrets::guard_management_request(method, &frame.payload["params"])
+        {
+            sender.push_reply(error.into_reply(frame.payload["id"].clone()));
+            return;
+        }
         #[cfg(test)]
         if self
             .handler

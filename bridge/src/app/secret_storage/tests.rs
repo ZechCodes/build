@@ -625,11 +625,11 @@ fn vault_floor_blocks_database_only_restore_before_serving_the_old_id() {
         .secret_service()
         .unwrap()
         .commit_edit(|tx| {
-            tx.execute(
+            Ok(tx.execute(
                 "UPDATE secret_records SET revoked_at=attached_at, revocation_reason='revoked',
                  revision=revision+1 WHERE id=?1",
                 [&old.context.id],
-            )
+            )?)
         })
         .unwrap();
     assert!(vault.join("format-floor").is_file());
@@ -656,13 +656,14 @@ fn vault_floor_current_database_reopens_and_an_earlier_edit_generation_does_not(
     let record = attached_synthetic_secret(&source);
     let service = source.secret_service().unwrap();
     let backup = root.path().join("first-edit.db");
-    revise_fixture(service, &record.context.id).unwrap();
+    revise_fixture(&service, &record.context.id).unwrap();
     source
         .attached_store_for_test()
         .unwrap()
         .backup_to(&backup)
         .unwrap();
-    revise_fixture(service, &record.context.id).unwrap();
+    revise_fixture(&service, &record.context.id).unwrap();
+    drop(service);
     drop(source);
 
     let reopened = protected_app(root.path());
@@ -697,7 +698,7 @@ fn vault_floor_edit_is_refused_during_probation_without_changing_schema_or_revis
     std::fs::create_dir(active_path.parent().unwrap()).unwrap();
     std::fs::write(&active_path, b"synthetic active update fixture").unwrap();
 
-    assert!(revise_fixture(service, &record.context.id)
+    assert!(revise_fixture(&service, &record.context.id)
         .unwrap_err()
         .to_string()
         .contains("during a bridge update"));
@@ -716,7 +717,7 @@ fn vault_floor_edit_is_refused_during_probation_without_changing_schema_or_revis
     assert_eq!(revision, record.revision);
 
     std::fs::remove_file(active_path).unwrap();
-    assert_eq!(revise_fixture(service, &record.context.id).unwrap(), 1);
+    assert_eq!(revise_fixture(&service, &record.context.id).unwrap(), 1);
 }
 
 #[test]
@@ -726,7 +727,7 @@ fn vault_floor_metadata_restore_without_a_vault_can_recover_a_fresh_key() {
     std::fs::create_dir(&source_path).unwrap();
     let source = protected_app(&source_path);
     let record = attached_synthetic_secret(&source);
-    revise_fixture(source.secret_service().unwrap(), &record.context.id).unwrap();
+    revise_fixture(&source.secret_service().unwrap(), &record.context.id).unwrap();
     let restored_path = root.path().join("restored");
     source
         .attached_store_for_test()

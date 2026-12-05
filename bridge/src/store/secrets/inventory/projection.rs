@@ -26,6 +26,29 @@ pub(in crate::store) fn initialize(connection: &mut Connection) -> rusqlite::Res
     tx.commit()
 }
 
+/// Legacy migrations can replace the tables referenced by the inventory view.
+/// Discard the derived schema in that transaction and backfill it at startup.
+pub(in crate::store::secrets) fn discard_for_migration(
+    connection: &Connection,
+) -> rusqlite::Result<()> {
+    let drops = connection
+        .prepare(
+            r#"SELECT 'DROP TRIGGER "' || replace(name,'"','""') || '"'
+               FROM sqlite_schema WHERE type='trigger' AND name GLOB 'secret_inventory_*'"#,
+        )?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for drop in drops {
+        connection.execute_batch(&drop)?;
+    }
+    connection.execute_batch(
+        "DROP VIEW IF EXISTS secret_inventory_candidates;
+         DROP TABLE IF EXISTS secret_inventory_index;
+         DROP TABLE IF EXISTS secret_inventory_versions;
+         DROP INDEX IF EXISTS secret_inventory_draft_owner;",
+    )
+}
+
 fn insert_candidates(predicate: &str) -> String {
     format!(
         "INSERT INTO secret_inventory_index

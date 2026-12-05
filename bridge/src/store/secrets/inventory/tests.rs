@@ -614,23 +614,10 @@ fn project_inventory_work_is_bounded_with_many_retired_agents() {
     assert!(bytes < 64 * 1024, "{bytes} response bytes");
 }
 
-fn remove_inventory_projection(store: &Store) {
-    let db = store.writer_for_test();
-    let objects = db.prepare(
-        "SELECT type,name FROM sqlite_schema
-         WHERE name LIKE 'secret_inventory_%'
-         ORDER BY CASE type WHEN 'trigger' THEN 1 WHEN 'view' THEN 2 WHEN 'index' THEN 3 ELSE 4 END",
-    ).unwrap().query_map([], |row| Ok((row.get::<_, String>(0)?,row.get::<_, String>(1)?)))
-    .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
-    for (kind, name) in objects {
-        db.execute_batch(&format!("DROP {kind} {name}")).unwrap();
-    }
-}
-
 #[test]
 fn project_inventory_backfills_final_and_proven_legacy_ownership_once() {
     let (dir, store) = fixture();
-    remove_inventory_projection(&store);
+    projection::discard_for_migration(&store.writer_for_test()).unwrap();
     for n in 1..=4 {
         stage(&store, agent_grant(), n);
     }

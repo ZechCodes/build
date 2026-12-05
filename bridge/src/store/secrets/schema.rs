@@ -219,6 +219,7 @@ fn initialize_atomic(
     publish_version: bool,
 ) -> rusqlite::Result<()> {
     rebuild_transaction(connection, |tx| {
+        super::inventory::projection::discard_for_migration(tx)?;
         initialize_in(tx)?;
         reconcile_config(tx, config)?;
         if publish_version {
@@ -234,6 +235,7 @@ pub(in crate::store) fn upgrade_edit_schema(
     config: Option<&serde_json::Value>,
 ) -> rusqlite::Result<()> {
     rebuild_transaction(connection, |tx| {
+        super::inventory::projection::discard_for_migration(tx)?;
         // Finish any legacy same-version repairs before copying the vault tables.
         initialize_in(tx)?;
         if stored == 27 {

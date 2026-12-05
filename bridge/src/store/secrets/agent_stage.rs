@@ -73,7 +73,8 @@ fn authorize_request(
 ) -> Result<Option<TaskSecretRecord>> {
     check_member(connection, caller)?;
     task_upload::authorize(connection, &expected.stage, project_key)?;
-    if let Some(saved) = find_request(connection, caller, &expected.request_id)? {
+    if let Some(mut saved) = find_request(connection, caller, &expected.request_id)? {
+        saved.record = super::records::original_acceptance(connection, saved.record)?;
         if saved.record.context != expected.secret_context(saved.record.context.id.clone()) {
             return Err(SecretError::Conflict);
         }

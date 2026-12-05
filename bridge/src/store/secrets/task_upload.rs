@@ -1,5 +1,5 @@
 //! Device-user browser staging and commit-time destination checks.
-use super::{membership, task, writes, TaskSecretRecord};
+use super::{membership, records, task, writes, TaskSecretRecord};
 use crate::execution::CallContext;
 use crate::secrets::upload::UploadContext;
 use crate::secrets::{Result, SecretError, TaskStageContext};
@@ -31,7 +31,8 @@ impl StoreWriter {
             writes::check_quota(&tx, &context, "browser")?;
             return Ok(None);
         };
-        let saved = task::load(&tx, &id)?.ok_or(SecretError::Conflict)?;
+        let mut saved = task::load(&tx, &id)?.ok_or(SecretError::Conflict)?;
+        saved.record = records::original_acceptance(&tx, saved.record)?;
         if saved.record.upload_digest.as_deref() != Some(digest)
             || saved.record.context != expected.secret_context(id)
         {

@@ -1,4 +1,6 @@
 use rusqlite::OptionalExtension;
+#[path = "schema_edit.rs"]
+mod edit;
 #[path = "schema_environment.rs"]
 mod environment;
 #[path = "schema_task.rs"]
@@ -226,19 +228,45 @@ fn initialize_atomic(
     })
 }
 
-pub(in crate::store) fn initialize_schema_29(
+pub(in crate::store) fn upgrade_edit_schema(
     connection: &rusqlite::Connection,
+    stored: i64,
+    config: Option<&serde_json::Value>,
 ) -> rusqlite::Result<()> {
     rebuild_transaction(connection, |tx| {
         // Finish any legacy same-version repairs before copying the vault tables.
         initialize_in(tx)?;
-        task::upgrade(tx)?;
-        let published = tx.execute("UPDATE meta SET value='29' WHERE key='schema_version'", [])?;
-        if published != 1 {
-            return Err(rusqlite::Error::InvalidQuery);
+        if stored == 27 {
+            crate::store::task_secret_receipts::initialize_schema_28_in(tx)?;
         }
-        Ok(())
+        if stored < 29 {
+            task::upgrade(tx)?;
+            publish_version(tx, 29)?;
+        }
+        edit::upgrade(tx)?;
+        reconcile_config(tx, config)?;
+        publish_version(tx, crate::store::SCHEMA_VERSION)
     })
+}
+
+#[cfg(test)]
+pub(super) fn initialize_schema_29(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
+    rebuild_transaction(connection, |tx| {
+        initialize_in(tx)?;
+        task::upgrade(tx)?;
+        publish_version(tx, 29)
+    })
+}
+
+fn publish_version(connection: &rusqlite::Connection, version: i64) -> rusqlite::Result<()> {
+    let published = connection.execute(
+        "UPDATE meta SET value=?1 WHERE key='schema_version'",
+        [version.to_string()],
+    )?;
+    if published != 1 {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(())
 }
 
 fn reconcile_config(
@@ -296,7 +324,7 @@ pub(super) fn ensure_lifecycle_retention(
          BEGIN
              DELETE FROM secret_audit
              WHERE secret_id=OLD.id
-             AND outcome IN ('created','attached','expired','revoked');
+             AND outcome IN ('created','attached','expired','revoked','edited','move_retired','move_activated');
          END;",
     )
 }
@@ -412,17 +440,18 @@ fn ensure_lifecycle_audit(connection: &rusqlite::Connection) -> rusqlite::Result
     connection.execute_batch("DROP TRIGGER IF EXISTS secret_records_prune_lifecycle_audit")?;
     let revised = upgraded_audit_table()?;
     connection.execute_batch(&revised)?;
-    copy_audit_and_preserve_sequence(connection)
+    copy_audit_and_preserve_sequence(connection, AUDIT_COLUMNS)
 }
 
 pub(super) fn copy_audit_and_preserve_sequence(
     connection: &rusqlite::Connection,
+    columns: &str,
 ) -> rusqlite::Result<()> {
     // SQLite validates references during the rename. The task schema installs
     // the guard after the replacement audit table has its final name.
     task::drop_owner_insert(connection)?;
     connection.execute_batch(&format!(
-        "INSERT INTO secret_audit_next ({AUDIT_COLUMNS}) SELECT {AUDIT_COLUMNS} FROM secret_audit"
+        "INSERT INTO secret_audit_next ({columns}) SELECT {columns} FROM secret_audit"
     ))?;
     connection.execute_batch("INSERT INTO sqlite_sequence(name,seq) SELECT 'secret_audit_next',seq FROM sqlite_sequence WHERE name='secret_audit' AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='secret_audit_next'); UPDATE sqlite_sequence SET seq=MAX(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='secret_audit'),0)) WHERE name='secret_audit_next'; DROP TABLE secret_audit; ALTER TABLE secret_audit_next RENAME TO secret_audit;")?;
     Ok(())

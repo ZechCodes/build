@@ -101,7 +101,11 @@ impl StoreWriter {
     pub fn secrets_mark_deleted(&self, id: &str) -> Result<()> {
         crate::secrets::validate_id(id)?;
         durable(self, |tx| {
-            tx.execute("UPDATE secret_records SET blob_present=0,revision=revision+1 WHERE id=?1 AND blob_present=1", [id])?;
+            tx.execute(
+                "UPDATE secret_records SET blob_present=0,revision=revision+1
+                WHERE id=?1 AND blob_present=1 AND active_blob_id IS NULL",
+                [id],
+            )?;
             Ok(())
         })
     }

@@ -50,11 +50,9 @@ BEGIN
 END;
 ";
 
-pub(super) fn initialize_schema_28(conn: &mut Connection) -> Result<(), StoreError> {
-    let tx = conn.transaction()?;
+pub(super) fn initialize_schema_28_in(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(SCHEMA)?;
     tx.execute("UPDATE meta SET value='28' WHERE key='schema_version'", [])?;
-    tx.commit()?;
     Ok(())
 }
 

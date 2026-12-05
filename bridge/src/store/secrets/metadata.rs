@@ -655,7 +655,7 @@ mod tests {
             .iter()
             .map(|event| match event {
                 AuditEvent::Legacy(event) => event,
-                AuditEvent::Task(_) => panic!("unexpected task audit fact"),
+                _ => panic!("unexpected audit shape for a legacy selector"),
             })
             .collect();
         assert_eq!(

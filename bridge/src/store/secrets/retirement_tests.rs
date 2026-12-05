@@ -166,3 +166,235 @@ fn task_grant_retirement_task_scope_keeps_other_tasks_in_the_project() {
     assert!(f.store.load_tracker_task(&sibling.id).unwrap().is_some());
     f.assert_live(&sibling_grant);
 }
+
+const EDITED: &str = "sec_00000000-0000-4000-8000-000000000041";
+const MOVED: &str = "sec_00000000-0000-4000-8000-000000000042";
+const PREDECESSOR: &str = "sec_00000000-0000-4000-8000-000000000043";
+
+fn seed_retirement_grants(db: &rusqlite::Connection, scope: &str) {
+    let grant = (
+        (scope == "project").then_some("target-project"),
+        (scope == "environment").then_some("target-environment"),
+        (scope == "agent").then_some("target-agent"),
+        (scope == "agent").then_some("target-conversation"),
+        (scope == "agent").then_some("target-generation"),
+    );
+    db.execute(
+        "INSERT INTO secret_records (
+            id,device_id,creator,name,grant_scope,grant_project_id,grant_environment_id,
+            grant_agent_id,grant_conversation_id,grant_generation,
+            stage_owner_id,stage_conversation_id,stage_generation,created_at,attached_at,revision,
+            message_operation_id,upload_request_id,upload_digest,blob_present,active_blob_id
+         ) VALUES (?1,'fixture-device','fixture-attacher','SYNTHETIC_RETIREMENT',?2,?3,?4,?5,?6,?7,
+            'fixture-stage-owner','fixture-stage-conversation','fixture-stage-generation',1000,1010,3,
+            'fixture-claim','fixture-edited-upload',?8,1,'fixture-edited-blob')",
+        params![EDITED, scope, grant.0, grant.1, grant.2, grant.3, grant.4, "ab".repeat(32)],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO secret_final_bindings (
+            secret_id,operation_id,project_id,owner_id,agent_id,conversation_id,generation
+         ) VALUES (?1,'fixture-claim','target-project','target-owner','target-agent',
+                   'target-conversation','target-generation')",
+        [EDITED],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO secret_records (
+            id,device_id,creator,name,grant_scope,grant_environment_id,
+            stage_owner_id,stage_conversation_id,stage_generation,created_at,attached_at,revision,
+            message_operation_id,upload_request_id,upload_digest,blob_present,revoked_at,revocation_reason
+         ) VALUES (?1,'fixture-device','fixture-attacher','SYNTHETIC_RETIREMENT',
+            'environment','prior-environment','prior-owner','prior-conversation','prior-generation',
+            1000,1010,3,'fixture-prior-claim','fixture-prior-upload',?2,1,1040,'revoked')",
+        params![PREDECESSOR, "cd".repeat(32)],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO secret_records (
+            id,device_id,creator,name,grant_scope,grant_project_id,grant_environment_id,
+            grant_agent_id,grant_conversation_id,grant_generation,agent_project_id,agent_owner_id,
+            created_at,attached_at,revision,blob_present,stage_kind,origin,active_blob_id,
+            predecessor_id,activation_operation_id,activation_actor_id
+         ) VALUES (?1,'fixture-device','fixture-attacher','SYNTHETIC_RETIREMENT',?2,?3,?4,?5,?6,?7,
+            ?8,?9,1040,1040,1,1,'settings_move',NULL,'fixture-successor-blob',?10,
+            '00000000-0000-4000-8000-000000000044','fixture-editor')",
+        params![
+            MOVED,
+            scope,
+            grant.0,
+            grant.1,
+            grant.2,
+            grant.3,
+            grant.4,
+            (scope == "agent").then_some("target-project"),
+            (scope == "agent").then_some("target-owner"),
+            PREDECESSOR
+        ],
+    )
+    .unwrap();
+}
+
+fn assert_retirement(scope: &str, retire: impl Fn(&Transaction<'_>) -> Result<Vec<SecretRecord>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    seed_retirement_grants(&store.writer_for_test(), scope);
+    let writer = store.writer();
+    let retired = writer
+        .durable_transaction(|tx| retire(tx).map_err(super::super::store_error))
+        .expect("retire the effective audience");
+    assert_eq!(
+        retired
+            .iter()
+            .map(|r| r.context.id.as_str())
+            .collect::<Vec<_>>(),
+        [EDITED]
+    );
+    assert!(writer
+        .durable_transaction(|tx| retire(tx).map_err(super::super::store_error))
+        .unwrap()
+        .is_empty());
+
+    let db = store.writer_for_test();
+    for (id, revision, activation) in [(EDITED, 4, 1010), (MOVED, 2, 1040)] {
+        let row = db
+            .query_row(
+                "SELECT revoked_at IS NOT NULL, revocation_reason, revision, attached_at,
+                    blob_present, active_blob_id IS NOT NULL
+             FROM secret_records WHERE id=?1",
+                [id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .expect("the selected grant was tombstoned");
+        assert_eq!(
+            row,
+            (
+                true,
+                Some("revoked".into()),
+                revision,
+                activation,
+                true,
+                true
+            ),
+            "retirement state for {id}"
+        );
+        let facts = db
+            .query_row(
+                "SELECT count(*) FROM secret_audit WHERE secret_id=?1 AND outcome='revoked'",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap();
+        assert_eq!(facts, 1, "one lifecycle fact for {id}");
+    }
+    assert_eq!(
+        db.query_row(
+            "SELECT revision FROM secret_records WHERE id=?1 AND revoked_at=1040",
+            [PREDECESSOR],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap(),
+        3
+    );
+}
+
+#[test]
+fn edit_retirement_project_retires_edited_and_moved_grants() {
+    assert_retirement("project", |tx| {
+        retire_project_in(tx, "target-project", ProjectTaskRetirement::All)
+            .map(|(grants, _)| grants)
+    });
+}
+
+#[test]
+fn edit_retirement_project_uses_the_moved_agents_destination_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    seed_retirement_grants(&store.writer_for_test(), "agent");
+    store
+        .writer()
+        .secrets_retire_project("target-project")
+        .unwrap();
+    let db = store.writer_for_test();
+    let destination: (String, String, String) = db
+        .query_row(
+            "SELECT project_id,owner_id,agent_id FROM secret_audit
+         WHERE secret_id=?1 AND outcome='revoked' AND stage_kind='settings_move'",
+            [MOVED],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        destination,
+        (
+            "target-project".into(),
+            "target-owner".into(),
+            "target-agent".into()
+        )
+    );
+}
+
+#[test]
+fn edit_retirement_environment_retires_edited_and_moved_grants() {
+    assert_retirement("environment", |tx| {
+        retire_environment_in(tx, "target-environment")
+    });
+}
+
+#[test]
+fn edit_retirement_conversation_retires_edited_and_moved_grants() {
+    assert_retirement("agent", |tx| {
+        retire_conversation_in(tx, "target-conversation")
+    });
+}
+
+#[test]
+fn edit_retirement_agent_retires_edited_and_moved_grants() {
+    assert_retirement("agent", |tx| retire_agent_in(tx, "target-agent"));
+}
+
+#[test]
+fn edit_retirement_owner_retires_edited_and_moved_grants_without_roster() {
+    assert_retirement("agent", |tx| retire_owner_in(tx, "target-owner"));
+}
+
+#[test]
+fn edit_retirement_rolls_back_both_shapes_when_successor_audit_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    {
+        let db = store.writer_for_test();
+        seed_retirement_grants(&db, "project");
+        db.execute_batch(
+            "CREATE TRIGGER refuse_move_retirement BEFORE INSERT ON secret_audit
+             WHEN NEW.stage_kind='settings_move' AND NEW.outcome='revoked'
+             BEGIN SELECT RAISE(ABORT,'injected successor retirement audit failure'); END;",
+        )
+        .unwrap();
+    }
+    let result = store.writer().durable_transaction(|tx| {
+        retire_project_in(tx, "target-project", ProjectTaskRetirement::All)
+            .map_err(super::super::store_error)
+    });
+    assert!(result
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("injected successor retirement audit failure"));
+    let db = store.writer_for_test();
+    let live: i64 = db
+        .query_row(
+            "SELECT count(*) FROM secret_records WHERE id IN (?1,?2) AND revoked_at IS NULL",
+            [EDITED, MOVED],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(live, 2);
+}

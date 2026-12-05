@@ -132,7 +132,7 @@ pub(super) fn grant_environment(grant: &GrantScope) -> Option<&str> {
 }
 
 pub(super) const LIVE_PROJECT_OVERRIDE: &str =
-    "p.grant_scope='project' AND p.attached_at IS NOT NULL AND p.revoked_at IS NULL AND p.blob_present=1";
+    "p.grant_scope='project' AND p.stage_kind!='task' AND p.attached_at IS NOT NULL AND p.revoked_at IS NULL AND p.blob_present=1";
 
 pub(super) fn overridden(
     connection: &Connection,

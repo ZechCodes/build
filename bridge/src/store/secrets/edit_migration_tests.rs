@@ -151,6 +151,65 @@ fn edit_migration_failure_rolls_back_populated_schema_29() {
     );
 }
 
+#[test]
+fn edit_migration_audit_copy_failure_leaves_database_files_byte_identical() {
+    use rusqlite::ffi;
+    use std::ffi::{c_char, c_int, c_void, CStr};
+
+    unsafe extern "C" fn deny_audit_copy(
+        _: *mut c_void,
+        action: c_int,
+        table: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+    ) -> c_int {
+        // SQLite supplies a NUL-terminated table name for SQLITE_INSERT.
+        if action == ffi::SQLITE_INSERT
+            && !table.is_null()
+            && unsafe { CStr::from_ptr(table) }.to_bytes() == b"secret_audit_next"
+        {
+            return ffi::SQLITE_DENY;
+        }
+        ffi::SQLITE_OK
+    }
+
+    let (dir, db) = legacy_fixture();
+    super::schema::initialize_schema_29(&db).unwrap();
+    seed_task_attachment(&db);
+    drop(db);
+    let files = || {
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), std::fs::read(entry.path()).unwrap())
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = files();
+    let db = Connection::open(dir.path().join(DB_FILE)).unwrap();
+    // The callback has no state to outlive this exclusive connection.
+    assert_eq!(
+        unsafe {
+            ffi::sqlite3_set_authorizer(db.handle(), Some(deny_audit_copy), std::ptr::null_mut())
+        },
+        ffi::SQLITE_OK
+    );
+    let failure = super::schema::upgrade_edit_schema(&db, 29, None).unwrap_err();
+    assert_eq!(
+        failure.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::AuthorizationForStatementDenied)
+    );
+    drop(db);
+    assert!(
+        files() == before,
+        "audit-copy rollback changed database files"
+    );
+    let store = Store::new(dir.path()).unwrap();
+    assert_eq!(schema_version(&store.writer_for_test()), 30);
+}
+
 const TASK_SECRET: &str = "sec_00000000-0000-4000-8000-000000000010";
 const ENV_SECRET: &str = "sec_00000000-0000-4000-8000-000000000011";
 const MOVE_SECRET: &str = "sec_00000000-0000-4000-8000-000000000012";
@@ -297,15 +356,7 @@ fn assert_project_selector_matrix(db: &Connection, id: &str, project: &str, time
     );
 }
 
-#[test]
-fn edit_migration_project_overrides_and_effective_columns_survive_reload() {
-    let (dir, db) = legacy_fixture();
-    super::schema::initialize_schema_29(&db).unwrap();
-    seed_task_attachment(&db);
-    drop(db);
-    let now = crate::store::sync::now_ms() / 1000;
-    let store = Store::new(dir.path()).unwrap();
-    let db = store.writer_for_test();
+fn seed_override_environment(db: &Connection) {
     db.execute_batch(
         "INSERT INTO device_project_ids VALUES ('project:sibling','sibling'),('project:third','third');
          INSERT INTO secret_environments VALUES ('fixture-environment');
@@ -318,8 +369,45 @@ fn edit_migration_project_overrides_and_effective_columns_survive_reload() {
          ) SELECT 'sec_00000000-0000-4000-8000-000000000011',device_id,creator,name,
             'environment','fixture-environment',stage_owner_id,stage_conversation_id,
             stage_generation,1000,1010,2,'fixture-env-claim','fixture-env-upload',
-            upload_digest,1 FROM secret_records WHERE stage_kind='thread';
-         UPDATE secret_records SET original_ttl_seconds=ttl_seconds,
+            upload_digest,1 FROM secret_records WHERE stage_kind='thread';",
+    )
+    .unwrap();
+}
+
+#[test]
+fn edit_migration_task_project_grant_does_not_override_environment() {
+    let (dir, db) = legacy_fixture();
+    super::schema::initialize_schema_29(&db).unwrap();
+    seed_task_attachment(&db);
+    drop(db);
+    let store = Store::new(dir.path()).unwrap();
+    let db = store.writer_for_test();
+    seed_override_environment(&db);
+    let now = crate::store::sync::now_ms() / 1000;
+    db.execute(
+        "UPDATE secret_records SET original_ttl_seconds=ttl_seconds,
+            active_blob_id='fixture-edited-task-blob', revision=revision+1,
+            ttl_seconds=?1+600-attached_at, expires_at=?1+600 WHERE id=?2",
+        (now, TASK_SECRET),
+    )
+    .unwrap();
+    db.execute("UPDATE secret_clock SET high_water=?1", [now])
+        .unwrap();
+    assert!(scope_inherits_environment(&db, "proj-receipt"));
+}
+
+#[test]
+fn edit_migration_project_overrides_and_effective_columns_survive_reload() {
+    let (dir, db) = legacy_fixture();
+    super::schema::initialize_schema_29(&db).unwrap();
+    seed_task_attachment(&db);
+    drop(db);
+    let now = crate::store::sync::now_ms() / 1000;
+    let store = Store::new(dir.path()).unwrap();
+    let db = store.writer_for_test();
+    seed_override_environment(&db);
+    db.execute_batch(
+        "UPDATE secret_records SET original_ttl_seconds=ttl_seconds,
             active_blob_id='fixture-edited-blob',revision=revision+1,
             ttl_seconds=NULL, expires_at=NULL WHERE stage_kind='thread' AND grant_scope='project';",
     )

@@ -19,11 +19,14 @@ CREATE INDEX IF NOT EXISTS secrets_grants_environment
     ON secret_records(device_id,grant_environment_id,id) WHERE grant_scope='environment';
 CREATE INDEX IF NOT EXISTS secrets_move_agent_project
     ON secret_records(device_id,agent_project_id,id) WHERE grant_scope='agent' AND stage_kind='settings_move';
+CREATE INDEX IF NOT EXISTS secrets_move_agent_project_retirement
+    ON secret_records(agent_project_id,device_id,id)
+    WHERE grant_scope='agent' AND stage_kind='settings_move' AND revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS secrets_move_agent_owner
     ON secret_records(agent_owner_id,id) WHERE grant_scope='agent' AND stage_kind='settings_move' AND revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS secrets_project_override
     ON secret_records(device_id,grant_project_id,name,expires_at)
-    WHERE grant_scope='project' AND attached_at IS NOT NULL AND revoked_at IS NULL AND blob_present=1;
+    WHERE grant_scope='project' AND stage_kind!='task' AND attached_at IS NOT NULL AND revoked_at IS NULL AND blob_present=1;
 
 -- The source is retired first in the move transaction. A lineage ID does not
 -- confer access or keep either row alive for garbage collection.

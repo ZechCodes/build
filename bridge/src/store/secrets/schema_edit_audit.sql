@@ -14,7 +14,7 @@ CREATE TABLE secret_audit_next (
     last_occurred_at INTEGER NOT NULL DEFAULT 0,
     outcome TEXT NOT NULL CHECK (outcome IN ('released','secret_unavailable','secret_expired','secret_revoked','created','attached','expired','revoked','edited','move_retired','move_activated')),
     environment_id TEXT,
-    stage_kind TEXT NOT NULL DEFAULT 'thread' CHECK (stage_kind IN ('thread','task','settings_edit')),
+    stage_kind TEXT NOT NULL DEFAULT 'thread' CHECK (stage_kind IN ('thread','task','settings_edit','settings_move')),
     task_id TEXT,
     comment_id TEXT,
     actor_kind TEXT,
@@ -33,13 +33,14 @@ CREATE TABLE secret_audit_next (
     edit_expires_at INTEGER,
     CHECK ((stage_kind='settings_edit')=(outcome IN ('edited','move_retired','move_activated'))),
     CHECK ((stage_kind='settings_edit') OR (
-        project_id IS NOT NULL AND edit_device_id IS NULL AND edit_operation_id IS NULL
+        (stage_kind='settings_move' OR project_id IS NOT NULL)
+        AND edit_device_id IS NULL AND edit_operation_id IS NULL
         AND edit_origin_kind IS NULL AND edit_grant_scope IS NULL
         AND edit_previous_revision IS NULL AND edit_revision IS NULL
         AND edit_value_changed IS NULL AND edit_expiry_changed IS NULL
         AND edit_previous_expires_at IS NULL AND edit_expires_at IS NULL
     )),
-    CHECK (stage_kind='settings_edit' OR (stage_kind='thread' AND owner_id IS NOT NULL AND agent_id IS NOT NULL
+    CHECK (stage_kind IN ('settings_edit','settings_move') OR (stage_kind='thread' AND owner_id IS NOT NULL AND agent_id IS NOT NULL
             AND conversation_id IS NOT NULL AND generation IS NOT NULL AND session_incarnation IS NOT NULL
             AND task_id IS NULL AND comment_id IS NULL AND actor_kind IS NULL AND actor_id IS NULL
             AND actor_generation IS NULL AND actor_incarnation IS NULL)
@@ -51,6 +52,16 @@ CREATE TABLE secret_audit_next (
             AND ((actor_kind IN ('device_user','system') AND actor_generation IS NULL AND actor_incarnation IS NULL)
                 OR (actor_kind='agent' AND actor_generation IS NOT NULL AND actor_incarnation IS NOT NULL))
             AND (outcome!='revoked' OR actor_kind IN ('device_user','system')))),
+    CHECK ((stage_kind!='settings_move' OR (
+        outcome='revoked' AND creator IS NOT NULL AND occurred_at>=0
+        AND actor_kind='system' AND actor_id='build' AND actor_generation IS NULL
+        AND actor_incarnation IS NULL AND session_incarnation IS NULL
+        AND task_id IS NULL AND comment_id IS NULL
+        AND ((owner_id IS NULL AND agent_id IS NULL AND conversation_id IS NULL AND generation IS NULL
+                AND ((project_id IS NULL)!=(environment_id IS NULL)))
+            OR (owner_id IS NOT NULL AND agent_id IS NOT NULL AND conversation_id IS NOT NULL
+                AND generation IS NOT NULL AND project_id IS NOT NULL AND environment_id IS NULL))
+    )) IS TRUE),
     CHECK ((stage_kind!='settings_edit' OR (
         actor_kind='device_user' AND length(actor_id) BETWEEN 1 AND 128
         AND actor_generation IS NULL AND actor_incarnation IS NULL AND session_incarnation IS NULL

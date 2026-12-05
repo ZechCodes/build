@@ -1829,11 +1829,11 @@ descriptor carries its destination and the move origin kind, with no
 predecessor or original attachment link.
 
 The derived inventory index is installed and backfilled atomically after the
-registry schema is available. Legacy vault migrations discard the projection
-and startup rebuilds it from the migrated metadata. SQL triggers track
-committed row, binding, owner and membership changes in the same transactions
-as their inputs. Reads
-seek the relevant scope indexes and materialize at most one lookahead per
+registry schema is available. A legacy migration that replaces vault tables
+discards the projection. Startup rebuilds it from the migrated metadata. SQL
+triggers track committed row, binding, owner and membership changes in the
+same transactions as their inputs. Reads seek the relevant scope indexes
+and materialize at most one lookahead per
 lane. Exact-ID reads probe at most 100 supplied IDs and carry partial
 coverage. The cursor binds the device, mode, scope, task coverage, ID filter,
 restore incarnation, scoped change versions and the next status transition.

@@ -283,16 +283,19 @@ test("authenticated opening must advertise compatible complete manifest and expl
   }
 });
 
-test("desktop opens both task detail inventories and dispatches only mounted routes", async (t) => {
+test("desktop opens legacy, read-only and released task detail inventories", async (t) => {
   const current = JSON.parse(readFileSync(new URL("../src/bridge-http-resources.json", import.meta.url)));
   const greeting = JSON.parse(readFileSync(new URL("../../fixtures/api/v1/session.hello.json", import.meta.url))).result;
-  const legacy = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.44.json", import.meta.url)));
+  const readOnly = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.45.json", import.meta.url)));
   const operationId = "tasks_secretDetail";
   const baseline = current.operations.filter((operation) => operation.operationId !== operationId);
   const legacyIds = baseline.map((operation) => operation.operationId);
-  const legacyGreeting = { ...greeting, api_version: legacy.api_version, capabilities: legacy.capabilities };
+  const readGreeting = { ...greeting, api_version: readOnly.api_version, capabilities: readOnly.capabilities };
+  const legacyGreeting = { ...readGreeting, api_version: "3.44.0", capabilities: readOnly.capabilities.filter(name => name !== "tasks.secretDetail") };
   for (const [operations, operation_ids, offered] of [
     [current.operations, legacyIds, legacyGreeting],
+    [current.operations, current.transport.operation_ids, readGreeting],
+    [current.operations, legacyIds, greeting],
     [baseline, current.transport.operation_ids, greeting],
     [current.operations, current.transport.operation_ids, greeting],
   ]) {

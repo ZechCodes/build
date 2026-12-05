@@ -79,19 +79,6 @@ impl AppState {
         issuer: &super::McpIssuer,
         project: &str,
     ) -> Option<crate::harness::SecretLaunchEnvironment> {
-        self.mint_secret_launch_for_stage(
-            issuer,
-            project,
-            crate::execution::dispatch::task_secret_writes_enabled(),
-        )
-    }
-
-    pub(in crate::app) fn mint_secret_launch_for_stage(
-        &mut self,
-        issuer: &super::McpIssuer,
-        project: &str,
-        stage_enabled: bool,
-    ) -> Option<crate::harness::SecretLaunchEnvironment> {
         let super::McpIssuer::Coding(address) = issuer else {
             return None;
         };
@@ -122,7 +109,7 @@ impl AppState {
             token.clone(),
             self.bridge_exe.to_str()?.into(),
         );
-        let stage_token = if stage_enabled && self.can_issue_stage_token(&caller) {
+        let stage_token = if self.can_issue_stage_token(&caller) {
             let stage_socket = self.session_registry.secret_stage_socket()?;
             let stage_token = uuid::Uuid::new_v4().to_string();
             launch = launch.with_stage(stage_socket.into(), stage_token.clone());

@@ -72,3 +72,13 @@ def test_stage_rejects_value_sources_without_forwarding(monkeypatch, capsys, ext
     assert result.value.code == 2
     assert capsys.readouterr() == ("", "invalid_arguments\n")
     execute.assert_not_called()
+
+
+def test_stage_missing_draft_id_uses_fixed_argument_error(capsys):
+    with pytest.raises(SystemExit) as result:
+        main([
+            "--env", "dev", "secrets", "stage-task", "--stdin", "--target", "new_body",
+            "--request-id", "00000000-0000-4000-8000-000000000002", "--name", "fixture label",
+        ])
+    assert result.value.code == 2
+    assert capsys.readouterr() == ("", "invalid_arguments\n")

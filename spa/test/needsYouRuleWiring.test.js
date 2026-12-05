@@ -18,7 +18,7 @@ globalThis.IDBKeyRange = IDBKeyRange;
 const { bridgeCapabilities, greetBridge, resetChangeEvents } = await import("../src/core/changeEvents.js");
 const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
 const { readNeedsYouRule } = await import("../src/core/needsYouRule.js");
-const { columns, comment, task } = await import("./trackerWireFixture.js");
+const { columns, comment, task, taskSecretDetail } = await import("./trackerWireFixture.js");
 
 const greeting = JSON.parse(readFileSync(resolve(process.cwd(), "../fixtures/api/v1/session.hello.json"), "utf8")).result;
 const PROJECT = "p1";
@@ -102,8 +102,9 @@ it("holds a question an agent asked, while the board's feed row still says nothi
     id: "tc-01K5Z3", task_id: asked.id, author: { kind: "agent", agent_id: "agent-astra" },
     body: "Which of the two fixes do you want?", notifies_user: true,
   });
+  const detail = taskSecretDetail(asked, [question], question.id);
   const rpc = async (method, params) => {
-    if (method === "tasks.get" && params?.task_id === asked.id) return { task: asked, timeline: [question] };
+    if (method === "tasks.secretDetail" && params?.task_id === asked.id) return detail;
     if (method === "tasks.list") return { tasks: [asked, withTheUser] };
     return call(greeting)(method);
   };

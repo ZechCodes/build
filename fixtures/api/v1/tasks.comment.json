@@ -90,7 +90,8 @@
     "invalid_params",
     "conflict",
     "unavailable",
-    "internal"
+    "internal",
+    "unsupported_feature"
   ],
   "examples": [
     {
@@ -203,6 +204,84 @@
         }
       },
       "since": "3.7.0"
+    },
+    {
+      "name": "task_secret_attachments",
+      "params": {
+        "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+        "body": "",
+        "secret_ids": [
+          "sec_00000000-0000-4000-8000-000000000101"
+        ],
+        "draft_id": "00000000-0000-4000-8000-000000000102",
+        "operation_id": "00000000-0000-4000-8000-000000000103"
+      },
+      "result": {
+        "task": {
+          "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+          "project_id": "proj-1",
+          "number": 12,
+          "title": "Kanban drag does not persist",
+          "body": "Dragging a card to In review puts it back on the next paint.",
+          "state": "open",
+          "status": "in_progress",
+          "labels": [
+            "bug",
+            "ui"
+          ],
+          "priority": "high",
+          "assignee": {
+            "kind": "agent",
+            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+          },
+          "links": {
+            "workspace_ids": [
+              "ws-3f2a91c4"
+            ],
+            "branches": [
+              "build/tasks-board"
+            ],
+            "commits": [
+              "c8381faa9b1d4e6f2a0c7b5e3d8f1a2c4b6d8e0f"
+            ],
+            "conversation_ids": [
+              "run-5d90b1e7"
+            ],
+            "parent_task_id": null
+          },
+          "trackers": [
+            "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+          ],
+          "identities": {},
+          "attachments": [],
+          "created_by": {
+            "kind": "user"
+          },
+          "created_at": "2026-09-19T09:00:00Z",
+          "updated_at": "2026-09-19T10:12:00Z",
+          "closed_at": null
+        },
+        "comment": {
+          "id": "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4F",
+          "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+          "author": {
+            "kind": "user"
+          },
+          "body": "",
+          "attachments": [],
+          "created_at": "2026-09-19T10:11:00Z",
+          "secrets": [
+            {
+              "secret_id": "sec_00000000-0000-4000-8000-000000000101",
+              "name": "SYNTHETIC_TASK_LABEL",
+              "scope": "project",
+              "ttl_seconds": null,
+              "expires_at": null
+            }
+          ],
+          "refs": []
+        }
+      }
     }
   ],
   "anchor_commit": {
@@ -233,5 +312,9 @@
       }
     },
     "advisory": "Other agents may approve or request changes; their opinions do not decide status."
+  },
+  "task_secret_attachments": {
+    "since": "3.46.0",
+    "capability": "tasks.secretAttachments"
   }
 }

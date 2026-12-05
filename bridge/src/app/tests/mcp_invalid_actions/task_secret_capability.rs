@@ -14,7 +14,7 @@ async fn task_secret_mcp_closed_daemon_advertises_no_capability() {
     for (surface, name) in [(Surface::Coding, "coding"), (Surface::Project, "project")] {
         let (_dir, state, agent) = fixture(surface);
         assert_eq!(
-            answer(&state, &discovery(&agent)).await,
+            answer_with_policy(&state, discovery(&agent), false).await,
             Some(json!({
                 "ok": true,
                 "result": { "surface": name, "capabilities": [] }
@@ -42,7 +42,14 @@ const LIST_TOOLS: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
 const CALL_PROBE: &str =
     r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"task_secret_probe"}}"#;
 const CALL_SECRET_CREATE: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"Closed task","secret_ids":["sec_00000000-0000-0000-0000-000000000001"],"draft_id":"00000000-0000-0000-0000-000000000002","operation_id":"00000000-0000-0000-0000-000000000003"}}}"#;
+const CALL_SECRET_COMMENT: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"comment_task","arguments":{"task_id":"task-fixture","body":"","secret_ids":["sec_00000000-0000-0000-0000-000000000001"],"draft_id":"00000000-0000-0000-0000-000000000002","operation_id":"00000000-0000-0000-0000-000000000003"}}}"#;
 const CALL_ATTACH: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"attach_task_secrets","arguments":{"task_id":"task-fixture","secret_ids":["sec_00000000-0000-0000-0000-000000000001"],"expected_secret_ids":[],"draft_id":"00000000-0000-0000-0000-000000000002","operation_id":"00000000-0000-0000-0000-000000000003"}}}"#;
+const PROTECTED_CALLS: [&str; 4] = [
+    CALL_PROBE,
+    CALL_SECRET_CREATE,
+    CALL_SECRET_COMMENT,
+    CALL_ATTACH,
+];
 const CALL_ORDINARY: &str = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_topic","arguments":{"topic":"Ordinary topic call"}}}"#;
 
 fn probe(agent: &str) -> Value {
@@ -66,11 +73,19 @@ fn topic(state: &Arc<Mutex<AppState>>, agent: &str) -> Option<String> {
     app.resolve_agent(&owner, Some(agent)).unwrap().topic
 }
 
-async fn answer_with_policy(state: &Arc<Mutex<AppState>>, frame: Value) -> Option<Value> {
+async fn answer_with_policy(
+    state: &Arc<Mutex<AppState>>,
+    frame: Value,
+    enabled: bool,
+) -> Option<Value> {
     let (plane, timer) = {
         let app = state.lock().unwrap();
         (
-            ControlPlane::with_task_secret_writes(&app),
+            if enabled {
+                ControlPlane::new(&app)
+            } else {
+                ControlPlane::legacy_task_secret_peer(&app)
+            },
             app.frame_clock.frame(MCP_CONTROL_METHOD),
         )
     };
@@ -84,17 +99,17 @@ async fn task_secret_mcp_router_denied_on_discovery_and_raw_call() {
     let mut claimed = discovery(&agent);
     claimed["surface"] = json!("project");
     assert_eq!(
-        answer_with_policy(&state, claimed).await,
+        answer_with_policy(&state, claimed, true).await,
         Some(unavailable())
     );
     assert_eq!(
-        answer_with_policy(&state, probe(&agent)).await,
+        answer_with_policy(&state, probe(&agent), true).await,
         Some(unavailable())
     );
-    for call in [CALL_SECRET_CREATE, CALL_ATTACH] {
+    for call in [CALL_SECRET_CREATE, CALL_SECRET_COMMENT, CALL_ATTACH] {
         let action = DoneServer::new(&agent).handle_message(call).action.unwrap();
         assert_eq!(
-            answer_with_policy(&state, frame(&agent, json!({"request": action}))).await,
+            answer_with_policy(&state, frame(&agent, json!({"request": action})), true).await,
             Some(unavailable()),
         );
     }
@@ -106,14 +121,14 @@ async fn task_secret_mcp_unknown_discovery_cannot_select_an_action_or_a_capabili
     let mut unknown = discovery(&agent);
     unknown["discover"] = json!(PRIVATE_INPUT);
     assert_eq!(
-        answer_with_policy(&state, unknown).await,
+        answer_with_policy(&state, unknown, true).await,
         Some(json!({ "ok": false, "error": "invalid MCP capability request" }))
     );
     let mut mixed = discovery(&agent);
     mixed["request"] = json!({ "action": "list_harnesses" });
     assert!(!crate::app::mcp::is_independent_read(&mixed));
     assert_eq!(
-        answer_with_policy(&state, mixed).await,
+        answer_with_policy(&state, mixed, true).await,
         Some(json!({ "ok": false, "error": "invalid MCP capability request" }))
     );
 }
@@ -122,7 +137,9 @@ async fn task_secret_mcp_unknown_discovery_cannot_select_an_action_or_a_capabili
 async fn task_secret_mcp_rotated_token_cannot_use_discovery_or_raw_call() {
     let (_dir, state, agent) = fixture(Surface::Project);
     let original = discovery(&agent);
-    let valid = answer_with_policy(&state, original.clone()).await.unwrap();
+    let valid = answer_with_policy(&state, original.clone(), true)
+        .await
+        .unwrap();
     assert_eq!(valid["result"]["capabilities"], json!([CAPABILITY]));
 
     state
@@ -131,7 +148,7 @@ async fn task_secret_mcp_rotated_token_cannot_use_discovery_or_raw_call() {
         .test_install_mcp_token(agent.clone(), "replacement-mcp-token".into());
     for frame in [original, probe(&agent)] {
         assert_eq!(
-            answer_with_policy(&state, frame).await,
+            answer_with_policy(&state, frame, true).await,
             Some(unauthorized())
         );
     }
@@ -143,7 +160,10 @@ async fn task_secret_mcp_closed_daemon_rejects_forged_capability_before_dispatch
     let (_dir, state, agent) = fixture(Surface::Coding);
     let mut forged = probe(&agent);
     forged["capabilities"] = json!([CAPABILITY]);
-    assert_eq!(answer(&state, &forged).await, Some(unavailable()));
+    assert_eq!(
+        answer_with_policy(&state, forged, false).await,
+        Some(unavailable())
+    );
     assert_eq!(topic(&state, &agent), None);
 }
 
@@ -192,9 +212,9 @@ async fn run_against_daemon(
             .iter()
             .map(|enabled| {
                 if *enabled {
-                    ControlPlane::with_task_secret_writes(&app)
-                } else {
                     ControlPlane::new(&app)
+                } else {
+                    ControlPlane::legacy_task_secret_peer(&app)
                 }
             })
             .collect()
@@ -288,36 +308,40 @@ async fn task_secret_mcp_stdio_discovers_and_invokes_on_both_working_surfaces() 
 
 #[tokio::test]
 async fn task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
-    let (dir, state, agent) = fixture(Surface::Coding);
-    let replies = run_against_daemon(
-        dir.path(),
-        &state,
-        &agent,
-        &[true, false, false],
-        &[LIST_TOOLS, CALL_ATTACH, CALL_ORDINARY],
-    )
-    .await;
-    assert_eq!(replies.len(), 3);
-    assert_capable_inventory(&replies[0], &agent);
-    assert_tool_refused(&replies[1]);
-    assert_tool_topic(&replies[2], LEGACY_TOPIC);
-    assert_eq!(topic(&state, &agent).as_deref(), Some(LEGACY_TOPIC));
+    for protected in PROTECTED_CALLS {
+        let (dir, state, agent) = fixture(Surface::Coding);
+        let replies = run_against_daemon(
+            dir.path(),
+            &state,
+            &agent,
+            &[true, false, false],
+            &[LIST_TOOLS, protected, CALL_ORDINARY],
+        )
+        .await;
+        assert_eq!(replies.len(), 3);
+        assert_capable_inventory(&replies[0], &agent);
+        assert_tool_refused(&replies[1]);
+        assert_tool_topic(&replies[2], LEGACY_TOPIC);
+        assert_eq!(topic(&state, &agent).as_deref(), Some(LEGACY_TOPIC));
+    }
 }
 
 #[tokio::test]
 async fn task_secret_mcp_daemon_rechecks_when_downgrade_follows_invocation_discovery() {
-    let (dir, state, agent) = fixture(Surface::Project);
-    let replies = run_against_daemon(
-        dir.path(),
-        &state,
-        &agent,
-        &[true, true, false],
-        &[LIST_TOOLS, CALL_ATTACH],
-    )
-    .await;
-    assert_eq!(replies.len(), 2);
-    assert_tool_refused(&replies[1]);
-    assert_eq!(topic(&state, &agent), None);
+    for protected in PROTECTED_CALLS {
+        let (dir, state, agent) = fixture(Surface::Project);
+        let replies = run_against_daemon(
+            dir.path(),
+            &state,
+            &agent,
+            &[true, true, false],
+            &[LIST_TOOLS, protected],
+        )
+        .await;
+        assert_eq!(replies.len(), 2);
+        assert_tool_refused(&replies[1]);
+        assert_eq!(topic(&state, &agent), None);
+    }
 }
 
 async fn read_request(socket: &mut tokio::io::BufReader<tokio::net::UnixStream>) -> Value {
@@ -408,17 +432,19 @@ async fn task_secret_mcp_stdio_legacy_and_failed_discovery_preserve_ordinary_cal
 
 #[tokio::test]
 async fn task_secret_mcp_stdio_router_keeps_legacy_tools_without_a_probe() {
-    let (_dir, _state, agent) = fixture(Surface::Router);
-    let replies = run_stdio(
-        "/missing-mcp-test-socket".into(),
-        agent.clone(),
-        &[LIST_TOOLS, CALL_ATTACH],
-    )
-    .await;
-    assert_eq!(replies.len(), 2);
-    assert_inventory(&replies[0], &agent);
-    assert_eq!(replies[0]["result"]["tools"].as_array().unwrap().len(), 6);
-    assert_tool_refused(&replies[1]);
+    for protected in PROTECTED_CALLS {
+        let (_dir, _state, agent) = fixture(Surface::Router);
+        let replies = run_stdio(
+            "/missing-mcp-test-socket".into(),
+            agent.clone(),
+            &[LIST_TOOLS, protected],
+        )
+        .await;
+        assert_eq!(replies.len(), 2);
+        assert_inventory(&replies[0], &agent);
+        assert_eq!(replies[0]["result"]["tools"].as_array().unwrap().len(), 6);
+        assert_tool_refused(&replies[1]);
+    }
 }
 
 #[tokio::test]
@@ -439,7 +465,7 @@ async fn task_secret_mcp_rejects_stale_issued_generation_even_when_token_matches
     }
     for frame in [discovery(&agent), probe(&agent)] {
         assert_eq!(
-            answer_with_policy(&state, frame).await,
+            answer_with_policy(&state, frame, true).await,
             Some(unauthorized())
         );
     }
@@ -456,7 +482,7 @@ async fn task_secret_mcp_capable_daemon_accepts_legacy_action_without_discovery(
         }),
     );
     assert_eq!(
-        answer_with_policy(&state, legacy).await,
+        answer_with_policy(&state, legacy, true).await,
         Some(json!({ "ok": true, "result": { "topic": LEGACY_TOPIC } })),
     );
 }

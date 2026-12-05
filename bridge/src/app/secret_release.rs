@@ -53,7 +53,6 @@ impl AppState {
                         changes: app.changes.clone(),
                     }),
                     release.connections(),
-                    crate::execution::dispatch::task_secret_writes_enabled(),
                 ));
                 (release, stage)
             })
@@ -224,7 +223,8 @@ mod tests {
 
 #[cfg(test)]
 #[tokio::test]
-async fn private_agent_stage_shipping_socket_refuses_stage_and_status_before_value() {
+async fn private_agent_stage_shipping_socket_refuses_unauthenticated_stage_and_status_before_value()
+{
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let root = tempfile::tempdir().unwrap();
     let state = Arc::new(Mutex::new(AppState::new_unrooted(
@@ -275,7 +275,7 @@ async fn private_agent_stage_shipping_socket_refuses_stage_and_status_before_val
         stream.read_line(&mut line).await.unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&line).ok(),
-            Some(serde_json::json!({"ok":false,"error":"unsupported_feature"}))
+            Some(serde_json::json!({"ok":false,"error":"unauthorized"}))
         );
     }
 }

@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.45.0",
+    "api_version": "3.46.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -239,6 +239,7 @@
       "tasks.review.update",
       "tasks.review.verdictDelivery",
       "tasks.reviewComments",
+      "tasks.secretAttachments",
       "tasks.secretDetail",
       "tasks.subtasks",
       "tasks.timelinePaged",
@@ -438,6 +439,12 @@
     "since": "3.44.0",
     "capabilities": [
       "tasks.relationshipProgress"
+    ]
+  },
+  "task_secret_attachments": {
+    "since": "3.46.0",
+    "capabilities": [
+      "tasks.secretAttachments"
     ]
   }
 }

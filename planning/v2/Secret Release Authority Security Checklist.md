@@ -217,3 +217,23 @@ existing ordered refs directly in the store.
 |---|---|
 | Only the current caller's eligible stage for the exact project, task and draft can bind. The authenticated agent, generation and incarnation are recorded on the attachment audit fact. | `task_secret_mcp_attach_refuses_stale_refs_foreign_tasks_and_forged_actions_atomically` and `task_secret_mcp_attach_grant_can_only_be_revoked_by_device_user`. |
 | The device user can revoke an agent attachment or remove its body chip. Both actions retire the Project grant and remove its vault blob. The revocation audit identifies the device user and preserves the original attacher. MCP exposes append-only authority and rejects an agent's raw revoke request. | `task_secret_mcp_attach_grant_can_only_be_revoked_by_device_user` and `task_secret_mcp_attach_action_and_parser`. |
+
+## Wire 3.46 release qualification (#1290)
+
+**Scoped score 100/100.** Qualified implementation commit `b74436e1f5d37404becdc1e3ec91841c2078e38c`.
+
+- `task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke`
+  creates, appends and comments over authenticated MCP. It reads the frozen
+  IDs via scoped tools, releases over the private socket, revokes as the
+  device user and observes fixed denial on later private reads.
+  `task_secret` passed 80 tests, exit 0.
+- `task_grant_release_only_current_project_members_with_durable_audit`,
+  `task_grant_release_foreign_selectors_share_fixed_denial_and_audit` and
+  `task_grant_release_drops_decrypted_candidate_when_revoke_or_delete_commits_first`
+  passed in `task_grant_` (18 passed, exit 0). The group also exercised
+  restart, workspace reassignment, archive/restore and project retirement.
+- `task_secret_mcp_attach_grant_can_only_be_revoked_by_device_user`
+  passed in `task_secret`. It pins both the authenticated agent's original
+  attachment and the separate device-user revoke audit fact. Purpose-bound
+  stage and release credentials passed `private_agent_stage`
+  (22 passed, exit 0).

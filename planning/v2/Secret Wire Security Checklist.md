@@ -359,3 +359,27 @@ dispatch gate. Desktop and HTTP coverage passed 56 tests. The HTTP generator
 reported 173 current routes, and the desktop artifact matched byte for byte.
 The pinned Pi JavaScript fixtures passed 46 cases and type checking. The
 changed-source ESLint, Semgrep and Gitleaks checks passed.
+
+## Wire 3.46 release qualification (#1290)
+
+**Scoped score 100/100.** Qualified implementation commit `b74436e1f5d37404becdc1e3ec91841c2078e38c`.
+
+- `task_secret_release_accepts_authenticated_http_stage_and_create` and
+  `task_secret_release_accepts_task_writes_on_encrypted_web_rtc` stage
+  real sealed uploads, file, edit and comment, then list, audit and revoke.
+  The prior admission fixture refuses the same protected variants before
+  dispatch. `task_secret` passed 80 tests, exit 0. `task_metadata_`
+  passed 8 tests, exit 0.
+- `task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade` and
+  `task_secret_mcp_daemon_rechecks_when_downgrade_follows_invocation_discovery`
+  exercise create, comment, append and the protected probe. Coding and Project
+  keep their legacy contracts on older peers. Router and stale sessions
+  remain denied. The `task_secret_mcp` integration target passed
+  1 tests, exit 0.
+- `task_secret_attachments_are_advertised_in_the_feature_minor` and
+  `task_secret_detail_retains_its_read_only_release` passed in
+  `api_contract` (80 passed, exit 0).
+  `http_resource_manifest` passed 6
+  tests, exit 0. The 3.45 inventory comes from dev at `e22876d9`. The
+  [integrated release evidence](Secrets%20Security%20Checklist.md#wire-346-release-qualification-1290)
+  records the route and cache pins.

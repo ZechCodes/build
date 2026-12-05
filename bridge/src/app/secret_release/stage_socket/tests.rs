@@ -72,7 +72,6 @@ impl Fixture {
                 changes: app.changes.clone(),
             }),
             release_plane.connections(),
-            true,
         ));
         Self {
             app,
@@ -170,9 +169,7 @@ impl Fixture {
 
 fn mint(app: &mut AppState, project: &str, owner: &str, agent: &str) -> (String, String) {
     let issuer = app.live_mcp_issuer(owner, agent).unwrap();
-    let launch = app
-        .mint_secret_launch_for_stage(&issuer, project, true)
-        .unwrap();
+    let launch = app.mint_secret_launch(&issuer, project).unwrap();
     let spec = secret_launch::apply(crate::pty::HarnessSpec::new("fixture"), Some(launch));
     let env = |key| spec.env.iter().find(|(k, _)| k == key).unwrap().1.clone();
     (env("BRIDGE_SECRET_TOKEN"), env("BRIDGE_SECRET_STAGE_TOKEN"))
@@ -759,17 +756,14 @@ async fn private_agent_stage_accepts_exact_value_limit() {
 }
 
 #[test]
-fn private_agent_stage_launch_requires_an_eligible_current_issuer_and_policy() {
+fn private_agent_stage_launch_requires_an_eligible_current_issuer() {
     let mut f = Fixture::new();
     let router = f
         .app
         .session_registry
         .register_mcp_router("fixture-capture".into(), "router-fixture".into());
     let issuer = crate::app::runtime::sessions::McpIssuer::Router(router);
-    assert!(f
-        .app
-        .mint_secret_launch_for_stage(&issuer, &f.project, true)
-        .is_none());
+    assert!(f.app.mint_secret_launch(&issuer, &f.project).is_none());
 
     let issuer = f.app.live_mcp_issuer(&f.owner, &f.agent).unwrap();
     let launch = f.app.mint_secret_launch(&issuer, &f.project).unwrap();
@@ -777,7 +771,11 @@ fn private_agent_stage_launch_requires_an_eligible_current_issuer_and_policy() {
     assert!(spec
         .env
         .iter()
-        .all(|(key, _)| !key.starts_with("BRIDGE_SECRET_STAGE_")));
+        .any(|(key, _)| key == "BRIDGE_SECRET_STAGE_SOCKET"));
+    assert!(spec
+        .env
+        .iter()
+        .any(|(key, _)| key == "BRIDGE_SECRET_STAGE_TOKEN"));
     assert!(f
         .plane
         .backend

@@ -280,3 +280,24 @@ Ruff, Shellcheck on the installed wrapper, rustfmt and Semgrep on the seven
 changed code files also passed. The wider
 buildctl Ruff run reports a baseline C901 finding in the test fixture
 `tools/buildctl/tests/test_bridge.py::systemctl`.
+
+## Wire 3.46 release qualification (#1290)
+
+**Scoped score 100/100.** Qualified implementation commit `b74436e1f5d37404becdc1e3ec91841c2078e38c`.
+
+- `task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke`
+  runs the stdin reader, A2 exchange and metadata output against the A1
+  Unix listener. It checks fresh acceptance, replay with different input and
+  original metadata, and UUID status recovery after discarding the committed
+  final reply. `task_secret` passed 80 tests, exit 0.
+- `missing_draft_id_uses_the_same_fixed_argument_error_in_both_facades`
+  pins `invalid_arguments` and exit 2 on the installed and repository
+  launchers. `secret_stage_cli` passed 10
+  tests, exit 0, including stdin and exchange deadlines, output filtering,
+  and a closed or old peer receiving no value. The repository facade Python
+  tests passed 8 tests, exit 0.
+- The bounded stdin read uses a blocking worker. It retains the six-second
+  deadline, zeroizing buffer and fixed `secret_invalid` diagnostics.
+  `private_agent_stage` passed 22 tests, `secret_launch` passed
+  9, and the legacy `secret_cli` target passed
+  9. All exited 0.

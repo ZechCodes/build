@@ -6,7 +6,7 @@
 // The wire is a Rust AppState run (bridge/src/app/tests/tracker_inbox_wire.rs,
 // `watched_task_inbox_wire_probe`): the MCP stdio server takes the tool call,
 // the real change window is flushed at an `s-inbox` subscription, and the
-// decrypted pushes are printed beside what `tasks.list` and `tasks.get`
+// decrypted pushes are printed beside what `tasks.list` and `tasks.secretDetail`
 // answered after each step. Here nothing is stood in for between that wire and
 // the screen: the greeting arms the real change router, the real sync layer
 // holds the real subscription, its `tasks` applier re-reads the list into
@@ -51,7 +51,7 @@ async function call(method, params = {}) {
   asked.push({ method, params });
   if (method === "session.hello") return structuredClone(wire.greeting);
   if (method === "tasks.list") return structuredClone(bridgeNow.list);
-  if (method === "tasks.get") return structuredClone(bridgeNow.records.get(params.task_id));
+  if (method === "tasks.secretDetail") return structuredClone(bridgeNow.records.get(params.task_id));
   if (method === "tasks.columns") return { columns: [] };
   if (method === "board.list") return { items: [], runs: [], pending: [] };
   if (method === "project.list") return { projects: [{ project_id: wire.project_id, name: "repo", is_git: true }] };
@@ -66,7 +66,7 @@ async function call(method, params = {}) {
 async function reach(step) {
   const before = listReads();
   bridgeNow.list = step.list;
-  bridgeNow.records.set(step.get.task.id, step.get);
+  bridgeNow.records.set(step.detail.task.id, step.detail);
   for (const event of step.events) modules.changeEvents.dispatchChangeEvent(event, DEVICE);
   if (step.events.length) await vi.waitFor(() => expect(listReads()).toBeGreaterThan(before), WAIT);
 }
@@ -112,7 +112,7 @@ afterAll(() => {
 });
 
 const detailReads = (taskId) =>
-  asked.filter((one) => one.method === "tasks.get" && one.params.task_id === taskId).length;
+  asked.filter((one) => one.method === "tasks.secretDetail" && one.params.task_id === taskId).length;
 
 /** Reach a step with no attention reason after the task timeline is re-read. */
 async function reachQuietly(step, taskId) {
@@ -140,10 +140,10 @@ describe("a watched task in the inbox, over the real wire", () => {
 
     await reach(assigned);
     // The readiness-aware wire names the activity group before the ask.
-    expect(assigned.get.task.dependencies).toMatchObject({ blocked: false });
+    expect(assigned.detail.task.dependencies).toMatchObject({ blocked: false });
     await expect.poll(() => rowFor(taskId)?.querySelector(".inbox-facts")?.textContent, WAIT).toBe("Assigned · Assigned to you");
-    const number = assigned.get.task.number;
-    expect(rowFor(taskId).querySelector(".stitle").textContent).toBe(`#${number} ${assigned.get.task.title}`);
+    const { number, title } = assigned.detail.task;
+    expect(rowFor(taskId).querySelector(".stitle").textContent).toBe(`#${number} ${title}`);
 
     await reach(done);
     await expect.poll(() => rowsNamed(taskId).length, WAIT).toBe(0);

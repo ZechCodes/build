@@ -84,7 +84,8 @@ use std::collections::BTreeSet;
 /// 3.43.0 adds task placement: `later`, `parent_task_id` on tasks.create/update (#1217).
 /// 3.44.0 adds bounded relationship progress to task rows (#1309).
 /// 3.45.0 adds bounded task secret detail reads (#1286).
-pub const API_VERSION: &str = "3.45.0";
+/// 3.46.0 releases task secret attachments for device users and agents (#1290).
+pub const API_VERSION: &str = "3.46.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -113,6 +114,7 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    crate::mcp::TASK_SECRET_ATTACHMENTS, // Since 3.46.0: task secret attachment writes (#1290).
     "tasks.relationshipProgress", // Since 3.44.0: sub-task, dependent and prerequisite progress (#1309).
     TASKS_SUBTASKS_CAPABILITY,    // Since 3.43.0: sub-task placement (#1217).
     TASKS_LIST_SUBTASKS_CAPABILITY, // Since 3.43.0: sub-task selectors and counts (#1220).
@@ -430,6 +432,7 @@ impl ApiError {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn task_secret_writes_unsupported() -> Self {
         Self::UnsupportedFeature {
             message: "Task secret writes are not supported",

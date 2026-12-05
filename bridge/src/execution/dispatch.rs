@@ -14,25 +14,6 @@ use super::SessionSender;
 use crate::timing::{FrameClock, FrameTimer, Priority, QueuedFrame, WaitTimer};
 use crate::transport::{Frame, CLOSE_FRAME_TYPE, SENDER_DEVICE};
 
-const TASK_SECRET_WRITES_ENABLED: bool = false;
-
-/// Shared by carrier admission and the independent private/MCP ingresses.
-/// Only the compiled release policy can enable task-secret writes.
-pub(crate) const fn task_secret_writes_enabled() -> bool {
-    TASK_SECRET_WRITES_ENABLED
-}
-
-fn requests_task_secret_feature(method: &str, params: &Value) -> bool {
-    match method {
-        "secrets.create" => params["scope"]["kind"] == "task",
-        "secrets.list" | "secrets.audit" | "secrets.revoke" => {
-            params["scope"]["task_attachments"] == true
-        }
-        "tasks.create" | "tasks.update" | "tasks.comment" => has_task_secret_write_fields(params),
-        _ => false,
-    }
-}
-
 pub(crate) fn has_task_secret_write_fields(params: &Value) -> bool {
     [
         "secret_ids",
@@ -62,6 +43,8 @@ pub struct FrameHandler {
     pub(crate) sql: Option<SqlHandler>,
     pub(crate) observations: Option<ObservationHandler>,
     pub(crate) read_executors: Arc<OnceLock<super::sql::ReadExecutors>>,
+    #[cfg(test)]
+    legacy_task_secret_request: Option<fn(&str, &Value) -> bool>,
     #[cfg(test)]
     pub(crate) io_thread_starts: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
@@ -175,6 +158,8 @@ impl FrameHandler {
             observations: None,
             read_executors: Arc::new(OnceLock::new()),
             #[cfg(test)]
+            legacy_task_secret_request: None,
+            #[cfg(test)]
             io_thread_starts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
             sql_thread_starts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -200,6 +185,16 @@ impl FrameHandler {
     /// Handler clones and both read lanes reuse this executor.
     pub fn start_read_workers(&self) -> std::io::Result<()> {
         super::sql::start_read_workers(self)
+    }
+
+    /// Reproduce a previous daemon's admission in carrier compatibility tests.
+    #[cfg(test)]
+    pub(crate) fn with_legacy_task_secret_admission(
+        mut self,
+        is_protected: fn(&str, &Value) -> bool,
+    ) -> Self {
+        self.legacy_task_secret_request = Some(is_protected);
+        self
     }
 
     #[cfg(test)]
@@ -784,8 +779,11 @@ impl Dispatcher {
         if !sender.method_is_live(method) {
             return;
         }
-        if !task_secret_writes_enabled()
-            && requests_task_secret_feature(method, &frame.payload["params"])
+        #[cfg(test)]
+        if self
+            .handler
+            .legacy_task_secret_request
+            .is_some_and(|is_protected| is_protected(method, &frame.payload["params"]))
         {
             sender.push_reply(
                 crate::api::ApiError::task_secret_writes_unsupported()

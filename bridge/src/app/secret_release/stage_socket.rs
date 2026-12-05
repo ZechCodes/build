@@ -103,21 +103,15 @@ pub(super) struct Plane {
     connections: Arc<Semaphore>,
     stage_connections: Arc<Semaphore>,
     limits: Mutex<RateLimits>,
-    enabled: bool,
 }
 
 impl Plane {
-    pub(super) fn new(
-        backend: Arc<SecretStageBackend>,
-        connections: Arc<Semaphore>,
-        enabled: bool,
-    ) -> Self {
+    pub(super) fn new(backend: Arc<SecretStageBackend>, connections: Arc<Semaphore>) -> Self {
         Self {
             backend,
             connections,
             stage_connections: Arc::new(Semaphore::new(MAX_STAGE_CONNECTIONS)),
             limits: Mutex::new(RateLimits::default()),
-            enabled,
         }
     }
 
@@ -184,9 +178,6 @@ async fn process(
         .await
         .map_err(|_| "unauthorized")?
         .map_err(stage_error)?;
-    if !plane.enabled {
-        return Err("unsupported_feature");
-    }
     header.validate().map_err(stage_error)?;
     if !plane
         .limits

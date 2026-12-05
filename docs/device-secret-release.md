@@ -110,7 +110,7 @@ launcher subcommand.
 
 ## Stage a task secret
 
-When task secret attachments are enabled, a local producer can pipe a value
+With wire 3.46.0 or later, a local producer can pipe a value
 into either runtime launcher. Supply a canonical draft UUID and a separate
 canonical request UUID.
 
@@ -124,7 +124,8 @@ Use `body` or `comment` with `--task-id` for an existing task. Optional
 `--ttl-seconds` takes a positive integer. The CLI reads 1–16,384 UTF-8 bytes
 without NUL from a pipe or redirected descriptor and keeps them in wipeable
 memory. Stdin acquisition and the socket exchange each have a six-second
-absolute client deadline. Status does not read stdin. The CLI writes no value
+absolute client deadline. The client reads stdin on a blocking worker.
+Status reads only the request UUID. The CLI writes no value
 files and takes only stage metadata in its arguments. Producers control their
 own output and should pipe bytes directly.
 
@@ -155,8 +156,10 @@ the client sends the value. After a lost reply, `stage-status` looks up the
 UUID under the current agent, generation and project. A successful lookup
 returns `stage_status`, the same metadata and current `state`, with exit 0.
 Use a new UUID for a different value. An unavailable or incompatible peer
-fails with a fixed stderr diagnostic. The daemon's rollout gate controls
-admission and legacy `get` continues to write exact value bytes to stdout.
+fails with a fixed stderr diagnostic. Both launchers report every argument-parse
+error as `invalid_arguments` on stderr and exit 2. Input validation retains
+`secret_invalid` with exit 1. Legacy `get` continues to write exact value bytes
+to stdout.
 
 
 ## Codex shell capability and on-disk exposure

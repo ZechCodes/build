@@ -224,3 +224,23 @@ Slice qualification is **100/100**.
 
 Reproduce with `cargo test --lib task_grant_`, `cargo test --lib private_agent_stage`
 and `cargo test --lib environment_secret_deletion`.
+
+## Wire 3.46 release qualification (#1290)
+
+**Scoped score 100/100.** Qualified implementation commit `b74436e1f5d37404becdc1e3ec91841c2078e38c`.
+
+- `task_stage_javascript_vectors_open_in_rust`,
+  `task_stage_vault_legacy_aad_bytes_and_decryption` and both authenticated
+  context tamper regressions passed in the `secrets::` filter
+  (204 passed, exit 0). The JS upload-vector file passed 8 tests, exit 0.
+- `task_stage_storage` passed 5 tests,
+  exit 0, covering migration, backup, immutable actor data and FULL rollback.
+  `task_stage_user_upload` passed 5 tests, exit 0, covering all
+  three sealed targets, replay and live device-user rechecks.
+- `private_agent_stage` passed 22 tests, exit 0. It verifies independent
+  authority, replay without persisted input digests, generation-spanning
+  quota, release capacity and encrypted orphan cleanup.
+- `task_secret_create_rolls_back_row_last_claim_audit_and_receipt_failures`
+  passed in `task_secret` (80 passed, exit 0).
+  `task_grant_retirement_failed_unlink_remains_denied_and_retries_on_restart`
+  passed in `task_grant_` (18 passed, exit 0).

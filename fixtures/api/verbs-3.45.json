@@ -1,6 +1,6 @@
 {
-  "api_version": "3.44.0",
-  "commit": "ac1c275f",
+  "api_version": "3.45.0",
+  "commit": "e22876d9",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -137,6 +137,7 @@
     "tasks.review.retryDelivery",
     "tasks.review.snapshot",
     "tasks.review.update",
+    "tasks.secretDetail",
     "tasks.unwatch",
     "tasks.update",
     "tasks.waiting_on.add",
@@ -405,6 +406,7 @@
     "tasks.review.update",
     "tasks.review.verdictDelivery",
     "tasks.reviewComments",
+    "tasks.secretDetail",
     "tasks.subtasks",
     "tasks.timelinePaged",
     "tasks.unreadCounts",

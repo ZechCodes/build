@@ -566,3 +566,25 @@ fn stage_and_status_require_the_matching_reply_sequence() {
     stream.get_mut().write_all(READY).unwrap();
     assert_error(lookup.wait_with_output().unwrap(), 1, "secret_unavailable");
 }
+
+#[test]
+fn missing_draft_id_uses_the_same_fixed_argument_error_in_both_facades() {
+    for facade in FACADES {
+        let fixture = Fixture::new(facade);
+        let output = fixture
+            .command(Some("dev"))
+            .args([
+                "stage-task",
+                "--stdin",
+                "--target",
+                "new_body",
+                "--request-id",
+                REQUEST_ID,
+                "--name",
+                NAME,
+            ])
+            .output()
+            .unwrap();
+        assert_error(output, 2, "invalid_arguments");
+    }
+}

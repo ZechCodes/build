@@ -31,6 +31,14 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_legacy_admission(false)
+    }
+
+    fn legacy() -> Self {
+        Self::with_legacy_admission(true)
+    }
+
+    fn with_legacy_admission(legacy: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         let path = std::fs::canonicalize(root.path()).unwrap();
         let repo = crate::git_fixture::init_repo_named(&path, "repo");
@@ -49,6 +57,7 @@ impl Fixture {
         let app = app
             .with_secret_vault(&path, "synthetic-device")
             .unwrap()
+            .with_sealed_upload_opener(release::opener())
             .with_secret_upload_opener(Arc::new(CountOpen(opened.clone())));
         let store = app.attached_store_for_test().unwrap();
         let key = store
@@ -86,6 +95,11 @@ impl Fixture {
         let handler = handler.observe_sql(move |frame, _, _| {
             observed.lock().unwrap().push(frame.payload["id"].clone());
         });
+        let handler = if legacy {
+            handler.with_legacy_task_secret_admission(legacy_protected_request)
+        } else {
+            handler
+        };
         let intake = FrameIntake::new(handler, transport::generate_transport_keypair());
         Self {
             root,
@@ -310,6 +324,19 @@ impl Fixture {
     }
 }
 
+fn legacy_protected_request(method: &str, params: &Value) -> bool {
+    match method {
+        "secrets.create" => params["scope"]["kind"] == "task",
+        "secrets.list" | "secrets.audit" | "secrets.revoke" => {
+            params["scope"]["task_attachments"] == true
+        }
+        "tasks.create" | "tasks.update" | "tasks.comment" => {
+            crate::execution::dispatch::has_task_secret_write_fields(params)
+        }
+        _ => false,
+    }
+}
+
 struct WireCall {
     method: &'static str,
     verb: &'static str,
@@ -440,7 +467,7 @@ async fn web_rtc(
 
 #[tokio::test]
 async fn task_secret_guard_refuses_http_before_side_effects() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::legacy();
     let runtime = runtime_with(
         fixture.intake.execution(),
         Arc::new(WitnessVerifier {
@@ -488,7 +515,7 @@ async fn task_secret_guard_refuses_http_before_side_effects() {
 
 #[tokio::test]
 async fn task_secret_guard_refuses_web_rtc_before_side_effects() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::legacy();
     let mut wire = testing::ChannelWire::open();
     let key = transport::generate_session_key();
     let id = "task-secret-gate-rtc";
@@ -548,16 +575,6 @@ async fn task_secret_guard_refuses_web_rtc_before_side_effects() {
 }
 
 #[test]
-fn task_secret_guard_policy_is_shared_and_unadvertised() {
-    use crate::execution::dispatch::task_secret_writes_enabled;
-
-    assert!(!task_secret_writes_enabled());
-    for qa_agent in [false, true] {
-        assert!(!crate::api::capabilities(qa_agent).contains(&"tasks.secretAttachments"));
-    }
-}
-
-#[test]
 fn task_secret_guard_keeps_individual_markers_in_http_normalization() {
     for (method, ordinary) in [
         (
@@ -599,7 +616,7 @@ fn task_secret_guard_keeps_individual_markers_in_http_normalization() {
 
 #[tokio::test]
 async fn task_secret_guard_refuses_metadata_on_authenticated_http() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::legacy();
     let runtime = runtime_with(
         fixture.intake.execution(),
         Arc::new(WitnessVerifier {
@@ -640,7 +657,7 @@ async fn task_secret_guard_refuses_metadata_on_authenticated_http() {
 
 #[tokio::test]
 async fn task_secret_guard_refuses_metadata_on_encrypted_web_rtc() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::legacy();
     let mut wire = testing::ChannelWire::open();
     let key = transport::generate_session_key();
     let id = "task-secret-gate-rtc";
@@ -685,7 +702,7 @@ async fn task_secret_guard_refuses_metadata_on_encrypted_web_rtc() {
 
 #[tokio::test]
 async fn task_secret_guard_refuses_each_lone_write_marker_on_http() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::legacy();
     let runtime = runtime_with(
         fixture.intake.execution(),
         Arc::new(WitnessVerifier {
@@ -727,3 +744,5 @@ async fn assert_lone_markers_http(router: &Router, session: &str, call: &WireCal
 }
 
 mod detail;
+
+mod release;

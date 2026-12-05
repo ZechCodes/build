@@ -6,7 +6,7 @@ fn bound_body() -> Fixture {
         attach_task_secrets_in, TaskSecretClaim, TaskSecretCreator, TaskSecretOwner,
     };
 
-    let fixture = Fixture::new();
+    let fixture = Fixture::legacy();
     fixture.seed_task_metadata();
     let mut db = rusqlite::Connection::open(fixture.root.path().join("store/build.db")).unwrap();
     db.pragma_update(None, "synchronous", "FULL").unwrap();

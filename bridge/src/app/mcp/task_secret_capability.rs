@@ -1,4 +1,4 @@
-//! Session-bound rollout admission for MCP task-secret actions.
+//! Session-bound discovery and admission for MCP task-secret actions.
 
 use super::{AppState, McpConversationGeneration};
 use crate::app::read_context::IssuedCodingAddress;
@@ -9,7 +9,7 @@ use std::sync::Weak;
 
 const UNAUTHORIZED: &str = "unauthorized MCP session";
 
-pub(super) fn discover(app: &AppState, frame: &Value, enabled: bool) -> Result<Value, String> {
+pub(super) fn discover(app: &AppState, frame: &Value) -> Result<Value, String> {
     let session = authorized_session(app, frame)?;
     if frame["discover"] != TASK_SECRET_ATTACHMENTS
         || frame.get("request").is_some()
@@ -17,12 +17,7 @@ pub(super) fn discover(app: &AppState, frame: &Value, enabled: bool) -> Result<V
     {
         return Err("invalid MCP capability request".into());
     }
-    let capabilities = if enabled {
-        &[TASK_SECRET_ATTACHMENTS][..]
-    } else {
-        &[]
-    };
-    Ok(json!({ "surface": session.surface.as_str(), "capabilities": capabilities }))
+    Ok(json!({ "surface": session.surface.as_str(), "capabilities": [TASK_SECRET_ATTACHMENTS] }))
 }
 
 pub(super) fn guard_action(
@@ -30,14 +25,10 @@ pub(super) fn guard_action(
     frame: &Value,
     generation: &McpConversationGeneration,
     action: &BridgeAction,
-    enabled: bool,
 ) -> Result<Option<AuthorizedTaskSession>, String> {
     if !action.requires_task_secret_attachments() {
         generation.guard(app)?;
         return Ok(None);
-    }
-    if !enabled {
-        return Err(TASK_SECRET_MCP_UNAVAILABLE.into());
     }
     let session = authorized_session(app, frame)?;
     if !action.allowed_on(session.surface) {

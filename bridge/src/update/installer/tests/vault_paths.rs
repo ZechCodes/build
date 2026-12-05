@@ -53,3 +53,30 @@ fn new_jobs_and_old_job_recovery_refuse_vault_overlap_before_side_effects() {
     assert!(outcome.message().contains("vault"));
     assert!(job.tasks_dir.is_dir());
 }
+
+#[test]
+fn vault_floor_refuses_forward_install_of_an_older_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = fixture(dir.path());
+    let vault = job.home.join(".build/secrets");
+    fs::create_dir(&vault).unwrap();
+    fs::set_permissions(&vault, fs::Permissions::from_mode(0o700)).unwrap();
+    let floor = vault.join("format-floor");
+    fs::write(&floor, b"1\n00000000-0000-4000-8000-000000000132\n").unwrap();
+    fs::set_permissions(floor, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let mut called_service = false;
+    let result = install_with(
+        &job,
+        dir.path(),
+        &job.installed_binary,
+        &mut |_| {
+            called_service = true;
+            Ok(())
+        },
+        &mut healthy,
+    );
+    assert!(result.is_err(), "the staged older binary must be refused");
+    assert!(!called_service);
+    assert!(!dir.path().join("previous-build-bridge").exists());
+}

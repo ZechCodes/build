@@ -606,3 +606,33 @@ fn secrets_daemon_open_requires_loaded_config_only_for_existing_old_store() {
         }
     }
 }
+
+#[test]
+fn vault_floor_blocks_database_only_restore_before_serving_the_old_id() {
+    let root = tempfile::tempdir().unwrap();
+    let source = protected_app(root.path());
+    let old = attached_synthetic_secret(&source);
+    let backup = root.path().join("pre-edit.db");
+    source
+        .attached_store_for_test()
+        .unwrap()
+        .backup_to(&backup)
+        .unwrap();
+    let vault = root.path().join("secrets");
+    let old_blob = vault.join(&old.context.id);
+    let ciphertext = std::fs::read(&old_blob).unwrap();
+    std::fs::write(
+        vault.join("format-floor"),
+        b"1\n00000000-0000-4000-8000-000000000132\n",
+    )
+    .unwrap();
+    drop(source);
+
+    std::fs::rename(backup, root.path().join("tasks/build.db")).unwrap();
+    let restored = protected_app(root.path());
+    assert!(
+        restored.secret_service().is_none(),
+        "pre-edit metadata must not reopen the edited vault"
+    );
+    assert_eq!(std::fs::read(old_blob).unwrap(), ciphertext);
+}

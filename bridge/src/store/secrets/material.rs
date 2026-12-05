@@ -18,49 +18,65 @@ impl StoreWriter {
         selected_version(&self.connection(), id)
     }
 
+    pub(crate) fn secret_version_source(&self, id: &str) -> Result<VersionSource> {
+        validate_id(id)?;
+        VersionSource::load(&self.connection(), id)
+    }
+
     pub(crate) fn publish_secret_version<T>(
         &self,
         prepared: &SelectedVersion,
-        source_id: &str,
-        expected_revision: i64,
+        source: &VersionSource,
+        check_expiry: impl FnOnce(&Transaction<'_>) -> Result<Option<i64>>,
         publish: impl FnOnce(&Transaction<'_>, &str) -> Result<T>,
-    ) -> Result<(T, String)> {
-        validate_id(source_id)?;
+    ) -> Result<VersionPublication<T>> {
         writes::durable(self, |tx| {
-            let previous = publish_source(tx, prepared, source_id, expected_revision)?;
+            let current = VersionSource::load(tx, &source.status.id)?;
+            if &current != source {
+                return Err(SecretError::Conflict);
+            }
+            if let Some(now) = check_expiry(tx)? {
+                let retired = retire_in(tx, &source.status, source.origin, now, "expired")?;
+                return Ok(VersionPublication::Expired(retired));
+            }
             let result = publish(tx, &prepared.physical_id)?;
             let committed = selected_version(tx, &prepared.context.id)?;
             if committed.as_ref() != Some(prepared) || !is_live(tx, &prepared.context.id)? {
                 return Err(SecretError::Conflict);
             }
-            Ok((result, previous))
+            if source.status.id != prepared.context.id && is_live(tx, &source.status.id)? {
+                return Err(SecretError::Conflict);
+            }
+            Ok(VersionPublication::Published(result))
         })
     }
 }
 
-fn publish_source(
-    tx: &Transaction<'_>,
-    prepared: &SelectedVersion,
-    source_id: &str,
-    expected_revision: i64,
-) -> Result<String> {
-    if source_id != prepared.context.id
-        && !matches!(
-            &prepared.context.origin, VersionOrigin::SettingsMove { predecessor_id, .. }
-            if predecessor_id == source_id
-        )
-    {
-        return Err(SecretError::Conflict);
+#[derive(PartialEq, Eq)]
+pub(crate) struct VersionSource {
+    pub status: BlobStatus,
+    pub origin: BlobOrigin,
+    pub version: Option<SelectedVersion>,
+}
+
+impl VersionSource {
+    fn load(connection: &Connection, id: &str) -> Result<Self> {
+        let (status, origin) = status(connection, id)?.ok_or(SecretError::Conflict)?;
+        if status.revoked_at.is_some() || status.attached_at.is_none() || !status.blob_present {
+            return Err(SecretError::Conflict);
+        }
+        validate_selected(connection, &status, origin)?;
+        Ok(Self {
+            status,
+            origin,
+            version: selected_version(connection, id)?,
+        })
     }
-    tx.query_row(
-        "SELECT COALESCE(active_blob_id,id) FROM secret_records
-         WHERE id=?1 AND device_id=?2 AND revision=?3 AND blob_present=1
-           AND attached_at IS NOT NULL AND revoked_at IS NULL",
-        params![source_id, prepared.context.device_id, expected_revision],
-        |row| row.get(0),
-    )
-    .optional()?
-    .ok_or(SecretError::Conflict)
+}
+
+pub(crate) enum VersionPublication<T> {
+    Published(T),
+    Expired(ExpiredBlob),
 }
 
 fn is_live(connection: &Connection, id: &str) -> Result<bool> {
@@ -273,9 +289,10 @@ pub(crate) struct BlobStatus {
     pub revocation_reason: Option<String>,
     pub revision: i64,
     pub blob_present: bool,
+    pub active_blob_id: Option<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BlobOrigin {
     Thread,
     Task,
@@ -289,11 +306,11 @@ pub(crate) enum ExpiredBlob {
 }
 
 impl StoreWriter {
-    pub(crate) fn selected_blob_statuses(&self) -> Result<Vec<(BlobStatus, BlobOrigin)>> {
+    pub(crate) fn selected_blob_statuses(&self) -> Result<Vec<BlobStatus>> {
         let connection = self.connection();
         let mut statement = connection.prepare(
             "SELECT id,device_id,created_at,attached_at,expires_at,revoked_at,revocation_reason,revision,
-                    blob_present,stage_kind FROM secret_records WHERE blob_present=1",
+                    blob_present,stage_kind,active_blob_id FROM secret_records WHERE blob_present=1",
         )?;
         let statuses = statement
             .query_map([], |row| Ok((status_from_row(row)?, origin_from_row(row)?)))?
@@ -301,18 +318,17 @@ impl StoreWriter {
         for (status, origin) in &statuses {
             validate_selected(&connection, status, *origin)?;
         }
-        Ok(statuses)
+        Ok(statuses.into_iter().map(|(status, _)| status).collect())
     }
 
     pub(crate) fn retire_blob_if_unchanged(
         &self,
         before: &BlobStatus,
-        origin: BlobOrigin,
         now: i64,
         reason: &'static str,
     ) -> Result<Option<ExpiredBlob>> {
         writes::durable(self, |tx| {
-            let (current, _) = status(tx, &before.id)?.ok_or(SecretError::Unavailable)?;
+            let (current, origin) = status(tx, &before.id)?.ok_or(SecretError::Unavailable)?;
             if current != *before {
                 return Ok(None);
             }
@@ -346,7 +362,7 @@ pub(super) fn status(
 ) -> Result<Option<(BlobStatus, BlobOrigin)>> {
     Ok(connection.query_row(
         "SELECT id,device_id,created_at,attached_at,expires_at,revoked_at,revocation_reason,revision,
-                blob_present,stage_kind FROM secret_records WHERE id=?1",
+                blob_present,stage_kind,active_blob_id FROM secret_records WHERE id=?1",
         [id], |row| Ok((status_from_row(row)?, origin_from_row(row)?)),
     ).optional()?)
 }
@@ -362,6 +378,7 @@ fn status_from_row(row: &Row<'_>) -> rusqlite::Result<BlobStatus> {
         revocation_reason: row.get(6)?,
         revision: row.get(7)?,
         blob_present: row.get(8)?,
+        active_blob_id: row.get(10)?,
     })
 }
 

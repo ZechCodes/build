@@ -275,7 +275,7 @@ fn assert_app_minted_secret_member(fixture: &mut Fixture) {
             &caller,
             &format!("sec_{}", uuid::Uuid::new_v4()),
             &uuid::Uuid::new_v4().to_string(),
-            1000,
+            || 1000,
             || authority.revalidate(&caller),
             |_, _| panic!("the membership probe uses an unknown secret ID"),
         );

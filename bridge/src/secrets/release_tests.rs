@@ -80,7 +80,41 @@ impl Fixture {
         self.clock.1.store(monotonic, Ordering::SeqCst);
     }
 
-    fn add_member(&self, id: &str, owner: &str, project: &str, coordinator: bool) -> SecretCaller {
+    pub(super) fn restart(self, wall: i64) -> Self {
+        let Self {
+            _dir,
+            store,
+            service,
+            caller,
+            ..
+        } = self;
+        drop(service);
+        drop(store);
+        let store = Store::new(_dir.path().join("tasks")).unwrap();
+        let clock = Arc::new(TestClock(AtomicI64::new(wall), AtomicU64::new(0)));
+        let service = SecretService::open_with_clock(
+            _dir.path(),
+            &caller.device_id,
+            store.writer(),
+            clock.clone(),
+        )
+        .unwrap();
+        Self {
+            _dir,
+            store,
+            service,
+            clock,
+            caller,
+        }
+    }
+
+    pub(super) fn add_member(
+        &self,
+        id: &str,
+        owner: &str,
+        project: &str,
+        coordinator: bool,
+    ) -> SecretCaller {
         crate::store::secrets::seed_current_project_for_test(&self.store, project);
         let mut agent = Agent::new(id, owner, ModelChoice::default(), 2, "2026-11-04T00:00:00Z");
         if coordinator {

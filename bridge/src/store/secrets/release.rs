@@ -25,6 +25,7 @@ impl ReleaseRecord {
         connection: &Connection,
         caller: &SecretCaller,
         id: &str,
+        now: i64,
     ) -> Result<Option<Self>> {
         if crate::secrets::validate_id(id).is_err() {
             return Ok(None);
@@ -36,7 +37,7 @@ impl ReleaseRecord {
             return Ok(None);
         }
         let grant = match origin {
-            BlobOrigin::Thread => authorize_thread(connection, caller, id)?,
+            BlobOrigin::Thread => authorize_thread(connection, caller, id, now)?,
             BlobOrigin::Task => authorize_task(connection, caller, id)?,
             BlobOrigin::SettingsMove => Some(ReleaseGrant::SettingsMove),
         };
@@ -49,6 +50,7 @@ impl ReleaseRecord {
                 connection,
                 caller,
                 &version.as_ref().ok_or(SecretError::Unavailable)?.context,
+                now,
             )?
         {
             return Ok(None);
@@ -65,10 +67,11 @@ fn authorize_thread(
     connection: &Connection,
     caller: &SecretCaller,
     id: &str,
+    now: i64,
 ) -> Result<Option<ReleaseGrant>> {
     let record = records::required(connection, id)?;
     Ok(
-        super::post::final_scope_allows(connection, caller, &record)?
+        super::post::final_scope_allows(connection, caller, &record, now)?
             .then_some(ReleaseGrant::Thread(record)),
     )
 }
@@ -94,6 +97,7 @@ fn allows_successor(
     connection: &Connection,
     caller: &SecretCaller,
     context: &VersionContext,
+    now: i64,
 ) -> Result<bool> {
     let VersionOrigin::SettingsMove {
         agent_project_id,
@@ -123,6 +127,7 @@ fn allows_successor(
             &caller.project_id,
             &context.device_id,
             &context.name,
+            now,
         )?),
     }
 }
@@ -162,8 +167,11 @@ impl StoreWriter {
         &self,
         caller: &SecretCaller,
         id: &str,
+        observed_at: i64,
     ) -> Result<Option<ReleaseRecord>> {
-        ReleaseRecord::authorized(&self.connection(), caller, id)
+        let connection = self.connection();
+        let now = observed_at.max(records::highwater(&connection)?);
+        ReleaseRecord::authorized(&connection, caller, id, now)
     }
 
     /// The writer/IMMEDIATE transaction is the shared linearization boundary
@@ -173,7 +181,7 @@ impl StoreWriter {
         caller: &SecretCaller,
         id: &str,
         client_request_id: &str,
-        observed_at: i64,
+        wall_now: impl FnOnce() -> i64,
         is_current: impl FnOnce() -> bool,
         read: impl FnOnce(&Transaction<'_>, &ReleaseRecord) -> Result<T>,
     ) -> Result<T> {
@@ -183,8 +191,8 @@ impl StoreWriter {
                 return Err(SecretError::Unauthorized);
             }
             super::membership::authorize_active_project(tx, &caller.project_id)?;
-            clock_observe_in(tx, observed_at)?;
-            let authorized = ReleaseRecord::authorized(tx, caller, id)?;
+            let (_, now) = clock_observe_in(tx, wall_now())?;
+            let authorized = ReleaseRecord::authorized(tx, caller, id, now)?;
             let result = match authorized.as_ref() {
                 Some(record) => read(tx, record),
                 None => Err(SecretError::Unavailable),

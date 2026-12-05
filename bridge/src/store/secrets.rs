@@ -24,7 +24,10 @@ mod blobs;
 mod records;
 pub(crate) use blobs::Payer;
 mod material;
-pub(crate) use material::{retire_in as retire_blob_in, BlobOrigin, BlobStatus, ExpiredBlob};
+pub(crate) use material::{
+    retire_in as retire_blob_in, BlobOrigin, BlobStatus, ExpiredBlob, VersionPublication,
+    VersionSource,
+};
 mod retirement;
 mod revoke;
 pub(crate) use revoke::Revocation;

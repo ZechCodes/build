@@ -345,7 +345,7 @@ fn scope_inherits_environment(db: &Connection, project: &str) -> bool {
     .unwrap();
     let record = super::records::required(db, ENV_SECRET).unwrap();
     let page = super::metadata::list(db, "fixture-device", "fixture-user", &query).unwrap();
-    let overridden = super::membership::overridden(db, project, &record).unwrap();
+    let overridden = super::membership::overridden(db, project, &record, page.server_now).unwrap();
     assert_eq!(page.secrets.is_empty(), overridden);
     !overridden
 }

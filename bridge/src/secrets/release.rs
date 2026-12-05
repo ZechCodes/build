@@ -66,21 +66,27 @@ impl SecretService {
         candidate: Result<Option<ReleaseCandidate>>,
     ) -> Result<SecretValue> {
         let mut state = self.state();
+        let clock = state.clock();
         let mut expired = None;
         let result = self.inner.writer.secrets_release(
             caller,
             id,
             request_id,
-            state.wall_now(),
+            || clock.wall_seconds(),
             is_current,
             |tx, record| {
                 let observation = state.observe_in(tx)?;
-                check_release_status(tx, record, &mut state, &observation, &mut expired)?;
-                let candidate = candidate?.ok_or(SecretError::Unavailable)?;
-                if !matches_revision(&candidate.record, record) {
-                    return Err(SecretError::Unavailable);
-                }
-                candidate.value
+                let candidate =
+                    candidate?.filter(|candidate| matches_revision(&candidate.record, record));
+                check_release_status(
+                    tx,
+                    record,
+                    &mut state,
+                    &observation,
+                    &mut expired,
+                    candidate.as_ref(),
+                )?;
+                candidate.ok_or(SecretError::Unavailable)?.value
             },
         );
         if matches!(result, Err(SecretError::Expired)) {
@@ -96,7 +102,12 @@ impl SecretService {
         caller: &SecretCaller,
         id: &str,
     ) -> Result<Option<ReleaseCandidate>> {
-        let Some(record) = self.inner.writer.secret_release_candidate(caller, id)? else {
+        let now = self.state().wall_now();
+        let Some(record) = self
+            .inner
+            .writer
+            .secret_release_candidate(caller, id, now)?
+        else {
             return Ok(None);
         };
         let vault = self.vault()?;
@@ -189,6 +200,7 @@ fn check_release_status(
     state: &mut ClockState,
     observation: &Observation,
     expired: &mut Option<ExpiredBlob>,
+    candidate: Option<&ReleaseCandidate>,
 ) -> Result<()> {
     let status = &record.status;
     if status.revoked_at.is_some() {
@@ -198,9 +210,25 @@ fn check_release_status(
             _ => Err(SecretError::Unavailable),
         };
     }
-    if status.attached_at.is_none() {
+    if status.attached_at.is_none() || !status.blob_present {
         return Err(SecretError::Unavailable);
     }
+    // Only the exact live selection can authenticate an edited deadline.
+    // Terminal grants use their durable reason even after unlink.
+    if record.version.is_some() && !candidate.is_some_and(|candidate| candidate.value.is_ok()) {
+        return Err(SecretError::Unavailable);
+    }
+    check_release_expiry(tx, record, state, observation, expired)
+}
+
+fn check_release_expiry(
+    tx: &Transaction<'_>,
+    record: &ReleaseRecord,
+    state: &mut ClockState,
+    observation: &Observation,
+    expired: &mut Option<ExpiredBlob>,
+) -> Result<()> {
+    let status = &record.status;
     if state.expired_at(
         &status.id,
         status.created_at,
@@ -222,7 +250,7 @@ fn check_release_status(
         )?);
         return Err(SecretError::Expired);
     }
-    if !status.blob_present || (observation.rollback && status.expires_at.is_some()) {
+    if observation.rollback && status.expires_at.is_some() {
         return Err(SecretError::Unavailable);
     }
     Ok(())

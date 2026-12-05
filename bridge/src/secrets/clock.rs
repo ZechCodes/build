@@ -36,10 +36,21 @@ pub(super) struct Observation {
     pub rollback: bool,
 }
 
-struct Deadline {
+#[derive(Clone, Copy)]
+pub(super) struct Deadline {
     absolute: i64,
     attached_at: Option<i64>,
     monotonic: u64,
+}
+
+impl Deadline {
+    pub(super) fn recheck(&mut self, prepared: Self, observation: &Observation) -> Result<()> {
+        self.monotonic = self.monotonic.min(prepared.monotonic);
+        if observation.monotonic >= self.monotonic {
+            return Err(SecretError::Expired);
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct ClockState {
@@ -71,6 +82,10 @@ impl ClockState {
             monotonic: self.clock.monotonic_seconds(),
             rollback,
         })
+    }
+
+    pub(super) fn clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
     }
 
     pub fn wall_now(&self) -> i64 {
@@ -158,6 +173,49 @@ impl ClockState {
             self.deadlines.remove(&record.context.id);
         }
         self.expired(record, observation);
+    }
+
+    /// Call after checking the source against this same observation. A kept
+    /// expiry carries the existing monotonic limit, even to a fresh public ID.
+    pub(super) fn edited_deadline(
+        &self,
+        source: &crate::store::secrets::BlobStatus,
+        target: &super::VersionContext,
+        observation: &Observation,
+    ) -> Result<Option<Deadline>> {
+        let keeps_deadline = source.expires_at == target.expires_at;
+        if !keeps_deadline && observation.rollback {
+            return Err(SecretError::ClockRollback);
+        }
+        let Some(absolute) = target.expires_at else {
+            return Ok(None);
+        };
+        let remaining = absolute - observation.effective_now;
+        if remaining <= 0 {
+            return Err(SecretError::Expired);
+        }
+        let monotonic = if keeps_deadline {
+            self.deadlines
+                .get(&source.id)
+                .ok_or(SecretError::Unavailable)?
+                .monotonic
+        } else {
+            observation.monotonic.saturating_add(remaining as u64)
+        };
+        Ok(Some(Deadline {
+            absolute,
+            attached_at: Some(target.attached_at),
+            monotonic,
+        }))
+    }
+
+    pub(super) fn install_deadline(&mut self, id: &str, deadline: Option<Deadline>) {
+        match deadline {
+            Some(deadline) => {
+                self.deadlines.insert(id.into(), deadline);
+            }
+            None => self.forget(id),
+        }
     }
 
     pub fn forget(&mut self, id: &str) {

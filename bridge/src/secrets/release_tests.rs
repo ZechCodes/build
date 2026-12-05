@@ -75,6 +75,11 @@ impl Fixture {
             caller,
         }
     }
+    pub(super) fn set_time(&self, wall: i64, monotonic: u64) {
+        self.clock.0.store(wall, Ordering::SeqCst);
+        self.clock.1.store(monotonic, Ordering::SeqCst);
+    }
+
     fn add_member(&self, id: &str, owner: &str, project: &str, coordinator: bool) -> SecretCaller {
         crate::store::secrets::seed_current_project_for_test(&self.store, project);
         let mut agent = Agent::new(id, owner, ModelChoice::default(), 2, "2026-11-04T00:00:00Z");

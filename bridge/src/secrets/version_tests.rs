@@ -383,7 +383,7 @@ fn v2a_private_get_opens_a_successor_for_its_committed_recipient() {
         .unwrap();
     candidate
         .publish(source_id, 2, |tx, physical| {
-            move_to_environment_in(tx, source_id, &successor, &operation, physical)
+            move_to_environment_in(tx, source_id, &successor, &operation, physical, None)
         })
         .unwrap();
     assert!(matches!(f.release(source_id), Err(SecretError::Revoked)));
@@ -399,6 +399,7 @@ fn move_to_environment_in(
     id: &str,
     operation: &str,
     physical_id: &str,
+    expires_at: Option<i64>,
 ) -> Result<()> {
     tx.execute(
         "UPDATE secret_records SET revoked_at=1000,revocation_reason='revoked',revision=revision+1 WHERE id=?1",
@@ -408,11 +409,11 @@ fn move_to_environment_in(
         "INSERT INTO secret_records (
             id,device_id,creator,name,grant_scope,grant_environment_id,created_at,attached_at,
             revision,blob_present,stage_kind,origin,active_blob_id,predecessor_id,
-            activation_operation_id,activation_actor_id
+            activation_operation_id,activation_actor_id,expires_at,ttl_seconds
          ) SELECT ?2,device_id,creator,name,'environment','synthetic-environment',1000,1000,
-                1,1,'settings_move',NULL,?3,id,?4,'synthetic-editor'
+                1,1,'settings_move',NULL,?3,id,?4,'synthetic-editor',?5,?5-1000
            FROM secret_records WHERE id=?1",
-        params![source, id, physical_id, operation],
+        params![source, id, physical_id, operation, expires_at],
     )?;
     Ok(())
 }
@@ -462,4 +463,50 @@ fn v2a_discovered_legacy_orphan_remains_charged_through_failed_unlink() {
     std::fs::remove_dir(&orphan).unwrap();
     assert_eq!(service.sweep().unwrap().deleted, 1);
     assert_eq!(allocations(&store), (0, 0));
+}
+
+#[test]
+fn v3_kept_move_expires_at_predecessors_monotonic_deadline() {
+    let f = super::super::release_tests::Fixture::new();
+    let before = f.secret(
+        GrantScope::Project {
+            project_id: f.caller.project_id.clone(),
+        },
+        Some(60),
+    );
+    let id = &before.context.id;
+    assert!(f.release(id).is_ok());
+    f.set_time(1000, 59);
+
+    let writer = f.store.writer();
+    let mut context = writer.secret_version_context(id).unwrap();
+    let successor = format!("sec_{}", uuid::Uuid::new_v4());
+    let operation = uuid::Uuid::new_v4().to_string();
+    context.id = successor.clone();
+    context.grant = GrantScope::Environment {
+        environment_id: "synthetic-environment".into(),
+    };
+    context.origin = VersionOrigin::SettingsMove {
+        predecessor_id: id.clone(),
+        operation_id: operation.clone(),
+        actor_id: "synthetic-editor".into(),
+        agent_project_id: None,
+        agent_owner_id: None,
+    };
+    let candidate = f
+        .service
+        .prepare_secret_version(context, 1, value())
+        .unwrap();
+    candidate
+        .publish(id, 2, |tx, physical| {
+            move_to_environment_in(tx, id, &successor, &operation, physical, Some(1060))
+        })
+        .unwrap();
+    assert_eq!(f.release(&successor).unwrap().as_bytes(), REPLACEMENT);
+
+    f.set_time(1000, 60);
+    assert!(
+        matches!(f.release(&successor), Err(SecretError::Expired)),
+        "the successor must expire using its predecessor's monotonic deadline"
+    );
 }

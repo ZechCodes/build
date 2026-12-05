@@ -29,6 +29,34 @@ fn schema_version(db: &Connection) -> i64 {
 }
 
 #[test]
+fn edit_migration_reopen_preserves_schema_cookie() {
+    let (dir, db) = legacy_fixture();
+    drop(db);
+    let open = || Store::new(dir.path()).unwrap();
+    let schema_cookie = |store: &Store| -> i64 {
+        store
+            .writer_for_test()
+            .pragma_query_value(None, "schema_version", |row| row.get(0))
+            .unwrap()
+    };
+    let migrated = open();
+    let cookie = schema_cookie(&migrated);
+    drop(migrated);
+
+    let reopened = open();
+    assert_eq!(schema_version(&reopened.writer_for_test()), 30);
+    assert_eq!(schema_cookie(&reopened), cookie);
+
+    // Replay migration against the schema-30 tables after restoring an older
+    // version marker.
+    reopened.set_schema_version(29);
+    drop(reopened);
+    let retried = open();
+    assert_eq!(schema_version(&retried.writer_for_test()), 30);
+    assert_eq!(schema_cookie(&retried), cookie);
+}
+
+#[test]
 fn edit_migration_reopens_populated_schema_27_and_preserves_legacy_evidence() {
     let (dir, db) = legacy_fixture();
     drop(db);

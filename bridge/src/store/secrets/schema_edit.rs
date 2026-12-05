@@ -122,7 +122,6 @@ CREATE INDEX IF NOT EXISTS secret_audit_edit_environment
 "#;
 
 pub(super) fn upgrade(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch("DROP TRIGGER IF EXISTS secret_records_prune_lifecycle_audit")?;
     if !task::has_column(connection, "secret_records", "active_blob_id")? {
         task::drop_record_references(connection)?;
         let columns = format!(
@@ -138,6 +137,7 @@ pub(super) fn upgrade(connection: &Connection) -> rusqlite::Result<()> {
         )?;
     }
     if !task::has_column(connection, "secret_audit", "edit_operation_id")? {
+        connection.execute_batch("DROP TRIGGER IF EXISTS secret_records_prune_lifecycle_audit")?;
         connection.execute_batch(include_str!("schema_edit_audit.sql"))?;
         let columns = format!(
             "{AUDIT_COLUMNS},stage_kind,task_id,comment_id,actor_kind,actor_id,

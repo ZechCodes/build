@@ -120,7 +120,7 @@ fn task_stage_storage_upgrades_legacy_grants_and_reopens() {
                     |row| row.get(0),
                 )
                 .unwrap();
-            assert_eq!(schema, "30");
+            assert_eq!(schema, "31");
             let kind: String = db
                 .query_row(
                     "SELECT kind FROM secret_bindings WHERE operation_id=?1",

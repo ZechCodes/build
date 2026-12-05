@@ -4,7 +4,10 @@ use super::{
     validate_id, Clock, Result, SecretContext, SecretError, SecretRecord, SecretValue,
     MAX_CONCURRENT_JOBS,
 };
-use crate::store::{secrets::TaskSecretRecord, StoreWriter};
+use crate::store::{
+    secrets::{ExpiredBlob, Payer},
+    StoreWriter,
+};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +21,7 @@ struct Inner {
     vault: Option<Vault>,
     closed: AtomicBool,
     state: Mutex<ClockState>,
+    prepared_blobs: Mutex<HashSet<String>>,
     jobs: Arc<tokio::sync::Semaphore>,
     stage_jobs: Arc<tokio::sync::Semaphore>,
     unauthenticated: Mutex<release::UnauthenticatedFailures>,
@@ -105,6 +109,7 @@ impl SecretService {
                 vault,
                 closed: AtomicBool::new(false),
                 state: Mutex::new(ClockState::new(clock, highwater)),
+                prepared_blobs: Mutex::new(HashSet::new()),
                 jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS)),
                 stage_jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS - 1)),
                 unauthenticated: Mutex::new(release::UnauthenticatedFailures::default()),
@@ -200,6 +205,12 @@ impl SecretService {
             blob_present: true,
         };
         self.inner.writer.secrets_stage_preflight(&record)?;
+        self.inner.writer.reserve_secret_blob(
+            &record.context.id,
+            self.device_id(),
+            Payer::DeviceUser,
+            1,
+        )?;
         vault.write(&record.context, &value)?;
         // A failed SQL commit deliberately leaves an inaccessible orphan. Only
         // the serialized sweeper removes it; no accepted value can be unlinked.
@@ -269,9 +280,11 @@ impl SecretService {
         if observation.rollback && record.context.ttl_seconds.is_some() {
             return Err(SecretError::ClockRollback);
         }
-        vault
-            .read(&record.context)
-            .map_err(|_| SecretError::Unavailable)
+        let value = match self.inner.writer.secret_selected_version(id)? {
+            Some(version) => vault.read_version(&version),
+            None => vault.read(&record.context),
+        };
+        value.map_err(|_| SecretError::Unavailable)
     }
 
     fn require_unexpired(
@@ -360,23 +373,31 @@ impl SecretService {
         }
     }
 
-    fn delete_record<S, D>(&self, record: &SecretRecord<S, D>, state: &mut ClockState) -> bool {
-        let Ok(vault) = self.vault() else {
-            return false;
+    fn delete_record<S, D>(&self, record: &SecretRecord<S, D>, state: &mut ClockState) {
+        if self.delete_retired_blob(&record.context.id).is_ok() {
+            state.forget(&record.context.id);
+        }
+    }
+
+    fn delete_retired_blob(&self, logical_id: &str) -> Result<bool> {
+        let Some(physical_id) = self.inner.writer.retired_secret_blob(logical_id)? else {
+            return Ok(false);
         };
-        if vault.delete(&record.context.id).is_err() {
-            return false;
-        }
-        if self
-            .inner
+        self.delete_blob(self.vault()?, &physical_id)?;
+        Ok(true)
+    }
+
+    fn delete_blob(&self, vault: &Vault, physical_id: &str) -> Result<()> {
+        vault.delete_entry(physical_id)?;
+        self.inner.writer.secrets_mark_deleted(physical_id)
+    }
+
+    fn collect_blob(&self, vault: &Vault, physical_id: &str) -> bool {
+        self.inner
             .writer
-            .secrets_mark_deleted(&record.context.id)
-            .is_err()
-        {
-            return false;
-        }
-        state.forget(&record.context.id);
-        true
+            .secret_blob_collectible(physical_id)
+            .unwrap_or(false)
+            && self.delete_blob(vault, physical_id).is_ok()
     }
 
     pub fn sweep(&self) -> Result<SweepReport> {
@@ -389,110 +410,113 @@ impl SecretService {
         let Ok(vault) = self.vault() else {
             return Ok(SweepReport::default());
         };
-        let records = self.inner.writer.secret_records()?;
-        let mut retained = HashSet::new();
-        let mut report = SweepReport::default();
-        for record in &records {
-            retained.insert(record.context.id.as_str());
-            if self.retire_if_needed(record, &mut state, &observation)? {
-                if let Some(current) = self.inner.writer.secret_record(&record.context.id)? {
-                    self.changed(&current);
-                }
-                if self.delete_record(record, &mut state) {
-                    report.deleted += 1;
-                } else {
-                    report.failed += 1;
-                }
+        let retired = self.sweep_retirement(&mut state, &observation)?;
+        self.sweep_files(vault, retired, &mut state)
+    }
+
+    fn sweep_retirement(
+        &self,
+        state: &mut ClockState,
+        observation: &Observation,
+    ) -> Result<Vec<String>> {
+        let mut retired = Vec::new();
+        for (status, origin) in self.inner.writer.selected_blob_statuses()? {
+            if status.revoked_at.is_some() {
+                retired.push(status.id);
+                continue;
+            }
+            let reason = if status.device_id != self.device_id() {
+                "revoked"
+            } else if state.expired_at(
+                &status.id,
+                status.created_at,
+                status.attached_at,
+                status.expires_at,
+                observation,
+            ) {
+                "expired"
+            } else {
+                continue;
+            };
+            if let Some(change) = self.inner.writer.retire_blob_if_unchanged(
+                &status,
+                origin,
+                observation.effective_now,
+                reason,
+            )? {
+                self.notify_retired(change);
+                retired.push(status.id);
             }
         }
-        let tasks = self.inner.writer.task_secret_blobs()?;
-        self.sweep_task_grants(&tasks, &mut state, &observation, &mut report)?;
-        retained.extend(tasks.iter().map(|task| task.record.context.id.as_str()));
-        for entry in vault.entries()? {
-            if !retained.contains(entry.as_str()) {
-                if vault.delete_entry(&entry).is_ok() {
-                    report.deleted += 1;
-                } else {
-                    report.failed += 1;
-                }
+        Ok(retired)
+    }
+
+    fn notify_retired(&self, change: ExpiredBlob) {
+        match change {
+            ExpiredBlob::Thread(record) => self.changed(&record),
+            ExpiredBlob::Task(task) => self.inner.writer.notify_task_secret_record(&task),
+            ExpiredBlob::SettingsMove => {}
+        }
+    }
+
+    fn sweep_files(
+        &self,
+        vault: &Vault,
+        retired: Vec<String>,
+        state: &mut ClockState,
+    ) -> Result<SweepReport> {
+        // Read the inventory before deleting retired selections so the orphan
+        // pass cannot try the same physical file again in this sweep.
+        let (selected, allocated) = self.inner.writer.secret_blob_inventory()?;
+        let retained: HashSet<_> = selected
+            .into_iter()
+            .chain(self.prepared_blobs().iter().cloned())
+            .collect();
+        let allocated: HashSet<_> = allocated.into_iter().collect();
+        let entries: HashSet<_> = vault.entries()?.into_iter().collect();
+        self.inner.writer.account_for_discovered_blobs(
+            self.device_id(),
+            entries
+                .difference(&allocated)
+                .filter(|name| !retained.contains(*name) && !name.starts_with(".vault-key-")),
+        )?;
+        let mut report = self.sweep_retired_files(retired, state);
+        for entry in allocated
+            .union(&entries)
+            .filter(|entry| !retained.contains(*entry))
+        {
+            let deleted = if entry.starts_with(".vault-key-") {
+                vault.delete_entry(entry).is_ok()
+            } else {
+                self.collect_blob(vault, entry)
+            };
+            if deleted {
+                report.deleted += 1;
+            } else {
+                report.failed += 1;
             }
         }
         Ok(report)
     }
-
-    fn sweep_task_grants(
-        &self,
-        tasks: &[TaskSecretRecord],
-        state: &mut ClockState,
-        observation: &Observation,
-        report: &mut SweepReport,
-    ) -> Result<()> {
-        for task in tasks {
-            if self.retire_task_if_needed(task, state, observation)? {
-                if self.delete_record(&task.record, state) {
+    fn sweep_retired_files(&self, retired: Vec<String>, state: &mut ClockState) -> SweepReport {
+        let mut report = SweepReport::default();
+        for id in retired {
+            match self.delete_retired_blob(&id) {
+                Ok(true) => {
+                    state.forget(&id);
                     report.deleted += 1;
-                } else {
-                    report.failed += 1;
                 }
+                Ok(false) => {}
+                Err(_) => report.failed += 1,
             }
         }
-        Ok(())
-    }
-
-    fn retire_task_if_needed(
-        &self,
-        task: &TaskSecretRecord,
-        state: &mut ClockState,
-        observation: &Observation,
-    ) -> Result<bool> {
-        let record = &task.record;
-        if record.revoked_at.is_some() {
-            return Ok(true);
-        }
-        let reason = if record.context.device_id != self.inner.device_id {
-            "revoked"
-        } else if state.expired(record, observation) {
-            "expired"
-        } else {
-            return Ok(false);
-        };
-        let retired = self.inner.writer.retire_task_secret_if_unchanged(
-            &record.context.id,
-            record.revision,
-            observation.effective_now,
-            reason,
-        )?;
-        if let Some(retired) = retired {
-            self.inner.writer.notify_task_secret_record(&retired);
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    fn retire_if_needed(
-        &self,
-        record: &SecretRecord,
-        state: &mut ClockState,
-        observation: &Observation,
-    ) -> Result<bool> {
-        if record.revoked_at.is_some() {
-            return Ok(true);
-        }
-        if record.context.device_id != self.inner.device_id {
-            self.inner
-                .writer
-                .secrets_revoke(&record.context.id, observation.effective_now)?;
-            return Ok(true);
-        }
-        if state.expired(record, observation) {
-            self.inner
-                .writer
-                .secrets_expire(&record.context.id, observation.effective_now)?;
-            return Ok(true);
-        }
-        Ok(false)
+        report
     }
 }
+
+#[path = "versions.rs"]
+mod versions;
+pub use versions::PreparedSecretVersion;
 
 #[cfg(test)]
 #[path = "lifecycle_tests.rs"]

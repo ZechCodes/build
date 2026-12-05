@@ -163,7 +163,7 @@ fn retire(tx: &Transaction<'_>, predicate: &str, entity: &str) -> Result<Vec<Sec
             return Err(SecretError::Unavailable);
         }
         if successor {
-            super::audit_metadata::append_successor_retirement_in(tx, &id, &device)?;
+            super::audit_metadata::append_successor_retirement_in(tx, &id, &device, "revoked")?;
         } else {
             let record = records::required(tx, &id)?;
             append_metadata_in(tx, &record, "revoked", now)?;

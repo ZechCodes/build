@@ -223,7 +223,7 @@ pub fn stage_task_secret_in(tx: &Transaction<'_>, task: &TaskSecretRecord) -> Re
     let stage = StageColumns::from(&context.stage);
     let actor = task.creator.columns();
     if actor.kind == "agent" {
-        super::agent_stage::check_quota(tx, &context.device_id, actor.id)?;
+        super::agent_stage::check_quota(tx, &context.device_id, actor.id, Some(&context.id))?;
     }
     let staged = tx.execute(
         "INSERT INTO secret_records (

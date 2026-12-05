@@ -1,6 +1,8 @@
 use super::*;
-use crate::secrets::{SecretCaller, SecretStage};
-use crate::store::secrets::{self as store_secrets, ReleaseRecord, TaskSecretRecord};
+use crate::secrets::SecretCaller;
+use crate::store::secrets::{
+    self as store_secrets, BlobOrigin, ExpiredBlob, ReleaseGrant, ReleaseRecord,
+};
 use rusqlite::Transaction;
 use std::time::{Duration, Instant};
 
@@ -82,21 +84,11 @@ impl SecretService {
             },
         );
         if matches!(result, Err(SecretError::Expired)) {
-            self.publish_release_expiry(id, expired);
+            if let Some(change) = expired {
+                self.notify_retired(change);
+            }
         }
         result
-    }
-
-    fn publish_release_expiry(&self, id: &str, expired: Option<ReleaseExpiry>) {
-        match expired {
-            Some(ReleaseExpiry::Thread) => {
-                if let Ok(Some(record)) = self.inner.writer.secret_record(id) {
-                    self.changed(&record);
-                }
-            }
-            Some(ReleaseExpiry::Task(task)) => self.inner.writer.notify_task_secret_record(&task),
-            None => {}
-        }
     }
 
     fn release_candidate(
@@ -108,11 +100,7 @@ impl SecretService {
             return Ok(None);
         };
         let vault = self.vault()?;
-        let value = match &record {
-            ReleaseRecord::Thread(record) => read_candidate(vault, record),
-            ReleaseRecord::Task(task, _) => read_candidate(vault, &task.record),
-        }
-        .map_err(|_| SecretError::Unavailable);
+        let value = read_candidate(vault, &record).map_err(|_| SecretError::Unavailable);
         Ok(Some(ReleaseCandidate { record, value }))
     }
 
@@ -164,31 +152,33 @@ struct ReleaseCandidate {
     value: Result<SecretValue>,
 }
 
-enum ReleaseExpiry {
-    Thread,
-    Task(Box<TaskSecretRecord>),
-}
-
-fn read_candidate<S: SecretStage, D>(
-    vault: &Vault,
-    record: &SecretRecord<S, D>,
-) -> Result<SecretValue> {
-    if record.revoked_at.is_some() || record.attached_at.is_none() || !record.blob_present {
+fn read_candidate(vault: &Vault, record: &ReleaseRecord) -> Result<SecretValue> {
+    let status = &record.status;
+    if status.revoked_at.is_some() || status.attached_at.is_none() || !status.blob_present {
         return Err(SecretError::Unavailable);
     }
-    vault.read(&record.context)
+    if let Some(version) = &record.version {
+        return vault.read_version(version);
+    }
+    match &record.grant {
+        ReleaseGrant::Thread(thread) => vault.read(&thread.context),
+        ReleaseGrant::Task(task, _) => vault.read(&task.record.context),
+        ReleaseGrant::SettingsMove => Err(SecretError::Unavailable),
+    }
 }
 
 fn matches_revision(before: &ReleaseRecord, after: &ReleaseRecord) -> bool {
-    match (before, after) {
-        (ReleaseRecord::Thread(before), ReleaseRecord::Thread(after)) => {
-            before.revision == after.revision && before.context == after.context
+    if before.status != after.status || before.version != after.version {
+        return false;
+    }
+    match (&before.grant, &after.grant) {
+        (ReleaseGrant::Thread(before), ReleaseGrant::Thread(after)) => {
+            before.context == after.context
         }
-        (ReleaseRecord::Task(before, before_owner), ReleaseRecord::Task(after, after_owner)) => {
-            before.record.revision == after.record.revision
-                && before.record.context == after.record.context
-                && before_owner == after_owner
+        (ReleaseGrant::Task(before, before_owner), ReleaseGrant::Task(after, after_owner)) => {
+            before.record.context == after.record.context && before_owner == after_owner
         }
+        (ReleaseGrant::SettingsMove, ReleaseGrant::SettingsMove) => true,
         _ => false,
     }
 }
@@ -198,44 +188,41 @@ fn check_release_status(
     record: &ReleaseRecord,
     state: &mut ClockState,
     observation: &Observation,
-    expired: &mut Option<ReleaseExpiry>,
+    expired: &mut Option<ExpiredBlob>,
 ) -> Result<()> {
-    let now = observation.effective_now;
-    match record {
-        ReleaseRecord::Thread(record) => release_status(record, state, observation, || {
-            store_secrets::expire_in(tx, &record.context.id, now)?;
-            *expired = Some(ReleaseExpiry::Thread);
-            Ok(())
-        }),
-        ReleaseRecord::Task(task, _) => release_status(&task.record, state, observation, || {
-            let retired = store_secrets::expire_task_in(tx, task, now)?;
-            *expired = Some(ReleaseExpiry::Task(Box::new(retired)));
-            Ok(())
-        }),
-    }
-}
-
-fn release_status<S, D>(
-    record: &SecretRecord<S, D>,
-    state: &mut ClockState,
-    observation: &Observation,
-    expire: impl FnOnce() -> Result<()>,
-) -> Result<()> {
-    if record.revoked_at.is_some() {
-        return match record.revocation_reason.as_deref() {
+    let status = &record.status;
+    if status.revoked_at.is_some() {
+        return match status.revocation_reason.as_deref() {
             Some("expired") => Err(SecretError::Expired),
             Some("revoked") => Err(SecretError::Revoked),
             _ => Err(SecretError::Unavailable),
         };
     }
-    if record.attached_at.is_none() {
+    if status.attached_at.is_none() {
         return Err(SecretError::Unavailable);
     }
-    if state.expired(record, observation) {
-        expire()?;
+    if state.expired_at(
+        &status.id,
+        status.created_at,
+        status.attached_at,
+        status.expires_at,
+        observation,
+    ) {
+        let origin = match record.grant {
+            ReleaseGrant::Thread(_) => BlobOrigin::Thread,
+            ReleaseGrant::Task(..) => BlobOrigin::Task,
+            ReleaseGrant::SettingsMove => BlobOrigin::SettingsMove,
+        };
+        *expired = Some(store_secrets::retire_blob_in(
+            tx,
+            status,
+            origin,
+            observation.effective_now,
+            "expired",
+        )?);
         return Err(SecretError::Expired);
     }
-    if !record.blob_present || (observation.rollback && record.context.ttl_seconds.is_some()) {
+    if !status.blob_present || (observation.rollback && status.expires_at.is_some()) {
         return Err(SecretError::Unavailable);
     }
     Ok(())

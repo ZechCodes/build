@@ -44,39 +44,6 @@ impl StoreWriter {
         Ok(records)
     }
 
-    pub(crate) fn task_secret_blobs(&self) -> Result<Vec<super::TaskSecretRecord>> {
-        let connection = self.connection();
-        let sql = format!(
-            "SELECT {} FROM secret_records WHERE stage_kind='task' AND blob_present=1",
-            super::task::select_columns()
-        );
-        let mut query = connection.prepare(&sql)?;
-        let tasks = query
-            .query_map([], super::task::from_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        tasks
-            .into_iter()
-            .map(super::task::validate_loaded)
-            .collect()
-    }
-
-    /// A claim can commit between the sweep's snapshot and this transaction.
-    pub(crate) fn retire_task_secret_if_unchanged(
-        &self,
-        id: &str,
-        revision: i64,
-        now: i64,
-        reason: &'static str,
-    ) -> Result<Option<super::TaskSecretRecord>> {
-        super::writes::durable(self, |tx| {
-            let task = super::task::required(tx, id)?;
-            if task.record.revision != revision || task.record.revoked_at.is_some() {
-                return Ok(None);
-            }
-            super::task::retire_task_secret_as_system_in(tx, task, now, reason).map(Some)
-        })
-    }
-
     /// Includes retained tombstones. Recovery authority instead comes from the
     /// unretired-grant barrier and persisted active key identity.
     pub fn secrets_have_records(&self) -> Result<bool> {

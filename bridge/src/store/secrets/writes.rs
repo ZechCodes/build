@@ -98,18 +98,6 @@ impl StoreWriter {
         tombstone(self, id, now, "expired")
     }
 
-    pub fn secrets_mark_deleted(&self, id: &str) -> Result<()> {
-        crate::secrets::validate_id(id)?;
-        durable(self, |tx| {
-            tx.execute(
-                "UPDATE secret_records SET blob_present=0,revision=revision+1
-                WHERE id=?1 AND blob_present=1 AND active_blob_id IS NULL",
-                [id],
-            )?;
-            Ok(())
-        })
-    }
-
     /// FULL commit also flushes earlier lifecycle tombstones before unlink.
     pub fn secret_clock_observe(&self, now: i64) -> Result<bool> {
         if now < 0 {
@@ -284,17 +272,13 @@ pub(super) fn check_quota<S>(
     context: &SecretContext<S>,
     origin: &str,
 ) -> Result<()> {
-    let retained: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM secret_records WHERE device_id=?1 AND blob_present=1",
-        [&context.device_id],
-        |row| row.get(0),
-    )?;
     let staged: i64 = tx.query_row("SELECT COUNT(*) FROM secret_records WHERE device_id=?1 AND creator=?2 AND origin=?3 AND blob_present=1 AND attached_at IS NULL AND revoked_at IS NULL",params![context.device_id,context.creator,origin],|row|row.get(0))?;
     let quotas = (MAX_STAGED_PER_CREATOR, MAX_RETAINED_BLOBS);
     #[cfg(test)]
     let quotas = STAGING_QUOTAS_FOR_TEST.get().unwrap_or(quotas);
     let (staged_limit, retained_limit) = quotas;
-    if retained >= retained_limit as i64 || staged >= staged_limit as i64 {
+    super::blobs::check_retained(tx, &context.device_id, Some(&context.id), retained_limit)?;
+    if staged >= staged_limit as i64 {
         return Err(SecretError::Limit);
     }
     Ok(())

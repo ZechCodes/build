@@ -313,7 +313,9 @@ pub enum StoreError {
 /// 24 adds device-local secret metadata, attachment bindings and clock high-water.
 /// 27 adds environment secret grants and config-owned membership projections.
 /// 28 adds the receipt for secret-bearing tracker mutations.
-pub const SCHEMA_VERSION: i64 = 30;
+/// 30 adds secret edit metadata, receipts and audit.
+/// 31 accounts for immutable physical vault versions and their cleanup.
+pub const SCHEMA_VERSION: i64 = 31;
 
 /// The database file, inside the store directory beside the docs it does not
 /// hold.
@@ -457,7 +459,7 @@ impl Store {
                 secrets::initialize_store(&conn, secret_config)?;
                 true
             }
-            Some(version @ 27..=29) => {
+            Some(version @ 27..=30) => {
                 secrets::upgrade_edit_schema(&conn, version, secret_config)?;
                 true
             }

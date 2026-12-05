@@ -7,6 +7,7 @@ pub(super) fn append_successor_retirement_in(
     tx: &Transaction<'_>,
     id: &str,
     device: &str,
+    reason: &str,
 ) -> Result<()> {
     let request_id = uuid::Uuid::new_v4().to_string();
     let changed = tx.execute(
@@ -16,10 +17,10 @@ pub(super) fn append_successor_retirement_in(
          )
          SELECT id,creator,COALESCE(grant_project_id,agent_project_id),grant_environment_id,
             agent_owner_id,grant_agent_id,grant_conversation_id,grant_generation,?3,
-            revoked_at,revoked_at,'revoked','settings_move','system','build'
+            revoked_at,revoked_at,?4,'settings_move','system','build'
          FROM secret_records WHERE id=?1 AND device_id=?2 AND stage_kind='settings_move'
-            AND revoked_at IS NOT NULL AND revocation_reason='revoked'",
-        params![id, device, request_id],
+            AND revoked_at IS NOT NULL AND revocation_reason=?4",
+        params![id, device, request_id, reason],
     )?;
     if changed != 1 {
         return Err(SecretError::Unavailable);

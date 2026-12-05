@@ -44,15 +44,15 @@ fn edit_migration_reopen_preserves_schema_cookie() {
     drop(migrated);
 
     let reopened = open();
-    assert_eq!(schema_version(&reopened.writer_for_test()), 30);
+    assert_eq!(schema_version(&reopened.writer_for_test()), 31);
     assert_eq!(schema_cookie(&reopened), cookie);
 
-    // Replay migration against the schema-30 tables after restoring an older
+    // Replay migration against the current tables after restoring an older
     // version marker.
     reopened.set_schema_version(29);
     drop(reopened);
     let retried = open();
-    assert_eq!(schema_version(&retried.writer_for_test()), 30);
+    assert_eq!(schema_version(&retried.writer_for_test()), 31);
     assert_eq!(schema_cookie(&retried), cookie);
 }
 
@@ -69,7 +69,7 @@ fn edit_migration_reopens_populated_schema_27_and_preserves_legacy_evidence() {
         assert_eq!(record.context.ttl_seconds, Some(60));
         assert_eq!(writer.secret_clock_highwater().unwrap(), 1010);
         let db = writer.connection();
-        assert_eq!(schema_version(&db), 30);
+        assert_eq!(schema_version(&db), 31);
         let audit_sequence: i64 = db
             .query_row(
                 "SELECT seq FROM sqlite_sequence WHERE name='secret_audit'",
@@ -90,7 +90,7 @@ fn edit_migration_failure_rolls_back_populated_schema_29() {
     seed_task_attachment(&db);
     db.execute_batch(
         "CREATE TRIGGER refuse_edit_migration BEFORE UPDATE ON meta
-         WHEN NEW.key='schema_version' AND NEW.value='30'
+         WHEN NEW.key='schema_version' AND NEW.value='31'
          BEGIN SELECT RAISE(ABORT, 'injected edit migration failure'); END;",
     )
     .unwrap();
@@ -151,7 +151,7 @@ fn edit_migration_failure_rolls_back_populated_schema_29() {
     );
     assert_eq!(task.record.expires_at, Some(1071));
     let db = store.writer_for_test();
-    assert_eq!(schema_version(&db), 30);
+    assert_eq!(schema_version(&db), 31);
     let descriptor: String = db
         .query_row(
             "SELECT descriptor FROM secret_task_bindings WHERE secret_id=?1",
@@ -235,7 +235,7 @@ fn edit_migration_audit_copy_failure_leaves_database_files_byte_identical() {
         "audit-copy rollback changed database files"
     );
     let store = Store::new(dir.path()).unwrap();
-    assert_eq!(schema_version(&store.writer_for_test()), 30);
+    assert_eq!(schema_version(&store.writer_for_test()), 31);
 }
 
 const TASK_SECRET: &str = "sec_00000000-0000-4000-8000-000000000010";

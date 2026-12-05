@@ -1,5 +1,7 @@
 //! Device-local encrypted secret storage and private issued-session releases.
 mod model;
+mod version;
+pub use version::*;
 pub mod vault;
 pub use model::*;
 

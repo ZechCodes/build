@@ -15,15 +15,15 @@ impl Clock for TestClock {
     }
 }
 
-struct Fixture {
-    _dir: tempfile::TempDir,
-    store: Store,
-    service: SecretService,
+pub(super) struct Fixture {
+    pub(super) _dir: tempfile::TempDir,
+    pub(super) store: Store,
+    pub(super) service: SecretService,
     clock: Arc<TestClock>,
-    caller: SecretCaller,
+    pub(super) caller: SecretCaller,
 }
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("tasks")).unwrap();
         let agent = Agent::new(
@@ -110,7 +110,7 @@ impl Fixture {
             session_incarnation: format!("synthetic-session-{id}"),
         }
     }
-    fn secret(&self, grant: GrantScope, ttl: Option<i64>) -> SecretRecord {
+    pub(super) fn secret(&self, grant: GrantScope, ttl: Option<i64>) -> SecretRecord {
         let context = SecretContext {
             id: format!("sec_{}", uuid::Uuid::new_v4()),
             device_id: self.caller.device_id.clone(),
@@ -149,7 +149,7 @@ impl Fixture {
             generation: self.caller.generation.clone(),
         }
     }
-    fn release(&self, id: &str) -> Result<SecretValue> {
+    pub(super) fn release(&self, id: &str) -> Result<SecretValue> {
         self.service
             .release(&self.caller, id, "synthetic-request", || true)
     }

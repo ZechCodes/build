@@ -43,20 +43,28 @@ is a tested fixed count-only format with no names or IDs. A startup sweep failur
 also closes only secret access; it cannot abort the daemon.
 
 Each `sec_<canonical UUID>` file has a versioned header, vault key identifier,
-fresh random nonce, AES-256-GCM ciphertext and tag. A domain-separated canonical
-metadata encoding authenticates device, secret ID, creator, name, TTL, grant
-scope and immutable staging context. Only ciphertext reaches temporary files;
-private temporary creation, fsync, atomic publication and directory fsync make
-the blob durable before metadata acceptance. Values/keys have no ordinary Debug
+fresh random nonce, AES-256-GCM ciphertext and tag. Legacy files retain their
+original domain-separated encoding of device, public ID, creator, name, TTL,
+grant and stage. An edited grant selects its committed physical ID. Its format
+authenticates both IDs, the material version, effective recipient and deadline,
+and immutable creator and activation context. The bridge reserves the physical
+ID in a FULL transaction, then writes ciphertext exclusively at that name
+through the pinned private directory. It syncs the file and directory before
+publishing the selection in SQLite. Values/keys have no ordinary Debug
 or serialization implementation; metadata Debug redacts names and arbitrary
 context fields. Narrowly scoped buffers are zeroized where
 supported. This does not promise secure memory against an administrator.
 
 Metadata alone lives in dedicated SQLite tables, using the existing writer.
 A create accepts at most 16 KiB with no NUL, at most 100 staged values per
-creator/device and 1,000 retained blobs per device. Four upload/read jobs can
-be admitted concurrently; quota refusal never evicts a live secret. A failed
-metadata commit leaves an inaccessible orphan for cleanup. Upload UUID and
+creator/device. The 1,000-file device limit includes reserved candidates and
+superseded files, and the 800-file agent limit counts private agent stages
+until physical cleanup. Discovered legacy orphans without allocation metadata
+count conservatively as agent allocations until cleanup. A device-user edit
+uses the shared device headroom.
+Four vault jobs can be admitted concurrently, with at most three private agent
+stage jobs. A failed metadata commit leaves the charged candidate inaccessible
+until cleanup. Upload UUID and
 ciphertext digest are reconciliation metadata, never a hash of plaintext.
 
 A stage lasts at most 24 hours. Attaching starts the optional TTL at durable
@@ -83,9 +91,12 @@ ever pruned.
 Revoke commits a durable tombstone before attempting unlink. Startup and
 periodic cleanup run without the app lock and remove orphaned, revoked,
 expired and staged-expired blobs; failed unlinks retain denial and are retried.
-The cleanup service serializes its own create/read/delete work to avoid deleting
-a blob between encryption and metadata commit. Metadata retirement hooks do no
-filesystem work. Cleanup forces a durable SQL boundary before physical deletion.
+Sweep preserves the committed selection and reservations pinned by in-flight
+writers. It retries obsolete, abandoned and retired blobs, including after a
+restart. The allocation is released after unlink or confirmed absence and
+directory fsync. Only unlinking the selected file of a retired grant clears
+its presence flag. Metadata retirement transactions perform no filesystem
+work.
 
 The same-main-store transaction hook `store::secrets::attach_in` is required
 for future message admission. The convenience storage attach method is for

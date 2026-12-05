@@ -8,8 +8,6 @@ use crate::secrets::{
 use crate::store::StoreWriter;
 use rusqlite::{params, Connection, OptionalExtension};
 
-const MAX_RETAINED_AGENT_BLOBS: i64 = 800;
-
 impl StoreWriter {
     pub(crate) fn agent_task_stage_preflight(
         &self,
@@ -23,7 +21,7 @@ impl StoreWriter {
         if saved.is_none() {
             let context = expected.secret_context(format!("sec_{}", uuid::Uuid::nil()));
             writes::check_quota(&tx, &context, "private")?;
-            check_quota(&tx, &caller.device_id, &caller.agent_id)?;
+            check_quota(&tx, &caller.device_id, &caller.agent_id, None)?;
         }
         Ok(saved)
     }
@@ -107,16 +105,22 @@ fn find_request(
     id.map(|id| task::required(connection, &id)).transpose()
 }
 
-pub(super) fn check_quota(connection: &Connection, device: &str, agent: &str) -> Result<()> {
-    let new_stage_cutoff = super::records::highwater(connection)? - STAGED_LIFETIME_SECONDS;
-    let (retained, live): (i64, i64) = connection.query_row(
-        "SELECT COUNT(*), COUNT(*) FILTER (WHERE creator_agent_id=?2 AND attached_at IS NULL
-         AND revoked_at IS NULL AND created_at>?3)
-         FROM secret_records WHERE device_id=?1 AND blob_present=1 AND origin='private'",
-        params![device, agent, new_stage_cutoff],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+pub(super) fn check_quota(
+    connection: &Connection,
+    device: &str,
+    agent: &str,
+    excluding: Option<&str>,
+) -> Result<()> {
+    super::blobs::check_agent_retained(connection, device, excluding)?;
+    let cutoff = super::records::highwater(connection)? - STAGED_LIFETIME_SECONDS;
+    let live: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM secret_records WHERE device_id=?1 AND creator_agent_id=?2
+         AND origin='private' AND blob_present=1 AND attached_at IS NULL
+         AND revoked_at IS NULL AND created_at>?3",
+        params![device, agent, cutoff],
+        |row| row.get(0),
     )?;
-    if retained >= MAX_RETAINED_AGENT_BLOBS || live >= MAX_STAGED_PER_CREATOR as i64 {
+    if live >= MAX_STAGED_PER_CREATOR as i64 {
         return Err(SecretError::Limit);
     }
     Ok(())

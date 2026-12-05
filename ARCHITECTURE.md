@@ -1476,13 +1476,14 @@ and its controls are
   their tables: `migrate_agents_to_v6` in `bridge/src/store/entities.rs` and
   `ensure_operation_receipt_columns` in `bridge/src/store/operations.rs`. The
   store refuses to open a newer schema before applying pragmas or DDL. The
-  current schema is 30 (secret edit metadata, receipts and audit). Schema 29
+  current schema is 31 (vault allocation accounting and successor audit).
+  Schema 30 added secret edit metadata, receipts and audit. Schema 29
   added task-secret stage and owner storage. Schema 28 added secret-bearing
   task write receipts. Schema 27 added environment secret grants
   and config-owned membership projections. Schema 26’s
   creation write-ahead effect-evidence migration marks
   older pending creation records without proof as unknown. Binaries supporting
-  a schema below 30 refuse this store before startup writes. Restoring only an
+  a schema below 31 refuse this store before startup writes. Restoring only an
   older config does not cross that boundary.
   Task-summary initialization and its
   completion marker run during Store startup before the writer and read pool are
@@ -1717,6 +1718,35 @@ names, and expiry records reason `expired` independently from explicit `revoked`
 See [device vault storage and lifetime](docs/device-secret-vault.md) for the file format, limits and clock
 policy. Sealed upload validation and atomic message admission sit above this
 storage layer and precede the now-enabled greeting capabilities.
+
+#### Physical vault versions (#1320)
+
+A legacy grant selects its public-ID file and uses the original vault header
+and AAD. An edited grant selects its committed `active_blob_id`. The versioned
+header and AAD authenticate the key ID, device, logical and physical IDs,
+material version, creator, immutable origin and activation, effective recipient
+and absolute expiry. Private get resolves the selected file and compares the
+same committed selection and revision in the final audited writer transaction.
+Settings-move successors authorize against their committed recipient. The
+same-name Project override excludes task-stage grants.
+
+The allocation table charges both pending and committed files. Private agent
+stages count against the 800-agent cap until their physical file is durably
+absent. Device-user edits use the device-wide 1,000-file cap and preserve the
+grant's original creator. A FULL reservation precedes the exclusive write to
+the pinned vault directory. File and directory fsync precede SQLite
+publication. The candidate holds a shared vault-job permit and a local sweep
+pin. The final writer checks the predecessor revision and confirms that the
+transaction selected the prepared context. An aborted publication loses its
+pin and startup or periodic sweep can collect the candidate.
+
+Sweep expires grants using their stored effective deadline and checks the
+current revision before recording retirement. It preserves the committed
+physical selection and prepared candidates. It retries failed unlinks and
+releases an allocation only after syncing confirmed absence. Cleanup clears
+`blob_present` only when the removed file is still selected by a retired row.
+The shared four-job limit and the three private-stage permits still govern
+vault work.
 
 #### Task secret receipts (#1276)
 

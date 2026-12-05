@@ -6,7 +6,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { BRIDGE_FIXTURE_TEST_MS, runBridgeProbe } from "./bridgeFixture.js";
-import { columns, comment, task as wireTask } from "./trackerWireFixture.js";
+import { columns, comment, task as wireTask, taskSecretDetail } from "./trackerWireFixture.js";
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
 import versions from "../../fixtures/api/versions.json";
 import greetingFixture from "../../fixtures/api/v1/session.hello.json";
@@ -21,10 +21,10 @@ const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
 const { writeTasksRecord } = await import("../src/core/trackerCache.js");
 
 describe("watching from the real bridge", () => {
-  const taskAnswer = {
-    task: task({ id: "task-1", number: 122, watched: false }),
-    timeline: [comment({ id: "tc-1", task_id: "task-1" })],
-  };
+  const taskAnswer = taskSecretDetail(
+    task({ id: "task-1", number: 122, watched: false }),
+    [comment({ id: "tc-1", task_id: "task-1" })],
+  );
   let realGreeting;
   let host;
   let page;
@@ -64,7 +64,7 @@ describe("watching from the real bridge", () => {
     const call = async (method, params) => {
       calls.push([method, params]);
       if (method === "session.hello") return greeting;
-      if (method === "tasks.get") return taskAnswer;
+      if (method === "tasks.secretDetail") return taskAnswer;
       return {};
     };
     await greetBridge(call, { deviceId: "dev-1", strict: true });

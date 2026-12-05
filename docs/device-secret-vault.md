@@ -1,9 +1,10 @@
 # Device secret vault foundation
 
-This is internal storage infrastructure, with no advertised capability, RPC,
-HTTP route or CLI. Upload authentication, process authority, audit and message
-admission are separate slices. Do not expose the raw storage read method before
-those checks are implemented. Values are never ordinary file attachments.
+This contract covers internal storage. Upload authentication, process
+authority, audit and message admission are separate layers. The raw storage
+read method requires those checks, and values are never ordinary file
+attachments. The updater's format probe reports support without opening
+device state.
 
 The vault is `<BridgeConfig.state_root>/secrets/`, outside project/worktree
 storage. Environment configuration and new project/source admission reject
@@ -103,20 +104,52 @@ for future message admission. The convenience storage attach method is for
 internal composition/tests; calling it and posting a message in two independent
 commits is not a valid secret-bearing send.
 
-Build's database backup/export copies metadata only, excluding vault files and
-the key. Restoring metadata without the vault starts the daemon, retires old
+Build's database backup/export copies metadata only. The key, format-floor file,
+and every physical ciphertext version stay in the device vault. Restoring
+metadata without the vault starts the daemon, retires old
 records as `key_lost` and makes old IDs return the same unavailable error. A
 new key can serve new secrets after that durable retirement; it never serves
 the old grants. Corrupt present keys never trigger retirement or rotation;
 their metadata and files remain intact. Unsafe filesystem entries, failed
-retirement or failed startup maintenance keep only secret access unavailable. State migration excludes source vaults and refuses
+retirement or failed startup maintenance keep only secret access unavailable.
+
+Before an edit commits, the writer fsyncs `secrets/format-floor` and its
+directory. The file carries the required vault format and a new edit
+generation. The same FULL SQLite transaction records that generation and
+requires schema 32 starting with the first edit. Earlier bridges refuse schema
+32 before startup writes. At vault admission, the database and file generations
+must match before opening the key, releasing values, or running vault recovery
+and cleanup. A database-only rollback to schema 31 or below, or to an earlier edit
+generation, leaves secrets unavailable even when the old ciphertext remains
+on disk. An interruption after the file is durable and before the database
+commit can also require forward repair. Confirmed key loss still retires the
+grants, and recovery reinstates a known floor before publishing a fresh key.
+Format 1 describes storage using legacy blobs. Selecting an immutable physical
+version requires format 2, which remains required after those versions are
+retired. The bridge supports format 1 until E3 (#1330) raises support alongside
+the production publish transaction that writes the floor. A bridge with format
+1 support refuses format 2 before opening the vault.
+Startup logs a floor admission refusal with the bridge's supported format.
+
+The production updater checks its staged and rollback binaries for vault
+format support before stopping the service. It checks the task-store target
+and rollback backup for vault overlap or embedded vault entries, and verifies
+the database generation before copying or restoring the task tree. Rollback
+checks the retained database when a backup exists, or the live database when
+it will be reused. The helper rechecks after stopping the service and before
+moving any state. Vault edits
+stay unavailable while an update is active, including probation. A refused
+rollback keeps its recovery inputs for forward repair.
+
+State migration excludes source vaults and refuses
 any existing target vault even with `--force`, so it cannot copy a key into
 staging or a rollback backup. Rollback refuses a vault in both the current
 target and the retained backup before walking either tree. It checks again at
 restore admission before changing remotes or renaming state, so a vault created
 after preflight cannot be retained in a `.retired-*` artifact or restored from
-a backup. Restored metadata can refer to unavailable values. User-created disk
-snapshots are outside Build's exclusion. Unlink is logical deletion, not promised
+a backup. Restored metadata can refer to unavailable values. Full
+administrator-controlled disk snapshots can rewind the database and vault
+together and are outside Build's restore checks. Unlink is logical deletion, not promised
 forensic erasure on SSDs; revoking a vault entry does not rotate an upstream
 credential. Authorized raw retrieval in later slices intentionally exposes the
 exact value to the trusted agent and may enter its transcript or tool output.

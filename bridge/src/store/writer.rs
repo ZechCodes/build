@@ -116,20 +116,29 @@ impl StoreWriter {
         &self,
         work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        self.transaction_with_durability(false, work)
+        self.transaction_with_durability(false, work, |_| Ok(()))
     }
 
     pub(super) fn durable_transaction<T>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        self.transaction_with_durability(true, |tx, _| work(tx))
+        self.durable_transaction_with_barrier(work, |_| Ok(()))
+    }
+
+    pub(crate) fn durable_transaction_with_barrier<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
+        before_commit: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
+    ) -> Result<T, StoreError> {
+        self.transaction_with_durability(true, |tx, _| work(tx), before_commit)
     }
 
     fn transaction_with_durability<T>(
         &self,
         full: bool,
         work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, StoreError>,
+        before_commit: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<T, StoreError> {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("sql.write");
@@ -150,6 +159,7 @@ impl StoreWriter {
             super::sync::collect_tasks(&transaction, &mut batch)?;
             super::sync::collect_device(&transaction, &mut batch)?;
             batch.publish(&transaction, super::sync::now_ms())?;
+            before_commit(&transaction)?;
             transaction.commit()?;
             Ok(result)
         })

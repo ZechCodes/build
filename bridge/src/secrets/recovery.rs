@@ -49,6 +49,9 @@ fn initialize_missing_key(root: &Path, writer: &StoreWriter, now: i64) -> Option
     }
     std::fs::create_dir_all(root).ok()?;
     let vault = Vault::prepare_after_retirement(root).ok()?;
+    if let Some(floor) = writer.secret_vault_format_floor().ok()? {
+        vault.restore_format_floor(floor).ok()?;
+    }
     writer.secrets_prepare_vault_key(&vault.key_id()).ok()?;
     vault.publish_key().ok()?;
     activate_pending_key(vault, writer)

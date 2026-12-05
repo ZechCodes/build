@@ -15,6 +15,8 @@ pub struct PreparedSecretVersion {
 
 impl SecretService {
     /// Prepare a device-user allocation outside the app and SQL writer locks.
+    /// A production publish caller must durably write the vault format floor
+    /// before committing the transaction that selects a v2 version.
     pub fn prepare_secret_version(
         &self,
         context: VersionContext,

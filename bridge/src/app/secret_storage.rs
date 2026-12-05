@@ -54,6 +54,9 @@ impl AppState {
                 }));
                 self.secret_service = Some(service);
             }
+            Err(error @ SecretError::VaultFormatFloor) => {
+                eprintln!("secret vault unavailable. {error}")
+            }
             Err(_) => eprintln!("secret vault unavailable"),
         }
         Ok(self)

@@ -20,6 +20,11 @@ pub enum SecretError {
     Limit,
     #[error("secret_unavailable")]
     Unavailable,
+    #[error(
+        "vault format floor admission refused (supported format {}). Use a matching task database and a compatible bridge.",
+        vault::format_floor::SUPPORTED_FORMAT
+    )]
+    VaultFormatFloor,
     #[error("unauthorized")]
     Unauthorized,
     #[error("project_archived")]

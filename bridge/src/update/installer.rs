@@ -15,9 +15,12 @@ use serde::{Deserialize, Serialize};
 
 use super::HelperResult;
 
+mod vault_admission;
+
 const HEALTH_DEADLINE: Duration = Duration::from_secs(60);
 const HEALTH_STABLE: Duration = Duration::from_secs(30);
 const HEALTH_FRESH: u64 = 5;
+const ACTIVE_ATTEMPT_PATH: &str = "updates/active.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Job {
@@ -88,7 +91,7 @@ pub fn result_path(home: &Path) -> PathBuf {
     updates_dir(home).join("result.json")
 }
 fn active_path(home: &Path) -> PathBuf {
-    updates_dir(home).join("active.json")
+    home.join(".build").join(ACTIVE_ATTEMPT_PATH)
 }
 fn job_file(dir: &Path) -> PathBuf {
     dir.join("job.json")
@@ -120,8 +123,9 @@ pub fn create_job(
     attempt_id: &str,
     replaces_development_build: bool,
 ) -> Result<(PathBuf, Job), String> {
-    crate::config::vault::validate_update_tasks(home, tasks_dir)?;
     uuid::Uuid::parse_str(attempt_id).map_err(|_| "invalid update attempt id")?;
+    let backup = vault_admission::backup_path(tasks_dir, attempt_id);
+    vault_admission::paths(home, tasks_dir, &backup)?;
     let nonce = attempt_id.to_string();
     let root = updates_dir(home);
     let tasks = fs::canonicalize(tasks_dir).map_err(|e| format!("invalid task store: {e}"))?;
@@ -228,6 +232,17 @@ pub fn probation_active(home: &Path) -> bool {
     // A crashed helper is restarted by its own service-manager job. Until it
     // reports a completed recovery, the candidate store stays quarantined.
     true
+}
+
+/// Even a candidate reached over local HTTP must leave its rollback pair intact.
+pub(crate) fn require_edit_admission(state_root: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(state_root.join(ACTIVE_ATTEMPT_PATH)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(_) => Err(std::io::Error::other(
+            "vault edits are unavailable during a bridge update",
+        )),
+    }
 }
 
 /// A daemon calls this only after it can serve requests. Calls during an update
@@ -492,6 +507,7 @@ pub fn ensure_recovery(home: &Path) -> Result<(), String> {
         return Ok(());
     }
     let helper = dir.join("update-helper");
+    vault_admission::helper(home, &helper)?;
     // Set the retry grace before launch: a fast recovery may remove active
     // before the launcher returns, and writing afterwards would resurrect it.
     write_json(&active_path(home), &job)?;
@@ -503,7 +519,8 @@ pub fn ensure_recovery(home: &Path) -> Result<(), String> {
 }
 
 fn recover(job: &Job, dir: &Path) -> Result<(), TransactionFailure> {
-    crate::config::vault::validate_update_tasks(&job.home, &job.tasks_dir)
+    let store = vault_admission::backup_path(&job.tasks_dir, &job.nonce);
+    vault_admission::paths(&job.home, &job.tasks_dir, &store)
         .map_err(TransactionFailure::Pending)?;
     let binary = dir.join("previous-build-bridge");
     let running = dir.join("running-build-bridge");
@@ -538,10 +555,7 @@ fn recover(job: &Job, dir: &Path) -> Result<(), TransactionFailure> {
         })?;
     validate_backups(job, &binary, &running, &marker, &checkpoint)
         .map_err(|e| TransactionFailure::Pending(format!("invalid rollback backup: {e}")))?;
-    let store = job
-        .tasks_dir
-        .with_extension(format!("bridge-update-{}", job.nonce));
-    rollback(job, &binary, &store, &marker)
+    rollback(job, &binary, &store, &marker, &checkpoint.binary_digest)
         .map_err(|e| TransactionFailure::Pending(format!("rollback failed: {e}")))?;
     Err(TransactionFailure::Recovered(
         "update helper restarted after interruption; restored previous bridge".into(),
@@ -571,15 +585,15 @@ fn install_with(
     service: &mut dyn FnMut(&str) -> Result<(), String>,
     health: &mut dyn FnMut(&Job, &Path) -> Result<(), String>,
 ) -> Result<(), TransactionFailure> {
-    crate::config::vault::validate_update_tasks(&job.home, &job.tasks_dir)
+    let old_store = vault_admission::backup_path(&job.tasks_dir, &job.nonce);
+    vault_admission::paths(&job.home, &job.tasks_dir, &old_store)
         .map_err(TransactionFailure::Recovered)?;
     let verified_binary =
         verified_staged_snapshot(job, dir).map_err(TransactionFailure::Recovered)?;
+    vault_admission::install(job, &verified_binary, &job.installed_binary, &old_store)
+        .map_err(TransactionFailure::Recovered)?;
     let old_binary = dir.join("previous-build-bridge");
     let running_binary = dir.join("running-build-bridge");
-    let old_store = job
-        .tasks_dir
-        .with_extension(format!("bridge-update-{}", job.nonce));
     let old_marker = dir.join("previous-install-marker");
     publish_backup(&job.installed_binary, &old_binary).map_err(TransactionFailure::Recovered)?;
     publish_backup(live_path, &running_binary).map_err(|e| {
@@ -600,15 +614,11 @@ fn install_with(
     verify_staged_digest(job).map_err(TransactionFailure::Recovered)?;
     write_json(&dir.join("backup-ready.json"), &checkpoint)
         .map_err(TransactionFailure::Recovered)?;
-    if let Err(error) = service("stop") {
-        return match service("start") {
-            Ok(()) => Err(TransactionFailure::Recovered(format!(
-                "could not stop bridge: {error}"
-            ))),
-            Err(start) => Err(TransactionFailure::Pending(format!(
-                "could not stop bridge: {error}; restart failed: {start}"
-            ))),
-        };
+    let admission = service("stop")
+        .map_err(|error| format!("could not stop bridge: {error}"))
+        .and_then(|()| vault_admission::install(job, &verified_binary, &old_binary, &old_store));
+    if let Err(error) = admission {
+        return Err(restart_previous(service, error));
     }
     let operation = (|| {
         if job.tasks_dir.exists() {
@@ -630,14 +640,32 @@ fn install_with(
         Ok(()) => Ok(()),
         Err(error) => {
             match validate_backups(job, &old_binary, &running_binary, &old_marker, &checkpoint)
-                .and_then(|()| rollback_with(job, &old_binary, &old_store, &old_marker, service))
-            {
+                .and_then(|()| {
+                    rollback_with(
+                        job,
+                        &old_binary,
+                        &old_store,
+                        &old_marker,
+                        &checkpoint.binary_digest,
+                        service,
+                    )
+                }) {
                 Ok(()) => Err(TransactionFailure::Recovered(error)),
                 Err(rollback) => Err(TransactionFailure::Pending(format!(
                     "{error}; rollback failed: {rollback}"
                 ))),
             }
         }
+    }
+}
+
+fn restart_previous(
+    service: &mut dyn FnMut(&str) -> Result<(), String>,
+    error: String,
+) -> TransactionFailure {
+    match service("start") {
+        Ok(()) => TransactionFailure::Recovered(error),
+        Err(start) => TransactionFailure::Pending(format!("{error}; restart failed: {start}")),
     }
 }
 
@@ -705,8 +733,14 @@ fn validate_backups(
     super::provenance::validate_saved_marker(marker, binary, &job.installed_binary)
 }
 
-fn rollback(job: &Job, binary: &Path, store: &Path, marker: &Path) -> Result<(), String> {
-    rollback_with(job, binary, store, marker, &mut |action| {
+fn rollback(
+    job: &Job,
+    binary: &Path,
+    store: &Path,
+    marker: &Path,
+    digest: &str,
+) -> Result<(), String> {
+    rollback_with(job, binary, store, marker, digest, &mut |action| {
         service_command(job, action)
     })
 }
@@ -716,12 +750,16 @@ fn rollback_with(
     binary: &Path,
     store: &Path,
     marker: &Path,
+    digest: &str,
     service: &mut dyn FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
+    vault_admission::rollback(job, binary, store)?;
     service("stop")?;
-    atomic_replace(binary, &job.installed_binary)?;
+    verify_binary_digest(binary, digest)?;
+    let has_backup = vault_admission::rollback(job, binary, store)?;
+    atomic_replace_verified(binary, &job.installed_binary, digest)?;
     super::provenance::restore_marker(&job.home, marker)?;
-    if store.exists() {
+    if has_backup {
         let rejected = job
             .tasks_dir
             .with_extension(format!("rejected-update-{}", job.nonce));
@@ -814,18 +852,6 @@ fn atomic_replace_verified(source: &Path, destination: &Path, digest: &str) -> R
     verify_binary_digest(&temporary, digest)?;
     sync_file(&temporary)?;
     sync_parent(&temporary)?;
-    fs::rename(&temporary, destination).map_err(|e| e.to_string())?;
-    sync_parent(destination)
-}
-
-fn atomic_replace(source: &Path, destination: &Path) -> Result<(), String> {
-    let temporary = destination.with_extension(format!("update-{}", uuid::Uuid::new_v4()));
-    fs::copy(source, &temporary).map_err(|e| e.to_string())?;
-    fs::set_permissions(&temporary, fs::Permissions::from_mode(0o755))
-        .map_err(|e| e.to_string())?;
-    fs::File::open(&temporary)
-        .and_then(|file| file.sync_all())
-        .map_err(|e| e.to_string())?;
     fs::rename(&temporary, destination).map_err(|e| e.to_string())?;
     sync_parent(destination)
 }

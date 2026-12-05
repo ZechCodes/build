@@ -621,11 +621,23 @@ fn vault_floor_blocks_database_only_restore_before_serving_the_old_id() {
     let vault = root.path().join("secrets");
     let old_blob = vault.join(&old.context.id);
     let ciphertext = std::fs::read(&old_blob).unwrap();
-    std::fs::write(
-        vault.join("format-floor"),
-        b"1\n00000000-0000-4000-8000-000000000132\n",
-    )
-    .unwrap();
+    source
+        .secret_service()
+        .unwrap()
+        .commit_edit(|tx| {
+            tx.execute(
+                "UPDATE secret_records SET revoked_at=attached_at, revocation_reason='revoked',
+                 revision=revision+1 WHERE id=?1",
+                [&old.context.id],
+            )
+        })
+        .unwrap();
+    assert!(vault.join("format-floor").is_file());
+    assert!(source
+        .secret_service()
+        .unwrap()
+        .read(&old.context.id)
+        .is_err());
     drop(source);
 
     std::fs::rename(backup, root.path().join("tasks/build.db")).unwrap();
@@ -635,4 +647,97 @@ fn vault_floor_blocks_database_only_restore_before_serving_the_old_id() {
         "pre-edit metadata must not reopen the edited vault"
     );
     assert_eq!(std::fs::read(old_blob).unwrap(), ciphertext);
+}
+
+#[test]
+fn vault_floor_current_database_reopens_and_an_earlier_edit_generation_does_not() {
+    let root = tempfile::tempdir().unwrap();
+    let source = protected_app(root.path());
+    let record = attached_synthetic_secret(&source);
+    let service = source.secret_service().unwrap();
+    let backup = root.path().join("first-edit.db");
+    revise_fixture(service, &record.context.id).unwrap();
+    source
+        .attached_store_for_test()
+        .unwrap()
+        .backup_to(&backup)
+        .unwrap();
+    revise_fixture(service, &record.context.id).unwrap();
+    drop(source);
+
+    let reopened = protected_app(root.path());
+    assert!(reopened
+        .secret_service()
+        .unwrap()
+        .read(&record.context.id)
+        .is_ok());
+    drop(reopened);
+
+    std::fs::rename(backup, root.path().join("tasks/build.db")).unwrap();
+    let restored = protected_app(root.path());
+    assert!(restored.secret_service().is_none());
+}
+
+fn revise_fixture(service: &SecretService, id: &str) -> Result<usize, crate::store::StoreError> {
+    service.commit_edit(|tx| {
+        Ok(tx.execute(
+            "UPDATE secret_records SET revision=revision+1 WHERE id=?1",
+            [id],
+        )?)
+    })
+}
+
+#[test]
+fn vault_floor_edit_is_refused_during_probation_without_changing_schema_or_revision() {
+    let root = tempfile::tempdir().unwrap();
+    let source = protected_app(root.path());
+    let record = attached_synthetic_secret(&source);
+    let service = source.secret_service().unwrap();
+    let active_path = root.path().join("updates/active.json");
+    std::fs::create_dir(active_path.parent().unwrap()).unwrap();
+    std::fs::write(&active_path, b"synthetic active update fixture").unwrap();
+
+    assert!(revise_fixture(service, &record.context.id)
+        .unwrap_err()
+        .to_string()
+        .contains("during a bridge update"));
+    assert!(!root.path().join("secrets/format-floor").exists());
+    let store = source.attached_store_for_test().unwrap();
+    let (schema, revision): (String, i64) = store
+        .writer_for_test()
+        .query_row(
+            "SELECT meta.value, secret_records.revision FROM meta, secret_records
+         WHERE meta.key='schema_version' AND secret_records.id=?1",
+            [&record.context.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(schema, "30");
+    assert_eq!(revision, record.revision);
+
+    std::fs::remove_file(active_path).unwrap();
+    assert_eq!(revise_fixture(service, &record.context.id).unwrap(), 1);
+}
+
+#[test]
+fn vault_floor_metadata_restore_without_a_vault_can_recover_a_fresh_key() {
+    let root = tempfile::tempdir().unwrap();
+    let source_path = root.path().join("original");
+    std::fs::create_dir(&source_path).unwrap();
+    let source = protected_app(&source_path);
+    let record = attached_synthetic_secret(&source);
+    revise_fixture(source.secret_service().unwrap(), &record.context.id).unwrap();
+    let restored_path = root.path().join("restored");
+    source
+        .attached_store_for_test()
+        .unwrap()
+        .backup_to(&restored_path.join("tasks/build.db"))
+        .unwrap();
+
+    let restored = protected_app(&restored_path);
+    let new_id = assert_secrets_key_loss_recovery(&restored, &record.context.id);
+    assert!(restored_path.join("secrets/format-floor").is_file());
+    drop(restored);
+    let reopened = protected_app(&restored_path);
+    assert!(reopened.secret_service().unwrap().read(&new_id).is_ok());
 }

@@ -1,15 +1,15 @@
 use super::clock::{ClockState, Observation, SystemClock};
-use super::vault::Vault;
+use super::vault::{format_floor::FormatFloor, Vault};
 use super::{
     validate_id, Clock, Result, SecretContext, SecretError, SecretRecord, SecretValue,
     MAX_CONCURRENT_JOBS,
 };
 use crate::store::{
     secrets::{ExpiredBlob, Payer},
-    StoreWriter,
+    StoreError, StoreWriter,
 };
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -17,6 +17,7 @@ pub(crate) type ChangeObserver = Arc<dyn Fn(&SecretRecord) + Send + Sync>;
 
 struct Inner {
     device_id: String,
+    state_root: PathBuf,
     writer: StoreWriter,
     vault: Option<Vault>,
     closed: AtomicBool,
@@ -99,12 +100,14 @@ impl SecretService {
         if device_id.is_empty() || device_id.len() > 128 {
             return Err(SecretError::Invalid);
         }
+        FormatFloor::admit_open(state_root, writer.secret_vault_format_floor()?)?;
         let highwater = writer.secret_clock_highwater()?;
         let recovery_time = clock.wall_seconds().max(highwater).max(0);
         let vault = super::recovery::open_vault_with(state_root, &writer, recovery_time, opener)?;
         let service = Self {
             inner: Arc::new(Inner {
                 device_id: device_id.into(),
+                state_root: state_root.to_path_buf(),
                 writer,
                 vault,
                 closed: AtomicBool::new(false),
@@ -140,6 +143,25 @@ impl SecretService {
             return Err(SecretError::Unavailable);
         }
         self.inner.vault.as_ref().ok_or(SecretError::Unavailable)
+    }
+
+    /// Commit a value or grant edit and its receipts in one FULL transaction.
+    /// After the SQL writes and projections, the vault's durable floor advances
+    /// before commit. Use the ordinary writer for receipt-only transactions.
+    pub fn commit_edit<T>(
+        &self,
+        edit: impl FnOnce(&rusqlite::Transaction<'_>) -> std::result::Result<T, StoreError>,
+    ) -> std::result::Result<T, StoreError> {
+        let vault = self.vault().map_err(std::io::Error::other)?;
+        self.inner
+            .writer
+            .durable_transaction_with_barrier(edit, |tx| {
+                crate::update::installer::require_edit_admission(&self.inner.state_root)?;
+                vault
+                    .advance_format_floor(tx)
+                    .map_err(std::io::Error::other)?;
+                Ok(())
+            })
     }
 
     fn state(&self) -> MutexGuard<'_, ClockState> {

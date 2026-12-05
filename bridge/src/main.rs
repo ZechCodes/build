@@ -96,6 +96,13 @@ fn run_main_runtime(work: impl std::future::Future<Output = ()>) {
 }
 
 async fn dispatch() {
+    if std::env::args().nth(1).as_deref() == Some("--vault-format") {
+        println!(
+            "build-bridge vault-format {}",
+            build_bridge::secrets::vault::format_floor::SUPPORTED_FORMAT
+        );
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("install-runtime-launcher") {
         let result = std::env::current_exe()
             .and_then(|binary| build_bridge::runtime_launcher::install_sibling(&binary));

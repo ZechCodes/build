@@ -316,10 +316,11 @@ pub enum StoreError {
 /// 30 adds secret edit metadata, receipts and audit.
 /// 31 accounts for immutable physical vault versions and their cleanup.
 pub const SCHEMA_VERSION: i64 = 31;
+pub(crate) const SECRET_VAULT_EDIT_SCHEMA_VERSION: i64 = 31;
 
 /// The database file, inside the store directory beside the docs it does not
 /// hold.
-const DB_FILE: &str = "build.db";
+pub(crate) const DB_FILE: &str = "build.db";
 
 /// The bridge's record store: one SQLite database for entity state and
 /// conversations, plus the directories holding the things that have to be

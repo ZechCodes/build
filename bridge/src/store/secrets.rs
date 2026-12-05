@@ -10,6 +10,7 @@ pub(crate) use audit_metadata::append_metadata_in;
 mod release;
 pub(super) use release::committed_member;
 pub(crate) use release::{clock_observe_in, scope_allows, ReleaseGrant, ReleaseRecord};
+mod format_floor;
 mod key_state;
 mod membership;
 #[cfg(test)]

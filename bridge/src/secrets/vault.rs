@@ -14,6 +14,8 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 
+pub mod format_floor;
+
 const KEY_NAME: &str = "vault.key";
 const MAGIC_BYTES: usize = 9;
 const MAGIC: &[u8; MAGIC_BYTES] = b"BUILDSEC\x01";

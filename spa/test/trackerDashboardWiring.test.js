@@ -256,6 +256,7 @@ it.each(["WebRTC", "HTTPS"])("fills the second project's open New task model and
   choose("choice-model", "gpt");
   choose("choice-effort", "medium");
   host.querySelector("[data-compose-file]").click();
+  await called(callRpc, () => callRpc.mock.calls.some(([method]) => method === "tasks.create"));
   expect(callRpc).toHaveBeenCalledWith("tasks.create", expect.objectContaining({
     project_id: "proj-2",
     assignee: { kind: "new_workspace", provider: "codex", model: "gpt", effort: "medium" },

@@ -1972,6 +1972,181 @@ fn workspace_delete_removes_the_checkout_the_root_and_the_listing() {
 }
 
 #[test]
+fn workspace_delete_succeeds_when_the_source_path_is_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = init_repo_named(tmp.path(), "source");
+    let mut state = app(tmp.path());
+    let project_id = state.add_project(source.clone(), "main".into());
+    let workspace = create_workspace(&mut state, &project_id, "orphaned");
+    let root = Path::new(workspace["root"].as_str().unwrap());
+    assert!(root.is_dir());
+    std::fs::remove_dir_all(&source).unwrap();
+
+    let deleted = state.handle(req(
+        "workspace.delete",
+        json!({"workspace_id": workspace["workspace_id"]}),
+    ));
+
+    assert_eq!(deleted["ok"], true, "{deleted:?}");
+    assert_eq!(deleted["result"]["deleted"], true);
+    assert!(!root.exists(), "the workspace root is gone");
+    let listed = state.handle(req("workspace.list", json!({"project_id": project_id})));
+    assert_eq!(listed["result"]["workspaces"], json!([]), "{listed:?}");
+}
+
+#[test]
+fn workspace_delete_succeeds_when_the_source_path_is_a_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = init_repo_named(tmp.path(), "source");
+    let mut state = app(tmp.path());
+    let project_id = state.add_project(source.clone(), "main".into());
+    let workspace = create_workspace(&mut state, &project_id, "orphaned");
+    let root = Path::new(workspace["root"].as_str().unwrap());
+    std::fs::remove_dir_all(&source).unwrap();
+    std::fs::write(&source, "replacement").unwrap();
+
+    let deleted = state.handle(req(
+        "workspace.delete",
+        json!({"workspace_id": workspace["workspace_id"]}),
+    ));
+
+    assert_eq!(deleted["ok"], true, "{deleted:?}");
+    assert!(!root.exists(), "the workspace root is gone");
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), "replacement");
+}
+
+#[test]
+fn workspace_delete_refuses_when_the_source_directory_is_not_a_repository() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = std::fs::canonicalize(init_repo_named(tmp.path(), "source")).unwrap();
+    let mut state = app(tmp.path());
+    let project_id = state.add_project(source.clone(), "main".into());
+    let workspace = create_workspace(&mut state, &project_id, "orphaned");
+    let root = Path::new(workspace["root"].as_str().unwrap());
+    let checkout = Path::new(workspace["directories"][0]["path"].as_str().unwrap());
+    let unsaved_file = checkout.join("unsaved.txt");
+    std::fs::write(&unsaved_file, "keep this work").unwrap();
+    std::fs::remove_dir_all(source.join(".git")).unwrap();
+
+    let refused = state.handle(req(
+        "workspace.delete",
+        json!({"workspace_id": workspace["workspace_id"]}),
+    ));
+
+    assert_source_open_refusal(&refused, &source, root);
+    assert_eq!(
+        std::fs::read_to_string(&unsaved_file).unwrap(),
+        "keep this work"
+    );
+    let listed = state.handle(req("workspace.list", json!({"project_id": project_id})));
+    assert_eq!(
+        listed["result"]["workspaces"][0]["workspace_id"], workspace["workspace_id"],
+        "{listed:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_delete_refuses_when_the_source_path_cannot_be_traversed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().join("sources");
+    std::fs::create_dir(&parent).unwrap();
+    let source = std::fs::canonicalize(init_repo_named(&parent, "source")).unwrap();
+    let mut state = app(tmp.path());
+    let project_id = state.add_project(source.clone(), "main".into());
+    let workspace = create_workspace(&mut state, &project_id, "inaccessible-source");
+    let root = Path::new(workspace["root"].as_str().unwrap());
+    let permissions = std::fs::metadata(&parent).unwrap().permissions();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let metadata = std::fs::metadata(&source);
+
+    let refused = state.handle(req(
+        "workspace.delete",
+        json!({"workspace_id": workspace["workspace_id"]}),
+    ));
+
+    std::fs::set_permissions(&parent, permissions).unwrap();
+    assert_eq!(
+        metadata.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    assert_source_open_refusal(&refused, &source, root);
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_delete_refuses_when_the_source_path_has_a_symlink_loop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = std::fs::canonicalize(init_repo_named(tmp.path(), "source")).unwrap();
+    let mut state = app(tmp.path());
+    let project_id = state.add_project(source.clone(), "main".into());
+    let workspace = create_workspace(&mut state, &project_id, "unresolvable-source");
+    let root = Path::new(workspace["root"].as_str().unwrap());
+    std::fs::remove_dir_all(&source).unwrap();
+    std::os::unix::fs::symlink(&source, &source).unwrap();
+
+    let refused = state.handle(req(
+        "workspace.delete",
+        json!({"workspace_id": workspace["workspace_id"]}),
+    ));
+
+    assert_source_open_refusal(&refused, &source, root);
+}
+
+fn assert_source_open_refusal(refused: &Value, source: &Path, root: &Path) {
+    assert_eq!(refused["ok"], false, "{refused:?}");
+    let error = refused["error"].as_str().unwrap();
+    assert!(
+        error.contains(&format!(
+            "Workspace cleanup cannot open source {}",
+            source.display()
+        )),
+        "{refused:?}"
+    );
+    assert!(error.ends_with("Retry the deletion"), "{refused:?}");
+    assert!(root.join(crate::workspace::MANIFEST_FILE).is_file());
+}
+
+#[test]
+fn workspace_delete_cleanup_skips_a_missing_source_for_finish_and_reclaim() {
+    for method in ["workspace.finish", "workspace.reclaim"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (source, _) = repo_with_origin(tmp.path(), "source");
+        let source = std::fs::canonicalize(source).unwrap();
+        let mut state = app(tmp.path());
+        let project_id = state.add_project(source.clone(), "main".into());
+        let workspace = create_workspace(&mut state, &project_id, "relocated-source");
+        let root = Path::new(workspace["root"].as_str().unwrap());
+        let checkout = Path::new(workspace["directories"][0]["path"].as_str().unwrap());
+        let git_dir = git2::Repository::open(checkout)
+            .unwrap()
+            .path()
+            .to_path_buf();
+        let relocated = source.with_file_name("relocated");
+        std::fs::rename(&source, &relocated).unwrap();
+        // Keep the checkout measurable while the source path in Build's manifest is gone.
+        let relocated_git_dir = relocated.join(git_dir.strip_prefix(&source).unwrap());
+        std::fs::write(
+            checkout.join(".git"),
+            format!("gitdir: {}\n", relocated_git_dir.display()),
+        )
+        .unwrap();
+        std::fs::write(relocated_git_dir.join("commondir"), "../..\n").unwrap();
+
+        let removed = state.handle(req(
+            method,
+            json!({"workspace_id": workspace["workspace_id"]}),
+        ));
+
+        assert_eq!(removed["ok"], true, "{method}: {removed:?}");
+        assert_eq!(removed["result"]["deleted"], true, "{method}: {removed:?}");
+        assert!(!root.exists());
+    }
+}
+
+#[test]
 fn workspace_delete_refuses_an_adopted_checkout() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = init_repo_named(tmp.path(), "legacy");

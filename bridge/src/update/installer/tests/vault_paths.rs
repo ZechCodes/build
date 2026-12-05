@@ -112,7 +112,7 @@ fn seed_edited_database(tasks: &Path, generation: &str) {
     database
         .execute_batch(
             "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT);
-         INSERT OR REPLACE INTO meta VALUES('schema_version','31');",
+         INSERT OR REPLACE INTO meta VALUES('schema_version','32');",
         )
         .unwrap();
     database

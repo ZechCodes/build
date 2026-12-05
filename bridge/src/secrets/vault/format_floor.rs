@@ -12,7 +12,7 @@ use uuid::Uuid;
 const FILE_NAME: &str = "format-floor";
 const LEGACY_BLOBS: u32 = 1;
 const IMMUTABLE_VERSIONS: u32 = 2;
-// Raise this only once release and cleanup honor the selected physical version.
+// E3 (#1330) raises this with the production publish transaction that writes the floor.
 pub const SUPPORTED_FORMAT: u32 = LEGACY_BLOBS;
 
 #[derive(Clone, Copy, Eq, PartialEq)]

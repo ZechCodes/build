@@ -779,7 +779,7 @@ fn vault_floor_edit_is_refused_during_probation_without_changing_schema_or_revis
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(schema, "30");
+    assert_eq!(schema, "31");
     assert_eq!(revision, record.revision);
 
     std::fs::remove_file(active_path).unwrap();

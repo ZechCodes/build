@@ -116,19 +116,19 @@ retirement or failed startup maintenance keep only secret access unavailable.
 Before an edit commits, the writer fsyncs `secrets/format-floor` and its
 directory. The file carries the required vault format and a new edit
 generation. The same FULL SQLite transaction records that generation and
-requires schema 31 starting with the first edit. Earlier bridges refuse schema
-31 before startup writes. At vault admission, the database and file generations
+requires schema 32 starting with the first edit. Earlier bridges refuse schema
+32 before startup writes. At vault admission, the database and file generations
 must match before opening the key, releasing values, or running vault recovery
-and cleanup. A database-only rollback to schema 30, or to an earlier edit
+and cleanup. A database-only rollback to schema 31 or below, or to an earlier edit
 generation, leaves secrets unavailable even when the old ciphertext remains
 on disk. An interruption after the file is durable and before the database
 commit can also require forward repair. Confirmed key loss still retires the
 grants, and recovery reinstates a known floor before publishing a fresh key.
 Format 1 describes storage using legacy blobs. Selecting an immutable physical
 version requires format 2, which remains required after those versions are
-retired. The bridge can commit such an edit only after the version-aware release
-and cleanup code raises the supported format. A floor-aware bridge with the
-legacy reader refuses format 2 before opening the vault.
+retired. The bridge supports format 1 until E3 (#1330) raises support alongside
+the production publish transaction that writes the floor. A bridge with format
+1 support refuses format 2 before opening the vault.
 Startup logs a floor admission refusal with the bridge's supported format.
 
 The production updater checks its staged and rollback binaries for vault

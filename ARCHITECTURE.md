@@ -1478,7 +1478,7 @@ and its controls are
   `ensure_operation_receipt_columns` in `bridge/src/store/operations.rs`. The
   store refuses to open a newer schema before applying pragmas or DDL. The
   normal startup schema is 31 (vault allocation accounting and successor audit).
-  The first vault edit publishes a separate schema version to fence earlier readers.
+  The first vault edit publishes schema 32 to fence earlier readers.
   Schema 30 added secret edit metadata, receipts and audit. Schema 29
   added task-secret stage and owner storage. Schema 28 added secret-bearing
   task write receipts. Schema 27 added environment secret grants

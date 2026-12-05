@@ -316,7 +316,8 @@ pub enum StoreError {
 /// 30 adds secret edit metadata, receipts and audit.
 /// 31 accounts for immutable physical vault versions and their cleanup.
 pub const SCHEMA_VERSION: i64 = 31;
-pub(crate) const SECRET_VAULT_EDIT_SCHEMA_VERSION: i64 = 31;
+/// Published by the first vault edit, after syncing the format floor.
+pub(crate) const SECRET_VAULT_EDIT_SCHEMA_VERSION: i64 = 32;
 
 /// The database file, inside the store directory beside the docs it does not
 /// hold.
@@ -389,10 +390,10 @@ impl Store {
         secret_config: Option<&serde_json::Value>,
     ) -> Result<(), StoreError> {
         if let Some(found) = stored {
-            if found > SCHEMA_VERSION {
+            if found > SECRET_VAULT_EDIT_SCHEMA_VERSION {
                 return Err(StoreError::SchemaTooNew {
                     found,
-                    supported: SCHEMA_VERSION,
+                    supported: SECRET_VAULT_EDIT_SCHEMA_VERSION,
                 });
             }
         }

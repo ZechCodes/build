@@ -427,14 +427,15 @@ fn literal_v2_shape_upgrades_to_current_before_retention_indexes_classify_rows()
 fn a_newer_schema_is_refused_rather_than_downgraded() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("tasks");
+    let newer = SECRET_VAULT_EDIT_SCHEMA_VERSION + 1;
     {
         let store = Store::new(&root).expect("store opens");
-        store.set_schema_version(SCHEMA_VERSION + 1);
+        store.set_schema_version(newer);
     }
     match Store::new(&root) {
         Err(StoreError::SchemaTooNew { found, supported }) => {
-            assert_eq!(found, SCHEMA_VERSION + 1);
-            assert_eq!(supported, SCHEMA_VERSION);
+            assert_eq!(found, newer);
+            assert_eq!(supported, SECRET_VAULT_EDIT_SCHEMA_VERSION);
         }
         Err(other) => panic!("wrong refusal: {other}"),
         Ok(_) => panic!("a store from a newer bridge was opened anyway"),

@@ -1,9 +1,10 @@
 # Device secret vault foundation
 
-This is internal storage infrastructure, with no advertised capability, RPC,
-HTTP route or CLI. Upload authentication, process authority, audit and message
-admission are separate slices. Do not expose the raw storage read method before
-those checks are implemented. Values are never ordinary file attachments.
+This contract covers internal storage. Upload authentication, process
+authority, audit and message admission are separate layers. The raw storage
+read method requires those checks, and values are never ordinary file
+attachments. The updater's format probe reports support without opening
+device state.
 
 The vault is `<BridgeConfig.state_root>/secrets/`, outside project/worktree
 storage. Environment configuration and new project/source admission reject
@@ -103,7 +104,7 @@ for future message admission. The convenience storage attach method is for
 internal composition/tests; calling it and posting a message in two independent
 commits is not a valid secret-bearing send.
 
-Build's database backup/export copies metadata only. The key, format floor,
+Build's database backup/export copies metadata only. The key, format-floor file,
 and every physical ciphertext version stay in the device vault. Restoring
 metadata without the vault starts the daemon, retires old
 records as `key_lost` and makes old IDs return the same unavailable error. A

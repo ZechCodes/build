@@ -1705,7 +1705,7 @@ startup checks the pair before key recovery, value access or sweeping.
 The floor also records the minimum binary format. Selecting immutable physical
 versions requires format 2 and a reader and sweeper that support that format.
 Build backups contain metadata only and exclude all ciphertext versions and
-the format floor. Migration excludes source vaults and
+the floor file. Migration excludes source vaults and
 refuses a target with a vault, including forced rollback backups. Configuration,
 restored project/workspace layouts and dynamic source admission are checked
 against the vault. New overlapping sources are refused; a persisted overlap

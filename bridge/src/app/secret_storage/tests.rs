@@ -646,6 +646,15 @@ fn vault_floor_blocks_database_only_restore_before_serving_the_old_id() {
         restored.secret_service().is_none(),
         "pre-edit metadata must not reopen the edited vault"
     );
+    let store = restored.attached_store_for_test().unwrap();
+    let error = SecretService::open(root.path(), "synthetic-device", store.writer())
+        .err()
+        .expect("the stale database must be refused by vault admission");
+    let supported = crate::secrets::vault::format_floor::SUPPORTED_FORMAT;
+    assert_eq!(
+        error.to_string(),
+        format!("vault format floor admission refused (supported format {supported}). Use a matching task database and a compatible bridge.")
+    );
     assert_eq!(std::fs::read(old_blob).unwrap(), ciphertext);
 }
 

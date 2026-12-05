@@ -181,6 +181,42 @@ fn vault_floor_rollback_refuses_older_binary_on_the_edited_database() {
 }
 
 #[test]
+fn vault_floor_failed_install_restores_a_matching_backup_over_a_corrupt_live_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = paired_job(dir.path());
+    let live_database = job.tasks_dir.join("build.db");
+    let original = fs::read(&live_database).unwrap();
+    let corrupt = b"synthetic partially copied database";
+    let mut actions = Vec::new();
+
+    let failure = install_with(
+        &job,
+        dir.path(),
+        &job.installed_binary,
+        &mut |action| {
+            actions.push(action.to_owned());
+            Ok(())
+        },
+        &mut |_, _| {
+            fs::write(&live_database, corrupt).unwrap();
+            Err("synthetic probation failure".into())
+        },
+    )
+    .unwrap_err();
+
+    assert!(
+        !failure.pending(),
+        "rollback must restore the matching backup: {failure:?}"
+    );
+    assert_eq!(actions, ["stop", "start", "stop", "start"]);
+    assert_eq!(fs::read(live_database).unwrap(), original);
+    let rejected = job
+        .tasks_dir
+        .with_extension(format!("rejected-update-{}", job.nonce));
+    assert_eq!(fs::read(rejected.join("build.db")).unwrap(), corrupt);
+}
+
+#[test]
 fn vault_floor_rollback_refuses_an_earlier_current_or_backup_generation() {
     for stale_is_backup in [false, true] {
         let dir = tempfile::tempdir().unwrap();

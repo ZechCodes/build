@@ -176,12 +176,12 @@ export function openSecretModal({ stage, onChange = () => {}, host = document.bo
     cancelButton.disabled = next;
     submitButton.textContent = next ? "Attaching…" : "Attach secret";
   };
-  const close = () => {
-    if (busy) return null;
+  const dispose = () => {
     wipeValue();
     dismissed = true;
     return modal.close();
   };
+  const close = () => busy ? null : dispose();
 
   ttlField.onchange = () => {
     customTtlField.hidden = ttlField.value !== "custom";
@@ -237,7 +237,7 @@ export function openSecretModal({ stage, onChange = () => {}, host = document.bo
     event.preventDefault();
     void submit();
   };
-  return { body, close, submit };
+  return { body, close, submit, dispose };
 }
 
 /** Bind one conversation's metadata-only draft service to composer chrome. */

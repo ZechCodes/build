@@ -101,7 +101,7 @@ function timedOutError(method, uncertain = false, deadline = "path") {
  *  the Error under their wire names so the adapter can read them off it. A 1.0
  *  bridge sends the string alone, and the Error carries nothing more. */
 function refusalError(payload) {
-  const error = new Error(payload.error);
+  const error = Object.assign(new Error(payload.error), { bridgeRefusal: true });
   for (const field of ["error_code", "retryable", "details"]) {
     if (payload[field] !== undefined) error[field] = payload[field];
   }

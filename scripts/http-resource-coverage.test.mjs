@@ -465,10 +465,13 @@ const sourceFingerprintParts = {
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],
+  // #1288: metadata-only composer journal and existing task receipt endpoints.
+  "core/taskSecretForm.js": ["41131168", "02421b9e", "7fc080b2", "d55efdb1", "d08a0a4e", "e1480f85", "12716f91", "6a86edb5"],
+  "core/taskSecretSubmission.js": ["2e787bb5", "823c2674", "32850b60", "6b2d3a39", "21ece0ff", "98b6b9e6", "c1b2c5a9", "72bf34c2"],
   "core/taskSecretRevocation.js": ["86589835", "2a043f37", "e1800035", "f40e5bc5", "31ec25b3", "07a5d84c", "b65c9721", "82dc7c15"],
-  "core/taskSecretDrafts.js": ["16e057bc", "16f2c427", "cf5e1313", "6f821563", "4acb6bc1", "862d24e8", "97fc828c", "b618ce0a"],
+  "core/taskSecretDrafts.js": ["fdb15aeb", "6a7f24ea", "a508a16c", "098616f8", "1b8c813f", "75b2177a", "e5d23048", "683df4c0"],
   "core/session.js": ["3d180500", "f13f38ec", "64d5d01d", "ec44e3c7", "ef80b3cc", "85470f82", "ad7080e1", "69c47137"],
-  "core/sessionRpc.js": ["11569cd1", "0840b413", "9f5e3cca", "af2c8f93", "9da0933e", "35717c2d", "41d6f18b", "2a893133"],
+  "core/sessionRpc.js": ["30466422", "6546ae96", "1ca5abaa", "f478042d", "5762850a", "160eca35", "02ef36d9", "6d72298c"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
   "core/shell.js": ["6950f9ff", "47bb1d3c", "04a04602", "823b46ef", "c3f30664", "47331c43", "aa5e5b69", "442e1592"],
@@ -483,8 +486,8 @@ const sourceFingerprintParts = {
   "core/syncTaskPhases.js": ["594c72ca", "cff8fa97", "cce40760", "49a7754d", "5eab461d", "41cd2789", "92bf5cfb", "0d28ab42"],
   "core/taskAggregateReads.js": ["145d7d37", "d5b65ef2", "fca15f4d", "c61a586c", "f62233a0", "b8b309eb", "4a69f9d4", "8575b030"],
   "core/taskAttachmentBodies.js": ["7acfa90a", "4413c7df", "89207db8", "07fa4c16", "b21cc95f", "dc3bf412", "eb0c14de", "671d3006"],
-  "core/taskBodyWrites.js": ["6b71897e", "a1dd12a4", "c5ca24f6", "b753187d", "0864e044", "a9ae3f8b", "0ca69047", "2d449fc8"],
-  "core/taskComposer.js": ["4a4ef3e2", "c83377d2", "2f4cab4f", "8db75231", "a051d72d", "e87de8cf", "9c6cfcd3", "aa9326ef"],
+  "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
+  "core/taskComposer.js": ["e2e036e8", "a99ec1b7", "881dd7df", "21353215", "2ed991b9", "2508f7d0", "704081f1", "bf44403f"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskMutationFence.js": ["4a3b820d", "8a919550", "be40a635", "2d4ca4ef", "afb70e2b", "8f9651f4", "4740a91c", "391015d8"],
@@ -513,9 +516,9 @@ const sourceFingerprintParts = {
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
-  "core/trackerTaskPage.js": ["b78ea6a6", "56cfdf50", "595bfca4", "c36eb3ab", "f154567d", "d56dd7d6", "71eded5b", "b48fc3aa"],
+  "core/trackerTaskPage.js": ["d098af7c", "79bef036", "c1c7c062", "87c161e3", "8c50caba", "0975d892", "f1b64ee8", "7a5310d4"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
-  "core/trackerTasksPane.js": ["1fce19a1", "c4a12a1f", "20dc535c", "25d7f590", "a69f7308", "4996eb21", "db55f5e5", "022a169f"],
+  "core/trackerTasksPane.js": ["cfb3da13", "1049be53", "1d20d687", "c8f2d314", "710a9670", "ba23abbb", "b0541546", "ebf5f8e7"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/watchedTaskFollower.js": ["d08812f3", "b1c71fd1", "c45cc354", "8e0d2495", "ad2f20de", "f54548b0", "89d31f41", "17aa347f"],
@@ -852,6 +855,12 @@ const dynamicSites = {
   "core/taskSummaryReader.js": [
     "ask ( next )",
     "ask ( { ... next , contentRead , cursor : held . next_cursor } )"
+  ],
+  "core/taskSecretForm.js": [
+    // This form dispatches only tasks.create, tasks.update or tasks.comment.
+    // The build.taskSecretForm prefix names a local Web Lock.
+    "call ( taskSecretMethod [ target ] )",
+    'producer `build.taskSecretForm:${JSON.stringify(address)}`',
   ],
   // taskSubtaskActions.js send(): tasks.update for a placement, tasks.create for Add sub-task.
   "core/taskSubtaskActions.js": [

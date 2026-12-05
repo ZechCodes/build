@@ -6,10 +6,7 @@ import { setMarkdownTaskChecked } from "./markdownTasks.js";
 import { readTaskChecklistSupport, TASK_BODY_UPDATE_REQUIRED } from "./taskChecklistSupport.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
 
-async function bodyHash(body) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
+import { taskBodyHash } from "./taskSecretSubmission.js";
 
 // Pending saves outlive a mounted page. The same task in another mount uses
 // their authority too; a Web Lock orders the brief read snapshot and whole
@@ -61,7 +58,7 @@ export function createTaskBodyWrites({ deviceId, projectId, taskId, call, refres
     const optimistic = await putBody(source, body);
     if (!optimistic.committed) throw new Error("The task body changed before it could be saved.");
     try {
-      const expectedBodyHash = await bodyHash(source);
+      const expectedBodyHash = await taskBodyHash(source);
       await call("tasks.update", { task_id: taskId, body, expected_body_hash: expectedBodyHash });
       return true;
     } catch (error) {

@@ -5319,6 +5319,17 @@ the metadata cache; `secrets.changed` only invalidates a scope and causes an
 authoritative `secrets.list` refresh. No value enters IndexedDB, thread history,
 push content or chip markup.
 
+Task filing, body editing and task comments use the project-only mode of
+`secretComposer.js`. `taskSecretForm.js` journals pending forms under account,
+device, project, target and existing task ID, and keeps the draft UUID with
+each attempt. The view reads pending text and staged chip descriptors from
+that cache. `taskSecretSubmission.js` publishes canonical results and retires
+the matching pending operation in one cache transaction. A body edit uses
+its captured original body hash and ordered secret IDs. After a timeout or
+reload the form replays its exact task receipt UUID and parameters under a
+capable greeting. An exact stage lookup on the original opening can recover
+metadata. Releasing an empty stage reservation waits for a later greeting.
+
 **How it is built:**
 
 - **The cache** is `spa/src/core/localCache.js`: one IndexedDB database

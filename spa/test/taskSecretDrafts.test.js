@@ -96,7 +96,9 @@ it("persists only safe metadata and recovers a lost upload by exact request and 
 });
 
 it("releases an offline upload after a complete empty lookup and lets the user restage the same name", async () => {
-  const offline = make({ call: vi.fn().mockRejectedValue(new Error("offline")) });
+  let current = true;
+  const offline = make({ greeting: () => ({ ...greeting(), current: () => current }),
+    call: vi.fn().mockRejectedValue(new Error("offline")) });
   await expect(offline.service.stage(input())).rejects.toMatchObject({ code: "stage_unresolved" });
   await expect(offline.service.submission()).rejects.toMatchObject({ code: "stage_unresolved" });
 
@@ -105,6 +107,7 @@ it("releases an offline upload after a complete empty lookup and lets the user r
   const call = vi.fn().mockResolvedValueOnce({ secrets: [], next: null, server_now: 1800000000 })
     .mockResolvedValueOnce(nextDescriptor);
   const sealUpload = vi.fn(async () => "new synthetic envelope");
+  current = false;
   const reloaded = make({ call, createRequestId: () => nextRequestId, sealUpload });
   await reloaded.service.reconcile();
   await reloaded.service.reconcile();
@@ -155,4 +158,23 @@ it("replays the stage revocation operation ID across reload and blocks submissio
     scope: { project_id: form.projectId, task_attachments: true }, secret_id: descriptor.secret_id, operation_id: operationId,
   }, expect.objectContaining({ assertCurrent: expect.any(Function) }));
   expect(await recovered.service.entries()).toEqual([]);
+});
+
+it("keeps a queued create reserved when the immediate lookup is empty", async () => {
+  let sameOpening = true;
+  let opening = { ...greeting(), current: () => sameOpening };
+  const empty = { secrets: [], next: null };
+  const call = vi.fn().mockRejectedValueOnce(new Error("lost create reply"))
+    .mockResolvedValueOnce(empty).mockResolvedValueOnce(empty)
+    .mockResolvedValueOnce({ secrets: [descriptor], next: null });
+  const { service } = make({ call, greeting: () => opening });
+  await expect(service.stage(input())).rejects.toMatchObject({ code: "stage_unresolved" });
+  await expect(service.submission()).rejects.toMatchObject({ code: "stage_unresolved" });
+  await service.reconcile();
+  await expect(service.submission()).rejects.toMatchObject({ code: "stage_unresolved" });
+  sameOpening = false;
+  opening = greeting();
+  await service.reconcile();
+  await expect(service.submission()).resolves.toEqual({ secret_ids: [descriptor.secret_id], draft_id: draftId });
+  expect(call.mock.calls.filter(([method]) => method === "secrets.create")).toHaveLength(1);
 });

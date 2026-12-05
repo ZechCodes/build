@@ -1,4 +1,5 @@
 import { esc } from "./text.js";
+import { secretChipsHtml } from "./secretComposer.js";
 import { secretChipLabel } from "./secretLabels.js";
 import { taskSecretCanRevoke } from "./taskSecretRevocation.js";
 
@@ -57,4 +58,21 @@ function auditHtml(name, audit) {
     <button type="button" class="btn mini" data-task-secret-audit-close>Close audit</button>
     ${audit ? `<div data-task-secret-audit-results>${history ? `<ol>${history}</ol>` : '<p class="dim">No audit events yet.</p>'}</div>` : ""}
     ${audit?.next ? '<button type="button" class="btn mini" data-task-secret-audit-more>More audit events</button>' : ""}`;
+}
+
+export const taskSecretFormStatusHtml = '<p class="warn" role="status" data-task-secret-form-status hidden></p>'
+  + '<button class="btn mini" type="button" data-task-secret-retry hidden>Retry</button>';
+
+export const taskComposerSecretChips = (refs, removable) =>
+  secretChipsHtml(refs.map(ref => ({ ...ref, grant: { scope: ref.scope } })), { removable });
+
+export const pendingTaskSecretChips = refs =>
+  `<div class="thread-secret-chips">${taskComposerSecretChips(refs, false)}</div>`;
+
+export function pendingTaskCreateHtml(attempt) {
+  if (!attempt) return "";
+  return `<div data-pending-task-create="${esc(attempt.localId)}" role="status">
+    <strong>${esc(attempt.params.title)}</strong> · Filing
+    ${pendingTaskSecretChips(attempt.refs)}
+  </div>`;
 }

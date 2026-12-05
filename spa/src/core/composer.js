@@ -216,15 +216,15 @@ export const composerPartIds = (inputId) => ({
   gauge: `${inputId}gauge`,
 });
 
-const attachmentMenuOptions = (secretAttachable) => [
+const attachmentMenuOptions = (secretAttachable, projectOnly) => [
   { id: "files", label: "Files or images", description: "Choose a file or image from this device" },
   ...(secretAttachable
-    ? [{ id: "secret", label: "Secret", description: "Seal a value for an agent or project" }]
+    ? [{ id: "secret", label: "Secret", description: projectOnly ? "Seal a value for this project" : "Seal a value for an agent or project" }]
     : []),
 ];
 
-const attachmentMenuMarkup = (secretAttachable) =>
-  menuButtonMarkup("Attach", attachmentMenuOptions(secretAttachable), {
+const attachmentMenuMarkup = (secretAttachable, projectOnly) =>
+  menuButtonMarkup("Attach", attachmentMenuOptions(secretAttachable, projectOnly), {
     title: "Attach",
     iconHtml: ICON_PAPERCLIP,
   });
@@ -425,6 +425,7 @@ export function mountComposerAttachments(root, {
   writeAttachments = null,
   accepting = () => true,
   secretAttachable = false,
+  projectOnlySecrets = false,
   onSecret = () => {},
   extraChipsHtml = () => "",
   wireExtraChips = () => {},
@@ -447,7 +448,7 @@ export function mountComposerAttachments(root, {
 
   const render = () => {
     setMotionRowHtml(tray, `${entries.map(chipHtml).join("")}${extraChipsHtml()}`);
-    tray.querySelectorAll(":scope > .composer-chip .composer-chip-remove").forEach((button) => {
+    tray.querySelectorAll(":scope > .composer-chip [data-index]").forEach((button) => {
       button.onclick = () => {
         entries = entries.filter((_, index) => index !== Number(button.dataset.index));
         persist();
@@ -520,7 +521,7 @@ export function mountComposerAttachments(root, {
   let secretEnabled = secretAttachable === true;
   const paintAttachmentMenu = () => {
     if (!attach) return;
-    mountMenuIfChanged(attach, attachmentMenuMarkup(secretEnabled), {
+    mountMenuIfChanged(attach, attachmentMenuMarkup(secretEnabled, projectOnlySecrets), {
       onChoose: (action) => {
         if (action === "files") picker?.click();
         if (action === "secret" && secretEnabled) onSecret();

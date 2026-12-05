@@ -78,7 +78,10 @@ async fn management_audit_pages_historical_agent_binding_after_archive() {
     );
     let mut wrong_id = audit(source("agent", PROJECT), 9, 1);
     wrong_id.after = Some(cursor);
-    assert_invalid(writer.secret_management_audit(DEVICE, "device_user", &wrong_id));
+    assert!(matches!(
+        writer.secret_management_audit(DEVICE, "device_user", &wrong_id),
+        Err(SecretError::Invalid)
+    ));
     refused(writer.secret_management_audit(
         DEVICE,
         "device_user",

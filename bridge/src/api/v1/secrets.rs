@@ -334,6 +334,20 @@ fn audit(
 mod tests {
     use super::*;
     #[test]
+    fn management_audit_accepts_inventory_source() {
+        let params = serde_json::json!({
+            "scope": {"kind": "agent", "project_id": "fixture-project"},
+            "secret_id": "sec_00000000-0000-4000-8000-000000000007",
+            "limit": 1,
+        });
+        let parsed = super::super::normalize_read_params("secrets.audit", &params);
+        assert!(
+            parsed.is_ok(),
+            "management audit should accept the inventory source selector"
+        );
+    }
+
+    #[test]
     fn swept_expiry_tombstone_remains_expired_metadata() {
         let context = crate::secrets::SecretContext {
             id: format!("sec_{}", uuid::Uuid::new_v4()),

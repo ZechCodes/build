@@ -1,6 +1,8 @@
 use super::*;
 use crate::secrets::{clock::Deadline, SelectedVersion, VersionContext, VersionOrigin};
-use crate::store::secrets::{BlobStatus, Payer, VersionPublication, VersionSource};
+use crate::store::secrets::{
+    publish_secret_version_in, BlobStatus, Payer, VersionPublication, VersionSource,
+};
 use rusqlite::Transaction;
 use std::fs::File;
 use tokio::sync::OwnedSemaphorePermit;
@@ -17,8 +19,7 @@ pub struct PreparedSecretVersion {
 
 impl SecretService {
     /// Prepare a device-user allocation outside the app and SQL writer locks.
-    /// A production publish caller must durably write the vault format floor
-    /// before committing the transaction that selects a v2 version.
+    /// Publication advances the vault format floor in the selecting transaction.
     pub fn prepare_secret_version(
         &self,
         source_id: &str,
@@ -143,31 +144,26 @@ fn expired_source(source: &BlobStatus, state: &mut ClockState, observation: &Obs
 impl PreparedSecretVersion {
     /// The writer validates the operation's authority and commits its
     /// metadata, receipt and audit in the callback. The selected source and
-    /// deadlines are rechecked inside the same FULL transaction.
+    /// deadlines are rechecked inside the same FULL transaction, and the
+    /// vault format floor advances before the new selection commits.
     pub fn publish<T>(self, commit: impl FnOnce(&Transaction<'_>, &str) -> Result<T>) -> Result<T> {
+        let vault = self.service.vault()?;
         let mut state = self.service.state();
         let mut deadline = None;
-        let publication = self.service.inner.writer.publish_secret_version(
-            &self.version,
-            &self.source,
+        let publication = self.service.inner.writer.durable_transaction_with_barrier(
             |tx| {
-                let observation = state.observe_in(tx)?;
-                if expired_source(&self.source.status, &mut state, &observation) {
-                    return Ok(Some(observation.effective_now));
-                }
-                deadline = state.edited_deadline(
-                    &self.source.status,
-                    &self.version.context,
-                    &observation,
-                )?;
-                if let (Some(deadline), Some(prepared)) =
-                    (&mut deadline, self.deadline_at_preparation)
-                {
-                    deadline.recheck(prepared, &observation)?;
-                }
-                Ok(None)
+                publish_secret_version_in(
+                    tx,
+                    &self.version,
+                    &self.source,
+                    |tx| self.recheck_expiry(tx, &mut state, &mut deadline),
+                    commit,
+                )
             },
-            commit,
+            |tx, publication| match publication {
+                VersionPublication::Published(_) => self.service.check_edit_barrier(vault, tx),
+                VersionPublication::Expired(_) => Ok(()),
+            },
         )?;
         match publication {
             VersionPublication::Published(result) => {
@@ -177,10 +173,8 @@ impl PreparedSecretVersion {
                 if &source.id != target_id {
                     state.forget(&source.id);
                 }
-                if let Ok(vault) = self.service.vault() {
-                    let previous = source.active_blob_id.as_deref().unwrap_or(&source.id);
-                    self.service.collect_blob(vault, previous);
-                }
+                let previous = source.active_blob_id.as_deref().unwrap_or(&source.id);
+                self.service.collect_blob(vault, previous);
                 Ok(result)
             }
             VersionPublication::Expired(change) => {
@@ -188,6 +182,24 @@ impl PreparedSecretVersion {
                 Err(SecretError::Expired)
             }
         }
+    }
+
+    fn recheck_expiry(
+        &self,
+        tx: &Transaction<'_>,
+        state: &mut ClockState,
+        deadline: &mut Option<Deadline>,
+    ) -> Result<Option<i64>> {
+        let observation = state.observe_in(tx)?;
+        if expired_source(&self.source.status, state, &observation) {
+            return Ok(Some(observation.effective_now));
+        }
+        *deadline =
+            state.edited_deadline(&self.source.status, &self.version.context, &observation)?;
+        if let (Some(deadline), Some(prepared)) = (deadline, self.deadline_at_preparation) {
+            deadline.recheck(prepared, &observation)?;
+        }
+        Ok(None)
     }
 }
 

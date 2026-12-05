@@ -88,9 +88,10 @@ changing an expiry.
 `prepare_secret_version(source_id, expected_revision, …)` captures the source
 and checks its expiry before writing the candidate. Publication rechecks the
 same source and expiry inside the FULL SQLite transaction and durably retires
-an expired source. Release audits and returns a value only when the
-transaction still sees the exact selection and revision that were decrypted
-and authenticated. Both release and sweep can retire an expired grant even if
+an expired source. Before committing a new selection, the transaction checks
+update admission and advances the durable vault format floor. Release audits
+and returns a value only when the transaction still sees the exact selection
+and revision that were decrypted and authenticated. Both release and sweep can retire an expired grant even if
 the selected file fails authentication. Sweep then releases the allocation
 once the file's absence is durable.
 

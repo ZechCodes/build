@@ -23,34 +23,32 @@ impl StoreWriter {
         validate_id(id)?;
         VersionSource::load(&self.connection(), id)
     }
+}
 
-    pub(crate) fn publish_secret_version<T>(
-        &self,
-        prepared: &SelectedVersion,
-        source: &VersionSource,
-        check_expiry: impl FnOnce(&Transaction<'_>) -> Result<Option<i64>>,
-        publish: impl FnOnce(&Transaction<'_>, &str) -> Result<T>,
-    ) -> Result<VersionPublication<T>> {
-        writes::durable(self, |tx| {
-            let current = VersionSource::load(tx, &source.status.id)?;
-            if &current != source {
-                return Err(SecretError::Conflict);
-            }
-            if let Some(now) = check_expiry(tx)? {
-                let retired = retire_in(tx, &source.status, source.origin, now, "expired")?;
-                return Ok(VersionPublication::Expired(retired));
-            }
-            let result = publish(tx, &prepared.physical_id)?;
-            let committed = selected_version(tx, &prepared.context.id)?;
-            if committed.as_ref() != Some(prepared) || !is_live(tx, &prepared.context.id)? {
-                return Err(SecretError::Conflict);
-            }
-            if source.status.id != prepared.context.id && is_live(tx, &source.status.id)? {
-                return Err(SecretError::Conflict);
-            }
-            Ok(VersionPublication::Published(result))
-        })
+pub(crate) fn publish_secret_version_in<T>(
+    tx: &Transaction<'_>,
+    prepared: &SelectedVersion,
+    source: &VersionSource,
+    check_expiry: impl FnOnce(&Transaction<'_>) -> Result<Option<i64>>,
+    publish: impl FnOnce(&Transaction<'_>, &str) -> Result<T>,
+) -> Result<VersionPublication<T>> {
+    let current = VersionSource::load(tx, &source.status.id)?;
+    if &current != source {
+        return Err(SecretError::Conflict);
     }
+    if let Some(now) = check_expiry(tx)? {
+        let retired = retire_in(tx, &source.status, source.origin, now, "expired")?;
+        return Ok(VersionPublication::Expired(retired));
+    }
+    let result = publish(tx, &prepared.physical_id)?;
+    let committed = selected_version(tx, &prepared.context.id)?;
+    if committed.as_ref() != Some(prepared) || !is_live(tx, &prepared.context.id)? {
+        return Err(SecretError::Conflict);
+    }
+    if source.status.id != prepared.context.id && is_live(tx, &source.status.id)? {
+        return Err(SecretError::Conflict);
+    }
+    Ok(VersionPublication::Published(result))
 }
 
 #[derive(PartialEq, Eq)]

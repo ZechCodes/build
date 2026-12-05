@@ -1,4 +1,5 @@
 use super::*;
+use crate::secrets::vault::format_floor::allow_immutable_versions_for_test;
 use crate::secrets::{GrantScope, VersionOrigin};
 use crate::store::secrets::{TaskSecretCreator, TaskSecretOwner, TaskSecretRecord};
 use rusqlite::params;
@@ -29,6 +30,7 @@ fn rotate_in(
 
 #[test]
 fn v2a_sweep_between_fsync_and_publication_preserves_both_selections() {
+    let _format = allow_immutable_versions_for_test();
     let (dir, store, clock, service) = super::super::tests::fixture();
     let original = super::super::tests::stage(&service, None);
     super::super::tests::attach(&service, &original);
@@ -230,6 +232,7 @@ fn v2a_total_cap_counts_unpublished_reservations_and_never_evicts() {
 
 #[test]
 fn v2a_old_agent_allocation_survives_failed_unlink_until_sweep_confirms_absence() {
+    let _format = allow_immutable_versions_for_test();
     let f = super::super::release_tests::Fixture::new();
     let owner = f
         .store
@@ -366,6 +369,7 @@ fn v2a_sql_refusal_leaves_no_selected_candidate_and_sweep_releases_its_charge() 
 
 #[test]
 fn v2a_private_get_opens_a_successor_for_its_committed_recipient() {
+    let _format = allow_immutable_versions_for_test();
     let f = super::super::release_tests::Fixture::new();
     let source = f.secret(
         GrantScope::Project {
@@ -516,6 +520,7 @@ fn v2a_discovered_legacy_orphan_remains_charged_through_failed_unlink() {
 
 #[test]
 fn v3_kept_move_expires_at_predecessors_monotonic_deadline() {
+    let _format = allow_immutable_versions_for_test();
     let f = super::super::release_tests::Fixture::new();
     let before = f.secret(
         GrantScope::Project {

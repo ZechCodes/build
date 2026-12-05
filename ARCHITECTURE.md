@@ -1749,9 +1749,10 @@ pin. `prepare_secret_version(source_id, expected_revision, …)` captures the
 live source and checks its expiry before reserving the candidate. Publication
 checks that the source snapshot still matches and rechecks expiry inside the
 FULL transaction. If the source expired, that transaction retires it and
-skips the edit. Otherwise the writer confirms that the transaction selected
-the prepared context. An aborted publication loses its pin and startup or
-periodic sweep can collect the candidate.
+skips the edit. When an edit selects the prepared context, the same FULL
+transaction checks update admission and advances the durable vault format
+floor before committing the selection. An aborted publication loses its pin
+and startup or periodic sweep can collect the candidate.
 
 Keeping the absolute expiry carries its process monotonic deadline through a
 same-ID edit or to a successor's new ID. Changing it uses the earlier of the

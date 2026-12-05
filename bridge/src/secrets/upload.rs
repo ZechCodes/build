@@ -1,4 +1,4 @@
-//! Sealed upload opening is the only browser-upload consumer of the device key.
+//! Open browser secret envelopes with the device key.
 //! Values and keys have no Debug or Serialize implementation.
 use super::model::validate_uuid;
 use super::{
@@ -9,6 +9,11 @@ use dryoc::classic::crypto_box::crypto_box_seal_open;
 use dryoc::classic::crypto_core::crypto_scalarmult_base;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
+
+mod edit;
+pub use edit::{
+    EditContext, EditDestination, EditExpiry, EditSelector, EditValueMode, MAX_EDIT_REQUEST_BYTES,
+};
 
 pub const PADDED_BYTES: usize = 32 * 1024;
 pub const MAX_CREATE_REQUEST_BYTES: usize = 64 * 1024;
@@ -96,11 +101,8 @@ impl SealedUploadOpener {
         crypto_scalarmult_base(&mut public, &private);
         Ok(Self { private, public })
     }
-}
 
-impl<S: SecretStage> UploadOpener<S> for SealedUploadOpener {
-    fn open(&self, sealed_payload: &str, expected: &UploadContext<S>) -> Result<SecretValue> {
-        expected.validate()?;
+    fn open_frame(&self, sealed_payload: &str) -> Result<Zeroizing<Vec<u8>>> {
         if sealed_payload.len() != ENCODED_BYTES {
             return Err(SecretError::Invalid);
         }
@@ -113,7 +115,21 @@ impl<S: SecretStage> UploadOpener<S> for SealedUploadOpener {
         let mut plaintext = Zeroizing::new(vec![0; PADDED_BYTES]);
         crypto_box_seal_open(&mut plaintext, &ciphertext, &self.public, &self.private)
             .map_err(|_| SecretError::Invalid)?;
-        open_padded(&plaintext, expected)
+        Ok(plaintext)
+    }
+}
+
+impl<S: SecretStage> UploadOpener<S> for SealedUploadOpener {
+    fn open(&self, sealed_payload: &str, expected: &UploadContext<S>) -> Result<SecretValue> {
+        expected.validate()?;
+        let plaintext = self.open_frame(sealed_payload)?;
+        let envelope: UploadEnvelope<S> =
+            serde_json::from_slice(frame_json(&plaintext)?).map_err(|_| SecretError::Invalid)?;
+        if envelope.domain != DOMAIN || envelope.version != VERSION || &envelope.context != expected
+        {
+            return Err(SecretError::Invalid);
+        }
+        decode_value(&envelope.value_b64.0)
     }
 }
 
@@ -136,10 +152,7 @@ impl Drop for UploadValue {
     }
 }
 
-fn open_padded<S: SecretStage>(
-    plaintext: &[u8],
-    expected: &UploadContext<S>,
-) -> Result<SecretValue> {
+fn frame_json(plaintext: &[u8]) -> Result<&[u8]> {
     let encoded_len = u32::from_be_bytes(plaintext[..4].try_into().unwrap()) as usize;
     if encoded_len == 0 || encoded_len > PADDED_BYTES - 4 {
         return Err(SecretError::Invalid);
@@ -148,23 +161,21 @@ fn open_padded<S: SecretStage>(
     if plaintext[end..].iter().any(|byte| *byte != 0) {
         return Err(SecretError::Invalid);
     }
-    let envelope: UploadEnvelope<S> =
-        serde_json::from_slice(&plaintext[4..end]).map_err(|_| SecretError::Invalid)?;
-    if envelope.domain != DOMAIN || envelope.version != VERSION || &envelope.context != expected {
+    Ok(&plaintext[4..end])
+}
+
+fn decode_value(value_b64: &str) -> Result<SecretValue> {
+    if value_b64.len() > (super::MAX_VALUE_BYTES * 4).div_ceil(3) {
         return Err(SecretError::Invalid);
     }
-    if envelope.value_b64.0.len() > (super::MAX_VALUE_BYTES * 4).div_ceil(3) {
-        return Err(SecretError::Invalid);
-    }
-    let decoded = Zeroizing::new(
-        BASE64
-            .decode(&envelope.value_b64.0)
-            .map_err(|_| SecretError::Invalid)?,
-    );
+    let mut decoded = Zeroizing::new(Vec::new());
+    BASE64
+        .decode_vec(value_b64, &mut decoded)
+        .map_err(|_| SecretError::Invalid)?;
     if decoded.is_empty() || std::str::from_utf8(&decoded).is_err() {
         return Err(SecretError::Invalid);
     }
-    SecretValue::new(decoded.to_vec())
+    SecretValue::new(std::mem::take(&mut *decoded))
 }
 
 #[cfg(test)]

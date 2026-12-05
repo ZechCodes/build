@@ -68,7 +68,7 @@ test('full-size newline and control values fit the fixed frame', async () => {
 
 
 test('Build package entry preserves every original transport export', () => {
-  assert.deepEqual(Object.keys(publicApi).sort(), [...Object.keys(baselineApi), 'sealSecretUpload'].sort());
+  assert.deepEqual(Object.keys(publicApi).sort(), [...Object.keys(baselineApi), 'sealSecretEdit', 'sealSecretUpload'].sort());
   for (const name of Object.keys(baselineApi)) assert.equal(publicApi[name], baselineApi[name]);
 });
 

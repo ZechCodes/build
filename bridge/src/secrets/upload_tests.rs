@@ -59,13 +59,17 @@ fn open_javascript_context(value: &str, expected: &UploadContext) -> SecretValue
 }
 
 fn seal_javascript(value: &str, context: &Value) -> String {
+    seal_javascript_using(value, context, "secrets-upload.mjs")
+}
+
+fn seal_javascript_using(value: &str, context: &Value, fixture: &str) -> String {
     let mut public = [0; 32];
     crypto_scalarmult_base(&mut public, &[7u8; 32]);
     let input = json!({"deviceTransportPublicKeyB64": BASE64.encode(public), "context": context, "value": value});
     let mut child = Command::new("node")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../transport/js/testing/secrets-upload.mjs"
+        .arg(format!(
+            "{}/../transport/js/testing/{fixture}",
+            env!("CARGO_MANIFEST_DIR")
         ))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -82,6 +86,9 @@ fn seal_javascript(value: &str, context: &Value) -> String {
     assert!(output.status.success(), "JS sealing helper failed");
     String::from_utf8(output.stdout).unwrap()
 }
+
+#[path = "edit_tests.rs"]
+mod edit_tests;
 
 #[test]
 fn javascript_sealing_opens_exact_utf8_value() {

@@ -1,18 +1,19 @@
 // Versioned secret upload plaintext is sealed before any generic RPC adapter.
 const PADDED_BYTES = 32 * 1024;
 const MAX_VALUE_BYTES = 16 * 1024;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-function invalid() { throw new Error('secret_invalid'); }
+export function invalid() { throw new Error('secret_invalid'); }
 
-function objectFields(value, fields) {
+export function objectFields(value, fields) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid();
   const keys = Object.keys(value);
   if (keys.length !== fields.length || keys.some(key => !fields.includes(key))) invalid();
 }
 
-function text(value) {
-  if (typeof value !== 'string' || !value || new TextEncoder().encode(value).length > 128 || value.includes('\0')) invalid();
+export function text(value) {
+  if (typeof value !== 'string' || !value || value.length > 128 || value.includes('\0')) invalid();
+  if (new TextEncoder().encode(value).length > 128) invalid();
 }
 
 function validateGrant(grant) {
@@ -66,10 +67,10 @@ function validateContext(context) {
 }
 
 function encodedValue(sodium, value) {
-  if (typeof value !== 'string') invalid();
+  if (typeof value !== 'string' || !value || value.length > MAX_VALUE_BYTES || value.includes('\0')) invalid();
   const valueBytes = new TextEncoder().encode(value);
   try {
-    if (!valueBytes.length || valueBytes.length > MAX_VALUE_BYTES || value.includes('\0')) invalid();
+    if (valueBytes.length > MAX_VALUE_BYTES) invalid();
     return sodium.to_base64(valueBytes, sodium.base64_variants.ORIGINAL_NO_PADDING);
   } finally {
     sodium.memzero(valueBytes);
@@ -78,10 +79,16 @@ function encodedValue(sodium, value) {
 
 export function sealSecretUploadWithSodium(sodium, { deviceTransportPublicKeyB64, context, value }) {
   validateContext(context);
+  return sealSecretEnvelope(sodium, deviceTransportPublicKeyB64, {
+    domain: 'build.secrets.upload', version: 1, context,
+  }, value);
+}
+
+export function sealSecretEnvelope(sodium, deviceTransportPublicKeyB64, envelope, value) {
   if (typeof deviceTransportPublicKeyB64 !== 'string' || deviceTransportPublicKeyB64.length !== 43) invalid();
   const recipient = sodium.from_base64(deviceTransportPublicKeyB64, sodium.base64_variants.ORIGINAL_NO_PADDING);
   if (recipient.length !== 32) invalid();
-  const encoded = sodium.from_string(JSON.stringify({ domain: 'build.secrets.upload', version: 1, context, value_b64: encodedValue(sodium, value) }));
+  const encoded = sodium.from_string(JSON.stringify({ ...envelope, value_b64: encodedValue(sodium, value) }));
   const padded = new Uint8Array(PADDED_BYTES);
   try {
     if (encoded.length > PADDED_BYTES - 4) invalid();

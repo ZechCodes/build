@@ -167,3 +167,25 @@ enabled bridge entry points.
 | Conflict-safe body and set changes | `taskSecretComposers.test.js` checks the original UTF-8 hash, ordered old IDs, attachment-only removal confirmation, and rebasing a changed set with identical text. `trackerTaskChecklistDom.test.js` covers bridge changes while typing and checks normalized placeholder bytes. |
 | Exact replay and downgrade | `taskSecretComposers.test.js` remounts an uncertain create and comment, compares the complete original RPC payload including its UUID, and checks recovery after a fresh greeting and across a downgrade. An offline submission stays pending until a capable greeting. `taskSecretSupport.test.js` checks actual dispatch and both transport capability gates. |
 | Mixed files, secret-only comments and discard | `taskSecretComposers.test.js` keeps an ordinary file on a secret-bearing create, sends an empty-body comment carrying a secret, and revokes the staged secret on explicit discard after refusal. `taskSecretDrafts.test.js` keeps early empty stage lookups from releasing a queued upload and verifies exact staged revocation recovery. |
+
+## Wire 3.46 release qualification (#1290)
+
+**Scoped score 100/100.** Qualified implementation commit `b74436e1f5d37404becdc1e3ec91841c2078e38c`.
+
+The four companion checklists also qualified at 100/100. The intentional
+private get stdout boundary still applies. The branch uses isolated test
+state and synthetic markers. Live deployment and the serial merge gate are
+separate from this qualification.
+
+| Control | Focused evidence |
+| --- | --- |
+| One release across carriers and agent ingress | `task_secret_release_accepts_authenticated_http_stage_and_create`, `task_secret_release_accepts_task_writes_on_encrypted_web_rtc`, and `task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke`. The initial greeting and public HTTP acceptance tests failed on the closed base as expected. The final `task_secret` filter passed 80 tests, exit 0, including old HTTP/WebRTC admission, MCP downgrade and protected action refusal. Private socket admission and capacity passed 22 tests in `private_agent_stage`, exit 0. |
+| Atomic lifecycle and scoped release | The integrated agent fixture observes one filing, one comment, three acceptances and three bindings, then reads, releases and revokes the three grants. The `task_secret_receipts` target passed 1 tests and the `task_grant_` filter passed 18. Both exited 0. |
+| Incidental bridge artifacts | Fresh, replayed and recovered stdin exchanges, MCP calls and replies, scoped sync, the worker notice, decrypted pushes, SQLite and WAL, and Git objects are swept. The DB/WAL scan includes receipts, sync rows and delivery records. Sealed carrier uploads are checked across reply, DB and WAL. Disposable DB/WAL and Git fixtures and a contaminated JSON payload prove the detectors find injected markers. `secret_leak_sweep` passed 2 additional tests, exit 0, exercising provider prompts and Git history. The focused web-push comment check passed 1 test, exit 0. |
+| Cache, storage and downgrade | `taskSecretDrafts.test.js`, `taskSecretComposers.test.js`, `taskSecretMetadataCache.test.js`, `taskSecretSupport.test.js` and `trackerTaskSecrets.test.js` verify cache-first rendering, exact replay, cross-tab metadata and downgrade refusal. The focused Vitest runs passed 327 and 83 tests, exit 0. Chromium `secretComposerLayout.test.js` passed 3 tests including adding and removing both markers in CacheStorage, exit 0. |
+| Slice 9 contract pins | `api_contract` (80), `http_resource_manifest` (6), `httpManifest.test.js`, `taskMutationFence.test.js`, and SPA and desktop opening compatibility passed, exit 0. The generator verified 173 routes and current OpenAPI. The resource TSV and manifest match the dev baseline. The packaged desktop bytes match the generated manifest, SHA-256 `d7559397ea11269248becadcdf6d08f5d73a098786fea39e3a9e304bb5414b83`. HTTP source coverage passed 24 tests and desktop HTTP passed 23, both exit 0. |
+
+Clippy (`--lib`, warnings denied), the changed-file Rust format check,
+bridge and SPA complexity ratchets, SPA lint and Semgrep passed. Semgrep
+reported zero findings. The branch's Git range is scanned with Gitleaks
+before push.

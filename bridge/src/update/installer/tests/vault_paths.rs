@@ -217,53 +217,64 @@ fn vault_floor_failed_install_restores_a_matching_backup_over_a_corrupt_live_dat
 }
 
 #[test]
-fn vault_floor_rollback_refuses_an_earlier_current_or_backup_generation() {
-    for stale_is_backup in [false, true] {
+fn vault_floor_rollback_admits_the_database_it_will_serve() {
+    for (has_backup, stale_live) in [(false, true), (true, true), (true, false)] {
         let dir = tempfile::tempdir().unwrap();
         let job = paired_job(dir.path());
         let backup = vault_admission::backup_path(&job.tasks_dir, &job.nonce);
-        seed_edited_database(&backup, EDIT_GENERATION);
-        let stale = if stale_is_backup {
-            &backup
-        } else {
-            &job.tasks_dir
-        };
+        if has_backup {
+            seed_edited_database(&backup, EDIT_GENERATION);
+        }
+        let stale = if stale_live { &job.tasks_dir } else { &backup };
         seed_edited_database(stale, EARLIER_GENERATION);
+        let mut actions = Vec::new();
 
-        let error = try_rollback(&job, &job.staged_binary, &backup, &mut |_| {
-            panic!("preflight must precede service changes")
-        })
-        .unwrap_err();
-        assert!(error.contains("database does not match"));
-        assert!(stale.join("build.db").is_file());
+        let result = try_rollback(&job, &job.staged_binary, &backup, &mut |action| {
+            actions.push(action.to_owned());
+            Ok(())
+        });
+        if has_backup && stale_live {
+            result.unwrap();
+            assert_eq!(actions, ["stop", "start"]);
+            assert!(!backup.exists());
+        } else {
+            assert!(result.unwrap_err().contains("database does not match"));
+            assert!(actions.is_empty());
+            assert!(stale.join("build.db").is_file());
+        }
     }
 }
 
 #[test]
-fn vault_floor_rollback_rechecks_current_and_backup_after_stop() {
-    for stale_is_backup in [false, true] {
+fn vault_floor_rollback_rechecks_the_database_it_will_serve_after_stop() {
+    for (has_backup, stale_live) in [(false, true), (true, true), (true, false)] {
         let dir = tempfile::tempdir().unwrap();
         let job = paired_job(dir.path());
         let backup = vault_admission::backup_path(&job.tasks_dir, &job.nonce);
-        seed_edited_database(&backup, EDIT_GENERATION);
-        let stale = if stale_is_backup {
-            &backup
-        } else {
-            &job.tasks_dir
-        };
+        if has_backup {
+            seed_edited_database(&backup, EDIT_GENERATION);
+        }
+        let stale = if stale_live { &job.tasks_dir } else { &backup };
         let live = fs::read(&job.installed_binary).unwrap();
         let mut actions = Vec::new();
 
-        let error = try_rollback(&job, &job.staged_binary, &backup, &mut |action| {
+        let result = try_rollback(&job, &job.staged_binary, &backup, &mut |action| {
             actions.push(action.to_owned());
-            seed_edited_database(stale, EARLIER_GENERATION);
+            if action == "stop" {
+                seed_edited_database(stale, EARLIER_GENERATION);
+            }
             Ok(())
-        })
-        .unwrap_err();
-        assert!(error.contains("database does not match"));
-        assert_eq!(actions, ["stop"]);
-        assert_eq!(fs::read(&job.installed_binary).unwrap(), live);
-        assert!(backup.join("build.db").is_file());
+        });
+        if has_backup && stale_live {
+            result.unwrap();
+            assert_eq!(actions, ["stop", "start"]);
+            assert!(!backup.exists());
+        } else {
+            assert!(result.unwrap_err().contains("database does not match"));
+            assert_eq!(actions, ["stop"]);
+            assert_eq!(fs::read(&job.installed_binary).unwrap(), live);
+            assert!(stale.join("build.db").is_file());
+        }
     }
 }
 

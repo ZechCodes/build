@@ -44,7 +44,7 @@ impl FormatFloor {
         if disk == database || (disk.is_none() && Vault::key_is_absent(state_root)?) {
             return Ok(());
         }
-        Err(SecretError::Unavailable)
+        Err(SecretError::VaultFormatFloor)
     }
 
     fn read_in(directory: &File) -> Result<Option<Self>> {
@@ -74,7 +74,7 @@ impl FormatFloor {
             |row| row.get(0),
         )?;
         if schema < SECRET_VAULT_EDIT_SCHEMA_VERSION {
-            return Err(SecretError::Unavailable);
+            return Err(SecretError::VaultFormatFloor);
         }
         Self::parse(&floor).map(Some)
     }
@@ -87,14 +87,14 @@ impl FormatFloor {
         let (format, generation) = record
             .strip_suffix('\n')
             .and_then(|record| record.split_once('\n'))
-            .ok_or(SecretError::Unavailable)?;
-        let required_format = format.parse().map_err(|_| SecretError::Unavailable)?;
+            .ok_or(SecretError::VaultFormatFloor)?;
+        let required_format = format.parse().map_err(|_| SecretError::VaultFormatFloor)?;
         if !(LEGACY_BLOBS..=SUPPORTED_FORMAT).contains(&required_format) {
-            return Err(SecretError::Unavailable);
+            return Err(SecretError::VaultFormatFloor);
         }
-        let uuid = Uuid::parse_str(generation).map_err(|_| SecretError::Unavailable)?;
+        let uuid = Uuid::parse_str(generation).map_err(|_| SecretError::VaultFormatFloor)?;
         if uuid.to_string() != generation {
-            return Err(SecretError::Unavailable);
+            return Err(SecretError::VaultFormatFloor);
         }
         Ok(Self {
             required_format,

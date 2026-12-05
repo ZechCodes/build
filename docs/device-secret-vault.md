@@ -129,12 +129,15 @@ version requires format 2, which remains required after those versions are
 retired. The bridge can commit such an edit only after the version-aware release
 and cleanup code raises the supported format. A floor-aware bridge with the
 legacy reader refuses format 2 before opening the vault.
+Startup logs a floor admission refusal with the bridge's supported format.
 
 The production updater checks its staged and rollback binaries for vault
 format support before stopping the service. It checks the task-store target
 and rollback backup for vault overlap or embedded vault entries, and verifies
-the database generation before copying or restoring the task tree. The helper
-rechecks after stopping the service and before moving any state. Vault edits
+the database generation before copying or restoring the task tree. Rollback
+checks the retained database when a backup exists, or the live database when
+it will be reused. The helper rechecks after stopping the service and before
+moving any state. Vault edits
 stay unavailable while an update is active, including probation. A refused
 rollback keeps its recovery inputs for forward repair.
 

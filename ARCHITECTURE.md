@@ -4838,7 +4838,8 @@ binary, whose explicit release-replacement behavior below is unchanged.
   new one on probation, and rolls back if it fails. The helper checks the live
   and backup task trees against the device vault. When a vault format floor is
   present it verifies the selected binaries' support and the database edit
-  generation. It rechecks admission after stopping the service and before
+  generation. Rollback verifies the database it will serve, using the retained
+  backup when present. It rechecks admission after stopping the service and before
   copying or restoring state. Edits cannot advance the floor during a pending
   update. The SPA reads the status
   through the `bridge.update_status` push and the verbs in

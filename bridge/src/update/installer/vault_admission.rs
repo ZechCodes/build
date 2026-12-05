@@ -51,13 +51,8 @@ pub(super) fn rollback(job: &Job, previous: &Path, backup: &Path) -> Result<bool
     let has_backup = backup_exists(backup)?;
     if let Some(floor) = read_floor(&job.home)? {
         binary_support(previous, floor)?;
-        let live_database = check_database(&job.tasks_dir, floor)?;
-        let paired = if has_backup {
-            check_database(backup, floor)?
-        } else {
-            live_database
-        };
-        if !paired {
+        let restore_dir = if has_backup { backup } else { &job.tasks_dir };
+        if !check_database(restore_dir, floor)? {
             return Err("edited device vault is missing its rollback database".into());
         }
     }

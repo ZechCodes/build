@@ -196,3 +196,50 @@ fn v3_release_and_sweep_retire_expired_versions_that_fail_authentication() {
         assert!(matches!(f.release(&id), Err(SecretError::Expired)));
     }
 }
+
+#[test]
+fn v3_publication_shares_the_full_transaction_with_vault_admission_and_expiry() {
+    let f = Fixture::new();
+    let id = f.secret(project(&f.caller), Some(60)).context.id;
+    let floor_path = f._dir.path().join("secrets/format-floor");
+    let active_update = f._dir.path().join("updates/active.json");
+    std::fs::create_dir(active_update.parent().unwrap()).unwrap();
+    std::fs::write(&active_update, b"synthetic update fixture").unwrap();
+
+    let denied = prepare_edit(&f, &id, 2, Some(1060)).unwrap();
+    let rejection = denied.publish(|tx, physical| {
+        let synchronous: i64 = tx.pragma_query_value(None, "synchronous", |row| row.get(0))?;
+        assert_eq!(synchronous, 2);
+        rotate_in(tx, &id, physical, Some(1060))
+    });
+    assert!(
+        rejection.is_err(),
+        "publication must be refused during update probation"
+    );
+    assert!(!floor_path.exists());
+    assert_eq!(f.release(&id).unwrap().as_bytes(), b"synthetic-value-only");
+
+    std::fs::remove_file(active_update).unwrap();
+    edit(&f, &id, 2, Some(1060)).unwrap();
+    let floor = std::fs::read_to_string(&floor_path).unwrap();
+    assert_eq!(floor.lines().next(), Some("2"));
+    let database_floor: String = f
+        .store
+        .writer_for_test()
+        .query_row(
+            "SELECT value FROM meta WHERE key='secret_vault_format_floor'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(floor, database_floor);
+
+    let expires = prepare_edit(&f, &id, 3, None).unwrap();
+    f.set_time(1000, 60);
+    assert!(matches!(
+        expires.publish::<()>(|_, _| panic!("expired source reached the writer")),
+        Err(SecretError::Expired)
+    ));
+    assert!(matches!(f.release(&id), Err(SecretError::Expired)));
+    assert_eq!(std::fs::read_to_string(&floor_path).unwrap(), floor);
+}

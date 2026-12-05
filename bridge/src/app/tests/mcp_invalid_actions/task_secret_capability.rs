@@ -42,6 +42,7 @@ const LIST_TOOLS: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
 const CALL_PROBE: &str =
     r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"task_secret_probe"}}"#;
 const CALL_SECRET_CREATE: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"Closed task","secret_ids":["sec_00000000-0000-0000-0000-000000000001"],"draft_id":"00000000-0000-0000-0000-000000000002","operation_id":"00000000-0000-0000-0000-000000000003"}}}"#;
+const CALL_ATTACH: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"attach_task_secrets","arguments":{"task_id":"task-fixture","secret_ids":["sec_00000000-0000-0000-0000-000000000001"],"expected_secret_ids":[],"draft_id":"00000000-0000-0000-0000-000000000002","operation_id":"00000000-0000-0000-0000-000000000003"}}}"#;
 const CALL_ORDINARY: &str = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_topic","arguments":{"topic":"Ordinary topic call"}}}"#;
 
 fn probe(agent: &str) -> Value {
@@ -90,14 +91,13 @@ async fn task_secret_mcp_router_denied_on_discovery_and_raw_call() {
         answer_with_policy(&state, probe(&agent)).await,
         Some(unavailable())
     );
-    let action = DoneServer::new(&agent)
-        .handle_message(CALL_SECRET_CREATE)
-        .action
-        .unwrap();
-    assert_eq!(
-        answer_with_policy(&state, frame(&agent, json!({"request": action}))).await,
-        Some(unavailable()),
-    );
+    for call in [CALL_SECRET_CREATE, CALL_ATTACH] {
+        let action = DoneServer::new(&agent).handle_message(call).action.unwrap();
+        assert_eq!(
+            answer_with_policy(&state, frame(&agent, json!({"request": action}))).await,
+            Some(unavailable()),
+        );
+    }
 }
 
 #[tokio::test]
@@ -236,7 +236,8 @@ fn assert_capable_inventory(reply: &Value, agent: &str) {
     )
     .unwrap();
     let legacy = ordinary["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), legacy.len());
+    assert_eq!(tools.len(), legacy.len() + 1);
+    assert_eq!(tools.pop().unwrap()["name"], "attach_task_secrets");
     for (tool, expected) in tools.iter_mut().zip(legacy) {
         assert_eq!(tool["name"], expected["name"]);
         if matches!(tool["name"].as_str(), Some("create_task" | "comment_task")) {
@@ -293,7 +294,7 @@ async fn task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
         &state,
         &agent,
         &[true, false, false],
-        &[LIST_TOOLS, CALL_SECRET_CREATE, CALL_ORDINARY],
+        &[LIST_TOOLS, CALL_ATTACH, CALL_ORDINARY],
     )
     .await;
     assert_eq!(replies.len(), 3);
@@ -311,7 +312,7 @@ async fn task_secret_mcp_daemon_rechecks_when_downgrade_follows_invocation_disco
         &state,
         &agent,
         &[true, true, false],
-        &[LIST_TOOLS, CALL_PROBE],
+        &[LIST_TOOLS, CALL_ATTACH],
     )
     .await;
     assert_eq!(replies.len(), 2);
@@ -411,7 +412,7 @@ async fn task_secret_mcp_stdio_router_keeps_legacy_tools_without_a_probe() {
     let replies = run_stdio(
         "/missing-mcp-test-socket".into(),
         agent.clone(),
-        &[LIST_TOOLS, CALL_PROBE],
+        &[LIST_TOOLS, CALL_ATTACH],
     )
     .await;
     assert_eq!(replies.len(), 2);

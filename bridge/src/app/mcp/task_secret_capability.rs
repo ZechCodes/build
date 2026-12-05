@@ -97,8 +97,17 @@ pub(super) fn prepare_write(
     action: BridgeAction,
     session: Option<AuthorizedTaskSession>,
 ) -> Result<(BridgeAction, Option<crate::store::TaskSecretRequest>), String> {
-    use crate::store::{TaskSecretMethod, TaskSecretRequest};
+    use crate::store::TaskSecretMethod;
     let (method, write) = match action {
+        BridgeAction::TrackerAttachTaskSecrets(mut attach) => {
+            attach.normalize()?;
+            let params = serde_json::to_value(&attach).expect("task secret append serializes");
+            let request = agent_request(app, session, TaskSecretMethod::Attach, params)?;
+            return Ok((
+                BridgeAction::TrackerAttachTaskSecrets(attach),
+                Some(request),
+            ));
+        }
         BridgeAction::TrackerCreateTaskWithSecrets(write) => (TaskSecretMethod::Create, write),
         BridgeAction::TrackerCommentTaskWithSecrets(write) => (TaskSecretMethod::Comment, write),
         action => return Ok((action, None)),
@@ -113,6 +122,16 @@ pub(super) fn prepare_write(
         params["task_id"] = json!(task_id);
     }
 
+    let request = agent_request(app, session, method, params)?;
+    Ok((*write.mutation, Some(request)))
+}
+
+fn agent_request(
+    app: &AppState,
+    session: Option<AuthorizedTaskSession>,
+    method: crate::store::TaskSecretMethod,
+    params: Value,
+) -> Result<crate::store::TaskSecretRequest, String> {
     let session = session.ok_or(UNAUTHORIZED)?;
     app.refuse_deleting_address(&session.issued.owner)
         .map_err(|_| UNAUTHORIZED)?;
@@ -134,9 +153,8 @@ pub(super) fn prepare_write(
                 && authority.stage_project_key(&principal).as_ref() == Some(&key)
         }
     };
-    let request = TaskSecretRequest::new_agent(principal, current, key, method, params)
-        .map_err(|error| error.to_string())?;
-    Ok((*write.mutation, Some(request)))
+    crate::store::TaskSecretRequest::new_agent(principal, current, key, method, params)
+        .map_err(|error| error.to_string())
 }
 
 fn write_target(

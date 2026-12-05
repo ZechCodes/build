@@ -434,6 +434,7 @@ pub enum BridgeAction {
     },
     TrackerCreateTaskWithSecrets(task_secret::Write),
     TrackerCommentTaskWithSecrets(task_secret::Write),
+    TrackerAttachTaskSecrets(task_secret::Attach),
     /// Say something on one, with typed references fenced by what it is about.
     TrackerCommentTask {
         task_id: String,
@@ -644,6 +645,7 @@ impl BridgeAction {
             BridgeAction::TrackerCommentTask { .. }
             | BridgeAction::TrackerCommentTaskWithSecrets(_) => "comment_task",
             BridgeAction::TrackerReviewCommentTask { .. } => "comment_task",
+            BridgeAction::TrackerAttachTaskSecrets(_) => task_secret::ATTACH_TOOL,
             BridgeAction::TrackerAssignTask { .. } => "assign_task",
             BridgeAction::TrackerMoveTask { .. } => "move_task",
             BridgeAction::TrackerLabelTask { .. } => "label_task",
@@ -736,6 +738,7 @@ impl BridgeAction {
             | BridgeAction::TrackerCommentTask { .. }
             | BridgeAction::TrackerCreateTaskWithSecrets(_)
             | BridgeAction::TrackerCommentTaskWithSecrets(_)
+            | BridgeAction::TrackerAttachTaskSecrets(_)
             | BridgeAction::TrackerReviewCommentTask { .. }
             | BridgeAction::TrackerAssignTask { .. }
             | BridgeAction::TrackerMoveTask { .. }
@@ -764,7 +767,9 @@ impl BridgeAction {
     /// Only typed task-secret mutations use the live capability gate.
     pub(crate) fn requires_task_secret_attachments(&self) -> bool {
         match self {
-            Self::TrackerCreateTaskWithSecrets(_) | Self::TrackerCommentTaskWithSecrets(_) => true,
+            Self::TrackerCreateTaskWithSecrets(_)
+            | Self::TrackerCommentTaskWithSecrets(_)
+            | Self::TrackerAttachTaskSecrets(_) => true,
             Self::TrackerWithWaitingOn { wrapped, .. } => {
                 wrapped.requires_task_secret_attachments()
             }
@@ -1623,6 +1628,10 @@ impl DoneServer {
         };
         if task_secret_attachments && self.surface.supports_task_secret_attachments() {
             task_secret::extend_tools(&mut tools);
+            tools
+                .as_array_mut()
+                .expect("tools are an array")
+                .push(task_secret::attach_tool());
         }
         tools
     }
@@ -1986,8 +1995,9 @@ impl DoneServer {
                 },
             );
         }
-        if matches!(name, "create_task" | "comment_task")
-            && legacy_task_secret_refusal(params.and_then(|p| p.get("arguments"))).is_some()
+        if name == task_secret::ATTACH_TOOL
+            || (matches!(name, "create_task" | "comment_task")
+                && legacy_task_secret_refusal(params.and_then(|p| p.get("arguments"))).is_some())
         {
             return task_secret::handle_call(id, self.surface, name, params);
         }
@@ -3767,6 +3777,130 @@ mod tests {
     ];
 
     #[test]
+    fn task_secret_mcp_attach_contract() {
+        let name = "attach_task_secrets";
+        let required = json!([
+            "task_id",
+            "secret_ids",
+            "expected_secret_ids",
+            "draft_id",
+            "operation_id"
+        ]);
+        for server in [server(), project()] {
+            let legacy = server.tools_for_session(false);
+            let capable = server.tools_for_session(true);
+            let legacy = legacy.as_array().unwrap();
+            let capable = capable.as_array().unwrap();
+            assert_eq!(capable.len(), legacy.len() + 1);
+            let task_tools = &capable[capable.len() - 27..];
+            for (tool, expected) in task_tools.iter().zip(TASK_TOOLS) {
+                assert_eq!(tool["name"], expected);
+            }
+            let tool = &task_tools[26];
+            assert_eq!(tool["name"], name);
+            let description = tool["description"].as_str().unwrap();
+            for text in ["secrets stage-task", "target body", "preserves", "order"] {
+                assert!(description.contains(text), "{description}");
+            }
+            let schema = &tool["inputSchema"];
+            let props = schema["properties"].as_object().unwrap();
+            assert_eq!(schema["required"], required);
+            assert_eq!(props.len(), 5);
+            assert_eq!(schema["additionalProperties"], false);
+            assert_eq!(props["secret_ids"]["minItems"], 1);
+            assert_eq!(props["secret_ids"]["maxItems"], 10);
+            assert_eq!(props["expected_secret_ids"]["minItems"], 0);
+            assert_eq!(props["expected_secret_ids"]["maxItems"], 10);
+            for key in ["secret_ids", "expected_secret_ids"] {
+                assert_eq!(props[key]["uniqueItems"], true);
+            }
+            for key in ["draft_id", "operation_id"] {
+                assert_eq!(props[key]["format"], "uuid");
+            }
+        }
+        let router = router();
+        assert_eq!(
+            router.tools_for_session(true),
+            router.tools_for_session(false)
+        );
+        assert!(!router.tools_for_session(true).to_string().contains(name));
+    }
+
+    #[test]
+    fn task_secret_mcp_attach_action_and_parser() {
+        let args = json!({
+            "task_id": "task-fixture",
+            "secret_ids": ["sec_00000000-0000-0000-0000-000000000001"],
+            "expected_secret_ids": ["sec_00000000-0000-0000-0000-000000000004"],
+            "draft_id": "00000000-0000-0000-0000-000000000002",
+            "operation_id": "00000000-0000-0000-0000-000000000003",
+        });
+        let call = |arguments: &Value| {
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":"attach_task_secrets","arguments":arguments}})
+            .to_string()
+        };
+        for server in [server(), project()] {
+            let action = server.handle_message(&call(&args)).action.unwrap();
+            assert_eq!(action.tool_name(), "attach_task_secrets");
+            assert_eq!(
+                action.surfaces(),
+                &[McpSurface::Coding, McpSurface::Project]
+            );
+            assert!(action.requires_task_secret_attachments());
+            let wire = serde_json::to_value(&action).unwrap();
+            assert_eq!(wire["action"], "tracker_attach_task_secrets");
+            assert_eq!(
+                serde_json::from_value::<BridgeAction>(wire).unwrap(),
+                action
+            );
+        }
+        assert!(router().handle_message(&call(&args)).action.is_none());
+
+        for key in args.as_object().unwrap().keys() {
+            let mut invalid = args.clone();
+            invalid.as_object_mut().unwrap().remove(key);
+            assert!(
+                project().handle_message(&call(&invalid)).action.is_none(),
+                "{key}"
+            );
+        }
+        for (key, value) in [
+            ("secret_ids", json!([])),
+            ("secret_ids", json!(["noncanonical"])),
+            ("expected_secret_ids", json!(["noncanonical"])),
+            (
+                "expected_secret_ids",
+                json!([
+                    args["expected_secret_ids"][0],
+                    args["expected_secret_ids"][0]
+                ]),
+            ),
+            ("draft_id", json!("noncanonical")),
+            ("body", json!("replacement")),
+            ("expected_body_hash", json!("forged")),
+            ("remove_secret_ids", json!([])),
+            ("revoke", json!(true)),
+            ("actor", json!({"kind":"user"})),
+            ("project_id", json!("forged-project")),
+            ("value", json!("synthetic input")),
+        ] {
+            let mut invalid = args.clone();
+            invalid[key] = value;
+            assert!(
+                project().handle_message(&call(&invalid)).action.is_none(),
+                "{key}"
+            );
+        }
+        let mut empty_body_refs = args;
+        empty_body_refs["expected_secret_ids"] = json!([]);
+        assert!(project()
+            .handle_message(&call(&empty_body_refs))
+            .action
+            .is_some());
+    }
+
+    #[test]
     fn task_secret_mcp_create_comment_contract() {
         let router = router();
         assert_eq!(
@@ -3785,7 +3919,9 @@ mod tests {
                     .map(|tool| tool["name"].as_str().unwrap().to_owned())
                     .collect::<Vec<_>>()
             };
-            assert_eq!(names(&legacy), names(&capable));
+            let mut all_names = names(&legacy);
+            all_names.push("attach_task_secrets".into());
+            assert_eq!(names(&capable), all_names);
             for (name, target, required) in [
                 ("create_task", "new_body", json!(["title"])),
                 ("comment_task", "comment", json!(["task_id"])),

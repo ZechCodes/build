@@ -16,7 +16,7 @@ facts surviving the denial cap and retention cleanup.
 
 | # | Control | Targeted evidence |
 |---|---|---|
-| 1 | Public uploads and thread secret binding require an authenticated device-user opening. HTTP and WebRTC share admission. The task-only agent exception accepts references on create and comment through a live, verified Coding or Project MCP session. Each stage must belong to that caller, project, generation, draft and target. | Device-user and thread coverage in `app::secret_wire` and `secret_posts`. Task-agent checks in the A3 section below. |
+| 1 | Public uploads and thread secret binding require an authenticated device-user opening. HTTP and WebRTC share admission. The task-only agent exception accepts staged references on create, comment and body append through a live, verified Coding or Project MCP session. Each stage must belong to that caller, project, generation, draft and target. | Device-user and thread coverage in `app::secret_wire` and `secret_posts`. Task-agent checks in the A3 and A4 sections below. |
 | 2 | Upload uses existing sealed boxes, explicit domain/version and fixed 32 KiB padding; all context including grant is compared; requests cap at 64 KiB. | `secrets::upload`, JS sealing interoperability and tamper tests. |
 | 3 | Plaintext/ciphertext envelopes never enter history, generic write persistence, cache or push. Public DTO is allowlisted. | staging SQL fault tests, API fixtures and metadata allowlist assertions. |
 | 4 | Same request/exact sealed bytes reconciles after timeout/restart; changed content conflicts; upload/decrypt shares four-job bound. | `secrets::lifecycle::staging`, request-ID lookup tests. |
@@ -190,6 +190,21 @@ switch withholds the fields and refuses their typed actions.
 | Only Coding and Project can use the typed actions, which map to the two existing tool names. Legacy inventories and calls still work, including after a downgrade. | `every_surface_advertises_its_exact_tool_inventory`, `task_secret_mcp_create_comment_contract`, `task_secret_mcp_actions_pin_names_surfaces_and_strict_arguments`, `task_secret_mcp_stdio_discovers_and_invokes_on_both_working_surfaces`, `task_secret_mcp_router_denied_on_discovery_and_raw_call`, `task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade`, `task_secret_comment_mcp_rejects_markers_before_legacy_dispatch`. |
 | The MCP session and committed membership determine authority. Create and comment accept only stages for the caller and exact draft and destination. Deferred comment settlement checks the captured session and saved generation again. | `task_secret_mcp_receipts_isolate_coordinator_and_worker_and_refuse_foreign_drafts`, `task_secret_mcp_deferred_comment_rechecks_mcp_rotation_and_saved_generation`. |
 | An accepted binding, tracker row, attacher audit and receipt land together. Replay returns the original IDs and descriptors and an operation UUID is private to its creator namespace. Notices identify the comment without carrying credential data. | `task_secret_mcp_create_comment_replay_uses_original_ids_and_authentic_audit` exercises the closed gate, real stdio/socket and receipt rollback. The coordinator and worker test verifies separate receipts and inspects the emitted notice. |
+
+## Agent task body append (#1294, slice A4)
+
+**Scoped score 100/100.** The tests-only `task_secret_mcp_attach` run against
+`aca589553` failed all five new unit tests at discovery or parsing. With the
+implementation, the focused `task_secret` run passed 78 tests, and the
+`task_secret_mcp` and `task_secret_receipts` integration targets passed both
+tests. The production-mode adapter test checks the same live capability gate
+that protects ordinary builds.
+
+| Control | Targeted evidence |
+|---|---|
+| An authenticated, capable Coding or Project session can discover and invoke `attach_task_secrets`. The 26 legacy task tools and 27 capable tools are pinned. Router and downgraded sessions receive a fixed refusal, including on a raw daemon call. | `task_secret_mcp_attach_contract`, `every_surface_advertises_its_exact_tool_inventory`, `task_secret_mcp_router_denied_on_discovery_and_raw_call`, the cached and per-call downgrade tests, and `task_secret_mcp_attach_production_adapter_requires_live_capability`. |
+| All five fields are required. The additions list is nonempty and reference-only. The parser and raw daemon action reject caller selectors, body fields and removal fields. | `task_secret_mcp_attach_action_and_parser`, `task_secret_mcp_attach_refuses_stale_refs_foreign_tasks_and_forged_actions_atomically`. |
+| The FULL writer compares the observed order, preserves all existing descriptors and the saved body, and advances the task revision. A failed receipt rolls back the append and audit. Exact replay returns the frozen result, including after a later edit or append. | `task_secret_mcp_attach_preserves_concurrent_text_and_replays_frozen_acceptance`, `task_secret_mcp_attach_refuses_stale_refs_foreign_tasks_and_forged_actions_atomically`. |
 
 ## Device-user task-stage admission (#1280, slice 4a)
 

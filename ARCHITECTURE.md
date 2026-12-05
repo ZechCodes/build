@@ -99,6 +99,7 @@ the relay binary `bridge/src/bin/relay.rs`.
 | `pair` | device-initiated pairing: prints a code, the short fingerprint and an approve link (`<web>/app/#/pair/<code>`), all within 80 columns, and waits for approval in Build (`bridge/src/pairing.rs`); an identity stored as approved that the api's status answer reports `revoked` or `unknown` (or, from an older api, just not approved) is renamed to `identity.json.retired-<device id>` and a new identity is paired in its place, when that answer comes from the api that approved it (`approved_by` in the identity file, recorded only when a pairing through that api completes, else the default api; urls compared by scheme, host and effective port) or `pair --retire` says so; another api's answer ends `pair` with the identity untouched and exit status 3, which `install.sh` answers with `pair --retire` |
 | `install-service` / `uninstall-service` | systemd user unit or launchd agent (`bridge/src/service/`); both gate on the same status answer as `pair`, and uninstalling keeps the identity file and says so |
 | `update-helper` | the detached self-update helper (`bridge/src/update/installer.rs`) |
+| `--vault-format` | reports the highest supported vault format for updater admission without opening device state |
 | `provision`, `backup` | print an identity bundle; online SQLite backup |
 | `--version` | prints the version |
 
@@ -1476,15 +1477,15 @@ and its controls are
   their tables: `migrate_agents_to_v6` in `bridge/src/store/entities.rs` and
   `ensure_operation_receipt_columns` in `bridge/src/store/operations.rs`. The
   store refuses to open a newer schema before applying pragmas or DDL. The
-  current schema is 31 (vault allocation accounting and successor audit).
+  normal startup schema is 31 (vault allocation accounting and successor audit).
+  The first vault edit publishes a separate schema version to fence earlier readers.
   Schema 30 added secret edit metadata, receipts and audit. Schema 29
   added task-secret stage and owner storage. Schema 28 added secret-bearing
   task write receipts. Schema 27 added environment secret grants
   and config-owned membership projections. Schema 26’s
   creation write-ahead effect-evidence migration marks
   older pending creation records without proof as unknown. Binaries supporting
-  a schema below 31 refuse this store before startup writes. Restoring only an
-  older config does not cross that boundary.
+  an older schema refuse the newer store before startup writes.
   Task-summary initialization and its
   completion marker run during Store startup before the writer and read pool are
   published. Concurrent normal daemon opens of the same store are unsupported;
@@ -1698,7 +1699,11 @@ secret record's retention: permanent tombstones retain them, and deleting a
 tombstone deletes its lifecycle rows atomically.
 
 The private `secrets/` directory contains a dedicated key and AES-256-GCM blobs.
-Build backups contain metadata only; migration excludes source vaults and
+The secret edit writer syncs a format floor in that directory before committing
+the edit and a matching database generation in a FULL SQLite transaction. Vault
+startup checks the pair before key recovery, value access or sweeping.
+Build backups contain metadata only and exclude all ciphertext versions and
+the format floor. Migration excludes source vaults and
 refuses a target with a vault, including forced rollback backups. Configuration,
 restored project/workspace layouts and dynamic source admission are checked
 against the vault. New overlapping sources are refused; a persisted overlap
@@ -4828,7 +4833,12 @@ binary, whose explicit release-replacement behavior below is unchanged.
 - `bridge/src/update/`: `UpdateService` (`service.rs`) checks the public releases
   repo (`release.rs`) and verifies the signed `SHA256SUMS`. `installer.rs` runs a
   detached helper (via `systemd-run` on Linux) that swaps the binary, watches the
-  new one on probation, and rolls back if it fails. The SPA reads the status
+  new one on probation, and rolls back if it fails. The helper checks the live
+  and backup task trees against the device vault. When a vault format floor is
+  present it verifies the selected binaries' support and the database edit
+  generation. It rechecks admission after stopping the service and before
+  copying or restoring state. Edits cannot advance the floor during a pending
+  update. The SPA reads the status
   through the `bridge.update_status` push and the verbs in
   `bridge/src/api/v1/updates.rs`.
 - A release build checks once a day. A development build (`provenance.rs`:

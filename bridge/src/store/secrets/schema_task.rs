@@ -1,5 +1,5 @@
 //! The schema-29 rebuild keeps legacy context bytes and operation strings intact.
-use super::{copy_audit_and_preserve_sequence, ensure_lifecycle_retention, SCHEMA};
+use super::{copy_audit_and_preserve_sequence, ensure_lifecycle_retention, AUDIT_COLUMNS, SCHEMA};
 use crate::store::secrets::records;
 use rusqlite::{Connection, OptionalExtension};
 
@@ -143,7 +143,7 @@ CREATE INDEX IF NOT EXISTS secret_audit_task_project
 CREATE TRIGGER IF NOT EXISTS secret_task_stage_immutable
 BEFORE UPDATE OF stage_kind,stage_project_id,stage_target,stage_task_id,stage_draft_id,
     device_id,creator,origin,creator_kind,creator_agent_id,creator_generation,creator_incarnation,
-    upload_digest,upload_request_id,grant_project_id,ttl_seconds,name,id
+    upload_digest,upload_request_id,grant_project_id,name,id
 ON secret_records WHEN OLD.stage_kind='task' OR NEW.stage_kind='task'
 BEGIN SELECT RAISE(ABORT,'immutable task secret stage'); END;
 
@@ -245,11 +245,7 @@ pub(super) fn drop_owner_insert(connection: &Connection) -> rusqlite::Result<()>
 fn rebuild_tables(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch("DROP TRIGGER IF EXISTS secret_records_prune_lifecycle_audit;")?;
     if !has_column(connection, "secret_records", "stage_kind")? {
-        connection.execute_batch(
-            "DROP TRIGGER IF EXISTS secret_final_bindings_thread_insert;
-             DROP TRIGGER IF EXISTS secret_final_bindings_thread_update;",
-        )?;
-        drop_owner_insert(connection)?;
+        drop_record_references(connection)?;
         rebuild(connection, "secret_records", RECORDS, records::COLUMNS)?;
     }
     if !has_column(connection, "secret_bindings", "kind")? {
@@ -262,11 +258,37 @@ fn rebuild_tables(connection: &Connection) -> rusqlite::Result<()> {
     }
     if !has_column(connection, "secret_audit", "stage_kind")? {
         connection.execute_batch(AUDIT)?;
-        copy_audit_and_preserve_sequence(connection)?;
+        copy_audit_and_preserve_sequence(connection, AUDIT_COLUMNS)?;
     }
     connection.execute_batch(&SCHEMA)?;
     ensure_lifecycle_retention(connection)?;
+    install_owners(connection)?;
+    connection.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS secret_task_stage_ttl_immutable
+         BEFORE UPDATE OF ttl_seconds ON secret_records WHEN OLD.stage_kind='task'
+         BEGIN SELECT RAISE(ABORT,'immutable task secret stage TTL'); END;",
+    )?;
+    validate_binding_references(connection)
+}
+
+pub(super) fn install_owners(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(OWNERS)?;
+    ensure_owner_insert(connection)?;
+    connection.execute_batch(OWNER_ORDINALS)
+}
+
+pub(super) fn drop_record_references(connection: &Connection) -> rusqlite::Result<()> {
+    // SQLite checks all triggers on rename. On a fresh store sync installs
+    // device_project_ids after the vault migrations publish their tables.
+    connection.execute_batch(
+        "DROP TRIGGER IF EXISTS secret_final_bindings_thread_insert;
+         DROP TRIGGER IF EXISTS secret_final_bindings_thread_update;
+         DROP TRIGGER IF EXISTS secret_task_bindings_project_guard;",
+    )?;
+    drop_owner_insert(connection)
+}
+
+pub(super) fn validate_binding_references(connection: &Connection) -> rusqlite::Result<()> {
     for table in ["secret_final_bindings", "secret_task_bindings"] {
         let invalid: Option<i64> = connection
             .query_row(
@@ -295,7 +317,12 @@ pub(super) fn has_column(
 }
 
 // Table names and column lists are static, old columns copied by name.
-fn rebuild(connection: &Connection, table: &str, ddl: &str, columns: &str) -> rusqlite::Result<()> {
+pub(super) fn rebuild(
+    connection: &Connection,
+    table: &str,
+    ddl: &str,
+    columns: &str,
+) -> rusqlite::Result<()> {
     connection.execute_batch(ddl)?;
     connection.execute_batch(&format!(
         "INSERT INTO {table}_next ({columns}) SELECT {columns} FROM {table};

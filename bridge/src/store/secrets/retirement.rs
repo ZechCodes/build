@@ -6,24 +6,40 @@ pub(in crate::store) fn retire_conversation_in(
     tx: &Transaction<'_>,
     conversation: &str,
 ) -> Result<Vec<SecretRecord>> {
-    let ids = ids(tx, "SELECT id FROM secret_records WHERE grant_scope='agent' AND (grant_conversation_id=?1 OR id IN (SELECT secret_id FROM secret_final_bindings WHERE conversation_id=?1)) AND revoked_at IS NULL", [conversation])?;
-    retire(tx, ids)
+    retire(
+        tx,
+        "grant_scope='agent' AND (grant_conversation_id=?1
+            OR id IN (SELECT secret_id FROM secret_final_bindings WHERE conversation_id=?1))",
+        conversation,
+    )
 }
 
 pub(in crate::store) fn retire_agent_in(
     tx: &Transaction<'_>,
     agent: &str,
 ) -> Result<Vec<SecretRecord>> {
-    let ids = ids(tx, "SELECT id FROM secret_records WHERE grant_scope='agent' AND (grant_agent_id=?1 OR grant_conversation_id=?1 OR id IN (SELECT secret_id FROM secret_final_bindings WHERE agent_id=?1 OR conversation_id=?1)) AND revoked_at IS NULL", [agent])?;
-    retire(tx, ids)
+    retire(
+        tx,
+        "grant_scope='agent' AND (grant_agent_id=?1 OR grant_conversation_id=?1
+            OR id IN (SELECT secret_id FROM secret_final_bindings WHERE agent_id=?1 OR conversation_id=?1))",
+        agent,
+    )
 }
 
 pub(in crate::store) fn retire_owner_in(
     tx: &Transaction<'_>,
     owner: &str,
 ) -> Result<Vec<SecretRecord>> {
-    let ids = ids(tx, "SELECT id FROM secret_records WHERE grant_scope='agent' AND (grant_agent_id IN (SELECT id FROM agents WHERE owner_id=?1) OR grant_conversation_id IN (SELECT id FROM agents WHERE owner_id=?1) OR id IN (SELECT secret_id FROM secret_final_bindings WHERE owner_id=?1 OR agent_id IN (SELECT id FROM agents WHERE owner_id=?1) OR conversation_id IN (SELECT id FROM agents WHERE owner_id=?1))) AND revoked_at IS NULL", [owner])?;
-    retire(tx, ids)
+    retire(
+        tx,
+        "grant_scope='agent' AND ((stage_kind='settings_move' AND agent_owner_id=?1)
+        OR grant_agent_id IN (SELECT id FROM agents WHERE owner_id=?1)
+        OR grant_conversation_id IN (SELECT id FROM agents WHERE owner_id=?1)
+        OR id IN (SELECT secret_id FROM secret_final_bindings WHERE owner_id=?1
+            OR agent_id IN (SELECT id FROM agents WHERE owner_id=?1)
+            OR conversation_id IN (SELECT id FROM agents WHERE owner_id=?1)))",
+        owner,
+    )
 }
 
 pub(crate) enum ProjectTaskRetirement {
@@ -36,8 +52,12 @@ pub(in crate::store) fn retire_project_in(
     project: &str,
     task_retirement: ProjectTaskRetirement,
 ) -> Result<(Vec<SecretRecord>, Vec<TaskSecretRecord>)> {
-    let thread_ids = ids(tx, "SELECT id FROM secret_records WHERE stage_kind='thread' AND grant_scope='project' AND grant_project_id=?1 AND revoked_at IS NULL", [project])?;
-    let mut threads = retire(tx, thread_ids)?;
+    let mut threads = retire(tx, "grant_scope='project' AND grant_project_id=?1", project)?;
+    threads.extend(retire(
+        tx,
+        "grant_scope='agent' AND agent_project_id=?1 AND stage_kind='settings_move'",
+        project,
+    )?);
     threads.extend(retire_owner_in(tx, project)?);
     // Bound grants retire with their history when that history is being deleted.
     let task_ids = ids(
@@ -108,20 +128,47 @@ fn ids(tx: &Transaction<'_>, sql: &str, values: impl rusqlite::Params) -> Result
     Ok(ids)
 }
 
-fn retire(tx: &Transaction<'_>, ids: Vec<String>) -> Result<Vec<SecretRecord>> {
-    if ids.is_empty() {
+/// Entity retirement is local to the store and uses canonical effective
+/// grants. Carry the selected device with each ID through the write and audit.
+/// Only legacy thread records have a representation in the existing change observer.
+fn retire(tx: &Transaction<'_>, predicate: &str, entity: &str) -> Result<Vec<SecretRecord>> {
+    let sql = format!(
+        "SELECT id,device_id,stage_kind='settings_move' FROM secret_records
+         WHERE ({predicate}) AND stage_kind!='task' AND revoked_at IS NULL"
+    );
+    let mut query = tx.prepare(&sql)?;
+    let targets = query
+        .query_map([entity], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if targets.is_empty() {
         return Ok(Vec::new());
     }
     let now = wall_now(tx)?;
-    let mut retired = Vec::with_capacity(ids.len());
-    for id in ids {
-        let changed = tx.execute("UPDATE secret_records SET revoked_at=?2,revocation_reason='revoked',revision=revision+1 WHERE id=?1 AND revoked_at IS NULL", params![id, now])?;
+    let mut retired = Vec::new();
+    for (id, device, successor) in targets {
+        let changed = tx.execute(
+            "UPDATE secret_records SET
+                revoked_at=CASE WHEN stage_kind='settings_move' THEN MAX(?2,attached_at) ELSE ?2 END,
+                revocation_reason='revoked',revision=revision+1
+             WHERE id=?1 AND device_id=?3 AND revoked_at IS NULL",
+            params![id, now, device],
+        )?;
         if changed != 1 {
             return Err(SecretError::Unavailable);
         }
-        let record = records::required(tx, &id)?;
-        append_metadata_in(tx, &record, "revoked", now)?;
-        retired.push(record);
+        if successor {
+            super::audit_metadata::append_successor_retirement_in(tx, &id, &device)?;
+        } else {
+            let record = records::required(tx, &id)?;
+            append_metadata_in(tx, &record, "revoked", now)?;
+            retired.push(record);
+        }
     }
     Ok(retired)
 }
@@ -130,7 +177,11 @@ pub(super) fn retire_environment_in(
     tx: &Transaction<'_>,
     environment: &str,
 ) -> Result<Vec<SecretRecord>> {
-    retire(tx, ids(tx,"SELECT id FROM secret_records WHERE grant_scope='environment' AND grant_environment_id=?1 AND revoked_at IS NULL",[environment])?)
+    retire(
+        tx,
+        "grant_scope='environment' AND grant_environment_id=?1",
+        environment,
+    )
 }
 
 fn wall_now(tx: &Transaction<'_>) -> Result<i64> {

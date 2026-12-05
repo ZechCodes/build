@@ -17,6 +17,16 @@ impl ReleaseRecord {
         if crate::secrets::validate_id(id).is_err() {
             return Ok(None);
         }
+        // This reader only understands the physical file and AAD from the
+        // original upload. A selected version must never fall back to it.
+        let versioned: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM secret_records WHERE id=?1 AND active_blob_id IS NOT NULL)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if versioned {
+            return Ok(None);
+        }
         if let Some(record) = records::load(connection, id)? {
             return Ok(
                 super::post::final_scope_allows(connection, caller, &record)?

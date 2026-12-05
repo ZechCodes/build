@@ -58,7 +58,16 @@ pub fn attach_in(
         save_claim(tx, key, &claim.ids_json, now)?;
         writes::observe_in(tx, now)?;
     }
-    ids.iter().map(|id| records::required(tx, id)).collect()
+    ids.iter()
+        .map(|id| {
+            let record = records::required(tx, id)?;
+            if claim.replay {
+                records::original_acceptance(tx, record)
+            } else {
+                Ok(record)
+            }
+        })
+        .collect()
 }
 
 pub(super) struct PreparedClaim {

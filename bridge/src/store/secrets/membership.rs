@@ -131,13 +131,24 @@ pub(super) fn grant_environment(grant: &GrantScope) -> Option<&str> {
     }
 }
 
+pub(super) const LIVE_PROJECT_OVERRIDE: &str =
+    "p.grant_scope='project' AND p.stage_kind!='task' AND p.attached_at IS NOT NULL AND p.revoked_at IS NULL AND p.blob_present=1";
+
 pub(super) fn overridden(
     connection: &Connection,
     project: &str,
     record: &SecretRecord,
 ) -> Result<bool> {
     let now = super::records::highwater(connection)?;
-    Ok(connection.query_row("SELECT EXISTS(SELECT 1 FROM secret_records WHERE stage_kind='thread' AND device_id=?1 AND name=?2 AND grant_scope='project' AND grant_project_id=?3 AND attached_at IS NOT NULL AND revoked_at IS NULL AND blob_present=1 AND (expires_at IS NULL OR expires_at>?4))",params![record.context.device_id,record.context.name,project,now],|r|r.get(0))?)
+    Ok(connection.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM secret_records p
+            WHERE {LIVE_PROJECT_OVERRIDE} AND p.device_id=?1 AND p.name=?2
+            AND p.grant_project_id=?3 AND (p.expires_at IS NULL OR p.expires_at>?4))"
+        ),
+        params![record.context.device_id, record.context.name, project, now],
+        |row| row.get(0),
+    )?)
 }
 
 #[cfg(test)]

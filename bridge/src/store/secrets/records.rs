@@ -20,7 +20,8 @@ impl StoreWriter {
             "SELECT id FROM secret_records WHERE stage_kind='thread' AND origin='browser' AND device_id=?1 AND creator=?2 AND upload_request_id=?3",
             rusqlite::params![device, creator, request], |row| row.get(0),
         ).optional()?;
-        id.map(|id| required(&connection, &id)).transpose()
+        id.map(|id| original_acceptance(&connection, required(&connection, &id)?))
+            .transpose()
     }
 
     pub fn secret_record(&self, id: &str) -> Result<Option<SecretRecord>> {
@@ -171,6 +172,29 @@ pub(super) fn from_row_with_stage<S, D: rusqlite::types::FromSql>(
 pub(super) fn required(connection: &Connection, id: &str) -> Result<SecretRecord> {
     validate_id(id)?;
     load(connection, id)?.ok_or(SecretError::Unavailable)
+}
+
+/// The first edit freezes the accepted TTL. Upload and claim replays use
+/// that context while normal metadata readers project the effective deadline.
+pub(super) fn original_acceptance<S, D>(
+    connection: &Connection,
+    mut record: SecretRecord<S, D>,
+) -> Result<SecretRecord<S, D>> {
+    let ttl: Option<Option<i64>> = connection
+        .query_row(
+            "SELECT original_ttl_seconds FROM secret_records WHERE id=?1 AND active_blob_id IS NOT NULL",
+            [&record.context.id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(ttl) = ttl {
+        let activation = record.attached_at.ok_or(SecretError::Unavailable)?;
+        record.context.ttl_seconds = ttl;
+        record.expires_at = ttl
+            .map(|ttl| activation.checked_add(ttl).ok_or(SecretError::Unavailable))
+            .transpose()?;
+    }
+    Ok(record)
 }
 
 pub(super) fn validate_loaded<S: SecretStage, D>(record: &SecretRecord<S, D>) -> Result<()> {

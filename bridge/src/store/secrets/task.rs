@@ -297,7 +297,13 @@ pub(super) fn attach_task_secrets_at_in(
     }
     if state.replay {
         check_replay_owner(tx, &tasks, claim)?;
-        return Ok(tasks);
+        return tasks
+            .into_iter()
+            .map(|mut task| {
+                task.record = records::original_acceptance(tx, task.record)?;
+                Ok(task)
+            })
+            .collect();
     }
     validate_distinct_names(tx, &tasks, claim.owner)?;
     attach::save_claim(tx, key, &state.ids_json, now)?;

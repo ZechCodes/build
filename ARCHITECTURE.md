@@ -1476,12 +1476,13 @@ and its controls are
   their tables: `migrate_agents_to_v6` in `bridge/src/store/entities.rs` and
   `ensure_operation_receipt_columns` in `bridge/src/store/operations.rs`. The
   store refuses to open a newer schema before applying pragmas or DDL. The
-  current schema is 29 (task-secret stage and owner storage). Schema 28 added
-  secret-bearing task write receipts. Schema 27 added environment secret grants
+  current schema is 30 (secret edit metadata, receipts and audit). Schema 29
+  added task-secret stage and owner storage. Schema 28 added secret-bearing
+  task write receipts. Schema 27 added environment secret grants
   and config-owned membership projections. Schema 26’s
   creation write-ahead effect-evidence migration marks
   older pending creation records without proof as unknown. Binaries supporting
-  a schema below 29 refuse this store before startup writes. Restoring only an
+  a schema below 30 refuse this store before startup writes. Restoring only an
   older config does not cross that boundary.
   Task-summary initialization and its
   completion marker run during Store startup before the writer and read pool are

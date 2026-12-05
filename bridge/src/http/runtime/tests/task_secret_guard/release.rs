@@ -1,4 +1,35 @@
 use super::*;
+use crate::secrets::upload::{SealedUploadOpener, PADDED_BYTES};
+use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine};
+use dryoc::classic::{crypto_box::crypto_box_seal, crypto_core::crypto_scalarmult_base};
+use zeroize::Zeroizing;
+
+const TEST_KEY: [u8; 32] = [17; 32];
+const MARKER: &[u8] = b"synthetic task carrier plaintext marker";
+
+pub(super) fn opener() -> Arc<SealedUploadOpener> {
+    Arc::new(SealedUploadOpener::new(&STANDARD_NO_PAD.encode(TEST_KEY)).unwrap())
+}
+
+fn seal(params: &Value) -> String {
+    let body = Zeroizing::new(serde_json::to_vec(&json!({
+        "domain":"build.secrets.upload", "version":1,
+        "context":{
+            "device_id":params["device_id"], "creator":params["creator"],
+            "request_id":params["request_id"], "name":params["name"],
+            "ttl_seconds":params["ttl_seconds"], "grant":params["grant"], "stage":params["scope"],
+        },
+        "value_b64":STANDARD_NO_PAD.encode(MARKER),
+    })).unwrap());
+    let mut padded = Zeroizing::new(vec![0; PADDED_BYTES]);
+    padded[..4].copy_from_slice(&(body.len() as u32).to_be_bytes());
+    padded[4..4 + body.len()].copy_from_slice(&body);
+    let mut public = [0; 32];
+    crypto_scalarmult_base(&mut public, &TEST_KEY);
+    let mut ciphertext = vec![0; PADDED_BYTES + 48];
+    crypto_box_seal(&mut ciphertext, &padded, &public).unwrap();
+    STANDARD_NO_PAD.encode(ciphertext)
+}
 use sha2::{Digest, Sha256};
 
 #[tokio::test]
@@ -48,7 +79,10 @@ fn accepted(reply: Value, id: &str) -> Value {
     // Keep both markers out of acceptance envelopes before using them in diagnostics.
     let wire = reply.to_string();
     assert!(!wire.contains("synthetic-envelope"));
-    assert!(!wire.contains("synthetic carrier fixture"));
+    assert!(!wire
+        .as_bytes()
+        .windows(MARKER.len())
+        .any(|bytes| bytes == MARKER));
     assert_eq!(reply["id"], id);
     assert_eq!(reply["ok"], true, "{reply}");
     reply["result"].clone()
@@ -56,10 +90,14 @@ fn accepted(reply: Value, id: &str) -> Value {
 
 async fn qualify(f: &Fixture, mut send: impl AsyncFnMut(&WireCall, &str, Value) -> Value) {
     let [stage, create, edit, comment] = f.writes();
-    let staged = accepted(
-        send(&stage, "stage-create", stage.protected.clone()).await,
+    let staged = upload(
+        f,
+        &stage,
         "stage-create",
-    );
+        stage.protected.clone(),
+        &mut send,
+    )
+    .await;
     let mut params = create.protected.clone();
     params.as_object_mut().unwrap().remove("assignee");
     params["secret_ids"] = json!([staged["secret_id"]]);
@@ -105,7 +143,28 @@ async fn upload_existing(
         "draft_id":uuid::Uuid::new_v4().to_string(), "task_id":f.task});
     params["request_id"] = json!(uuid::Uuid::new_v4().to_string());
     let id = format!("stage-{target}");
-    accepted(send(stage, &id, params).await, &id)
+    upload(f, stage, &id, params, send).await
+}
+
+async fn upload(
+    f: &Fixture,
+    stage: &WireCall,
+    id: &str,
+    mut params: Value,
+    send: &mut impl AsyncFnMut(&WireCall, &str, Value) -> Value,
+) -> Value {
+    let sealed = seal(&params);
+    params["sealed_payload"] = json!(sealed);
+    let reply = send(stage, id, params).await;
+    let wire = reply.to_string();
+    assert!(!wire.contains(&sealed));
+    for file in ["build.db", "build.db-wal"] {
+        let bytes = std::fs::read(f.root.path().join("store").join(file)).unwrap();
+        for marker in [MARKER, sealed.as_bytes()] {
+            assert!(!bytes.windows(marker.len()).any(|chunk| chunk == marker));
+        }
+    }
+    accepted(reply, id)
 }
 
 async fn metadata(

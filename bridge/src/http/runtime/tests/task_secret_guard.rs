@@ -57,6 +57,7 @@ impl Fixture {
         let app = app
             .with_secret_vault(&path, "synthetic-device")
             .unwrap()
+            .with_sealed_upload_opener(release::opener())
             .with_secret_upload_opener(Arc::new(CountOpen(opened.clone())));
         let store = app.attached_store_for_test().unwrap();
         let key = store

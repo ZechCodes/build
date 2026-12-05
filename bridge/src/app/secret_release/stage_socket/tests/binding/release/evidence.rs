@@ -51,7 +51,8 @@ pub(super) async fn scoped_reads(
     assert_eq!(snapshot["result"]["status"], "ok");
     let wire = snapshot.to_string();
     assert_clean(wire.as_bytes());
-    assert!(wire.contains("Original task body"));
+    assert!(wire.contains(task));
+    assert!(wire.contains(comment));
     assert!(ids.iter().all(|id| !wire.contains(id)));
 }
 
@@ -135,9 +136,10 @@ pub(super) fn sweep(store: &Store, repo: &Path, pushes: &[Value]) {
         assert_no_marker(store, marker);
     }
     assert_eq!(counts(store)[..4], [1, 1, 3, 3]);
-    assert!(pushes.iter().any(|push| push["items"]
-        .as_array()
-        .is_some_and(|items| items.iter().any(|item| item["kind"] == "secrets"))));
+    assert!(pushes.iter().any(|push| push["type"] == "secrets.changed"
+        || push["items"]
+            .as_array()
+            .is_some_and(|items| { items.iter().any(|item| item["kind"] == "secrets") })));
     assert_clean(&serde_json::to_vec(pushes).unwrap());
 
     assert_clean(&git_objects(repo));

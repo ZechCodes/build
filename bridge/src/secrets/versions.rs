@@ -109,22 +109,6 @@ impl SecretService {
         })
     }
 
-    pub(super) fn authenticate_expiring_version(
-        &self,
-        vault: &Vault,
-        status: &BlobStatus,
-    ) -> Result<bool> {
-        let Some(physical_id) = &status.active_blob_id else {
-            return Ok(true);
-        };
-        let selected = self.inner.writer.secret_selected_version(&status.id)?;
-        Ok(selected.is_some_and(|version| {
-            &version.physical_id == physical_id
-                && version.context.expires_at == status.expires_at
-                && vault.read_version(&version).is_ok()
-        }))
-    }
-
     pub(super) fn prepared_blobs(&self) -> MutexGuard<'_, HashSet<String>> {
         self.inner
             .prepared_blobs

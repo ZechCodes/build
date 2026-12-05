@@ -79,6 +79,21 @@ revocation uses `revoked`, and existing tombstones are preserved. No-expiry
 attached values remain usable during rollback. Restoring the entire disk and
 clock against an administrator is out of scope.
 
+Keeping an expiry preserves its process monotonic deadline through an edit,
+including a move that gives the successor a new public ID. Changing an expiry
+uses the earlier deadline derived from the current clock observation and the
+source's existing clock calibration. Rollback prevents setting, clearing, or
+changing an expiry.
+
+`prepare_secret_version(source_id, expected_revision, …)` captures the source
+and checks its expiry before writing the candidate. Publication rechecks the
+same source and expiry inside the FULL SQLite transaction and durably retires
+an expired source. Release audits and returns a value only when the
+transaction still sees the exact selection and revision that were decrypted
+and authenticated. Both release and sweep can retire an expired grant even if
+the selected file fails authentication. Sweep then releases the allocation
+once the file's absence is durable.
+
 Agent grants bind an agent, canonical conversation and generation. Reset or
 removal retires them. Project grants bind canonical project identity, survive
 originating conversation reset/removal, and retire on project deletion. A

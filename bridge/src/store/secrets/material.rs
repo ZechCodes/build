@@ -14,6 +14,7 @@ impl StoreWriter {
         context(&self.connection(), id)
     }
 
+    #[cfg(test)]
     pub(crate) fn secret_selected_version(&self, id: &str) -> Result<Option<SelectedVersion>> {
         selected_version(&self.connection(), id)
     }

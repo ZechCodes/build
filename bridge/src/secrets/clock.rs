@@ -44,6 +44,11 @@ pub(super) struct Deadline {
 }
 
 impl Deadline {
+    fn calibrated(&self, absolute: i64) -> u64 {
+        (i128::from(self.monotonic) + i128::from(absolute) - i128::from(self.absolute))
+            .clamp(0, i128::from(u64::MAX)) as u64
+    }
+
     pub(super) fn recheck(&mut self, prepared: Self, observation: &Observation) -> Result<()> {
         self.monotonic = self.monotonic.min(prepared.monotonic);
         if observation.monotonic >= self.monotonic {
@@ -146,13 +151,10 @@ impl ClockState {
             // attach_in can change phase outside this service. Preserve the
             // earlier clock calibration so a stalled wall clock cannot grant
             // extra time before the first read observes the committed claim.
-            let calibrated = (i128::from(deadline.monotonic) + i128::from(absolute)
-                - i128::from(deadline.absolute))
-            .clamp(0, i128::from(u64::MAX)) as u64;
             *deadline = Deadline {
                 absolute,
                 attached_at,
-                monotonic: calibrated.min(observed),
+                monotonic: deadline.calibrated(absolute).min(observed),
             };
         }
         deadline.monotonic = deadline.monotonic.min(observed);
@@ -194,14 +196,19 @@ impl ClockState {
         if remaining <= 0 {
             return Err(SecretError::Expired);
         }
-        let monotonic = if keeps_deadline {
-            self.deadlines
+        let observed = observation.monotonic.saturating_add(remaining as u64);
+        let monotonic = match source.expires_at {
+            Some(_) => self
+                .deadlines
                 .get(&source.id)
                 .ok_or(SecretError::Unavailable)?
-                .monotonic
-        } else {
-            observation.monotonic.saturating_add(remaining as u64)
+                .calibrated(absolute)
+                .min(observed),
+            None => observed,
         };
+        if observation.monotonic >= monotonic {
+            return Err(SecretError::Expired);
+        }
         Ok(Some(Deadline {
             absolute,
             attached_at: Some(target.attached_at),

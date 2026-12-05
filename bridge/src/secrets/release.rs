@@ -76,17 +76,11 @@ impl SecretService {
             is_current,
             |tx, record| {
                 let observation = state.observe_in(tx)?;
-                let candidate =
-                    candidate?.filter(|candidate| matches_revision(&candidate.record, record));
-                check_release_status(
-                    tx,
-                    record,
-                    &mut state,
-                    &observation,
-                    &mut expired,
-                    candidate.as_ref(),
-                )?;
-                candidate.ok_or(SecretError::Unavailable)?.value
+                check_release_status(tx, record, &mut state, &observation, &mut expired)?;
+                candidate?
+                    .filter(|candidate| matches_revision(&candidate.record, record))
+                    .ok_or(SecretError::Unavailable)?
+                    .value
             },
         );
         if matches!(result, Err(SecretError::Expired)) {
@@ -200,7 +194,6 @@ fn check_release_status(
     state: &mut ClockState,
     observation: &Observation,
     expired: &mut Option<ExpiredBlob>,
-    candidate: Option<&ReleaseCandidate>,
 ) -> Result<()> {
     let status = &record.status;
     if status.revoked_at.is_some() {
@@ -211,11 +204,6 @@ fn check_release_status(
         };
     }
     if status.attached_at.is_none() || !status.blob_present {
-        return Err(SecretError::Unavailable);
-    }
-    // Only the exact live selection can authenticate an edited deadline.
-    // Terminal grants use their durable reason even after unlink.
-    if record.version.is_some() && !candidate.is_some_and(|candidate| candidate.value.is_ok()) {
         return Err(SecretError::Unavailable);
     }
     check_release_expiry(tx, record, state, observation, expired)

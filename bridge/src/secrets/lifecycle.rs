@@ -280,7 +280,8 @@ impl SecretService {
         Ok(records)
     }
 
-    pub fn read(&self, id: &str) -> Result<SecretValue> {
+    #[cfg(test)]
+    pub(crate) fn read(&self, id: &str) -> Result<SecretValue> {
         let vault = self.vault()?;
         let _job = self.job()?;
         validate_id(id)?;
@@ -302,7 +303,12 @@ impl SecretService {
             .inner
             .writer
             .secret_selected_version(id)?
-            .map(|version| vault.read_version(&version))
+            .map(|version| {
+                if version.context.expires_at != record.expires_at {
+                    return Err(SecretError::Unavailable);
+                }
+                vault.read_version(&version)
+            })
             .transpose()
             .map_err(|_| SecretError::Unavailable)?;
         self.require_unexpired(&record, &mut state, &observation)?;
@@ -440,20 +446,16 @@ impl SecretService {
         let Ok(vault) = self.vault() else {
             return Ok(SweepReport::default());
         };
-        let (retired, failed) = self.sweep_retirement(vault, &mut state, &observation)?;
-        let mut report = self.sweep_files(vault, retired, &mut state)?;
-        report.failed += failed;
-        Ok(report)
+        let retired = self.sweep_retirement(&mut state, &observation)?;
+        self.sweep_files(vault, retired, &mut state)
     }
 
     fn sweep_retirement(
         &self,
-        vault: &Vault,
         state: &mut ClockState,
         observation: &Observation,
-    ) -> Result<(Vec<String>, usize)> {
+    ) -> Result<Vec<String>> {
         let mut retired = Vec::new();
-        let mut failed = 0;
         for status in self.inner.writer.selected_blob_statuses()? {
             if status.revoked_at.is_some() {
                 retired.push(status.id);
@@ -472,10 +474,6 @@ impl SecretService {
             } else {
                 continue;
             };
-            if reason == "expired" && !self.authenticate_expiring_version(vault, &status)? {
-                failed += 1;
-                continue;
-            }
             if let Some(change) = self.inner.writer.retire_blob_if_unchanged(
                 &status,
                 observation.effective_now,
@@ -485,7 +483,7 @@ impl SecretService {
                 retired.push(status.id);
             }
         }
-        Ok((retired, failed))
+        Ok(retired)
     }
 
     fn notify_retired(&self, change: ExpiredBlob) {

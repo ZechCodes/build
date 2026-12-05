@@ -1726,14 +1726,16 @@ See [device vault storage and lifetime](docs/device-secret-vault.md) for the fil
 policy. Sealed upload validation and atomic message admission sit above this
 storage layer and precede the now-enabled greeting capabilities.
 
-#### Physical vault versions (#1320)
+#### Physical vault versions (#1320, #1323)
 
 A legacy grant selects its public-ID file and uses the original vault header
 and AAD. An edited grant selects its committed `active_blob_id`. The versioned
 header and AAD authenticate the key ID, device, logical and physical IDs,
 material version, creator, immutable origin and activation, effective recipient
-and absolute expiry. Private get resolves the selected file and compares the
-same committed selection and revision in the final audited writer transaction.
+and absolute expiry. Private get releases a decrypted value only when the
+final audited writer transaction still sees that exact selection and revision.
+A durable revocation or expiry reason takes precedence over a decryption or
+candidate lookup failure.
 Settings-move successors authorize against their committed recipient. The
 same-name Project override excludes task-stage grants.
 
@@ -1743,13 +1745,23 @@ absent. Device-user edits use the device-wide 1,000-file cap and preserve the
 grant's original creator. A FULL reservation precedes the exclusive write to
 the pinned vault directory. File and directory fsync precede SQLite
 publication. The candidate holds a shared vault-job permit and a local sweep
-pin. The final writer checks the predecessor revision and confirms that the
-transaction selected the prepared context. An aborted publication loses its
-pin and startup or periodic sweep can collect the candidate.
+pin. `prepare_secret_version(source_id, expected_revision, …)` captures the
+live source and checks its expiry before reserving the candidate. Publication
+checks that the source snapshot still matches and rechecks expiry inside the
+FULL transaction. If the source expired, that transaction retires it and
+skips the edit. Otherwise the writer confirms that the transaction selected
+the prepared context. An aborted publication loses its pin and startup or
+periodic sweep can collect the candidate.
 
-Sweep expires grants using their stored effective deadline and checks the
-current revision before recording retirement. It preserves the committed
-physical selection and prepared candidates. It retries failed unlinks and
+Keeping the absolute expiry carries its process monotonic deadline through a
+same-ID edit or to a successor's new ID. Changing it uses the earlier of the
+observed and calibrated deadlines. Clock rollback refuses expiry changes.
+
+Sweep expires grants using their effective deadline and checks the current
+revision before recording retirement. Release and sweep can retire expired
+metadata even if the selected file fails authentication. Decryption and
+authentication remain mandatory for releasing a value. Sweep preserves live
+committed selections and prepared candidates. It retries failed unlinks and
 releases an allocation only after syncing confirmed absence. Cleanup clears
 `blob_present` only when the removed file is still selected by a retired row.
 The shared four-job limit and the three private-stage permits still govern

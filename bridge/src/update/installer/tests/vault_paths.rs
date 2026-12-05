@@ -117,8 +117,8 @@ fn seed_edited_database(tasks: &Path, generation: &str) {
         .unwrap();
     database
         .execute(
-            "INSERT OR REPLACE INTO meta VALUES('secret_vault_edit_generation',?1)",
-            [generation],
+            "INSERT OR REPLACE INTO meta VALUES('secret_vault_format_floor',?1)",
+            [format!("1\n{generation}\n")],
         )
         .unwrap();
 }

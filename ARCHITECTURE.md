@@ -1702,6 +1702,8 @@ The private `secrets/` directory contains a dedicated key and AES-256-GCM blobs.
 The secret edit writer syncs a format floor in that directory before committing
 the edit and a matching database generation in a FULL SQLite transaction. Vault
 startup checks the pair before key recovery, value access or sweeping.
+The floor also records the minimum binary format. Selecting immutable physical
+versions requires format 2 and a reader and sweeper that support that format.
 Build backups contain metadata only and exclude all ciphertext versions and
 the format floor. Migration excludes source vaults and
 refuses a target with a vault, including forced rollback backups. Configuration,

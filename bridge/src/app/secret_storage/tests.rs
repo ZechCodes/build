@@ -721,6 +721,75 @@ fn vault_floor_edit_is_refused_during_probation_without_changing_schema_or_revis
 }
 
 #[test]
+fn vault_floor_versioned_edit_requires_a_reader_that_honors_physical_versions() {
+    use crate::secrets::vault::format_floor::SUPPORTED_FORMAT;
+    let root = tempfile::tempdir().unwrap();
+    let source = protected_app(root.path());
+    let record = attached_synthetic_secret(&source);
+    let physical = "sec_00000000-0000-4000-8000-000000000132";
+    let result = source.secret_service().unwrap().commit_edit(|tx| {
+        Ok(tx.execute(
+            "UPDATE secret_records SET active_blob_id=?1, revision=revision+1 WHERE id=?2",
+            [physical, record.context.id.as_str()],
+        )?)
+    });
+
+    let store = source.attached_store_for_test().unwrap();
+    let selected: Option<String> = store
+        .writer_for_test()
+        .query_row(
+            "SELECT active_blob_id FROM secret_records WHERE id=?1",
+            [&record.context.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let capable = SUPPORTED_FORMAT >= 2;
+    assert_eq!(result.is_ok(), capable, "{result:?}");
+    assert_eq!(selected.as_deref(), capable.then_some(physical));
+    let marker = std::fs::read_to_string(root.path().join("secrets/format-floor")).ok();
+    assert_eq!(
+        marker
+            .as_deref()
+            .and_then(|contents| contents.lines().next()),
+        capable.then_some("2")
+    );
+}
+
+#[test]
+fn vault_floor_startup_refuses_a_newer_format_even_with_matching_metadata() {
+    use crate::secrets::vault::format_floor::SUPPORTED_FORMAT;
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let source = protected_app(root.path());
+    let record = attached_synthetic_secret(&source);
+    let vault = root.path().join("secrets");
+    let marker = vault.join("format-floor");
+    let floor = format!(
+        "{}\n00000000-0000-4000-8000-000000000132\n",
+        SUPPORTED_FORMAT + 1
+    );
+    std::fs::write(&marker, &floor).unwrap();
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let store = source.attached_store_for_test().unwrap();
+    store.set_schema_version(crate::store::SECRET_VAULT_EDIT_SCHEMA_VERSION);
+    store
+        .writer_for_test()
+        .execute(
+            "INSERT INTO meta VALUES('secret_vault_format_floor',?1)",
+            [&floor],
+        )
+        .unwrap();
+    let blob = vault.join(&record.context.id);
+    let ciphertext = std::fs::read(&blob).unwrap();
+    drop(store);
+    drop(source);
+
+    let restored = protected_app(root.path());
+    assert!(restored.secret_service().is_none());
+    assert_eq!(std::fs::read(blob).unwrap(), ciphertext);
+}
+
+#[test]
 fn vault_floor_metadata_restore_without_a_vault_can_recover_a_fresh_key() {
     let root = tempfile::tempdir().unwrap();
     let source_path = root.path().join("original");

@@ -123,6 +123,11 @@ generation, leaves secrets unavailable even when the old ciphertext remains
 on disk. An interruption after the file is durable and before the database
 commit can also require forward repair. Confirmed key loss still retires the
 grants, and recovery reinstates a known floor before publishing a fresh key.
+Format 1 describes storage using legacy blobs. Selecting an immutable physical
+version requires format 2, which remains required after those versions are
+retired. The bridge can commit such an edit only after the version-aware release
+and cleanup code raises the supported format. A floor-aware bridge with the
+legacy reader refuses format 2 before opening the vault.
 
 The production updater checks its staged and rollback binaries for vault
 format support before stopping the service. It checks the task-store target

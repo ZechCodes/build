@@ -37,7 +37,7 @@ pub(super) fn install(
     }
     if let Some(floor) = read_floor(&job.home)? {
         for binary in [staged, previous] {
-            binary_support(binary)?;
+            binary_support(binary, floor)?;
         }
         if !check_database(&job.tasks_dir, floor)? {
             return Err("edited device vault is missing its task database".into());
@@ -50,7 +50,7 @@ pub(super) fn rollback(job: &Job, previous: &Path, backup: &Path) -> Result<bool
     paths(&job.home, &job.tasks_dir, backup)?;
     let has_backup = backup_exists(backup)?;
     if let Some(floor) = read_floor(&job.home)? {
-        binary_support(previous)?;
+        binary_support(previous, floor)?;
         let live_database = check_database(&job.tasks_dir, floor)?;
         let paired = if has_backup {
             check_database(backup, floor)?
@@ -65,8 +65,8 @@ pub(super) fn rollback(job: &Job, previous: &Path, backup: &Path) -> Result<bool
 }
 
 pub(super) fn helper(home: &Path, binary: &Path) -> Result<(), String> {
-    if read_floor(home)?.is_some() {
-        binary_support(binary)?;
+    if let Some(floor) = read_floor(home)? {
+        binary_support(binary, floor)?;
     }
     Ok(())
 }
@@ -85,7 +85,7 @@ fn backup_exists(backup: &Path) -> Result<bool, String> {
     }
 }
 
-fn binary_support(binary: &Path) -> Result<(), String> {
+fn binary_support(binary: &Path, floor: FormatFloor) -> Result<(), String> {
     const UNSUPPORTED: &str = "bridge binary does not support the device vault format floor";
     let mut command = crate::core_dump::command(binary);
     command.arg("--vault-format");
@@ -96,10 +96,7 @@ fn binary_support(binary: &Path) -> Result<(), String> {
         .and_then(|text| text.strip_prefix("build-bridge vault-format "))
         .and_then(|text| text.strip_suffix('\n'))
         .and_then(|text| text.parse::<u32>().ok());
-    if output.status.success()
-        && capacity
-            .is_some_and(|format| format >= crate::secrets::vault::format_floor::SUPPORTED_FORMAT)
-    {
+    if output.status.success() && capacity.is_some_and(|format| format >= floor.required_format()) {
         Ok(())
     } else {
         Err(UNSUPPORTED.into())

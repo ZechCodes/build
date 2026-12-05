@@ -10,10 +10,16 @@ use std::path::Path;
 use uuid::Uuid;
 
 const FILE_NAME: &str = "format-floor";
-pub const SUPPORTED_FORMAT: u32 = 1;
+const LEGACY_BLOBS: u32 = 1;
+const IMMUTABLE_VERSIONS: u32 = 2;
+// Raise this only once release and cleanup honor the selected physical version.
+pub const SUPPORTED_FORMAT: u32 = LEGACY_BLOBS;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct FormatFloor(Uuid);
+pub(crate) struct FormatFloor {
+    required_format: u32,
+    generation: Uuid,
+}
 
 impl FormatFloor {
     pub(crate) fn read(state_root: &Path) -> Result<Option<Self>> {
@@ -48,23 +54,18 @@ impl FormatFloor {
         validate_private(directory, FileType::Directory, 0o700)?;
         let mut record = String::new();
         file.take(65).read_to_string(&mut record)?;
-        let prefix = format!("{SUPPORTED_FORMAT}\n");
-        let generation = record
-            .strip_prefix(&prefix)
-            .and_then(|record| record.strip_suffix('\n'))
-            .ok_or(SecretError::Unavailable)?;
-        parse_generation(generation).map(Some)
+        Self::parse(&record).map(Some)
     }
 
     pub(crate) fn from_database(connection: &Connection) -> Result<Option<Self>> {
-        let generation: Option<String> = connection
+        let floor: Option<String> = connection
             .query_row(
-                "SELECT value FROM meta WHERE key='secret_vault_edit_generation'",
+                "SELECT value FROM meta WHERE key='secret_vault_format_floor'",
                 [],
                 |row| row.get(0),
             )
             .optional()?;
-        let Some(generation) = generation else {
+        let Some(floor) = floor else {
             return Ok(None);
         };
         let schema: i64 = connection.query_row(
@@ -75,7 +76,34 @@ impl FormatFloor {
         if schema < SECRET_VAULT_EDIT_SCHEMA_VERSION {
             return Err(SecretError::Unavailable);
         }
-        parse_generation(&generation).map(Some)
+        Self::parse(&floor).map(Some)
+    }
+
+    pub(crate) fn required_format(self) -> u32 {
+        self.required_format
+    }
+
+    fn parse(record: &str) -> Result<Self> {
+        let (format, generation) = record
+            .strip_suffix('\n')
+            .and_then(|record| record.split_once('\n'))
+            .ok_or(SecretError::Unavailable)?;
+        let required_format = format.parse().map_err(|_| SecretError::Unavailable)?;
+        if !(LEGACY_BLOBS..=SUPPORTED_FORMAT).contains(&required_format) {
+            return Err(SecretError::Unavailable);
+        }
+        let uuid = Uuid::parse_str(generation).map_err(|_| SecretError::Unavailable)?;
+        if uuid.to_string() != generation {
+            return Err(SecretError::Unavailable);
+        }
+        Ok(Self {
+            required_format,
+            generation: uuid,
+        })
+    }
+
+    fn encode(self) -> String {
+        format!("{}\n{}\n", self.required_format, self.generation)
     }
 }
 
@@ -87,12 +115,28 @@ fn missing_as_none<T>(result: Result<T>) -> Result<Option<T>> {
     }
 }
 
-fn parse_generation(generation: &str) -> Result<FormatFloor> {
-    let uuid = Uuid::parse_str(generation).map_err(|_| SecretError::Unavailable)?;
-    if uuid.to_string() != generation {
+fn next_floor(tx: &Transaction<'_>, previous: Option<FormatFloor>) -> Result<FormatFloor> {
+    // The partial index on active_blob_id makes this an existence probe.
+    let has_versions = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM secret_records WHERE active_blob_id IS NOT NULL)",
+        [],
+        |row| row.get::<_, bool>(0),
+    )?;
+    let selected_format = if has_versions {
+        IMMUTABLE_VERSIONS
+    } else {
+        LEGACY_BLOBS
+    };
+    let required_format = previous
+        .map_or(LEGACY_BLOBS, FormatFloor::required_format)
+        .max(selected_format);
+    if required_format > SUPPORTED_FORMAT {
         return Err(SecretError::Unavailable);
     }
-    Ok(FormatFloor(uuid))
+    Ok(FormatFloor {
+        required_format,
+        generation: Uuid::new_v4(),
+    })
 }
 
 impl Vault {
@@ -101,18 +145,19 @@ impl Vault {
     /// repair. Reverting the floor on an ambiguous commit could expose old data.
     pub(in crate::secrets) fn advance_format_floor(&self, tx: &Transaction<'_>) -> Result<()> {
         self.validate_key()?;
-        if FormatFloor::read_in(&self.directory)? != FormatFloor::from_database(tx)? {
+        let previous = FormatFloor::from_database(tx)?;
+        if FormatFloor::read_in(&self.directory)? != previous {
             return Err(SecretError::Unavailable);
         }
-        let floor = FormatFloor(Uuid::new_v4());
+        let floor = next_floor(tx, previous)?;
         tx.execute(
             "UPDATE meta SET value=?1 WHERE key='schema_version' AND CAST(value AS INTEGER)<?1",
             [SECRET_VAULT_EDIT_SCHEMA_VERSION],
         )?;
         tx.execute(
-            "INSERT INTO meta(key,value) VALUES('secret_vault_edit_generation',?1)
+            "INSERT INTO meta(key,value) VALUES('secret_vault_format_floor',?1)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            [floor.0.to_string()],
+            [floor.encode()],
         )?;
         self.persist_format_floor(floor)
     }
@@ -141,7 +186,7 @@ impl Vault {
         ))?);
         let result = (|| {
             validate_private(&file, FileType::RegularFile, 0o600)?;
-            writeln!(file, "{SUPPORTED_FORMAT}\n{}", floor.0)?;
+            file.write_all(floor.encode().as_bytes())?;
             file.sync_all()?;
             io(fs::renameat(
                 directory,

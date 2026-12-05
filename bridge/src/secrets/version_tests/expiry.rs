@@ -48,20 +48,21 @@ fn v3_expiry_can_be_set_cleared_and_set_again_while_wall_time_is_frozen() {
 }
 
 #[test]
-fn v3_shortened_and_extended_deadlines_reanchor_but_kept_expiry_does_not() {
-    let f = Fixture::new();
-    let id = f.secret(project(&f.caller), Some(120)).context.id;
-    f.set_time(1000, 50);
-    edit(&f, &id, 2, Some(1060)).unwrap();
-    f.set_time(1000, 75);
-    assert!(f.release(&id).is_ok());
-    edit(&f, &id, 3, Some(1180)).unwrap();
-
-    f.set_time(1000, 254);
-    assert!(f.release(&id).is_ok());
-    edit(&f, &id, 4, Some(1180)).unwrap();
-    f.set_time(1000, 255);
-    assert!(matches!(f.release(&id), Err(SecretError::Expired)));
+fn v3_changed_expiry_uses_the_earlier_calibrated_deadline() {
+    for (expiry, deadline) in [(1060, 60), (1180, 180)] {
+        let f = Fixture::new();
+        let id = f.secret(project(&f.caller), Some(120)).context.id;
+        f.set_time(1000, 50);
+        edit(&f, &id, 2, Some(expiry)).unwrap();
+        f.set_time(1000, deadline - 1);
+        assert!(f.release(&id).is_ok());
+        edit(&f, &id, 3, Some(expiry)).unwrap();
+        f.set_time(1000, deadline);
+        assert!(
+            matches!(f.release(&id), Err(SecretError::Expired)),
+            "expiry {expiry} must retire at monotonic time {deadline}"
+        );
+    }
 }
 
 #[test]
@@ -162,32 +163,36 @@ fn v3_release_requires_the_same_physical_selection_and_revision_at_audit() {
 }
 
 #[test]
-fn v3_release_and_sweep_require_the_selected_versions_authenticated_deadline() {
-    let f = Fixture::new();
-    let id = f.secret(project(&f.caller), None).context.id;
-    let selected = edit(&f, &id, 2, Some(1120)).unwrap();
-    let mut wrong_deadline = f
-        .store
-        .writer()
-        .secret_selected_version(&id)
-        .unwrap()
-        .unwrap();
-    let path = f._dir.path().join("secrets").join(&selected);
-    let original = f._dir.path().join("synthetic-original");
-    std::fs::rename(&path, &original).unwrap();
-    wrong_deadline.context.expires_at = Some(1180);
-    f.service
-        .vault()
-        .unwrap()
-        .write_version_with_sync(&wrong_deadline, &value(), File::sync_all)
-        .unwrap();
+fn v3_release_and_sweep_retire_expired_versions_that_fail_authentication() {
+    for sweep_first in [false, true] {
+        let f = Fixture::new();
+        let id = f.secret(project(&f.caller), None).context.id;
+        let selected = edit(&f, &id, 2, Some(1120)).unwrap();
+        let mut wrong_deadline = f
+            .store
+            .writer()
+            .secret_selected_version(&id)
+            .unwrap()
+            .unwrap();
+        let path = f._dir.path().join("secrets").join(&selected);
+        std::fs::remove_file(&path).unwrap();
+        wrong_deadline.context.expires_at = Some(1180);
+        f.service
+            .vault()
+            .unwrap()
+            .write_version_with_sync(&wrong_deadline, &value(), File::sync_all)
+            .unwrap();
 
-    f.set_time(1120, 120);
-    assert!(matches!(f.release(&id), Err(SecretError::Unavailable)));
-    assert_eq!(f.service.sweep().unwrap().failed, 1);
-    assert!(path.is_file());
-
-    std::fs::rename(&original, &path).unwrap();
-    assert_eq!(f.service.sweep().unwrap().deleted, 1);
-    assert!(matches!(f.release(&id), Err(SecretError::Expired)));
+        assert!(matches!(f.release(&id), Err(SecretError::Unavailable)));
+        f.set_time(1000, 120);
+        if !sweep_first {
+            assert!(matches!(f.release(&id), Err(SecretError::Expired)));
+        }
+        let sweep = f.service.sweep().unwrap();
+        assert_eq!(sweep.failed, 0);
+        assert_eq!(sweep.deleted, 1);
+        assert_eq!(allocations(&f.store), (0, 0));
+        assert!(!path.exists());
+        assert!(matches!(f.release(&id), Err(SecretError::Expired)));
+    }
 }

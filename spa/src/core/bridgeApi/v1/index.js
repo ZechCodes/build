@@ -50,6 +50,7 @@ export const ERROR_CODES = Object.freeze([
   "unavailable",
   "busy",
   "unsupported_version",
+  "unsupported_feature",
   "internal",
   UNKNOWN_CODE,
 ]);

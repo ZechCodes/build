@@ -87,7 +87,8 @@ pub(in crate::app) fn probe_guarded_mcp_executables(
 pub(in crate::app) struct ControlPlane {
     clock: Arc<FrameClock>,
     turns: Arc<tokio::sync::Semaphore>,
-    task_secret_writes: bool,
+    #[cfg(test)]
+    legacy_task_secret_admission: bool,
     #[cfg(unix)]
     reads: Arc<read_lane::service::McpReadService>,
     #[cfg(test)]
@@ -106,9 +107,11 @@ impl ControlPlane {
     }
 
     #[cfg(test)]
-    pub(in crate::app) fn with_task_secret_writes(app: &AppState) -> Arc<Self> {
+    pub(in crate::app) fn legacy_task_secret_peer(app: &AppState) -> Arc<Self> {
         let mut plane = Self::new(app);
-        Arc::get_mut(&mut plane).unwrap().task_secret_writes = true;
+        Arc::get_mut(&mut plane)
+            .unwrap()
+            .legacy_task_secret_admission = true;
         plane
     }
 
@@ -118,7 +121,8 @@ impl ControlPlane {
             #[cfg(unix)]
             reads: read_lane::service::McpReadService::capture(app),
             turns: Arc::new(tokio::sync::Semaphore::new(CONTROL_FRAMES_AT_THE_LOCK)),
-            task_secret_writes: crate::execution::dispatch::task_secret_writes_enabled(),
+            #[cfg(test)]
+            legacy_task_secret_admission: false,
             #[cfg(test)]
             at_the_lock: Default::default(),
             #[cfg(test)]
@@ -397,11 +401,15 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
     };
     if frame.get("discover").is_some() {
         let app = timer.lock(state);
-        return Some(mcp_action_response(task_secret_capability::discover(
-            &app,
-            frame,
-            turn.plane.task_secret_writes,
-        )));
+        let result = task_secret_capability::discover(&app, frame);
+        #[cfg(test)]
+        let result = result.map(|mut reply| {
+            if turn.plane.legacy_task_secret_admission {
+                reply["capabilities"] = json!([]);
+            }
+            reply
+        });
+        return Some(mcp_action_response(result));
     }
     let addressed = {
         let app = timer.lock(state);
@@ -679,15 +687,13 @@ impl AppState {
         frame: &Value,
         generation: &McpConversationGeneration,
         action: BridgeAction,
-        plane: &ControlPlane,
+        _plane: &ControlPlane,
     ) -> Result<AgentActionReply, String> {
-        let session = task_secret_capability::guard_action(
-            self,
-            frame,
-            generation,
-            &action,
-            plane.task_secret_writes,
-        )?;
+        #[cfg(test)]
+        if _plane.legacy_task_secret_admission && action.requires_task_secret_attachments() {
+            return Err(crate::mcp::TASK_SECRET_MCP_UNAVAILABLE.into());
+        }
+        let session = task_secret_capability::guard_action(self, frame, generation, &action)?;
         let (action, secret) = task_secret_capability::prepare_write(self, frame, action, session)?;
         Ok(self.agent_action_with_secret_deferring(
             &generation.entity_id,

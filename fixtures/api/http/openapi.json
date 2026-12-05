@@ -15462,7 +15462,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.45.0",
+                        "api_version": "3.46.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -15698,6 +15698,7 @@
                           "tasks.review.update",
                           "tasks.review.verdictDelivery",
                           "tasks.reviewComments",
+                          "tasks.secretAttachments",
                           "tasks.secretDetail",
                           "tasks.subtasks",
                           "tasks.timelinePaged",

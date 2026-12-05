@@ -1,5 +1,5 @@
 //! Bounded stage/status framing and the metadata projection allowed on stdout.
-use super::{Arguments, Context, Result, INVALID_ARGUMENTS, UNAVAILABLE};
+use super::{Arguments, Context, Result, SECRET_INVALID, UNAVAILABLE};
 use crate::secrets::{
     validate_id, validate_text, GrantScope, SecretStage, TaskStageContext, TaskStageTarget,
     STAGED_LIFETIME_SECONDS,
@@ -95,8 +95,8 @@ impl<'a> Request<'a> {
     pub(super) async fn send(&self, stream: &mut UnixStream) -> Result<()> {
         let mut bytes = Zeroizing::new([0u8; MAX_FRAME_BYTES]);
         let mut frame = Cursor::new(bytes.as_mut_slice());
-        serde_json::to_writer(&mut frame, self).map_err(|_| INVALID_ARGUMENTS)?;
-        Write::write_all(&mut frame, b"\n").map_err(|_| INVALID_ARGUMENTS)?;
+        serde_json::to_writer(&mut frame, self).map_err(|_| SECRET_INVALID)?;
+        Write::write_all(&mut frame, b"\n").map_err(|_| SECRET_INVALID)?;
         let length = frame.position() as usize;
         stream
             .write_all(&bytes[..length])

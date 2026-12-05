@@ -47,9 +47,9 @@ async fn answer(state: &Arc<Mutex<AppState>>, request: &Value, enabled: bool) ->
     let (plane, timer) = {
         let app = state.lock().unwrap();
         let plane = if enabled {
-            ControlPlane::with_task_secret_writes(&app)
-        } else {
             ControlPlane::new(&app)
+        } else {
+            ControlPlane::legacy_task_secret_peer(&app)
         };
         (plane, app.frame_clock.frame(MCP_CONTROL_METHOD))
     };
@@ -90,13 +90,23 @@ async fn stdio_call(
     state: &Arc<Mutex<AppState>>,
     input: String,
 ) -> Value {
+    stdio_request(dir, adapter, state, input, true).await
+}
+
+async fn stdio_request(
+    dir: &Path,
+    adapter: DoneServer,
+    state: &Arc<Mutex<AppState>>,
+    input: String,
+    protected: bool,
+) -> Value {
     let socket = dir.join(format!("binding-{}.sock", new_uuid()));
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let plane = ControlPlane::with_task_secret_writes(&state.lock().unwrap());
+    let plane = ControlPlane::new(&state.lock().unwrap());
     let state = Arc::clone(state);
     let daemon = tokio::spawn(async move {
-        for _ in 0..2 {
-            // Protected tools connect once for discovery and again for the action.
+        // Protected tools connect once for discovery and again for the action.
+        for _ in 0..(1 + usize::from(protected)) {
             let (stream, _) =
                 tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
                     .await
@@ -392,7 +402,7 @@ async fn task_secret_mcp_deferred_comment_rechecks_mcp_rotation_and_saved_genera
         else {
             panic!("working conversation expected");
         };
-        let plane = ControlPlane::with_task_secret_writes(&f.app);
+        let plane = ControlPlane::new(&f.app);
         let (answer, job) = f
             .app
             .authorized_agent_action(&request, &generation, action, &plane)
@@ -424,3 +434,5 @@ async fn task_secret_mcp_deferred_comment_rechecks_mcp_rotation_and_saved_genera
 }
 
 mod attach;
+
+mod release;

@@ -127,16 +127,16 @@ async fn task_secret_detail_routes_keep_legacy_get_path_only_and_page_on_both_ca
     runtime.shutdown();
 }
 
-async fn assert_opening(response: Response) -> String {
+pub(super) async fn assert_opening(response: Response) -> String {
     let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
         .await
         .unwrap();
     let opening: Value = serde_json::from_slice(&bytes).unwrap();
     let greeting = &opening["greeting"];
-    assert_eq!(greeting["api_version"], "3.45.0");
+    assert_eq!(greeting["api_version"], crate::api::API_VERSION);
     let capabilities = greeting["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!("tasks.secretDetail")));
-    assert!(!capabilities.contains(&json!("tasks.secretAttachments")));
+    assert!(capabilities.contains(&json!("tasks.secretAttachments")));
     let operations = opening["transport"]["operation_ids"].as_array().unwrap();
     assert_eq!(operations.len(), 173);
     assert!(operations.contains(&json!("tasks_secretDetail")));

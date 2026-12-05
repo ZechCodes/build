@@ -1,5 +1,7 @@
 //! Secret runtime commands using only their dedicated launch contexts and sockets.
 mod stage;
+#[cfg(test)]
+pub(crate) use stage::stage_from_test_pipe;
 
 use crate::secrets::MAX_VALUE_BYTES;
 use serde::{Deserialize, Serialize};

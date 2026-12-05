@@ -15,7 +15,8 @@ use wire::{Destination, Frame, Metadata, Request, Status, Target};
 use zeroize::Zeroizing;
 
 const IO_BUDGET: Duration = Duration::from_secs(6);
-const INVALID_ARGUMENTS: &str = "secret_invalid";
+const INVALID_ARGUMENTS: &str = "invalid_arguments";
+const SECRET_INVALID: &str = "secret_invalid";
 const UNAVAILABLE: &str = "secret_unavailable";
 
 struct Context {
@@ -141,16 +142,20 @@ fn positive_ttl(value: &str) -> Result<i64> {
 fn read_stdin() -> Result<Zeroizing<Vec<u8>>> {
     let stdin = io::stdin();
     if stdin.is_terminal() {
-        return Err(INVALID_ARGUMENTS);
+        return Err(SECRET_INVALID);
     }
     // Read the descriptor directly. StdinLock would keep a second copy in
     // std's shared buffered reader.
-    let mut input = File::from(
+    let input = File::from(
         stdin
             .as_fd()
             .try_clone_to_owned()
-            .map_err(|_| INVALID_ARGUMENTS)?,
+            .map_err(|_| SECRET_INVALID)?,
     );
+    read_value(input)
+}
+
+fn read_value(mut input: File) -> Result<Zeroizing<Vec<u8>>> {
     let deadline = Instant::now() + IO_BUDGET;
     let mut value = Zeroizing::new(vec![0; MAX_VALUE_BYTES + 1]);
     let mut length = 0;
@@ -164,7 +169,7 @@ fn read_stdin() -> Result<Zeroizing<Vec<u8>>> {
                     error.kind(),
                     io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
                 ) => {}
-            Err(_) => return Err(INVALID_ARGUMENTS),
+            Err(_) => return Err(SECRET_INVALID),
         }
     }
     value.truncate(length);
@@ -172,7 +177,7 @@ fn read_stdin() -> Result<Zeroizing<Vec<u8>>> {
         || value.contains(&0)
         || std::str::from_utf8(&value).is_err()
     {
-        return Err(INVALID_ARGUMENTS);
+        return Err(SECRET_INVALID);
     }
     Ok(value)
 }
@@ -186,7 +191,7 @@ fn wait_for_stdin(fd: BorrowedFd<'_>, deadline: Instant) -> Result<()> {
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(INVALID_ARGUMENTS);
+            return Err(SECRET_INVALID);
         }
         // SAFETY: readiness is one valid pollfd and its borrowed descriptor is live.
         let result = unsafe { libc::poll(&mut readiness, 1, remaining.as_millis().max(1) as i32) };
@@ -194,7 +199,7 @@ fn wait_for_stdin(fd: BorrowedFd<'_>, deadline: Instant) -> Result<()> {
             return Ok(());
         }
         if result < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            return Err(INVALID_ARGUMENTS);
+            return Err(SECRET_INVALID);
         }
     }
 }
@@ -229,19 +234,31 @@ async fn exchange(
     Ok(metadata)
 }
 
-async fn stage(args: &[String]) -> Result<i32> {
-    let args = Arguments::parse(args)?;
-    let context = Context::resolve(args.channel)?;
-    let value = args.stage.as_ref().map(|_| read_stdin()).transpose()?;
-    let reply = tokio::time::timeout(IO_BUDGET, exchange(&args, context, value))
+async fn stage_exchange(
+    args: &Arguments<'_>,
+    context: Context,
+    read: impl FnOnce() -> Result<Zeroizing<Vec<u8>>> + Send + 'static,
+) -> Result<Metadata> {
+    let value = if args.stage.is_some() {
+        Some(
+            tokio::task::spawn_blocking(read)
+                .await
+                .map_err(|_| SECRET_INVALID)??,
+        )
+    } else {
+        None
+    };
+    tokio::time::timeout(IO_BUDGET, exchange(args, context, value))
         .await
-        .map_err(|_| UNAVAILABLE)??;
-    let mut line = serde_json::to_vec(&reply).map_err(|_| UNAVAILABLE)?;
+        .map_err(|_| UNAVAILABLE)?
+}
+
+fn write_reply(reply: &Metadata, mut output: impl Write) -> Result<i32> {
+    let mut line = serde_json::to_vec(reply).map_err(|_| UNAVAILABLE)?;
     line.push(b'\n');
-    let mut stdout = io::stdout().lock();
-    stdout
+    output
         .write_all(&line)
-        .and_then(|_| stdout.flush())
+        .and_then(|_| output.flush())
         .map_err(|_| UNAVAILABLE)?;
     Ok(if reply.status == Status::AlreadyStaged {
         3
@@ -250,11 +267,44 @@ async fn stage(args: &[String]) -> Result<i32> {
     })
 }
 
+async fn stage(args: &[String]) -> Result<i32> {
+    let args = Arguments::parse(args)?;
+    let context = Context::resolve(args.channel)?;
+    let reply = stage_exchange(&args, context, read_stdin).await?;
+    write_reply(&reply, io::stdout().lock())
+}
+
 pub(super) async fn run(args: &[String]) -> i32 {
     stage(args).await.unwrap_or_else(|error| {
         let _ = writeln!(io::stderr().lock(), "{error}");
-        1
+        if error == INVALID_ARGUMENTS {
+            2
+        } else {
+            1
+        }
     })
+}
+
+/// Exercise the stdin reader, exchange and output codec with an isolated pipe
+/// and issued session, without changing process-wide stdin or launch variables.
+#[cfg(test)]
+pub(crate) async fn stage_from_test_pipe(
+    args: &[String],
+    socket: PathBuf,
+    agent: &str,
+    capability: &str,
+    input: File,
+) -> Result<(i32, Vec<u8>)> {
+    let args = Arguments::parse(args)?;
+    let context = Context {
+        socket,
+        agent: agent.into(),
+        capability: Zeroizing::new(capability.into()),
+    };
+    let reply = stage_exchange(&args, context, move || read_value(input)).await?;
+    let mut output = Vec::new();
+    let code = write_reply(&reply, &mut output)?;
+    Ok((code, output))
 }
 
 #[cfg(test)]

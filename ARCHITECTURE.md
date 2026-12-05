@@ -1086,14 +1086,19 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.45.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.46.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.46.0 advertises `tasks.secretAttachments` for Project grants on task
+  bodies and comments. HTTP and WebRTC accept the task-specific upload,
+  mutation and metadata variants from live device-user openings. Coding and
+  Project launches receive separate private staging authority, and compatible
+  MCP adapters discover secret-bearing create/comment and append by ID.
   3.45.0 advertises `tasks.secretDetail`, the bounded attachment-aware task
   detail query. It accepts the existing timeline anchors and before cursors
   and counts frozen descriptors against the page budget. The SQL lane reads
   the task, timeline and project-scoped descriptors in one snapshot. HTTP
   mounts it at `POST /v1/tasks/{task_id}/secret-detail-queries` and treats it
   as optional when admitting an older opening. The path-only GET keeps its
-  existing detail shape. The `tasks.secretAttachments` release is separate.
+  existing detail shape. That read was available in 3.45 before the writes.
   3.44.0 advertises `tasks.relationshipProgress`. Task summaries, task
   details and synced task rows carry optional `progress` with exact done/total
   counts and up to 50 states each for required direct sub-tasks, dependents and
@@ -1714,8 +1719,8 @@ storage layer and precede the now-enabled greeting capabilities.
 
 #### Task secret receipts (#1276)
 
-Schema 28 adds a receipt for internal secret-bearing tracker mutations. A live
-device-user opening supplies the receipt principal. Create, update, and comment
+Schema 28 adds a receipt for secret-bearing tracker mutations. A live
+device-user opening or authenticated MCP action supplies the receipt principal. Create, update, and comment
 reuse the observed tracker writers, which check the registered project and
 look up the operation UUID before running write preparation. An exact replay
 returns the accepted task or comment identity and frozen project descriptors.
@@ -1724,7 +1729,7 @@ The receipt and tracker activity commit in one FULL transaction. An explicit
 clear uses the same receipt with an empty descriptor list. Project or row
 deletion retains the operation identity and removes the descriptors.
 Only a fresh result carries the observation used for post-commit publication
-and assignment. The public verbs still follow the ordinary receipt-free path.
+and assignment. Ordinary task calls with no secret intent remain receipt-free.
 
 #### Task secret stage storage (#1278)
 
@@ -1751,14 +1756,10 @@ vault files untouched.
 
 #### Device-user task stages (#1280)
 
-HTTP and WebRTC refuse task scopes on `secrets.create` and task-secret
-fields on `tasks.create`, `tasks.update` and `tasks.comment` with the
-request ID and a fixed `unsupported_feature` reply before worker admission.
-HTTP normalization preserves the task scope and reference fields, including
-an explicit empty set. The compiled policy can also be queried by the private
-runtime and MCP ingress. The greeting withholds `tasks.secretAttachments`.
-
-Internal sealed staging requires a live device-user opening. It checks the
+HTTP and WebRTC share typed task upload and write params. HTTP normalization
+preserves the task scope and reference fields, including an explicit empty set.
+A capable client checks the current greeting before dispatch and preserves its
+draft across a downgrade. Sealed staging requires a live device-user opening. It checks the
 canonical project, exact Project grant, draft UUID and any existing task
 through the registered project key. The service opens the complete sealed
 context off the app lock and rechecks the caller, membership and destination
@@ -1768,16 +1769,15 @@ commit publishes a project hint with the secret ID and revision.
 
 #### Task secret metadata selectors (#1281)
 
-The shared pre-release policy also covers the task selector on
-`secrets.list`, `secrets.audit` and `secrets.revoke`. It refuses both carriers
-before SQL or write admission. WebRTC fast reads enter the dispatcher before
-reaching their direct SQL or observation lane. Internally, the device user can
+The task selector on `secrets.list`, `secrets.audit` and `secrets.revoke`
+requires a live device-user opening on either carrier. List and audit enter
+the bounded SQL lane. The device user can
 read and revoke task-origin grants by canonical project across creators, including after
 agent departure or project archive. Browser upload recovery also checks the
 original creator and exact task stage. Task audit cursors bind the scope and
 secret. A FULL revocation transaction appends the user audit fact and freezes
 the metadata receipt before unlink and the existing project hint. See
-[task metadata selectors](docs/secret-wire.md#task-metadata-selectors-pre-release).
+[task metadata selectors](docs/secret-wire.md#task-metadata-selectors).
 
 #### Private session secret release (#1002)
 
@@ -1820,9 +1820,7 @@ errors, launch authority, ordering and the intentional raw-output boundary.
 #### Private agent task staging (#1291)
 
 The mode-0600 sibling `<control socket>.stage` accepts one private stage
-operation per connection. The compiled task-secret policy currently refuses
-both stage operations. When it opens, a current Coding or Project launch can
-receive `BRIDGE_SECRET_STAGE_SOCKET` and a random
+operation per connection. A current Coding or Project launch can receive `BRIDGE_SECRET_STAGE_SOCKET` and a random
 `BRIDGE_SECRET_STAGE_TOKEN`. The release socket and `BRIDGE_SECRET_TOKEN`
 still authorize get. An agent's shell children inherit its staging authority.
 MCP binding uses its own session credential.
@@ -3891,12 +3889,11 @@ settings are retained, and the empty conversation opens in the same place.
 
 ### MCP tools
 
-When task secret attachments are enabled, an agent's local producer feeds
+With wire 3.46 or later, an agent's local producer feeds
 `buildctl --env <channel> secrets stage-task` via stdin. Staging and status
 use the private runtime socket. The agent passes the resulting staged ID and
 draft metadata to the authorized tracker tool over the separately authenticated
-MCP session. The rollout gate controls task stage admission and the compatible
-MCP tool surface.
+MCP session. Discovery controls what a compatible adapter can show and send.
 
 On a capable Coding or Project session, `attach_task_secrets` takes an existing
 task ID, new stages for its body, the ordered IDs observed on that body, and the
@@ -3954,7 +3951,7 @@ or malformed replies, and an unavailable socket select the legacy inventory.
 Router sessions have no task-secret capability.
 
 A protected action requires fresh discovery before the adapter sends it. The
-receiving daemon checks the same rollout policy and current session under the
+receiving daemon checks the current session and its allowed surface under the
 app guard before dispatching the action. Discovery replies travel only as
 answers to discovery requests. They grant no authority when supplied with an
 action. Discovery and action or completion report fields cannot share a frame.

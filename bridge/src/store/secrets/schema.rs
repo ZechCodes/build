@@ -243,7 +243,7 @@ pub(in crate::store) fn upgrade_edit_schema(
             task::upgrade(tx)?;
             publish_version(tx, 29)?;
         }
-        edit::upgrade(tx)?;
+        edit::upgrade(tx, stored)?;
         reconcile_config(tx, config)?;
         publish_version(tx, crate::store::SCHEMA_VERSION)
     })

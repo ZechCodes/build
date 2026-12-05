@@ -121,7 +121,7 @@ CREATE INDEX IF NOT EXISTS secret_audit_edit_environment
     ON secret_audit(edit_device_id,environment_id,secret_id,sequence) WHERE stage_kind='settings_edit' AND environment_id IS NOT NULL;
 "#;
 
-pub(super) fn upgrade(connection: &Connection) -> rusqlite::Result<()> {
+pub(super) fn upgrade(connection: &Connection, stored: i64) -> rusqlite::Result<()> {
     if !task::has_column(connection, "secret_records", "active_blob_id")? {
         task::drop_record_references(connection)?;
         let columns = format!(
@@ -145,9 +145,28 @@ pub(super) fn upgrade(connection: &Connection) -> rusqlite::Result<()> {
         );
         copy_audit_and_preserve_sequence(connection, &columns)?;
     }
+    upgrade_physical(connection, stored)?;
     connection.execute_batch(&SCHEMA)?;
     ensure_lifecycle_retention(connection)?;
     task::install_owners(connection)?;
     connection.execute_batch(EDIT_SCHEMA)?;
     task::validate_binding_references(connection)
+}
+
+fn upgrade_physical(connection: &Connection, stored: i64) -> rusqlite::Result<()> {
+    if task::has_column(connection, "secret_blob_allocations", "physical_id")? {
+        return Ok(());
+    }
+    if stored == 30 {
+        connection.execute_batch("DROP TRIGGER IF EXISTS secret_records_prune_lifecycle_audit")?;
+        connection.execute_batch(include_str!("schema_edit_audit.sql"))?;
+        let columns = format!(
+            "{AUDIT_COLUMNS},stage_kind,task_id,comment_id,actor_kind,actor_id,actor_generation,
+             actor_incarnation,edit_device_id,edit_operation_id,edit_origin_kind,edit_grant_scope,
+             edit_previous_revision,edit_revision,edit_value_changed,edit_expiry_changed,
+             edit_previous_expires_at,edit_expires_at"
+        );
+        copy_audit_and_preserve_sequence(connection, &columns)?;
+    }
+    connection.execute_batch(include_str!("blob_allocations.sql"))
 }

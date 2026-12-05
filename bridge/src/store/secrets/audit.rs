@@ -17,6 +17,43 @@ pub(super) fn append_in(
     record: Option<&SecretRecord>,
     outcome: &str,
 ) -> Result<()> {
+    let target = record.map(|record| ReleaseAuditTarget {
+        id: &record.context.id,
+        creator: &record.context.creator,
+        environment: super::membership::grant_environment(&record.context.grant),
+        kind: "thread",
+    });
+    append_release_attempt(tx, caller, target, outcome)
+}
+
+pub(super) fn append_successor_release_in(
+    tx: &Transaction<'_>,
+    caller: &SecretCaller,
+    context: &crate::secrets::VersionContext,
+    outcome: &str,
+) -> Result<()> {
+    let target = ReleaseAuditTarget {
+        id: &context.id,
+        creator: &context.creator,
+        environment: super::membership::grant_environment(&context.grant),
+        kind: "settings_move",
+    };
+    append_release_attempt(tx, caller, Some(target), outcome)
+}
+
+struct ReleaseAuditTarget<'a> {
+    id: &'a str,
+    creator: &'a str,
+    environment: Option<&'a str>,
+    kind: &'static str,
+}
+
+fn append_release_attempt(
+    tx: &Transaction<'_>,
+    caller: &SecretCaller,
+    target: Option<ReleaseAuditTarget<'_>>,
+    outcome: &str,
+) -> Result<()> {
     if outcome != "released" && !DENIAL_OUTCOMES.contains(&outcome) {
         return Err(SecretError::Invalid);
     }
@@ -24,20 +61,22 @@ pub(super) fn append_in(
     // Only resolved, authorized metadata reaches the durable sink. Never
     // persist an endpoint-supplied selector or correlation ID: either can be
     // chosen to contain a capability or a UUID-shaped secret value.
-    let id = record.map_or("unavailable", |record| record.context.id.as_str());
+    let id = target.as_ref().map_or("unavailable", |target| target.id);
     if DENIAL_OUTCOMES.contains(&outcome) && coalesce_denial_in(tx, caller, id, outcome, now)? {
-        if record.is_some() {
+        if target.is_some() {
             summary_in(tx, id, now, outcome)?;
         }
         return Ok(());
     }
     let request_id = uuid::Uuid::new_v4().to_string();
-    let creator = record.map(|record| record.context.creator.as_str());
-    let changed=tx.execute("INSERT INTO secret_audit (secret_id,creator,project_id,owner_id,agent_id,conversation_id,generation,session_incarnation,request_id,occurred_at,last_occurred_at,outcome,environment_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11,?12)",params![id,creator,caller.project_id,caller.owner_id,caller.agent_id,caller.conversation_id,caller.generation,caller.session_incarnation,request_id,now,outcome,record.and_then(|r|super::membership::grant_environment(&r.context.grant))])?;
+    let creator = target.as_ref().map(|target| target.creator);
+    let environment = target.as_ref().and_then(|target| target.environment);
+    let stage_kind = target.as_ref().map_or("thread", |target| target.kind);
+    let changed=tx.execute("INSERT INTO secret_audit (secret_id,creator,project_id,owner_id,agent_id,conversation_id,generation,session_incarnation,request_id,occurred_at,last_occurred_at,outcome,environment_id,stage_kind) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11,?12,?13)",params![id,creator,caller.project_id,caller.owner_id,caller.agent_id,caller.conversation_id,caller.generation,caller.session_incarnation,request_id,now,outcome,environment,stage_kind])?;
     if changed != 1 {
         return Err(SecretError::Unavailable);
     }
-    finish_attempt(tx, record.map(|_| id), now, outcome)
+    finish_attempt(tx, target.map(|_| id), now, outcome)
 }
 
 pub(super) fn append_task_release_in(

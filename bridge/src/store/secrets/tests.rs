@@ -626,7 +626,7 @@ fn schema_26_to_27_preserves_secret_rows_and_reopen_is_noop() {
     for _ in 0..2 {
         let store = Store::new_with_secret_config(dir.path(), &serde_json::json!({})).unwrap();
         let c = store.writer_for_test();
-        assert_eq!(crate::store::SCHEMA_VERSION, 30);
+        assert_eq!(crate::store::SCHEMA_VERSION, 31);
         for ((table, cols), expected) in columns.iter().zip(&before) {
             assert_eq!(&snapshot(&c, table, cols), expected);
         }

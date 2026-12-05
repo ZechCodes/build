@@ -9,9 +9,7 @@ mod audit_metadata;
 pub(crate) use audit_metadata::append_metadata_in;
 mod release;
 pub(super) use release::committed_member;
-pub(crate) use release::{
-    clock_observe_in, expire_in, expire_task_in, scope_allows, ReleaseRecord,
-};
+pub(crate) use release::{clock_observe_in, scope_allows, ReleaseGrant, ReleaseRecord};
 mod key_state;
 mod membership;
 #[cfg(test)]
@@ -20,7 +18,11 @@ mod metadata;
 mod read_retries;
 pub(crate) use read_retries::SecretReadRetries;
 mod agent_stage;
+mod blobs;
 mod records;
+pub(crate) use blobs::Payer;
+mod material;
+pub(crate) use material::{retire_in as retire_blob_in, BlobOrigin, BlobStatus, ExpiredBlob};
 mod retirement;
 mod revoke;
 pub(crate) use revoke::Revocation;

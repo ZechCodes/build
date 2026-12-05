@@ -53,14 +53,19 @@ CREATE TABLE secret_audit_next (
                 OR (actor_kind='agent' AND actor_generation IS NOT NULL AND actor_incarnation IS NOT NULL))
             AND (outcome!='revoked' OR actor_kind IN ('device_user','system')))),
     CHECK ((stage_kind!='settings_move' OR (
-        outcome='revoked' AND creator IS NOT NULL AND occurred_at>=0
-        AND actor_kind='system' AND actor_id='build' AND actor_generation IS NULL
-        AND actor_incarnation IS NULL AND session_incarnation IS NULL
-        AND task_id IS NULL AND comment_id IS NULL
-        AND ((owner_id IS NULL AND agent_id IS NULL AND conversation_id IS NULL AND generation IS NULL
-                AND ((project_id IS NULL)!=(environment_id IS NULL)))
-            OR (owner_id IS NOT NULL AND agent_id IS NOT NULL AND conversation_id IS NOT NULL
-                AND generation IS NOT NULL AND project_id IS NOT NULL AND environment_id IS NULL))
+        creator IS NOT NULL AND occurred_at>=0 AND task_id IS NULL AND comment_id IS NULL AND (
+            (outcome IN ('released','secret_unavailable','secret_expired','secret_revoked')
+                AND project_id IS NOT NULL AND owner_id IS NOT NULL AND agent_id IS NOT NULL
+                AND conversation_id IS NOT NULL AND generation IS NOT NULL AND session_incarnation IS NOT NULL
+                AND actor_kind IS NULL AND actor_id IS NULL AND actor_generation IS NULL AND actor_incarnation IS NULL)
+            OR (outcome IN ('revoked','expired')
+                AND actor_kind='system' AND actor_id='build' AND actor_generation IS NULL
+                AND actor_incarnation IS NULL AND session_incarnation IS NULL
+                AND ((owner_id IS NULL AND agent_id IS NULL AND conversation_id IS NULL AND generation IS NULL
+                        AND ((project_id IS NULL)!=(environment_id IS NULL)))
+                    OR (owner_id IS NOT NULL AND agent_id IS NOT NULL AND conversation_id IS NOT NULL
+                        AND generation IS NOT NULL AND project_id IS NOT NULL AND environment_id IS NULL)))
+        )
     )) IS TRUE),
     CHECK ((stage_kind!='settings_edit' OR (
         actor_kind='device_user' AND length(actor_id) BETWEEN 1 AND 128

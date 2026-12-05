@@ -105,6 +105,12 @@ impl SecretService {
                 blob_present: true,
             },
         };
+        self.inner.writer.reserve_secret_blob(
+            &staged.record.context.id,
+            self.device_id(),
+            crate::store::secrets::Payer::Agent,
+            1,
+        )?;
         vault.write(&staged.record.context, &value)?;
         drop(value);
         // An interrupted publication leaves an inaccessible orphan for sweep.

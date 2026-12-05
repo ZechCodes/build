@@ -716,7 +716,7 @@ fn task_stage_vault_legacy_aad_bytes_and_decryption() {
     let mut context = context();
     context.id = "sec_00000000-0000-0000-0000-000000000001".into();
     let nonce = [1u8; NONCE_BYTES];
-    let mut blob = vault.header(&nonce);
+    let mut blob = vault.header(MAGIC, &nonce);
     // Frozen v1 thread AAD, including field order and the untagged stage.
     let mut original_aad = b"build.device.secret.vault.v1\0".to_vec();
     original_aad.extend_from_slice(&blob);
@@ -743,7 +743,7 @@ fn task_stage_vault_legacy_aad_bytes_and_decryption() {
             )
             .unwrap(),
     );
-    publish(&vault.directory, &context.id, &blob, false).unwrap();
+    write_new_blob(&vault.directory, &context.id, &blob, File::sync_all).unwrap();
     assert_eq!(vault.read(&context).unwrap().as_bytes(), value);
 }
 
@@ -777,7 +777,8 @@ fn task_stage_vault_round_trips_each_target() {
         let expected_stage_suffix = format!(
             r#""stage":{{"kind":"task","target":"{target}","project_id":"project-test","draft_id":"557ab895-85e0-4c94-82ad-f16fcb0dd11e"{task_id_field}}}}}"#
         );
-        let aad = authenticated_context(&context, &vault.header(&[1u8; NONCE_BYTES])).unwrap();
+        let aad =
+            authenticated_context(&context, &vault.header(MAGIC, &[1u8; NONCE_BYTES])).unwrap();
         assert!(aad.ends_with(expected_stage_suffix.as_bytes()));
         vault.write(&context, &value).unwrap();
         assert_eq!(vault.read(&context).unwrap().as_bytes(), value.as_bytes());

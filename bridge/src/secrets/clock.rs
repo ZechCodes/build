@@ -96,24 +96,38 @@ impl ClockState {
         record: &SecretRecord<S, D>,
         observation: &Observation,
     ) -> bool {
-        let absolute = match record.attached_at {
-            None => Some(record.created_at.saturating_add(STAGED_LIFETIME_SECONDS)),
-            Some(_) => record.expires_at,
+        self.expired_at(
+            &record.context.id,
+            record.created_at,
+            record.attached_at,
+            record.expires_at,
+            observation,
+        )
+    }
+
+    pub(super) fn expired_at(
+        &mut self,
+        id: &str,
+        created_at: i64,
+        attached_at: Option<i64>,
+        expires_at: Option<i64>,
+        observation: &Observation,
+    ) -> bool {
+        let absolute = match attached_at {
+            None => Some(created_at.saturating_add(STAGED_LIFETIME_SECONDS)),
+            Some(_) => expires_at,
         };
         let Some(absolute) = absolute else {
             return false;
         };
         let remaining = absolute.saturating_sub(observation.effective_now).max(0) as u64;
         let observed = observation.monotonic.saturating_add(remaining);
-        let deadline = self
-            .deadlines
-            .entry(record.context.id.clone())
-            .or_insert(Deadline {
-                absolute,
-                attached_at: record.attached_at,
-                monotonic: observed,
-            });
-        if deadline.absolute != absolute || deadline.attached_at != record.attached_at {
+        let deadline = self.deadlines.entry(id.into()).or_insert(Deadline {
+            absolute,
+            attached_at,
+            monotonic: observed,
+        });
+        if deadline.absolute != absolute || deadline.attached_at != attached_at {
             // attach_in can change phase outside this service. Preserve the
             // earlier clock calibration so a stalled wall clock cannot grant
             // extra time before the first read observes the committed claim.
@@ -122,7 +136,7 @@ impl ClockState {
             .clamp(0, i128::from(u64::MAX)) as u64;
             *deadline = Deadline {
                 absolute,
-                attached_at: record.attached_at,
+                attached_at,
                 monotonic: calibrated.min(observed),
             };
         }

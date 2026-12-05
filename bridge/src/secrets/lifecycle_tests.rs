@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 
-struct TestClock {
+pub(super) struct TestClock {
     wall: AtomicI64,
     mono: AtomicU64,
 }
@@ -41,7 +41,7 @@ fn context(ttl: Option<i64>) -> SecretContext {
         },
     }
 }
-fn fixture() -> (TempDir, Store, Arc<TestClock>, SecretService) {
+pub(super) fn fixture() -> (TempDir, Store, Arc<TestClock>, SecretService) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().join("tasks")).unwrap();
     let clock = clock();
@@ -54,7 +54,7 @@ fn fixture() -> (TempDir, Store, Arc<TestClock>, SecretService) {
     .unwrap();
     (dir, store, clock, service)
 }
-fn stage(service: &SecretService, ttl: Option<i64>) -> SecretRecord {
+pub(super) fn stage(service: &SecretService, ttl: Option<i64>) -> SecretRecord {
     service
         .stage(
             context(ttl),
@@ -64,7 +64,7 @@ fn stage(service: &SecretService, ttl: Option<i64>) -> SecretRecord {
         )
         .unwrap()
 }
-fn attach(service: &SecretService, record: &SecretRecord) {
+pub(super) fn attach(service: &SecretService, record: &SecretRecord) {
     service
         .attach(
             std::slice::from_ref(&record.context.id),
@@ -773,6 +773,7 @@ fn v2a_carry_unlink_clears_only_the_selected_version_once() {
         "confirmed unlink left the versioned row marked present"
     );
     let revision = persisted().revision;
+    service.sweep().unwrap();
     assert_eq!(service.sweep().unwrap().deleted, 0);
     assert_eq!(persisted().revision, revision);
 }

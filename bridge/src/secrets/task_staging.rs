@@ -79,6 +79,12 @@ impl SecretService {
                 blob_present: true,
             },
         };
+        self.inner.writer.reserve_secret_blob(
+            &staged.record.context.id,
+            self.device_id(),
+            crate::store::secrets::Payer::DeviceUser,
+            1,
+        )?;
         vault.write(&staged.record.context, &value)?;
         // Failed publication leaves an inaccessible blob for the serialized sweep.
         self.inner

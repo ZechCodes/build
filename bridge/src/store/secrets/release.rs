@@ -1,11 +1,23 @@
-use super::{audit, membership, records, task, writes, TaskSecretRecord};
-use crate::secrets::{GrantScope, Result, SecretCaller, SecretError, SecretRecord};
+use super::{
+    audit, material, membership, records, task, writes, BlobOrigin, BlobStatus, TaskSecretRecord,
+};
+use crate::secrets::{
+    GrantScope, Result, SecretCaller, SecretError, SecretRecord, SelectedVersion, VersionContext,
+    VersionOrigin,
+};
 use crate::store::StoreWriter;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
-pub(crate) enum ReleaseRecord {
+pub(crate) struct ReleaseRecord {
+    pub grant: ReleaseGrant,
+    pub status: BlobStatus,
+    pub version: Option<SelectedVersion>,
+}
+
+pub(crate) enum ReleaseGrant {
     Thread(SecretRecord),
     Task(TaskSecretRecord, (String, Option<String>)),
+    SettingsMove,
 }
 
 impl ReleaseRecord {
@@ -17,35 +29,101 @@ impl ReleaseRecord {
         if crate::secrets::validate_id(id).is_err() {
             return Ok(None);
         }
-        // This reader only understands the physical file and AAD from the
-        // original upload. A selected version must never fall back to it.
-        let versioned: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM secret_records WHERE id=?1 AND active_blob_id IS NOT NULL)",
-            [id],
-            |row| row.get(0),
-        )?;
-        if versioned {
-            return Ok(None);
-        }
-        if let Some(record) = records::load(connection, id)? {
-            return Ok(
-                super::post::final_scope_allows(connection, caller, &record)?
-                    .then_some(Self::Thread(record)),
-            );
-        }
-        let Some(task) = task::load(connection, id)? else {
+        let Some((status, origin)) = material::status(connection, id)? else {
             return Ok(None);
         };
-        if !scope_allows(caller, &task.record) || task.record.attached_at.is_none() {
+        if status.device_id != caller.device_id {
             return Ok(None);
         }
-        if !membership::clean(connection)?
-            || !membership::current_project(connection, &caller.project_id)?
+        let grant = match origin {
+            BlobOrigin::Thread => authorize_thread(connection, caller, id)?,
+            BlobOrigin::Task => authorize_task(connection, caller, id)?,
+            BlobOrigin::SettingsMove => Some(ReleaseGrant::SettingsMove),
+        };
+        let Some(grant) = grant else {
+            return Ok(None);
+        };
+        let version = material::selected_version(connection, id)?;
+        if matches!(grant, ReleaseGrant::SettingsMove)
+            && !allows_successor(
+                connection,
+                caller,
+                &version.as_ref().ok_or(SecretError::Unavailable)?.context,
+            )?
         {
             return Ok(None);
         }
-        let owner = release_task_owner(connection, &task)?;
-        Ok(owner.map(|owner| Self::Task(task, owner)))
+        Ok(Some(Self {
+            grant,
+            status,
+            version,
+        }))
+    }
+}
+
+fn authorize_thread(
+    connection: &Connection,
+    caller: &SecretCaller,
+    id: &str,
+) -> Result<Option<ReleaseGrant>> {
+    let record = records::required(connection, id)?;
+    Ok(
+        super::post::final_scope_allows(connection, caller, &record)?
+            .then_some(ReleaseGrant::Thread(record)),
+    )
+}
+
+fn authorize_task(
+    connection: &Connection,
+    caller: &SecretCaller,
+    id: &str,
+) -> Result<Option<ReleaseGrant>> {
+    let task = task::required(connection, id)?;
+    if !scope_allows(caller, &task.record)
+        || task.record.attached_at.is_none()
+        || !membership::clean(connection)?
+        || !membership::current_project(connection, &caller.project_id)?
+    {
+        return Ok(None);
+    }
+    let owner = release_task_owner(connection, &task)?;
+    Ok(owner.map(|owner| ReleaseGrant::Task(task, owner)))
+}
+
+fn allows_successor(
+    connection: &Connection,
+    caller: &SecretCaller,
+    context: &VersionContext,
+) -> Result<bool> {
+    let VersionOrigin::SettingsMove {
+        agent_project_id,
+        agent_owner_id,
+        ..
+    } = &context.origin
+    else {
+        return Err(SecretError::Unavailable);
+    };
+    match &context.grant {
+        GrantScope::Agent {
+            agent_id,
+            conversation_id,
+            generation,
+        } => Ok(agent_project_id.as_ref() == Some(&caller.project_id)
+            && agent_owner_id.as_ref() == Some(&caller.owner_id)
+            && agent_id == &caller.agent_id
+            && conversation_id == &caller.conversation_id
+            && generation == &caller.generation),
+        GrantScope::Project { project_id } => Ok(project_id == &caller.project_id),
+        GrantScope::Environment { environment_id } => Ok(membership::environment_allows(
+            connection,
+            &caller.project_id,
+            environment_id,
+        )? && !membership::overridden_name(
+            connection,
+            &caller.project_id,
+            &context.device_id,
+            &context.name,
+        )?),
     }
 }
 
@@ -112,15 +190,7 @@ impl StoreWriter {
                 None => Err(SecretError::Unavailable),
             };
             let outcome = outcome(&result);
-            match authorized.as_ref() {
-                Some(ReleaseRecord::Thread(record)) => {
-                    audit::append_in(tx, caller, Some(record), outcome)?
-                }
-                Some(ReleaseRecord::Task(task, owner)) => {
-                    audit::append_task_release_in(tx, caller, task, owner, outcome)?
-                }
-                None => audit::append_in(tx, caller, None, outcome)?,
-            }
+            append_release_audit(tx, caller, authorized.as_ref(), outcome)?;
             Ok(result)
         })?;
         result
@@ -238,19 +308,27 @@ pub(crate) fn clock_observe_in(tx: &Transaction<'_>, now: i64) -> Result<(bool, 
     Ok((now >= highwater, now.max(highwater)))
 }
 
-pub(crate) fn expire_task_in(
+fn append_release_audit(
     tx: &Transaction<'_>,
-    task: &TaskSecretRecord,
-    now: i64,
-) -> Result<TaskSecretRecord> {
-    task::retire_task_secret_as_system_in(tx, task.clone(), now, "expired")
-}
-
-pub(crate) fn expire_in(tx: &Transaction<'_>, id: &str, now: i64) -> Result<()> {
-    let changed=tx.execute("UPDATE secret_records SET revoked_at=?2,revocation_reason='expired',revision=revision+1 WHERE id=?1 AND revoked_at IS NULL",rusqlite::params![id,now])?;
-    if changed == 1 {
-        let record = records::required(tx, id)?;
-        super::append_metadata_in(tx, &record, "expired", now)?;
+    caller: &SecretCaller,
+    authorized: Option<&ReleaseRecord>,
+    outcome: &str,
+) -> Result<()> {
+    let Some(record) = authorized else {
+        return audit::append_in(tx, caller, None, outcome);
+    };
+    match &record.grant {
+        ReleaseGrant::Thread(thread) => audit::append_in(tx, caller, Some(thread), outcome),
+        ReleaseGrant::Task(task, owner) => {
+            audit::append_task_release_in(tx, caller, task, owner, outcome)
+        }
+        ReleaseGrant::SettingsMove => {
+            let context = &record
+                .version
+                .as_ref()
+                .ok_or(SecretError::Unavailable)?
+                .context;
+            audit::append_successor_release_in(tx, caller, context, outcome)
+        }
     }
-    Ok(())
 }

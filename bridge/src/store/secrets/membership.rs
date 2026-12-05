@@ -139,6 +139,20 @@ pub(super) fn overridden(
     project: &str,
     record: &SecretRecord,
 ) -> Result<bool> {
+    overridden_name(
+        connection,
+        project,
+        &record.context.device_id,
+        &record.context.name,
+    )
+}
+
+pub(super) fn overridden_name(
+    connection: &Connection,
+    project: &str,
+    device: &str,
+    name: &str,
+) -> Result<bool> {
     let now = super::records::highwater(connection)?;
     Ok(connection.query_row(
         &format!(
@@ -146,7 +160,7 @@ pub(super) fn overridden(
             WHERE {LIVE_PROJECT_OVERRIDE} AND p.device_id=?1 AND p.name=?2
             AND p.grant_project_id=?3 AND (p.expires_at IS NULL OR p.expires_at>?4))"
         ),
-        params![record.context.device_id, record.context.name, project, now],
+        params![device, name, project, now],
         |row| row.get(0),
     )?)
 }

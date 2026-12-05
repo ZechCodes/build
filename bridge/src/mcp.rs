@@ -3779,13 +3779,6 @@ mod tests {
     #[test]
     fn task_secret_mcp_attach_contract() {
         let name = "attach_task_secrets";
-        let required = json!([
-            "task_id",
-            "secret_ids",
-            "expected_secret_ids",
-            "draft_id",
-            "operation_id"
-        ]);
         for server in [server(), project()] {
             let legacy = server.tools_for_session(false);
             let capable = server.tools_for_session(true);
@@ -3798,25 +3791,7 @@ mod tests {
             }
             let tool = &task_tools[26];
             assert_eq!(tool["name"], name);
-            let description = tool["description"].as_str().unwrap();
-            for text in ["secrets stage-task", "target body", "preserves", "order"] {
-                assert!(description.contains(text), "{description}");
-            }
-            let schema = &tool["inputSchema"];
-            let props = schema["properties"].as_object().unwrap();
-            assert_eq!(schema["required"], required);
-            assert_eq!(props.len(), 5);
-            assert_eq!(schema["additionalProperties"], false);
-            assert_eq!(props["secret_ids"]["minItems"], 1);
-            assert_eq!(props["secret_ids"]["maxItems"], 10);
-            assert_eq!(props["expected_secret_ids"]["minItems"], 0);
-            assert_eq!(props["expected_secret_ids"]["maxItems"], 10);
-            for key in ["secret_ids", "expected_secret_ids"] {
-                assert_eq!(props[key]["uniqueItems"], true);
-            }
-            for key in ["draft_id", "operation_id"] {
-                assert_eq!(props[key]["format"], "uuid");
-            }
+            assert_attach_tool_schema(tool);
         }
         let router = router();
         assert_eq!(
@@ -3824,6 +3799,37 @@ mod tests {
             router.tools_for_session(false)
         );
         assert!(!router.tools_for_session(true).to_string().contains(name));
+    }
+
+    fn assert_attach_tool_schema(tool: &Value) {
+        let description = tool["description"].as_str().unwrap();
+        for text in ["secrets stage-task", "target body", "preserves", "order"] {
+            assert!(description.contains(text), "{description}");
+        }
+        let schema = &tool["inputSchema"];
+        let props = schema["properties"].as_object().unwrap();
+        assert_eq!(
+            schema["required"],
+            json!([
+                "task_id",
+                "secret_ids",
+                "expected_secret_ids",
+                "draft_id",
+                "operation_id"
+            ])
+        );
+        assert_eq!(props.len(), 5);
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(props["secret_ids"]["minItems"], 1);
+        assert_eq!(props["secret_ids"]["maxItems"], 10);
+        assert_eq!(props["expected_secret_ids"]["minItems"], 0);
+        assert_eq!(props["expected_secret_ids"]["maxItems"], 10);
+        for key in ["secret_ids", "expected_secret_ids"] {
+            assert_eq!(props[key]["uniqueItems"], true);
+        }
+        for key in ["draft_id", "operation_id"] {
+            assert_eq!(props[key]["format"], "uuid");
+        }
     }
 
     #[test]

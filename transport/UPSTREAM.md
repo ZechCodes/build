@@ -167,6 +167,22 @@ The Build-owned upload helper and tests accept the tagged task stage with a
 matching Project grant. The root README documents the new codec shapes. Its
 current digest records this amendment and the upstream source pin is retained.
 
+## #1328 Build-owned edit codec pins
+
+The reviewed edit codec adds `js/src/secretEdit.js` and its interoperability
+fixtures. The wrapper, shared upload sealer and export tests record their
+current Build-owned bytes. The npm archive includes all three Build-owned
+runtime sources alongside the original transport entry point.
+
+| Build-owned path | Current SHA-256 |
+| --- | --- |
+| `js/src/build.js` | `1bc838ce0db00fc03011a2e56858578e89bc128c5445b1567a989dbf337ad9fc` |
+| `js/src/secretEdit.js` | `87ce8e82f55520f7ab3b685aae5844abefadc819425bf82cd0e2d9206fa8eac9` |
+| `js/src/secretsUpload.js` | `6a9d9636f019b31357a9b1d8335c205aef26453bc8d81fd0ee614f6a9d99a82d` |
+| `js/test/secretsUpload.test.js` | `64545e3110c9c46aee90607f37799ee414b51ae8ab3c78c7497dbc7c8bdb64fe` |
+| `js/testing/secret-edit-context.json` | `3dc22c7e2213a8374ab16e441c262a2eb8a2b13d3cf76fe945cca3c4ac926a69` |
+| `js/testing/secret-edit.mjs` | `4592986bf0fc80ab671b6a0dfc30404b9dad5115f4f3d89c7830b68d6771219f` |
+
 ## Maintenance and future imports
 
 After the verified cutover, Build is the maintenance/audit source of truth.

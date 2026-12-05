@@ -35,6 +35,11 @@ class ImportContract(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('digest mismatch', result.stderr)
 
+    def test_build_owned_edit_codec_drift_fails(self):
+        result = self.mutate('transport/js/src/secretEdit.js', b'changed edit codec\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('digest mismatch: js/src/secretEdit.js', result.stderr)
+
     def test_license_drift_fails(self):
         result = self.mutate('transport/LICENSE.md', b'AGPL\n')
         self.assertNotEqual(result.returncode, 0)

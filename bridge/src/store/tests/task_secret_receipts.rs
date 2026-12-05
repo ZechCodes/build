@@ -367,7 +367,7 @@ fn task_secret_receipts_present_in_current_schema() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "30");
+    assert_eq!(version, "31");
 }
 
 #[test]

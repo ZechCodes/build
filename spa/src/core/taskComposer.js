@@ -39,7 +39,7 @@ import { esc, messageOf } from "./text.js";
 import { ICON_PAPERCLIP } from "./icons.js";
 import { composerPartIds, autoGrow, mountComposerAttachments } from "./composer.js";
 import { mountFilterMenu } from "./filterMenuControl.js";
-import { uiAddress, watchUiState } from "./localUiState.js";
+import { uiAddress, updateUiState, watchUiState } from "./localUiState.js";
 import { confirmAction } from "./confirm.js";
 import { PRIORITIES, columnsOf } from "./trackerModel.js";
 import { assignRefusalText } from "./trackerAssignee.js";
@@ -52,11 +52,21 @@ import {
   wireAssigneeControl,
 } from "./trackerAssigneeControl.js";
 import { fieldTraits } from "./fieldTraits.js";
-import { taskAttachmentRefusal } from "./taskAttachments.js";
+import { taskAttachmentRefusal, uploadedTaskFiles } from "./taskAttachments.js";
 import { contextFor } from "./deviceContexts.js";
+import { mountTaskSecretForm } from "./taskSecretForm.js";
+import { taskSecretFormStatusHtml } from "./taskSecretRender.js";
 
 const PREFIX = "task-new";
 const INPUT_ID = `${PREFIX}-body`;
+const filingDraftAddress = ({ deviceId, projectId }) =>
+  uiAddress({ deviceId, entityId: projectId, view: "task-composer", kind: "draft" });
+const emptyFilingDraft = () => ({ title: "", body: "", status: [], priority: [], labels: [], assignee: emptyAssigneeDraft("none") });
+
+export function clearAcceptedFilingDraft(scope, attempt, current) {
+  return updateUiState(filingDraftAddress(scope), held =>
+    JSON.stringify(held) === JSON.stringify(attempt.formDraft) ? emptyFilingDraft() : held, current);
+}
 const FAILED_ATTACHMENT_NOTE = "Remove the failed attachment before filing this task.";
 
 /**
@@ -176,6 +186,7 @@ const frameHtml = (projectName) => `<section class="task-compose" aria-label="Fi
     <div class="task-compose-facets"></div>
     <div class="task-compose-assignee"></div>
     <p class="warn task-compose-error" hidden></p>
+    ${taskSecretFormStatusHtml}
     <p class="sub task-compose-waiting" role="status" hidden>Filing the task, cutting the checkout and starting the agent. This can take a minute on a large repository.</p>
     <div class="task-compose-row">
       <button class="btn" type="button" data-compose-cancel>Cancel</button>
@@ -212,6 +223,8 @@ function watchComposerCatalog(deviceId, paint) {
  * not say for itself. `onClosed` runs however it ends, so the caller can put
  * the focus back where the reader left it.
  */
+const composerProjectName = (name, id) => name || id || "this project";
+
 export function openTaskComposer(host, {
   projectId,
   deviceId = "",
@@ -223,8 +236,9 @@ export function openTaskComposer(host, {
   callRpc,
   onFiled = null,
   onClosed = null,
+  secretForm = null,
 }) {
-  host.innerHTML = frameHtml(projectName || projectId || "this project");
+  host.innerHTML = frameHtml(composerProjectName(projectName, projectId));
   const root = host.querySelector(".task-compose");
   const title = root.querySelector(`#${PREFIX}-summary`);
   const body = root.querySelector(`#${INPUT_ID}`);
@@ -237,7 +251,7 @@ export function openTaskComposer(host, {
 
   const draft = { title: "", body: "", status: [], priority: [], labels: [] };
   const state = { draft: emptyAssigneeDraft("none"), catalog, busy: false, closed: false };
-  const draftAddress = uiAddress({ deviceId, entityId: projectId, view: "task-composer", kind: "draft" });
+  const draftAddress = filingDraftAddress({ deviceId, projectId });
   const snapshot = () => ({ ...draft, assignee: state.draft });
   const draftRecord = watchUiState(draftAddress, (saved) => {
     if (state.closed || !saved || typeof saved.title !== "string") return;
@@ -261,10 +275,44 @@ export function openTaskComposer(host, {
   // the tray calls `onChange` while it is still being mounted, so everything it
   // can reach has to exist before the mount rather than after it.
   let attachments = null;
+  function makeSecrets() {
+    return mountTaskSecretForm({ deviceId, projectId, target: "new_body", call: callRpc,
+      eligible: () => !state.closed, onChange: syncSecrets,
+      onAccepted: (_answer, attempt, current) => clearAcceptedFilingDraft({ deviceId, projectId }, attempt, current) });
+  }
+  const secrets = secretForm || makeSecrets();
+  let lastChips = "", files = [], restoredAttempt = null;
+
+  function restoreFiles() {
+    const attempt = secrets.refused();
+    if (!attempt || attempt.localId === restoredAttempt || files.length) return;
+    restoredAttempt = attempt.localId;
+    files = uploadedTaskFiles(attempt.params.attachments);
+    attachments.restoreDraft();
+  }
+  function syncSecrets() {
+    if (state.closed || !attachments) return;
+    attachments.setSecretAttachable(secrets.attachable() && !state.busy);
+    restoreFiles();
+    const chips = secrets.chipsHtml();
+    if (lastChips !== chips) {
+      lastChips = chips;
+      attachments.refresh();
+    }
+    secrets.wireChips(root);
+    secrets.wireStatus(root, { showError: errorLine.hidden });
+    paintPress();
+  }
+
   attachments = mountComposerAttachments(root, {
     ids: { input: INPUT_ID },
     upload: (file, base64) => upload(file, base64),
     onError: (message) => say(message),
+    accepting: () => !state.busy && !secrets.pending(),
+    readAttachments: () => files,
+    writeAttachments: (entries) => { files = entries; },
+    projectOnlySecrets: true, onSecret: secrets.open, extraChipsHtml: secrets.chipsHtml, wireExtraChips: secrets.wireChips,
+    hasExtra: secrets.hasContent,
     onChange: () => {
       if (errorLine.textContent === FAILED_ATTACHMENT_NOTE && !attachments?.hasFailed()) say("");
       paintPress();
@@ -337,10 +385,11 @@ export function openTaskComposer(host, {
 
   function paintPress() {
     filePress.textContent = pressLabel();
-    filePress.disabled = state.busy || Boolean(attachments?.busy());
-    cancelPress.disabled = state.busy;
-    title.disabled = state.busy;
-    body.disabled = state.busy;
+    const pending = secrets.pending();
+    filePress.disabled = state.busy || Boolean(attachments?.busy()) || secrets.busy() || Boolean(pending);
+    cancelPress.disabled = state.busy || secrets.busy();
+    title.disabled = state.busy || Boolean(pending);
+    body.disabled = state.busy || Boolean(pending);
     waitingLine.hidden = !(state.busy && waitingOnAWorkspace());
   }
 
@@ -361,7 +410,7 @@ export function openTaskComposer(host, {
 
   /** Ready to be filed, or the reason it is not. */
   function refuses() {
-    if (state.busy || state.closed) return "busy";
+    if (state.busy || state.closed || secrets.busy() || secrets.pending()) return "busy";
     draft.title = title.value;
     draft.body = body.value;
     if (!draft.title.trim()) {
@@ -385,6 +434,15 @@ export function openTaskComposer(host, {
     attachmentCount: sent.length,
   });
 
+  async function sendFiling(assignee, sent) {
+    const params = composedTaskParams(draft, { projectId, assignee, attachments: sent });
+    const formDraft = snapshot();
+    if (secrets.hasContent()) await draftRecord.write(formDraft);
+    const secretAnswer = await secrets.submit(params, { formDraft });
+    if (secretAnswer) return { answer: secretAnswer, secretWrite: true };
+    return { answer: await callRpc("tasks.create", params), secretWrite: false };
+  }
+
   async function file() {
     if (refuses()) return;
     state.busy = true;
@@ -393,24 +451,29 @@ export function openTaskComposer(host, {
     const sent = attachments?.attachments() || [];
     const assignee = draftAssignee(options, state.draft, state.catalog);
     try {
-      const params = composedTaskParams(draft, { projectId, assignee, attachments: sent });
-      const answer = await callRpc("tasks.create", params);
+      const { answer, secretWrite } = await sendFiling(assignee, sent);
       if (state.closed) return;
-      await draftRecord.write({ title: "", body: "", status: [], priority: [], labels: [], assignee: emptyAssigneeDraft("none") });
+      if (!secretWrite) await draftRecord.write(emptyFilingDraft());
       close({ filed: true });
-      onFiled?.(answer, outcomeOf(assignee, sent, answer));
+      onFiled?.(answer, { ...outcomeOf(assignee, sent, answer), secretWrite });
     } catch (error) {
       if (state.closed) return;
       state.busy = false;
       say(assignRefusalText(messageOf(error)));
-      paintPress();
+      syncSecrets();
     }
+  }
+
+  function closeSecrets() {
+    if (!secretForm) secrets.dispose();
+    else secrets.closeModal();
   }
 
   function close({ filed = false } = {}) {
     if (state.closed) return;
     state.closed = true;
     stopCatalog?.();
+    closeSecrets();
     draftRecord.dispose();
     menus.forEach((menu) => menu.dispose());
     host.innerHTML = "";
@@ -420,9 +483,8 @@ export function openTaskComposer(host, {
   /// Escape throws the draft away, so it asks first — but only when there is a
   /// draft to throw. An empty form shuts on the first press, because making
   /// somebody confirm that they typed nothing is the confirm nobody reads.
-  async function cancel() {
-    if (state.busy) return;
-    if (composerHasContent(draft, attachments)) {
+  async function confirmDiscard() {
+    if (composerHasContent(draft, attachments) || secrets.hasContent()) {
       const sure = await confirmAction({
         title: "Throw this task away?",
         intro: "Nothing has been filed. The title, the description and anything attached go with it.",
@@ -430,19 +492,30 @@ export function openTaskComposer(host, {
         cancelLabel: "Keep writing",
         danger: true,
       });
-      if (!sure || state.closed) return;
+      return sure && !state.closed;
     }
-    await draftRecord.write({ title: "", body: "", status: [], priority: [], labels: [], assignee: emptyAssigneeDraft("none") });
+    return true;
+  }
+
+  async function cancel() {
+    if (state.busy || secrets.busy()) return;
+    if (secrets.pending()) { close(); return; }
+    if (!await confirmDiscard()) return;
+    if (secrets.hasContent() || secrets.refused()) {
+      try { await secrets.discard(); }
+      catch (error) { say(messageOf(error)); return; }
+    }
+    await draftRecord.write(emptyFilingDraft());
     close();
   }
 
   // ---- the keyboard --------------------------------------------------------
 
-  const files = (event) => (event.metaKey || event.ctrlKey) && event.key === "Enter";
+  const filingShortcut = (event) => (event.metaKey || event.ctrlKey) && event.key === "Enter";
 
   title.onkeydown = (event) => {
     draft.title = title.value;
-    if (files(event)) {
+    if (filingShortcut(event)) {
       event.preventDefault();
       void file();
       return;
@@ -463,7 +536,7 @@ export function openTaskComposer(host, {
     saveDraft(true);
   };
   body.onkeydown = (event) => {
-    if (!files(event)) return;
+    if (!filingShortcut(event)) return;
     event.preventDefault();
     void file();
   };
@@ -478,7 +551,7 @@ export function openTaskComposer(host, {
 
   paintMenus();
   paintAssignee();
-  paintPress();
+  syncSecrets();
   autoGrow(body);
   title.focus();
 
@@ -491,7 +564,7 @@ export function openTaskComposer(host, {
   const stopCatalog = catalog === null ? watchComposerCatalog(deviceId, showCatalog) : null;
 
   return {
-    close,
+    close, syncSecrets,
     /// What the caller's own repaint must not disturb. The pane asks this
     /// before it decides whether a push may take the composer away.
     isOpen: () => !state.closed,

@@ -13,6 +13,8 @@ const stageUnresolved = () => new ApiError("stage_unresolved", "The secret uploa
 const stageMismatch = () => new ApiError("stage_mismatch", "The secret upload returned different metadata.");
 const staleDraft = () => new ApiError("stale_task_draft", "The task draft changed.");
 const uuid = () => crypto.randomUUID();
+// A same-opening lookup can overtake the accepted upload on another lane.
+const uploadOpenings = new Map();
 
 function draftIdentity({ accountId, deviceId, projectId, formId, draftId, target, taskId } = {}) {
   return [accountId, deviceId, projectId, formId, draftId, target, taskId ?? null];
@@ -74,10 +76,11 @@ export function createTaskSecretDraftService({
     if (!accepted?.current() || !taskSecretsAvailable(accepted.capabilities, target)) {
       throw new ApiError("unknown_method", TASK_SECRET_UPDATE_REQUIRED);
     }
-    return () => {
+    const guard = () => {
       assertCurrent();
       if (!accepted.current()) throw new ApiError("scope_ended", "The device greeting changed.");
     };
+    return Object.assign(guard, { openingCurrent: accepted.current });
   }
 
   async function update(updateDraft, guard) {
@@ -95,13 +98,18 @@ export function createTaskSecretDraftService({
     if (!written) throw new ApiError("draft_unavailable", "The task secret draft could not be saved.");
   }
 
-  function finishUpload(request, entry, guard) {
-    return update(held => {
+  function uploadKey(request) {
+    return JSON.stringify([identityKey, request.request_id]);
+  }
+
+  async function finishUpload(request, entry, guard) {
+    await update(held => {
       const pending = held.pending.filter(item => item.request_id !== request.request_id);
       if (pending.length === held.pending.length) return held;
       const entries = entry?.status === "staged" ? [...held.entries, entry] : held.entries;
       return { ...held, pending, entries };
     }, guard);
+    uploadOpenings.delete(uploadKey(request));
   }
 
   async function stageAccepted(request, raw, guard) {
@@ -114,7 +122,7 @@ export function createTaskSecretDraftService({
     return entry;
   }
 
-  async function lookup(request, guard) {
+  async function lookup(request, guard, mayRelease) {
     let page;
     try {
       page = await call("secrets.list", {
@@ -128,9 +136,7 @@ export function createTaskSecretDraftService({
     guard();
     if (!Array.isArray(page?.secrets) || page.secrets.length > 1 || page.next !== null) throw stageMismatch();
     if (page.secrets.length) return stageAccepted(request, page.secrets[0], guard);
-    // The exact request lookup completed without a stage. Release the slot so
-    // the user can enter the value again and stage it under a fresh request ID.
-    await finishUpload(request, null, guard);
+    if (mayRelease) await finishUpload(request, null, guard);
     return null;
   }
 
@@ -141,7 +147,7 @@ export function createTaskSecretDraftService({
     } catch (error) {
       guard();
       if (error?.uncertain !== false) {
-        const resolved = await lookup(request, guard);
+        const resolved = await lookup(request, guard, false);
         if (resolved) return resolved;
         throw stageUnresolved();
       }
@@ -176,17 +182,22 @@ export function createTaskSecretDraftService({
       guard();
       if (deviceTransportPublicKey() !== key) throw staleDraft();
     };
-    await update(held => reserveUpload(held, request), stillPaired);
+    await update(held => {
+      const reserved = reserveUpload(held, request);
+      uploadOpenings.set(uploadKey(request), guard.openingCurrent);
+      return reserved;
+    }, stillPaired);
     return dispatchUpload(request, envelope, stillPaired);
   }
 
   async function reconcile() {
     const guard = requireGreeting();
-    const { pending } = await read();
+    const { pending, revocations } = await read();
     for (const request of pending) {
       guard();
-      await lookup(request, guard);
+      await lookup(request, guard, !uploadOpenings.get(uploadKey(request))?.());
     }
+    for (const id of Object.keys(revocations)) await remove(id);
   }
 
   async function remove(secretId) {
@@ -240,7 +251,16 @@ export function createTaskSecretDraftService({
     return { secret_ids: staged.map(entry => entry.secret_id), draft_id: draftId };
   }
 
-  return Object.freeze({ stage, reconcile, entries, remove, submission, assertCurrent,
+  async function snapshot() {
+    assertCurrent();
+    const held = await read();
+    assertCurrent();
+    return { entries: held.entries, unresolved: held.pending.length > 0 || Object.keys(held.revocations).length > 0 };
+  }
+
+  const clear = (guard = assertCurrent) => update(() => EMPTY, guard);
+
+  return Object.freeze({ stage, reconcile, entries, remove, submission, assertCurrent, snapshot, clear,
     subscribe: listener => subscribeUiRecords(address, () => { if (current()) listener(); }),
     dispose() { disposed = true; },
   });

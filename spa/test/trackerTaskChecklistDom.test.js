@@ -481,3 +481,32 @@ it("edits a review task inside its description and keeps the disclosure open", a
   writes[0].resolve({ task: { ...review.task, body: "Review description updated" } });
   await vi.waitFor(() => expect(editBody().hidden).toBe(false));
 });
+
+it("keeps the open draft and requires a rebase when a bridge read changes its body", async () => {
+  await mount();
+  await vi.waitFor(() => expect(reads).toHaveLength(1));
+  editBody().click();
+  typeBody("My unsaved edit");
+  reads[0].resolve(wire("Bridge changed this body"));
+  await vi.waitFor(() => expect(bodyError().textContent).toContain("The task body changed"));
+  expect(bodyDraft().value).toBe("My unsaved edit");
+  expect(saveBody().disabled).toBe(true);
+  expect(writes).toHaveLength(0);
+  host.querySelector("[data-task-body-rebase]").click();
+  expect(bodyDraft().value).toBe("My unsaved edit");
+  expect(saveBody().disabled).toBe(false);
+});
+
+it("preserves placeholder bytes when the body editor normalizes CRLF", async () => {
+  await mount();
+  editBody().click();
+  const placeholder = "{{secret:PROJECT_TOKEN-1}}";
+  typeBody(`First line\r\n${placeholder}\r\nLast line`);
+  saveBody().click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].params.body).toBe(`First line\n${placeholder}\nLast line`);
+  expect(new TextEncoder().encode(writes[0].params.body.split("\n")[1]))
+    .toEqual(new TextEncoder().encode(placeholder));
+  writes[0].resolve({ task: wire(writes[0].params.body).task });
+  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
+});

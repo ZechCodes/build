@@ -1,3 +1,5 @@
+import { mountTaskSecretForm } from "./taskSecretForm.js";
+import { pendingTaskCreateHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { projectColumnsAddress, readProjectColumns } from "./projectColumnsCache.js";
 import { registerScopedSync, projectSyncScope } from "./scopedSyncRegistry.js";
 import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
@@ -65,7 +67,7 @@ import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
 import { createTaskUnreadDisplayOwner } from "./taskUnreadDisplay.js";
 import { createTrackerAgentActivityFeed } from "./trackerAgentActivityFeed.js";
 import { openAssigneePicker } from "./trackerAssigneePicker.js";
-import { openTaskComposer } from "./taskComposer.js";
+import { clearAcceptedFilingDraft, openTaskComposer } from "./taskComposer.js";
 import { labelsOf } from "./trackerFilters.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
@@ -282,6 +284,38 @@ export function mountTasksPane(host, options) {
     onChange: () => paint(),
     onError: (error) => notifyError("Could not read task filter choices", messageOf(error)),
   });
+
+  const pendingCreate = host.ownerDocument.createElement("div");
+  pendingCreate.hidden = true;
+  pendingCreate.innerHTML = `<div data-task-secret-create-row></div>${taskSecretFormStatusHtml}`;
+  chrome.composeSlot.after(pendingCreate);
+  const pendingCreateRow = pendingCreate.querySelector("[data-task-secret-create-row]");
+  const createSecrets = mountTaskSecretForm({
+    deviceId: state.deviceId, projectId: state.projectId, target: "new_body", call: state.callRpc,
+    eligible: () => Boolean(state.composer?.isOpen()),
+    createList: (task) => ({
+      columns: state.columns,
+      query: filterTasks([task], shownFilters()).length ? queryParams() : null,
+    }),
+    onAccepted: async (answer, attempt, current) => {
+      state.focusTask = answer.task.id;
+      void refresh();
+      await clearAcceptedFilingDraft(state, attempt, current);
+    },
+    onChange: syncPendingFiling,
+  });
+
+  function syncPendingFiling() {
+    const attempt = createSecrets.pending();
+    pendingCreate.hidden = !attempt;
+    const html = pendingTaskCreateHtml(attempt);
+    if (pendingCreateRow.dataset.paint !== html) {
+      pendingCreateRow.innerHTML = html;
+      pendingCreateRow.dataset.paint = html;
+    }
+    createSecrets.wireStatus(pendingCreate);
+    state.composer?.syncSecrets?.();
+  }
 
   const paintContext = () => ({
     columns: state.columns,
@@ -920,8 +954,9 @@ export function mountTasksPane(host, options) {
       labels: labelsOf(state.all),
       options: assigneeOptions(groups()),
       callRpc: state.callRpc,
+      secretForm: createSecrets,
       onFiled: (answer, outcome) => {
-        void showTheNewTask(answer?.task);
+        if (!outcome?.secretWrite) void showTheNewTask(answer?.task);
         void refresh();
         if (outcome?.assigneeWentNowhere) sayTheAssigneeWasDropped(answer?.task);
         if (outcome?.attachmentsWentNowhere) sayTheFilesWereDropped(answer?.task, outcome.attachmentCount);
@@ -934,6 +969,7 @@ export function mountTasksPane(host, options) {
         if (!filed) host.querySelector("[data-task-new]")?.focus();
       },
     });
+    state.composer.syncSecrets?.();
   }
 
   // ---- wiring --------------------------------------------------------------
@@ -1041,6 +1077,7 @@ export function mountTasksPane(host, options) {
       remoteChoices.dispose();
       state.picker?.close?.();
       state.composer?.close?.();
+      createSecrets.dispose();
     },
   };
 }

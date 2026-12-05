@@ -13,11 +13,15 @@ function frozenRef(ref) {
   return { secret_id, name, scope, ttl_seconds, expires_at };
 }
 
-function coveredOwner(row) {
+export function taskSecretRefsOf(row) {
   if (!hasTaskSecretCoverage(row) || row.secrets.length > 10) {
     throw new Error("Task secret detail is missing attachment coverage.");
   }
-  return { ...row, secrets: row.secrets.map(frozenRef) };
+  return row.secrets.map(frozenRef);
+}
+
+function coveredOwner(row) {
+  return { ...row, secrets: taskSecretRefsOf(row) };
 }
 
 export function taskSecretDetailOf(answer, { taskId, projectId }) {

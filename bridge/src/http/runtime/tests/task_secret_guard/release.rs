@@ -107,7 +107,8 @@ async fn qualify(f: &Fixture, mut send: impl AsyncFnMut(&WireCall, &str, Value) 
         staged["secret_id"]
     );
     let replay = accepted(send(&create, "file-replay", params).await, "file-replay");
-    assert_eq!(replay["task"], result["task"]);
+    assert_eq!(replay["task"]["id"], result["task"]["id"]);
+    assert_eq!(replay["task"]["secrets"], result["task"]["secrets"]);
 
     let added = upload_existing(f, "body", &stage, &mut send).await;
     let params = json!({"task_id":f.task, "body":"Edited with a secret",

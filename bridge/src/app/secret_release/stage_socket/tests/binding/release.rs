@@ -149,6 +149,7 @@ async fn register_task_attachments(
     root: &Path,
     state: &Arc<Mutex<AppState>>,
     client: &StdinClient<'_>,
+    worker: &str,
     first: &Value,
 ) -> (String, String, [String; 3]) {
     let first_id = first["secret_id"].as_str().unwrap();
@@ -167,6 +168,7 @@ async fn register_task_attachments(
     assert_eq!(attached["secrets"][0]["secret_id"], first_id);
     assert_eq!(attached["secrets"][1]["secret_id"], body["secret_id"]);
 
+    invoke(root, worker, state, "track_task", &json!({"task_id":task})).await;
     let comment = stage_existing(client, "comment", &task).await;
     let mut post = refs(&comment);
     post["task_id"] = json!(task);
@@ -212,7 +214,7 @@ async fn invoke(
 ) -> Value {
     let input = call(name, params);
     assert_clean(input.as_bytes());
-    let protected = !matches!(name, "get_task" | "read_comment");
+    let protected = matches!(name, "create_task" | "attach_task_secrets" | "comment_task");
     let reply = stdio_request(root, DoneServer::for_owner(agent), state, input, protected).await;
     assert_clean(reply.to_string().as_bytes());
     reply
@@ -275,6 +277,7 @@ async fn task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke() {
         .as_str()
         .unwrap()
         .to_owned();
+    f.app.test_install_mcp_token(worker.clone(), MCP.into());
     let store = f.store().clone();
     let state = f.app.shared();
     let client = StdinClient {
@@ -297,7 +300,7 @@ async fn task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke() {
     );
     let first = stage_before_filing(&client, f.root.path()).await;
     let (task, comment, ids) =
-        register_task_attachments(f.root.path(), &state, &client, &first).await;
+        register_task_attachments(f.root.path(), &state, &client, &worker, &first).await;
     evidence::scoped_reads(&f.agent, &state, &task, &comment, &ids).await;
     for id in &ids {
         verify_release(&release_path, &f.agent, &f.release_token, id, None).await;

@@ -156,9 +156,10 @@ the client sends the value. After a lost reply, `stage-status` looks up the
 UUID under the current agent, generation and project. A successful lookup
 returns `stage_status`, the same metadata and current `state`, with exit 0.
 Use a new UUID for a different value. An unavailable or incompatible peer
-fails with a fixed stderr diagnostic. Both launchers return `invalid_arguments` with exit 2 for a missing required
-stage flag. Input validation retains `secret_invalid` with exit 1. Legacy
-`get` continues to write exact value bytes to stdout.
+fails with a fixed stderr diagnostic. Both launchers report every argument-parse
+error as `invalid_arguments` on stderr and exit 2. Input validation retains
+`secret_invalid` with exit 1. Legacy `get` continues to write exact value bytes
+to stdout.
 
 
 ## Codex shell capability and on-disk exposure

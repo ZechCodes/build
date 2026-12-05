@@ -68,6 +68,7 @@ the three secret features, four secret methods, `secrets.changed` and
 `tasks.secretDetail`. HTTP openings also require the mounted
 `tasks_secretDetail` operation. The bounded detail read arrived in 3.45.0.
 Body edits additionally require `tasks.bodyPrecondition`.
+Only peers older than wire 3.46 emit `unsupported_feature` for the task attachment variants, including the metadata selectors below.
 
 For `secrets.create`, use `scope: {kind:"task", project_id, target, draft_id}`
 and an exact Project grant. Targets are `new_body`, `body` and `comment`.

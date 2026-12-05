@@ -7,6 +7,9 @@ use std::path::PathBuf;
 
 const RETRY: &[u8] = b"synthetic stage retry with different input bytes";
 
+const TASK_FILE: (&str, &str) = ("task-steps.md", "# Qualification steps\n");
+const COMMENT_FILE: (&str, &str) = ("comment-result.md", "# Qualification result\n");
+
 struct StdinClient<'a> {
     socket: PathBuf,
     agent: &'a str,
@@ -156,6 +159,7 @@ async fn register_task_attachments(
     let mut create = refs(first);
     create["title"] = json!("Release qualification");
     create["body"] = json!("Original task body");
+    create["attachments"] = task_file(root, TASK_FILE);
     let filed = invoke(root, client.agent, state, "create_task", &create).await;
     let task = filed["task"]["id"].as_str().unwrap().to_owned();
     assert_eq!(filed["task"]["secrets"][0]["secret_id"], first_id);
@@ -172,6 +176,7 @@ async fn register_task_attachments(
     let comment = stage_existing(client, "comment", &task).await;
     let mut post = refs(&comment);
     post["task_id"] = json!(task);
+    post["attachments"] = task_file(root, COMMENT_FILE);
     let posted = invoke(root, client.agent, state, "comment_task", &post).await;
     let comment_id = posted["comment"]["id"].as_str().unwrap().to_owned();
     assert_eq!(posted["comment"]["body"], "");
@@ -185,6 +190,12 @@ async fn register_task_attachments(
         comment_id,
         [first, &body, &comment].map(|secret| secret["secret_id"].as_str().unwrap().to_owned()),
     )
+}
+
+fn task_file(root: &Path, (name, contents): (&str, &str)) -> Value {
+    let path = root.join(name);
+    std::fs::write(&path, contents).unwrap();
+    json!([{"path": path}])
 }
 
 async fn stage_existing(client: &StdinClient<'_>, target: &str, task: &str) -> Value {
@@ -269,7 +280,7 @@ async fn task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke() {
     let listener = bind_private_listener(&release_path).await.unwrap();
     let release_server = tokio::spawn(transport::serve(listener, f.release_plane.clone()));
     let repo = f.root.path().join("source");
-    evidence::git(&repo, &["init", "--quiet"]);
+    evidence::git(&repo, &["init", "--quiet", "--initial-branch=main"]);
     let worker = f
         .app
         .agent_add(&json!({"entity_id":f.owner,"project_role":"worker"}))
@@ -301,7 +312,7 @@ async fn task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke() {
     let first = stage_before_filing(&client, f.root.path()).await;
     let (task, comment, ids) =
         register_task_attachments(f.root.path(), &state, &client, &worker, &first).await;
-    evidence::scoped_reads(&f.agent, &state, &task, &comment, &ids).await;
+    evidence::scoped_reads(&repo, &f.agent, &state, &task, &comment, &ids).await;
     for id in &ids {
         verify_release(&release_path, &f.agent, &f.release_token, id, None).await;
         evidence::revoke(&state, &f.project, id);

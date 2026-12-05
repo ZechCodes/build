@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) async fn scoped_reads(
+    repo: &Path,
     agent: &str,
     state: &Arc<Mutex<AppState>>,
     task: &str,
@@ -29,6 +30,13 @@ pub(super) async fn scoped_reads(
     )
     .await;
     assert_eq!(reply["secrets"][0]["secret_id"], ids[2]);
+    let timeline_comment = detail["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["type"] == "comment" && entry["id"] == comment)
+        .unwrap();
+    commit_task_files(repo, [body, timeline_comment]);
 
     let (reads, pool) = {
         let app = state.lock().unwrap();
@@ -102,19 +110,40 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> Vec<u8> {
     output.stdout
 }
 
-fn git_objects(repo: &Path) -> Vec<u8> {
-    git(repo, &["cat-file", "--batch-all-objects", "--batch"])
+fn commit_task_files(repo: &Path, records: [&Value; 2]) {
+    // Commit the copies that came back from task storage after MCP intake.
+    for (record, (name, _)) in records.into_iter().zip([TASK_FILE, COMMENT_FILE]) {
+        let attachment = &record["attachments"][0];
+        assert_eq!(attachment["name"], name);
+        let stored = attachment["path"].as_str().unwrap();
+        std::fs::copy(stored, repo.join(name)).unwrap();
+    }
+    git(repo, &["add", "--", TASK_FILE.0, COMMENT_FILE.0]);
+    git(
+        repo,
+        &["commit", "--quiet", "-m", "Archive filed task attachments"],
+    );
 }
 
-fn reversible_git_control(root: &Path) {
-    let negative = crate::git_fixture::init_repo_named(root, "negative-git");
-    assert_clean(&git_objects(&negative));
-    let path = negative.join("qualification-control");
-    std::fs::write(&path, MARKER).unwrap();
-    git(&negative, &["hash-object", "-w", "qualification-control"]);
+fn git_contains_marker(repo: &Path) -> bool {
+    scan(&git(repo, &["cat-file", "--batch-all-objects", "--batch"]))
+}
+
+fn check_git_negative_control(repo: &Path) {
+    let path = repo.join(COMMENT_FILE.0);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(MARKER)
+        .unwrap();
+    git(repo, &["add", "--", COMMENT_FILE.0]);
+    // The marker is found in the staged blob with the working copy removed.
     std::fs::remove_file(&path).unwrap();
-    assert!(scan(&git_objects(&negative)));
-    std::fs::remove_dir_all(negative).unwrap();
+    assert!(
+        git_contains_marker(repo),
+        "Git sweep missed a synthetic marker in the project repo"
+    );
 }
 
 fn reversible_database_control(root: &Path) {
@@ -142,9 +171,19 @@ pub(super) fn sweep(store: &Store, repo: &Path, pushes: &[Value]) {
             .is_some_and(|items| { items.iter().any(|item| item["kind"] == "secrets") })));
     assert_clean(&serde_json::to_vec(pushes).unwrap());
 
-    assert_clean(&git_objects(repo));
+    assert!(
+        !git_contains_marker(repo),
+        "synthetic stage marker reached project Git objects"
+    );
+    for (name, contents) in [TASK_FILE, COMMENT_FILE] {
+        let blob = git(repo, &["show", &format!("HEAD:{name}")]);
+        assert!(
+            blob == contents.as_bytes(),
+            "filed attachment changed in Git"
+        );
+    }
+    check_git_negative_control(repo);
     let negative = tempfile::tempdir().unwrap();
-    reversible_git_control(negative.path());
     reversible_database_control(negative.path());
     let contaminated = json!({"payload": std::str::from_utf8(RETRY).unwrap()});
     assert!(scan(contaminated.to_string().as_bytes()));

@@ -528,6 +528,7 @@ impl Store {
         tracker::initialize_list_key(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;
         sync::initialize(&mut conn, &dir.join(DB_FILE), restored)?;
+        secrets::inventory::projection::initialize(&mut conn)?;
         maintenance::configure_incremental_vacuum(&conn)?;
         if summaries_initialized {
             task_summaries::mark_complete(&mut conn)?;

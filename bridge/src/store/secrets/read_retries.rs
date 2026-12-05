@@ -16,11 +16,15 @@ impl SecretReadRetries {
         *self.wake.lock().unwrap() = Some(wake);
     }
     pub(super) fn record(&self, connection: &Connection, scope: &SecretScope) -> Result<()> {
-        let (known, count): (bool, i64) = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM device_project_ids WHERE project_id=?1),COUNT(*) FROM device_project_ids",
-            [&scope.project_id], |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        let key = (known && scope.environment_id.is_none()).then(|| scope.project_id.clone());
+        let (key, count) = if scope.environment_id.is_some() {
+            (None, 0)
+        } else {
+            let (known, count): (bool, i64) = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM device_project_ids WHERE project_id=?1),COUNT(*) FROM device_project_ids",
+                [&scope.project_id], |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            (known.then(|| scope.project_id.clone()), count)
+        };
         {
             let mut pending = self.pending.lock().unwrap();
             if !pending.contains(&None) && !pending.contains(&key) {

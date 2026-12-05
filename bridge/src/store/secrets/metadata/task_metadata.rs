@@ -11,8 +11,16 @@ use crate::secrets::{Result, SecretError};
 use crate::store::secrets::{records, task};
 use rusqlite::{named_params, params, Connection, OptionalExtension, ToSql};
 
-const TASK_SCOPE: &str = "stage_kind='task' AND device_id=:device AND stage_project_id=:project
-    AND grant_scope='project' AND grant_project_id=:project";
+pub(in crate::store::secrets) const TASK_PROJECT: &str =
+    "r.stage_kind='task' AND r.grant_scope='project' AND r.grant_project_id=r.stage_project_id";
+pub(in crate::store::secrets) const BROWSER_STAGE: &str =
+    "r.origin='browser' AND r.creator_kind='device_user'";
+pub(in crate::store::secrets) const USER_BROWSER_STAGE: &str =
+    "({browser_stage}) AND r.creator='device_user'";
+pub(in crate::store::secrets) const INVENTORY_VISIBLE: &str =
+    "r.attached_at IS NOT NULL OR ({user_browser_stage})";
+
+const TASK_SCOPE: &str = "device_id=:device AND stage_project_id=:project";
 
 pub(in crate::store::secrets) fn task_in_scope(
     connection: &Connection,
@@ -24,7 +32,7 @@ pub(in crate::store::secrets) fn task_in_scope(
     authorize(connection, scope)?;
     scope.require_grant_selector()?;
     let sql = format!(
-        "SELECT {} FROM secret_records WHERE {TASK_SCOPE} AND id=:id",
+        "SELECT {} FROM secret_records r WHERE {TASK_PROJECT} AND {TASK_SCOPE} AND id=:id",
         task::select_columns()
     );
     let record = connection
@@ -67,7 +75,7 @@ pub(super) fn list(
     ))?;
     let after = list_position(asked.after.as_deref(), &hash)?;
     let mut sql = format!(
-        "SELECT {} FROM secret_records WHERE {TASK_SCOPE} AND id>:after",
+        "SELECT {} FROM secret_records r WHERE {TASK_PROJECT} AND {TASK_SCOPE} AND id>:after",
         task::select_columns()
     );
     let limit = asked.limit as i64 + 1;
@@ -83,12 +91,12 @@ pub(super) fn list(
     }
     if let Some(stage) = &recovery {
         // The unique upload identity indexes the bounded request-ID lookup.
-        sql.push_str(
+        sql.push_str(&format!(
             " AND id IN (
-                SELECT id FROM secret_records WHERE device_id=:device AND origin='browser'
+                SELECT id FROM secret_records r WHERE device_id=:device AND {BROWSER_STAGE}
                     AND creator=:creator AND upload_request_id IN (SELECT value FROM json_each(:requests))
             ) AND stage_target=:target AND stage_draft_id=:draft AND stage_task_id IS :task",
-        );
+        ));
         bindings.extend_from_slice(&[
             (":creator", &creator),
             (":requests", &requests),

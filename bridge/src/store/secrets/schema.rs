@@ -452,9 +452,10 @@ pub(super) fn copy_audit_and_preserve_sequence(
     connection: &rusqlite::Connection,
     columns: &str,
 ) -> rusqlite::Result<()> {
-    // SQLite validates references during the rename. The task schema installs
-    // the guard after the replacement audit table has its final name.
+    // SQLite validates dependent triggers and views during the rename.
+    // Reinstall the task guard and backfill the inventory after the swap.
     task::drop_owner_insert(connection)?;
+    super::inventory::projection::discard_for_migration(connection)?;
     connection.execute_batch(&format!(
         "INSERT INTO secret_audit_next ({columns}) SELECT {columns} FROM secret_audit"
     ))?;

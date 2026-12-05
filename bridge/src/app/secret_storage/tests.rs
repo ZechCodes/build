@@ -621,6 +621,8 @@ fn vault_floor_blocks_database_only_restore_before_serving_the_old_id() {
     let vault = root.path().join("secrets");
     let old_blob = vault.join(&old.context.id);
     let ciphertext = std::fs::read(&old_blob).unwrap();
+    let orphan = vault.join("sec_00000000-0000-4000-8000-000000000132");
+    std::fs::write(&orphan, b"synthetic sweep witness").unwrap();
     source
         .secret_service()
         .unwrap()
@@ -656,6 +658,61 @@ fn vault_floor_blocks_database_only_restore_before_serving_the_old_id() {
         format!("vault format floor admission refused (supported format {supported}). Use a matching task database and a compatible bridge.")
     );
     assert_eq!(std::fs::read(old_blob).unwrap(), ciphertext);
+    assert_eq!(std::fs::read(orphan).unwrap(), b"synthetic sweep witness");
+}
+
+#[test]
+fn vault_floor_schema_30_upgrades_through_allocations_31_and_first_edit_32() {
+    let root = tempfile::tempdir().unwrap();
+    let legacy = protected_app(root.path());
+    let original = attached_synthetic_secret(&legacy);
+    let id = &original.context.id;
+    legacy
+        .attached_store_for_test()
+        .unwrap()
+        .writer_for_test()
+        .execute_batch(
+            "DROP TRIGGER secret_blob_track_insert;
+             DROP TRIGGER secret_blob_track_rotation;
+             DROP TABLE secret_blob_allocations;
+             UPDATE meta SET value='30' WHERE key='schema_version';",
+        )
+        .unwrap();
+    drop(legacy);
+
+    let migrated = protected_app(root.path());
+    assert_eq!(vault_floor_schema_and_allocations(&migrated, id), (31, 1));
+    assert!(!root.path().join("secrets/format-floor").exists());
+    revise_fixture(&migrated.secret_service().unwrap(), id).unwrap();
+    assert_eq!(vault_floor_schema_and_allocations(&migrated, id), (32, 1));
+    assert!(root.path().join("secrets/format-floor").is_file());
+    drop(migrated);
+
+    let reopened = protected_app(root.path());
+    assert_eq!(vault_floor_schema_and_allocations(&reopened, id), (32, 1));
+    assert_eq!(
+        reopened
+            .secret_service()
+            .unwrap()
+            .read(id)
+            .unwrap()
+            .as_bytes(),
+        b"synthetic-recovery-value-only"
+    );
+}
+
+fn vault_floor_schema_and_allocations(app: &AppState, id: &str) -> (i64, i64) {
+    app.attached_store_for_test()
+        .unwrap()
+        .writer_for_test()
+        .query_row(
+            "SELECT CAST(value AS INTEGER),
+                (SELECT COUNT(*) FROM secret_blob_allocations WHERE physical_id=?1)
+         FROM meta WHERE key='schema_version'",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
 }
 
 #[test]

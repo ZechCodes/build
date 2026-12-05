@@ -1,6 +1,8 @@
 //! Reference-only schema and version-distinct tracker mutations.
 use super::*;
-use std::collections::HashSet;
+use crate::store::secrets::{validate_body_ref_ids, MAX_TASK_SECRET_REFS};
+
+pub(super) const ATTACH_TOOL: &str = "attach_task_secrets";
 
 const INVALID: &str = "invalid MCP task secret arguments";
 const FIELDS: &[&str] = &["secret_ids", "draft_id", "operation_id"];
@@ -24,22 +26,82 @@ pub struct References {
 
 impl References {
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if !(1..=10).contains(&self.secret_ids.len()) {
+        validate_additions(&self.secret_ids, &self.draft_id, &self.operation_id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attach {
+    task_id: String,
+    secret_ids: Vec<String>,
+    expected_secret_ids: Vec<String>,
+    draft_id: String,
+    operation_id: String,
+}
+
+impl Attach {
+    pub(crate) fn normalize(&mut self) -> Result<(), String> {
+        let task_id = self.task_id.trim();
+        if task_id.is_empty() {
             return Err(INVALID.into());
         }
-        let mut unique = HashSet::new();
-        if self
-            .secret_ids
-            .iter()
-            .any(|id| !unique.insert(id) || crate::secrets::validate_id(id).is_err())
-            || [&self.draft_id, &self.operation_id]
-                .iter()
-                .any(|id| crate::secrets::validate_uuid(id).is_err())
-        {
-            return Err(INVALID.into());
-        }
+        validate_additions(&self.secret_ids, &self.draft_id, &self.operation_id)?;
+        validate_body_ref_ids(&self.expected_secret_ids).map_err(|_| INVALID)?;
+        self.task_id = current_id(task_id);
         Ok(())
     }
+}
+
+fn validate_additions(ids: &[String], draft_id: &str, operation_id: &str) -> Result<(), String> {
+    if ids.is_empty()
+        || validate_body_ref_ids(ids).is_err()
+        || [draft_id, operation_id]
+            .iter()
+            .any(|id| crate::secrets::validate_uuid(id).is_err())
+    {
+        return Err(INVALID.into());
+    }
+    Ok(())
+}
+
+fn ref_list_schema(min_items: usize, description: &str) -> Value {
+    json!({
+        "type":"array", "minItems":min_items, "maxItems":MAX_TASK_SECRET_REFS, "uniqueItems":true,
+        "items":{"type":"string", "pattern":"^sec_[0-9a-f-]{36}$"},
+        "description":description
+    })
+}
+
+fn add_reference_fields(properties: &mut Value) {
+    properties["secret_ids"] = ref_list_schema(
+        1,
+        "IDs of secrets you staged for this exact draft and target.",
+    );
+    properties["draft_id"] = json!({
+        "type":"string", "format":"uuid", "description":"The UUID used to stage these secrets."
+    });
+    properties["operation_id"] = json!({
+        "type":"string", "format":"uuid", "description":"Use the same UUID to retry the exact call."
+    });
+}
+
+pub(super) fn attach_tool() -> Value {
+    let mut properties = json!({
+        "task_id": {"type":"string", "description":"An existing task in your project."},
+        "expected_secret_ids": ref_list_schema(0, "Existing body secret IDs in the order returned by task detail. Pass an empty array for a body with no attachments.")
+    });
+    add_reference_fields(&mut properties);
+    json!({
+        "name": ATTACH_TOOL,
+        "description": "Attach new staged project secrets to an existing task body. Use buildctl --env <channel> secrets stage-task via stdin with target body, the task ID and a shared draft UUID. Pass the returned IDs and the current body secret IDs in order. This preserves the body text and every existing attachment. A body can hold up to ten secrets.",
+        "inputSchema": {
+            "type":"object",
+            "properties":properties,
+            "required":["task_id","secret_ids","expected_secret_ids","draft_id","operation_id"],
+            "additionalProperties":false
+        }
+    })
 }
 
 pub(super) fn extend_tools(tools: &mut Value) {
@@ -58,17 +120,7 @@ pub(super) fn extend_tools(tools: &mut Value) {
             "{description} To attach staged project secrets, use buildctl --env <channel> secrets stage-task with target {target} via stdin. Pass only the returned secret IDs, their shared draft ID and an operation UUID.{suffix}"
         ));
         let schema = &mut tool["inputSchema"];
-        schema["properties"]["secret_ids"] = json!({
-            "type":"array", "minItems":1, "maxItems":10, "uniqueItems":true,
-            "items":{"type":"string", "pattern":"^sec_[0-9a-f-]{36}$"},
-            "description":"IDs of secrets you staged for this exact draft and target."
-        });
-        schema["properties"]["draft_id"] = json!({
-            "type":"string", "format":"uuid", "description":"The UUID used to stage these secrets."
-        });
-        schema["properties"]["operation_id"] = json!({
-            "type":"string", "format":"uuid", "description":"Use the same UUID to retry the exact call."
-        });
+        add_reference_fields(&mut schema["properties"]);
         if target == "comment" {
             schema["required"] = json!(["task_id"]);
         }
@@ -96,6 +148,12 @@ pub(super) fn handle_call(
 }
 
 fn parse_call(name: &str, mut params: Value) -> Result<BridgeAction, String> {
+    if name == ATTACH_TOOL {
+        let mut attach =
+            serde_json::from_value::<Attach>(params["arguments"].take()).map_err(|_| INVALID)?;
+        attach.normalize()?;
+        return Ok(BridgeAction::TrackerAttachTaskSecrets(attach));
+    }
     let args = params["arguments"].as_object_mut().ok_or(INVALID)?;
     let refs = serde_json::from_value::<References>(Value::Object(
         FIELDS

@@ -422,3 +422,5 @@ async fn task_secret_mcp_deferred_comment_rechecks_mcp_rotation_and_saved_genera
         assert_eq!(counts(f.store()), before);
     }
 }
+
+mod attach;

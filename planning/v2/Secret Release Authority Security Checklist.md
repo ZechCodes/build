@@ -206,3 +206,14 @@ existing private release authorization in force.
 - `task_secret_mcp_deferred_comment_rechecks_mcp_rotation_and_saved_generation`
   refuses an anchored write after session replacement or a saved generation
   change during Git validation.
+
+## Agent body append and user retirement (#1294, slice A4)
+
+**Scoped score 100/100.** All cited regressions passed in the 78-test
+`task_secret` run. The fixtures use private synthetic stages and seed the
+existing ordered refs directly in the store.
+
+| Control | Targeted evidence |
+|---|---|
+| Only the current caller's eligible stage for the exact project, task and draft can bind. The authenticated agent, generation and incarnation are recorded on the attachment audit fact. | `task_secret_mcp_attach_refuses_stale_refs_foreign_tasks_and_forged_actions_atomically` and `task_secret_mcp_attach_grant_can_only_be_revoked_by_device_user`. |
+| The device user can revoke an agent attachment or remove its body chip. Both actions retire the Project grant and remove its vault blob. The revocation audit identifies the device user and preserves the original attacher. MCP exposes append-only authority and rejects an agent's raw revoke request. | `task_secret_mcp_attach_grant_can_only_be_revoked_by_device_user` and `task_secret_mcp_attach_action_and_parser`. |

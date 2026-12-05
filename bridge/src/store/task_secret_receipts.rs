@@ -1,5 +1,5 @@
 //! Receipt and tracker activity commit together on the existing FULL writer.
-use super::{secrets, ReadConnection, ReadTransaction, Store, StoreError};
+use super::{secrets, ReadConnection, ReadTransaction, Store, StoreError, TrackerTaskPublication};
 use crate::execution::CallContext;
 use crate::secrets::{TaskStageContext, TaskStageTarget};
 use crate::thread::{MessageSecret, MessageSecretScope};
@@ -71,6 +71,7 @@ pub enum TaskSecretMethod {
     Create,
     Update,
     Comment,
+    Attach,
 }
 
 impl TaskSecretMethod {
@@ -79,6 +80,7 @@ impl TaskSecretMethod {
             Self::Create => "tasks.create",
             Self::Update => "tasks.update",
             Self::Comment => "tasks.comment",
+            Self::Attach => "attach_task_secrets",
         }
     }
 }
@@ -107,6 +109,7 @@ pub struct TaskSecretRequest {
     task_id: Option<String>,
     digest: [u8; 32],
     secret_ids: Vec<String>,
+    expected_secret_ids: Vec<String>,
 }
 
 /// The immutable acceptance. Replay needs only row identities and the
@@ -168,6 +171,9 @@ impl TaskSecretRequest {
         method: TaskSecretMethod,
         normalized_request: Value,
     ) -> Result<Self, StoreError> {
+        if method == TaskSecretMethod::Attach {
+            return Err(StoreError::TaskSecretUnauthorized);
+        }
         Self::for_caller(
             TaskSecretCaller::DeviceUser(Box::new(caller)),
             device_id,
@@ -226,6 +232,7 @@ impl TaskSecretRequest {
             )
         };
         let secret_ids = reference_ids(&normalized_request, method)?;
+        let expected_secret_ids = expected_append_refs(&normalized_request, method)?;
         normalized_request.sort_all_objects();
         let digest = Sha256::digest(normalized_request.to_string()).into();
         if !matches!(
@@ -249,6 +256,7 @@ impl TaskSecretRequest {
             task_id,
             digest,
             secret_ids,
+            expected_secret_ids,
         })
     }
 
@@ -457,6 +465,21 @@ impl TaskSecretRequest {
         if self.method != TaskSecretMethod::Update {
             return Err(StoreError::TaskSecretInvalid);
         }
+        self.edit_body_secrets(
+            tx,
+            task,
+            expected,
+            secrets::BodySecretEdit::Replace(&self.secret_ids),
+        )
+    }
+
+    fn edit_body_secrets(
+        &self,
+        tx: &Transaction<'_>,
+        task: &Task,
+        expected: &[String],
+        edit: secrets::BodySecretEdit<'_>,
+    ) -> Result<secrets::BodySecretChanges, StoreError> {
         self.check_write_target(task)?;
         let claim = TaskSecretClaim {
             device_id: &self.device_id,
@@ -477,7 +500,7 @@ impl TaskSecretRequest {
         secrets::edit_task_body_secrets_in(
             tx,
             expected,
-            secrets::BodySecretEdit::Replace(&self.secret_ids),
+            edit,
             &claim,
             time::OffsetDateTime::now_utc().unix_timestamp(),
         )
@@ -494,8 +517,9 @@ impl TaskSecretRequest {
             .iter()
             .map(|descriptor| (&descriptor.secret_id, descriptor.scope))
             .eq(self
-                .secret_ids
+                .expected_secret_ids
                 .iter()
+                .chain(&self.secret_ids)
                 .map(|id| (id, MessageSecretScope::Project)))
         {
             return Err(StoreError::TaskSecretInvalid);
@@ -545,6 +569,19 @@ fn reference_ids(request: &Value, method: TaskSecretMethod) -> Result<Vec<String
         .collect()
 }
 
+fn expected_append_refs(
+    request: &Value,
+    method: TaskSecretMethod,
+) -> Result<Vec<String>, StoreError> {
+    if method != TaskSecretMethod::Attach {
+        return Ok(Vec::new());
+    }
+    let ids = serde_json::from_value::<Vec<String>>(request["expected_secret_ids"].clone())
+        .map_err(|_| StoreError::TaskSecretInvalid)?;
+    secrets::validate_body_ref_ids(&ids)?;
+    Ok(ids)
+}
+
 impl ReadTransaction<'_> {
     pub(crate) fn replay_task_secret_write(
         &self,
@@ -555,6 +592,43 @@ impl ReadTransaction<'_> {
 }
 
 impl Store {
+    /// Attach to the task as it exists on the writer. The receipt is checked
+    /// before the ordered precondition, and the append forces publication
+    /// without rewriting the canonical task row.
+    pub(crate) fn append_task_body_secrets(
+        &self,
+        request: &TaskSecretRequest,
+    ) -> Result<TaskSecretMutation<(TrackerTaskPublication, Vec<TaskSecretRecord>)>, StoreError>
+    {
+        if request.method != TaskSecretMethod::Attach {
+            return Err(StoreError::TaskSecretInvalid);
+        }
+        let task_id = request
+            .task_id
+            .as_deref()
+            .ok_or(StoreError::TaskSecretInvalid)?;
+        self.observe_task_mutation(Some(request), |tx| {
+            let snapshot = ReadTransaction::new(tx);
+            let task = snapshot
+                .load_tracker_task_bounded(task_id)?
+                .ok_or(StoreError::TaskSecretUnavailable)?;
+            let changes = request.edit_body_secrets(
+                tx,
+                &task,
+                &request.expected_secret_ids,
+                secrets::BodySecretEdit::Append(&request.secret_ids),
+            )?;
+            let acceptance = TaskSecretAcceptance {
+                task_id: task.id.clone(),
+                task_number: task.number,
+                comment_id: None,
+                secrets: changes.descriptors,
+            };
+            let publication = snapshot.tracker_task_publication(task, &[])?;
+            Ok(((publication, changes.attached), Some(acceptance)))
+        })
+    }
+
     /// Preflight before preparing a tracker write or starting deferred work.
     /// The writer repeats the lookup because another caller can win meanwhile.
     pub fn replay_task_secret_write(

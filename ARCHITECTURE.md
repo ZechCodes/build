@@ -3898,6 +3898,14 @@ draft metadata to the authorized tracker tool over the separately authenticated
 MCP session. The rollout gate controls task stage admission and the compatible
 MCP tool surface.
 
+On a capable Coding or Project session, `attach_task_secrets` takes an existing
+task ID, new stages for its body, the ordered IDs observed on that body, and the
+draft and operation UUIDs. The FULL writer compares the reference set, keeps
+the current body and existing attachments, and advances the task revision.
+The reply contains the task ID, task number, and frozen attachment descriptors.
+An exact retry returns that receipt. The device user retains authority to revoke
+Project grants, including agent attachments.
+
 Coding agents have `set_workspace_name`, taking only `name`, for their own
 workspace when its creator left the name blank. It collapses whitespace and
 refuses empty labels, labels over 80 bytes, callers outside a workspace, and

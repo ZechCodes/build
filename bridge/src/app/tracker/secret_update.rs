@@ -1,4 +1,4 @@
-//! Device-user receipt path for an explicit task-body attachment set.
+//! Task-body receipts for device-user replacement and agent append.
 use super::secret_receipts::{task_secret_store_error, task_secret_store_message};
 use super::{read, views, AppState, TaskWrite};
 use crate::api::ApiError;
@@ -11,6 +11,33 @@ use crate::tracker::Actor;
 use serde_json::{json, Value};
 
 impl AppState {
+    pub(super) fn attach_task_secrets_as_agent(
+        &mut self,
+        request: &TaskSecretRequest,
+    ) -> Result<Value, String> {
+        let result = self
+            .tracker_store()?
+            .append_task_body_secrets(request)
+            .map_err(task_secret_store_message)?;
+        let accepted = match result {
+            TaskSecretMutation::Applied {
+                observed: (publication, attached),
+                acceptance,
+            } => {
+                let project = request.project_id();
+                self.note_observed_tasks_changed(project, &publication);
+                self.publish_task_secret_claims(project, attached);
+                acceptance.expect("fresh append receipt")
+            }
+            TaskSecretMutation::Replayed(acceptance) => acceptance,
+        };
+        Ok(json!({
+            "task_id": accepted.task_id,
+            "task_number": accepted.task_number,
+            "secrets": accepted.secrets,
+        }))
+    }
+
     pub(crate) fn tasks_update_with_secrets(
         &mut self,
         context: Option<&CallContext>,

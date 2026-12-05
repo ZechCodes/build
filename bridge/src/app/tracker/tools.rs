@@ -60,6 +60,13 @@ impl AppState {
             Ok(scope) => scope,
             Err(refusal) => return is_a_task_tool(action).then_some(Err(refusal)),
         };
+        if matches!(action, BridgeAction::TrackerAttachTaskSecrets(_)) {
+            let request = secret
+                .as_ref()
+                .filter(|request| request.project_id() == scope.project_id)
+                .ok_or_else(|| task_secret_store_message(StoreError::TaskSecretUnauthorized));
+            return Some(request.and_then(|request| self.attach_task_secrets_as_agent(request)));
+        }
         match self.replay_agent_task_write(&scope, action, secret.as_ref()) {
             Ok(None) => {}
             Ok(Some(reply)) => return Some(Ok(reply)),
@@ -1164,6 +1171,7 @@ fn is_a_task_tool(action: &BridgeAction) -> bool {
             | BridgeAction::TrackerGetTask { .. }
             | BridgeAction::TrackerReadComment { .. }
             | BridgeAction::TrackerCreateTask { .. }
+            | BridgeAction::TrackerAttachTaskSecrets(_)
             | BridgeAction::TrackerCommentTask { .. }
             | BridgeAction::TrackerReviewCommentTask { .. }
             | BridgeAction::TrackerAssignTask { .. }

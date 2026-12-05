@@ -424,40 +424,8 @@ fn edit_migration_task_project_grant_does_not_override_environment() {
     assert!(scope_inherits_environment(&db, "proj-receipt"));
 }
 
-#[test]
-fn edit_migration_project_overrides_and_effective_columns_survive_reload() {
-    let (dir, db) = legacy_fixture();
-    super::schema::initialize_schema_29(&db).unwrap();
-    seed_task_attachment(&db);
-    drop(db);
-    let now = crate::store::sync::now_ms() / 1000;
-    let store = Store::new(dir.path()).unwrap();
-    let db = store.writer_for_test();
-    seed_override_environment(&db);
-    db.execute_batch(
-        "UPDATE secret_records SET original_ttl_seconds=ttl_seconds,
-            active_blob_id='fixture-edited-blob',revision=revision+1,
-            ttl_seconds=NULL, expires_at=NULL WHERE stage_kind='thread' AND grant_scope='project';",
-    )
-    .unwrap();
-    db.execute("UPDATE secret_clock SET high_water=?1", [now - 1])
-        .unwrap();
-    assert!(!scope_inherits_environment(&db, "proj-receipt"));
-    assert!(scope_inherits_environment(&db, "sibling"));
-    seed_project_move(&db, now);
-    db.execute("UPDATE secret_clock SET high_water=?1", [now])
-        .unwrap();
-    drop(db);
-    drop(store);
-
-    let store = Store::new(dir.path()).unwrap();
-    let db = store.writer_for_test();
-    assert!(!scope_inherits_environment(&db, "proj-receipt"));
-    assert!(!scope_inherits_environment(&db, "sibling"));
-    assert!(scope_inherits_environment(&db, "third"));
-    assert_project_selector_matrix(&db, LEGACY_ID, "proj-receipt", now);
-    assert_project_selector_matrix(&db, MOVE_SECRET, "sibling", now);
-    let edited = super::records::required(&db, LEGACY_ID).unwrap();
+fn assert_reopened_grant_columns(db: &Connection, now: i64) {
+    let edited = super::records::required(db, LEGACY_ID).unwrap();
     assert_eq!(
         (
             edited.attached_at,
@@ -511,6 +479,42 @@ fn edit_migration_project_overrides_and_effective_columns_survive_reload() {
             true
         )
     );
+}
+
+#[test]
+fn edit_migration_project_overrides_and_effective_columns_survive_reload() {
+    let (dir, db) = legacy_fixture();
+    super::schema::initialize_schema_29(&db).unwrap();
+    seed_task_attachment(&db);
+    drop(db);
+    let now = crate::store::sync::now_ms() / 1000;
+    let store = Store::new(dir.path()).unwrap();
+    let db = store.writer_for_test();
+    seed_override_environment(&db);
+    db.execute_batch(
+        "UPDATE secret_records SET original_ttl_seconds=ttl_seconds,
+            active_blob_id='fixture-edited-blob',revision=revision+1,
+            ttl_seconds=NULL, expires_at=NULL WHERE stage_kind='thread' AND grant_scope='project';",
+    )
+    .unwrap();
+    db.execute("UPDATE secret_clock SET high_water=?1", [now - 1])
+        .unwrap();
+    assert!(!scope_inherits_environment(&db, "proj-receipt"));
+    assert!(scope_inherits_environment(&db, "sibling"));
+    seed_project_move(&db, now);
+    db.execute("UPDATE secret_clock SET high_water=?1", [now])
+        .unwrap();
+    drop(db);
+    drop(store);
+
+    let store = Store::new(dir.path()).unwrap();
+    let db = store.writer_for_test();
+    assert!(!scope_inherits_environment(&db, "proj-receipt"));
+    assert!(!scope_inherits_environment(&db, "sibling"));
+    assert!(scope_inherits_environment(&db, "third"));
+    assert_project_selector_matrix(&db, LEGACY_ID, "proj-receipt", now);
+    assert_project_selector_matrix(&db, MOVE_SECRET, "sibling", now);
+    assert_reopened_grant_columns(&db, now);
     db.execute(
         "UPDATE secret_records SET revoked_at=?1,revocation_reason='revoked',
                 revision=revision+1 WHERE id=?2",

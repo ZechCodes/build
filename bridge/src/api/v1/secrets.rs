@@ -202,22 +202,15 @@ impl SecretMetadata {
         record: &SecretRecord<S, D>,
         now: i64,
     ) -> Self {
-        let status = if record.revocation_reason.as_deref() == Some("expired") {
-            "expired"
-        } else if record.revoked_at.is_some() {
-            "revoked"
-        } else if record.expires_at.is_some_and(|expiry| now >= expiry)
-            || (record.attached_at.is_none()
-                && now.saturating_sub(record.created_at) >= crate::secrets::STAGED_LIFETIME_SECONDS)
-        {
-            "expired"
-        } else if !record.blob_present {
-            "unavailable"
-        } else if record.attached_at.is_none() {
-            "staged"
-        } else {
-            "available"
-        };
+        let status = SecretLifecycle {
+            created_at: record.created_at,
+            attached_at: record.attached_at,
+            expires_at: record.expires_at,
+            revoked_at: record.revoked_at,
+            revocation_reason: record.revocation_reason.as_deref(),
+            blob_present: record.blob_present,
+        }
+        .status(now);
         Self {
             secret_id: record.context.id.clone(),
             request_id: record.upload_request_id.clone(),
@@ -231,6 +224,37 @@ impl SecretMetadata {
             revoked_at: record.revoked_at,
             revision: record.revision,
             status: status.into(),
+        }
+    }
+}
+
+/// Status rules shared by stage metadata and committed inventory snapshots.
+pub(crate) struct SecretLifecycle<'a> {
+    pub created_at: i64,
+    pub attached_at: Option<i64>,
+    pub expires_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub revocation_reason: Option<&'a str>,
+    pub blob_present: bool,
+}
+
+impl SecretLifecycle<'_> {
+    pub(crate) fn status(&self, now: i64) -> &'static str {
+        if self.revocation_reason == Some("expired") {
+            "expired"
+        } else if self.revoked_at.is_some() {
+            "revoked"
+        } else if self.expires_at.is_some_and(|expiry| now >= expiry)
+            || (self.attached_at.is_none()
+                && now.saturating_sub(self.created_at) >= crate::secrets::STAGED_LIFETIME_SECONDS)
+        {
+            "expired"
+        } else if !self.blob_present {
+            "unavailable"
+        } else if self.attached_at.is_none() {
+            "staged"
+        } else {
+            "available"
         }
     }
 }

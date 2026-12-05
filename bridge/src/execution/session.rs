@@ -177,9 +177,15 @@ impl VerifiedCaller {
     }
 
     pub fn device_id(&self) -> &str {
-        match &self.identity {
-            Identity::Http(identity) => &identity.device_id,
-            Identity::Relay(device) => device,
+        self.identity.device_id()
+    }
+}
+
+impl Identity {
+    fn device_id(&self) -> &str {
+        match self {
+            Self::Http(identity) => &identity.device_id,
+            Self::Relay(device) => device,
         }
     }
 }
@@ -464,6 +470,9 @@ impl SessionLease {
     }
     pub fn principal(&self) -> &'static str {
         "device_user"
+    }
+    pub(crate) fn device_id(&self) -> &str {
+        self.0.identity.device_id()
     }
     pub fn authorization(&self) -> AuthorizationLease {
         self.0.authorization.clone()

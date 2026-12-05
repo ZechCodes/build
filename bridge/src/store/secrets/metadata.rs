@@ -11,7 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-mod task_metadata;
+pub(super) mod task_metadata;
 pub(super) use task_metadata::task_in_scope;
 
 impl ReadTransaction<'_> {
@@ -85,7 +85,7 @@ impl StoreWriter {
     }
 }
 
-fn remember_refusal<T>(
+pub(super) fn remember_refusal<T>(
     connection: &Connection,
     retries: Option<&super::SecretReadRetries>,
     scope: &SecretScope,
@@ -162,7 +162,7 @@ fn authorize_project(connection: &Connection, scope: &SecretScope) -> Result<()>
     Ok(())
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     crate::store::sync::now_ms() / 1000
 }
 fn stage_values(stage: Option<&StageContext>) -> (&str, &str, &str, Option<&str>) {
@@ -208,12 +208,12 @@ fn query_hash(params: &ListParams) -> Result<String> {
     }
 }
 
-fn query_digest(query: impl Serialize) -> Result<String> {
+pub(super) fn query_digest(query: impl Serialize) -> Result<String> {
     let json = serde_json::to_vec(&query).map_err(|_| SecretError::Invalid)?;
     Ok(format!("{:x}", Sha256::digest(json)))
 }
 
-fn decode_cursor<T: DeserializeOwned>(after: &str, query: &str) -> Result<T> {
+pub(super) fn decode_cursor<T: DeserializeOwned>(after: &str, query: &str) -> Result<T> {
     if after.len() > 1024 {
         return Err(SecretError::Invalid);
     }
@@ -236,7 +236,7 @@ fn list_position(after: Option<&str>, query: &str) -> Result<String> {
     Ok(id)
 }
 
-fn encode_cursor<T: Serialize>(query: String, id: T) -> Result<String> {
+pub(super) fn encode_cursor<T: Serialize>(query: String, id: T) -> Result<String> {
     let bytes = serde_json::to_vec(&Cursor { query, id }).map_err(|_| SecretError::Invalid)?;
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }

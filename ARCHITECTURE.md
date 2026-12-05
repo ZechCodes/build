@@ -1810,6 +1810,34 @@ secret. A FULL revocation transaction appends the user audit fact and freezes
 the metadata receipt before unlink and the existing project hint. See
 [task metadata selectors](docs/secret-wire.md#task-metadata-selectors).
 
+#### Project and environment secret inventory (#1324)
+
+The internal inventory reader accepts a live device-user request, takes the
+existing update read lease, and checks the request again after the SQL snapshot
+or writer fallback. A Project inventory uses the canonical project ID. Agent
+rows use committed final bindings, settings-move destinations, matching legacy
+lifecycle evidence, or the registered owner key for an unbound draft. Final
+and provable retired grants retain their recipient IDs when the roster changes.
+An Environment inventory requires its explicit selector and the membership
+fence. It includes shared grants even where a member project overrides the name.
+
+Including task attachments adds the #1281 project selection to the page.
+Attached rows can come from either creator. Unattached rows belong to the
+device user's browser stages. Body and comment links come from committed task
+bindings. Thread links are limited to the selected project. A scope-move
+descriptor carries its destination and the move origin kind, with no
+predecessor or original attachment link.
+
+The derived inventory index is installed and backfilled atomically after the
+registry schema is available. Its SQL triggers track committed row, binding,
+owner and membership changes in the same transactions as their inputs. Reads
+seek the relevant scope indexes and materialize at most one lookahead per
+lane. Exact-ID reads probe at most 100 supplied IDs and carry partial
+coverage. The cursor binds the device, mode, scope, task coverage, ID filter,
+restore incarnation, scoped change versions and the next status transition.
+A changed basis requires a new first page. Pages contain only management
+metadata.
+
 #### Private session secret release (#1002)
 
 Agent launches mint dedicated `BRIDGE_SECRET_*` environment capabilities bound
@@ -1834,7 +1862,8 @@ Legacy Project, Agent and thread-stage operations retain their independent
 authority checks. Archive refuses create/release with `project_archived`, while project list,
 audit and safety revoke remain available. Environment revoke/audit require the
 explicit environment selector; project/stage selectors never reach those grants.
-A live project grant with the same name hides the inherited environment grant.
+A live project grant outside the task stage kind hides the inherited
+environment grant with the same name.
 Unknown IDs and wrong scope share one error.
 
 Schema 25 adds metadata-only release/denial audit and persistent summaries.

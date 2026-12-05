@@ -39,6 +39,7 @@ mod runs;
 mod runtime;
 mod secret_publication;
 mod secret_reads;
+pub use secret_reads::SecretInventoryReader;
 #[cfg(unix)]
 mod secret_release;
 mod secret_storage;

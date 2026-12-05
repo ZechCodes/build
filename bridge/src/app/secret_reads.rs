@@ -3,8 +3,9 @@ use super::{AppState, DeferredWork};
 use crate::api::v1::secrets::{AuditPage, AuditParams, ListParams, MetadataPage};
 use crate::api::v1::{answer, Answer};
 use crate::api::{self, ApiError};
-use crate::execution::CallContext;
+use crate::execution::{session::RequestContext, CallContext};
 use crate::secrets::SecretError;
+use crate::store::secrets::inventory::{InventoryPage, InventoryQuery};
 use crate::store::{ReadConnection, StoreWriter};
 use crate::transport::Frame;
 use serde_json::Value;
@@ -15,7 +16,48 @@ pub(in crate::app) struct SecretReadService {
     admission: Option<Arc<crate::update::AdmissionGate>>,
 }
 
+/// Prepared under application state, then invoked off-lock on the read lane or
+/// its writer fallback. The request proves device-user authority on either carrier.
+pub struct SecretInventoryReader {
+    reads: SecretReadService,
+    fallback: Option<StoreWriter>,
+}
+
+impl SecretInventoryReader {
+    pub fn read(
+        &self,
+        request: &RequestContext,
+        query: &InventoryQuery,
+        connection: Option<&mut ReadConnection>,
+    ) -> Result<InventoryPage, ApiError> {
+        let context = CallContext::from_request(request);
+        let device = self.reads.authorize(&context)?;
+        if request.session().device_id() != device {
+            return Err(ApiError::unavailable("secret_unavailable"));
+        }
+        let _lease = self.reads.admit()?;
+        let result = match connection {
+            Some(connection) => connection
+                .read(|read| read.secret_inventory_page(device, query))
+                .map_err(|_| ApiError::unavailable("secret_unavailable"))?,
+            None => self
+                .fallback
+                .as_ref()
+                .ok_or_else(|| ApiError::unavailable("secret_unavailable"))?
+                .secret_inventory_page(device, query),
+        };
+        self.reads.authorize(&context)?;
+        result.map_err(read_error)
+    }
+}
+
 impl AppState {
+    pub fn secret_inventory_reader(&self) -> SecretInventoryReader {
+        SecretInventoryReader {
+            reads: self.secret_read_service(),
+            fallback: self.store.as_ref().map(|store| store.writer()),
+        }
+    }
     pub(in crate::app) fn secret_read_service(&self) -> SecretReadService {
         SecretReadService {
             device: self
@@ -118,6 +160,16 @@ impl SecretReadService {
             .ok_or_else(|| ApiError::unavailable("secret_unavailable"))
     }
 
+    fn admit(&self) -> Result<Option<crate::update::AdmissionLease>, ApiError> {
+        self.admission
+            .as_ref()
+            .map(|gate| {
+                gate.try_enter_read()
+                    .ok_or_else(|| ApiError::busy("bridge update handoff in progress"))
+            })
+            .transpose()
+    }
+
     pub(in crate::app) fn call(
         &self,
         sender: &CallContext,
@@ -135,14 +187,7 @@ impl SecretReadService {
         connection: Option<&mut ReadConnection>,
     ) -> Result<Value, ApiError> {
         let device = self.authorize(sender)?;
-        let _lease = self
-            .admission
-            .as_ref()
-            .map(|gate| {
-                gate.try_enter_read()
-                    .ok_or_else(|| ApiError::busy("bridge update handoff in progress"))
-            })
-            .transpose()?;
+        let _lease = self.admit()?;
         let method = payload["method"].as_str().unwrap_or("");
         let params = api::v1::normalize_read_params(method, &payload["params"])?;
         let connection = connection.ok_or_else(|| ApiError::unavailable("secret_unavailable"))?;
@@ -185,6 +230,67 @@ mod tests {
         fn try_send(&self, _: EncodedEvent) -> Result<(), DeliveryError> {
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn inventory_requires_a_live_device_request_on_both_read_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        crate::store::secrets::seed_current_project_for_test(&store, "fixture-project");
+        let reader = SecretInventoryReader {
+            reads: SecretReadService {
+                device: Some("fixture-device".into()),
+                admission: None,
+            },
+            fallback: Some(store.writer()),
+        };
+        let sessions = ClientSessions::new("fixture-epoch");
+        let query = InventoryQuery::Environment {
+            environment_id: "synthetic-environment".into(),
+            secret_ids: None,
+            limit: 1,
+            after: None,
+        };
+        let session = sessions
+            .open(VerifiedCaller::verified_relay(
+                "fixture-device",
+                Opening::new(),
+            ))
+            .unwrap();
+        let request = sessions.request(&session, Arc::new(Sink), None).unwrap();
+        let mut connection = store.read_pool().acquire().await;
+        let remote = reader
+            .read(&request, &query, Some(&mut connection))
+            .unwrap();
+        let fallback = reader.read(&request, &query, None).unwrap();
+        assert_eq!(remote.basis, fallback.basis);
+
+        let wrong = sessions
+            .open(VerifiedCaller::verified_relay(
+                "wrong-fixture-device",
+                Opening::new(),
+            ))
+            .unwrap();
+        let wrong = sessions.request(&wrong, Arc::new(Sink), None).unwrap();
+        assert_eq!(
+            reader.read(&wrong, &query, None).err().unwrap().code(),
+            "unavailable"
+        );
+
+        let retire = session.opening().clone();
+        connection.observe_transactions(move |_, _, _| retire.invalidate());
+        assert_eq!(
+            reader
+                .read(&request, &query, Some(&mut connection))
+                .err()
+                .unwrap()
+                .code(),
+            "unavailable"
+        );
+        assert_eq!(
+            reader.read(&request, &query, None).err().unwrap().code(),
+            "unavailable"
+        );
     }
 
     #[tokio::test]

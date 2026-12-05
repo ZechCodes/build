@@ -14,8 +14,8 @@ mod key_state;
 mod membership;
 #[cfg(test)]
 pub(crate) use membership::seed_current_project_for_test;
-mod metadata;
 pub mod inventory;
+mod metadata;
 mod read_retries;
 pub(crate) use read_retries::SecretReadRetries;
 mod agent_stage;

@@ -49,6 +49,8 @@ export const navigationAppShim = {
         return App.routeLeaveGuard ? Promise.resolve(App.routeLeaveGuard()).then((allowed) => allowed && navigate()) : navigate();
       }
       export function returnAfterProjectDeletion(route) { return go(route, { newEntry: false }); }
+      export function replaceChatSelection() {}
+      export function setChatAgentView() {}
       export function render() {} export function rememberSelectedDevice() {}
       export function markRoute() {} export function renderUnlessStanding() {} export function unmountView() {}`;
   },

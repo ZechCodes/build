@@ -24,6 +24,12 @@ import { agentLineage, buildAgentEntries, lineageMembers, lineagePrint, withRoll
  *  the bridge names makers. */
 const REREAD_KINDS = new Set([ROW_RECORD_KIND, "workspaces", "projects", AGENT_LINEAGE_SUPPORT_KIND, PROJECT_AGENTS_KIND, PROJECT_AGENTS_SUPPORT_KIND]);
 
+function clockStart(agent, held) {
+  const reported = agent.working && agent.working_time?.since;
+  const background = !agent.working || agent.turn_open === false;
+  return reported || (background && held) || agentWorkTime(agent)?.since;
+}
+
 /**
  * Mount the reader. `onChanged` is called when a read lands whose answers
  * differ from the last one's, and the rail repaints what it drew from them.
@@ -67,18 +73,17 @@ export function mountAgentLineage({ deviceId, projectId, onChanged } = {}) {
     onChanged?.();
   }
 
-  // Keep the clock anchored while any source of work stays active. The next
-  // idle row releases the interval so a later run starts from its own stamp.
+  // Provider timestamps identify their working interval even if the cache
+  // missed idle. Hold its start through background work without a newer stamp.
   const clocks = new Map();
   function decorate(agent) {
     const decorated = withRollup(agent, state.lineage);
     if (!decorated) return decorated;
-    if (!agentIsRunning(decorated)) {
+    const since = agentIsRunning(decorated) && clockStart(decorated, clocks.get(agent.id));
+    if (!since) {
       clocks.delete(agent.id);
       return decorated;
     }
-    const since = clocks.get(agent.id) || agentWorkTime(decorated)?.since;
-    if (!since) return decorated;
     clocks.set(agent.id, since);
     return { ...decorated, running_time: { since } };
   }

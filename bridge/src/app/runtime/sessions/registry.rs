@@ -920,18 +920,21 @@ impl SessionRegistry {
     ) -> Option<AgentDigestFacts> {
         let tab = self.tabs.get(key)?;
         tab.role.agent()?;
-        let live = tab.session_is_live();
         let (status, turn_open) = tab.session.work_state();
-        let working = tab.live && matches!(status, AgentStatus::Working);
-        let surfaces = include_surfaces
-            .then(|| {
-                tab.session.surfaces().map(|snapshot| {
-                    snapshot.wire_value(&|call_id| {
+        let live = tab.live && !matches!(status, AgentStatus::Ended { .. });
+        let working = live && matches!(status, AgentStatus::Working);
+        let surfaces =
+            include_surfaces
+                .then(|| {
+                    let mut snapshot = tab.session.surfaces()?;
+                    if !live {
+                        snapshot.retain_finished_execution();
+                    }
+                    Some(snapshot.wire_value(&|call_id| {
                         tab.call_sequences.get(call_id).map(|row| row.sequence)
-                    })
+                    }))
                 })
-            })
-            .flatten();
+                .flatten();
         Some(AgentDigestFacts {
             compaction: tab.session.compaction_policy().cloned(),
             admitted_between_turn_compaction: tab

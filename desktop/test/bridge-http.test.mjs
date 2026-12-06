@@ -286,15 +286,22 @@ test("authenticated opening must advertise compatible complete manifest and expl
 test("desktop opens legacy, read-only and released task detail inventories", async (t) => {
   const current = JSON.parse(readFileSync(new URL("../src/bridge-http-resources.json", import.meta.url)));
   const greeting = JSON.parse(readFileSync(new URL("../../fixtures/api/v1/session.hello.json", import.meta.url))).result;
-  const readOnly = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.45.json", import.meta.url)));
+  const release = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.46.json", import.meta.url)));
+  assert.equal(release.api_version, "3.46.0");
+  assert.ok(release.capabilities.includes("tasks.secretDetail"));
+  assert.ok(release.capabilities.includes("tasks.secretAttachments"));
   const operationId = "tasks_secretDetail";
   const baseline = current.operations.filter((operation) => operation.operationId !== operationId);
   const legacyIds = baseline.map((operation) => operation.operationId);
-  const readGreeting = { ...greeting, api_version: readOnly.api_version, capabilities: readOnly.capabilities };
-  const legacyGreeting = { ...readGreeting, api_version: "3.44.0", capabilities: readOnly.capabilities.filter(name => name !== "tasks.secretDetail") };
+  const releasedGreeting = { ...greeting, api_version: release.api_version, capabilities: release.capabilities };
+  const readGreeting = { ...releasedGreeting, api_version: "3.45.0",
+    capabilities: release.capabilities.filter((name) => name !== "tasks.secretAttachments") };
+  const legacyGreeting = { ...readGreeting, api_version: "3.44.0",
+    capabilities: readGreeting.capabilities.filter((name) => name !== "tasks.secretDetail") };
   for (const [operations, operation_ids, offered] of [
     [current.operations, legacyIds, legacyGreeting],
     [current.operations, current.transport.operation_ids, readGreeting],
+    [current.operations, current.transport.operation_ids, releasedGreeting],
     [current.operations, legacyIds, greeting],
     [baseline, current.transport.operation_ids, greeting],
     [current.operations, current.transport.operation_ids, greeting],

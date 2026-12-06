@@ -57,14 +57,18 @@ export function lineageMembers(rows, { projectId, workspaces = [], projects = []
     });
 }
 
-const runningSubagents = (agent) => (Array.isArray(agent?.surfaces?.subagents) ? agent.surfaces.subagents : [])
-  .filter((entry) => entry && entry.state === SUBAGENT_RUNNING_STATE);
+function liveSurfaceEntries(agent, kind) {
+  if (agent?.state && agent.state !== "live") return [];
+  const entries = agent?.surfaces?.[kind];
+  return Array.isArray(entries) ? entries : [];
+}
+
+const runningSubagents = (agent) => liveSurfaceEntries(agent, "subagents")
+  .filter((entry) => entry?.state === SUBAGENT_RUNNING_STATE);
 
 const SURFACE_RUNNING_STATES = new Set(["running", "working", "in_progress"]);
-const runningSurfaces = (agent) => ["shells", "workflows", "tasks"].flatMap((kind) => {
-  const entries = agent.surfaces?.[kind];
-  return Array.isArray(entries) ? entries.filter((entry) => SURFACE_RUNNING_STATES.has(entry?.state)) : [];
-});
+const runningSurfaces = (agent) => ["shells", "workflows"].flatMap((kind) =>
+  liveSurfaceEntries(agent, kind).filter((entry) => SURFACE_RUNNING_STATES.has(entry?.state)));
 
 const isoOfMs = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
 
@@ -127,7 +131,7 @@ export function agentLineage(members, { namesMakers = true } = {}) {
   const rollupOf = (agentId) => {
     if (rollups.has(agentId)) return rollups.get(agentId);
     const member = byId.get(agentId);
-    if (!member) return NOTHING_RUNNING;
+    if (!member || member.agent.state === "ended") return NOTHING_RUNNING;
     const subagents = runningSubagents(member.agent);
     const madeRunning = (children.get(agentId) || [])
       .map((child) => ({ child, rollup: rollupOf(child.agent.id) }))
@@ -161,7 +165,7 @@ export function agentLineage(members, { namesMakers = true } = {}) {
  *  `working` is the agent's own loop, which the composer's interrupt asks
  *  about. The same object when nothing in its panel runs. */
 export function withRollup(agent, lineage) {
-  if (!agent) return agent;
+  if (!agent || agent.state === "ended") return agent;
   const rollup = lineage?.rollup(agent.id) || NOTHING_RUNNING;
   const surfaces = runningSurfaces(agent);
   if (!rollup.agentsRunning && !surfaces.length) return agent;
@@ -222,7 +226,7 @@ export function buildAgentChatRoute({ agentId, kind, workspaceId }, { deviceId, 
 }
 
 const workPrint = (agent) => [
-  !!agent.working, agent.working_time?.since || null, agent.turn_open ?? null,
+  agent.state ?? null, !!agent.working, agent.working_time?.since || null, agent.turn_open ?? null,
   runningSubagents(agent).map((entry) => entry.started_at ?? null),
   runningSurfaces(agent).map((entry) => entry.started_at ?? null),
 ];

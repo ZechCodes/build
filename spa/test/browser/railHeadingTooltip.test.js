@@ -529,7 +529,7 @@ for (const theme of ["light", "dark"]) it(`keeps the working clock in place thro
     assert.ok(seconds(background.text) >= seconds(first.text), `${first.text} → ${background.text}`);
     await captureLayout(page, `working-timer-${theme}-background.png`);
 
-    await setAgent({ turn_open: true, working_time: { since: new Date().toISOString() } });
+    await setAgent({ turn_open: true, working_time: { since } });
     await page.waitForFunction((ownColor) => {
       const node = document.querySelector(".rail-status-working");
       return node?.getAttribute("aria-label")?.startsWith("Working")

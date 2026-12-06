@@ -1,6 +1,7 @@
 /** The session's work and the background activity found in cached lineage
  * and surfaces. The session can remain working after its parent turn ends. */
-export const agentIsRunning = (agent) => !!agent && (!!agent.working || agent.agents_running > 0 || !!agent.background_running);
+export const agentIsRunning = (agent) => !!agent && agent.state !== "ended"
+  && (!!agent.working || agent.agents_running > 0 || !!agent.background_running);
 
 export const agentWorkMode = (agent) => {
   if (!agentIsRunning(agent)) return "";

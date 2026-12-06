@@ -170,8 +170,9 @@ it("commits a watch press to the shared cache before RPC and restores it on refu
 });
 
 it("commits and paints a press while earlier press registration never returns", async () => {
-  const blocked = deferred();
+  const blocked = deferred(), watch = deferred();
   const begin = vi.spyOn(watchAuthority, "beginTaskWatchMutation").mockReturnValueOnce(blocked.promise);
+  session.call.mockImplementation((method) => method === "tasks.watch" ? watch.promise : new Promise(() => {}));
   const mounted = await mount();
   try {
     mounted.button().click();
@@ -186,6 +187,7 @@ it("commits and paints a press while earlier press registration never returns", 
     });
   } finally {
     blocked.resolve(null);
+    watch.resolve({ task: full({ watched: true }) });
     await settle();
   }
 });
@@ -241,19 +243,20 @@ it.each([
   const mounted = await mount();
   const button = mounted.button();
   button.click();
-  button.click();
   await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+  const onePending = taskMutationsPending(scope.deviceId);
+  button.click();
+  await vi.waitFor(() => expect(count("tasks.unwatch")).toBe(1));
 
   await vi.waitFor(async () => {
     const task = (await cachedSummary()).task;
     expect(task.watched).toBe(false);
     expect(task.__task_watch_intent).toEqual(expect.any(String));
   });
-  expect(count("tasks.unwatch")).toBe(0);
 
   if (firstRefused) watch.reject(new Error("Watch refused"));
   else watch.resolve();
-  await vi.waitFor(() => expect(count("tasks.unwatch")).toBe(1));
+  await vi.waitFor(() => expect(taskMutationsPending(scope.deviceId)).toBe(onePending));
   expect(bridgeWatched).toBe(!firstRefused);
   expect((await cachedSummary()).task.watched).toBe(false);
 

@@ -68,7 +68,6 @@ import { subscribeTaskMutations, taskMutationsPendingFor, wrapTaskMutationCall }
 import { cacheTaskWaitingOnResponse } from "./taskWaitingOnCache.js";
 import { contextFor, deviceContextIdentity, onDeviceStateChanged } from "./deviceContexts.js";
 import { captureTaskContentRead, taskFullRefreshKey } from "./taskContentAuthority.js";
-import { createTaskReadQueue } from "./serialTaskReads.js";
 import { admitTaskPageWatchDispatch, beginTaskWatchMutation, settleTaskWatchMutation, readTaskWatchState, taskWatchControlAddress } from "./taskWatchAuthority.js";
 import { summaryAddress } from "./taskSummaryCache.js";
 import { syncWatchButton, WATCH_BUTTON_SELECTOR } from "./watchToggle.js";
@@ -147,43 +146,26 @@ async function dispatchTaskAction(authority, method, params, readThrough) {
   return answer;
 }
 
-const pageWatchQueue = createTaskReadQueue();
-function withPageWatchLock(key, work) {
-  return globalThis.navigator?.locks
-    ? navigator.locks.request(key, work) : pageWatchQueue(key, null, work);
-}
-
 async function dispatchTaskWatchPress(authority) {
   const { deviceId, projectId, taskId, accept } = authority;
-  const scope = { deviceId, projectId }, key = JSON.stringify([deviceId, projectId, taskId]);
-  let delivery;
-  // Admit the toggle against the latest cache value. Enqueue its RPC before
-  // releasing the cache lock so the next press can paint while the wire waits.
-  await withPageWatchLock(`build.taskPageWatch.cache:${key}`, async () => {
-    const owner = await beginTaskWatchMutation(scope, taskId, { paintReplicas: true, accept });
-    if (!owner) throw new Error("Could not save this task's watch change.");
-    delivery = deliverTaskWatchPress(key, authority, owner);
-    void delivery.catch(() => {});
-  });
-  return delivery;
-}
-
-async function deliverTaskWatchPress(key, authority, owner) {
+  const owner = await beginTaskWatchMutation({ deviceId, projectId }, taskId, { paintReplicas: true, accept });
+  if (!owner) throw new Error("Could not save this task's watch change.");
   try {
-    return await withPageWatchLock(`build.taskPageWatch.rpc:${key}`, () => sendTaskWatchPress(authority, owner));
+    return await sendTaskWatchPress(authority, owner);
   } catch (error) {
-    await settleTaskWatchMutation(owner, { rollback: true, accept: authority.accept });
+    await settleTaskWatchMutation(owner, { rollback: true, accept });
     throw error;
   }
 }
 
 async function sendTaskWatchPress(authority, owner) {
-  if (!await admitTaskPageWatchDispatch(owner, authority.accept)) {
+  const captured = await captureTaskContentRead(owner.scope);
+  const contentRead = await admitTaskPageWatchDispatch(owner, captured, authority.accept);
+  if (!contentRead) {
     await settleTaskWatchMutation(owner, { rollback: true, accept: authority.accept });
     return;
   }
   const method = owner.watched ? "tasks.watch" : "tasks.unwatch";
-  const contentRead = await captureTaskContentRead(owner.scope);
   if (!authority.accept()) throw new Error("This task's session changed before sending the action.");
   const answer = await authority.callRpc(method, { task_id: authority.taskId });
   if (!authority.accept()) throw new Error("This task's session changed while the action was running.");

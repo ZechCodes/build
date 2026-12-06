@@ -4,8 +4,8 @@ import { cachedAddresses, DELETE_CACHED_RECORD, mergeCachedRecordsTogether, read
 import { watchIntentBinding, withTaskWatchIntent, sameWatchIntent, reconcileTaskWatchIntent, selectTaskWatchIntentGuard } from "./taskWatchIntents.js";
 import { withTaskWatchIntentNote } from "./taskContentAuthority.js";
 import { randomToken, recordKey } from "./idbRecords.js";
-import { nextTaskReadTicket, readsAddress, withWritten, TASK_CONTENT_GENERATION_ADDRESS,
-  taskContentScopeAddress, taskWatchControlAddress, initialTaskWatchControl, taskWatchControlUncertain } from "./taskReadOrder.js";
+import { allocateTaskContentRead, readsAddress, withWritten, TASK_READ_COUNT_ADDRESS, TASK_CONTENT_GENERATION_ADDRESS,
+  taskContentScopeAddress, taskWatchControlAddress, taskWatchControlUncertain } from "./taskReadOrder.js";
 export { taskWatchControlAddress };
 import { TASK_WATCH_CACHE, TASK_FAMILY_CACHE } from "./taskWatchFacts.js";
 import { TRACKER_TASKS_KIND, TRACKER_TASKS_QUERY_KIND, TRACKER_TASKS_PAGE_KIND } from "./trackerCache.js";
@@ -35,7 +35,6 @@ const validCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const validBlindEpoch = (value) => typeof value?.blindRetirementEpoch === "string" && value.blindRetirementEpoch.length > 0;
 const validControl = (value) => Boolean(value && validCount(value.pendingCount)
   && controlIds.every((key) => typeof value[key] === "string" && value[key]));
-const newControl = initialTaskWatchControl;
 
 export function blindTaskWatchChanged(before, after) {
   return Boolean(before && before.id === after?.id && ((before.watched === true) !== (after.watched === true)
@@ -90,37 +89,43 @@ function validateBegin(scope, taskId, watched, metadataOnly, paintReplicas) {
   }
 }
 
-const matchingDataLifetime = (owner, store, domain) => owner.storeGeneration === store?.value?.generation
-  && owner.scopeGeneration === domain?.value?.generation;
 const latestIntent = (note) => note?.value?.latest_watch_intent;
 const ownedIntent = (owner, note) => sameWatchIntent(watchIntentBinding(owner), latestIntent(note));
 
 export async function beginTaskWatchMutation(scope, taskId, { watched, metadataOnly = false, paintReplicas = false, accept = () => true } = {}) {
   validateBegin(scope, taskId, watched, metadataOnly, paintReplicas);
-  const allocation = await nextTaskReadTicket(scope);
-  if (!allocation || !accept()) return null;
-  const owner = { id: randomToken(), scope: { deviceId: scope.deviceId, projectId: scope.projectId }, taskId, intentRead: allocation.readOrder, metadataOnly, paintReplicas, watched,
-    storeGeneration: allocation.storeGeneration, scopeGeneration: allocation.scopeGeneration };
+  const intent = { id: randomToken(), scope: { deviceId: scope.deviceId, projectId: scope.projectId }, taskId,
+    metadataOnly, paintReplicas, watched };
   const catalogue = catalogueAddress(scope);
   const replicas = paintReplicas ? await pageWatchReplicas(scope, taskId) : [];
-  const addresses = [catalogue, readsAddress(catalogue), taskNote(scope, taskId), taskWatchControlAddress(scope),
-    ownerAddress(owner), TASK_CONTENT_GENERATION_ADDRESS, taskContentScopeAddress(scope), ...replicas];
-  let registered = false;
-  const written = await mergeCachedRecordsTogether(addresses, (records) => {
-    if (!accept() || !matchingDataLifetime(owner, records[5], records[6])) return null;
-    const values = registerWatchOwner(records, owner, catalogue, replicas);
-    registered = Boolean(values); return values;
+  const addresses = [TASK_READ_COUNT_ADDRESS, TASK_CONTENT_GENERATION_ADDRESS, taskContentScopeAddress(scope),
+    taskWatchControlAddress(scope), catalogue, readsAddress(catalogue), taskNote(scope, taskId), ownerAddress(intent), ...replicas];
+  let owner = null;
+  const written = await mergeCachedRecordsTogether(addresses, ([count, store, domain, watch, ...records]) => {
+    owner = null;
+    if (!accept()) return null;
+    const allocation = allocateTaskContentRead(count, store, domain, watch);
+    if (!allocation || !validOwnerAllocation(allocation.ticket, store, domain)) return null;
+    const { readOrder, storeGeneration, scopeGeneration } = allocation.ticket;
+    const candidate = { ...intent, intentRead: readOrder, storeGeneration, scopeGeneration };
+    const control = watch ? watch.value : allocation.values[3];
+    const values = registerWatchOwner(records, control, candidate, catalogue, replicas);
+    if (!values) return null;
+    owner = candidate;
+    return [...allocation.values.slice(0, 3), ...values];
   });
-  return written && registered ? owner : null;
+  return written ? owner : null;
 }
+
+const validOwnerAllocation = (ticket, store, domain) => (!store || store.value?.generation === ticket.storeGeneration)
+  && (!domain || domain.value?.generation === ticket.scopeGeneration);
 
 const watchedRow = (catalogue, id) => catalogue?.tasks?.find((task) => task.id === id);
 const canRegister = (control, existing, note, owner) => validControl(control)
   && validBlindEpoch(control) && control.pendingCount < Number.MAX_SAFE_INTEGER && (!existing || owner.paintReplicas)
   && (latestIntent(note)?.intentRead || 0) <= owner.intentRead;
 
-function registerWatchOwner([catalogue, note, task, heldControl, heldOwner, , , ...replicas], owner, catalogueKey, addresses) {
-  const control = heldControl?.value || newControl();
+function registerWatchOwner([catalogue, note, task, heldOwner, ...replicas], control, owner, catalogueKey, addresses) {
   if (!canRegister(control, heldOwner, task, owner)) return null;
   const list = catalogue?.value;
   bindOwnerControl(owner, control, list);
@@ -140,8 +145,10 @@ function pageWatchWrites(owner, previous, catalogue, replicas, catalogueKey, add
   const values = replicas.map((record) => record?.value), detail = values[0]?.task;
   if (detail?.id !== owner.taskId) return null;
   owner.watched = detail.watched !== true;
-  owner.priorWatch = samePageWatchLifetime(owner, previous) ? previous.priorWatch
+  const hasPrevious = samePageWatchLifetime(owner, previous);
+  owner.priorWatch = hasPrevious ? previous.priorWatch
     : priorPageWatch(owner.taskId, [catalogueKey, ...addresses], [catalogue, ...values]);
+  owner.priorWatchOrder = hasPrevious ? previous.priorWatchOrder : 0;
   return values.map((value) => paintWatchReplica(value, owner));
 }
 
@@ -185,9 +192,9 @@ function registrationValues(catalogue, note, taskNote, owner, control, previous)
   const added = matchingControl(previous, control) ? 0 : 1;
   const list = owner.metadataOnly ? null : paintWatchList(catalogue, owner);
   const next = list ? { ...list, read_order: Math.max(list.read_order || 0, owner.intentRead) } : null;
-  return [next, next ? withWritten(note, [owner.taskId], owner.intentRead) : null,
-    { ...taskNote, latest_watch_intent: stamp },
-    { ...control, pendingCount: control.pendingCount + added, watchRetirementEpoch: randomToken() }, owner, null, null];
+  return [{ ...control, pendingCount: control.pendingCount + added, watchRetirementEpoch: randomToken() },
+    next, next ? withWritten(note, [owner.taskId], owner.intentRead) : null,
+    { ...taskNote, latest_watch_intent: stamp }, owner];
 }
 
 function paintWatchList(held, owner) {
@@ -211,17 +218,15 @@ const matchingOwner = (owner, record) => Boolean(record?.value
 const matchingControl = (owner, control) => validControl(control) && control.pendingCount > 0
   && control.generation === owner?.controlGeneration && control.pendingGeneration === owner.pendingGeneration;
 
-export function admitTaskPageWatchDispatch(owner, accept) {
+export async function admitTaskPageWatchDispatch(owner, contentRead, accept) {
   const address = taskNote(owner.scope, owner.taskId);
-  return mergeCachedRecordsTogether([address, ownerAddress(owner)], ([note, slot]) => {
-    if (!accept() || !pageWatchDispatchCurrent(owner, note?.value, slot?.value)) return null;
-    return [{ ...note.value, page_watch_dispatch: watchIntentBinding(owner) }, null];
+  const binding = watchIntentBinding(owner);
+  const written = await mergeCachedRecordsTogether([address, ownerAddress(owner)], ([note, slot]) => {
+    if (!accept() || !matchingOwner(owner, slot) || !ownedIntent(owner, note)) return null;
+    if ((note.value.page_watch_dispatch?.intentRead || 0) >= owner.intentRead) return null;
+    return [{ ...note.value, page_watch_dispatch: binding }, null];
   }, { notify: false });
-}
-
-function pageWatchDispatchCurrent(owner, note, current) {
-  return Boolean(note && current?.paintReplicas) && sameIntentLifetime(owner, current)
-    && owner.intentRead <= current.intentRead && owner.intentRead > (note.page_watch_dispatch?.intentRead || 0);
+  return written ? { ...contentRead, pageWatchDispatch: binding } : null;
 }
 
 const sameIntentLifetime = (owner, intent) => ["storeGeneration", "scopeGeneration", "controlGeneration", "pendingGeneration"]
@@ -252,16 +257,17 @@ function settleExactWatchOwner(trusted, control, { context, note, contentRead, w
 
 // An earlier RPC can succeed while a later press already paints the task.
 // Its reply only moves the later owner's rollback baseline.
-function advancePageWatchRollback(owner, current, control, { note, watchSuccess, accept = () => true }) {
+function advancePageWatchRollback(owner, current, control, { contentRead, watchSuccess, accept = () => true }) {
   if (watchSuccess?.watched !== owner.watched || !accept() || !supersededPageWatch(owner, current, control)) return null;
-  if (!sameWatchIntent(note?.value?.page_watch_dispatch, watchIntentBinding(owner))) return null;
+  if (!sameWatchIntent(contentRead?.pageWatchDispatch, watchIntentBinding(owner))) return null;
   const prior = taskWatchLineage(watchSuccess);
   const priorWatch = Object.fromEntries(Object.keys(current.priorWatch).map((key) => [key, prior]));
-  return { owner, values: [null, { ...current, priorWatch }] };
+  return { owner, values: [null, { ...current, priorWatch, priorWatchOrder: owner.intentRead }] };
 }
 
 function supersededPageWatch(owner, current, control) {
-  return samePageWatchLifetime(owner, current) && matchingBlindEpoch(owner, control) && owner.intentRead < current.intentRead;
+  return samePageWatchLifetime(owner, current) && matchingBlindEpoch(owner, control)
+    && owner.intentRead < current.intentRead && owner.intentRead > (current.priorWatchOrder || 0);
 }
 
 function watchSettlementPermissions(owner, control, { context, note, contentRead, accept, after }) {
@@ -320,5 +326,5 @@ export async function settleTaskWatchMutation(owner, { answer, contentRead, roll
       { contentRead, issuedRead: contentRead?.readOrder, accept, watchOwner: owner });
   }
   const { cleanupTaskWatchMutation } = await import("./taskWaitingOnCache.js");
-  return cleanupTaskWatchMutation(owner, { rollback, accept });
+  return cleanupTaskWatchMutation(owner, { rollback, accept, contentRead });
 }

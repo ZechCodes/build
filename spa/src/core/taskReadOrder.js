@@ -48,7 +48,7 @@ export async function nextTaskReadTicket(scope, { address } = {}) {
   let ticket = null;
   let invalid = false;
   const committed = await mergeCachedRecordsTogether(addresses, ([count, store, domain, watch, baseline]) => {
-    const allocation = sharedContentAllocation(count, store, domain, watch);
+    const allocation = allocateTaskContentRead(count, store, domain, watch);
     if (!allocation) { invalid = true; return null; }
     ticket = { ...allocation.ticket, ...(address ? { written: recordWriteOf(baseline) } : {}) };
     return [...allocation.values, ...(address ? [null] : [])];
@@ -57,7 +57,9 @@ export async function nextTaskReadTicket(scope, { address } = {}) {
   return committed ? ticket : null;
 }
 
-function sharedContentAllocation(count, store, domain, watch) {
+// Callers that publish an action can take its order in the publication
+// transaction, using the same counter and lifetime as ordinary reads.
+export function allocateTaskContentRead(count, store, domain, watch) {
   const held = count ? count.value : 0;
   if (!Number.isSafeInteger(held) || held < 0) return null;
   const readOrder = Math.max(held + 1, Date.now());

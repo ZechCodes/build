@@ -536,7 +536,7 @@ const sourceFingerprintParts = {
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
-  "core/trackerTaskPage.js": ["42cea567", "92056d6e", "170ece45", "4039f795", "a554535e", "14b95ef6", "78aac889", "58c9af09"],
+  "core/trackerTaskPage.js": ["ca022c64", "e490ca93", "2ced9a30", "1f0b5a35", "d90a8da9", "0ba52f00", "464f78ae", "1e31b40a"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["cfb3da13", "1049be53", "1d20d687", "c8f2d314", "710a9670", "ba23abbb", "b0541546", "ebf5f8e7"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -907,9 +907,6 @@ const dynamicSites = {
     "authority . callRpc ( method )",
     "authority . callRpc ( method )",
     "owner . callRpc ( method )",
-    // Browser-local Web Lock names for the immediate cache commit and the ordered RPC.
-    "producer `build.taskPageWatch.cache:${key}`",
-    "producer `build.taskPageWatch.rpc:${key}`",
     "state . callRpc ( ... args )",
     "state . callRpc ( method )",
     "state . callRpc ( method )",

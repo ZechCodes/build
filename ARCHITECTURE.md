@@ -5678,10 +5678,13 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
 - **Task-page watch presses** (#1264). Each press toggles the held task
   detail, normalized summary and list rows in a cache transaction. The
   button paints the cached value and stays available through pending presses.
-  Cache commits enqueue RPCs in press order. The RPC queue runs separately, so
-  a held reply never delays the next cache commit. Web Locks order tabs that
-  support them, and a task note fences older dispatches. Each task uses one
-  page owner slot, so a press can replace a stamp left by a closed tab.
+  The transaction allocates the action order with the watch write. Each press
+  can commit and dispatch while earlier work is pending. The current cache
+  owner admits dispatch, and the RPC uses the transport's ordinary deadline.
+  Cache authority follows the latest press across tabs and out-of-order replies.
+  Bridge watch calls run in its general worker pool and may execute in a
+  different order from the cache commits. Each task uses one page owner slot,
+  so a press can replace a stamp left by a closed tab.
   Ordinary reads and full read acknowledgments can advance their fields while
   the current owner protects the pending value. A successful reply keeps the
   requested value when newer task fields already landed. If a later press is

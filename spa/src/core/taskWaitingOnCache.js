@@ -171,7 +171,7 @@ function acceptedActionValues(records, shared, config, context, acknowledgment) 
 
 // Settlement touches only replicas already discoverable by the existing action
 // cache. Copies missed by discovery consult the terminal note when admitted.
-export async function cleanupTaskWatchMutation(owner, { rollback, accept }) {
+export async function cleanupTaskWatchMutation(owner, { rollback, accept, contentRead }) {
   const scope = owner.scope, { deviceId, projectId } = scope;
   const listed = await taskWatchLists({ deviceId, projectId });
   const replicas = [taskAddress(deviceId, projectId, owner.taskId), summaryAddress(scope, owner.taskId), ...listed];
@@ -184,7 +184,7 @@ export async function cleanupTaskWatchMutation(owner, { rollback, accept }) {
     const note = records[replicas.length];
     const context = withTaskWatchIntentNote(fragment.context(records.slice(replicas.length + 1)), owner.taskId, note?.value);
     const watchSuccess = rollback ? null : { watched: owner.watched };
-    const settled = settlement.reduce(records.slice(-settlement.addresses.length), { context, note, accept, watchSuccess });
+    const settled = settlement.reduce(records.slice(-settlement.addresses.length), { context, note, contentRead, accept, watchSuccess });
     if (!settled) return null;
     restored = Boolean(rollback && settled.canRestore);
     const values = replicas.map((address, index) => settledWatchReplica(records[index]?.value, settled.owner, restored, read, address));

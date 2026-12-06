@@ -140,9 +140,11 @@ it("settles a press from a second live tab while the first tab's RPC never answe
     tails.set(key, next.catch(() => {}));
     return next;
   });
-  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
   const first = await mountPage();
+  first.call.mockImplementation((method) => method === "tasks.watch" ? response.promise : new Promise(() => {}));
   const firstPage = page;
+  const locks = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
   try {
     first.button().click();
     await vi.waitFor(() => expect(first.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }));
@@ -164,11 +166,14 @@ it("settles a press from a second live tab while the first tab's RPC never answe
     await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.unwatch", { task_id: taskId }));
     await vi.waitFor(async () => expect((await outsideTracker.readTaskRecord(deviceId, projectId, taskId)).task)
       .toMatchObject({ watched: false, title: "From the second tab" }));
+    expect((await outsideTracker.readTaskRecord(deviceId, projectId, taskId)).task)
+      .not.toHaveProperty("__task_watch_intent");
     expect(runtime.fence.taskMutationsPending(deviceId)).toBeGreaterThan(0);
-    expect(request).not.toHaveBeenCalled();
+    expect(request.mock.calls.filter(([key]) => key.startsWith("build.taskPageWatch."))).toEqual([]);
   } finally {
     firstPage.dispose();
-    delete navigator.locks;
+    if (locks) Object.defineProperty(navigator, "locks", locks);
+    else delete navigator.locks;
   }
 });
 

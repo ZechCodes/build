@@ -540,6 +540,7 @@ impl Store {
             &dir.join(DB_FILE),
             writer.connection.clone(),
             writer.secret_read_retries.clone(),
+            writer.secret_clock.clone(),
         )?;
         Ok(Store {
             dir,

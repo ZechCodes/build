@@ -4,6 +4,7 @@
 mod attach;
 mod post;
 pub use post::attach_post_in;
+pub(crate) use post::attach_post_with_clock_in;
 mod audit;
 mod audit_metadata;
 pub(crate) use audit_metadata::append_metadata_in;

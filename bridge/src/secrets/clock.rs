@@ -1,7 +1,7 @@
 use super::{Result, SecretError, SecretRecord, STAGED_LIFETIME_SECONDS};
 use crate::store::StoreWriter;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// UTC is persisted; monotonic time only orders deadlines within this process.
@@ -60,6 +60,25 @@ impl Deadline {
             return Err(SecretError::Expired);
         }
         Ok(())
+    }
+}
+
+/// Lets metadata callers use the vault's calibration without owning its service.
+#[derive(Default)]
+pub(crate) struct SecretReadClock(Mutex<Weak<Mutex<ClockState>>>);
+
+impl SecretReadClock {
+    pub(crate) fn register(&self, clock: &Arc<Mutex<ClockState>>) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Arc::downgrade(clock);
+    }
+
+    pub(crate) fn with<T>(source: Option<&Self>, read: impl FnOnce(Option<&ClockState>) -> T) -> T {
+        let clock =
+            source.and_then(|source| source.0.lock().unwrap_or_else(|p| p.into_inner()).upgrade());
+        let state = clock
+            .as_ref()
+            .map(|clock| clock.lock().unwrap_or_else(|p| p.into_inner()));
+        read(state.as_deref())
     }
 }
 

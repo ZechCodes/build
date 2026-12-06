@@ -1,6 +1,6 @@
 //! Config is authoritative. SQL is a disposable projection behind the durable
 //! membership dirty fence, shared by writer authorization and metadata snapshots.
-use crate::secrets::{GrantScope, Result, SecretError, SecretRecord};
+use crate::secrets::{GrantScope, Result, SecretError};
 use crate::store::StoreWriter;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
@@ -138,42 +138,6 @@ pub(super) fn grant_environment(grant: &GrantScope) -> Option<&str> {
         GrantScope::Environment { environment_id } => Some(environment_id),
         _ => None,
     }
-}
-
-pub(super) const LIVE_PROJECT_OVERRIDE: &str =
-    "p.grant_scope='project' AND p.stage_kind!='task' AND p.attached_at IS NOT NULL AND p.revoked_at IS NULL AND p.blob_present=1";
-
-pub(super) fn overridden(
-    connection: &Connection,
-    project: &str,
-    record: &SecretRecord,
-    now: i64,
-) -> Result<bool> {
-    overridden_name(
-        connection,
-        project,
-        &record.context.device_id,
-        &record.context.name,
-        now,
-    )
-}
-
-pub(super) fn overridden_name(
-    connection: &Connection,
-    project: &str,
-    device: &str,
-    name: &str,
-    now: i64,
-) -> Result<bool> {
-    Ok(connection.query_row(
-        &format!(
-            "SELECT EXISTS(SELECT 1 FROM secret_records p
-            WHERE {LIVE_PROJECT_OVERRIDE} AND p.device_id=?1 AND p.name=?2
-            AND p.grant_project_id=?3 AND (p.expires_at IS NULL OR p.expires_at>?4))"
-        ),
-        params![device, name, project, now],
-        |row| row.get(0),
-    )?)
 }
 
 #[cfg(test)]

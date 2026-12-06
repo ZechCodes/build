@@ -504,8 +504,8 @@ fn effective_inventory_does_not_open_selected_blobs() {
     assert!(fixture.release(&local.context.id).is_err());
 }
 
-#[test]
-fn review_eligibility_task_override_agrees_for_list_post_and_get() {
+#[tokio::test]
+async fn review_eligibility_task_override_agrees_for_list_post_and_get() {
     let fixture = Fixture::new();
     let caller = &fixture.caller;
     let shared = fixture.secret_named(environment_grant(), None, "SYNTHETIC_TASK", "device_user");
@@ -537,11 +537,17 @@ fn review_eligibility_task_override_agrees_for_list_post_and_get() {
         "secret_ids": [&shared.context.id],
     }))
     .unwrap();
-    let visible = || {
+    let mut reader = fixture.store.read_pool().acquire().await;
+    let mut visible = || {
         let writer = fixture.store.writer();
         let list = writer
             .secret_metadata_page(&caller.device_id, "device_user", &query)
             .unwrap();
+        let independent = reader
+            .read(|read| read.secret_metadata_page(&caller.device_id, "device_user", &query))
+            .unwrap()
+            .unwrap();
+        assert_eq!(list.secrets.len(), independent.secrets.len());
         (
             !list.secrets.is_empty(),
             writer.secrets_post_preflight(&binding).is_ok(),
@@ -566,7 +572,7 @@ fn review_eligibility_task_override_agrees_for_list_post_and_get() {
             &[],
         )
         .unwrap();
-    fixture.service.seed_task_grant_with_ttl_for_test(
+    let local = fixture.service.seed_task_grant_with_ttl_for_test(
         &fixture.store,
         &caller.project_id,
         Some(TaskSecretOwner {
@@ -575,11 +581,53 @@ fn review_eligibility_task_override_agrees_for_list_post_and_get() {
             comment_id: None,
         }),
         TaskSecretCreator::from_agent(caller),
-        None,
+        Some(10),
     );
     assert_eq!(
         visible(),
         (false, false, false),
         "(list, post, get) with task override"
     );
+    assert!(fixture.release(&local).is_ok());
+    assert!(matches!(
+        commit_environment_post(&fixture, &binding),
+        Err(SecretError::Unavailable)
+    ));
+
+    fixture.set_time(1000, 10);
+    assert_eq!(
+        visible(),
+        (true, true, true),
+        "(list, post, get) after expiry with the wall clock frozen"
+    );
+    // The override can disappear by the clock alone, with no release or sweep
+    // of the overriding task grant to retire its metadata.
+    assert!(fixture
+        .store
+        .writer()
+        .task_secret_record(&local)
+        .unwrap()
+        .unwrap()
+        .record
+        .revoked_at
+        .is_none());
+    commit_environment_post(&fixture, &binding).unwrap();
+}
+
+fn commit_environment_post(
+    fixture: &Fixture,
+    binding: &SecretPostBinding,
+) -> Result<Vec<SecretRecord>> {
+    let clock = fixture.service.state();
+    fixture.store.writer().durable_transaction_with_barrier(
+        |tx| {
+            crate::store::secrets::attach_post_with_clock_in(
+                tx,
+                binding,
+                "synthetic-environment-post",
+                Some(&clock),
+            )
+        },
+        |_, _| Ok(()),
+    )
 }

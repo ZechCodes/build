@@ -130,7 +130,7 @@ impl Revocation {
             after: None,
             limit: 1,
         };
-        if metadata::list(tx, device, creator, &query)?
+        if metadata::list(tx, device, creator, &query, None)?
             .secrets
             .is_empty()
         {

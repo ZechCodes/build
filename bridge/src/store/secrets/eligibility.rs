@@ -1,7 +1,7 @@
 //! Shared committed grant scope, availability and Environment precedence.
 use crate::secrets::clock::{ClockState, Observation};
 use crate::secrets::{Result, SecretCaller, SecretError, MAX_RETAINED_BLOBS};
-use rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
+use rusqlite::{params, Connection, OptionalExtension, Row, Rows, ToSql};
 use std::collections::BTreeSet;
 
 /// The partial index bounds reads by the retained vault quota. Retired rows
@@ -128,15 +128,16 @@ impl<'a> Scope<'a> {
             scope_sql()
         );
         let mut statement = connection.prepare_cached(&sql)?;
-        let mut rows = statement.query(self.params(&SCAN_LIMIT))?;
+        let rows = statement.query(self.params(&SCAN_LIMIT))?;
         let mut keys = Vec::new();
-        while let Some(row) = rows.next()? {
+        scan(rows, |row| {
             let grant = LiveGrant::from_row(row)?;
             let inherited: bool = row.get(5)?;
             if grant.available(time) && !(inherited && overrides.contains(&grant.name)) {
                 keys.push((grant.id, row.get(4)?));
             }
-        }
+            Ok(())
+        })?;
         Ok(keys)
     }
 }
@@ -176,15 +177,31 @@ pub(super) fn overrides(
          LIMIT ?4"
     );
     let mut statement = connection.prepare_cached(&sql)?;
-    let mut rows = statement.query(params![device, id, name, SCAN_LIMIT])?;
+    let rows = statement.query(params![device, id, name, SCAN_LIMIT])?;
     let mut names = BTreeSet::new();
-    while let Some(row) = rows.next()? {
+    scan(rows, |row| {
         let grant = LiveGrant::from_row(row)?;
         if grant.available(time) {
             names.insert(grant.name);
         }
-    }
+        Ok(())
+    })?;
     Ok(names)
+}
+
+fn scan(mut rows: Rows<'_>, mut visit: impl FnMut(&Row<'_>) -> Result<()>) -> Result<()> {
+    for _ in 0..MAX_RETAINED_BLOBS {
+        let Some(row) = rows.next()? else {
+            return Ok(());
+        };
+        visit(row)?;
+    }
+    // An overflow row means the committed metadata exceeds the vault quota.
+    // Refuse before reporting coverage, even if filtering discarded every row.
+    if rows.next()?.is_some() {
+        return Err(SecretError::Unavailable);
+    }
+    Ok(())
 }
 
 struct LiveGrant {

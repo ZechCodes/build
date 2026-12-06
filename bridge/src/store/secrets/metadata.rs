@@ -1,9 +1,13 @@
 //! Scoped, bounded metadata reads on either an independent snapshot or writer fallback.
-use super::records;
+use super::{
+    eligibility::{self, OverrideScope, ReadTime},
+    records,
+};
 use crate::api::v1::secrets::{
     AuditEvent, AuditPage, AuditParams, AuditPosition, ListParams, MetadataPage, SecretMetadata,
     SecretScope,
 };
+use crate::secrets::clock::{ClockState, SecretReadClock};
 use crate::secrets::{Result, SecretError, StageContext};
 use crate::store::{ReadTransaction, StoreWriter};
 use base64::Engine;
@@ -21,13 +25,17 @@ impl ReadTransaction<'_> {
         creator: &str,
         params: &ListParams,
     ) -> Result<MetadataPage> {
-        remember_refusal(
-            self.connection(),
-            self.secret_retries,
-            &params.scope,
-            params.include_environment || params.scope.environment_id.is_some(),
-            list(self.connection(), device, creator, params),
-        )
+        let clock = self.secret_clock.filter(|_| params.include_environment);
+        SecretReadClock::with(clock, |clock| {
+            read_page(
+                self.connection(),
+                self.secret_retries,
+                device,
+                creator,
+                params,
+                clock,
+            )
+        })
     }
     pub fn secret_metadata_audit(
         &self,
@@ -59,14 +67,21 @@ impl StoreWriter {
         creator: &str,
         params: &ListParams,
     ) -> Result<MetadataPage> {
-        let connection = self.connection();
-        remember_refusal(
-            &connection,
-            Some(&self.secret_read_retries),
-            &params.scope,
-            params.include_environment || params.scope.environment_id.is_some(),
-            list(&connection, device, creator, params),
-        )
+        // Lock calibration before the writer, just as private release does.
+        let clock = params
+            .include_environment
+            .then_some(self.secret_clock.as_ref());
+        SecretReadClock::with(clock, |clock| {
+            let connection = self.connection();
+            let retries = Some(self.secret_read_retries.as_ref());
+            if !params.include_environment {
+                return read_page(&connection, retries, device, creator, params, None);
+            }
+            let transaction = connection.unchecked_transaction()?;
+            let page = read_page(&transaction, retries, device, creator, params, clock);
+            transaction.commit()?;
+            page
+        })
     }
     pub fn secret_metadata_audit(
         &self,
@@ -83,6 +98,23 @@ impl StoreWriter {
             audit(&connection, device, creator, params),
         )
     }
+}
+
+fn read_page(
+    connection: &Connection,
+    retries: Option<&super::SecretReadRetries>,
+    device: &str,
+    creator: &str,
+    params: &ListParams,
+    clock: Option<&ClockState>,
+) -> Result<MetadataPage> {
+    remember_refusal(
+        connection,
+        retries,
+        &params.scope,
+        params.include_environment || params.scope.environment_id.is_some(),
+        list(connection, device, creator, params, clock),
+    )
 }
 
 pub(super) fn remember_refusal<T>(
@@ -245,6 +277,7 @@ pub(super) fn list(
     device: &str,
     creator: &str,
     asked: &ListParams,
+    clock: Option<&ClockState>,
 ) -> Result<MetadataPage> {
     let filters = filters(asked)?;
     if asked.scope.task_attachments {
@@ -259,13 +292,14 @@ pub(super) fn list(
         return Err(SecretError::Unavailable);
     }
     let (owner, conversation, generation, draft) = stage_values(asked.scope.stage.as_ref());
-    let server_now = now().max(records::highwater(connection)?);
-    let live_project_override = super::membership::LIVE_PROJECT_OVERRIDE;
+    let time = ReadTime::inspect(connection, clock, now())?;
+    let server_now = time.server_now();
+    let (inherited, overridden_names) = inherited_environment(connection, device, asked, &time)?;
     let sql = format!("SELECT {} FROM secret_records WHERE stage_kind='thread' AND device_id=?1 AND creator=?2 AND id>?3 AND (
         (grant_scope='project' AND grant_project_id=?4)
         OR (grant_scope='environment' AND (
-            grant_environment_id=?12 OR (?14=1 AND grant_environment_id=(SELECT environment_id FROM secret_project_membership WHERE project_id=?4 AND archived=0)
-                AND NOT EXISTS(SELECT 1 FROM secret_records p WHERE {live_project_override} AND p.device_id=secret_records.device_id AND p.name=secret_records.name AND p.grant_project_id=?4 AND (p.expires_at IS NULL OR p.expires_at>?13)))))
+            grant_environment_id=?12 OR (grant_environment_id=?14
+                AND name NOT IN (SELECT value FROM json_each(?13)))))
         OR (grant_scope='agent' AND ?5!='' AND ((stage_owner_id=?5 AND stage_conversation_id=?6 AND stage_generation=?7 AND stage_draft_id IS ?8)
             OR EXISTS(SELECT 1 FROM secret_final_bindings b WHERE b.secret_id=secret_records.id AND b.project_id=?4 AND b.owner_id=?5 AND b.conversation_id=?6 AND b.generation=?7))))
         AND (json_array_length(?9)=0 OR id IN (SELECT value FROM json_each(?9))) AND (json_array_length(?10)=0 OR upload_request_id IN (SELECT value FROM json_each(?10))) ORDER BY id LIMIT ?11", records::COLUMNS);
@@ -285,8 +319,8 @@ pub(super) fn list(
                 requests,
                 asked.limit as i64 + 1,
                 asked.scope.environment_id.as_deref().unwrap_or(""),
-                server_now,
-                asked.include_environment
+                overridden_names,
+                inherited
             ],
             records::from_row,
         )?
@@ -300,6 +334,33 @@ pub(super) fn list(
         .map(|record| SecretMetadata::from_record(record, server_now))
         .collect();
     metadata_page(secrets, server_now, asked.limit, hash)
+}
+
+fn inherited_environment(
+    connection: &Connection,
+    device: &str,
+    asked: &ListParams,
+    time: &ReadTime<'_>,
+) -> Result<(Option<String>, String)> {
+    let project = &asked.scope.project_id;
+    let environment = if asked.include_environment {
+        super::membership::current_environment(connection, project)?
+    } else {
+        None
+    };
+    let names = if environment.is_some() {
+        let names = eligibility::overrides(
+            connection,
+            device,
+            OverrideScope::Project(project),
+            None,
+            time,
+        )?;
+        serde_json::to_string(&names).map_err(|_| SecretError::Invalid)?
+    } else {
+        "[]".into()
+    };
+    Ok((environment, names))
 }
 
 fn metadata_page(
@@ -384,7 +445,7 @@ fn audit(
         after: None,
         limit: 1,
     };
-    if list(connection, device, creator, &query)?
+    if list(connection, device, creator, &query, None)?
         .secrets
         .is_empty()
     {

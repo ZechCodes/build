@@ -1888,8 +1888,9 @@ belong to the requested project and the conversation's immutable thread ID
 must match the requested generation. Resumable agents can be selected by their
 own agent ID, including when another agent shares their conversation.
 
-Private get and effective inventory share committed grant scope and live
-Project override selection. A committed task body or comment binding is a
+Private get and effective inventory share committed grant scope. Inherited
+`secrets.list` and both post admission checks use the same live Project
+override selection and vault clock. A committed task body or comment binding is a
 Project grant independent of assignment and closure. A usable same-name
 Project grant shadows inherited Environment grants even when the request omits
 task rows. Environment management rows keep their IDs and carry an
@@ -1898,8 +1899,8 @@ task rows. Environment management rows keep their IDs and carry an
 The read samples the vault key and clock once. The clock uses the durable wall
 high-water and the service's monotonic deadline calibration. A partial index
 keeps the candidate scan within the device's live vault quota and excludes
-retired rows. A separate bounded statement loads the page's management
-descriptors. The eligible IDs and revisions participate in the cursor basis,
+retired rows. A scan that encounters a candidate beyond the quota refuses
+the read. A separate bounded statement loads the page's management descriptors. The eligible IDs and revisions participate in the cursor basis,
 so wall or monotonic expiry can invalidate a page. Enumeration performs no
 per-grant vault reads, decryption, capability issuance or release audit.
 

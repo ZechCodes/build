@@ -11,8 +11,9 @@ const address = (deviceId, kind, entityId = "", sub) => ({ deviceId, kind, entit
 
 function scopedProjects(source, projects, project) {
   if (source.kind === "environment") return projects.filter(row => row.environment_id === source.environment_id);
-  const current = project?.() ?? projects.find(row => projectIdOf(row) === source.project_id);
-  return current ? [current] : [];
+  const listed = projects.find(row => projectIdOf(row) === source.project_id);
+  const current = project?.();
+  return current || listed ? [{ ...listed, ...current }] : [];
 }
 
 function audience(scope, id, name) {
@@ -58,7 +59,7 @@ async function readAudiences(deviceId, row, project, environmentName) {
   const threads = await readCachedMany(agents.map(({ agent, ownerId }) => address(deviceId, "thread", ownerId, conversationOf(agent))));
   const environmentId = row.source.environment_id || candidates[0]?.environment_id;
   const environment = environments?.value?.find(candidate => candidate.environment_id === environmentId);
-  const scopes = [audience("environment", environmentId, environment?.name || environmentName?.()),
+  const scopes = [audience("environment", environmentId, environment?.name || environmentName?.() || candidates[0]?.environment_name),
     ...active.map(candidate => audience("project", projectIdOf(candidate), nameOf(candidate)))];
   return [...scopes, ...agents.map((agent, index) => agentAudience(agent, threads[index]?.value))].filter(Boolean);
 }

@@ -139,7 +139,7 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
   async function withPage(check, { width = 1180, height = 840, deviceScaleFactor = 1, hasTouch = false, ignoreHTTPSErrors = false } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor, hasTouch, ignoreHTTPSErrors });
     const page = await context.newPage();
-    if (bundle) bundleEntries.set(page, bundle.entries);
+    if (bundle) bundleEntries.set(context, bundle.entries);
     try {
       // Serve real Vite-transformed modules through the driver, without an HTTP
       // proxy or retained APIResponse bodies. Host network notifications can
@@ -225,7 +225,7 @@ export async function captureLayout(page, name) {
 export async function loadBrowserModules(page, modules, basePath = "/app/static/", { timeoutMs = 15_000 } = {}) {
   const names = Object.keys(modules);
   const paths = Object.values(modules);
-  const entries = bundleEntries.get(page);
+  const entries = bundleEntries.get(page.context());
   const entry = entries?.get(JSON.stringify(paths));
   if (entries && !entry) throw new Error(`Layout fixture has no bundle entry for ${paths.join(", ")}`);
   const imports = entry

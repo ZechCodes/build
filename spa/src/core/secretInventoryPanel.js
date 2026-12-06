@@ -71,6 +71,7 @@ export function mountSecretInventory(host, {
   const rowFor = id => rows().find(row => row.secret_id === id);
   const heldEdit = id => Object.hasOwn(state?.snapshot?.pending || {}, id) && state.snapshot.pending[id];
   const visibleEdit = () => Boolean(onEdit && !archived());
+  const savedCoverage = () => ({ ...state.coverage, ...state.snapshot?.coverage });
   let editor, editing, recovering;
 
   function reconcileEditor() {
@@ -81,7 +82,7 @@ export function mountSecretInventory(host, {
   function openEditor(row, trigger) {
     if (!visibleEdit() || row.status !== "available" || heldEdit(row.secret_id)) return;
     editor?.close?.();
-    const coverage = state.coverage;
+    const coverage = savedCoverage();
     editing = row.secret_id;
     editor = onEdit({
       row, overlay, trigger, active, agentName, coverage,
@@ -101,7 +102,7 @@ export function mountSecretInventory(host, {
     recovering = row.secret_id;
     paint();
     try {
-      const outcome = await cache.recoverEdit(state.coverage, row, { active });
+      const outcome = await cache.recoverEdit(savedCoverage(), row, { active });
       if (outcome === "accepted") notice = "Edit saved.";
       if (outcome === "abandoned") notice = "The previous edit was abandoned. You can edit again.";
       if (outcome === "outcome_unavailable") notice = "The earlier outcome is unavailable. Refreshing the grant.";

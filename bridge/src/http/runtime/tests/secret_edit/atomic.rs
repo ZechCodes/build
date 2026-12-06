@@ -70,7 +70,7 @@ impl Fixture {
         self._root
     }
 
-    fn enable_atomic_writer(&self) {
+    pub(super) fn enable_atomic_writer(&self) {
         self.app
             .lock()
             .unwrap()
@@ -469,9 +469,13 @@ async fn secret_edit_atomic_rotates_value_and_expiry_for_project_environment_and
 }
 
 pub(super) fn seed_current_agent(store: &Store) -> crate::agent::Agent {
+    seed_agent(store, "fixture-agent", "fixture-owner")
+}
+
+pub(super) fn seed_agent(store: &Store, id: &str, owner: &str) -> crate::agent::Agent {
     let agent = crate::agent::Agent::new(
-        "fixture-agent",
-        "fixture-owner",
+        id,
+        owner,
         crate::models::ModelChoice::default(),
         0,
         "2026-01-01T00:00:00Z",

@@ -1,8 +1,8 @@
 //! Settle an edit UUID and its metadata under the same writer transaction.
-use super::ManagementTarget;
-use crate::secrets::edit::{next_revision, EditReply, ReceiptIntent};
-use crate::secrets::upload::{EditContext, EditSelector, EditValueMode};
-use crate::secrets::{Result, SecretError};
+use super::{edit_source, move_grant, ManagementTarget};
+use crate::secrets::edit::{next_revision, EditReply, EditSuccessor, ReceiptIntent};
+use crate::secrets::upload::{EditContext, EditDestination, EditSelector, EditValueMode};
+use crate::secrets::{Result, SecretError, SelectedVersion};
 use crate::store::secrets::change::SecretChange;
 use rusqlite::{named_params, params, OptionalExtension, Transaction};
 use sha2::{Digest, Sha256};
@@ -12,14 +12,14 @@ const RETENTION_SECONDS: i64 = 90 * 24 * 60 * 60;
 
 pub(crate) struct EditSettlement {
     pub reply: EditReply,
-    pub change: Option<SecretChange>,
+    pub changes: Vec<SecretChange>,
 }
 
 impl EditSettlement {
     pub fn replay(reply: EditReply) -> Self {
         Self {
             reply,
-            change: None,
+            changes: Vec::new(),
         }
     }
 }
@@ -40,45 +40,95 @@ pub(crate) fn replay_apply(
             if receipt.request_digest.as_deref() != Some(digest.as_slice()) {
                 return Err(SecretError::Conflict);
             }
-            Ok(Some(receipt.reply))
+            key.authorize_reply(tx, receipt.reply, now).map(Some)
         }
         _ => Err(SecretError::EditAbandoned),
     }
 }
 
-pub(crate) fn rotate(
+pub(crate) fn apply(
     tx: &Transaction<'_>,
     context: &EditContext,
     source: &ManagementTarget,
     sealed_digest: Option<&[u8; 32]>,
-    physical: &str,
+    prepared: &SelectedVersion,
     now: i64,
 ) -> Result<EditSettlement> {
     let key = ReceiptKey::for_apply(context)?;
-    let prior_expiry = source.current.expires_at;
-    let expiry = context.expiry.resolve(prior_expiry);
+    let audit = EditAudit {
+        key: &key,
+        value_mode: context.value_mode,
+        prior_expiry: source.current.expires_at,
+        expiry: prepared.context.expires_at,
+        now,
+    };
     let revision = next_revision(context.expected_revision)?;
+    let result = if prepared.context.id == key.id {
+        rotate(tx, &audit, &prepared.physical_id, revision)?
+    } else {
+        let EditDestination::Set { grant } = &context.destination else {
+            return Err(SecretError::Invalid);
+        };
+        rescope(tx, &audit, source, prepared, grant, revision)?
+    };
+    let digest = request_digest(context, sealed_digest)?;
+    key.record(tx, &result.reply, Some(&digest), now)?;
+    Ok(result)
+}
+
+fn rotate(
+    tx: &Transaction<'_>,
+    audit: &EditAudit<'_>,
+    physical: &str,
+    revision: i64,
+) -> Result<EditSettlement> {
+    let key = audit.key;
     let updated = tx.execute(
         "UPDATE secret_records SET active_blob_id=?1,
             original_ttl_seconds=CASE WHEN active_blob_id IS NULL THEN ttl_seconds ELSE original_ttl_seconds END,
             expires_at=?2,ttl_seconds=?2-attached_at,revision=?3
          WHERE id=?4 AND device_id=?5 AND revision=?6 AND attached_at IS NOT NULL
             AND revoked_at IS NULL AND blob_present=1",
-        params![physical, expiry, revision, key.id, key.device, key.expected_revision],
+        params![physical, audit.expiry, revision, key.id, key.device, key.expected_revision],
     )?;
     if updated != 1 {
         return Err(SecretError::Conflict);
     }
-    let reply = EditReply::Accepted {
-        revision,
-        expires_at: expiry,
-    };
-    let digest = request_digest(context, sealed_digest)?;
-    key.record(tx, &reply, Some(&digest), now)?;
-    append_audit(tx, &key, context.value_mode, prior_expiry, now)?;
+    audit.append(tx, key.id, key.selector, EditOutcome::Edited)?;
     Ok(EditSettlement {
-        reply,
-        change: Some(SecretChange::capture(tx, key.id)?),
+        reply: EditReply::Accepted {
+            revision,
+            expires_at: audit.expiry,
+            successor: None,
+        },
+        changes: vec![SecretChange::capture(tx, key.id)?],
+    })
+}
+
+fn rescope(
+    tx: &Transaction<'_>,
+    audit: &EditAudit<'_>,
+    source: &ManagementTarget,
+    prepared: &SelectedVersion,
+    destination: &EditSelector,
+    revision: i64,
+) -> Result<EditSettlement> {
+    let changes = move_grant::cut_over(tx, source, prepared, audit.now)?;
+    let key = audit.key;
+    let target = &prepared.context;
+    audit.append(tx, key.id, key.selector, EditOutcome::Retired)?;
+    audit.append(tx, &target.id, destination, EditOutcome::Activated)?;
+    Ok(EditSettlement {
+        reply: EditReply::Accepted {
+            revision,
+            expires_at: None,
+            successor: Some(EditSuccessor {
+                secret_id: target.id.clone(),
+                revision: 1,
+                expires_at: target.expires_at,
+            }),
+        },
+        changes,
     })
 }
 
@@ -91,14 +141,16 @@ pub(crate) fn recover(
 ) -> Result<EditSettlement> {
     let key = ReceiptKey::for_recovery(intent)?;
     if let Some(receipt) = key.find(tx, now)? {
-        return Ok(EditSettlement::replay(receipt.reply));
+        return key
+            .authorize_reply(tx, receipt.reply, now)
+            .map(EditSettlement::replay);
     }
     let current = source.current.revision;
     if current < key.expected_revision {
         return Err(SecretError::Conflict);
     }
     admit_new()?;
-    let (reply, change) = if current == key.expected_revision {
+    let (reply, changes) = if current == key.expected_revision {
         let revision = next_revision(current)?;
         let updated = tx.execute(
             "UPDATE secret_records SET revision=?1 WHERE id=?2 AND device_id=?3 AND revision=?4",
@@ -111,12 +163,15 @@ pub(crate) fn recover(
         if change.revision != revision {
             return Err(SecretError::Unavailable);
         }
-        (EditReply::Abandoned { revision }, Some(change))
+        (EditReply::Abandoned { revision }, vec![change])
     } else {
-        (EditReply::OutcomeUnavailable { revision: current }, None)
+        (
+            EditReply::OutcomeUnavailable { revision: current },
+            Vec::new(),
+        )
     };
     key.record(tx, &reply, None, now)?;
-    Ok(EditSettlement { reply, change })
+    Ok(EditSettlement { reply, changes })
 }
 
 fn request_digest(context: &EditContext, sealed_digest: Option<&[u8; 32]>) -> Result<[u8; 32]> {
@@ -134,8 +189,7 @@ struct ReceiptKey<'a> {
     operation: &'a str,
     id: &'a str,
     expected_revision: i64,
-    scope: &'static str,
-    scope_id: &'a str,
+    selector: &'a EditSelector,
     selector_digest: [u8; 32],
 }
 
@@ -175,21 +229,13 @@ impl<'a> ReceiptKey<'a> {
         expected_revision: i64,
         selector: &'a EditSelector,
     ) -> Result<Self> {
-        let (scope, scope_id) = match selector {
-            EditSelector::Project { project_id } | EditSelector::TaskAttachments { project_id } => {
-                ("project", project_id)
-            }
-            EditSelector::Environment { environment_id } => ("environment", environment_id),
-            EditSelector::Agent { project_id, .. } => ("agent", project_id),
-        };
         Ok(Self {
             device,
             actor,
             operation,
             id,
             expected_revision,
-            scope,
-            scope_id,
+            selector,
             selector_digest: digest(selector)?,
         })
     }
@@ -197,7 +243,7 @@ impl<'a> ReceiptKey<'a> {
     fn find(&self, tx: &Transaction<'_>, now: i64) -> Result<Option<StoredReceipt>> {
         let row = tx.query_row(
             "SELECT source_secret_id,expected_revision,source_selector_digest,status,source_revision,
-                    request_digest,result_secret_id,result_expires_at,abandonment_advanced
+                    request_digest,result_secret_id,result_revision,result_expires_at,abandonment_advanced
              FROM secret_edit_receipts WHERE device_id=?1 AND principal_id=?2 AND operation_id=?3
                 AND settled_at>=?4",
             params![self.device, self.actor, self.operation, now.saturating_sub(RETENTION_SECONDS)],
@@ -217,11 +263,8 @@ impl<'a> ReceiptKey<'a> {
         }
         let revision = row.get(4)?;
         let reply = match row.get::<_, String>(3)?.as_str() {
-            "accepted" if row.get::<_, String>(6)? == self.id => EditReply::Accepted {
-                revision,
-                expires_at: row.get(7)?,
-            },
-            "abandoned" if row.get::<_, bool>(8)? => EditReply::Abandoned { revision },
+            "accepted" => self.read_accepted(row, revision)?,
+            "abandoned" if row.get::<_, bool>(9)? => EditReply::Abandoned { revision },
             "abandoned" => EditReply::OutcomeUnavailable { revision },
             _ => return Ok(Err(SecretError::Unavailable)),
         };
@@ -229,6 +272,61 @@ impl<'a> ReceiptKey<'a> {
             reply,
             request_digest: row.get(5)?,
         }))
+    }
+
+    fn read_accepted(&self, row: &rusqlite::Row<'_>, revision: i64) -> rusqlite::Result<EditReply> {
+        let secret_id: String = row.get(6)?;
+        let expires_at = row.get(8)?;
+        if secret_id == self.id {
+            return Ok(EditReply::Accepted {
+                revision,
+                expires_at,
+                successor: None,
+            });
+        }
+        Ok(EditReply::Accepted {
+            revision,
+            expires_at: None,
+            successor: Some(EditSuccessor {
+                secret_id,
+                revision: row.get(7)?,
+                expires_at,
+            }),
+        })
+    }
+
+    fn authorize_reply(
+        &self,
+        tx: &Transaction<'_>,
+        mut reply: EditReply,
+        now: i64,
+    ) -> Result<EditReply> {
+        if let EditReply::Accepted { successor, .. } = &mut reply {
+            if let Some(result) = successor {
+                match self.authorize_successor(tx, &result.secret_id, now) {
+                    Ok(()) => (),
+                    Err(SecretError::Unavailable | SecretError::ProjectArchived) => {
+                        *successor = None
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(reply)
+    }
+
+    fn authorize_successor(&self, tx: &Transaction<'_>, id: &str, now: i64) -> Result<()> {
+        let destination = move_grant::stored_destination(
+            tx,
+            id,
+            self.id,
+            self.operation,
+            self.device,
+            self.actor,
+        )?
+        .ok_or(SecretError::Unavailable)?;
+        edit_source(tx, self.device, self.actor, &destination, id, now)?;
+        Ok(())
     }
 
     fn record(
@@ -248,26 +346,40 @@ impl<'a> ReceiptKey<'a> {
                 LIMIT MAX(0,(SELECT COUNT(*) FROM secret_edit_receipts)-?1))",
             [MAX_RECEIPTS - 1],
         )?;
-        let (status, revision, result, expires_at, advanced) = match *reply {
+        let (status, revision, result, expires_at, advanced) = match reply {
             EditReply::Accepted {
                 revision,
                 expires_at,
-            } => ("accepted", revision, Some(self.id), expires_at, None),
-            EditReply::Abandoned { revision } => ("abandoned", revision, None, None, Some(true)),
+                successor,
+            } => {
+                let (id, result_revision, expiry) = successor
+                    .as_ref()
+                    .map(|row| (row.secret_id.as_str(), row.revision, row.expires_at))
+                    .unwrap_or((self.id, *revision, *expires_at));
+                (
+                    "accepted",
+                    *revision,
+                    Some((id, result_revision)),
+                    expiry,
+                    None,
+                )
+            }
+            EditReply::Abandoned { revision } => ("abandoned", *revision, None, None, Some(true)),
             EditReply::OutcomeUnavailable { revision } => {
-                ("abandoned", revision, None, None, Some(false))
+                ("abandoned", *revision, None, None, Some(false))
             }
         };
+        let (scope, scope_id) = scope_parts(self.selector);
         let inserted = tx.execute(
             "INSERT INTO secret_edit_receipts (
                 device_id,principal_id,operation_id,source_scope,source_scope_id,source_selector_digest,
                 source_secret_id,expected_revision,status,settled_at,source_revision,request_digest,
                 result_secret_id,result_revision,result_expires_at,abandonment_advanced)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
-            params![self.device, self.actor, self.operation, self.scope, self.scope_id,
+            params![self.device, self.actor, self.operation, scope, scope_id,
                     self.selector_digest.as_slice(), self.id, self.expected_revision, status, now,
-                    revision, request_digest.map(|digest| digest.as_slice()), result,
-                    result.map(|_| revision), expires_at, advanced],
+                    revision, request_digest.map(|digest| digest.as_slice()), result.map(|(id, _)| id),
+                    result.map(|(_, rev)| rev), expires_at, advanced],
         )?;
         if inserted != 1 {
             return Err(SecretError::Unavailable);
@@ -284,15 +396,47 @@ pub(crate) fn prune_expired(tx: &Transaction<'_>, now: i64) -> Result<()> {
     Ok(())
 }
 
-fn append_audit(
-    tx: &Transaction<'_>,
-    key: &ReceiptKey<'_>,
+#[derive(Clone, Copy)]
+enum EditOutcome {
+    Edited,
+    Retired,
+    Activated,
+}
+
+struct EditAudit<'a> {
+    key: &'a ReceiptKey<'a>,
     value_mode: EditValueMode,
     prior_expiry: Option<i64>,
+    expiry: Option<i64>,
     now: i64,
-) -> Result<()> {
-    let agent = key.scope == "agent";
-    let appended = tx.execute(
+}
+
+impl EditAudit<'_> {
+    fn append(
+        &self,
+        tx: &Transaction<'_>,
+        id: &str,
+        selector: &EditSelector,
+        outcome: EditOutcome,
+    ) -> Result<()> {
+        let (scope, scope_id) = scope_parts(selector);
+        let key = self.key;
+        let (label, previous_revision, prior_expiry, expiry) = match outcome {
+            EditOutcome::Edited => (
+                "edited",
+                Some(key.expected_revision),
+                self.prior_expiry,
+                self.expiry,
+            ),
+            EditOutcome::Retired => (
+                "move_retired",
+                Some(key.expected_revision),
+                self.prior_expiry,
+                None,
+            ),
+            EditOutcome::Activated => ("move_activated", None, None, self.expiry),
+        };
+        let appended = tx.execute(
         "INSERT INTO secret_audit (
             secret_id,creator,project_id,owner_id,agent_id,conversation_id,generation,
             request_id,occurred_at,last_occurred_at,outcome,environment_id,stage_kind,
@@ -304,23 +448,37 @@ fn append_audit(
             CASE WHEN :agent THEN COALESCE(b.agent_id,r.grant_agent_id) END,
             CASE WHEN :agent THEN COALESCE(b.conversation_id,r.grant_conversation_id) END,
             CASE WHEN :agent THEN COALESCE(b.generation,r.grant_generation) END,
-            :request,:now,:now,'edited',r.grant_environment_id,'settings_edit',
+            :request,:now,:now,:outcome,r.grant_environment_id,'settings_edit',
             t.task_id,t.comment_id,'device_user',:actor,r.device_id,:operation,r.stage_kind,
             r.grant_scope,:expected,r.revision,:value_changed,
-            :prior_expiry IS NOT r.expires_at,:prior_expiry,r.expires_at
+            :expiry_changed,:prior_expiry,:expiry
          FROM secret_records r
          LEFT JOIN secret_final_bindings b ON b.secret_id=r.id AND b.operation_id=r.message_operation_id
          LEFT JOIN secret_task_bindings t ON t.secret_id=r.id AND t.operation_id=r.message_operation_id
          WHERE r.id=:id",
         named_params! {
-            ":id": key.id, ":project": (key.scope != "environment").then_some(key.scope_id),
-            ":agent": agent, ":request": uuid::Uuid::new_v4().to_string(), ":now": now,
-            ":actor": key.actor, ":operation": key.operation, ":expected": key.expected_revision,
-            ":value_changed": value_mode == EditValueMode::Replace, ":prior_expiry": prior_expiry,
+            ":id": id, ":project": (scope != "environment").then_some(scope_id),
+            ":agent": scope == "agent", ":request": uuid::Uuid::new_v4().to_string(),
+            ":now": self.now, ":outcome": label, ":actor": key.actor,
+            ":operation": key.operation, ":expected": previous_revision,
+            ":value_changed": self.value_mode == EditValueMode::Replace,
+            ":expiry_changed": self.prior_expiry != self.expiry,
+            ":prior_expiry": prior_expiry, ":expiry": expiry,
         },
     )?;
-    if appended != 1 {
-        return Err(SecretError::Unavailable);
+        if appended != 1 {
+            return Err(SecretError::Unavailable);
+        }
+        Ok(())
     }
-    Ok(())
+}
+
+fn scope_parts(selector: &EditSelector) -> (&'static str, &str) {
+    match selector {
+        EditSelector::Project { project_id } | EditSelector::TaskAttachments { project_id } => {
+            ("project", project_id)
+        }
+        EditSelector::Environment { environment_id } => ("environment", environment_id),
+        EditSelector::Agent { project_id, .. } => ("agent", project_id),
+    }
 }

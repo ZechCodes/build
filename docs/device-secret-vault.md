@@ -137,14 +137,16 @@ requires schema 32 starting with the first edit. Earlier bridges refuse schema
 must match before opening the key, releasing values, or running vault recovery
 and cleanup. A database-only rollback to schema 31 or below, or to an earlier edit
 generation, leaves secrets unavailable even when the old ciphertext remains
-on disk. An interruption after the file is durable and before the database
-commit can also require forward repair. Confirmed key loss still retires the
-grants, and recovery reinstates a known floor before publishing a fresh key.
-Format 1 describes storage using legacy blobs. Selecting an immutable physical
-version requires format 2, which remains required after those versions are
-retired. The bridge supports format 1 until E3 (#1330) raises support alongside
-the production publish transaction that writes the floor. A bridge with format
-1 support refuses format 2 before opening the vault.
+on disk. If SQLite rejects the commit after the floor is synced, the live
+writer verifies the previous database generation and selected format under
+the writer lock, then restores the previous floor. A process interruption
+that leaves an unverified mismatch requires forward repair. Confirmed key
+loss still retires the grants, and recovery reinstates a known floor before
+publishing a fresh key.
+Format 1 describes storage using legacy blobs. The bridge supports format 2
+for immutable physical versions. Once a selection requires format 2, that
+requirement survives retirement. A bridge with format 1 support refuses
+format 2 before opening the vault.
 Startup logs a floor admission refusal with the bridge's supported format.
 
 The production updater checks its staged and rollback binaries for vault

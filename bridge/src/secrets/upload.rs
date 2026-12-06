@@ -15,7 +15,6 @@ pub use edit::{
     EditContext, EditDestination, EditExpiry, EditSelector, EditValueMode, MAX_EDIT_REQUEST_BYTES,
 };
 
-#[cfg(test)]
 pub(crate) use edit::validate_edit_integer;
 
 pub const PADDED_BYTES: usize = 32 * 1024;

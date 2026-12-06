@@ -74,6 +74,7 @@ impl VersionSource {
 }
 
 pub(crate) enum VersionPublication<T> {
+    Replay(T),
     Published(T),
     Expired(SecretChange),
 }

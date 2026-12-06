@@ -2,22 +2,67 @@
 use super::SecretService;
 use crate::execution::CallContext;
 use crate::secrets::clock::ClockState;
-use crate::secrets::edit::{EditIntent, EditMaterial, EditReply, EditRequest, ReceiptIntent};
+use crate::secrets::edit::{
+    next_revision, EditIntent, EditMaterial, EditReply, EditRequest, ReceiptIntent,
+};
 use crate::secrets::upload::{EditContext, EditExpiry, SealedUploadOpener};
 use crate::secrets::{Result, SecretError, SecretValue};
 use crate::store::secrets::management::{
     edit::{
         authorize_edit_recipients, edit_highwater, edit_source, require_edit_source_active,
         same_grant,
+        settlement::{self, EditSettlement},
     },
     ManagementTarget,
 };
 use rusqlite::Transaction;
+use std::fs::File;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::OwnedSemaphorePermit;
 
-pub(crate) struct EditAdmission {
+use super::versions::PublishGate;
+
+const MAX_NEW_RECOVERIES: u32 = 32;
+
+#[derive(Default)]
+pub(super) struct RecoveryBudget {
+    started: Option<Instant>,
+    used: u32,
+}
+
+impl RecoveryBudget {
+    fn admit(&mut self) -> Result<()> {
+        let now = Instant::now();
+        if self
+            .started
+            .is_none_or(|start| now.duration_since(start) >= Duration::from_secs(60))
+        {
+            self.started = Some(now);
+            self.used = 0;
+        }
+        if self.used >= MAX_NEW_RECOVERIES {
+            return Err(SecretError::Limit);
+        }
+        self.used += 1;
+        Ok(())
+    }
+}
+
+pub struct EditAdmission {
     pub(crate) opener: Arc<dyn EditOpener>,
-    pub(crate) writer: Arc<dyn EditWriter>,
+    #[cfg(test)]
+    pub(crate) writer: Option<Arc<dyn EditWriter>>,
+}
+
+impl EditAdmission {
+    pub fn new(opener: Arc<SealedUploadOpener>) -> Self {
+        Self {
+            opener,
+            #[cfg(test)]
+            writer: None,
+        }
+    }
 }
 
 pub(crate) trait EditOpener: Send + Sync {
@@ -30,11 +75,13 @@ impl EditOpener for SealedUploadOpener {
     }
 }
 
+#[cfg(test)]
 pub(crate) struct Replacement {
     pub(crate) bytes: SecretValue,
     pub(crate) sealed_digest: [u8; 32],
 }
 
+#[cfg(test)]
 pub(crate) trait EditWriter: Send + Sync {
     /// Read the exact apply receipt before comparing the source revision.
     fn replay_apply(
@@ -64,7 +111,7 @@ pub(crate) trait EditWriter: Send + Sync {
 impl SecretService {
     /// The caller captures the service and registration under the app lock.
     /// Every subsequent phase, including the transaction and opening, is off-lock.
-    pub(crate) fn admit_edit(
+    pub fn admit_edit(
         &self,
         caller: &CallContext,
         request: EditRequest,
@@ -80,9 +127,7 @@ impl SecretService {
                 digest: material.digest(),
             }
             .run(material),
-            EditIntent::Recover(intent) => {
-                self.admit_recovery(caller, &intent, admission.writer.as_ref())
-            }
+            EditIntent::Recover(intent) => self.admit_recovery(caller, &intent, admission),
         }
     }
 
@@ -98,10 +143,10 @@ impl SecretService {
         &self,
         caller: &CallContext,
         intent: &ReceiptIntent,
-        writer: &dyn EditWriter,
+        _admission: &EditAdmission,
     ) -> Result<EditReply> {
         let clock = self.state().clock();
-        self.inner.writer.durable_transaction_with_barrier(
+        let result = self.inner.writer.durable_transaction_with_barrier(
             |tx| {
                 self.require_edit_caller(caller)?;
                 let now = clock.wall_seconds().max(edit_highwater(tx)?);
@@ -113,12 +158,33 @@ impl SecretService {
                     &intent.secret_id,
                     now,
                 )?;
-                writer.recover(tx, intent, &source)
+                #[cfg(test)]
+                if let Some(writer) = &_admission.writer {
+                    return writer
+                        .recover(tx, intent, &source)
+                        .map(EditSettlement::replay);
+                }
+                settlement::recover(tx, intent, &source, now, || {
+                    self.inner
+                        .edit_recovery_budget
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .admit()
+                })
             },
             |_, _| self.require_edit_caller(caller),
-        )
+        )?;
+        Ok(self.finish_edit(result))
     }
 
+    fn finish_edit(&self, result: EditSettlement) -> EditReply {
+        self.inner
+            .writer
+            .publish_secret_changes(result.change.as_slice());
+        result.reply
+    }
+
+    #[cfg(test)]
     pub(crate) fn hold_edit_jobs_for_test(&self) -> Vec<tokio::sync::OwnedSemaphorePermit> {
         (0..crate::secrets::MAX_CONCURRENT_JOBS)
             .map(|_| self.job().unwrap())
@@ -136,60 +202,141 @@ struct ApplyAttempt<'a> {
 
 impl ApplyAttempt<'_> {
     fn run(self, material: EditMaterial) -> Result<EditReply> {
-        let store = &self.service.inner.writer;
-        let potential_replay = {
+        let gate = {
             // Other vault jobs take the clock guard before the SQL writer.
             let mut clock = self.service.state();
-            store.inspect_secret_edit(|tx| {
-                self.check(tx, &mut clock, ApplyPhase::Preflight)
-                    .map(|gate| matches!(gate, ApplyGate::Replay(_)))
-            })?
+            self.service
+                .inner
+                .writer
+                .inspect_secret_edit(|tx| self.check(tx, &mut clock, ApplyPhase::Preflight))?
+        };
+        let ApplyGate::New(checked) = gate else {
+            return self.finish_without_material(SecretError::Conflict);
         };
 
-        let (_permit, prepared) = if potential_replay {
-            (None, Ok(PreparedApply::Replay))
-        } else {
-            let permit = self.service.job()?;
-            self.require_caller()?;
-            (Some(permit), self.open(material))
-        };
-
+        let permit = self.service.job()?;
         self.require_caller()?;
-        let prepared = prepared?;
-        let mut clock = self.service.state();
-        store.durable_transaction_with_barrier(
-            |tx| match self.check(tx, &mut clock, ApplyPhase::Final)? {
-                ApplyGate::Replay(reply) => Ok(reply),
-                ApplyGate::New(source) => self.admission.writer.apply(
-                    tx,
-                    self.context,
-                    &source,
-                    prepared.into_material()?,
-                ),
-            },
-            |_, _| self.require_caller(),
-        )
+        let replacement = self.open(material);
+        self.require_caller()?;
+        #[cfg(test)]
+        if let Some(writer) = &self.admission.writer {
+            return self.apply_test_writer(writer.as_ref(), permit, replacement?);
+        }
+        match replacement.and_then(|value| self.prepare(&checked, value, permit)) {
+            Ok(prepared) => self.publish(prepared),
+            Err(error) => self.finish_without_material(error),
+        }
     }
 
     fn require_caller(&self) -> Result<()> {
         self.service.require_edit_caller(self.caller)
     }
 
-    fn open(&self, material: EditMaterial) -> Result<PreparedApply> {
-        let replacement = match material {
-            EditMaterial::Keep => None,
-            EditMaterial::Replace {
-                sealed_payload,
+    fn open(&self, material: EditMaterial) -> Result<Option<SecretValue>> {
+        match material {
+            EditMaterial::Keep => Ok(None),
+            EditMaterial::Replace { sealed_payload, .. } => self
+                .admission
+                .opener
+                .open_edit(&sealed_payload, self.context)
+                .map(Some),
+        }
+    }
+
+    fn prepare(
+        &self,
+        checked: &CheckedApply,
+        replacement: Option<SecretValue>,
+        permit: OwnedSemaphorePermit,
+    ) -> Result<crate::secrets::PreparedSecretVersion> {
+        let context = self.context;
+        let mut version = self
+            .service
+            .inner
+            .writer
+            .secret_version_context(&context.secret_id)?;
+        version.expires_at = context.expiry.resolve(checked.source.current.expires_at);
+        self.service.prepare_version_with_job(
+            (&context.secret_id, context.expected_revision),
+            version,
+            next_revision(context.expected_revision)?,
+            replacement,
+            permit,
+            File::sync_all,
+        )
+    }
+
+    fn publish(&self, prepared: crate::secrets::PreparedSecretVersion) -> Result<EditReply> {
+        let result = prepared.publish_checked(
+            |tx, clock| match self.check(tx, clock, ApplyPhase::Final)? {
+                ApplyGate::Replay(reply) => Ok(PublishGate::Replay(EditSettlement::replay(reply))),
+                ApplyGate::New(checked) => Ok(PublishGate::Proceed(checked)),
+            },
+            |tx, checked, physical| {
+                settlement::rotate(
+                    tx,
+                    self.context,
+                    &checked.source,
+                    self.digest.as_ref(),
+                    physical,
+                    checked.now,
+                )
+            },
+            || self.require_caller(),
+        )?;
+        Ok(self.service.finish_edit(result))
+    }
+
+    fn finish_without_material(&self, preparation_error: SecretError) -> Result<EditReply> {
+        let mut clock = self.service.state();
+        self.service.inner.writer.durable_transaction_with_barrier(
+            |tx| match self.check(tx, &mut clock, ApplyPhase::Final)? {
+                ApplyGate::Replay(reply) => Ok(reply),
+                ApplyGate::New(_) => Err(preparation_error),
+            },
+            |_, _| self.require_caller(),
+        )
+    }
+
+    #[cfg(test)]
+    fn apply_test_writer(
+        &self,
+        writer: &dyn EditWriter,
+        _permit: OwnedSemaphorePermit,
+        replacement: Option<SecretValue>,
+    ) -> Result<EditReply> {
+        let replacement = replacement
+            .zip(self.digest)
+            .map(|(bytes, sealed_digest)| Replacement {
+                bytes,
                 sealed_digest,
-            } => Some(Replacement {
-                bytes: self
-                    .admission
-                    .opener
-                    .open_edit(&sealed_payload, self.context)?,
-                sealed_digest,
-            }),
-        };
-        Ok(PreparedApply::Material(replacement))
+            });
+        let mut clock = self.service.state();
+        self.service.inner.writer.durable_transaction_with_barrier(
+            |tx| match self.check(tx, &mut clock, ApplyPhase::Final)? {
+                ApplyGate::Replay(reply) => Ok(reply),
+                ApplyGate::New(checked) => {
+                    writer.apply(tx, self.context, &checked.source, replacement)
+                }
+            },
+            |_, _| self.require_caller(),
+        )
+    }
+
+    fn load_replay(&self, tx: &Transaction<'_>, now: i64) -> Result<Option<EditReply>> {
+        #[cfg(test)]
+        if let Some(writer) = &self.admission.writer {
+            return writer.replay_apply(tx, self.context, self.digest.as_ref());
+        }
+        settlement::replay_apply(tx, self.context, self.digest.as_ref(), now)
+    }
+
+    fn accepts_rescope(&self) -> bool {
+        #[cfg(test)]
+        if self.admission.writer.is_some() {
+            return true;
+        }
+        false
     }
 
     fn check(
@@ -210,47 +357,42 @@ impl ApplyAttempt<'_> {
             observation.effective_now,
         )?;
         require_edit_source_active(tx, &context.source)?;
-        if let Some(reply) =
-            self.admission
-                .writer
-                .replay_apply(tx, context, self.digest.as_ref())?
-        {
+        if let Some(reply) = self.load_replay(tx, observation.effective_now)? {
             return Ok(ApplyGate::Replay(reply));
         }
         self.service.vault()?;
         require_edit_revision(context, &source)?;
         let current = &source.current;
-        if clock.expired_at(
-            &current.id,
-            current.created_at,
-            current.attached_at,
-            current.expires_at,
-            &observation,
-        ) {
+        if phase == ApplyPhase::Preflight
+            && clock.expired_at(
+                &current.id,
+                current.created_at,
+                current.attached_at,
+                current.expires_at,
+                &observation,
+            )
+        {
             return Err(SecretError::Expired);
         }
         phase.validate_deadline(context.expiry, observation.now, observation.rollback)?;
         authorize_edit_recipients(tx, context)?;
-        Ok(ApplyGate::New(Box::new(source)))
-    }
-}
-
-enum PreparedApply {
-    Replay,
-    Material(Option<Replacement>),
-}
-
-impl PreparedApply {
-    fn into_material(self) -> Result<Option<Replacement>> {
-        match self {
-            Self::Replay => Err(SecretError::Conflict),
-            Self::Material(replacement) => Ok(replacement),
+        if !same_grant(&context.source, &context.destination) && !self.accepts_rescope() {
+            return Err(SecretError::Invalid);
         }
+        Ok(ApplyGate::New(Box::new(CheckedApply {
+            source,
+            now: observation.effective_now,
+        })))
     }
+}
+
+struct CheckedApply {
+    source: ManagementTarget,
+    now: i64,
 }
 
 enum ApplyGate {
-    New(Box<ManagementTarget>),
+    New(Box<CheckedApply>),
     Replay(EditReply),
 }
 
@@ -262,11 +404,7 @@ fn require_edit_revision(context: &EditContext, source: &ManagementTarget) -> Re
     if current.revision != context.expected_revision {
         return Err(SecretError::Conflict);
     }
-    let same_expiry = match context.expiry {
-        EditExpiry::Keep {} => true,
-        EditExpiry::None {} => current.expires_at.is_none(),
-        EditExpiry::Set { expires_at } => current.expires_at == Some(expires_at),
-    };
+    let same_expiry = context.expiry.resolve(current.expires_at) == current.expires_at;
     if same_expiry
         && same_grant(&context.source, &context.destination)
         && context.value_mode == crate::secrets::upload::EditValueMode::Keep
@@ -276,6 +414,7 @@ fn require_edit_revision(context: &EditContext, source: &ManagementTarget) -> Re
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ApplyPhase {
     Preflight,
     Final,

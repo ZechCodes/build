@@ -218,6 +218,7 @@ impl StoreWriter {
         for _ in 0..8 {
             let removed = writes::durable(self, |tx| {
                 super::revoke::prune_in(tx, now)?;
+                super::management::edit::settlement::prune_expired(tx, now)?;
                 Ok(tx.execute(&format!("DELETE FROM secret_audit WHERE sequence IN (SELECT sequence FROM secret_audit WHERE occurred_at<?1 AND (outcome='released' OR outcome IN {}) ORDER BY occurred_at,sequence LIMIT 1000)",denial_outcomes_sql()),[now.saturating_sub(DETAIL_RETENTION_SECONDS)])?)
             })?;
             total += removed;

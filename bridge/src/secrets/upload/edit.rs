@@ -114,6 +114,16 @@ pub enum EditExpiry {
     Set { expires_at: i64 },
 }
 
+impl EditExpiry {
+    pub(crate) fn resolve(self, current: Option<i64>) -> Option<i64> {
+        match self {
+            Self::Keep {} => current,
+            Self::None {} => None,
+            Self::Set { expires_at } => Some(expires_at),
+        }
+    }
+}
+
 impl EditContext {
     /// Checks representation bounds. Admission checks the deadline against trusted time.
     pub fn validate(&self) -> Result<()> {

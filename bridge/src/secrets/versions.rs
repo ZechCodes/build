@@ -1,7 +1,7 @@
 use super::*;
 use crate::secrets::{clock::Deadline, SelectedVersion, VersionContext, VersionOrigin};
 use crate::store::secrets::{
-    publish_secret_version_in, BlobStatus, Payer, VersionPublication, VersionSource,
+    publish_secret_version_in, BlobOrigin, BlobStatus, Payer, VersionPublication, VersionSource,
 };
 use rusqlite::Transaction;
 use std::fs::File;
@@ -45,7 +45,25 @@ impl SecretService {
         value: SecretValue,
         sync: impl Fn(&File) -> std::io::Result<()>,
     ) -> Result<PreparedSecretVersion> {
-        let job = self.job()?;
+        self.prepare_version_with_job(
+            source,
+            context,
+            material_version,
+            Some(value),
+            self.job()?,
+            sync,
+        )
+    }
+
+    pub(super) fn prepare_version_with_job(
+        &self,
+        source: (&str, i64),
+        context: VersionContext,
+        material_version: i64,
+        replacement: Option<SecretValue>,
+        job: OwnedSemaphorePermit,
+        sync: impl Fn(&File) -> std::io::Result<()>,
+    ) -> Result<PreparedSecretVersion> {
         let vault = self.vault()?;
         context.validate()?;
         if context.device_id != self.device_id() || material_version < 1 {
@@ -56,8 +74,8 @@ impl SecretService {
             material_version: Some(material_version),
             context,
         };
-        let candidate = self.reserve_version(source, version, job)?;
-        vault.write_version_with_sync(&candidate.version, &value, sync)?;
+        let (candidate, current) = self.reserve_version(source, version, job)?;
+        vault.write_version_with_sync(&candidate.version, &replacement.unwrap_or(current), sync)?;
         Ok(candidate)
     }
 
@@ -66,7 +84,7 @@ impl SecretService {
         (source_id, expected_revision): (&str, i64),
         version: SelectedVersion,
         job: OwnedSemaphorePermit,
-    ) -> Result<PreparedSecretVersion> {
+    ) -> Result<(PreparedSecretVersion, SecretValue)> {
         let mut state = self.state();
         let source = self.inner.writer.secret_version_source(source_id)?;
         if source.status.revision != expected_revision
@@ -75,12 +93,6 @@ impl SecretService {
             return Err(SecretError::Conflict);
         }
         validate_version_destination(&source.status, &version.context)?;
-        if let Some(previous) = &source.version {
-            self.vault()?
-                .read_version(previous)
-                .map_err(|_| SecretError::Unavailable)?;
-        }
-
         let observation = state.observe(&self.inner.writer)?;
         if expired_source(&source.status, &mut state, &observation) {
             if let Some(change) = self.inner.writer.retire_blob_if_unchanged(
@@ -94,6 +106,9 @@ impl SecretService {
         }
         let deadline_at_preparation =
             state.edited_deadline(&source.status, &version.context, &observation)?;
+        let current = self
+            .read_version_source(&source)
+            .map_err(|_| SecretError::Unavailable)?;
         self.inner.writer.reserve_secret_blob(
             &version.physical_id,
             self.device_id(),
@@ -101,13 +116,43 @@ impl SecretService {
             version.material_version.ok_or(SecretError::Invalid)?,
         )?;
         self.prepared_blobs().insert(version.physical_id.clone());
-        Ok(PreparedSecretVersion {
-            service: self.clone(),
-            version,
-            source,
-            deadline_at_preparation,
-            _job: job,
-        })
+        Ok((
+            PreparedSecretVersion {
+                service: self.clone(),
+                version,
+                source,
+                deadline_at_preparation,
+                _job: job,
+            },
+            current,
+        ))
+    }
+
+    fn read_version_source(&self, source: &VersionSource) -> Result<SecretValue> {
+        let vault = self.vault()?;
+        if let Some(version) = &source.version {
+            return vault.read_version(version);
+        }
+        let id = &source.status.id;
+        match source.origin {
+            BlobOrigin::Thread => {
+                let record = self
+                    .inner
+                    .writer
+                    .secret_record(id)?
+                    .ok_or(SecretError::Unavailable)?;
+                vault.read(&record.context)
+            }
+            BlobOrigin::Task => {
+                let task = self
+                    .inner
+                    .writer
+                    .task_secret_record(id)?
+                    .ok_or(SecretError::Unavailable)?;
+                vault.read(&task.record.context)
+            }
+            BlobOrigin::SettingsMove => Err(SecretError::Unavailable),
+        }
     }
 
     pub(super) fn prepared_blobs(&self) -> MutexGuard<'_, HashSet<String>> {
@@ -141,31 +186,49 @@ fn expired_source(source: &BlobStatus, state: &mut ClockState, observation: &Obs
     )
 }
 
+pub(super) enum PublishGate<T, E> {
+    Replay(T),
+    Proceed(E),
+}
+
 impl PreparedSecretVersion {
     /// The writer validates the operation's authority and commits its
     /// metadata, receipt and audit in the callback. The selected source and
     /// deadlines are rechecked inside the same FULL transaction, and the
     /// vault format floor advances before the new selection commits.
     pub fn publish<T>(self, commit: impl FnOnce(&Transaction<'_>, &str) -> Result<T>) -> Result<T> {
+        self.publish_checked(
+            |_, _| Ok(PublishGate::Proceed(())),
+            |tx, (), physical| commit(tx, physical),
+            || Ok(()),
+        )
+    }
+
+    pub(super) fn publish_checked<T, E>(
+        self,
+        gate: impl FnOnce(&Transaction<'_>, &mut ClockState) -> Result<PublishGate<T, E>>,
+        commit: impl FnOnce(&Transaction<'_>, E, &str) -> Result<T>,
+        authorize: impl FnOnce() -> Result<()>,
+    ) -> Result<T> {
         let vault = self.service.vault()?;
         let mut state = self.service.state();
         let mut deadline = None;
-        let publication = self.service.inner.writer.durable_transaction_with_barrier(
-            |tx| {
-                publish_secret_version_in(
+        let publication = self.service.commit_edit(
+            |tx| match gate(tx, &mut state)? {
+                PublishGate::Replay(result) => Ok(VersionPublication::Replay(result)),
+                PublishGate::Proceed(evidence) => publish_secret_version_in(
                     tx,
                     &self.version,
                     &self.source,
                     |tx| self.recheck_expiry(tx, &mut state, &mut deadline),
-                    commit,
-                )
+                    |tx, physical| commit(tx, evidence, physical),
+                ),
             },
-            |tx, publication| match publication {
-                VersionPublication::Published(_) => self.service.check_edit_barrier(vault, tx),
-                VersionPublication::Expired(_) => Ok(()),
-            },
+            |publication| matches!(publication, VersionPublication::Published(_)),
+            authorize,
         )?;
         match publication {
+            VersionPublication::Replay(result) => Ok(result),
             VersionPublication::Published(result) => {
                 let source = &self.source.status;
                 let target_id = &self.version.context.id;

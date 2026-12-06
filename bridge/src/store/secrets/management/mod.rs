@@ -1,6 +1,5 @@
 //! Exact source authority for management operations over the inventory projection.
 mod audit;
-#[cfg(test)]
 pub(crate) mod edit;
 
 use super::inventory::{InventoryRow, InventorySource};

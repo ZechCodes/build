@@ -1,4 +1,5 @@
 mod admission;
+mod atomic;
 
 use super::*;
 use crate::execution::session::{DeliveryError, Opening, ReplySink, VerifiedCaller};
@@ -69,6 +70,7 @@ const DEVICE: &str = "device-1";
 const PROJECT: &str = "fixture-project";
 const OPERATION: &str = "33333333-3333-4333-8333-333333333333";
 const SYNTHETIC: &[u8] = b"synthetic edit fixture";
+const REPLACEMENT: &[u8] = b"synthetic replacement fixture";
 
 #[derive(Default)]
 struct Witness {
@@ -82,10 +84,11 @@ impl EditOpener for Witness {
     fn open_edit(&self, sealed: &str, _: &EditContext) -> crate::secrets::Result<SecretValue> {
         assert_eq!(sealed, "synthetic-seal");
         self.opened.fetch_add(1, Ordering::SeqCst);
-        if let Some(hook) = self.during_open.lock().unwrap().take() {
+        let hook = self.during_open.lock().unwrap().take();
+        if let Some(hook) = hook {
             hook();
         }
-        SecretValue::new(SYNTHETIC.to_vec())
+        SecretValue::new(REPLACEMENT.to_vec())
     }
 }
 
@@ -110,7 +113,7 @@ impl EditWriter for Witness {
         assert_eq!(source.current.revision, context.expected_revision);
         if let Some(replacement) = &replacement {
             use sha2::{Digest, Sha256};
-            assert!(replacement.bytes.as_bytes() == SYNTHETIC);
+            assert!(replacement.bytes.as_bytes() == REPLACEMENT);
             assert_eq!(
                 replacement.sealed_digest,
                 <[u8; 32]>::from(Sha256::digest(b"synthetic-seal"))
@@ -193,7 +196,7 @@ impl Fixture {
             .unwrap()
             .register_test_secret_edit(EditAdmission {
                 opener: witness.clone(),
-                writer: witness.clone(),
+                writer: Some(witness.clone()),
             });
         let handler = crate::app::AppState::handler(app.clone());
         // Startup reconciles the registry from configuration. Seed the committed

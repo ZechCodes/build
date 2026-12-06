@@ -322,31 +322,7 @@ async fn secret_edit_test_registration_is_excluded_from_public_catalogues() {
 #[tokio::test]
 async fn secret_edit_destination_requires_the_current_agent_owner_and_generation() {
     let fixture = Fixture::new().await;
-    let agent = crate::agent::Agent::new(
-        "fixture-agent",
-        "fixture-owner",
-        crate::models::ModelChoice::default(),
-        0,
-        "2026-01-01T00:00:00Z",
-    );
-    {
-        let conn = fixture.store.writer_for_test();
-        conn.execute(
-            "INSERT INTO device_owner_projects(owner_id,project_path)
-             SELECT ?1,path FROM device_project_ids WHERE project_id=?2",
-            rusqlite::params![agent.owner_id, PROJECT],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO agents(id,owner_id,ordinal,record) VALUES (?1,?2,0,?3)",
-            rusqlite::params![
-                agent.id,
-                agent.owner_id,
-                serde_json::to_string(&agent).unwrap()
-            ],
-        )
-        .unwrap();
-    }
+    let agent = super::atomic::seed_current_agent(&fixture.store);
     let mut apply = fixture.apply();
     apply["destination"] = json!({"mode":"set", "grant": {
         "scope":"agent","project_id":PROJECT,"owner_id":agent.owner_id,

@@ -113,12 +113,10 @@ impl ClockState {
         })
     }
 
-    #[cfg(test)]
     pub(super) fn clock(&self) -> Arc<dyn Clock> {
         Arc::clone(&self.clock)
     }
 
-    #[cfg(test)]
     pub(super) fn edit_observation(&self, persisted_highwater: i64) -> Result<Observation> {
         let now = self.clock.wall_seconds();
         if now < 0 {

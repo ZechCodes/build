@@ -1751,8 +1751,23 @@ checks that the source snapshot still matches and rechecks expiry inside the
 FULL transaction. If the source expired, that transaction retires it and
 skips the edit. When an edit selects the prepared context, the same FULL
 transaction checks update admission and advances the durable vault format
-floor before committing the selection. An aborted publication loses its pin
-and startup or periodic sweep can collect the candidate.
+floor before committing the selection. A failed commit can restore the
+previous floor while the same writer can verify the rollback. Startup and
+restore require the committed database and vault generations to match.
+An aborted publication loses its pin and startup or periodic sweep can
+collect the candidate.
+
+A same-scope settings edit preserves the public ID, grant and attaching actor.
+It commits the selected version, edit receipt, audit and audience revision
+together. Receipt recovery uses the FULL writer even on archived projects.
+When it wins the race at the expected revision, it records abandonment and
+advances only the metadata revision. That revision fences the original
+request after the receipt expires or is evicted. Exact receipt replays
+return the saved outcome. Missing-UUID recovery can create up to 32 receipts
+per one-minute window per device user. Revoke receipts have a separate budget.
+Both outcomes emit a scoped metadata hint only when their transaction has
+committed a revision change. The HTTP and WebRTC edit facades are available
+through test registration.
 
 Keeping the absolute expiry carries its process monotonic deadline through a
 same-ID edit or to a successor's new ID. Changing it uses the earlier of the

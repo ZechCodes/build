@@ -623,17 +623,14 @@ fn vault_floor_blocks_database_only_restore_before_serving_the_old_id() {
     let ciphertext = std::fs::read(&old_blob).unwrap();
     let orphan = vault.join("sec_00000000-0000-4000-8000-000000000132");
     std::fs::write(&orphan, b"synthetic sweep witness").unwrap();
-    source
-        .secret_service()
-        .unwrap()
-        .commit_edit(|tx| {
-            Ok(tx.execute(
-                "UPDATE secret_records SET revoked_at=attached_at, revocation_reason='revoked',
+    commit_fixture_edit(&source.secret_service().unwrap(), |tx| {
+        Ok(tx.execute(
+            "UPDATE secret_records SET revoked_at=attached_at, revocation_reason='revoked',
                  revision=revision+1 WHERE id=?1",
-                [&old.context.id],
-            )?)
-        })
-        .unwrap();
+            [&old.context.id],
+        )?)
+    })
+    .unwrap();
     assert!(vault.join("format-floor").is_file());
     assert!(source
         .secret_service()
@@ -746,12 +743,21 @@ fn vault_floor_current_database_reopens_and_an_earlier_edit_generation_does_not(
 }
 
 fn revise_fixture(service: &SecretService, id: &str) -> Result<usize, crate::store::StoreError> {
-    service.commit_edit(|tx| {
+    commit_fixture_edit(service, |tx| {
         Ok(tx.execute(
             "UPDATE secret_records SET revision=revision+1 WHERE id=?1",
             [id],
         )?)
     })
+}
+
+fn commit_fixture_edit<T>(
+    service: &SecretService,
+    edit: impl FnOnce(&rusqlite::Transaction<'_>) -> crate::secrets::Result<T>,
+) -> Result<T, crate::store::StoreError> {
+    service
+        .commit_edit(edit, |_| true, || Ok(()))
+        .map_err(crate::store::secrets::store_error)
 }
 
 #[test]
@@ -793,7 +799,7 @@ fn vault_floor_versioned_edit_requires_a_reader_that_honors_physical_versions() 
     let source = protected_app(root.path());
     let record = attached_synthetic_secret(&source);
     let physical = "sec_00000000-0000-4000-8000-000000000132";
-    let result = source.secret_service().unwrap().commit_edit(|tx| {
+    let result = commit_fixture_edit(&source.secret_service().unwrap(), |tx| {
         Ok(tx.execute(
             "UPDATE secret_records SET active_blob_id=?1, revision=revision+1 WHERE id=?2",
             [physical, record.context.id.as_str()],
@@ -819,6 +825,58 @@ fn vault_floor_versioned_edit_requires_a_reader_that_honors_physical_versions() 
             .and_then(|contents| contents.lines().next()),
         capable.then_some("2")
     );
+}
+
+#[test]
+fn vault_floor_recovers_after_failed_sql_commit_following_floor_fsync() {
+    let root = tempfile::tempdir().unwrap();
+    let app = protected_app(root.path());
+    let record = attached_synthetic_secret(&app);
+    let service = app.secret_service().unwrap();
+    let store = app.attached_store_for_test().unwrap();
+    store
+        .writer_for_test()
+        .execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TEMP TABLE edit_parent(id INTEGER PRIMARY KEY);
+             CREATE TEMP TABLE edit_child(parent INTEGER REFERENCES edit_parent(id)
+                 DEFERRABLE INITIALLY DEFERRED);",
+        )
+        .unwrap();
+    let marker = root.path().join("secrets/format-floor");
+    let physical = "sec_00000000-0000-4000-8000-000000000133";
+    let result = commit_fixture_edit(&service, |tx| {
+        tx.execute(
+            "UPDATE secret_records SET active_blob_id=?1, revision=revision+1 WHERE id=?2",
+            [physical, &record.context.id],
+        )?;
+        tx.execute("INSERT INTO edit_child VALUES(1)", [])?;
+        Ok(())
+    });
+    assert!(result.unwrap_err().to_string().contains("FOREIGN KEY"));
+    let (revision, selected): (i64, Option<String>) = store
+        .writer_for_test()
+        .query_row(
+            "SELECT revision, active_blob_id FROM secret_records WHERE id=?1",
+            [&record.context.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((revision, selected), (record.revision, None));
+    assert!(
+        !marker.exists(),
+        "a rolled-back first rotation must restore the prior floor"
+    );
+    assert_eq!(revise_fixture(&service, &record.context.id).unwrap(), 1);
+    drop(store);
+    drop(service);
+    drop(app);
+    let reopened = protected_app(root.path());
+    assert!(reopened
+        .secret_service()
+        .unwrap()
+        .read(&record.context.id)
+        .is_ok());
 }
 
 #[test]

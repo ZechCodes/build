@@ -8,19 +8,20 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+#[cfg(test)]
 pub(crate) const METHOD: &str = "secrets.edit";
 pub(crate) const DEVICE_USER: &str = "device_user";
 
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
-pub(crate) enum EditRequest {
+pub enum EditRequest {
     Apply(Box<ApplyRequest>),
     EditReceipt(ReceiptRequest),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ApplyRequest {
+pub struct ApplyRequest {
     device_id: String,
     actor: String,
     source: EditSelector,
@@ -36,7 +37,7 @@ pub(crate) struct ApplyRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ReceiptRequest {
+pub struct ReceiptRequest {
     source: EditSelector,
     secret_id: String,
     expected_revision: i64,
@@ -83,7 +84,7 @@ pub(crate) struct ReceiptIntent {
 /// The writer can expose only a terminal outcome and authorized metadata.
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
-pub(crate) enum EditReply {
+pub enum EditReply {
     Accepted {
         revision: i64,
         expires_at: Option<i64>,
@@ -91,10 +92,13 @@ pub(crate) enum EditReply {
     Abandoned {
         revision: i64,
     },
+    OutcomeUnavailable {
+        revision: i64,
+    },
 }
 
 impl EditRequest {
-    pub(crate) fn decode(params: &Value) -> std::result::Result<Self, ApiError> {
+    pub fn decode(params: &Value) -> std::result::Result<Self, ApiError> {
         let invalid = || ApiError::invalid_params("secret_invalid");
         let size = serde_json::to_vec(params).map_err(|_| invalid())?.len();
         if size > MAX_EDIT_REQUEST_BYTES {
@@ -161,4 +165,10 @@ impl ReceiptRequest {
             operation_id: self.operation_id,
         }))
     }
+}
+
+pub(crate) fn next_revision(revision: i64) -> Result<i64> {
+    let next = revision.checked_add(1).ok_or(SecretError::Invalid)?;
+    crate::secrets::upload::validate_edit_integer(next)?;
+    Ok(next)
 }

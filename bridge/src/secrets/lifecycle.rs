@@ -1,7 +1,7 @@
-#[cfg(test)]
 mod edit_admission;
+pub use edit_admission::EditAdmission;
 #[cfg(test)]
-pub(crate) use edit_admission::*;
+pub(crate) use edit_admission::{EditOpener, EditWriter, Replacement};
 
 use super::clock::{ClockState, Observation, SystemClock};
 use super::vault::{format_floor::FormatFloor, Vault};
@@ -30,6 +30,7 @@ struct Inner {
     jobs: Arc<tokio::sync::Semaphore>,
     stage_jobs: Arc<tokio::sync::Semaphore>,
     unauthenticated: Mutex<release::UnauthenticatedFailures>,
+    edit_recovery_budget: Mutex<edit_admission::RecoveryBudget>,
 }
 
 /// Device-local storage service. Call from blocking work outside the app lock.
@@ -97,6 +98,7 @@ impl SecretService {
                 jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS)),
                 stage_jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS - 1)),
                 unauthenticated: Mutex::new(release::UnauthenticatedFailures::default()),
+                edit_recovery_budget: Mutex::default(),
             }),
         };
         if service.sweep().is_err() {
@@ -129,27 +131,34 @@ impl SecretService {
         self.inner.vault.as_ref().ok_or(SecretError::Unavailable)
     }
 
-    fn check_edit_barrier(&self, vault: &Vault, tx: &rusqlite::Transaction<'_>) -> Result<()> {
-        crate::update::installer::require_edit_admission(&self.inner.state_root)?;
-        vault.advance_format_floor(tx)
-    }
-
-    /// Exercise the edit barrier without preparing material in vault fixtures.
-    #[cfg(test)]
+    /// The only writer boundary that can commit a new material selection.
     pub(crate) fn commit_edit<T>(
         &self,
-        edit: impl FnOnce(
-            &rusqlite::Transaction<'_>,
-        ) -> std::result::Result<T, crate::store::StoreError>,
-    ) -> std::result::Result<T, crate::store::StoreError> {
-        use crate::store::secrets::store_error;
-
-        let vault = self.vault().map_err(store_error)?;
-        self.inner
-            .writer
-            .durable_transaction_with_barrier(edit, |tx, _| {
-                self.check_edit_barrier(vault, tx).map_err(store_error)
-            })
+        edit: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T>,
+        selects_material: impl FnOnce(&T) -> bool,
+        authorize: impl FnOnce() -> Result<()>,
+    ) -> Result<T> {
+        let vault = self.vault()?;
+        let transition = std::cell::Cell::new(None);
+        self.inner.writer.durable_transaction_with_recovery(
+            edit,
+            |tx, result| {
+                if selects_material(result) {
+                    crate::update::installer::require_edit_admission(&self.inner.state_root)?;
+                    let floor = vault.stage_format_floor(tx)?;
+                    transition.set(Some(floor));
+                    vault.sync_edit_floor(floor)?;
+                }
+                authorize()
+            },
+            |connection| {
+                if let Some(floor) = transition.get() {
+                    // If the commit outcome is uncertain, leave the higher floor
+                    // on disk. Admission must still refuse mismatched metadata.
+                    let _ = vault.recover_edit_floor(connection, floor);
+                }
+            },
+        )
     }
 
     fn state(&self) -> MutexGuard<'_, ClockState> {
@@ -308,6 +317,16 @@ impl SecretService {
                 .read(&record.context)
                 .map_err(|_| SecretError::Unavailable),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn read_selected_for_test(&self, id: &str) -> Result<SecretValue> {
+        let selected = self
+            .inner
+            .writer
+            .secret_selected_version(id)?
+            .ok_or(SecretError::Unavailable)?;
+        self.vault()?.read_version(&selected)
     }
 
     fn require_unexpired(

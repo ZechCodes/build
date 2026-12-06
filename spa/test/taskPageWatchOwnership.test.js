@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { task } from "./trackerWireFixture.js";
+import { task, taskSecretDetail } from "./trackerWireFixture.js";
 
-const lifetime = vi.hoisted(() => ({ session: "page-watch-session", invalidations: [] }));
+const lifetime = vi.hoisted(() => ({ session: "page-watch-session", invalidations: [], secretDetail: false }));
 vi.mock("../src/core/deviceReconnect.js", () => ({
   deviceSession: () => lifetime.session,
   deviceWatch: () => ({ away: () => false, reconnecting: () => false, moved: () => () => {} }),
 }));
 vi.mock("../src/core/changeEvents.js", () => ({
   onBridgeGreeted: () => () => {}, disarmChangeEvents() {},
-  bridgeCapabilities: () => ({ tasks: {}, changes: { subscriptions: true, kinds: ["tasks"] } }),
+  bridgeCapabilities: () => ({ tasks: { secretAttachments: lifetime.secretDetail }, changes: { subscriptions: true, kinds: ["tasks"] } }),
   watchChanges: (options) => {
     if (options.onChanges) lifetime.invalidations.push(options.onChanges);
     return { dispose() {} };
@@ -32,6 +32,7 @@ beforeEach(() => {
   vi.resetModules();
   lifetime.session = "page-watch-session";
   lifetime.invalidations = [];
+  lifetime.secretDetail = false;
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = '<div id="watch-page"></div>';
@@ -212,6 +213,39 @@ it("returns watch cleanup to known zero and requests one covering page read", as
   await read.mock.results.at(-1).value;
   expect(await runtime.watch.readTaskWatchState(scope)).toMatchObject({ pendingCount: 0, uncertain: false, eligible: true });
   await vi.waitFor(() => expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.get")).toHaveLength(before + 1));
+});
+
+it("corrects an empty watch reply from a disposed page with a fresh secret detail read", async () => {
+  const mounted = await mountPage();
+  mounted.button().click();
+  await vi.waitFor(() => expect(mounted.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }, watchCallOptions));
+  expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(true);
+
+  page.dispose();
+  response.resolve({});
+  await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
+  expect(await runtime.watch.readTaskWatchState(scope)).toMatchObject({ pendingCount: 0, eligible: true });
+  const settled = (await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task;
+  expect(settled.watched).toBe(true);
+  expect(settled).not.toHaveProperty("__task_watch_intent");
+
+  const detail = deferred();
+  lifetime.secretDetail = true;
+  const call = vi.fn((method) => method === "tasks.secretDetail" ? detail.promise : Promise.resolve({}));
+  const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
+  mounted.host.replaceChildren();
+  page = mountTaskPage(mounted.host, { ...scope, taskId, projectKey: `${deviceId}|${projectId}`, callRpc: call,
+    catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }) });
+  try {
+    await vi.waitFor(() => expect(mounted.button()?.getAttribute("aria-pressed")).toBe("true"));
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.secretDetail",
+      { task_id: taskId, timeline_paged: true, limit: 50 }, expect.any(Object)));
+    detail.resolve(taskSecretDetail(mounted.row, []));
+    await vi.waitFor(() => expect(mounted.button().getAttribute("aria-pressed")).toBe("false"));
+    expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(false);
+  } finally {
+    detail.resolve(taskSecretDetail(mounted.row, []));
+  }
 });
 
 it("cleans up a native watch owner after session replacement without publishing its obsolete acknowledgment", async () => {

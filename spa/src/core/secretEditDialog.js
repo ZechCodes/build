@@ -1,9 +1,11 @@
+import { watchSecretEditAudiences } from "./secretEditAudiences.js";
 import { editSourceOf, sameEditSource } from "./secretEditMetadata.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { ICON_EYE, ICON_EYE_OFF } from "./icons.js";
 import { modalDialogHtml, openModal } from "./modal.js";
 import { secretTtlSeconds } from "./secretComposer.js";
 import { esc } from "./text.js";
+import "../styles/secretEditDialog.css";
 
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "long" });
 function deadlineText(seconds) {
@@ -234,4 +236,13 @@ export function openSecretEditDialog({ row, overlay, active, apply, watchAudienc
   stopAudiences = watchAudiences?.(choices => { audiences = choices; updateOptions(); });
   updateForm();
   return { close, checkSnapshot };
+}
+
+/** Inventory settings and chat pass the same cached row, coverage and overlay. */
+export function secretInventoryEditor(context, audiences = {}) {
+  return ({ row, overlay, active, agentName, coverage, onClose }) => openSecretEditDialog({
+    row, overlay, active, agentName, onClose,
+    watchAudiences: publish => watchSecretEditAudiences(context.deviceId, row, audiences, publish),
+    apply: (intents, options) => context.secretManagementCache.applyEdit(coverage, row, intents, options),
+  });
 }

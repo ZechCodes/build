@@ -2,8 +2,6 @@ import { authenticatedAccountId } from "./accountIdentity.js";
 import { confirmAction } from "./confirm.js";
 import { copyText } from "./connectionDiagnosticsPanel.js";
 import { inventoryRowOf } from "./secretInventoryMetadata.js";
-import { watchSecretEditAudiences } from "./secretEditAudiences.js";
-import { openSecretEditDialog } from "./secretEditDialog.js";
 import { createSecretInventoryAudit } from "./secretInventoryAudit.js";
 import { canRevokeInventoryRow, inventoryRowMatches, inventoryRowsHtml } from "./secretInventoryRender.js";
 import { supportsManagementCoverage } from "./secretManagementSupport.js";
@@ -60,7 +58,7 @@ const actionControl = "button[data-secret-audit], button[data-secret-audit-more]
  * its caller in the supplied overlay with the exact management row and trigger. */
 export function mountSecretInventory(host, {
   context, scope, retain, current, overlay, archived = () => false, agentName = id => id,
-  onEdit, editAudiences, onCoverage, controls = () => "",
+  onEdit, onCoverage, controls = () => "",
 }) {
   const cache = context.secretManagementCache;
   const lifetime = new AbortController();
@@ -72,27 +70,27 @@ export function mountSecretInventory(host, {
   const rows = () => state?.snapshot?.secrets || [];
   const rowFor = id => rows().find(row => row.secret_id === id);
   const heldEdit = id => Object.hasOwn(state?.snapshot?.pending || {}, id) && state.snapshot.pending[id];
-  const visibleEdit = () => Boolean((onEdit || editAudiences) && !archived());
+  const visibleEdit = () => Boolean(onEdit && !archived());
   let editor, editing, recovering;
 
   function reconcileEditor() {
-    editor?.checkSnapshot({ latest: rowFor(editing), cachedSupport: state.support,
+    editor?.checkSnapshot?.({ latest: rowFor(editing), cachedSupport: state.support,
       pendingEdit: heldEdit(editing), serverNow: state.snapshot?.serverNow, archived: archived() });
   }
 
   function openEditor(row, trigger) {
     if (!visibleEdit() || row.status !== "available" || heldEdit(row.secret_id)) return;
-    if (onEdit) { onEdit({ row, trigger, overlay, coverage: state.coverage, active }); return; }
-    editor?.close();
+    editor?.close?.();
     const coverage = state.coverage;
     editing = row.secret_id;
-    editor = openSecretEditDialog({
-      row, overlay, active, agentName,
-      watchAudiences: publish => watchSecretEditAudiences(context.deviceId, row, editAudiences, publish),
-      apply: (intents, options) => cache.applyEdit(coverage, row, intents, options),
+    editor = onEdit({
+      row, overlay, trigger, active, agentName, coverage,
       onClose() {
         editor = null;
-        if (active()) restoreActionFocus(host, trigger, row.secret_id);
+        if (!active()) return;
+        const focus = trigger.isConnected ? trigger
+          : [...host.querySelectorAll("[data-secret-audit]")].find(button => button.dataset.secretAudit === row.secret_id);
+        focus?.focus({ preventScroll: true });
       },
     });
     reconcileEditor();
@@ -227,7 +225,7 @@ export function mountSecretInventory(host, {
     repaint: paint,
     dispose() {
       lifetime.abort();
-      editor?.close();
+      editor?.close?.();
       stop();
       audit.clear();
     },

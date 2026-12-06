@@ -48,18 +48,15 @@ impl Fixture {
             .unwrap()
             .to_owned();
         let agent = app.project_pin(&owner).unwrap().to_string();
-        let mut app = app.with_secret_vault(root.path(), DEVICE).unwrap();
-        if let Some(clock) = clock {
-            app.secret_service = Some(
-                SecretService::open_with_clock(
-                    root.path(),
-                    DEVICE,
-                    app.store.as_ref().unwrap().writer(),
-                    clock,
-                )
-                .unwrap(),
-            );
+        let mut app = match clock {
+            Some(clock) => {
+                app.with_secret_vault_using(root.path(), DEVICE, |root, device, writer| {
+                    SecretService::open_with_clock(root, device, writer, clock)
+                })
+            }
+            None => app.with_secret_vault(root.path(), DEVICE),
         }
+        .unwrap();
         let (release_token, stage_token) = mint(&mut app, &project, &owner, &agent);
         let release_plane = Arc::new(transport::Plane::new(Arc::new(ReleaseBackend {
             authority: app.secret_release_authority(),
@@ -655,15 +652,17 @@ impl crate::secrets::Clock for TestClock {
 #[tokio::test]
 async fn private_agent_stage_status_and_sweep_use_existing_24_hour_lifetime() {
     use crate::secrets::STAGED_LIFETIME_SECONDS;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64
-        + 1;
+    let now = 1_700_000_000;
     let clock = Arc::new(TestClock(now.into()));
     let f = Fixture::with_clock(Some(clock.clone()));
     let request = f.stage(1);
     let fresh = finish(ready(&f.plane, &request).await, b"x").await;
+    assert_eq!(
+        fresh["status"],
+        "staged",
+        "stage reply {fresh}, fixture time {now}, persisted floor {}",
+        f.store().writer().secret_clock_highwater().unwrap()
+    );
     assert_eq!(
         fresh["secret"]["staged_until"],
         now + STAGED_LIFETIME_SECONDS

@@ -140,7 +140,15 @@ impl StoreWriter {
             if !is_current() || !committed_member(tx, caller)? {
                 return Err(SecretError::Unauthorized);
             }
-            super::membership::authorize_active_project(tx, &caller.project_id)?;
+            match super::membership::authorize_active_project(tx, &caller.project_id) {
+                Err(error @ SecretError::ProjectArchived) => {
+                    // Attribute this denial to the issued session using the fixed audit target.
+                    clock.observe_in(tx)?;
+                    audit::append_in(tx, caller, None, "secret_unavailable")?;
+                    return Ok(Err(error));
+                }
+                active => active?,
+            }
             let observation = clock.observe_in(tx)?;
             let time = eligibility::ReadTime::observed(clock, observation);
             let authorized = ReleaseRecord::authorized(tx, caller, id, &time)?;

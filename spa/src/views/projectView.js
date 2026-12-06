@@ -39,7 +39,7 @@ import { readWorkspaceSizeSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/w
 import { ICON_PLUS } from "../core/icons.js";
 import { routeProjectKey } from "../core/deviceKey.js";
 import { mountTasksPane } from "../core/trackerTasksPane.js";
-import { hashFromRoute, routeHashAlreadyStands } from "../core/router.js";
+import { carryChatPlace, hashFromRoute, routeHashAlreadyStands } from "../core/router.js";
 import { statusDotHtml } from "../core/inboxStatusDot.js";
 import "../styles/tasks.css";
 import "../styles/surfaces.css";
@@ -252,7 +252,7 @@ function switchTab(state, tab) {
 function writeTabHash(state) {
   // The tab is always named on the route; it is the URL that leaves the default
   // out (core/router.js `projectTabPath`).
-  const route = { ...state.route, tab: state.tab, view: state.view };
+  const route = carryChatPlace({ ...state.route, tab: state.tab, view: state.view }, App.route);
   if (state.tab === CHANGES_TAB) Object.assign(route, state.changesRoute);
   state.route = route;
   App.route = route;

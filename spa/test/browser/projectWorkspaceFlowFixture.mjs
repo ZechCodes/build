@@ -41,7 +41,7 @@ export async function mountProjectFlow(page, basePath, options = {}) {
   await page.locator('[data-directory="code"]').waitFor();
 }
 
-async function seedFlow({ supported, greeting, theme, accountId }) {
+async function seedFlow({ supported, greeting, theme, accountId, agentIdentities = {} }) {
   if (accountId) {
     const identity = document.createElement("meta");
     identity.name = "build-account-id";
@@ -59,7 +59,7 @@ async function seedFlow({ supported, greeting, theme, accountId }) {
   };
   const agent = (id, name, purpose) => ({ id, name, topic: name, project_role: purpose,
     conversation_id: `conversation-${id}`, provider: "codex", ordinal: purpose === "coordinator" ? 1 : 2,
-    state: "live", watched: true, working: false, unread_count: 0 });
+    state: "live", watched: true, working: false, unread_count: 0, ...agentIdentities[id] });
   const pin = agent("project-pin", "Build coordinator", "coordinator");
   const sibling = agent("project-sibling", "Docs worker", "worker");
   const sources = [

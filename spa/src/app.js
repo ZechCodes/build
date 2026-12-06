@@ -1,7 +1,10 @@
 // App shell: shared state, the hash router wiring, and render dispatch.
 
 import { $ } from "./dom.js";
-import { routeFromHash, hashFromRoute, routeHashAlreadyStands, takePushOpenMark, withDeviceOrResolve } from "./core/router.js";
+import {
+  carryChatPlace, chatPlaceOf, hashFromRoute, routeFromHash, routeHashAlreadyStands, sameChatHost,
+  takePushOpenMark, withDeviceOrResolve,
+} from "./core/router.js";
 import { renderInbox } from "./views/inbox.js";
 import { renderBranch } from "./views/branchView.js";
 import { renderWorkspace } from "./views/workspaceView.js";
@@ -14,7 +17,7 @@ import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
 import { inboxRouteChanged } from "./core/inboxShell.js";
 import { toolbarRouteChanged } from "./core/toolbar.js";
-import { askToOpenLinkedAgent, standShell } from "./core/shell.js";
+import { askToOpenLinkedAgent, recordChatRoute, standChatSubview, standShell } from "./core/shell.js";
 import { clearCacheScope } from "./core/cacheScope.js";
 import { wipeCache } from "./core/localCache.js";
 import { resetTaskWaitingOnHistory } from "./core/taskWaitingOnSupport.js";
@@ -28,7 +31,8 @@ import { isProjectSettings } from "./core/projectSettingsRoute.js";
 import { routeProjectKey } from "./core/deviceKey.js";
 import {
   focusProjectSettingsHeading, focusProjectSettingsSection, restoreProjectSettingsTrigger,
-  leaveProjectSettings, projectSettingsOrigin, projectSettingsReturn, sameProjectSettings, writeProjectSettingsHistory,
+  leaveProjectSettings, projectSettingsOrigin, projectSettingsReturn, rememberProjectSettingsRail,
+  restoreProjectSettingsRail, sameProjectSettings, stateForSettingsSubview, writeProjectSettingsHistory,
 } from "./core/projectSettingsHistory.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
 export { App } from "./appState.js";
@@ -170,6 +174,7 @@ function applyRoute(route, { newEntry = false, automaticReviewOpening = false, t
     acceptProjectSettings(previous, route, hash, trigger);
     return;
   }
+  rememberProjectSettingsRail(route);
   // Promotion from a workspace task to its default review keeps the current
   // entry a plain visit. A copied URL carries only the saved review target.
   if (automaticReviewOpening) {
@@ -200,6 +205,8 @@ function rememberSettingsBackground(previous, next) {
 function acceptProjectSettings(previous, route, hash, trigger) {
   const backgroundHash = isSettingsRoute(previous) ? hashFromRoute(settingsReturnRoute) : undefined;
   writeProjectSettingsHistory(previous, route, hash, { trigger, backgroundHash });
+  if (sameProjectSettings(previous, route)) rememberProjectSettingsRail(route, { fromHistory: true });
+  rememberChatHistory(route);
   acceptedHash = null;
   const standing = App.route;
   queueMicrotask(() => {
@@ -219,12 +226,93 @@ function commitRoute(route, options) {
 
 export function go(route, options) {
   const attempt = ++routeAttempt;
+  if (chatSubviewTransition(App.route, route)) {
+    if (options?.beforeCommit?.() === false) return false;
+    setChatAgentView(route.agent, route.agentView);
+    return true;
+  }
   const guard = App.routeLeaveGuard;
   if (!guard) return commitRoute(route, options);
   return mayLeaveRoute().then((allowed) => {
     const current = allowed && attempt === routeAttempt;
     return current && commitRoute(route, options);
   });
+}
+
+function chatSubviewTransition(previous, next) {
+  const { agentView: from } = previous;
+  const { agentView: to } = next;
+  const togglesGrants = (from || to) === "secrets" && !(from && to);
+  return togglesGrants && previous.agent && previous.agent === next.agent
+    && Boolean(previous.newAgent) === Boolean(next.newAgent) && sameChatHost(previous, next);
+}
+
+let chatHistoryEntry = null;
+
+function rememberChatHistory(route) {
+  const origin = history.state?.chatSecretGrants;
+  chatHistoryEntry = origin ? { hash: hashFromRoute(route), origin } : null;
+}
+
+function returnsWithinChatHistory(previous, next) {
+  if (!sameChatHost(previous, next)) return false;
+  const from = hashFromRoute(previous);
+  const to = hashFromRoute(next);
+  // The entry created for grants still owns its Back/Forward pair after a
+  // bubble press replaces it with another chat on the same page.
+  const back = chatHistoryEntry?.hash === from && chatHistoryEntry.origin === to;
+  return back || history.state?.chatSecretGrants === from;
+}
+
+function isChatHistoryChange(previous, next) {
+  return chatSubviewTransition(previous, next) || returnsWithinChatHistory(previous, next);
+}
+
+function updateChatPlace(place) {
+  // The page still owns its standing and may be holding a write guard. Keep
+  // its route objects live and change only the query fields the rail owns.
+  for (const route of [mountedRoute, settingsReturnRoute]) {
+    if (route && sameChatHost(App.route, route)) Object.assign(route, place);
+  }
+  Object.assign(App.route, place);
+}
+
+function acceptChatSubview(place) {
+  updateChatPlace(place);
+  rememberChatHistory(App.route);
+  rememberProjectSettingsRail(App.route);
+  if (!App.gated) standChatSubview(App.route);
+}
+
+function replaceChatHistory(hash) {
+  const { chatSecretGrants: _opening, ...state } = history.state || {};
+  history.replaceState(state, "", hash);
+}
+
+export function setChatAgentView(agent, agentView) {
+  routeAttempt += 1;
+  const place = { agent, agentView, newAgent: undefined };
+  const hash = hashFromRoute({ ...App.route, ...place });
+  if (agentView && !routeHashAlreadyStands(location.hash, hash)) {
+    const origin = hashFromRoute({ ...App.route, ...place, agentView: undefined });
+    if (!routeHashAlreadyStands(location.hash, origin)) history.replaceState(history.state, "", origin);
+    history.pushState({ ...stateForSettingsSubview(), chatSecretGrants: origin }, "", hash);
+  } else if (!agentView) {
+    if (history.state?.chatSecretGrants === hash) return history.back();
+    replaceChatHistory(hash);
+  }
+  acceptChatSubview(place);
+}
+
+// Stamp a local rail selection into the current history entry so a later
+// page navigation or tab write can restore the chat the reader chose.
+export function replaceChatSelection(place) {
+  routeAttempt += 1;
+  updateChatPlace(chatPlaceOf(place));
+  history.replaceState(history.state, "", hashFromRoute(App.route));
+  rememberChatHistory(App.route);
+  rememberProjectSettingsRail(App.route);
+  recordChatRoute(App.route);
 }
 
 // A deleted project may still be named by a Back or Forward entry, including
@@ -250,11 +338,12 @@ export function returnAfterProjectDeletion(route) {
  * losing the reader's place in it.
  */
 export function markRoute(route, { automaticReviewOpening = false, preserveHash = false } = {}) {
-  const hash = standOn(route);
+  const hash = standOn(carryChatPlace(route, App.route));
   const taskReviewOpening = automaticReviewOpening ? hash : undefined;
   if (history.state?.taskReviewOpening === taskReviewOpening
     && (preserveHash ? routeHashAlreadyStands(location.hash, hash) : location.hash === hash)) return;
   history.replaceState(taskReviewOpening ? { taskReviewOpening } : null, "", hash);
+  rememberChatHistory(App.route);
 }
 
 /** The route the URL names.
@@ -272,14 +361,17 @@ function readRoute() {
     history.replaceState(null, "", hash);
   }
   const requested = routeFromHash(hash);
-  const route = survivingRoute(requested);
-  if (route !== requested) history.replaceState(null, "", hashFromRoute(route));
+  const surviving = survivingRoute(requested);
+  if (surviving !== requested) history.replaceState(null, "", hashFromRoute(surviving));
+  const route = restoreProjectSettingsRail(App.route, surviving);
   const settings = route.name === "resolve" ? route.route : route;
   if (isProjectSettings(settings) && settings.section) {
     const canonical = hashFromRoute(settings);
     if (canonical !== hash) history.replaceState(history.state, "", canonical);
   }
   if (route.term) markConsoleTerminal(route.term);
+  rememberChatHistory(route);
+  rememberProjectSettingsRail(route, { fromHistory: true });
   return route;
 }
 
@@ -305,27 +397,34 @@ export function initRouter() {
   App.route = readRoute();
   onDeviceStateChanged(restandOverLandedMachine);
   document.addEventListener("click", followRouteLink);
-  window.addEventListener("hashchange", async () => {
-    const requestedHash = location.hash;
-    if (acceptedHash === requestedHash) {
-      acceptedHash = null;
-      App.route = readRoute();
-      if (!App.gated) render();
-      return;
-    }
-    const attempt = ++routeAttempt;
-    const allowed = await mayLeaveRoute();
-    if (attempt !== routeAttempt || location.hash !== requestedHash) return;
-    if (!allowed) {
-      history.replaceState(null, "", hashFromRoute(App.route));
-      return;
-    }
-    notifyNavigationCommitted();
-    App.viewingContext.clear();
-    const previous = App.route;
+  window.addEventListener("hashchange", acceptHashChange);
+}
+
+async function acceptHashChange() {
+  const requestedHash = location.hash;
+  if (acceptedHash === requestedHash) {
+    acceptedHash = null;
     App.route = readRoute();
-    if (!App.gated) void renderHashChange(previous);
-  });
+    if (!App.gated) render();
+    return;
+  }
+  const attempt = ++routeAttempt;
+  const next = survivingRoute(routeFromHash(requestedHash));
+  if (isChatHistoryChange(App.route, next)) {
+    acceptChatSubview(chatPlaceOf(readRoute()));
+    return;
+  }
+  const allowed = await mayLeaveRoute();
+  if (attempt !== routeAttempt || location.hash !== requestedHash) return;
+  if (!allowed) {
+    history.replaceState(null, "", hashFromRoute(App.route));
+    return;
+  }
+  notifyNavigationCommitted();
+  App.viewingContext.clear();
+  const previous = App.route;
+  App.route = readRoute();
+  if (!App.gated) void renderHashChange(previous);
 }
 
 async function renderHashChange(previous) {

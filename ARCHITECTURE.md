@@ -1880,6 +1880,29 @@ retention policy. Cleanup and change hints follow a fresh commit. The staged
 rollout keeps management admission closed on both carriers until the
 management capability is advertised.
 
+#### Effective agent secret inventory (#1326)
+
+The agent mode resolves the selected agent and its canonical conversation from
+the saved roster and owner registry in the inventory transaction. Both must
+belong to the requested project and the conversation's immutable thread ID
+must match the requested generation. Resumable agents can be selected by their
+own agent ID, including when another agent shares their conversation.
+
+Private get and effective inventory share committed grant scope and live
+Project override selection. A committed task body or comment binding is a
+Project grant independent of assignment and closure. A usable same-name
+Project grant shadows inherited Environment grants even when the request omits
+task rows. Environment management rows keep their IDs and carry an
+`overridden` flag when any active member project has a live override.
+
+The read samples the vault key and clock once. The clock uses the durable wall
+high-water and the service's monotonic deadline calibration. A partial index
+keeps the candidate scan within the device's live vault quota and excludes
+retired rows. A separate bounded statement loads the page's management
+descriptors. The eligible IDs and revisions participate in the cursor basis,
+so wall or monotonic expiry can invalidate a page. Enumeration performs no
+per-grant vault reads, decryption, capability issuance or release audit.
+
 #### Private session secret release (#1002)
 
 Agent launches mint dedicated `BRIDGE_SECRET_*` environment capabilities bound

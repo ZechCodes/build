@@ -66,17 +66,15 @@ impl SecretService {
         candidate: Result<Option<ReleaseCandidate>>,
     ) -> Result<SecretValue> {
         let mut state = self.state();
-        let clock = state.clock();
         let mut expired = None;
         let result = self.inner.writer.secrets_release(
             caller,
             id,
             request_id,
-            || clock.wall_seconds(),
+            &mut state,
             is_current,
-            |tx, record| {
-                let observation = state.observe_in(tx)?;
-                check_release_status(tx, record, &mut state, &observation, &mut expired)?;
+            |tx, record, state, observation| {
+                check_release_status(tx, record, state, observation, &mut expired)?;
                 candidate?
                     .filter(|candidate| matches_revision(&candidate.record, record))
                     .ok_or(SecretError::Unavailable)?
@@ -96,12 +94,11 @@ impl SecretService {
         caller: &SecretCaller,
         id: &str,
     ) -> Result<Option<ReleaseCandidate>> {
-        let now = self.state().wall_now();
-        let Some(record) = self
+        let record = self
             .inner
             .writer
-            .secret_release_candidate(caller, id, now)?
-        else {
+            .secret_release_candidate(caller, id, &self.state())?;
+        let Some(record) = record else {
             return Ok(None);
         };
         let vault = self.vault()?;

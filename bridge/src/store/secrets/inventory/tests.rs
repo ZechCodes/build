@@ -664,3 +664,68 @@ fn project_inventory_backfills_final_and_proven_legacy_ownership_once() {
 }
 
 mod management;
+
+#[test]
+fn effective_inventory_sql_stays_bounded_after_retirement() {
+    struct FixedClock;
+    impl crate::secrets::Clock for FixedClock {
+        fn wall_seconds(&self) -> i64 {
+            NOW
+        }
+
+        fn monotonic_seconds(&self) -> u64 {
+            0
+        }
+    }
+
+    let (_dir, store) = fixture();
+    let agent = crate::agent::Agent::new(
+        "fixture-active-agent",
+        "synthetic-owner",
+        crate::models::ModelChoice::default(),
+        1,
+        "2026-12-05T00:00:00Z",
+    );
+    store
+        .writer_for_test()
+        .execute(
+            "INSERT INTO agents(id,owner_id,ordinal,record) VALUES (?1,?2,1,?3)",
+            params![
+                agent.id,
+                agent.owner_id,
+                serde_json::to_string(&agent).unwrap()
+            ],
+        )
+        .unwrap();
+    for n in 1..=8 {
+        stage(&store, project_grant(PROJECT), n);
+        store
+            .writer()
+            .secrets_attach(&[id(n)], &format!("fixture-claim-{n}"), NOW)
+            .unwrap();
+    }
+    seed_retired_agents(&store, 30_000);
+    let query = serde_json::from_value(json!({
+        "mode":"agent", "project_id":PROJECT, "agent_id":agent.id, "owner_id":agent.owner_id,
+        "conversation_id":agent.conversation_id(), "generation":agent.thread.id,
+        "include_environment":true, "include_task_attachments":true, "limit":4,
+    }))
+    .unwrap();
+    let clock = ClockState::new(std::sync::Arc::new(FixedClock), NOW);
+    let db = store.writer_for_test();
+    db.trace_v2(
+        rusqlite::trace::TraceEventCodes::SQLITE_TRACE_PROFILE,
+        Some(measure_sql),
+    );
+    READ_COST.with(|cost| cost.set((0, 0, 0)));
+    let result = read_snapshot(&db, None, DEVICE, &query, Some(&clock), NOW).unwrap();
+    let (queries, scan_steps, vm_steps) = READ_COST.with(std::cell::Cell::get);
+    let bytes = serde_json::to_vec(&result).unwrap().len();
+    eprintln!("effective inventory cost: {queries} statements, {scan_steps} full-scan steps, {vm_steps} VM steps, {bytes} response bytes");
+    assert_eq!(ids(&result), [id(1), id(2), id(3), id(4)]);
+    assert!(result.next.is_some());
+    assert!(queries <= 12, "{queries} SQL statements");
+    assert!(scan_steps <= 30, "{scan_steps} full-scan steps");
+    assert!(vm_steps < 2_000, "{vm_steps} VM steps");
+    assert!(bytes < 4 * 1024, "{bytes} response bytes");
+}

@@ -588,6 +588,8 @@ impl SecretService {
     }
 }
 
+#[path = "inventory.rs"]
+mod inventory;
 #[path = "versions.rs"]
 mod versions;
 pub use versions::PreparedSecretVersion;

@@ -265,6 +265,8 @@ fn audit_identifiers_never_persist_a_launch_capability_or_uuid_value_as_request_
 
 fn assert_app_minted_secret_member(fixture: &mut Fixture) {
     let (authority, _, caller) = fixture.launch();
+    use crate::secrets::clock::{ClockState, SystemClock};
+    let mut clock = ClockState::new(std::sync::Arc::new(SystemClock::default()), 0);
     let result: crate::secrets::Result<()> = fixture
         .app
         .store
@@ -275,9 +277,9 @@ fn assert_app_minted_secret_member(fixture: &mut Fixture) {
             &caller,
             &format!("sec_{}", uuid::Uuid::new_v4()),
             &uuid::Uuid::new_v4().to_string(),
-            || 1000,
+            &mut clock,
             || authority.revalidate(&caller),
-            |_, _| panic!("the membership probe uses an unknown secret ID"),
+            |_, _, _, _| panic!("the membership probe uses an unknown secret ID"),
         );
     assert!(
         matches!(result, Err(crate::secrets::SecretError::Unavailable)),

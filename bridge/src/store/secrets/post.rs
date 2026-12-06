@@ -4,7 +4,7 @@ use crate::secrets::{
     GrantScope, Result, SecretError, SecretPostBinding, SecretRecord, STAGED_LIFETIME_SECONDS,
 };
 use crate::store::StoreWriter;
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 use std::collections::HashSet;
 
 impl StoreWriter {
@@ -117,38 +117,4 @@ pub fn attach_post_in(
         super::append_metadata_in(tx, record, "attached", binding.attached_at)?;
     }
     Ok(records)
-}
-
-pub(super) fn final_scope_allows(
-    connection: &Connection,
-    caller: &crate::secrets::SecretCaller,
-    record: &SecretRecord,
-    now: i64,
-) -> Result<bool> {
-    if let GrantScope::Environment { environment_id } = &record.context.grant {
-        return Ok(caller.device_id == record.context.device_id
-            && super::membership::environment_allows(
-                connection,
-                &caller.project_id,
-                environment_id,
-            )?
-            && !super::membership::overridden(connection, &caller.project_id, record, now)?);
-    }
-    if record.context.stage.draft_id.is_none()
-        || matches!(record.context.grant, GrantScope::Project { .. })
-    {
-        return Ok(super::scope_allows(caller, record));
-    }
-    if caller.device_id != record.context.device_id {
-        return Ok(false);
-    }
-    let binding: Option<(String,String,String,String)> = connection.query_row("SELECT project_id,agent_id,conversation_id,generation FROM secret_final_bindings WHERE secret_id=?1",[&record.context.id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?;
-    Ok(
-        binding.is_some_and(|(project, agent, conversation, generation)| {
-            project == caller.project_id
-                && agent == caller.agent_id
-                && conversation == caller.conversation_id
-                && generation == caller.generation
-        }),
-    )
 }

@@ -7,7 +7,7 @@ use crate::api::v1::secrets::{
 use crate::api::v1::{answer, Answer};
 use crate::api::{self, ApiError};
 use crate::execution::{session::RequestContext, CallContext};
-use crate::secrets::SecretError;
+use crate::secrets::{SecretError, SecretService};
 use crate::store::secrets::inventory::{InventoryPage, InventoryQuery};
 use crate::store::{ReadConnection, ReadTransaction, StoreWriter};
 use crate::transport::Frame;
@@ -23,7 +23,7 @@ pub(in crate::app) struct SecretReadService {
 /// its writer fallback. The request proves device-user authority on either carrier.
 pub struct SecretInventoryReader {
     reads: SecretReadService,
-    fallback: Option<StoreWriter>,
+    secrets: Option<SecretService>,
 }
 
 impl SecretInventoryReader {
@@ -39,16 +39,11 @@ impl SecretInventoryReader {
             return Err(ApiError::unavailable("secret_unavailable"));
         }
         let _lease = self.reads.admit()?;
-        let result = match connection {
-            Some(connection) => connection
-                .read(|read| read.secret_inventory_page(device, query))
-                .map_err(|_| ApiError::unavailable("secret_unavailable"))?,
-            None => self
-                .fallback
-                .as_ref()
-                .ok_or_else(|| ApiError::unavailable("secret_unavailable"))?
-                .secret_inventory_page(device, query),
-        };
+        let result = self
+            .secrets
+            .as_ref()
+            .ok_or_else(|| ApiError::unavailable("secret_unavailable"))?
+            .inventory_page(query, connection);
         self.reads.authorize(&context)?;
         result.map_err(read_error)
     }
@@ -58,7 +53,7 @@ impl AppState {
     pub fn secret_inventory_reader(&self) -> SecretInventoryReader {
         SecretInventoryReader {
             reads: self.secret_read_service(),
-            fallback: self.store.as_ref().map(|store| store.writer()),
+            secrets: self.secret_service(),
         }
     }
     pub(in crate::app) fn secret_read_service(&self) -> SecretReadService {
@@ -326,16 +321,46 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path()).unwrap();
         crate::store::secrets::seed_current_project_for_test(&store, "fixture-project");
+        let agent = crate::agent::Agent::new(
+            "fixture-agent",
+            "fixture-owner",
+            crate::models::ModelChoice::default(),
+            1,
+            "2026-12-05T00:00:00Z",
+        );
+        store.writer_for_test().execute_batch(
+            "INSERT INTO device_project_ids(path,project_id) VALUES ('fixture-path','fixture-project');
+             INSERT INTO device_owner_projects(owner_id,project_path) VALUES ('fixture-owner','fixture-path')",
+        ).unwrap();
+        store
+            .writer_for_test()
+            .execute(
+                "INSERT INTO agents(id,owner_id,ordinal,record) VALUES (?1,?2,1,?3)",
+                rusqlite::params![
+                    agent.id,
+                    agent.owner_id,
+                    serde_json::to_string(&agent).unwrap()
+                ],
+            )
+            .unwrap();
         let reader = SecretInventoryReader {
             reads: SecretReadService {
                 device: Some("fixture-device".into()),
                 admission: None,
             },
-            fallback: Some(store.writer()),
+            secrets: Some(
+                SecretService::open(dir.path(), "fixture-device", store.writer()).unwrap(),
+            ),
         };
         let sessions = ClientSessions::new("fixture-epoch");
-        let query = InventoryQuery::Environment {
-            environment_id: "synthetic-environment".into(),
+        let query = InventoryQuery::Agent {
+            project_id: "fixture-project".into(),
+            owner_id: agent.owner_id.clone(),
+            agent_id: agent.id.clone(),
+            conversation_id: agent.conversation_id().into(),
+            generation: agent.thread.id.clone(),
+            include_environment: true,
+            include_task_attachments: true,
             secret_ids: None,
             limit: 1,
             after: None,

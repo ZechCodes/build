@@ -83,15 +83,24 @@ pub(super) fn current_project(connection: &Connection, project: &str) -> Result<
     Ok(archived == Some(false))
 }
 
+pub(super) fn current_environment(
+    connection: &Connection,
+    project: &str,
+) -> Result<Option<String>> {
+    Ok(connection.query_row(
+        "SELECT m.environment_id FROM secret_project_membership m JOIN secret_environments e USING(environment_id)
+         WHERE m.project_id=?1 AND m.archived=0
+            AND NOT EXISTS(SELECT 1 FROM sync_dirty WHERE kind='secrets' AND key='membership')",
+        [project], |r| r.get(0)
+    ).optional()?)
+}
+
 pub(super) fn environment_allows(
     connection: &Connection,
     project: &str,
     environment: &str,
 ) -> Result<bool> {
-    if !clean(connection)? || !current_project(connection, project)? {
-        return Ok(false);
-    }
-    Ok(connection.query_row("SELECT EXISTS(SELECT 1 FROM secret_project_membership m JOIN secret_environments e USING(environment_id) WHERE m.project_id=?1 AND m.environment_id=?2 AND m.archived=0)",params![project,environment],|r|r.get(0))?)
+    Ok(current_environment(connection, project)?.as_deref() == Some(environment))
 }
 
 pub(in crate::store) fn authorize_active_project(

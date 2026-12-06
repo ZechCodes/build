@@ -73,11 +73,7 @@ fn effective_inventory_matches_private_get_for_project_and_sibling() {
             request.is_ok(),
             "inventory must accept the strict agent query"
         );
-        let page = f
-            .store
-            .writer()
-            .secret_inventory_page(&caller.device_id, &request.unwrap())
-            .unwrap();
+        let page = f.service.inventory_page(&request.unwrap(), None).unwrap();
         assert_eq!(
             page.secrets
                 .iter()

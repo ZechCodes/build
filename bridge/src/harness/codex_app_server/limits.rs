@@ -114,7 +114,7 @@ impl Default for AppServerLimits {
             completed_items: 256,
             completed_item_bytes: 128 * 1024,
             reconciliation: Duration::from_secs(5),
-            source_settle_grace: Duration::from_secs(5),
+            source_settle_grace: crate::harness::PROCESS_PIPE_DRAIN_GRACE,
         }
     }
 }

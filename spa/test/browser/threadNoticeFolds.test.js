@@ -85,6 +85,7 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     expect(await sequences(preview)).toEqual([18, 20, 21, 22, 23]);
     await head.click();
     await full.first().waitFor();
+    expect(await timeline.locator(".thread-activity-group-list").evaluate((list) => getComputedStyle(list).marginLeft)).toBe("17px");
     expect(await sequences(full)).toEqual(Array.from({ length: 23 }, (_, index) => index + 1).filter((sequence) => sequence !== 19));
     await head.click();
     await preview.first().waitFor();
@@ -123,25 +124,26 @@ it.each([
       const previewHeight = () => preview.getBoundingClientRect().height;
       scroller.scrollTop = pinned ? scroller.scrollHeight : 45;
       const initial = previewHeight();
+      const headTop = head.getBoundingClientRect().top;
       const top = scroller.scrollTop;
       const initialAnimations = run.getAnimations({ subtree: true }).length;
       const update = new Promise((resolve, reject) => {
         const observer = new MutationObserver(() => {
           if (!scroller.textContent.includes("The review is ready.")) return;
           observer.disconnect();
-          const animation = preview.getAnimations()[0];
-          animation?.pause();
-          resolve(animation);
+          const animations = scroller.getAnimations({ subtree: true }).filter((animation) => animation.effect.getTiming().duration === 180);
+          animations.forEach((animation) => animation.pause());
+          resolve(animations);
         });
         observer.observe(scroller, { childList: true, subtree: true });
         window.__noticeFold.speak().catch(reject);
       });
-      const animation = await update;
+      const animations = await update;
       const samples = [];
       // Advance the real animation at known times so a busy host cannot
       // skip the intermediate frames this assertion needs to inspect.
       for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
-        if (animation) animation.currentTime = animation.effect.getTiming().duration * fraction;
+        animations.forEach((animation) => { animation.currentTime = animation.effect.getTiming().duration * fraction; });
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         samples.push({
           height: previewHeight(),
@@ -149,23 +151,63 @@ it.each([
           top: scroller.scrollTop,
           bottomGap: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
           sameHead: run.querySelector("summary") === head,
+          headTop: head.getBoundingClientRect().top,
+          labelOpacity: Number(getComputedStyle(head.querySelector(".thread-activity-preview")).opacity),
         });
       }
-      animation?.finish();
-      return { initial, top, initialAnimations, samples };
+      animations.forEach((animation) => animation.finish());
+      return { initial, headTop, top, initialAnimations, samples };
     }, pinned);
     expect(measured.initial).toBeGreaterThan(50);
     expect(measured.initialAnimations).toBe(0);
     expect(measured.samples.every(({ sameHead }) => sameHead)).toBe(true);
     expect(measured.samples.at(-1).height).toBe(0);
     if (reducedMotion === "reduce") {
-      expect(measured.samples.every(({ height }) => height === 0)).toBe(true);
+      expect(measured.samples.every(({ height, labelOpacity }) => height === 0 && labelOpacity === measured.samples.at(-1).labelOpacity)).toBe(true);
     } else {
       expect(measured.samples[0].height).toBeCloseTo(measured.initial, 0);
+      if (pinned) {
+        const positions = [measured.headTop, ...measured.samples.map(({ headTop }) => headTop)];
+        expect(positions.at(-1)).toBeGreaterThan(positions[0] + 5);
+        expect(positions.slice(1).every((position, index) => position >= positions[index] - 1)).toBe(true);
+      }
+      expect(measured.samples[0].labelOpacity).toBe(0);
+      expect(measured.samples.some(({ labelOpacity }) => labelOpacity > 0 && labelOpacity < 1)).toBe(true);
       expect(measured.samples.some(({ height, opacity }) =>
         height > 0.5 && height < measured.initial - 0.5 && opacity > 0 && opacity < 1)).toBe(true);
     }
     if (pinned) expect(Math.max(...measured.samples.map(({ bottomGap }) => Math.abs(bottomGap)))).toBeLessThanOrEqual(2);
     else expect(Math.max(...measured.samples.map(({ top }) => Math.abs(top - measured.top)))).toBeLessThanOrEqual(2);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
+
+it("leaves a programmatic scroll where the reader put it during collapse", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountNoticeThread(page, basePath, 16);
+    await page.locator(".thread-activity-run-preview > article").first().waitFor();
+    const top = await page.evaluate(async () => {
+      const scroller = document.querySelector("#rail-body");
+      const preview = scroller.querySelector(".thread-activity-run-preview");
+      scroller.scrollTop = scroller.scrollHeight;
+      const animations = await new Promise((resolve, reject) => {
+        const observer = new MutationObserver(() => {
+          if (!scroller.textContent.includes("The review is ready.")) return;
+          observer.disconnect();
+          const active = scroller.getAnimations({ subtree: true }).filter((animation) => animation.effect.getTiming().duration === 180);
+          active.forEach((animation) => animation.pause());
+          resolve(active);
+        });
+        observer.observe(scroller, { childList: true, subtree: true });
+        window.__noticeFold.speak().catch(reject);
+      });
+      scroller.scrollTop = 20;
+      animations.forEach((animation) => { animation.currentTime = 90; });
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      animations.forEach((animation) => animation.finish());
+      await Promise.all(animations.map((animation) => animation.finished.catch(() => {})));
+      await new Promise(requestAnimationFrame);
+      return { top: scroller.scrollTop, height: preview.getBoundingClientRect().height };
+    });
+    expect(top).toEqual({ top: 20, height: 0 });
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);

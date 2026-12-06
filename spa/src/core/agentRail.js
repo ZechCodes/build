@@ -3132,6 +3132,7 @@ function mountRailOnContext(host, context, swap) {
     });
   };
 
+  const newestRowSequence = (items) => items.at(-1)?.data?.sequence;
   const paintTimeline = (body, thread, olderItemsPrepended) => {
     const agentLabel = providerLabel((agentOf(selectedId) || {}).provider);
     // Whose conversation this is, settled first: a switch drops everything the
@@ -3142,15 +3143,16 @@ function mountRailOnContext(host, context, swap) {
     const opening = landing.opening;
     const fingerprint = chatFingerprintOf(thread, agentLabel);
     if (fingerprint === paintedChat && !opening) return;
-    paintedDigests = digestsOf(thread);
+    const digests = digestsOf(thread);
     // The conversation an option reply is keyed under: the controller's, since
     // the record holds the window and not the name of the thread it is over.
     const conversationId = controllerInFocus().identity.conversationId || null;
     // The level reads the cached thread; it never changes what was cached.
     const held = threadItems(thread);
-    paintedThreadItems = held;
+    const newest = newestRowSequence(held);
+    const activityChanged = newest !== newestRowSequence(paintedThreadItems);
     const shown = itemsAtDetailLevel(held, detailLevel());
-    const built = timelineEntries(shown, agentLabel, conversationId, paintedDigests, {
+    const built = timelineEntries(shown, agentLabel, conversationId, digests, {
       openRuns: runs.openKeys(),
       runItemsOf: fetchedRunItems,
       runStateOf: (key, digestStarts) => runs.stateOf(key, digestStarts),
@@ -3169,6 +3171,12 @@ function mountRailOnContext(host, context, swap) {
       slice: timelineSlice.request(),
       olderOnBridge: threadCache.hasOlderItems(),
     });
+    if (opening && runs.preparePreview(built.previewDigests)) {
+      chatLanding.reset();
+      return;
+    }
+    paintedDigests = digests;
+    paintedThreadItems = held;
     timelineSlice.settle(built.sliced);
     paintedEntryKeyOf = built.entryKeyOf;
     // Taken after the slice settles, so the floor it settled on is not news to
@@ -3182,11 +3190,11 @@ function mountRailOnContext(host, context, swap) {
       paintThreadKeepingPlace(body, (activityMotion) => {
         paintThreadEntries(body, built, { activityMotion });
         wireTimeline(body);
-      }, { olderItemsPrepended, ...landing });
+      }, { olderItemsPrepended, activityChanged, ...landing });
       chatLanding.painted(body.querySelector(".review-thread"));
       syncUserMessageTicks(body);
     });
-    void runs.loadPreview(built.previewDigests);
+    void runs.loadPreview(built.previewDigests, `${conversationOpening}:${newest}`);
   };
 
   const chatIsVisible = () => standing() && panelVisible && !document.hidden && shownPanelMode() === "chat";

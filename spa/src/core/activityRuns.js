@@ -64,6 +64,9 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
   const spans = new Map();
   const previewKeys = new Set();
   const loadingPreviews = new Set();
+  const attemptedPreviews = new Map();
+  const openingPreviews = new Map();
+  let disposed = false;
   // The runs being fetched right now. A reader pressing the same fold twice
   // while the first answer is still on its way is one ask, not two.
   const asking = new Set();
@@ -146,6 +149,19 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
     valueOf: (preview) => preview,
     onChange,
   });
+  const previewKeysOf = (digests) => digests
+    .filter((digest) => !bodies.has(String(digest.from_sequence))).map(previewKey);
+
+  async function hydrateOpeningPreview(keys) {
+    await history.ready;
+    try {
+      await previews.hydrate(keys, false);
+    } finally {
+      keys.forEach((key) => openingPreviews.set(key, true));
+      if (!disposed) onChange();
+    }
+  }
+
   /// Where the run a fold's key sits in starts, or nothing for a key no fetched
   /// run covers — a run the window holds whole, or one nobody has opened.
   const runStartAt = (runKey) => {
@@ -180,17 +196,27 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
         return full?.items || previews.read(previewKey(digest))?.items || [];
       }));
     },
-    async loadPreview(digests) {
+    /** Hold a cached preview before an opening paint, without waiting for the wire. */
+    preparePreview(digests) {
+      const wanted = previewKeysOf(digests).filter((key) => openingPreviews.get(key) !== true);
+      const fresh = wanted.filter((key) => !openingPreviews.has(key));
+      fresh.forEach((key) => { openingPreviews.set(key, false); previewKeys.add(key); });
+      if (fresh.length) void hydrateOpeningPreview(fresh).catch(() => {});
+      return wanted.length > 0;
+    },
+    async loadPreview(digests, state) {
       if (!entityId) return;
-      const keys = digests.filter((digest) => !bodies.has(String(digest.from_sequence)))
-        .map(previewKey).filter((key) => !previews.has(key) && !loadingPreviews.has(key));
+      const keys = previewKeysOf(digests).filter((key) => !previews.has(key)
+        && !loadingPreviews.has(key) && (!attemptedPreviews.has(key) || attemptedPreviews.get(key) !== state));
       if (!keys.length) return;
-      keys.forEach((key) => { previewKeys.add(key); loadingPreviews.add(key); });
-      await history.ready;
-      // A missing preview does not prevent the held rows from painting.
-      await Promise.allSettled(keys.map((key) => previews.ensure([key])));
-      await trimKnownBodies();
-      keys.forEach((key) => loadingPreviews.delete(key));
+      keys.forEach((key) => { previewKeys.add(key); loadingPreviews.add(key); attemptedPreviews.set(key, state); });
+      try {
+        await history.ready;
+        await Promise.allSettled(keys.map((key) => previews.ensure([key])));
+        await trimKnownBodies();
+      } finally {
+        keys.forEach((key) => loadingPreviews.delete(key));
+      }
     },
 
     /** Hold what the run this digest describes contains, and answer whether
@@ -233,6 +259,6 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
 
     openKeys: () => new Set(openRuns),
     whenFoldPainted: () => foldPaint,
-    dispose: () => { history.dispose(); folds?.dispose(); bodies.dispose(); previews.dispose(); },
+    dispose: () => { disposed = true; history.dispose(); folds?.dispose(); bodies.dispose(); previews.dispose(); },
   };
 }

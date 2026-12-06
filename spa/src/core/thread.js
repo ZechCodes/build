@@ -8,7 +8,7 @@ import { conversationRoute, hashFromRoute } from "./router.js";
 import { KEYED_LIST_ATTRIBUTE, RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList } from "./patchList.js";
 import { followConversation, paintKeepingPlace } from "./paintKeepingPlace.js";
-import { paintActivityPreview } from "./activityPreviewMotion.js";
+import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
 import { ACTIVITY_PREVIEW_ROWS, activityRunSummary, digestCovering, firstLine, heldRunComplete, mergeActivityDigests } from "./activityDigest.js";
@@ -2362,7 +2362,7 @@ export function writeThreadKeepingComposer(container, html) {
 /// Repaint a conversation without moving anything the reader is holding onto:
 /// their place in the timeline (core/paintKeepingPlace.js) and their place
 /// inside every open activity run (core/activityRunScroll.js).
-export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, fallbackToStart = false } = {}) {
+export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, fallbackToStart = false, activityChanged = true } = {}) {
   const opens = (element) => opening ?? !element.querySelector(".review-thread");
   const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, fallbackToStart });
   let motion;
@@ -2372,13 +2372,15 @@ export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended =
       hold(element, isOpening) {
         const held = policy.hold(element, isOpening);
         if (!isOpening && !olderItemsPrepended) {
-          motion = { restoreScroll: (preview) => {
-            if (element.contains(preview)) policy.restore(element, held, true);
-          } };
+          motion = createActivityPreviewMotion(element, held, activityChanged, () => policy.restore(element, held, true));
         }
         return held;
       },
-      restore: policy.restore,
+      restore(element, held, changed) {
+        motion?.prepare();
+        policy.restore(element, held, changed);
+        motion?.holdScroll();
+      },
     },
   });
 }

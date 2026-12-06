@@ -6,7 +6,7 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); });
 afterAll(async () => { await session?.close(); });
 
-async function seedLeanThread({ warm, mixed }) {
+async function seedLeanThread({ warm, mixed, sparse, cachedPreview, previewFailure }) {
   const { App } = window.__layoutModules.app;
   const { readCached, writeCached } = window.__layoutModules.cache;
   const { threadWindow } = window.__layoutModules.sync;
@@ -41,7 +41,12 @@ async function seedLeanThread({ warm, mixed }) {
     deliveredSequence: 200,
     activityDigests: [...closedThread.activityDigests, { from_sequence: 102, through_sequence: 200, rows: 99, tool_calls: 99 }],
   };
-  await writeCached(threadAddress, mixed ? mixedThread : warm ? {
+  const sparseThread = { ...closedThread, items: closedThread.items.slice(0, 2), deliveredSequence: 100 };
+  const previewRows = (through) => Array.from({ length: 5 }, (_, index) => activity(through - 4 + index));
+  if (cachedPreview) {
+    await writeCached({ ...threadAddress, kind: "activity", sub: `${agentId}:preview:2:100` }, { items: previewRows(100) });
+  }
+  await writeCached(threadAddress, sparse ? sparseThread : mixed ? mixedThread : warm ? {
     items: [message(1, "Start"), activity(2)], deliveredSequence: 2,
     activityDigests: [{ from_sequence: 2, through_sequence: 2, rows: 1, tool_calls: 1 }],
   } : closedThread);
@@ -72,22 +77,40 @@ async function seedLeanThread({ warm, mixed }) {
     items: [message(1, "Start again"), activity(100), message(101, "Done")], deliveredSequence: 101,
     activityDigests: [{ from_sequence: 2, through_sequence: 100, rows: 99, tool_calls: 99 }],
   });
-  window.__leanRail = mountAgentRail(document.querySelector("#agent-rail"), {
+  window.__updateSparse = (sequence, revision) => writeCached(threadAddress, {
+    ...sparseThread,
+    items: [...sparseThread.items.slice(0, 1), { type: "event", data: {
+      ...activity(sequence).data, summary: `Updated activity ${revision}`, updated_sequence: revision,
+    } }],
+    deliveredSequence: revision,
+  });
+  window.__previewFrames = [];
+  const observePreview = () => {
+    const slot = document.querySelector(".thread-activity-run-preview");
+    if (!slot?.children.length) return;
+    window.__previewFrames.push({ rows: slot.children.length, animations: slot.getAnimations({ subtree: true }).length });
+  };
+  const watcher = new MutationObserver(observePreview);
+  watcher.observe(document.querySelector("#agent-rail"), { childList: true, subtree: true, attributes: true });
+  window.__stopPreviewFrames = () => watcher.disconnect();
+  window.__mountLeanRail = () => mountAgentRail(document.querySelector("#agent-rail"), {
     kind: "workspace", deviceId, entityId, projectId: "lean-project", workspaceId: "lean-workspace", openAgentId: agentId, panelOpen: true,
     call: async (method, params) => {
       if (method === "models.list") return { providers: [] };
       if (method !== "thread.activity") return {};
       if (params.limit === 5) {
         window.__previewCalls.push(params);
-        return mixed ? { items: Array.from({ length: 5 }, (_, index) => activity(params.through_sequence - 4 + index)) } : { items: [] };
+        if (previewFailure) throw new Error("Preview unavailable");
+        return mixed || sparse ? { items: previewRows(params.through_sequence) } : { items: [] };
       }
       window.__activityCalls.push(params);
       return new Promise((resolve, reject) => window.__pendingActivity.push({ resolve, reject }));
     },
   });
+  window.__leanRail = window.__mountLeanRail();
 }
 
-async function mountLeanThread(page, basePath, { warm = false, mixed = false } = {}) {
+async function mountLeanThread(page, basePath, options = {}) {
   page.setDefaultTimeout(5000);
   await mountLayout(page, shellHtml(page.viewportSize().width <= 760 ? "phone" : "desktop"), { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, {
@@ -95,7 +118,7 @@ async function mountLeanThread(page, basePath, { warm = false, mixed = false } =
     feed: "src/core/taskFeed.js", merge: "src/core/feedMerge.js",
     sync: "src/core/threadSync.js",
   }, basePath);
-  await page.evaluate(seedLeanThread, { warm, mixed });
+  await page.evaluate(seedLeanThread, options);
   await page.locator(".thread-activity-group-head").waitFor();
 }
 
@@ -210,5 +233,54 @@ it("fills a sparse mixed tail preview and pages the closed activity beside the n
     await run.locator('.thread-activity-group-list > [data-sequence="2"]').waitFor();
     expect(await sequences(full)).toEqual([2, 3, 100, 101, 196, 197, 198, 199, 200]);
     expect(await full.locator("a[data-task-notice]").count()).toBe(1);
+  }, { width: 390, height: 844 });
+}, 30_000);
+
+it.each([false, true])("paints a sparse opening without replaying preview motion, cached=%s", async (cachedPreview) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountLeanThread(page, basePath, { sparse: true, cachedPreview });
+    const rows = page.locator(".thread-activity-run-preview > [data-sequence]");
+    await rows.first().waitFor();
+    await page.waitForFunction(() => document.querySelector(".thread-activity-run-preview").children.length === 5);
+    const opening = await page.evaluate(() => ({ frames: window.__previewFrames, calls: window.__previewCalls.length }));
+    expect(opening.frames.at(0).rows).toBe(cachedPreview ? 5 : 1);
+    expect(opening.frames.every(({ animations }) => animations === 0)).toBe(true);
+    expect(opening.calls).toBe(cachedPreview ? 0 : 1);
+
+    await page.evaluate(() => {
+      window.__leanRail.dispose();
+      document.querySelector("#agent-rail").replaceChildren();
+      window.__previewFrames.length = 0;
+      window.__leanRail = window.__mountLeanRail();
+    });
+    await rows.first().waitFor();
+    await page.waitForFunction(() => document.querySelector(".thread-activity-run-preview").children.length === 5);
+    const returned = await page.evaluate(() => {
+      window.__stopPreviewFrames();
+      return { first: window.__previewFrames.at(0), calls: window.__previewCalls.length };
+    });
+    expect(returned).toEqual({ first: { rows: 5, animations: 0 }, calls: opening.calls });
+  }, { width: 390, height: 844 });
+}, 30_000);
+
+it("tries a failed preview once per newest row or visit", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountLeanThread(page, basePath, { sparse: true, previewFailure: true });
+    await page.waitForFunction(() => window.__previewCalls.length === 1);
+    for (const revision of [101, 102, 103]) {
+      await page.evaluate((revision) => window.__updateSparse(100, revision), revision);
+      await page.locator(".thread-activity-run-preview")
+        .getByText(`Updated activity ${revision}`, { exact: true }).first().waitFor();
+    }
+    expect(await page.evaluate(() => window.__previewCalls.length)).toBe(1);
+
+    await page.evaluate(() => window.__updateSparse(104, 104));
+    await page.waitForFunction(() => window.__previewCalls.length === 2);
+    await page.evaluate(() => {
+      window.__leanRail.dispose();
+      document.querySelector("#agent-rail").replaceChildren();
+      window.__leanRail = window.__mountLeanRail();
+    });
+    await page.waitForFunction(() => window.__previewCalls.length === 3);
   }, { width: 390, height: 844 });
 }, 30_000);

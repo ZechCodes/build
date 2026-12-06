@@ -1,8 +1,8 @@
 //! Authenticated metadata reads use the shared bounded SQL executor.
 use super::{AppState, DeferredWork};
 use crate::api::v1::secrets::{
-    guard_management_request, AuditPage, AuditParams, AuditRequest, ListParams,
-    ManagementAuditParams, MetadataPage, ScopedRequest,
+    require_management, AuditPage, AuditParams, AuditRequest, ListParams, ManagementAuditParams,
+    MetadataPage, ScopedRequest,
 };
 use crate::api::v1::{answer, Answer};
 use crate::api::{self, ApiError};
@@ -220,9 +220,9 @@ impl SecretReadService {
         let _lease = self.admit()?;
         let method = payload["method"].as_str().unwrap_or("");
         let params = api::v1::normalize_read_params(method, &payload["params"])?;
-        guard_management_request(method, &params)?;
         let query = SecretQuery::parse(method, &params)?;
         if matches!(&query, SecretQuery::Audit(ScopedRequest::Management(_))) {
+            require_management()?;
             authorize_management_device(sender, device)?;
         }
         let connection = connection.ok_or_else(|| ApiError::unavailable("secret_unavailable"))?;

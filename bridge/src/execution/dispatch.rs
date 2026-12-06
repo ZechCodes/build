@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 use super::SessionSender;
+use crate::api::{v1::secrets, ApiError};
 use crate::timing::{FrameClock, FrameTimer, Priority, QueuedFrame, WaitTimer};
 use crate::transport::{Frame, CLOSE_FRAME_TYPE, SENDER_DEVICE};
 
@@ -29,6 +30,17 @@ pub(crate) fn has_task_secret_write_fields(params: &Value) -> bool {
     ]
     .iter()
     .any(|field| params.get(field).is_some())
+}
+
+fn guard_management_request(method: &str, params: &Value) -> Result<(), ApiError> {
+    let scope = &params["scope"];
+    if matches!(method, "secrets.audit" | "secrets.revoke")
+        && scope.is_object()
+        && secrets::management_selector(scope)
+    {
+        secrets::require_management()?;
+    }
+    Ok(())
 }
 
 /// A frame's dispatcher and the clock shared by its queue and app-lock phases.
@@ -779,9 +791,7 @@ impl Dispatcher {
         if !sender.method_is_live(method) {
             return;
         }
-        if let Err(error) =
-            crate::api::v1::secrets::guard_management_request(method, &frame.payload["params"])
-        {
+        if let Err(error) = guard_management_request(method, &frame.payload["params"]) {
             sender.push_reply(error.into_reply(frame.payload["id"].clone()));
             return;
         }

@@ -14840,7 +14840,7 @@
         "x-build-method": "secrets.audit",
         "x-build-contract": {
           "source": "bridge/src/api/v1/secrets.rs",
-          "params": "AuditParams",
+          "params": "AuditRequest",
           "result": "AuditPage",
           "fixture": "fixtures/api/v1/secrets.audit.json"
         },
@@ -15288,8 +15288,8 @@
         "x-build-method": "secrets.revoke",
         "x-build-contract": {
           "source": "bridge/src/api/v1/secrets.rs",
-          "params": "RevokeParams",
-          "result": "SecretMetadata",
+          "params": "RevokeRequest",
+          "result": "RevokeReply",
           "fixture": "fixtures/api/v1/secrets.revoke.json"
         },
         "x-build-request-max-bytes": 1048576,

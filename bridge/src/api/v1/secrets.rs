@@ -162,7 +162,8 @@ where
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let params = serde_json::Value::deserialize(deserializer)?;
-        if management_selector(&params) {
+        let scope = &params["scope"];
+        if scope.is_object() && management_selector(scope) {
             serde_json::from_value(params)
                 .map(Self::Management)
                 .map_err(|_| serde::de::Error::custom("secret_invalid"))
@@ -210,18 +211,15 @@ pub(crate) enum RevokeReply {
     Management(ManagementRevokeReceipt),
 }
 
-fn management_selector(params: &serde_json::Value) -> bool {
-    params["scope"].get("kind").is_some()
+#[derive(Deserialize)]
+struct ManagementSelector {
+    // A present tag opts in even when the selector will fail typed validation.
+    #[serde(rename = "kind")]
+    _kind: serde::de::IgnoredAny,
 }
 
-pub(crate) fn guard_management_request(
-    method: &str,
-    params: &serde_json::Value,
-) -> Result<(), ApiError> {
-    if matches!(method, "secrets.audit" | "secrets.revoke") && management_selector(params) {
-        require_management()?;
-    }
-    Ok(())
+pub(crate) fn management_selector<'de>(scope: impl serde::Deserializer<'de>) -> bool {
+    ManagementSelector::deserialize(scope).is_ok()
 }
 
 pub(crate) fn require_management() -> Result<(), ApiError> {

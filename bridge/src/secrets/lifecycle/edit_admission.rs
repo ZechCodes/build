@@ -5,12 +5,12 @@ use crate::secrets::clock::ClockState;
 use crate::secrets::edit::{
     next_revision, EditIntent, EditMaterial, EditReply, EditRequest, ReceiptIntent,
 };
-use crate::secrets::upload::{EditContext, EditExpiry, SealedUploadOpener};
+use crate::secrets::upload::{EditContext, EditDestination, EditExpiry, SealedUploadOpener};
 use crate::secrets::{Result, SecretError, SecretValue};
 use crate::store::secrets::management::{
     edit::{
-        authorize_edit_recipients, edit_highwater, edit_source, require_edit_source_active,
-        same_grant,
+        authorize_edit_recipients, edit_highwater, edit_source, move_grant,
+        require_edit_source_active, same_grant,
         settlement::{self, EditSettlement},
     },
     ManagementTarget,
@@ -178,9 +178,7 @@ impl SecretService {
     }
 
     fn finish_edit(&self, result: EditSettlement) -> EditReply {
-        self.inner
-            .writer
-            .publish_secret_changes(result.change.as_slice());
+        self.inner.writer.publish_secret_changes(&result.changes);
         result.reply
     }
 
@@ -256,10 +254,24 @@ impl ApplyAttempt<'_> {
             .writer
             .secret_version_context(&context.secret_id)?;
         version.expires_at = context.expiry.resolve(checked.source.current.expires_at);
+        let material_version = if same_grant(&context.source, &context.destination) {
+            next_revision(context.expected_revision)?
+        } else {
+            let EditDestination::Set { grant } = &context.destination else {
+                return Err(SecretError::Invalid);
+            };
+            let now = self
+                .service
+                .state()
+                .edit_observation(checked.now)?
+                .effective_now;
+            version = move_grant::successor_context(version, context, grant, now)?;
+            1
+        };
         self.service.prepare_version_with_job(
             (&context.secret_id, context.expected_revision),
             version,
-            next_revision(context.expected_revision)?,
+            material_version,
             replacement,
             permit,
             File::sync_all,
@@ -272,13 +284,13 @@ impl ApplyAttempt<'_> {
                 ApplyGate::Replay(reply) => Ok(PublishGate::Replay(EditSettlement::replay(reply))),
                 ApplyGate::New(checked) => Ok(PublishGate::Proceed(checked)),
             },
-            |tx, checked, physical| {
-                settlement::rotate(
+            |tx, checked, prepared| {
+                settlement::apply(
                     tx,
                     self.context,
                     &checked.source,
                     self.digest.as_ref(),
-                    physical,
+                    prepared,
                     checked.now,
                 )
             },
@@ -331,14 +343,6 @@ impl ApplyAttempt<'_> {
         settlement::replay_apply(tx, self.context, self.digest.as_ref(), now)
     }
 
-    fn accepts_rescope(&self) -> bool {
-        #[cfg(test)]
-        if self.admission.writer.is_some() {
-            return true;
-        }
-        false
-    }
-
     fn check(
         &self,
         tx: &Transaction<'_>,
@@ -376,9 +380,6 @@ impl ApplyAttempt<'_> {
         }
         phase.validate_deadline(context.expiry, observation.now, observation.rollback)?;
         authorize_edit_recipients(tx, context)?;
-        if !same_grant(&context.source, &context.destination) && !self.accepts_rescope() {
-            return Err(SecretError::Invalid);
-        }
         Ok(ApplyGate::New(Box::new(CheckedApply {
             source,
             now: observation.effective_now,

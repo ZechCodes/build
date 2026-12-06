@@ -88,6 +88,8 @@ pub enum EditReply {
     Accepted {
         revision: i64,
         expires_at: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        successor: Option<EditSuccessor>,
     },
     Abandoned {
         revision: i64,
@@ -95,6 +97,13 @@ pub enum EditReply {
     OutcomeUnavailable {
         revision: i64,
     },
+}
+
+#[derive(Serialize)]
+pub struct EditSuccessor {
+    pub(crate) secret_id: String,
+    pub(crate) revision: i64,
+    pub(crate) expires_at: Option<i64>,
 }
 
 impl EditRequest {

@@ -30,7 +30,7 @@ pub(crate) fn publish_secret_version_in<T>(
     prepared: &SelectedVersion,
     source: &VersionSource,
     check_expiry: impl FnOnce(&Transaction<'_>) -> Result<Option<i64>>,
-    publish: impl FnOnce(&Transaction<'_>, &str) -> Result<T>,
+    publish: impl FnOnce(&Transaction<'_>, &SelectedVersion) -> Result<T>,
 ) -> Result<VersionPublication<T>> {
     let current = VersionSource::load(tx, &source.status.id)?;
     if &current != source {
@@ -40,7 +40,7 @@ pub(crate) fn publish_secret_version_in<T>(
         let retired = retire_in(tx, &source.status, source.origin, now, "expired")?;
         return Ok(VersionPublication::Expired(retired));
     }
-    let result = publish(tx, &prepared.physical_id)?;
+    let result = publish(tx, prepared)?;
     let committed = selected_version(tx, &prepared.context.id)?;
     if committed.as_ref() != Some(prepared) || !is_live(tx, &prepared.context.id)? {
         return Err(SecretError::Conflict);

@@ -297,6 +297,7 @@ fn assert_task_cleanup_restarted(
     unlink: BlockedUnlink,
     retired: &str,
     successor: &str,
+    destination: &SecretCaller,
 ) {
     unlink.restore_ciphertext();
     let f = f.restart(|_| {});

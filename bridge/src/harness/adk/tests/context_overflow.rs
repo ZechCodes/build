@@ -4,18 +4,12 @@ use super::*;
 const OVERFLOW: &str = r#"{"type":"assistant","error":"invalid_request","message":{"model":"<synthetic>","content":[{"type":"text","text":"Prompt is too long"}]}}"#;
 const FAILED_RESULT: &str = r#"{"type":"result","subtype":"success","is_error":true,"duration_ms":40,"result":"Prompt is too long"}"#;
 
-const CLAUDE_SIGN_IN: &str = "Claude Code could not sign in on this machine. Run `claude auth login` in a terminal on this machine, then send your message again.";
+const CLAUDE_SIGN_IN: &str = "Claude Code could not sign in on the computer running this agent. If you use an API key or token, replace it there. Otherwise, run `claude auth login` in a terminal on that computer. Then send your message again.";
 const AUTH_REFUSAL: &str = "Failed to authenticate: API key sk-ant-fixture-only was rejected";
 
 #[test]
 fn sign_in_failure_from_claude_assistant_replaces_provider_text() {
-    let assistant = json!({
-        "type": "assistant",
-        "error": "authentication_failed",
-        "message": {"content": [{"type": "text", "text": AUTH_REFUSAL}]},
-    });
-    let result = json!({"type": "result", "subtype": "success", "is_error": true});
-    let reports = claude_failure_reports(Some(assistant), result, CLAUDE_SIGN_IN);
+    let reports = claude_failure_reports("authentication_failed", CLAUDE_SIGN_IN);
     assert_eq!(
         reports.len(),
         1,
@@ -24,36 +18,24 @@ fn sign_in_failure_from_claude_assistant_replaces_provider_text() {
 }
 
 #[test]
-fn sign_in_failure_from_claude_result_uses_its_structured_code() {
-    claude_failure_reports(
-        None,
-        json!({"type": "result", "subtype": "success", "is_error": true,
-            "error": "authentication_failed", "result": AUTH_REFUSAL}),
-        CLAUDE_SIGN_IN,
-    );
-}
-
-#[test]
 fn sign_in_failure_prose_with_unknown_claude_code_is_still_sanitized() {
-    claude_failure_reports(
-        None,
-        json!({"type": "result", "subtype": "success", "is_error": true,
-            "error": "unknown_error", "result": AUTH_REFUSAL}),
-        "Failed to authenticate [REDACTED]",
-    );
+    claude_failure_reports("unknown_error", "Failed to authenticate [REDACTED]");
 }
 
-fn claude_failure_reports(
-    assistant: Option<Value>,
-    result: Value,
-    expected: &str,
-) -> Vec<ActivityReport> {
+fn claude_failure_reports(code: &str, expected: &str) -> Vec<ActivityReport> {
     let (mut reader, mut activity) = reader_and_what_it_reports();
     reader.read_line(INIT);
     reader.state.lock().unwrap().open_turn();
-    if let Some(assistant) = assistant {
-        reader.read_line(&assistant.to_string());
-    }
+    let assistant = json!({
+        "type": "assistant",
+        "error": code,
+        "message": {"content": [{"type": "text", "text": AUTH_REFUSAL}]},
+    });
+    let result = json!({
+        "type": "result", "subtype": "success", "is_error": true,
+        "api_error_status": 401, "result": AUTH_REFUSAL,
+    });
+    reader.read_line(&assistant.to_string());
     reader.read_line(&result.to_string());
     let reports = reports_already_sent(&mut activity);
     let failures: Vec<_> = reports

@@ -59,7 +59,7 @@ impl NotificationError {
     pub(super) fn sign_in_failure_summary(&self) -> Option<&'static str> {
         match self.code()? {
             "unauthorized" => Some(
-                "Codex could not sign in on this machine. Run `codex login` in a terminal on this machine, then send your message again.",
+                "Codex could not sign in on the computer running this agent. If you use an API key or token, replace it there. Otherwise, run `codex login` in a terminal on that computer. Then send your message again.",
             ),
             _ => None,
         }

@@ -1504,7 +1504,7 @@ fn provider_failure(turn_id: &str, code: Value, message: &str) -> SessionEvent {
     SessionEvent::ObservedError(error)
 }
 
-const CODEX_SIGN_IN: &str = "Codex could not sign in on this machine. Run `codex login` in a terminal on this machine, then send your message again.";
+const CODEX_SIGN_IN: &str = "Codex could not sign in on the computer running this agent. If you use an API key or token, replace it there. Otherwise, run `codex login` in a terminal on that computer. Then send your message again.";
 const CODEX_AUTH_REFUSAL: &str = "Failed to authenticate: API key sk-fixture-only was rejected";
 
 #[test]

@@ -21,6 +21,22 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 use tokio::sync::watch;
 
+const SIGN_IN_FAILURE: &str = "Claude Code could not sign in on the computer running this agent. If you use an API key or token, replace it there. Otherwise, run `claude auth login` in a terminal on that computer. Then send your message again.";
+
+enum AssistantError {
+    SignIn,
+    Other(String),
+}
+
+impl AssistantError {
+    fn into_summary(self) -> String {
+        match self {
+            Self::SignIn => SIGN_IN_FAILURE.to_owned(),
+            Self::Other(summary) => summary,
+        }
+    }
+}
+
 pub(super) struct ProtocolReader {
     pub(super) state: Arc<Mutex<ProtocolState>>,
     status_updates: watch::Sender<SessionStatusSnapshot>,
@@ -36,7 +52,7 @@ pub(super) struct ProtocolReader {
     compaction_active: bool,
     /// Synthetic request errors sometimes carry the only useful explanation;
     /// the following result can say only subtype=success, is_error=true.
-    assistant_error: Option<String>,
+    assistant_error: Option<AssistantError>,
     /// The child this reader is reading, for the one thing a reader may do
     /// to it: end it when its `init` line says it is running a model Build
     /// did not ask for. `None` for a reader driven from a recording.
@@ -98,10 +114,13 @@ impl ProtocolReader {
         publish_status(&self.status_updates, status);
     }
 
-    pub(super) fn end_stream(&self) {
+    pub(super) fn end_stream(&mut self) {
         // A child that goes before its turn's result still ended that turn at
         // the limit, when the limit was what it last reported (task #58).
         self.conclude_usage_limit();
+        if matches!(self.assistant_error.take(), Some(AssistantError::SignIn)) {
+            self.report_sign_in_failure_on_exit();
+        }
         let changed = {
             let mut state = self.state.lock().unwrap();
             // A session that has ended runs no version.
@@ -109,6 +128,34 @@ impl ProtocolReader {
             state.surfaces.mark_retained_checklist_stale()
         };
         self.bump_revision_when(changed);
+    }
+
+    fn report_sign_in_failure_on_exit(&self) {
+        let operation_id = {
+            let mut state = self.state.lock().unwrap();
+            if state.closed
+                || state
+                    .pending_interrupt
+                    .as_ref()
+                    .is_some_and(|pending| pending.acked)
+            {
+                return;
+            }
+            state.reported_error = Some(SIGN_IN_FAILURE.to_owned());
+            if !state.turn_open {
+                return;
+            }
+            state.turn_open = false;
+            state.operation_id.take()
+        };
+        self.report(
+            AgentActivity::TurnFailed {
+                summary: SIGN_IN_FAILURE.to_owned(),
+                operation_id,
+                episode_id: None,
+            },
+            None,
+        );
     }
 
     /// The turn is over: if the harness marked a message of it as a usage
@@ -172,17 +219,20 @@ impl ProtocolReader {
     ///
     /// Every error is logged with the agent it happened to, so the next one is
     /// diagnosable from bridge.log whatever it turns out to be.
-    fn read_assistant_error(&mut self, event: &Value, sign_in_summary: Option<&str>) {
+    fn read_assistant_error(&mut self, event: &Value, sign_in_failure: bool) {
         let Some(error) = event["error"].as_str() else {
             self.assistant_error = None;
             self.state.lock().unwrap().limit_said_last = None;
             return;
         };
         let said = assistant_text(&event["message"]);
-        self.assistant_error =
-            Some(sign_in_summary.map(str::to_owned).unwrap_or_else(|| {
-                crate::harness::codex_app_server::sanitize_provider_error(&said)
-            }));
+        self.assistant_error = Some(if sign_in_failure {
+            AssistantError::SignIn
+        } else {
+            AssistantError::Other(crate::harness::codex_app_server::sanitize_provider_error(
+                &said,
+            ))
+        });
         let agent = {
             let mut state = self.state.lock().unwrap();
             state.limit_said_last = (error == "rate_limit")
@@ -667,14 +717,9 @@ impl ProtocolReader {
         }
         let turn_ended = was_open && !state.turn_open;
         if failed && !interrupted {
-            let summary = sign_in_failure_summary(event)
-                .map(str::to_owned)
-                .or(said)
-                .unwrap_or_else(|| {
-                    crate::harness::codex_app_server::sanitize_provider_error(&result_error_text(
-                        event,
-                    ))
-                });
+            let summary = said.map(AssistantError::into_summary).unwrap_or_else(|| {
+                crate::harness::codex_app_server::sanitize_provider_error(&result_error_text(event))
+            });
             state.reported_error = Some(summary.clone());
             // Usage limits have their own reset/attention contract. An old
             // limit does not suppress a different failure on a later turn.
@@ -705,18 +750,18 @@ impl ProtocolReader {
         self.open_reported_turn(event, voice);
         let parent_call_id = event["parent_tool_use_id"].as_str();
         if voice == Voice::Assistant {
-            let sign_in_summary = sign_in_failure_summary(event);
+            let sign_in_failure = event["error"].as_str() == Some("authentication_failed");
             if parent_call_id.is_none() {
                 self.remember_context(&event["message"]["usage"]);
                 // A SUBAGENT's error is that subagent's own trouble to report;
                 // the session's usage is the parent's.
-                self.read_assistant_error(event, sign_in_summary);
+                self.read_assistant_error(event, sign_in_failure);
                 if is_model_response(event) {
                     self.record_successful_response();
                 }
             }
             // The failure card carries the sign-in guidance once the turn ends.
-            if sign_in_summary.is_some() {
+            if sign_in_failure {
                 return;
             }
             if let Some(call_id) = parent_call_id {
@@ -942,15 +987,6 @@ fn is_model_response(event: &Value) -> bool {
         && event["message"]["isApiErrorMessage"] != true
         && event["message"]["model"] != "<synthetic>"
         && has_turn_activity(event, Voice::Assistant)
-}
-
-fn sign_in_failure_summary(event: &Value) -> Option<&'static str> {
-    match event["error"].as_str()? {
-        "authentication_failed" => Some(
-            "Claude Code could not sign in on this machine. Run `claude auth login` in a terminal on this machine, then send your message again.",
-        ),
-        _ => None,
-    }
 }
 
 /// Every text block of one message, in order: what a message the CLI wrote

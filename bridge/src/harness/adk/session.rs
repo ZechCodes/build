@@ -642,8 +642,7 @@ impl AgentSession for AdkSession {
         }
     }
 
-    /// The last error this session was TOLD — a result line that carried one,
-    /// or failing that the last thing the child said on stderr.
+    /// The latest reported failure, with the last stderr line as a fallback.
     ///
     /// Reported, never scraped: there is no screen here, and the sweep that
     /// explains a crash asks the tab's screen first and this second. A

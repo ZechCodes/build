@@ -150,7 +150,7 @@ impl Fixture {
         }
     }
     pub(super) fn secret(&self, grant: GrantScope, ttl: Option<i64>) -> SecretRecord {
-        self.secret_named(grant, ttl, "SYNTHETIC_TOKEN")
+        self.secret_named(grant, ttl, "SYNTHETIC_TOKEN", "synthetic-user")
     }
 
     pub(super) fn secret_named(
@@ -158,11 +158,12 @@ impl Fixture {
         grant: GrantScope,
         ttl: Option<i64>,
         name: &str,
+        creator: &str,
     ) -> SecretRecord {
         let context = SecretContext {
             id: format!("sec_{}", uuid::Uuid::new_v4()),
             device_id: self.caller.device_id.clone(),
-            creator: "synthetic-user".into(),
+            creator: creator.into(),
             name: name.into(),
             ttl_seconds: ttl,
             grant,

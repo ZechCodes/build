@@ -309,9 +309,14 @@ fn environment_badge(fixture: &Fixture, id: &str) -> Value {
 fn effective_inventory_shadow_expires_when_wall_time_is_frozen() {
     let fixture = Fixture::new();
     let caller = &fixture.caller;
-    let shared = fixture.secret(environment_grant(), None);
+    let shared = fixture.secret_named(environment_grant(), None, "SYNTHETIC_TOKEN", "device_user");
     let shared = shared.context.id.as_str();
-    let permanent = fixture.secret_named(project_grant(caller), None, "SYNTHETIC_OTHER");
+    let permanent = fixture.secret_named(
+        project_grant(caller),
+        None,
+        "SYNTHETIC_OTHER",
+        "device_user",
+    );
     let permanent = permanent.context.id.as_str();
     assert_parity(&fixture, caller, &[shared, permanent], &[shared, permanent]);
     assert_eq!(environment_badge(&fixture, shared), false);
@@ -347,7 +352,7 @@ fn effective_inventory_shadow_expires_when_wall_time_is_frozen() {
 fn effective_inventory_task_grant_shadows_environment_even_with_partial_coverage() {
     let fixture = Fixture::new();
     let caller = &fixture.caller;
-    let shared = fixture.secret_named(environment_grant(), None, "SYNTHETIC_TASK");
+    let shared = fixture.secret_named(environment_grant(), None, "SYNTHETIC_TASK", "device_user");
     let shared = shared.context.id.as_str();
     let task = fixture
         .store
@@ -385,7 +390,7 @@ fn effective_inventory_task_grant_shadows_environment_even_with_partial_coverage
 fn effective_inventory_fences_environment_and_archived_project() {
     let fixture = Fixture::new();
     let caller = &fixture.caller;
-    let shared = fixture.secret(environment_grant(), None);
+    let shared = fixture.secret_named(environment_grant(), None, "SYNTHETIC_TOKEN", "device_user");
     let shared = shared.context.id.as_str();
     fixture
         .store
@@ -429,8 +434,13 @@ fn effective_inventory_fences_environment_and_archived_project() {
 fn effective_inventory_partial_and_exact_pages_keep_their_coverage() {
     let fixture = Fixture::new();
     let caller = &fixture.caller;
-    let shared = fixture.secret(environment_grant(), None);
-    let local = fixture.secret_named(project_grant(caller), None, "SYNTHETIC_OTHER");
+    let shared = fixture.secret_named(environment_grant(), None, "SYNTHETIC_TOKEN", "device_user");
+    let local = fixture.secret_named(
+        project_grant(caller),
+        None,
+        "SYNTHETIC_OTHER",
+        "device_user",
+    );
     let mut request = selection(caller);
     request["include_environment"] = json!(false);
     let result = page(&fixture, request.clone()).unwrap();
@@ -462,7 +472,7 @@ fn effective_inventory_refuses_an_unavailable_vault_key() {
 fn effective_inventory_observes_clock_rollback_without_writing_highwater() {
     let fixture = Fixture::new();
     let caller = &fixture.caller;
-    let shared = fixture.secret(environment_grant(), None);
+    let shared = fixture.secret_named(environment_grant(), None, "SYNTHETIC_TOKEN", "device_user");
     let local = fixture.secret(project_grant(caller), Some(10));
     fixture.set_time(1005, 5);
     let result = page(&fixture, selection(caller)).unwrap();

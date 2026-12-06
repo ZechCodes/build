@@ -272,3 +272,15 @@ fn edit_codec_refuses_malformed_frame_padding_and_ciphertext() {
         ));
     }
 }
+
+#[test]
+fn edit_codec_refuses_replacement_when_both_contexts_request_keep() {
+    let mut body = edit_envelope();
+    body["context"]["value_mode"] = json!("keep");
+    let expected = serde_json::from_value(body["context"].clone()).unwrap();
+    let sealed = sealed_plain(&padded(&body));
+    assert!(matches!(
+        opener().open_edit(&sealed, &expected),
+        Err(SecretError::Invalid)
+    ));
+}

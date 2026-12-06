@@ -1061,6 +1061,7 @@ mod tests {
     mod discovery;
     mod project_unread;
     mod subscriptions;
+    mod secret_edit;
     mod task_secret_guard;
 
     use super::*;

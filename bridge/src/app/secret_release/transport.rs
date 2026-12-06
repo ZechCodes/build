@@ -112,7 +112,7 @@ pub(super) async fn serve(listener: UnixListener, plane: Arc<Plane>) {
 }
 
 #[cfg(test)]
-async fn handle(stream: UnixStream, plane: Arc<Plane>) {
+pub(super) async fn handle(stream: UnixStream, plane: Arc<Plane>) {
     if let Ok(permit) = plane.connections.clone().try_acquire_owned() {
         handle_admitted(stream, plane, permit).await;
     }

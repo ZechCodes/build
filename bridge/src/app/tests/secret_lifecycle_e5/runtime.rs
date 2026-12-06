@@ -22,15 +22,15 @@ fn e5_runtime_audited_release_can_finish_after_move_with_frozen_delivery() {
         !writer.is_finished(),
         "move committed while the client was stalled"
     );
-    assert_cli_denied(&a, &id, "secret_revoked");
-    b.denied(&id, "secret_unavailable");
-    assert_cli_value(&b, &successor);
-    hooks::assert_last_audit(&f, &b, &successor, "released");
-
     let mut delivered = Vec::new();
     stalled.read_to_end(&mut delivered).unwrap();
     f.runtime.block_on(writer).unwrap();
     assert_eq!(delivered, original);
+
+    assert_cli_denied(&a, &id, "secret_revoked");
+    b.denied(&id, "secret_unavailable");
+    assert_cli_value(&b, &successor);
+    hooks::assert_last_audit(&f, &b, &successor, "released");
     assert_frozen_delivery(&f, &operation, &before, &id, &successor, &a);
 }
 
@@ -169,20 +169,21 @@ fn e5_runtime_stage_clients_are_bounded_and_leave_a_release_slot() {
     let b = f.worker(&a.caller.owner_id);
     let (grant, scope) = f.project_scope();
     let id = f.attach(&a, grant);
-    let mut stages = [&a, &b, &a].map(|session| {
-        let mut stage = begin_stage(session);
-        assert_eq!(read_header(&mut stage), json!({"ok":true,"status":"ready"}));
-        stage
-    });
+    let stages = [&a, &b, &a].map(begin_stage);
     assert_stage_socket_full(&b);
     f.rotate(&id, &scope);
     assert_eq!(b.get(&id).unwrap(), EDITED);
     hooks::assert_last_audit(&f, &b, &id, "released");
 
-    let stage = &mut stages[0];
+    for mut stage in stages {
+        // End input and wait for the handler to give back its slot.
+        let _ = stage.get_mut().shutdown(std::net::Shutdown::Write);
+        std::io::copy(&mut stage, &mut std::io::sink()).unwrap();
+    }
+    let mut stage = begin_stage(&a);
     stage.get_mut().write_all(ORIGINAL).unwrap();
     stage.get_mut().shutdown(std::net::Shutdown::Write).unwrap();
-    let reply = read_header(stage);
+    let reply = read_header(&mut stage);
     assert_eq!(reply["status"], "staged");
     let staged_id = reply["secret"]["secret_id"].as_str().unwrap();
     assert!(!reply
@@ -201,7 +202,9 @@ fn begin_stage(session: &Session) -> BufReader<UnixStream> {
         "destination":{"target":"new_body","draft_id":Uuid::new_v4().to_string()},
     });
     writeln!(stream, "{frame}").unwrap();
-    BufReader::new(stream)
+    let mut stage = BufReader::new(stream);
+    assert_eq!(read_header(&mut stage), json!({"ok":true,"status":"ready"}));
+    stage
 }
 
 fn assert_stage_socket_full(session: &Session) {

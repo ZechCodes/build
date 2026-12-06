@@ -68,14 +68,15 @@ refuses the release. A release already committed may finish after revocation;
 a later release cannot pass its tombstone.
 
 Audit contains resolved metadata IDs, caller/generation/session incarnation,
-a bridge-generated audit request UUID, time and outcome. Unknown and wrong-scope
-targets use the fixed `unavailable` sentinel; neither their supplied secret IDs
-nor client request IDs enter audit. Known targets and summary keys come only
-from the authorized stored record. It contains no values, value hashes, command arguments or
-child output. Authorized releases remain individually attributable. Authenticated denials
-coalesce per resolved caller/session, target and outcome in one-minute windows,
-with first/last timestamps and a saturating attempt count. Unknown and wrong-scope
-targets share the same fixed sentinel group. At most 4,096 denial groups are
+a bridge-generated audit request UUID, time and outcome. Denials for unknown
+targets, wrong-scope targets and authenticated callers in archived projects use
+the fixed `unavailable` sentinel. Audit omits the supplied secret IDs for those
+denials and omits client request IDs for every attempt. Known targets and
+summary keys come only from the authorized stored record. It contains no
+values, value hashes, command arguments or child output. Authorized releases
+remain individually attributable. Authenticated denials coalesce per resolved
+caller/session, target and outcome in one-minute windows, with first/last
+timestamps and a saturating attempt count. At most 4,096 denial groups are
 retained; insertion evicts the oldest denial group, preserving release rows and
 per-secret totals. Internal bounded keyset readers support per-secret and
 indexed per-caller audit pages, including `unavailable` targets. These readers

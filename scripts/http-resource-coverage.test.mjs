@@ -330,7 +330,7 @@ const stagedConsumerExclusions = {
 const sourceFingerprintParts = {
   // #1099: Environment-selector list/revoke/audit use the existing mapped secrets resources; Add only navigates.
   // #1111: omit unusable audit timestamps; existing secret RPC methods/selectors unchanged.
-  "core/environmentSettingsSecrets.js": ["46e4bada", "dfea17ff", "618ff8b2", "70c407c0", "0dd79c3d", "463c0dee", "2048677c", "4921b029"],
+  "core/environmentSettingsSecrets.js": ["c12b4c93", "12f193c3", "30684f59", "a5c33ab5", "facab38f", "8d6ee9ee", "2db062b0", "e503c68c"],
   // #1098: reviewed badge-only edits in theme, settings rows, and creation
   // progress. Cached identity/paint changed; RPC calls, methods, dynamic sites,
   // metadata exemptions, and assignment edges to dispatch are unchanged.
@@ -346,7 +346,7 @@ const sourceFingerprintParts = {
   "core/archivedProjectView.js": ["3752fb0a", "1bd74b83", "477027f9", "0caa3694", "75e564ba", "74d7a7f2", "668502e2", "c6f97911"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
-  "sheets/environmentSettings.js": ["67bcc50d", "30bdcebe", "af861ef6", "64c49808", "5bdd3c7a", "7630f579", "058605e3", "bb749717"],
+  "sheets/environmentSettings.js": ["25fc9e6b", "ca5b611b", "f8616784", "7d1cd1b4", "9aba49b1", "60c1f218", "d45f1d13", "38e08f70"],
   "sheets/projectGeneral.js": ["5671150f", "5f75094d", "5a588139", "b8302eac", "293c778e", "c1dae8ec", "a2f3fdd0", "ec2d0d40"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
@@ -481,7 +481,10 @@ const sourceFingerprintParts = {
   // #1108 re-review: atomic acknowledged writes and strict snapshot validation; secrets.list dispatch unchanged.
   "core/secretMetadataCache.js": ["3d8c9c1f", "d80b8938", "b26efb8d", "984e4a9c", "6f678198", "e7d4253f", "db3286bb", "56c2c0d4"],
   "core/secretManagementSupport.js": ["eac2ffbc", "c7c50c15", "5d491126", "baf5bed3", "b10deb00", "d72ccd6c", "d231f7f4", "02e1ee07"],
-  "core/secretManagementCache.js": ["3d1c1e25", "21424672", "fc276f23", "7b34d83d", "a11a5843", "55359973", "feefa359", "a1ddd1fb"],
+  // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
+  "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
+  "core/secretInventoryPanel.js": ["6d79c3bb", "17bd4168", "a129e05e", "d4217258", "4d85d89b", "448a23d6", "e1f4b8cf", "679f5de0"],
+  "core/secretManagementCache.js": ["258e8a9a", "3c5752b3", "f2b966e4", "4cf8c900", "60c86d42", "33bd153c", "5d353e6d", "41ce90d5"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],

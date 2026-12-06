@@ -22,6 +22,7 @@ import { openEnvironmentSettings } from "../sheets/environmentSettings.js";
 import { projectNameHtml, renameProject } from "../sheets/projectGeneral.js";
 import { mountProjectAgentDefaults, projectAgentDefaultsHtml } from "./projectAgentDefaults.js";
 import { mountProjectLifecycle } from "./projectLifecycle.js";
+import { mountProjectSettingsInventory } from "./projectSettingsInventory.js";
 import { mountProjectSettingsSources } from "./projectSettingsSources.js";
 import "../styles/projectSettingsPage.css";
 import "../styles/projectSettingsSections.css";
@@ -57,9 +58,9 @@ function frameHtml(route, selected, { projectName, returnHash, content }) {
 
 // The page owns the layout and its scrollers, including any later section's
 // nested lists. The overlay is a sibling and is never part of this snapshot.
-function retainSettingsPage(host) {
+function retainSettingsPage(host, scrollRoot = host) {
   return retainMarkup(host, update => {
-    const scroll = [host, ...host.querySelectorAll("*")]
+    const scroll = [scrollRoot, ...scrollRoot.querySelectorAll("*")]
       .filter(node => node.scrollTop || node.scrollLeft)
       .map(node => [node, node.scrollLeft, node.scrollTop]);
     update();
@@ -142,22 +143,23 @@ function manageName(host, context, state, paint, current) {
   return rename;
 }
 
-function wireFrame(host, route, state, context, rename) {
+function wireFrame(host, route, state, rename, openEnvironment) {
   host.addEventListener("click", event => {
     const control = event.target.closest("a, button");
     if (!control) return;
     if (control.id === "psrename") void rename.save();
     if (control.matches("[data-settings-environment]")) {
-      openSettingsEnvironment(host, route, context, projectOf(state).environment_id, control);
+      openEnvironment(projectOf(state).environment_id, control);
     }
     followSettingsReturn(event, control, route);
   });
 }
 
-function openSettingsEnvironment(host, route, context, environmentId, trigger) {
+function openSettingsEnvironment(host, route, context, environmentId, trigger, onEdit) {
   openEnvironmentSettings(environmentId, {
     deviceId: context.deviceId,
     callRpc: context.rpc,
+    onEdit,
     onDismiss: () => {
       if (!host.isConnected || App.route !== route) return;
       if (trigger.isConnected) trigger.focus({ preventScroll: true });
@@ -194,6 +196,9 @@ function settingsRecords(state, paint) {
 }
 
 function sectionHtml(section, project, state, rename, lifecycle) {
+  if (section === "secrets") {
+    return `<div data-settings-inventory></div>${project ? "" : missingProjectHtml(state)}`;
+  }
   if (section === "sources") return '<div class="project-settings-sources" data-settings-sources></div>';
   if (!project) return missingProjectHtml(state);
   if (section === "general") return generalHtml(project, state, rename);
@@ -209,7 +214,7 @@ async function finishProjectDeletion(route, context) {
   catch (error) { notifyError("Project deleted, but refreshing the project list failed", error.message); }
 }
 
-export function renderProjectSettings(root, route, context) {
+export function renderProjectSettings(root, route, context, { onEdit } = {}) {
   root.className = "surface";
   root.innerHTML = '<div class="project-settings-frame" data-settings-frame></div><div data-settings-overlay></div>';
   const host = root.querySelector("[data-settings-frame]");
@@ -217,10 +222,11 @@ export function renderProjectSettings(root, route, context) {
   const retain = retainSettingsPage(host);
   const section = projectSettingsSection(route.section);
   const { projectId, deviceId } = route;
+  const openEnvironment = (environmentId, trigger) => openSettingsEnvironment(host, route, context, environmentId, trigger, onEdit);
   const origin = projectSettingsOrigin();
   const state = { deviceId, projectId, devices: App.devices, returnHash: origin === null ? defaultReturn(route) : origin || "#/inbox" };
   let active = true;
-  let defaults;
+  let defaults, inventory;
   const current = () => active && context.active();
   let sources;
   const projectRecord = () => records[0];
@@ -232,6 +238,7 @@ export function renderProjectSettings(root, route, context) {
     const projectName = project?.name || (state.projectRead ? projectId : "Project");
     retain(frameHtml(route, section, { projectName, returnHash: state.returnHash, content }));
     if (section === "agent-defaults") mountDefaults(project);
+    if (section === "secrets") mountInventory(project);
     sources?.paint(state.project, missingProjectHtml(state));
   };
   function mountDefaults(project) {
@@ -243,13 +250,32 @@ export function renderProjectSettings(root, route, context) {
     defaults ??= mountProjectAgentDefaults(host, { context, project, environments: () => state.environments, current });
     defaults.repaint();
   }
+  function mountInventory(project) {
+    if (!project) {
+      inventory?.dispose();
+      inventory = null;
+      return;
+    }
+    const target = host.querySelector("[data-settings-inventory]");
+    inventory ??= mountProjectSettingsInventory(target, {
+      context, projectId, overlay, onEdit, retain: retainSettingsPage(target, host),
+      current: () => current() && sameProjectSettings(App.route, route) && App.route.section === route.section,
+      project: () => projectOf(state),
+      ownerId: () => {
+        const row = state.boardProjects?.find(row => rowId(row) === projectId);
+        return projectOf(state)?.entity_id || row?.entity_id;
+      },
+      environments: () => state.environments,
+    });
+    inventory.repaint();
+  }
   const rename = manageName(host, context, state, paint, current);
   const lifecycle = section === "lifecycle" ? mountProjectLifecycle(host, overlay, {
     context, paint, current: () => current() && sameProjectSettings(App.route, route) && App.route.section === route.section,
     project: () => projectOf(state), support: () => state.support,
     onDeleted: () => finishProjectDeletion(route, context),
   }) : null;
-  wireFrame(host, route, state, context, rename);
+  wireFrame(host, route, state, rename, openEnvironment);
   paint();
   const records = settingsRecords(state, paint);
   if (section === "sources") {
@@ -257,7 +283,7 @@ export function renderProjectSettings(root, route, context) {
     sources = mountProjectSettingsSources(sourceHost, overlay, {
       state, callRpc: context.rpc, current, retain: retainSettingsPage(sourceHost),
       read: () => projectRecord().read(), refresh,
-      openEnvironment: (environmentId, trigger) => openSettingsEnvironment(host, route, context, environmentId, trigger),
+      openEnvironment,
     });
   }
   void Promise.all(records.map(record => record.whenPainted())).then(() => {
@@ -282,6 +308,7 @@ export function renderProjectSettings(root, route, context) {
     defaults?.dispose();
     lifecycle?.dispose();
     sources?.dispose();
+    inventory?.dispose();
     for (const record of records) record.dispose();
     rail.dispose();
     overlay.replaceChildren();

@@ -70,11 +70,12 @@ function sealReplacement(context, takeValue, key, seal) {
   if (context.value_mode === "keep") return {};
   const value = takeValue?.();
   if (!value || !key) throw new Error("secret_invalid");
-  return seal({ deviceTransportPublicKeyB64: key, context, value }).then(sealed_payload => ({ sealed_payload }));
+  const sealer = seal ?? sealSecretEdit;
+  return sealer({ deviceTransportPublicKeyB64: key, context, value }).then(sealed_payload => ({ sealed_payload }));
 }
 
 export function createSecretEditOperations({
-  deviceId, greeting, call, current, deviceTransportPublicKey, seal = sealSecretEdit,
+  deviceId, greeting, call, current, deviceTransportPublicKey, seal,
   claimEdit, readClaim, settleEdit, refreshSource,
 }) {
   async function rejected(error, mode, claim, opening) {

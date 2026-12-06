@@ -222,7 +222,8 @@ export async function captureLayout(page, name) {
 /** Load production ES modules in the browser itself. Vitest rewrites dynamic
  * import expressions in test callbacks, so page.evaluate must read these from
  * window rather than importing within its serialized callback. */
-export async function loadBrowserModules(page, modules, basePath = "/app/static/", { timeoutMs = 15_000 } = {}) {
+export async function loadBrowserModules(target, modules, basePath = "/app/static/", { timeoutMs = 15_000 } = {}) {
+  const page = target.page?.() ?? target;
   const names = Object.keys(modules);
   const paths = Object.values(modules);
   const entries = bundleEntries.get(page.context());
@@ -243,16 +244,16 @@ export async function loadBrowserModules(page, modules, basePath = "/app/static/
   page.on("response", badResponse);
   try {
     // A preceding load must not satisfy readiness for this module set.
-    await page.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
-    await page.addScriptTag({ type: "module", content: `
+    await target.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
+    await target.addScriptTag({ type: "module", content: `
       ${imports}
         .then((loaded) => { window.__layoutModules = Object.fromEntries(${JSON.stringify(names)}.map((name, index) => [name, loaded[index]])); })
         .catch((error) => { window.__layoutModuleError = String(error); });
     ` });
     // A full renderer graph needs its own bound, independent of field/action
     // timeouts when several browser suites compile modules on the same host.
-    await page.waitForFunction(() => window.__layoutModules || window.__layoutModuleError, null, { timeout: timeoutMs });
-    const error = await page.evaluate(() => window.__layoutModuleError);
+    await target.waitForFunction(() => window.__layoutModules || window.__layoutModuleError, null, { timeout: timeoutMs });
+    const error = await target.evaluate(() => window.__layoutModuleError);
     if (error) throw new Error(`${error}; network: ${(await Promise.all(failures)).join(" | ") || "no failed requests"}`);
   } finally {
     page.off("requestfailed", requestFailed);

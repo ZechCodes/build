@@ -137,7 +137,8 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
   const port = server.httpServer.address().port;
   const basePath = server.config.base;
   async function withPage(check, { width = 1180, height = 840, deviceScaleFactor = 1, hasTouch = false, ignoreHTTPSErrors = false } = {}) {
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor, hasTouch, ignoreHTTPSErrors });
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor, hasTouch, ignoreHTTPSErrors });
+    const page = await context.newPage();
     if (bundle) bundleEntries.set(page, bundle.entries);
     try {
       // Serve real Vite-transformed modules through the driver, without an HTTP

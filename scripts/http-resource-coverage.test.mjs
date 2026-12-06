@@ -307,6 +307,16 @@ const metadataUses = {
 // Staged consumers remain real methods. Exclude only an audited occurrence
 // until its bridge wire/HTTP owner lands; mapped methods must retire the entry.
 const stagedConsumerExclusions = {
+  "core/secretEditOperations.js": [
+    {
+      use: ["secrets.edit","const method = [\"secrets.edit\"] ; const definitive","62a2920a1a6f8f2ce0cf3a0d3aed388ffd7fb5fa36e6d1008e821b5604c924f0"],
+      reason: "#1336 checks the exact management capability before the edit or receipt call. #1338 owns the public HTTP resource.",
+    },
+    {
+      use: ["secrets.edit","await call ( [\"secrets.edit\"] , params ,","d3f1cd3e42ed5903fcfbe51b2c1d2e2dd17eff5634bf7c2abe986eabda0e306b"],
+      reason: "#1336 routes negotiated apply and writer-backed receipt recovery through the same consumer. #1338 owns the public HTTP resource.",
+    },
+  ],
   "core/secretManagementCache.js": [{
     use: ["secrets.inventory","await call ( [\"secrets.inventory\"] , query ,","4059e810ba8d9b276b7eb8b00783cd1bbd4dcb593807e437e3c248bc962f66f9"],
     reason: "#1333 reads this only with negotiated management support. The settings wire-registration card owns the public HTTP resource.",
@@ -346,7 +356,7 @@ const sourceFingerprintParts = {
   "core/archivedProjectView.js": ["3752fb0a", "1bd74b83", "477027f9", "0caa3694", "75e564ba", "74d7a7f2", "668502e2", "c6f97911"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
-  "sheets/environmentSettings.js": ["25fc9e6b", "ca5b611b", "f8616784", "7d1cd1b4", "9aba49b1", "60c1f218", "d45f1d13", "38e08f70"],
+  "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
   "sheets/projectGeneral.js": ["5671150f", "5f75094d", "5a588139", "b8302eac", "293c778e", "c1dae8ec", "a2f3fdd0", "ec2d0d40"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
@@ -411,7 +421,7 @@ const sourceFingerprintParts = {
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["e0315950", "7d2a3968", "e50d5ebd", "761d0bf9", "fc203959", "26fb005f", "b2cab5d1", "90223ebd"],
+  "core/deviceContexts.js": ["e7f1342c", "fbcbc8f9", "6d3fa3b7", "2bde4f8f", "5991b60f", "5e0919cb", "851e7451", "54129c90"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
   "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
@@ -483,8 +493,9 @@ const sourceFingerprintParts = {
   "core/secretManagementSupport.js": ["eac2ffbc", "c7c50c15", "5d491126", "baf5bed3", "b10deb00", "d72ccd6c", "d231f7f4", "02e1ee07"],
   // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
   "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
-  "core/secretInventoryPanel.js": ["6d79c3bb", "17bd4168", "a129e05e", "d4217258", "4d85d89b", "448a23d6", "e1f4b8cf", "679f5de0"],
-  "core/secretManagementCache.js": ["258e8a9a", "3c5752b3", "f2b966e4", "4cf8c900", "60c86d42", "33bd153c", "5d353e6d", "41ce90d5"],
+  "core/secretEditOperations.js": ["6fb2d9a7", "d8895e32", "a9517218", "14a9154d", "0dc6391e", "177384bf", "401a15f7", "2ee5517e"],
+  "core/secretInventoryPanel.js": ["e94fbdce", "e6642798", "6a58f211", "53cc22d4", "3db2219c", "0f28396e", "2f5666a3", "776e02b1"],
+  "core/secretManagementCache.js": ["69448001", "6b9ec95f", "8f583fb5", "da39e3b1", "9829b098", "7f7503c6", "7a185598", "3ce80c68"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],

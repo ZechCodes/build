@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cachedEntityIds, readCached, wipeCache } from "../src/core/localCache.js";
+import { cachedAddresses, cachedEntityIds, readCached, subscribeCache, wipeCache } from "../src/core/localCache.js";
 import { secretsChangedOn } from "../src/core/secretMetadataEvents.js";
 import { createSecretManagementCache, managementInventoryAddress } from "../src/core/secretManagementCache.js";
 
@@ -33,10 +33,10 @@ afterEach(async () => {
   caches.splice(0).forEach(cache => cache.dispose());
   await wipeCache();
 });
-async function setup(call, { deviceId = "device", accountId = "account" } = {}) {
+async function setup(call, { deviceId = "device", accountId = "account", ...edit } = {}) {
   let accepted;
   let active = true;
-  const cache = createSecretManagementCache({ accountId, deviceId, call, active: () => active, greeting: () => accepted });
+  const cache = createSecretManagementCache({ accountId, deviceId, call, active: () => active, greeting: () => accepted, ...edit });
   caches.push(cache);
   const open = async (caps = capabilities, epoch = "epoch") => {
     const greeting = { epoch, capabilities: caps, current: () => accepted === greeting };
@@ -305,4 +305,183 @@ it("claims the same pending operation across tabs before adapter entry and aband
   await applying;
   expect((await first.cache.read(project)).secrets).toEqual(rows);
   expect(Object.keys((await first.cache.read(project)).pending)).toEqual(["other"]);
+});
+
+it("recovers one accepted edit after commit and reply loss while a newer claim survives stale replies", async () => {
+  const original = deferred();
+  const lateReceipt = deferred();
+  let didCommit = false;
+  let holdReceipt = true;
+  let current = row("held", { expires_at: now() + 300 });
+  const originalRow = current;
+  const receipt = { status: "accepted", revision: 2, expires_at: null };
+  let operation;
+  const recoveryEntered = deferred();
+  const call = vi.fn(async (method, params) => {
+    if (method === "secrets.inventory") return page(params, [current]);
+    if (params.mode === "edit_receipt") {
+      expect(params.operation_id).toBe(operation);
+      if (holdReceipt) {
+        recoveryEntered.resolve();
+        await lateReceipt.promise;
+      }
+      return receipt;
+    }
+    if (didCommit) throw new Error("second apply in flight");
+    operation = params.operation_id;
+    didCommit = true;
+    current = { ...current, revision: 2, expires_at: null };
+    await original.promise;
+    throw new Error("apply reply lost after commit");
+  });
+  const { cache } = await setup(call);
+  await cache.refresh(project);
+  const apply = cache.applyEdit(project, originalRow, editIntents);
+  await vi.waitFor(() => expect(didCommit).toBe(true));
+  original.resolve();
+  expect(await apply).toBe("pending");
+  const second = (await setup(call)).cache;
+  const slow = second.recoverEdit(project, originalRow);
+  await recoveryEntered.promise;
+  holdReceipt = false;
+  expect(await cache.recoverEdit(project, originalRow)).toBe("accepted");
+  expect((await second.read(project)).secrets).toEqual([current]);
+  const next = { ...editIntents, expiry: { mode: "set", expires_at: now() + 3600 } };
+  expect(await second.applyEdit(project, current, next)).toBe("pending");
+  const pending = (await second.read(project)).pending.held.operation_id;
+  expect(pending).not.toBe(operation);
+  lateReceipt.resolve();
+  await slow;
+  expect((await cache.read(project)).pending.held.operation_id).toBe(pending);
+  expect((await second.read(project)).secrets).toEqual([current]);
+});
+
+it.each(["removed", "retired"])("retains scope-safe unavailable until its source is %s and leaves unrelated claims alone", async outcome => {
+  const held = row("held", { expires_at: now() + 300 });
+  const other = row("other", { expires_at: now() + 300 });
+  let rows = [held, other];
+  const call = async (method, params) => {
+    if (method === "secrets.inventory") return page(params, rows);
+    throw Object.assign(new Error("secret_unavailable"), { code: "unavailable", uncertain: false });
+  };
+  const first = (await setup(call)).cache;
+  const second = (await setup(call)).cache;
+  await first.refresh(project);
+  expect(await first.applyEdit(project, held, editIntents)).toBe("pending");
+  expect(await second.applyEdit(project, other, editIntents)).toBe("pending");
+  const claim = (await first.read(project)).pending.held;
+  expect(await second.recoverEdit(project, held)).toBe("pending");
+  expect((await second.read(project)).pending.held).toEqual(claim);
+  rows = outcome === "removed" ? [other] : [{ ...held, revision: 2, status: "revoked" }, other];
+  await second.refresh(project);
+  for (const cache of [first, second]) expect(Object.keys((await cache.read(project)).pending)).toEqual(["other"]);
+});
+
+const movedId = "sec_00000000-0000-4000-8000-000000000092";
+const taskMove = { ...editIntents, expiry: { mode: "keep" },
+  destination: { mode: "set", grant: { scope: "environment", environment_id: "same" } } };
+
+it.each([true, false])("settles a task move with successor authorized = %s without restoring the retired source", async authorized => {
+  const task = row("task", { origin: { kind: "task_comment", task_id: "comment-task", comment_id: "comment" },
+    source: { kind: "task", project_id: "same" }, expires_at: now() + 300 });
+  const old = { ...task, status: "revoked", revision: 2 };
+  const newGrant = { ...envRow(movedId), origin: { kind: "scope_move" }, expires_at: task.expires_at };
+  let moved = false;
+  const refresh = deferred();
+  const stale = deferred();
+  const adapter = vi.fn(async (method, params) => {
+    if (method === "secrets.inventory") {
+      if (params.mode === "environment") return page(params, moved && authorized ? [newGrant] : []);
+      if (moved) { await refresh.promise; return page(params, [old]); }
+      return page(params, [task]);
+    }
+    expect(params.source).toEqual({ scope: "task_attachments", project_id: "same" });
+    if (params.mode === "apply") {
+      expect(params.destination).toEqual(taskMove.destination);
+      expect(params).not.toHaveProperty("sealed_payload");
+      moved = true;
+      await stale.promise;
+      throw new Error("lost move reply");
+    }
+    return { status: "accepted", revision: 2, expires_at: null,
+      ...(authorized ? { successor: { secret_id: movedId, revision: 1, expires_at: task.expires_at } } : {}) };
+  });
+  const { cache } = await setup(adapter);
+  await cache.refresh(project);
+  await cache.refresh(environment);
+  const apply = cache.applyEdit(project, task, taskMove);
+  await vi.waitFor(() => expect(moved).toBe(true));
+  stale.resolve();
+  expect(await apply).toBe("pending");
+  expect(await cache.recoverEdit(project, task)).toBe("accepted");
+  expect((await cache.read(project)).pending).toEqual({});
+  expect((await cache.read(project)).secrets).toEqual(authorized ? [old] : []);
+  expect((await cache.read(environment)).secrets).toEqual(authorized ? [newGrant] : []);
+  refresh.resolve();
+  await vi.waitFor(async () => expect((await cache.read(project)).secrets).toEqual([old]));
+});
+
+it("dispatches a sealed replacement with exact Agent A and B tuples, and persists neither plaintext nor envelope", async () => {
+  const held = agentRow("held");
+  const probe = { plaintext: "synthetic-edit-private-sentinel", envelope: "synthetic-envelope-private-sentinel" };
+  const seal = vi.fn(async () => probe.envelope);
+  const key = "synthetic-paired-key";
+  const reply = deferred();
+  const opened = deferred();
+  const announcements = [];
+  const stop = subscribeCache({ deviceId: "device" }, (...args) => { announcements.push(args); });
+  const next = { ...recipient, agent_id: "agent-b", conversation_id: "thread-b", generation: "generation-b" };
+  const expiry = { mode: "set", expires_at: now() + 3600 };
+  const move = { valueMode: "replace", expiry, destination: { mode: "set", grant: { scope: "agent", project_id: "same", ...next } } };
+  const call = async (method, params) => {
+    if (method === "secrets.inventory") return page(params, [held]);
+    expect(params).toEqual({ mode: "apply", device_id: "device", actor: "device_user", secret_id: "held",
+      expected_revision: 1, operation_id: expect.any(String), source: { scope: "agent", project_id: "same", ...recipient },
+      destination: move.destination, expiry, value_mode: "replace", sealed_payload: probe.envelope });
+    const { mode: _mode, sealed_payload: _envelope, ...context } = params;
+    expect(seal).toHaveBeenCalledWith({ deviceTransportPublicKeyB64: key, context, value: probe.plaintext });
+    opened.resolve();
+    return reply.promise;
+  };
+  try {
+    const { cache } = await setup(call, { sealEdit: seal, deviceTransportPublicKey: () => key });
+    await cache.refresh(project);
+    const pending = cache.applyEdit(project, held, move, { takeValue: () => probe.plaintext });
+    await opened.promise;
+    const records = await Promise.all((await cachedAddresses({ deviceId: "device" })).map(readCached));
+    for (const marker of Object.values(probe)) expect(JSON.stringify({ records, announcements })).not.toContain(marker);
+    reply.reject(Object.assign(new Error("secret_invalid"), { code: "invalid_params", uncertain: false }));
+    expect(await pending).toBe("refused");
+    expect((await cache.read(project)).pending).toEqual({});
+    expect((await cache.read(project)).secrets).toEqual([held]);
+  } finally {
+    stop();
+  }
+});
+
+it("discards a sealed replacement if the greeting or key changes while sealing", async () => {
+  const held = row("held");
+  const wire = vi.fn(async (method, params) => {
+    expect(method).toBe("secrets.inventory");
+    return page(params, [held]);
+  });
+  let key = "initial";
+  let resolve;
+  const sealEdit = vi.fn(() => new Promise(settle => { resolve = settle; }));
+  const { cache, open } = await setup(wire, { deviceTransportPublicKey: () => key, sealEdit });
+  await cache.refresh(project);
+  const replace = { ...editIntents, valueMode: "replace", expiry: { mode: "keep" } };
+  const options = { takeValue: () => "synthetic-test-value" };
+  const keyChange = cache.applyEdit(project, held, replace, options);
+  await vi.waitFor(() => expect(sealEdit).toHaveBeenCalledTimes(1));
+  key = "changed";
+  resolve("discarded-test-envelope");
+  expect(await keyChange).toBe("changed");
+
+  const downgrade = cache.applyEdit(project, held, replace, options);
+  await vi.waitFor(() => expect(sealEdit).toHaveBeenCalledTimes(2));
+  await open({ secrets: { management: false } }, "downgrade");
+  resolve("discarded-test-envelope");
+  expect(await downgrade).toBe("changed");
+  expect(wire).toHaveBeenCalledTimes(1);
 });

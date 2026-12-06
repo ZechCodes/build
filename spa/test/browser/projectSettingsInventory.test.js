@@ -75,9 +75,10 @@ async function greetForActions(page, entries) {
           ...greeting.capabilities, "secrets.attachments", "secrets.sealedUpload", "secrets.metadataEvents",
           "secrets.create", "secrets.list", "secrets.revoke", "secrets.audit", "secrets.management",
           "secrets.inventory", "secrets.edit", "secrets.environmentScope", "tasks.secretAttachments", "tasks.secretDetail",
-        ] };
+        ].filter(feature => !window.omitEditCapability || feature !== "secrets.edit") };
       }
       if (method === "project.list" || method === "secrets.inventory") return new Promise(() => {});
+      if (method === "secrets.edit" && window.inventoryEdit) return window.inventoryEdit(params);
       if (method === "secrets.revoke") {
         window.inventoryCalls.push({ deviceId, method, params });
         const entry = entries.find(row => row.secret_id === params.secret_id);
@@ -350,3 +351,96 @@ it("keeps the revealed edit input and selection outside the retained inventory a
     expect(await page.evaluate(() => [window.editInput.value, window.editInput.type])).toEqual(["", "password"]);
   });
 }, 30_000);
+
+it("confirms a task grant move and wipes a replacement when management support is downgraded", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openInventory(page, basePath, [agentGrant], false);
+    await greetForActions(page, []);
+    await page.evaluate(() => {
+      window.inventoryEdit = async params => {
+        window.savedEdit = params;
+        return { status: "accepted", revision: 2, expires_at: null,
+          successor: { secret_id: "sec_00000000-0000-4000-8000-000000000129", revision: 1, expires_at: null } };
+      };
+    });
+    const edit = row(page, agentGrant.secret_id).getByRole("button", { name: "Edit", exact: true });
+    const dialog = page.locator("[data-settings-overlay]").getByRole("dialog");
+    await edit.click();
+    await dialog.getByLabel("Audience").selectOption({ label: "Environment · Build environment" });
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await dialog.getByText("Confirm audience change").waitFor();
+    await dialog.getByText(/Environment · Build environment gains access/).waitFor();
+    await dialog.getByText(/The task keeps the revoked attachment/).waitFor();
+    expect(await page.evaluate(() => window.savedEdit)).toBeUndefined();
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await dialog.getByLabel("Value", { exact: true }).selectOption("replace");
+    const input = dialog.getByLabel("New value", { exact: true });
+    await input.fill("synthetic-downgrade-edit-input");
+    await dialog.getByRole("button", { name: "Show new value" }).click();
+    await input.evaluate(node => { window.downgradeInput = node; });
+    await page.evaluate(async () => { window.omitEditCapability = true; await window.__flowGreet(); });
+    await dialog.waitFor({ state: "detached" });
+    expect(await page.evaluate(() => [window.downgradeInput.value, window.downgradeInput.type, window.savedEdit]))
+      .toEqual(["", "password", undefined]);
+
+    await page.evaluate(async () => { window.omitEditCapability = false; await window.__flowGreet(); });
+    await edit.click();
+    await dialog.getByLabel("Audience").selectOption({ label: "Environment · Build environment" });
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await dialog.getByRole("button", { name: "Confirm move" }).click();
+    await row(page, agentGrant.secret_id).getByText("Revoked", { exact: true }).waitFor();
+    expect(await page.evaluate(() => window.savedEdit)).toEqual({
+      mode: "apply", device_id: namespace.deviceId, actor: "device_user", source: { scope: "task_attachments", project_id: "p" },
+      secret_id: agentGrant.secret_id, operation_id: expect.any(String), expected_revision: 1,
+      value_mode: "keep", expiry: { mode: "keep" }, destination: { mode: "set", grant: { scope: "environment", environment_id: "env" } },
+    });
+  });
+}, 30_000);
+
+it("blocks a duplicate submit in another browser tab and recovers the reloaded marker through archive", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const available = { ...userGrant, expires_at: 1800007200 };
+    await openInventory(page, basePath, [available], false);
+    await greetForActions(page, []);
+    const other = await page.context().newPage();
+    await other.goto(new URL(`${basePath}src/styles.css`, page.url()).href);
+    await openInventory(other, basePath, [available], false);
+    await greetForActions(other, []);
+    const grant = tab => row(tab, available.secret_id);
+    const dialog = tab => tab.locator("[data-settings-overlay]").getByRole("dialog");
+    await Promise.all([page, other].map(tab => grant(tab).getByRole("button", { name: "Edit", exact: true }).click()));
+    await Promise.all([page, other].map(tab => dialog(tab).getByLabel("Expiry", { exact: true }).selectOption("none")));
+    await page.evaluate(() => {
+      window.inventoryEdit = params => {
+        window.beginEdit = params;
+        return new Promise((_resolve, reject) => { window.loseEdit = reject; });
+      };
+    });
+    await dialog(page).getByRole("button", { name: "Save changes" }).click();
+    await page.waitForFunction(() => window.beginEdit);
+    await expect.poll(() => dialog(other).getByRole("button", { name: "Save changes" }).isDisabled()).toBe(true);
+    await page.evaluate(() => window.loseEdit(new Error("synthetic reply loss")));
+    await dialog(page).waitFor({ state: "detached" });
+
+    await other.reload();
+    await openInventory(other, basePath, [available], true);
+    await greetForActions(other, []);
+    await grant(other).getByText("Edit pending", { exact: true }).waitFor();
+    expect(await grant(other).getByRole("button", { name: "Edit", exact: true }).count()).toBe(0);
+    await other.evaluate(() => {
+      window.inventoryEdit = async params => {
+        window.recoveredEdit = params;
+        return { status: "abandoned", revision: 2 };
+      };
+    });
+    await grant(other).getByRole("button", { name: "Check edit result" }).click();
+    await grant(other).getByText("Edit pending", { exact: true }).waitFor({ state: "detached" });
+    const application = await page.evaluate(() => window.beginEdit);
+    expect(await other.evaluate(() => window.recoveredEdit)).toEqual({
+      mode: "edit_receipt", source: application.source, secret_id: available.secret_id,
+      operation_id: application.operation_id, expected_revision: 1,
+    });
+    await expect.poll(() => grant(page).getByText("Edit pending", { exact: true }).count()).toBe(0);
+    await other.close();
+  });
+}, 50_000);

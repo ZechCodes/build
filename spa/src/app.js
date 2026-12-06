@@ -1,7 +1,10 @@
 // App shell: shared state, the hash router wiring, and render dispatch.
 
 import { $ } from "./dom.js";
-import { routeFromHash, hashFromRoute, routeHashAlreadyStands, takePushOpenMark, withDeviceOrResolve } from "./core/router.js";
+import {
+  carryChatPlace, chatPlaceOf, hashFromRoute, routeFromHash, routeHashAlreadyStands, sameChatHost,
+  takePushOpenMark, withDeviceOrResolve,
+} from "./core/router.js";
 import { renderInbox } from "./views/inbox.js";
 import { renderBranch } from "./views/branchView.js";
 import { renderWorkspace } from "./views/workspaceView.js";
@@ -14,7 +17,7 @@ import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
 import { inboxRouteChanged } from "./core/inboxShell.js";
 import { toolbarRouteChanged } from "./core/toolbar.js";
-import { askToOpenLinkedAgent, standShell } from "./core/shell.js";
+import { askToOpenLinkedAgent, standChatSubview, standShell } from "./core/shell.js";
 import { clearCacheScope } from "./core/cacheScope.js";
 import { wipeCache } from "./core/localCache.js";
 import { resetTaskWaitingOnHistory } from "./core/taskWaitingOnSupport.js";
@@ -219,12 +222,64 @@ function commitRoute(route, options) {
 
 export function go(route, options) {
   const attempt = ++routeAttempt;
+  if (chatSubviewTransition(App.route, route)) {
+    if (options?.beforeCommit?.() === false) return false;
+    setChatAgentView(route.agent, route.agentView);
+    return true;
+  }
   const guard = App.routeLeaveGuard;
   if (!guard) return commitRoute(route, options);
   return mayLeaveRoute().then((allowed) => {
     const current = allowed && attempt === routeAttempt;
     return current && commitRoute(route, options);
   });
+}
+
+function chatSubviewTransition(previous, next) {
+  return previous.agent && previous.agent === next.agent && previous.agentView !== next.agentView
+    && Boolean(previous.newAgent) === Boolean(next.newAgent) && sameChatHost(previous, next);
+}
+
+function updateChatPlace(place) {
+  // The page still owns its standing and may be holding a write guard. Keep
+  // its route objects live and change only the query fields the rail owns.
+  for (const route of [mountedRoute, settingsReturnRoute]) {
+    if (route && sameChatHost(App.route, route)) Object.assign(route, place);
+  }
+  Object.assign(App.route, place);
+}
+
+function acceptChatSubview(place) {
+  updateChatPlace(place);
+  if (!App.gated) standChatSubview(App.route);
+}
+
+function replaceChatHistory(hash) {
+  const { chatSecretGrants: _opening, ...state } = history.state || {};
+  history.replaceState(state, "", hash);
+}
+
+export function setChatAgentView(agent, agentView) {
+  routeAttempt += 1;
+  const place = { agent, agentView, newAgent: undefined };
+  const hash = hashFromRoute({ ...App.route, ...place });
+  if (agentView && !routeHashAlreadyStands(location.hash, hash)) {
+    const origin = hashFromRoute({ ...App.route, ...place, agentView: undefined });
+    if (!routeHashAlreadyStands(location.hash, origin)) history.replaceState(history.state, "", origin);
+    history.pushState({ chatSecretGrants: origin }, "", hash);
+  } else if (!agentView) {
+    if (history.state?.chatSecretGrants === hash) return history.back();
+    replaceChatHistory(hash);
+  }
+  acceptChatSubview(place);
+}
+
+// A rail has already handled this local bubble press. Stamp the new selection
+// into the current entry so later file and tab writes cannot reopen the panel.
+export function replaceChatSelection({ agent, newAgent }) {
+  routeAttempt += 1;
+  updateChatPlace({ agent, newAgent, agentView: undefined });
+  replaceChatHistory(hashFromRoute(App.route));
 }
 
 // A deleted project may still be named by a Back or Forward entry, including
@@ -250,7 +305,7 @@ export function returnAfterProjectDeletion(route) {
  * losing the reader's place in it.
  */
 export function markRoute(route, { automaticReviewOpening = false, preserveHash = false } = {}) {
-  const hash = standOn(route);
+  const hash = standOn(carryChatPlace(route, App.route));
   const taskReviewOpening = automaticReviewOpening ? hash : undefined;
   if (history.state?.taskReviewOpening === taskReviewOpening
     && (preserveHash ? routeHashAlreadyStands(location.hash, hash) : location.hash === hash)) return;
@@ -305,27 +360,34 @@ export function initRouter() {
   App.route = readRoute();
   onDeviceStateChanged(restandOverLandedMachine);
   document.addEventListener("click", followRouteLink);
-  window.addEventListener("hashchange", async () => {
-    const requestedHash = location.hash;
-    if (acceptedHash === requestedHash) {
-      acceptedHash = null;
-      App.route = readRoute();
-      if (!App.gated) render();
-      return;
-    }
-    const attempt = ++routeAttempt;
-    const allowed = await mayLeaveRoute();
-    if (attempt !== routeAttempt || location.hash !== requestedHash) return;
-    if (!allowed) {
-      history.replaceState(null, "", hashFromRoute(App.route));
-      return;
-    }
-    notifyNavigationCommitted();
-    App.viewingContext.clear();
-    const previous = App.route;
+  window.addEventListener("hashchange", acceptHashChange);
+}
+
+async function acceptHashChange() {
+  const requestedHash = location.hash;
+  if (acceptedHash === requestedHash) {
+    acceptedHash = null;
     App.route = readRoute();
-    if (!App.gated) void renderHashChange(previous);
-  });
+    if (!App.gated) render();
+    return;
+  }
+  const attempt = ++routeAttempt;
+  const next = survivingRoute(routeFromHash(requestedHash));
+  if (chatSubviewTransition(App.route, next)) {
+    acceptChatSubview(chatPlaceOf(readRoute()));
+    return;
+  }
+  const allowed = await mayLeaveRoute();
+  if (attempt !== routeAttempt || location.hash !== requestedHash) return;
+  if (!allowed) {
+    history.replaceState(null, "", hashFromRoute(App.route));
+    return;
+  }
+  notifyNavigationCommitted();
+  App.viewingContext.clear();
+  const previous = App.route;
+  App.route = readRoute();
+  if (!App.gated) void renderHashChange(previous);
 }
 
 async function renderHashChange(previous) {

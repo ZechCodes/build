@@ -202,6 +202,21 @@ export function standShell(route) {
   return live.selection;
 }
 
+/** The neighboring page is already standing. Keep its selected chat when
+ * only the rail's subview changed, even after an in-place file or tab move. */
+export function standChatSubview(route) {
+  const parts = shellPartsForRoute(route);
+  if (!canKeepChatSubview(parts)) return standShell(route);
+  stoodAgent = route.agent || null;
+  stoodAt = hashFromRoute(route);
+  return live.selection;
+}
+
+function canKeepChatSubview(parts) {
+  if (agentAsked || !parts || parts.key !== live?.key) return false;
+  return live.rail?.setAgentView?.(parts.rail.agentView, parts.rail.openAgentId);
+}
+
 function keepCurrentChat(route, parts, context, key, { fromNotification, secretIntent }) {
   if (secretIntent) return false;
   if (keepLinkedPin(parts, context, key)) return true;

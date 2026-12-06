@@ -683,6 +683,16 @@ describe("the conversation a URL names", () => {
     });
   });
 
+  it("round-trips grants on a tracker task alongside the review location", () => {
+    const task = "#/device/d1/project/p/tasks/task-7/c/comment-2?agent=ag-1&agentView=secrets";
+    const review = "#/device/d1/project/p/tasks/task-7/review/r2/all/source/src/file.js?side=new&line=8&agent=ag-1&agentView=secrets";
+    for (const hash of [task, review]) {
+      const route = routeFromHash(hash);
+      expect(route).toMatchObject({ name: "trackerTask", taskId: "task-7", agent: "ag-1", agentView: "secrets" });
+      expect(hashFromRoute(route)).toBe(hash);
+    }
+  });
+
   it("ignores grants without a named agent or outside a conversation host", () => {
     for (const hash of [
       "#/device/d1/project/p?agentView=secrets",

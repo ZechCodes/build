@@ -33,7 +33,7 @@ import { AGENT_CAPABILITIES, AGENT_ROLES, modelForRole } from "./agentRoles.js";
 import { wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { chatOverlaysPage, panelDocksByDefault } from "./railLayout.js";
-import { App, go, markRoute } from "../app.js";
+import { App, go, replaceChatSelection, setChatAgentView } from "../app.js";
 import { createPatternRenderer } from "./agentCanvas.js";
 import { hashString } from "./patternMotion.js";
 import { createAdoptingCall } from "./adoption.js";
@@ -2633,28 +2633,10 @@ function mountRailOnContext(host, context, swap) {
 
   const openGrants = () => {
     const recipient = grantsRecipient();
-    if (!recipient || !grantsRouteIsCurrent()) return;
-    const previous = App.route;
-    const chat = { ...previous, agent: recipient.agent_id, newAgent: undefined, agentView: undefined };
-    const next = { ...chat, agentView: "secrets" };
-    return go(next, {
-      beforeCommit: () => {
-        if (!standing() || App.route !== previous || selectedId !== chat.agent || selectedKind !== "agent") return false;
-        // The bubble selection can be newer than the page's ?agent. Back
-        // returns to the conversation the header control was pressed from.
-        const chatHash = hashFromRoute(chat);
-        if (location.hash !== chatHash) history.replaceState(history.state, "", chatHash);
-        history.pushState({ chatSecretGrants: chatHash }, "", hashFromRoute(next));
-        return true;
-      },
-    });
+    if (standing() && recipient && grantsRouteIsCurrent()) setChatAgentView(recipient.agent_id, "secrets");
   };
 
-  const closeGrants = () => {
-    const chat = { ...App.route, agentView: undefined };
-    if (history.state?.chatSecretGrants === hashFromRoute(chat)) return history.back();
-    return go(chat);
-  };
+  const closeGrants = () => setChatAgentView(grantsAgentId);
 
   const chatSecretGrants = createChatSecretGrants({
     context, active: standing, onOpen: openGrants, onClose: closeGrants, onEdit: context.onSecretEdit,
@@ -4370,17 +4352,22 @@ function mountRailOnContext(host, context, swap) {
   const isSelected = ({ kind, agentId }) =>
     kind === selectedKind && (kind !== "agent" || agentId === selectedId);
 
+  const leaveGrantsForSelection = (kind, agentId) => {
+    grantsAgentId = null;
+    chatSecretGrants.close();
+    if (App.route.agentView) replaceChatSelection({
+      agent: kind === "agent" ? agentId || undefined : undefined,
+      newAgent: kind === "add" || undefined,
+    });
+  };
+
   /** Every bubble toggles the same way (#148): pressing the selected one puts
    *  the panel away, or brings it back on the same selection, whichever way it
    *  is on the screen; pressing another selects it and shows the panel. */
   const pressBubble = (type, agentId) => {
     const swapping = swapForPress(type, agentId);
     const pressed = pressedSelection(type, agentId);
-    if (grantsAgentId && (swapping || !isSelected(pressed))) {
-      grantsAgentId = null;
-      chatSecretGrants.close();
-      if (App.route.agentView) markRoute({ ...App.route, agentView: undefined });
-    }
+    if (grantsAgentId && (swapping || !isSelected(pressed))) leaveGrantsForSelection(pressed.kind, agentId);
     if (swapping) {
       swapping();
       return;
@@ -4728,9 +4715,12 @@ function mountRailOnContext(host, context, swap) {
     canRetarget,
     retarget,
     setAgentView(view, agentId) {
-      if (agentId && selectedId !== agentId) return false;
-      if (!view && !grantsAgentId) return true;
-      if (!standing() || selectedKind !== "agent") return false;
+      if (!standing() || (agentId && selectedId !== agentId)) return false;
+      if (!view && !grantsAgentId) {
+        if (panelOut() && host.querySelector("#rail-panel")) syncChatSecretGrants();
+        return true;
+      }
+      if (selectedKind !== "agent") return false;
       grantsAgentId = linkedGrantsAgent({ agentView: view, openAgentId: agentId });
       if (grantsAgentId) {
         mode = "chat";

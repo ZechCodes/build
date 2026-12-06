@@ -292,3 +292,116 @@ it("resolves the coordinator on a workspace deep link and follows cached members
     expect(await byId(page, childGrant.secret_id).count()).toBe(0);
   }, { width: 390, height: 844 });
 }, 30_000);
+
+it("keeps unsaved Files edits through open, close, Back and Forward without asking to discard", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, {
+      hash: "#/device/flow-device/project/p/files?agent=project-pin", snapshots: [[scope(pin), [pinGrant]]],
+    });
+    await greetWithHeldInventory(page);
+    await page.locator('[data-root="code"] .frow[data-path="README.md"]').dblclick();
+    await page.locator('[data-file-mode="edit"]').click();
+    const editor = page.locator(".file-editor");
+    await editor.fill("Local unsaved text");
+    await editor.evaluate(node => {
+      const { App } = window.__layoutModules.app;
+      const guard = App.routeLeaveGuard;
+      window.fileBeforeGrants = { node, guardCalls: 0 };
+      App.routeLeaveGuard = (...args) => {
+        window.fileBeforeGrants.guardCalls += 1;
+        return guard(...args);
+      };
+    });
+    const discard = page.getByText("Discard file edits?", { exact: true });
+    const open = async () => {
+      await trigger(page).click();
+      await panel(page).or(discard).first().waitFor();
+      expect(await discard.count()).toBe(0);
+    };
+    await open();
+    await panel(page).getByRole("button", { name: "Back to chat" }).click();
+    await trigger(page).waitFor();
+    await open();
+    await page.evaluate(() => history.back());
+    await trigger(page).waitFor();
+    await page.evaluate(() => history.forward());
+    await byId(page, pinGrant.secret_id).waitFor();
+    expect(await editor.evaluate(node => ({
+      same: node === window.fileBeforeGrants.node, text: node.value, guardCalls: window.fileBeforeGrants.guardCalls,
+    }))).toEqual({ same: true, text: "Local unsaved text", guardCalls: 0 });
+
+    await page.evaluate(() => { void window.__layoutModules.app.go({ name: "inbox" }); });
+    await discard.waitFor();
+    expect(await page.evaluate(() => window.fileBeforeGrants.guardCalls)).toBe(1);
+  }, { width: 1280, height: 800 });
+}, 30_000);
+
+it("keeps the Changes pane and its commit message input when opening and closing grants", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    const input = page.locator('[data-surface="docs"] .csinput');
+    await input.fill("Pending commit");
+    await input.evaluate(node => {
+      window.changesBeforeGrants = { node, pane: document.querySelector("#project-pane") };
+    });
+    await trigger(page).click();
+    await panel(page).waitFor();
+    const sameNodes = () => input.evaluate(node => node === window.changesBeforeGrants.node
+      && document.querySelector("#project-pane") === window.changesBeforeGrants.pane);
+    expect(await sameNodes()).toBe(true);
+    await panel(page).getByRole("button", { name: "Back to chat" }).click();
+    await trigger(page).waitFor();
+    expect(await sameNodes()).toBe(true);
+    expect(await input.inputValue()).toBe("Pending commit");
+  }, { width: 1280, height: 800 });
+}, 30_000);
+
+it("opens grants on a tracker task and keeps the lock after returning to the project", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]], [scope(worker), [workerGrant]]] });
+    const trackerHash = "#/device/flow-device/project/p/tasks/task-fixture";
+    await page.evaluate(hash => { location.hash = hash; }, trackerHash);
+    await page.waitForFunction(() => window.__layoutModules.app.App.route.name === "trackerTask");
+    // The rail remains on the project owner as its neighboring page changes.
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+    expect(await page.evaluate(() => location.hash)).toBe(`${trackerHash}?agent=project-pin&agentView=secrets`);
+    await page.locator('[data-agent="project-sibling"]').click();
+    await trigger(page).click();
+    await byId(page, workerGrant.secret_id).waitFor();
+    await page.evaluate(hash => { location.hash = hash; }, projectRoute);
+    await page.waitForFunction(() => window.__layoutModules.app.App.route.name === "project");
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+  }, { width: 1280, height: 800 });
+}, 30_000);
+
+it("keeps a closed grant subview out of the project tab URL after an agent switch", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash: `${projectRoute}&agentView=secrets`, snapshots: [[scope(pin), [pinGrant]]] });
+    await byId(page, pinGrant.secret_id).waitFor();
+    await page.locator('[data-agent="project-sibling"]').click();
+    expect(await panel(page).count()).toBe(0);
+    await page.locator('[data-tab="workspaces"]').click();
+    expect(await page.evaluate(() => {
+      const route = window.__layoutModules.router.routeFromHash(location.hash);
+      return [route.tab, route.agent, route.agentView];
+    })).toEqual(["workspaces", "project-sibling", undefined]);
+  }, { width: 1280, height: 800 });
+}, 30_000);
+
+it("focuses the grants heading and restores the lock from project settings", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, {
+      hash: "#/device/flow-device/project/p/settings/general?agent=project-pin", snapshots: [[scope(pin), [pinGrant]]],
+    });
+    await page.getByRole("heading", { name: "General", level: 1 }).waitFor();
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+    expect(await panel(page).getByRole("heading", { name: grantsLabel })
+      .evaluate(node => node === document.activeElement)).toBe(true);
+    await panel(page).getByRole("button", { name: "Back to chat" }).click();
+    await trigger(page).waitFor();
+    expect(await trigger(page).evaluate(node => node === document.activeElement)).toBe(true);
+  }, { width: 1280, height: 800 });
+}, 30_000);

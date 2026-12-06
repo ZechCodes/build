@@ -258,10 +258,9 @@ function tabPlace(query) {
 // selected file as a query rather than a path segment.
 const FILE_TAB_SURFACES = new Set(["branch", "workspace", "project"]);
 
-// The surfaces whose rail can be opened on a named conversation: the two pages
-// an agent belongs to. Which agent the rail stands on is not part of the
-// surface — the page is the same page — so it rides as a query beside the file.
-const AGENT_SURFACES = new Set(["workspace", "project"]);
+// The project and workspace rails select a conversation in the query.
+// Tracker tasks use the same project rail as their project page.
+const AGENT_SURFACES = new Set(["workspace", "project", "trackerTask"]);
 export const supportsChatAgentRoute = route => AGENT_SURFACES.has(route.name);
 
 // The surfaces with a Tasks tab of their own: the project's whole tracker,
@@ -291,10 +290,10 @@ function tasksView(query, route) {
 /// which way the Tasks tab is laid out. A surface that reads none gets null,
 /// and its route is left exactly as the path made it.
 function placeInSurface(route, query) {
-  if (route.name === "trackerTask" && route.review) return { review: { ...route.review, ...reviewRouteQuery(query) } };
+  const agent = supportsChatAgentRoute(route) ? railAgent(query) : null;
+  if (route.name === "trackerTask" && route.review) return { ...agent, review: { ...route.review, ...reviewRouteQuery(query) } };
   const place = FILE_TAB_SURFACES.has(route.name) && route.tab === "files" ? tabPlace(query) : null;
   const commit = commitPlace(route, query);
-  const agent = supportsChatAgentRoute(route) ? railAgent(query) : null;
   // Both Tasks faces read their layout; the project opens Dashboard and a
   // named workspace opens List. Board is available on either face.
   const view = TASKS_SURFACES.has(route.name) && route.tab === TASKS_TAB ? tasksView(query, route) : null;
@@ -477,6 +476,17 @@ const railAgentPairs = (route) => [
   ["agentView", route.agent && route.agentView === "secrets" ? "secrets" : ""],
 ];
 
+export const chatPlaceOf = ({ agent, agentView, newAgent }) => ({ agent, agentView, newAgent });
+
+function sameChatPage(left, right) {
+  return supportsChatAgentRoute(left) && left.name === right.name && left.deviceId === right.deviceId
+    && left.projectId === right.projectId && left.workspaceId === right.workspaceId && left.taskId === right.taskId;
+}
+
+export function carryChatPlace(route, current) {
+  return sameChatPage(current, route) ? { ...route, ...chatPlaceOf(current) } : route;
+}
+
 export function sameChatHost(left, right) {
   const host = route => hashFromRoute({ ...route, agent: undefined, agentView: undefined, newAgent: undefined });
   return supportsChatAgentRoute(left) && left.name === right.name && host(left) === host(right);
@@ -517,6 +527,14 @@ function trackerTaskTail(route) {
   return route.commentId ? `/c/${encode(route.commentId)}` : "";
 }
 
+function trackerTaskHash(route) {
+  if (!route.projectId || !route.taskId) return null;
+  const tail = trackerTaskTail(route);
+  const chat = hashQuery(railAgentPairs(route));
+  const query = tail.includes("?") ? chat.replace("?", "&") : chat;
+  return `${projectPrefix(route)}/${TASKS_TAB}/${encode(route.taskId)}${tail}${query}`;
+}
+
 // The surfaces that are about one machine's checkout, and so cannot be opened
 // until the route says which machine: every device mints a `proj-1`.
 const WORK_SURFACES = new Set(["branch", "task", "project", "trackerTask", "workspace"]);
@@ -548,10 +566,7 @@ const HASH_WRITERS = Object.freeze({
       : null,
   // One task of the tracker, under the project it belongs to and never moves
   // between.
-  trackerTask: (route) =>
-    route.projectId && route.taskId
-      ? `${projectPrefix(route)}/${TASKS_TAB}/${encode(route.taskId)}${trackerTaskTail(route)}`
-      : null,
+  trackerTask: trackerTaskHash,
   workspace: (route) => {
     if (!route.projectId || !route.workspaceId) return null;
     const tab = workspaceTab(route.tab);

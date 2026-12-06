@@ -56,6 +56,22 @@ impl NotificationError {
         sanitize_error(&self.message)
     }
 
+    pub(super) fn sign_in_failure_summary(&self) -> Option<&'static str> {
+        match self.code()? {
+            "unauthorized" => Some(
+                "Codex could not sign in on the computer running this agent. If you use an API key or token, replace it there. Otherwise, run `codex login` in a terminal on that computer. Then send your message again.",
+            ),
+            _ => None,
+        }
+    }
+
+    /// The text shown on the turn failure card.
+    pub(super) fn failure_summary(&self) -> String {
+        self.sign_in_failure_summary()
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.safe_message())
+    }
+
     /// Never render arbitrary keys or values supplied in codexErrorInfo.
     pub fn safe_code(&self) -> Option<String> {
         self.code().map(str::to_string)

@@ -87,9 +87,22 @@ export function inventoryRowMatches(row, { scopeFilter, recipientFilter }) {
   return (!scopeFilter || row.grant === scopeFilter) && (!recipientFilter || row.recipient?.agent_id === recipientFilter);
 }
 
+const effectiveGroups = [["environment", "Environment"], ["project", "Project"], ["agent", "This agent"]];
+
+function effectiveRowsHtml(rows, options) {
+  return effectiveGroups.map(([grant, label]) => {
+    const matches = rows.filter(row => row.grant === grant).sort(nameOrder);
+    return matches.length ? `<section data-patch-key="${grant}">
+      <h3>${label}</h3>
+      <ul class="secret-inventory-list" aria-label="${label} grants">${matches.map(row => rowHtml(row, options)).join("")}</ul>
+    </section>` : "";
+  }).join("");
+}
+
 export function inventoryRowsHtml(snapshot, options) {
   if (!snapshot) return '<p class="dim">No saved list yet.</p>';
   if (!snapshot.secrets.length) return '<p class="dim">No secrets.</p>';
+  if (snapshot.coverage.mode === "agent") return effectiveRowsHtml(snapshot.secrets, options);
   const rows = snapshot.secrets.filter(row => inventoryRowMatches(row, options))
     .sort((left, right) => Number(right.status === "available") - Number(left.status === "available")
       || left.grant.localeCompare(right.grant) || nameOrder(left, right));

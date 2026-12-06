@@ -122,7 +122,7 @@ pub(super) struct ProtocolState {
     /// The interrupt Build is waiting on, if any. At most one: asking twice to
     /// stop the same turn is one ask.
     pub(super) pending_interrupt: Option<PendingInterrupt>,
-    /// The last error the child REPORTED, from a result line that carried one.
+    /// The latest reported failure available as the session's epitaph.
     pub(super) reported_error: Option<String>,
     /// Failure attribution is captured at the input delimiter, before a newer
     /// dispatch can replace the app's current operation.

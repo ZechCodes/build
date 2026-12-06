@@ -332,6 +332,7 @@ mod tracker_query_exact_text;
 
 mod tracker_query_choice_roundtrip;
 
+mod secret_lifecycle_e5;
 mod secret_session_authority;
 
 mod workspace_names;

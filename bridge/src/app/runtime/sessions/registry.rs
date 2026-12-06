@@ -962,6 +962,9 @@ impl SessionRegistry {
         let tab = self.tabs.get(key)?;
         let status = tab.session.status();
         if let AgentStatus::Ended { code } = status {
+            if tab.live && tab.session_instance.is_some() && tab.session.may_report_after_exit() {
+                return Some(IdleObservation::Active);
+            }
             return Some(IdleObservation::Idle {
                 exit_code: Some(code.unwrap_or(-1)),
                 epitaph: tab

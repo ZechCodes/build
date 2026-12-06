@@ -1,6 +1,7 @@
 //! Startup composition only. No secret methods enter RPC dispatch.
 use super::AppState;
 use crate::secrets::{SecretError, SecretService, SweeperHandle};
+use crate::store::StoreWriter;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,9 +12,18 @@ pub(in crate::app) use revision::{MembershipRevision, MembershipWrite};
 impl AppState {
     /// Called before sharing AppState. Disk work never runs under its mutex.
     pub fn with_secret_vault(
+        self,
+        state_root: &Path,
+        device_id: &str,
+    ) -> Result<Self, SecretError> {
+        self.with_secret_vault_using(state_root, device_id, SecretService::open)
+    }
+
+    pub(in crate::app) fn with_secret_vault_using(
         mut self,
         state_root: &Path,
         device_id: &str,
+        open: impl FnOnce(&Path, &str, StoreWriter) -> Result<SecretService, SecretError>,
     ) -> Result<Self, SecretError> {
         self.secret_state_root = Some(state_root.to_path_buf());
         self.session_registry.set_secret_device(device_id);
@@ -45,7 +55,7 @@ impl AppState {
             .store
             .as_ref()
             .ok_or(SecretError::Unavailable)
-            .and_then(|store| SecretService::open(state_root, device_id, store.writer()));
+            .and_then(|store| open(state_root, device_id, store.writer()));
         match opened {
             Ok(service) => self.secret_service = Some(service),
             Err(error @ SecretError::VaultFormatFloor) => {

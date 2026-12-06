@@ -73,7 +73,7 @@ impl ChangeBus {
         }
         let mut previous = self.secret_environment_projects.lock().unwrap();
         let changed = changed_projects(&previous, &environments);
-        *previous = environments;
+        *previous = Arc::new(environments);
         changed
     }
 
@@ -180,7 +180,7 @@ fn payload(record: &crate::secrets::SecretRecord) -> Value {
     value
 }
 
-pub(super) fn covered(scope: &Scope, payload: &Value) -> bool {
+fn covered(scope: &Scope, payload: &Value) -> bool {
     match payload["scope"].as_str() {
         Some("environment") => {
             matches!(scope, Scope::Environment(id) if payload["environment_id"].as_str() == Some(id))
@@ -197,11 +197,74 @@ pub(super) fn covered(scope: &Scope, payload: &Value) -> bool {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SecretHints {
+    events: Vec<Value>,
+    // The wire device refresh also serves as the legacy hint for one scoped
+    // subscription. Keep its scope through queued and in-flight replacements.
+    scoped_refresh: Option<Box<(Scope, i64)>>,
+}
+
+impl SecretHints {
+    pub(super) fn is_empty(&self) -> bool {
+        self.events.is_empty() && self.scoped_refresh.is_none()
+    }
+
+    pub(super) fn retain_scope(&mut self, scope: &Scope) {
+        self.events.retain(|hint| covered(scope, hint));
+        if self.refresh_for(scope).is_none() {
+            self.scoped_refresh = None;
+        }
+    }
+
+    pub(super) fn payloads(&self) -> Vec<Value> {
+        match self.scoped_refresh.as_deref() {
+            Some((_, revision)) => {
+                vec![refresh("device", newest_revision(&self.events, *revision))]
+            }
+            None => self.events.clone(),
+        }
+    }
+
+    fn refresh_for(&self, scope: &Scope) -> Option<i64> {
+        self.scoped_refresh
+            .as_deref()
+            .filter(|(selected, _)| selected == scope)
+            .map(|(_, revision)| *revision)
+    }
+}
+
 impl Subscription {
     pub(super) fn note_secret_change(&mut self, payload: Value, now: Instant) {
         if !self.spec.kinds.contains(Kind::SecretsChanged) || !covered(&self.spec.scope, &payload) {
             return;
         }
+        merge(&mut self.secret_hints(now).events, payload);
+    }
+
+    pub(super) fn note_scoped_secret_refresh(&mut self, revision: i64, now: Instant) {
+        if !self.spec.kinds.contains(Kind::SecretsChanged) {
+            return;
+        }
+        let scope = self.spec.scope.clone();
+        let (_, current) = self
+            .secret_hints(now)
+            .scoped_refresh
+            .get_or_insert_with(|| Box::new((scope, revision)))
+            .as_mut();
+        *current = (*current).max(revision);
+    }
+
+    pub(super) fn requeue_secret_hints(&mut self, hints: &SecretHints, now: Instant) {
+        for payload in &hints.events {
+            self.note_secret_change(payload.clone(), now);
+        }
+        if let Some(revision) = hints.refresh_for(&self.spec.scope) {
+            self.note_scoped_secret_refresh(revision, now);
+        }
+    }
+
+    fn secret_hints(&mut self, now: Instant) -> &mut SecretHints {
         if self.pending.is_empty() {
             self.first_pending_at = Some(now);
         }
@@ -210,7 +273,7 @@ impl Subscription {
             .entry(SECRETS_CHANGED_EVENT.into())
             .or_default();
         item.kinds.insert(Kind::SecretsChanged);
-        merge(&mut item.secrets, payload);
+        &mut item.secrets
     }
 }
 
@@ -269,11 +332,12 @@ fn merge(events: &mut Vec<Value>, payload: Value) {
 }
 
 fn device_refresh(events: &mut Vec<Value>, revision: i64) {
-    let revision = events
+    *events = vec![refresh("device", newest_revision(events, revision))];
+}
+
+fn newest_revision(events: &[Value], revision: i64) -> i64 {
+    events
         .iter()
         .filter_map(|event| event["revision"].as_i64())
-        .fold(revision, i64::max);
-    *events = vec![
-        json!({"type":SECRETS_CHANGED_EVENT,"scope":"device","revision":revision,"secret_ids":[],"truncated":true}),
-    ];
+        .fold(revision, i64::max)
 }

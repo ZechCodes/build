@@ -836,7 +836,7 @@ struct PendingItem {
     // The overflow fallback is a resynchronization obligation, not a requested kind.
     overflow_resync: bool,
     compaction: Vec<Value>,
-    secrets: Vec<Value>,
+    secrets: secrets::SecretHints,
     kinds: KindSet,
     files: NameSet,
     tasks: NameSet,
@@ -985,7 +985,7 @@ impl Subscription {
         self.scope_epoch += 1;
         self.pending.retain(|id, item| {
             if id == SECRETS_CHANGED_EVENT {
-                item.secrets.retain(|event| secrets::covered(scope, event));
+                item.secrets.retain_scope(scope);
                 return !item.secrets.is_empty();
             }
             id == BOARD_ITEM_ID || scope.covers(id)
@@ -1009,7 +1009,7 @@ impl Subscription {
                 item.compaction.clear();
             }
             if !kinds.contains(Kind::SecretsChanged) {
-                item.secrets.clear();
+                item.secrets = secrets::SecretHints::default();
             }
             !item.is_empty()
         });
@@ -1060,9 +1060,7 @@ impl Subscription {
             if self.accepts_compaction() {
                 self.note_compaction(&item.compaction, now);
             }
-            for payload in &item.secrets {
-                self.note_secret_change(payload.clone(), now);
-            }
+            self.requeue_secret_hints(&item.secrets, now);
         }
     }
 
@@ -1142,17 +1140,10 @@ impl Subscription {
             .pending
             .values()
             .any(|item| !item.compaction.is_empty());
-        let secrets: Vec<_> = self
-            .pending
-            .values()
-            .flat_map(|item| item.secrets.iter().cloned())
-            .collect();
+        let secret_hints = self.pending.remove(SECRETS_CHANGED_EVENT);
         self.collapsed = true;
         self.pending.clear();
-        if !secrets.is_empty() {
-            let mut item = PendingItem::default();
-            item.kinds.insert(Kind::SecretsChanged);
-            item.secrets = secrets;
+        if let Some(item) = secret_hints {
             self.pending.insert(SECRETS_CHANGED_EVENT.into(), item);
         }
         if compaction {
@@ -1405,7 +1396,12 @@ impl DueFrame {
     fn payloads(&self, facts: &BTreeMap<&str, &EntityFacts>, revision: u64) -> Vec<Value> {
         self.items
             .values()
-            .flat_map(|item| item.compaction.iter().chain(&item.secrets).cloned())
+            .flat_map(|item| {
+                item.compaction
+                    .iter()
+                    .cloned()
+                    .chain(item.secrets.payloads())
+            })
             .chain(self.payload(facts, revision))
             .collect()
     }
@@ -1704,7 +1700,7 @@ pub struct ChangeBus {
     subscriptions: Mutex<Vec<Subscription>>,
     secret_publication_source: OnceLock<SecretPublicationSource>,
     captured_secret_changes: Mutex<secrets::CapturedChanges>,
-    secret_environment_projects: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    secret_environment_projects: Mutex<Arc<BTreeMap<String, BTreeSet<String>>>>,
     /// Set whenever a subscription gains something to send, so the flusher
     /// wakes on the change rather than on a tick.
     wake: tokio::sync::Notify,
@@ -1758,7 +1754,7 @@ impl ChangeBus {
             subscriptions: Mutex::new(Vec::new()),
             secret_publication_source: OnceLock::new(),
             captured_secret_changes: Mutex::default(),
-            secret_environment_projects: Mutex::new(BTreeMap::new()),
+            secret_environment_projects: Mutex::default(),
             wake: tokio::sync::Notify::new(),
             window,
             board_revision: AtomicU64::new(0),

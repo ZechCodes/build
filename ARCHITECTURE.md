@@ -1913,9 +1913,11 @@ canonical Project refresh even after reset or removal. An Environment hint
 carries the ID only on its explicit Environment route. Member projects and
 legacy All receive the existing project-shaped refresh. A Project override can
 refresh the Environment view without carrying the Project ID or secret ID.
-Facts carry no origin history or old-to-new link. Overflow requests a bounded
-refresh, and the membership fence retains only a bounded set of refused read
-scopes for retry after the projection settles.
+Facts carry no origin history or old-to-new link. Environment membership
+overflow queues a single truncated refresh per matching Environment, member
+project or source, and legacy All subscription. Each refresh retains its
+subscription scope through delivery. The membership fence retains only a
+bounded set of refused read scopes for retry after the projection settles.
 
 Updating a project registry key or membership advances both affected scope
 versions transactionally. The derived inventory installs the new triggers and

@@ -459,21 +459,17 @@ fn captured_secret_queue_coalesces_repeats_before_overflow() {
     assert_eq!(frame["truncated"], true);
 }
 
-#[test]
-fn captured_environment_overflow_refreshes_scoped_members() {
-    use crate::store::secrets::change::{SecretAudience, SecretChange};
-
+fn environment_overflow_bus() -> Arc<ChangeBus> {
     let bus = ChangeBus::new(Duration::ZERO);
     bus.set_secret_project_environments(
         (0..=crate::secrets::MAX_RETAINED_BLOBS)
             .map(|index| (format!("member-{index}"), "environment".into())),
     );
-    let (mut member, key) = captured_case(
-        &bus,
-        "member",
-        Scope::Entity("member-0".into()),
-        Kind::SecretsChanged,
-    );
+    bus
+}
+
+fn enqueue_environment_overflow(bus: &ChangeBus) {
+    use crate::store::secrets::change::{SecretAudience, SecretChange};
     bus.enqueue_secret_changes(&[SecretChange {
         audience: SecretAudience::Environment {
             environment_id: "environment".into(),
@@ -481,9 +477,82 @@ fn captured_environment_overflow_refreshes_scoped_members() {
         secret_id: "sec_synthetic".into(),
         revision: 5,
     }]);
-    assert_eq!(bus.flush(), 1);
-    let hint = SessionSender::decrypt_push(&key, &member.try_recv().unwrap());
-    assert_eq!(hint["scope"], "device");
-    assert_eq!(hint["secret_ids"], json!([]));
-    assert_eq!(hint["truncated"], true);
+}
+
+#[test]
+fn captured_environment_overflow_refreshes_scoped_members() {
+    let bus = environment_overflow_bus();
+    let source = |project: &str| {
+        Scope::ProjectSource(ProjectSourceScope::new(
+            project.into(),
+            "fixture-source".into(),
+            "/fixture".into(),
+        ))
+    };
+    let matching = [
+        ("member", Scope::Entity("member-0".into())),
+        ("environment", Scope::Environment("environment".into())),
+        ("member-source", source("member-1")),
+        ("legacy", Scope::All),
+    ]
+    .map(|(id, scope)| captured_case(&bus, id, scope, Kind::SecretsChanged));
+    let (mut non_member, _) = captured_case(
+        &bus,
+        "non-member",
+        Scope::Entity("outside-project".into()),
+        Kind::SecretsChanged,
+    );
+    let (mut other_environment, _) = captured_case(
+        &bus,
+        "other-environment",
+        Scope::Environment("other-environment".into()),
+        Kind::SecretsChanged,
+    );
+    let (mut non_member_source, _) = captured_case(
+        &bus,
+        "non-member-source",
+        source("outside-project"),
+        Kind::SecretsChanged,
+    );
+    enqueue_environment_overflow(&bus);
+    let sent = bus.flush();
+    assert_eq!(
+        (
+            non_member.try_recv().is_ok(),
+            other_environment.try_recv().is_ok()
+        ),
+        (false, false),
+        "overflow must leave non-member project and environment subscriptions silent"
+    );
+    assert!(non_member_source.try_recv().is_err());
+    assert_eq!(sent, matching.len());
+    for (mut receiver, key) in matching {
+        let hint = SessionSender::decrypt_push(&key, &receiver.try_recv().unwrap());
+        assert_eq!(hint["scope"], "device");
+        assert_eq!(hint["secret_ids"], json!([]));
+        assert_eq!(hint["truncated"], true);
+        assert!(receiver.try_recv().is_err());
+    }
+}
+
+#[test]
+fn captured_environment_overflow_stays_fenced_after_rescope() {
+    for in_flight in [false, true] {
+        let bus = environment_overflow_bus();
+        let (sender, mut receiver, _) = SessionSender::observable("rescope");
+        bus.subscribe(&sender, subscription(Scope::Entity("member-0".into())));
+        enqueue_environment_overflow(&bus);
+        bus.publish_pending_secret_updates();
+        let due = in_flight.then(|| bus.take_due());
+
+        bus.subscribe(
+            &sender,
+            subscription(Scope::Entity("outside-project".into())),
+        );
+        if let Some(due) = due {
+            assert_eq!(bus.deliver(due, Vec::new()), 0);
+        }
+        assert_eq!(bus.flush(), 0, "rescope with in-flight frame {in_flight}");
+        assert!(receiver.try_recv().is_err());
+    }
 }

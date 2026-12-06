@@ -117,16 +117,15 @@ impl ChangeBus {
 
     fn note_captured_environment(&self, environment: &str, hints: AudienceHints) {
         let revision = hints.revision;
+        let routes = Arc::clone(&self.secret_environment_projects.lock().unwrap());
+        let members = routes.get(environment);
+        if let Some(members) = members.filter(|members| members.len() > MAX_RETAINED_BLOBS) {
+            self.note_environment_overflow(environment, members, revision);
+            return;
+        }
         let mut exact = hints.payload("environment");
         exact["environment_id"] = json!(environment);
         let mut events = vec![exact];
-        let routes = self.secret_environment_projects.lock().unwrap();
-        let members = routes.get(environment);
-        if members.is_some_and(|members| members.len() > MAX_RETAINED_BLOBS) {
-            drop(routes);
-            self.note_secret_change(refresh("device", revision));
-            return;
-        }
         if let Some(members) = members {
             // Membership can change between commit and delivery. The project
             // shape only asks members to reread their current inheritance.
@@ -136,15 +135,42 @@ impl ChangeBus {
                     .map(|project| project_refresh(project, revision)),
             );
         }
-        drop(routes);
         let all_fallback = (events.len() == 1).then_some(revision);
         self.note_secret_events(&events, all_fallback);
+    }
+
+    fn note_environment_overflow(
+        &self,
+        environment: &str,
+        members: &BTreeSet<String>,
+        revision: i64,
+    ) {
+        let now = Instant::now();
+        let mut subscriptions = self.subscriptions.lock().unwrap();
+        for sub in subscriptions
+            .iter_mut()
+            .filter(|sub| covers_environment(&sub.spec.scope, environment, members))
+        {
+            sub.note_scoped_secret_refresh(revision, now);
+        }
+        drop(subscriptions);
+        self.wake_secret_publications();
     }
 
     pub(super) fn note_environment_refresh(&self, environment: &str, revision: i64) {
         let mut hint = refresh("environment", revision);
         hint["environment_id"] = json!(environment);
         self.note_secret_events(&[hint], None);
+    }
+}
+
+fn covers_environment(scope: &Scope, environment: &str, members: &BTreeSet<String>) -> bool {
+    match scope {
+        Scope::All => true,
+        Scope::Environment(id) => id == environment,
+        Scope::Entity(id) => members.contains(id),
+        Scope::ProjectSource(source) => members.contains(&source.project_id),
+        Scope::Board => false,
     }
 }
 

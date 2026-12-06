@@ -43,7 +43,7 @@ const { resetApplication } = await import("../src/app.js");
 const { adoptDeviceSession, canAnswer, contextFor, resetDeviceContexts } = await import(
   "../src/core/deviceContexts.js"
 );
-const { resetChangeEvents } = await import("../src/core/changeEvents.js");
+const { dispatchChangeEvent, resetChangeEvents, subscriptionsSettledFor } = await import("../src/core/changeEvents.js");
 const { greetLiveBridge } = await import("../src/connection.js");
 const { createRailChatOwnership } = await import("../src/core/agentRail.js");
 const { secretsChangedOn } = await import("../src/core/secretMetadataEvents.js");
@@ -136,6 +136,51 @@ describe("what a greeting settles on the device it greeted", () => {
     });
     await Promise.resolve();
     expect(session.call).not.toHaveBeenCalledWith("secrets.list", expect.anything());
+  });
+
+  it("owns environment inventory coverage on the current device greeting", async () => {
+    const account = Object.assign(document.createElement("meta"), {
+      name: "build-account-id", content: "11111111-1111-4111-8111-111111111111",
+    });
+    document.head.append(account);
+    const coverage = { mode: "environment", environment_id: "env-management" };
+    const complete = {
+      ...secretsGreeting.result,
+      capabilities: [...secretsGreeting.result.capabilities, "secrets.management", "secrets.inventory", "secrets.edit"],
+    };
+    const deviceId = "dev-management";
+    const session = bridgeAnswering(deviceId, complete);
+    session.call.mockImplementation(async method => {
+      if (method === "session.hello") return complete;
+      if (method === "secrets.inventory") return { secrets: [], coverage, basis: "basis", server_now: 100, next: null };
+      return {};
+    });
+    const context = adoptDeviceSession(session);
+    const cache = context.secretManagementCache;
+    const stop = cache.track(coverage);
+    try {
+      await expect(context.rpc("secrets.inventory", coverage)).rejects.toMatchObject({ code: "unsupported_feature" });
+      await greetLiveBridge(context);
+      await subscriptionsSettledFor(deviceId);
+      expect(session.call).toHaveBeenCalledWith("changes.subscribe", expect.objectContaining({
+        scope: { kind: "environment", id: coverage.environment_id }, kinds: ["secrets.changed"],
+      }));
+      await vi.waitFor(async () => expect(await cache.read(coverage)).toMatchObject({ coverage, secrets: [] }));
+      session.call.mockClear();
+      dispatchChangeEvent({ type: "secrets.changed", scope: "environment", environment_id: coverage.environment_id,
+        revision: 1, secret_ids: [], truncated: true }, deviceId);
+      await vi.waitFor(() => expect(session.call).toHaveBeenCalledWith(
+        "secrets.inventory", expect.objectContaining(coverage), expect.any(Object),
+      ));
+      const downgraded = bridgeAnswering(deviceId, secretsGreeting.result);
+      adoptDeviceSession(downgraded);
+      await greetLiveBridge(context);
+      await vi.waitFor(async () => expect(await cache.read(coverage)).toBeNull());
+      expect(downgraded.call).not.toHaveBeenCalledWith("secrets.inventory", expect.anything(), expect.anything());
+    } finally {
+      stop();
+      account.remove();
+    }
   });
 
   it("refuses a secret-bearing send intact when the authoritative greeting lacks support", async () => {

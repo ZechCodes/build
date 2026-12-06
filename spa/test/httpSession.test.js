@@ -265,3 +265,34 @@ it.each([
   expect(adapter.capabilities.tasks.secretAttachments).toBe(expected);
   session.close();
 });
+
+it.each([
+  [[], false],
+  [["secrets_inventory"], false],
+  [["secrets_edit"], false],
+  [["secrets_inventory", "secrets_edit"], true],
+])("requires both mounted HTTP management operations %j", async (mounted, expected) => {
+  const inventory = { method: "secrets.inventory", operationId: "secrets_inventory", verb: "POST",
+    path: "/v1/secret-inventory-queries", pathParams: [], queryParams: [], body: "remaining" };
+  const edit = { method: "secrets.edit", operationId: "secrets_edit", verb: "POST",
+    path: "/v1/secrets/{secret_id}/edits", pathParams: ["secret_id"], queryParams: [], body: "remaining" };
+  const routes = createHttpRoutes({ ...manifest, operations: [...manifest.operations, inventory, edit] });
+  const { endpoint } = make({ open: vi.fn().mockResolvedValue({
+    ...opening, transport: { ...opening.transport, operation_ids: [...opening.transport.operation_ids, ...mounted] },
+  }) });
+  const session = await openHttpSession({ endpoint, routes });
+  const offered = { ...currentGreeting.result,
+    capabilities: [...currentGreeting.result.capabilities, "secrets.management", inventory.method, edit.method] };
+  const adapter = session.installAdapter(selectAdapter(offered));
+  session.allowRefresh();
+  expect(adapter.capabilities.secrets.management).toBe(expected);
+  const read = session.call(inventory.method, { mode: "project", project_id: "project" });
+  if (expected) {
+    await expect(read).resolves.toEqual({});
+    expect(endpoint.request.mock.calls[0][1]).toMatchObject({ path: inventory.path, operationId: inventory.operationId });
+  } else {
+    await expect(read).rejects.toMatchObject({ code: "unsupported_feature" });
+    expect(endpoint.request).not.toHaveBeenCalled();
+  }
+  session.close();
+});

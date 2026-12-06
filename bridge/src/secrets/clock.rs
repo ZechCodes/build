@@ -1,7 +1,7 @@
 use super::{Result, SecretError, SecretRecord, STAGED_LIFETIME_SECONDS};
 use crate::store::StoreWriter;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use imbl::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// UTC is persisted; monotonic time only orders deadlines within this process.
@@ -65,111 +65,151 @@ impl Deadline {
 
 /// Lets metadata callers use the vault's calibration without owning its service.
 #[derive(Default)]
-pub(crate) struct SecretReadClock(Mutex<Weak<Mutex<ClockState>>>);
+pub(crate) struct SecretReadClock(Mutex<RegisteredClock>);
+
+#[derive(Default)]
+struct RegisteredClock {
+    writer: Weak<Mutex<ClockState>>,
+    reader: Weak<ClockReadSource>,
+}
 
 impl SecretReadClock {
     pub(crate) fn register(&self, clock: &Arc<Mutex<ClockState>>) {
-        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Arc::downgrade(clock);
+        let reader = {
+            let state = clock.lock().unwrap_or_else(|p| p.into_inner());
+            Arc::downgrade(&state.read_source)
+        };
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = RegisteredClock {
+            writer: Arc::downgrade(clock),
+            reader,
+        };
     }
 
     pub(crate) fn with<T>(source: Option<&Self>, read: impl FnOnce(Option<&ClockState>) -> T) -> T {
-        let clock =
-            source.and_then(|source| source.0.lock().unwrap_or_else(|p| p.into_inner()).upgrade());
+        let clock = source.and_then(|source| {
+            source
+                .0
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .writer
+                .upgrade()
+        });
         let state = clock
             .as_ref()
             .map(|clock| clock.lock().unwrap_or_else(|p| p.into_inner()));
         read(state.as_deref())
     }
+
+    pub(crate) fn snapshot(&self) -> Option<ClockSnapshot> {
+        let source = self
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .reader
+            .upgrade()?;
+        Some(source.snapshot())
+    }
+}
+
+/// The calibration lock covers only in-memory updates and snapshot copies.
+pub(super) struct ClockReadSource {
+    clock: Arc<dyn Clock>,
+    calibration: Mutex<Calibration>,
+}
+
+impl ClockReadSource {
+    fn calibration(&self) -> MutexGuard<'_, Calibration> {
+        self.calibration.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub(super) fn snapshot(&self) -> ClockSnapshot {
+        ClockSnapshot {
+            clock: Arc::clone(&self.clock),
+            calibration: self.calibration().clone(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Calibration {
+    highwater: i64,
+    // Cloning a snapshot shares the persistent map's nodes.
+    deadlines: HashMap<String, Deadline>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ClockSnapshot {
+    clock: Arc<dyn Clock>,
+    calibration: Calibration,
 }
 
 pub(crate) struct ClockState {
-    clock: Arc<dyn Clock>,
-    highwater: i64,
-    deadlines: HashMap<String, Deadline>,
+    read_source: Arc<ClockReadSource>,
 }
 
 impl ClockState {
     pub fn new(clock: Arc<dyn Clock>, highwater: i64) -> Self {
         Self {
-            clock,
-            highwater,
-            deadlines: HashMap::new(),
+            read_source: Arc::new(ClockReadSource {
+                clock,
+                calibration: Mutex::new(Calibration {
+                    highwater,
+                    deadlines: HashMap::new(),
+                }),
+            }),
         }
+    }
+
+    pub(super) fn read_source(&self) -> Arc<ClockReadSource> {
+        Arc::clone(&self.read_source)
+    }
+
+    pub(crate) fn snapshot(&self) -> ClockSnapshot {
+        self.read_source.snapshot()
     }
 
     /// A FULL-sync metadata write precedes every read and physical deletion.
     pub fn observe(&mut self, writer: &StoreWriter) -> Result<Observation> {
-        let now = self.clock.wall_seconds();
+        let now = self.wall_now();
         if now < 0 {
             return Err(SecretError::Unavailable);
         }
         let rollback = !writer.secret_clock_observe(now)?;
-        self.highwater = self.highwater.max(writer.secret_clock_highwater()?);
+        let effective_now = self.advance_highwater(writer.secret_clock_highwater()?);
         Ok(Observation {
             now,
-            effective_now: self.highwater,
-            monotonic: self.clock.monotonic_seconds(),
+            effective_now,
+            monotonic: self.read_source.clock.monotonic_seconds(),
             rollback,
         })
     }
 
     pub fn wall_now(&self) -> i64 {
-        self.clock.wall_seconds()
+        self.read_source.clock.wall_seconds()
     }
 
     /// Release already holds the metadata writer: sample and persist the clock
     /// in that same transaction so a queued release cannot cross an expiry.
     pub fn observe_in(&mut self, tx: &rusqlite::Transaction<'_>) -> Result<Observation> {
-        let now = self.clock.wall_seconds();
+        let now = self.wall_now();
         let (valid, highwater) = crate::store::secrets::clock_observe_in(tx, now)?;
-        self.highwater = self.highwater.max(highwater);
+        let effective_now = self.advance_highwater(highwater);
         Ok(Observation {
             now,
-            effective_now: self.highwater,
-            monotonic: self.clock.monotonic_seconds(),
+            effective_now,
+            monotonic: self.read_source.clock.monotonic_seconds(),
             rollback: !valid,
         })
     }
 
     pub(crate) fn inspect(&self, highwater: i64) -> Observation {
-        let now = self.wall_now();
-        Observation {
-            now,
-            effective_now: now.max(highwater).max(self.highwater),
-            monotonic: self.clock.monotonic_seconds(),
-            rollback: now < highwater || now < self.highwater,
-        }
+        self.snapshot().inspect(highwater)
     }
 
-    pub(crate) fn attached_expired(
-        &self,
-        id: &str,
-        attached_at: i64,
-        expires_at: i64,
-        observation: &Observation,
-    ) -> bool {
-        self.project_deadline(id, Some(attached_at), expires_at, observation)
-            .expired(observation)
-    }
-
-    fn project_deadline(
-        &self,
-        id: &str,
-        attached_at: Option<i64>,
-        absolute: i64,
-        observation: &Observation,
-    ) -> Deadline {
-        let remaining = absolute.saturating_sub(observation.effective_now).max(0) as u64;
-        let observed = observation.monotonic.saturating_add(remaining);
-        // Preserve calibration when an attachment commits outside this service.
-        let monotonic = self.deadlines.get(id).map_or(observed, |deadline| {
-            deadline.calibrated(absolute).min(observed)
-        });
-        Deadline {
-            absolute,
-            attached_at,
-            monotonic,
-        }
+    fn advance_highwater(&mut self, observed: i64) -> i64 {
+        let mut calibration = self.read_source.calibration();
+        calibration.highwater = calibration.highwater.max(observed);
+        calibration.highwater
     }
 
     pub fn expired<S, D>(
@@ -194,32 +234,34 @@ impl ClockState {
         expires_at: Option<i64>,
         observation: &Observation,
     ) -> bool {
-        let absolute = match attached_at {
-            None => Some(created_at.saturating_add(STAGED_LIFETIME_SECONDS)),
-            Some(_) => expires_at,
-        };
-        let Some(absolute) = absolute else {
-            return false;
-        };
-        let deadline = self.project_deadline(id, attached_at, absolute, observation);
-        self.deadlines.insert(id.into(), deadline);
-        deadline.expired(observation)
+        self.read_source.calibration().expired_at(
+            id,
+            created_at,
+            attached_at,
+            expires_at,
+            observation,
+        )
     }
 
     pub fn attached(&mut self, record: &SecretRecord, observation: &Observation) {
+        let mut calibration = self.read_source.calibration();
         // This helper observes the actual commit. Replays retain the existing
         // monotonic limit instead of restarting the remaining UTC duration.
-        let same_claim = self
-            .deadlines
-            .get(&record.context.id)
-            .is_some_and(|deadline| {
-                deadline.attached_at == record.attached_at
-                    && Some(deadline.absolute) == record.expires_at
-            });
+        let id = &record.context.id;
+        let same_claim = calibration.deadlines.get(id).is_some_and(|deadline| {
+            deadline.attached_at == record.attached_at
+                && Some(deadline.absolute) == record.expires_at
+        });
         if !same_claim {
-            self.deadlines.remove(&record.context.id);
+            calibration.deadlines.remove(id);
         }
-        self.expired(record, observation);
+        calibration.expired_at(
+            id,
+            record.created_at,
+            record.attached_at,
+            record.expires_at,
+            observation,
+        );
     }
 
     /// Call after checking the source against this same observation. A kept
@@ -244,6 +286,8 @@ impl ClockState {
         let observed = observation.monotonic.saturating_add(remaining as u64);
         let monotonic = match source.expires_at {
             Some(_) => self
+                .read_source
+                .calibration()
                 .deadlines
                 .get(&source.id)
                 .ok_or(SecretError::Unavailable)?
@@ -264,14 +308,84 @@ impl ClockState {
     pub(super) fn install_deadline(&mut self, id: &str, deadline: Option<Deadline>) {
         match deadline {
             Some(deadline) => {
-                self.deadlines.insert(id.into(), deadline);
+                self.read_source
+                    .calibration()
+                    .deadlines
+                    .insert(id.into(), deadline);
             }
             None => self.forget(id),
         }
     }
 
     pub fn forget(&mut self, id: &str) {
-        self.deadlines.remove(id);
+        self.read_source.calibration().deadlines.remove(id);
+    }
+}
+
+impl ClockSnapshot {
+    pub(crate) fn inspect(&self, durable_highwater: i64) -> Observation {
+        let now = self.clock.wall_seconds();
+        let highwater = durable_highwater.max(self.calibration.highwater);
+        Observation {
+            now,
+            effective_now: now.max(highwater),
+            monotonic: self.clock.monotonic_seconds(),
+            rollback: now < highwater,
+        }
+    }
+
+    pub(crate) fn attached_expired(
+        &self,
+        id: &str,
+        attached_at: i64,
+        expires_at: i64,
+        observation: &Observation,
+    ) -> bool {
+        self.calibration
+            .project_deadline(id, Some(attached_at), expires_at, observation)
+            .expired(observation)
+    }
+}
+
+impl Calibration {
+    fn project_deadline(
+        &self,
+        id: &str,
+        attached_at: Option<i64>,
+        absolute: i64,
+        observation: &Observation,
+    ) -> Deadline {
+        let remaining = absolute.saturating_sub(observation.effective_now).max(0) as u64;
+        let observed = observation.monotonic.saturating_add(remaining);
+        // Preserve calibration when an attachment commits outside this service.
+        let monotonic = self.deadlines.get(id).map_or(observed, |deadline| {
+            deadline.calibrated(absolute).min(observed)
+        });
+        Deadline {
+            absolute,
+            attached_at,
+            monotonic,
+        }
+    }
+
+    fn expired_at(
+        &mut self,
+        id: &str,
+        created_at: i64,
+        attached_at: Option<i64>,
+        expires_at: Option<i64>,
+        observation: &Observation,
+    ) -> bool {
+        let absolute = match attached_at {
+            None => Some(created_at.saturating_add(STAGED_LIFETIME_SECONDS)),
+            Some(_) => expires_at,
+        };
+        let Some(absolute) = absolute else {
+            return false;
+        };
+        let deadline = self.project_deadline(id, attached_at, absolute, observation);
+        self.deadlines.insert(id.into(), deadline);
+        deadline.expired(observation)
     }
 }
 

@@ -121,15 +121,22 @@ async function sendSecretManagement(context, transport, [method, params, options
     throw new ApiError("unsupported_feature", "This bridge does not support the requested secret management coverage.");
   }
   const call = transport();
-  const assertCurrent = () => {
-    options?.assertCurrent?.();
+  const assertOpening = () => {
     if (!context.accountActive() || !greeting.current() || call !== context.call) {
       throw new ApiError("scope_ended", "The secret management request lost its current scope.");
     }
   };
+  const assertCurrent = () => {
+    assertOpening();
+    options?.assertCurrent?.();
+  };
+  const assertReplyCurrent = () => {
+    assertOpening();
+    (options?.assertReplyCurrent ?? options?.assertCurrent)?.();
+  };
   assertCurrent();
-  const reply = await call(method, params, { ...taskSecretCallOptions(options), assertCurrent });
-  try { assertCurrent(); }
+  const reply = await call(method, params, { ...taskSecretCallOptions(options), assertCurrent, assertReplyCurrent });
+  try { assertReplyCurrent(); }
   catch { throw new ApiError("scope_ended", "The secret management request lost its current scope.", { uncertain: true }); }
   return reply;
 }

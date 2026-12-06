@@ -91,7 +91,7 @@ export function openSecretEditDialog({ row, overlay, active, apply, watchAudienc
   const source = editSourceOf(row);
   const attacher = row.source.kind === "task" ? (row.attaching_agent_id ? agentName(row.attaching_agent_id) : "you") : null;
   let audiences = [], support, pending, clock, conflict, confirmation, busy = false, closed = false;
-  let stopAudiences;
+  let stopAudiences, message = "";
   const modal = openModal({ host: overlay, dialogHtml: dialogHtml(row, attacher), initialFocus: "#secret-edit-value-mode",
     scrimId: "secret-edit-scrim", canDismiss: () => { close(); return false; } });
   const by = selector => modal.body.querySelector(selector);
@@ -129,10 +129,16 @@ export function openSecretEditDialog({ row, overlay, active, apply, watchAudienc
     onClose?.();
   }
 
-  function warning(message) {
+  function warning(next) {
+    message = next;
+    paintWarning();
+  }
+
+  function paintWarning() {
     const error = by("[role=alert]");
-    error.textContent = message;
-    error.hidden = !message;
+    const pendingElsewhere = pending && !busy ? "Edit pending in another tab." : "";
+    error.textContent = conflict ? messages.changed : message || pendingElsewhere;
+    error.hidden = !error.textContent;
   }
 
   const targets = () => targetOptions(source, audiences, support);
@@ -179,10 +185,8 @@ export function openSecretEditDialog({ row, overlay, active, apply, watchAudienc
     if (Number.isFinite(serverNow)) clock = { serverNow, received: performance.now() };
     if (!canEditLatest(latest, archived)) { close(); return; }
     conflict = latest.revision !== row.revision;
-    if (conflict) warning(messages.changed);
-    else if (pendingEdit && !busy) warning("Edit pending in another tab.");
-    else if (pending && !busy) warning("");
     pending = pendingEdit;
+    paintWarning();
     updateOptions();
     updateForm();
   }

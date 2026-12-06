@@ -421,7 +421,7 @@ const sourceFingerprintParts = {
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["e7f1342c", "fbcbc8f9", "6d3fa3b7", "2bde4f8f", "5991b60f", "5e0919cb", "851e7451", "54129c90"],
+  "core/deviceContexts.js": ["c5c7b4d2", "cd8036d7", "1ce1a2c7", "841d7a2f", "6d7a752a", "c3ef7d49", "cdb7d4b6", "ca7c9025"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
   "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
@@ -440,7 +440,7 @@ const sourceFingerprintParts = {
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
-  "core/httpSession.js": ["91b0047d", "ab581eab", "aca12264", "8564dc81", "5763394b", "8c4d0018", "46cc6855", "6b2a45c2"],
+  "core/httpSession.js": ["fd8533fd", "918c5f2a", "3a0a64e3", "3e90ec5a", "0e0c8f3d", "ae1f30e2", "5b48acbd", "ac8fe4ef"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   "core/inboxCaptures.js": ["48a7f5fb", "b2132a83", "5901fb31", "4fb0c5ae", "97005297", "2d0b9db6", "be2c3e6d", "1271b663"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
@@ -493,9 +493,9 @@ const sourceFingerprintParts = {
   "core/secretManagementSupport.js": ["eac2ffbc", "c7c50c15", "5d491126", "baf5bed3", "b10deb00", "d72ccd6c", "d231f7f4", "02e1ee07"],
   // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
   "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
-  "core/secretEditOperations.js": ["32a6faa4", "28ab07db", "b49ea861", "05c57a26", "c0852127", "3d42d9dd", "1f282152", "3df41d7f"],
+  "core/secretEditOperations.js": ["35cb30e0", "4e221d12", "48b78b9e", "2420fdee", "0799d9c5", "988a7899", "c7ef14cb", "0d2fc64b"],
   "core/secretInventoryPanel.js": ["cea2ac91", "36efb38f", "0e58e302", "9eac7f09", "905fdf39", "929e2e1c", "562eb024", "d1bfb9a0"],
-  "core/secretManagementCache.js": ["d59b92b1", "24ecdf86", "14a58cd6", "e3d6b8e3", "335a5554", "3a292f05", "39d64ac1", "592c3f51"],
+  "core/secretManagementCache.js": ["ead41caa", "f1cea7f8", "be3283d1", "c91b856f", "de8e08ac", "7dbcf25a", "57095f9a", "258a5652"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],

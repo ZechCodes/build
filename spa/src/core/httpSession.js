@@ -157,7 +157,8 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     if (!opening.transport.operation_ids.includes(route.operationId)) throw httpFailure("unsupported");
     const heldOptions = optionsOf(options) || {};
     const timeoutMs = Object.hasOwn(heldOptions, "timeoutMs") ? heldOptions.timeoutMs : defaultTimeout(method);
-    const assertCurrent = () => { check(); if (heldOptions.assertCurrent) heldOptions.assertCurrent(); };
+    const assertCurrent = () => { check(); heldOptions.assertCurrent?.(); };
+    const assertReplyCurrent = () => { check(); (heldOptions.assertReplyCurrent ?? heldOptions.assertCurrent)?.(); };
     assertCurrent();
     if (controllers.size >= 128) throw Object.assign(httpFailure("busy"), { retryable: true });
     const controller = new AbortController();
@@ -169,7 +170,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
         assertCurrent();
         sent = true;
         const frame = await endpoint.request(opening, route, { ...heldOptions, timeoutMs, signal: requestSignal, subscriptionId: subscription.binding });
-        assertCurrent();
+        assertReplyCurrent();
         if (requiresEpoch(frame) && !bridgeEpoch.accepts(frame)) { lose(); throw endedOpeningError(method, true); }
         if (typeof frame.error === "string") throw refusal(frame);
         if (frame.ok !== true) throw httpFailure("protocol", true);

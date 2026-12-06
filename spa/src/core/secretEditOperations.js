@@ -1,11 +1,24 @@
 import { sealSecretEdit } from "@build/secure-transport";
+import { ApiError } from "./bridgeApi/index.js";
 import { editSelectorOf, editSettlement, editSourceOf, sameEditSource } from "./secretEditMetadata.js";
 import { inventoryScopeOf } from "./secretInventoryMetadata.js";
 import { managementCallSupported } from "./secretManagementSupport.js";
 
 const method = "secrets.edit";
-const definitive = new Set(["conflict", "invalid_params", "invalid_scope", "project_archived",
+const definitive = new Set(["busy", "conflict", "invalid_params", "invalid_scope", "project_archived",
   "unauthorized", "forbidden", "unsupported_feature", "unknown_method"]);
+const unsentCodes = new Set(["scope_ended", "unavailable", "unsupported", "unsupported_feature"]);
+
+function definitelyUnsent(error) {
+  return error.cause?.bridgeRefusal !== true && (unsentCodes.has(error.code)
+    || error.deadline === "admission" || error.cause?.uncertain === false);
+}
+
+function requireScope(current, uncertain = false) {
+  return () => {
+    if (!current()) throw new ApiError("scope_ended", "The secret edit scope changed.", { uncertain });
+  };
+}
 
 function targetFor(source, destination = {}) {
   if (destination.mode === "keep") return null;
@@ -64,28 +77,44 @@ export function createSecretEditOperations({
   deviceId, greeting, call, current, deviceTransportPublicKey, seal = sealSecretEdit,
   claimEdit, readClaim, settleEdit, refreshSource,
 }) {
-  async function rejected(error, params, claim, owns) {
-    if (!owns() || error?.uncertain !== false || !definitive.has(error.code)) return "pending";
-    if (params.mode === "edit_receipt") return "pending";
-    if (await settleEdit(claim, {}, owns)) refreshSource(claim);
+  async function rejected(error, mode, claim, opening) {
+    if (mode === "edit_receipt" || error.uncertain) return "pending";
+    // A proved unsent apply cannot commit even if its opening has changed.
+    // A bridge refusal belongs to the opening that authorized the request.
+    const unsent = definitelyUnsent(error);
+    if (!unsent && !definitive.has(error.code)) return "pending";
+    const owns = unsent ? current : opening;
+    if (!await settleEdit(claim, {}, owns)) return "pending";
+    refreshSource(claim);
     return "refused";
   }
 
-  async function send(params, row, claim, owns) {
-    const assertCurrent = () => {
-      if (!owns()) throw new Error("Secret edit scope changed");
-    };
+  async function send(params, row, claim, opening, dispatchCurrent) {
     let reply;
     try {
-      reply = await call("secrets.edit", params, { assertCurrent });
+      reply = await call("secrets.edit", params, {
+        assertCurrent: requireScope(dispatchCurrent),
+        assertReplyCurrent: requireScope(opening, true),
+      });
     } catch (error) {
-      return rejected(error, params, claim, owns);
+      return rejected(error, params.mode, claim, opening);
     }
     const settlement = editSettlement(row, claim, reply);
-    if (!settlement || !owns()) return "pending";
-    if (!await settleEdit(claim, settlement, owns)) return "pending";
+    if (!settlement || !opening()) return "pending";
+    if (!await settleEdit(claim, settlement, opening)) return "pending";
     refreshSource(claim);
     return reply.status;
+  }
+
+  async function claimAndSend(params, row, claim, opening, dispatchCurrent) {
+    if (!dispatchCurrent()) return "changed";
+    const claimed = await claimEdit(claim, dispatchCurrent);
+    if (claimed !== "claimed") return claimed;
+    if (!dispatchCurrent()) {
+      await settleEdit(claim, {}, current);
+      return "changed";
+    }
+    return send(params, row, claim, opening, dispatchCurrent);
   }
 
   async function applyEdit(scope, row, intents, { active = () => true, takeValue } = {}) {
@@ -95,30 +124,23 @@ export function createSecretEditOperations({
     const claim = pendingClaim(scope, row, source, change);
     const { mode: _mode, ...identity } = receiptParams(claim);
     const context = { ...identity, device_id: deviceId, actor: "device_user", ...change };
-    const opening = requestAuthority(greeting, context, () => current() && active());
-    if (!opening) return "unavailable";
+    const opening = requestAuthority(greeting, context, current);
+    if (!opening || !active()) return "unavailable";
     const key = deviceTransportPublicKey();
-    const owns = () => opening() && (change.value_mode !== "replace" || key === deviceTransportPublicKey());
+    const owns = () => opening() && active() && (change.value_mode !== "replace" || key === deviceTransportPublicKey());
     let sealed;
     try { sealed = await sealReplacement(context, takeValue, key, seal); }
     catch { return "invalid_value"; }
-    if (!owns()) return "changed";
-    const claimed = await claimEdit(claim, owns);
-    if (claimed !== "claimed") return claimed;
-    if (!owns()) {
-      await settleEdit(claim, {}, current);
-      return "changed";
-    }
-    return send({ mode: "apply", ...context, ...sealed }, row, claim, owns);
+    return claimAndSend({ mode: "apply", ...context, ...sealed }, row, claim, opening, owns);
   }
 
   async function recoverEdit(scope, row, { active = () => true } = {}) {
     const claim = await readClaim(inventoryScopeOf(scope), row);
     if (!claim) return "changed";
     const params = receiptParams(claim);
-    const owns = requestAuthority(greeting, params, () => current() && active());
-    if (!owns) return "unavailable";
-    return send(params, row, claim, owns);
+    const opening = requestAuthority(greeting, params, current);
+    if (!opening || !active()) return "unavailable";
+    return send(params, row, claim, opening, () => opening() && active());
   }
 
   return { applyEdit, recoverEdit };

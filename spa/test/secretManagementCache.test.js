@@ -597,3 +597,25 @@ it("keeps the dispatch guard when a pending editor is closed before the carrier 
   expect(handedOff).not.toHaveBeenCalled();
   expect((await cache.read(project)).pending).toEqual({});
 });
+
+it.each(["greeting", "account"])("does not settle an accepted reply from a superseded %s", async change => {
+  const held = row("held", { expires_at: now() + 300 });
+  const dispatched = deferred();
+  const reply = deferred();
+  const wire = async (method, params) => {
+    if (method === "secrets.inventory") return page(params, [held]);
+    dispatched.resolve();
+    return reply.promise;
+  };
+  const first = await setup(wire);
+  const second = await setup(wire);
+  await first.cache.refresh(project);
+  const application = first.cache.applyEdit(project, held, editIntents);
+  await dispatched.promise;
+  const pending = (await second.cache.read(project)).pending;
+  if (change === "greeting") await first.open(capabilities, "next");
+  else first.endAccount();
+  reply.resolve({ status: "accepted", revision: 2, expires_at: null });
+  expect(await application).toBe("pending");
+  expect(await second.cache.read(project)).toMatchObject({ secrets: [held], pending });
+});

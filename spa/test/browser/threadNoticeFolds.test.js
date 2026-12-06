@@ -54,7 +54,23 @@ async function seedThread(history = 0) {
   const append = (...rows) => { items.push(...rows); return paint(items); };
   const post = (sequence, body = `Review post ${sequence}.`) => message(sequence, { body });
   const moved = (sequence) => taskAction(sequence, "moved", { to: "in_review" });
+  const tall = (sequence) => post(sequence, "A paragraph with enough text to wrap on the phone.\n\n".repeat(5));
+  function write(kind) {
+    const tail = items.at(-1).data;
+    const next = tail.sequence - history + 1;
+    const hasFold = Boolean(tail.task_action || tail.task_notice);
+    if (kind === "post") return append(post(next));
+    if (kind === "tall post") return append(tall(next));
+    if (kind === "post and action") return append(post(next), moved(next + 1));
+    if (kind === "start fold" && hasFold) {
+      return append(notice(next, "commented", { comment_id: `comment-${next}`, mentions_user: true }), moved(next + 1));
+    }
+    if (kind === "grow fold" && !hasFold) return append(moved(next), moved(next + 1));
+    return append(moved(next));
+  }
   window.__noticeFold = {
+    latest: () => items.at(-1).data.sequence,
+    write,
     grow: () => append(taskAction(23, "moved", { to: "done" })),
     speak: () => append(message(24, { body: "The review is ready." })),
     ask: () => append(notice(25, "commented", { comment_id: "comment-25", mentions_user: true })),
@@ -63,9 +79,10 @@ async function seedThread(history = 0) {
     mixed: () => append(post(23), moved(24)),
     catchUp: () => append(post(23), moved(24), post(25), post(26), moved(27)),
     shortPost: () => append(post(23)),
-    longPost: () => append(post(23, "A paragraph with enough text to wrap on the phone.\n\n".repeat(5))),
+    longPost: () => append(tall(23)),
     latePost: () => append(post(24)),
     lateMove: () => append(moved(24)),
+    growMixed: () => append(moved(25)),
   };
 }
 
@@ -120,11 +137,11 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 
-async function measureArrivals(page, firstArrival, lateArrival) {
-  if (process.env.BUILD_LAYOUT_SCREENSHOTS) {
+async function measureArrivals(page, firstArrival, lateArrival, { join = 70, prelude = null, trackRows = false } = {}) {
+  if (process.env.BUILD_LAYOUT_SCREENSHOTS && !trackRows) {
     await page.exposeFunction("captureNoticeFrame", (phase) => captureLayout(page, `${lateArrival || firstArrival}-${phase}.png`));
   }
-  return page.evaluate(async ({ firstArrival, lateArrival }) => {
+  return page.evaluate(async ({ firstArrival, lateArrival, join, prelude, trackRows }) => {
     const { MOTION_DURATION_MS: duration, MOTION_EASING: easing } = window.__layoutModules.motion;
     const scroller = document.querySelector("#rail-body");
     const run = scroller.querySelector(".thread-activity-run");
@@ -136,19 +153,57 @@ async function measureArrivals(page, firstArrival, lateArrival) {
     }
     scroller.scrollTop = scroller.scrollHeight;
 
-    function arrival(action) {
-      const last = following().at(-1);
+    function arrival(action, continuing = []) {
+      const times = new Map(continuing.map(({ animation }) => [animation, animation.currentTime]));
       return new Promise((resolve, reject) => {
+        let sequence;
         const observer = new MutationObserver(() => {
-          if (following().at(-1) === last) return;
+          if (!scroller.querySelector(`.thread-items [data-sequence="${sequence}"]`)) return;
           observer.disconnect();
           const animations = scroller.getAnimations({ subtree: true }).filter((animation) => animation.effect.getTiming().duration === duration);
           animations.forEach((animation) => animation.pause());
-          resolve(animations);
+          resolve(animations.map((animation) => ({ animation, offset: times.get(animation) ?? 0 })));
         });
         observer.observe(scroller, { childList: true, subtree: true });
-        window.__noticeFold[action]().catch(reject);
+        const fixture = window.__noticeFold;
+        (fixture[action] ? fixture[action]() : fixture.write(action)).catch(reject);
+        sequence = window.__noticeFold.latest();
       });
+    }
+
+    function clipTop(row, bounds) {
+      const inset = getComputedStyle(row).clipPath.match(/^inset\(([-.\d]+)(%|px)?/);
+      return inset ? Number(inset[1]) * (inset[2] === "%" ? bounds.height / 100 : 1) : 0;
+    }
+
+    function visibleBounds(row, viewport) {
+      const bounds = row.getBoundingClientRect();
+      let top = Math.max(viewport.top, bounds.top);
+      let bottom = Math.min(viewport.bottom, bounds.bottom);
+      for (let node = row; node !== scroller; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.opacity === "0" || style.visibility === "hidden") return null;
+        const box = node.getBoundingClientRect();
+        if (style.clipPath !== "none") top = Math.max(top, box.top + clipTop(node, box));
+        if (style.overflowY === "clip" || style.overflowY === "hidden") bottom = Math.min(bottom, box.bottom);
+      }
+      return bottom - top > 0.5 ? { top, bottom } : null;
+    }
+
+    function visibleRows() {
+      const viewport = scroller.getBoundingClientRect();
+      const entries = [...run.parentElement.children].flatMap((row) => {
+        const key = row.dataset.key;
+        const summary = row.querySelector(":scope > details > summary");
+        if (!summary) return [[key, row]];
+        const children = [...row.querySelectorAll(":scope > .thread-activity-run-preview > *")];
+        return [[key, summary], ...children.map((child) => [`${key}/${child.dataset.sequence}`, child])];
+      });
+      return Object.fromEntries(entries.flatMap(([key, row]) => {
+        const visible = visibleBounds(row, viewport);
+        if (!visible) return [];
+        return [[key, { label: row.textContent.trim().slice(0, 70), y: row.getBoundingClientRect().top }]];
+      }));
     }
 
     function sample() {
@@ -156,11 +211,9 @@ async function measureArrivals(page, firstArrival, lateArrival) {
       const rows = following();
       const overlaps = rows.map((row) => {
         const bounds = row.getBoundingClientRect();
-        const inset = getComputedStyle(row).clipPath.match(/^inset\(([-.\d]+)(%|px)?/);
-        const clipTop = inset ? Number(inset[1]) * (inset[2] === "%" ? bounds.height / 100 : 1) : 0;
         // Insets are relative to the border box. An inset past its bottom
         // leaves no visible pixels to intersect the preview.
-        const visibleTop = bounds.top + Math.max(clipTop, 0);
+        const visibleTop = bounds.top + Math.max(clipTop(row, bounds), 0);
         return Math.min(bounds.bottom, previewBottom) - visibleTop;
       });
       return {
@@ -168,15 +221,16 @@ async function measureArrivals(page, firstArrival, lateArrival) {
         firstRowTop: rows[0]?.getBoundingClientRect().top,
         overlap: Math.max(0, ...overlaps),
         bottomGap: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
+        visible: trackRows ? visibleRows() : null,
       };
     }
 
     const clock = new Animation(new KeyframeEffect(null, [], { duration, easing, fill: "both" }));
     const nextPaint = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    async function step(animations, times, { continuing = new Set(), join = 0, captureAt = -1, phase } = {}) {
+    async function step(animations, times, { captureAt = -1, phase } = {}) {
       const frames = [];
       for (const time of times) {
-        animations.forEach((animation) => { animation.currentTime = time + (continuing.has(animation) ? join : 0); });
+        animations.forEach(({ animation, offset }) => { animation.currentTime = time + offset; });
         clock.currentTime = time;
         await nextPaint();
         frames.push({ ...sample(), progress: clock.effect.getComputedTiming().progress });
@@ -185,20 +239,21 @@ async function measureArrivals(page, firstArrival, lateArrival) {
       return frames;
     }
 
+    const preludeAnimations = prelude ? await arrival(prelude) : [];
+    if (prelude) await step(preludeAnimations, [45]);
     const start = sample();
-    const initial = await arrival(firstArrival);
+    const initial = await arrival(firstArrival, preludeAnimations);
     const times = Array.from({ length: 11 }, (_, index) => duration * index / 10);
-    const join = 70;
     const before = await step(initial, lateArrival ? [...times.filter((time) => time < join), join] : times, {
       captureAt: lateArrival ? join : 54, phase: lateArrival ? "before-join" : "54ms",
     });
     if (!lateArrival) return { start, before };
-    const active = await arrival(lateArrival);
-    const after = await step(active, times, { continuing: new Set(initial), join, captureAt: 0, phase: "join" });
-    active.forEach((animation) => { if (animation.playState !== "idle") animation.finish(); });
+    const active = await arrival(lateArrival, initial);
+    const after = await step(active, times, { captureAt: 0, phase: "join" });
+    active.forEach(({ animation }) => { if (animation.playState !== "idle") animation.finish(); });
     await nextPaint();
     return { start, before, after, settled: sample() };
-  }, { firstArrival, lateArrival });
+  }, { firstArrival, lateArrival, join, prelude, trackRows });
 }
 
 function expectNoOverlap(frames) {
@@ -206,6 +261,43 @@ function expectNoOverlap(frames) {
   expect(Math.max(...overlaps), `overlap across frames: ${overlaps.join(", ")}`).toBeLessThan(0.5);
   expect(Math.max(...frames.map(({ bottomGap }) => Math.abs(bottomGap)))).toBeLessThanOrEqual(2);
 }
+
+it("keeps the head and post steady as a revealing tail fold grows at 390px", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountNoticeThread(page, basePath, 16);
+    await page.locator(".thread-activity-run-preview > article").first().waitFor();
+    const { start, before, after, settled } = await measureArrivals(page, "mixed", "growMixed");
+    expect(Math.abs(after[0].head - before.at(-1).head), "head across join").toBeLessThanOrEqual(1);
+    expect(Math.abs(after[0].firstRowTop - before.at(-1).firstRowTop), "first post across grow").toBeLessThanOrEqual(1);
+    expectNoOverlap([start, ...before, ...after, settled]);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
+
+const writes = ["post", "tall post", "start fold", "grow fold", "post and action"];
+const joins = writes.flatMap((first) => writes.flatMap((late) => [30, 120].map((join) => ({ first, late, join }))));
+
+function expectVisibleRowsSteady(before, after) {
+  const jumps = Object.entries(before.visible).flatMap(([key, row]) => {
+    const next = after.visible[key];
+    if (!next) return [`${row.label} disappeared`];
+    const displacement = Math.abs(next.y - row.y);
+    return displacement > 1 ? [`${row.label} moved ${displacement.toFixed(2)} px`] : [];
+  });
+  expect(jumps).toEqual([]);
+}
+
+it.each(joins)("keeps visible rows steady for $first then $late at $join ms on a 390px screen", async ({ first, late, join }) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountNoticeThread(page, basePath, 16);
+    await page.locator(".thread-activity-run-preview > article").first().waitFor();
+    // Growing a fold requires a tail fold, so start its reveal before that first write.
+    const prelude = first === "grow fold" ? "mixed" : null;
+    const { start, before, after, settled } = await measureArrivals(page, first, late, { join, prelude, trackRows: true });
+    expectVisibleRowsSteady(start, before[0]);
+    expectVisibleRowsSteady(before.at(-1), after[0]);
+    expectNoOverlap([start, ...before, ...after, settled]);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
 
 it.each(["pair", "mixed", "catchUp"])("reveals a %s arrival below the entire closing preview at 390px", async (action) => {
   await withLayoutPage(async ({ page, basePath }) => {

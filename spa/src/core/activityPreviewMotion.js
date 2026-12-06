@@ -32,7 +32,7 @@ function playResize(resize, before) {
 function resizePreview(preview, state, before, height, motion) {
   const after = { height: `${height}px`, opacity: height ? 1 : 0, overflow: "clip" };
   const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => resize.motion.restoreScroll(preview)) : null;
-  const resize = { preview, state, motion, observer, after, animation: null, reveal: [] };
+  const resize = { preview, state, motion, observer, after, animation: null, reveal: [], followers: new Set() };
   state.resize = resize;
   playResize(resize, before);
   motion.started(resize, height === 0);
@@ -85,7 +85,7 @@ function animatePreviewChange(preview, state, { before, offsets }, motion) {
 }
 
 function previewCanAnimate(preview, previous, opened, motion) {
-  return motion?.canAnimate(preview) && (!previous || previous.opened === opened)
+  return motion?.canAnimate(preview, previous) && (!previous || previous.opened === opened)
     && typeof preview.animate === "function" && !prefersReducedMotion();
 }
 
@@ -150,15 +150,15 @@ function cancelReveals(resize) {
   resize.reveal.forEach(({ animations }) => animations.forEach((animation) => animation.cancel()));
 }
 
-function measureReveal(group, previewEdge, totalDistance) {
+function measureReveal(group, previewEdge, totalDistance, shifts) {
   const { boundary, first, last, distance } = group;
   const edge = boundary.getBoundingClientRect().bottom;
   const from = Math.max(previewEdge + totalDistance, edge + distance);
-  const to = Math.max(previewEdge, edge);
+  const to = Math.max(previewEdge, edge + (shifts.get(boundary)?.bottom ?? 0));
   const clips = [];
   for (let row = first; row; row = row.nextElementSibling) {
     const top = row.getBoundingClientRect().top;
-    clips.push({ row, from: from - top, to: to - top });
+    clips.push({ row, from: from - top, to: to - top - (shifts.get(row)?.top ?? 0) });
     if (row === last) break;
   }
   return { ...group, margin: startMargin(first), clips };
@@ -188,40 +188,64 @@ function remainingReveals(reveals, first) {
   }));
 }
 
-function playFollowingReveals(preview, first, remaining, distance) {
+function playFollowingReveals(preview, first, remaining, distance, shifts) {
   const last = first.parentElement.lastElementChild;
   const tail = remaining.at(-1);
   const added = distance - remaining.reduce((sum, group) => sum + group.distance, 0);
   if (!tail) remaining.push({ boundary: preview, first, last, distance });
   else if (tail.last !== last) remaining.push({ boundary: tail.last, first: tail.last.nextElementSibling, last, distance: added });
-  else tail.distance += added;
 
   // Read every row at its natural position before applying any margins.
   const edge = preview.getBoundingClientRect().bottom;
   let total = 0;
   const measured = remaining.map((group) => {
     total += group.distance;
-    return measureReveal(group, edge, total);
+    return measureReveal(group, edge, total, shifts);
   });
   return measured.map(playReveal);
+}
+
+function continueResizes(resize, motion, first) {
+  const deltas = new Map();
+  for (const transition of [resize, ...resize.followers]) {
+    if (states.get(transition.preview)?.resize !== transition) continue;
+    const before = previewFrame(transition.preview, true);
+    deltas.set(transition.preview.parentElement, parseFloat(transition.after.height) - parseFloat(before.height));
+    transition.motion = motion;
+    playResize(transition, before);
+  }
+  // A fold can grow or close within a batch. Its own rows hold their height
+  // at the join, and the clip edges follow the later rows down or up as it eases.
+  const shifts = new Map();
+  let height = 0;
+  for (let row = first; row; row = row.nextElementSibling) {
+    const top = height;
+    height += deltas.get(row) ?? 0;
+    shifts.set(row, { top, bottom: height });
+  }
+  return shifts;
+}
+
+function tailIsChanging(resize, motion, timeline) {
+  if (!motion) return false;
+  return timeline.lastElementChild !== resize.reveal.at(-1)?.last
+    || [...resize.followers].some((follower) => follower.motion === motion);
 }
 
 function revealFollowingRows(scroller, held, resize, nextMotion) {
   if (!resize) return;
   const { preview, state } = resize;
   const first = preview.parentElement?.nextElementSibling;
-  if (!first || states.get(preview) !== state || scroller.scrollHeight === held.scrollHeight) return;
+  if (!first || states.get(preview) !== state) return;
+  if (scroller.scrollHeight === held.scrollHeight && !tailIsChanging(resize, nextMotion, first.parentElement)) return;
 
   // Leave each existing batch at its current position. New siblings get
   // the remaining difference in height in their own batch below them.
   const remaining = remainingReveals(resize.reveal, first);
   cancelReveals(resize);
   const distance = scroller.scrollHeight - held.scrollHeight;
-  if (nextMotion) {
-    resize.motion = nextMotion;
-    playResize(resize, previewFrame(preview, true));
-  }
-  resize.reveal = playFollowingReveals(preview, first, remaining, distance);
+  const shifts = nextMotion ? continueResizes(resize, nextMotion, first) : new Map();
+  resize.reveal = playFollowingReveals(preview, first, remaining, distance, shifts);
   resize.observer?.observe(first.parentElement);
 }
 
@@ -239,20 +263,28 @@ export function createActivityPreviewMotion(scroller, held, animate, restore) {
   let closing;
   let expectedTop = null;
   let released = false;
+  const outgoing = () => (followsTail && closing) || previous;
   const motion = {
-    canAnimate(preview) {
-      // Following previews are revealed with their own row at full height.
-      // Growing them separately would change the incoming block's height.
-      return animate && !followsClosingPreview(preview, (followsTail && closing) || previous);
+    canAnimate(preview, wasPainted) {
+      // A new fold reveals at full height with its batch. A change to an
+      // existing fold eases inside that fold without shifting its siblings.
+      return animate && (wasPainted || !followsClosingPreview(preview, outgoing()));
     },
     started(resize, isClosing) {
       lockNativeAnchor(scroller);
+      const outer = outgoing();
+      if (followsClosingPreview(resize.preview, outer)) {
+        resize.outer = outer;
+        outer.followers.add(resize);
+        return;
+      }
       if (!isClosing) return;
       closing = resize;
       closingPreviews.set(scroller, resize);
     },
     finished(resize) {
       if (closingPreviews.get(scroller) === resize) closingPreviews.delete(scroller);
+      resize.outer?.followers.delete(resize);
       cancelReveals(resize);
       unlockNativeAnchor(scroller);
     },

@@ -313,7 +313,7 @@ const stagedConsumerExclusions = {
       reason: "#1336 checks the exact management capability before the edit or receipt call. #1338 owns the public HTTP resource.",
     },
     {
-      use: ["secrets.edit","await call ( [\"secrets.edit\"] , params ,","d3f1cd3e42ed5903fcfbe51b2c1d2e2dd17eff5634bf7c2abe986eabda0e306b"],
+      use: ["secrets.edit","await call ( [\"secrets.edit\"] , params ,","1275bd888cb28762f6a95453d7b2ff1d2c4416dadd0bdee4e8e61e00841d8c92"],
       reason: "#1336 routes negotiated apply and writer-backed receipt recovery through the same consumer. #1338 owns the public HTTP resource.",
     },
   ],

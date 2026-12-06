@@ -4,6 +4,73 @@ use super::*;
 const OVERFLOW: &str = r#"{"type":"assistant","error":"invalid_request","message":{"model":"<synthetic>","content":[{"type":"text","text":"Prompt is too long"}]}}"#;
 const FAILED_RESULT: &str = r#"{"type":"result","subtype":"success","is_error":true,"duration_ms":40,"result":"Prompt is too long"}"#;
 
+const CLAUDE_SIGN_IN: &str = "Claude Code could not sign in on this machine. Run `claude auth login` in a terminal on this machine, then send your message again.";
+const AUTH_REFUSAL: &str = "Failed to authenticate: API key sk-ant-fixture-only was rejected";
+
+#[test]
+fn sign_in_failure_from_claude_assistant_replaces_provider_text() {
+    let assistant = json!({
+        "type": "assistant",
+        "error": "authentication_failed",
+        "message": {"content": [{"type": "text", "text": AUTH_REFUSAL}]},
+    });
+    let result = json!({"type": "result", "subtype": "success", "is_error": true});
+    let reports = claude_failure_reports(Some(assistant), result, CLAUDE_SIGN_IN);
+    assert_eq!(
+        reports.len(),
+        1,
+        "only the failure card should carry guidance"
+    );
+}
+
+#[test]
+fn sign_in_failure_from_claude_result_uses_its_structured_code() {
+    claude_failure_reports(
+        None,
+        json!({"type": "result", "subtype": "success", "is_error": true,
+            "error": "authentication_failed", "result": AUTH_REFUSAL}),
+        CLAUDE_SIGN_IN,
+    );
+}
+
+#[test]
+fn sign_in_failure_prose_with_unknown_claude_code_is_still_sanitized() {
+    claude_failure_reports(
+        None,
+        json!({"type": "result", "subtype": "success", "is_error": true,
+            "error": "unknown_error", "result": AUTH_REFUSAL}),
+        "Failed to authenticate [REDACTED]",
+    );
+}
+
+fn claude_failure_reports(
+    assistant: Option<Value>,
+    result: Value,
+    expected: &str,
+) -> Vec<ActivityReport> {
+    let (mut reader, mut activity) = reader_and_what_it_reports();
+    reader.read_line(INIT);
+    reader.state.lock().unwrap().open_turn();
+    if let Some(assistant) = assistant {
+        reader.read_line(&assistant.to_string());
+    }
+    reader.read_line(&result.to_string());
+    let reports = reports_already_sent(&mut activity);
+    let failures: Vec<_> = reports
+        .iter()
+        .filter_map(|report| match &report.activity {
+            AgentActivity::TurnFailed { summary, .. } => Some(summary.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(failures, [expected]);
+    assert_eq!(
+        reader.state.lock().unwrap().reported_error.as_deref(),
+        Some(expected)
+    );
+    reports
+}
+
 #[test]
 fn a_refused_turn_retains_its_operation_and_ignores_duplicate_results() {
     let (mut reader, mut activity) = reader_and_what_it_reports();

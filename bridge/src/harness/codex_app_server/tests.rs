@@ -1504,6 +1504,67 @@ fn provider_failure(turn_id: &str, code: Value, message: &str) -> SessionEvent {
     SessionEvent::ObservedError(error)
 }
 
+const CODEX_SIGN_IN: &str = "Codex could not sign in on this machine. Run `codex login` in a terminal on this machine, then send your message again.";
+const CODEX_AUTH_REFUSAL: &str = "Failed to authenticate: API key sk-fixture-only was rejected";
+
+#[test]
+fn sign_in_failure_from_codex_notification_uses_its_structured_code() {
+    let failed = assert_codex_failure_summary(
+        provider_failure(TURN_ID, json!("unauthorized"), CODEX_AUTH_REFUSAL),
+        CODEX_SIGN_IN,
+    );
+    assert_eq!(
+        failed
+            .effects
+            .iter()
+            .filter(|effect| matches!(effect, SessionEffect::Report(_)))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn sign_in_failure_from_codex_completion_uses_its_structured_code() {
+    let ServerNotification::TurnCompleted { completion, .. } = ServerNotification::decode(
+        "turn/completed",
+        json!({"threadId": THREAD_ID, "turn": {"id": TURN_ID, "status": "failed", "error": {
+            "message": CODEX_AUTH_REFUSAL, "codexErrorInfo": "unauthorized"
+        }}}),
+    )
+    .unwrap() else {
+        panic!("expected a turn completion");
+    };
+    assert_codex_failure_summary(SessionEvent::ObservedCompletion(completion), CODEX_SIGN_IN);
+}
+
+#[test]
+fn sign_in_failure_prose_with_unknown_codex_code_is_still_sanitized() {
+    assert_codex_failure_summary(
+        provider_failure(TURN_ID, json!("unrecognized"), CODEX_AUTH_REFUSAL),
+        "Failed to authenticate [REDACTED]",
+    );
+}
+
+fn assert_codex_failure_summary(event: SessionEvent, expected: &str) -> StateTransition {
+    let failed = working_state()
+        .transition(event, Duration::ZERO, limits().state())
+        .unwrap();
+    let failures: Vec<_> = failed
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            SessionEffect::Report(report) => match &report.activity {
+                AgentActivity::TurnFailed { summary, .. } => Some(summary.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(failures, [expected]);
+    assert_eq!(failed.state.live_status(), Some(AgentStatus::Waiting));
+    failed
+}
+
 #[test]
 fn transient_provider_failure_continues_once_after_sixty_seconds() {
     let failed = working_state()

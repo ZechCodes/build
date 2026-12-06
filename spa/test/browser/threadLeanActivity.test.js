@@ -79,7 +79,7 @@ async function seedLeanThread({ warm, mixed, sparse, cachedPreview, previewFailu
   });
   window.__updateSparse = (sequence, revision) => writeCached(threadAddress, {
     ...sparseThread,
-    items: [...sparseThread.items.slice(0, 1), { type: "event", data: {
+    items: [...(sequence === 100 ? sparseThread.items.slice(0, -1) : sparseThread.items), { type: "event", data: {
       ...activity(sequence).data, summary: `Updated activity ${revision}`, updated_sequence: revision,
     } }],
     deliveredSequence: revision,

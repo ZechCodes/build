@@ -137,13 +137,12 @@ describe("the watch switch", () => {
 
   // Optimistic: the state moves before the verb settles, because a switch that
   // waits out a round trip on a phone reads as broken.
-  it("moves under the finger and counts the reader in", async () => {
+  it("moves under the finger and keeps the cached count of other watchers", async () => {
     await mount();
     button().click();
-    expect(button().getAttribute("aria-pressed")).toBe("true");
-    expect(button().getAttribute("title")).toBe("Watching · 3");
-    await flush();
-    expect(listed("tasks.watch")[0][1]).toEqual({ task_id: "task-1" });
+    await vi.waitFor(() => expect(button().getAttribute("aria-pressed")).toBe("true"));
+    expect(button().getAttribute("title")).toBe("Watching · 2");
+    await vi.waitFor(() => expect(listed("tasks.watch")[0]?.[1]).toEqual({ task_id: "task-1" }));
   });
 
   it("asks to stop watching when it was already on", async () => {
@@ -165,23 +164,21 @@ describe("the watch switch", () => {
     expect(notifyError).toHaveBeenCalledWith("Could not change whether you are watching this task", "the bridge said no");
   });
 
-  // The helper draws `pending` as disabled (the shell agent's 4c4fb8a3). This
-  // page is the reason that matters: the feed moves on its own and repaints
-  // the whole head from state, so markup written mid-flight would otherwise
-  // come back offering a press the switch is going to ignore.
-  it("offers no press while the verb is in flight, through a repaint", async () => {
+  it("keeps the watch button available through a repaint while the RPC is in flight", async () => {
     let settle;
     call = vi.fn((method) => (method === "tasks.get"
       ? Promise.resolve(answer)
       : new Promise((done) => { settle = done; })));
     await mount();
     button().click();
-    page.feedMoved();
-    await flush();
-    expect(button().hasAttribute("disabled")).toBe(true);
-    settle({});
-    await flush();
-    expect(button().hasAttribute("disabled")).toBe(false);
+    await vi.waitFor(() => expect(listed("tasks.watch")).toHaveLength(1));
+    try {
+      page.feedMoved();
+      await vi.waitFor(() => expect(button().getAttribute("aria-pressed")).toBe("true"));
+      expect(button().hasAttribute("disabled")).toBe(false);
+    } finally {
+      settle({ task: { ...answer.task, watched: true } });
+    }
   });
 
   // A press repaints the button and nothing else: a full repaint would take

@@ -19,6 +19,8 @@ const { bridgeCapabilities, greetBridge, resetChangeEvents } = await import("../
 const { carriesWatching } = await import("../src/core/trackerWatch.js");
 const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
 const { writeTasksRecord } = await import("../src/core/trackerCache.js");
+const { taskMutationsPending } = await import("../src/core/taskMutationFence.js");
+const { wipeCache } = await import("../src/core/localCache.js");
 
 describe("watching from the real bridge", () => {
   const taskAnswer = taskSecretDetail(
@@ -29,6 +31,7 @@ describe("watching from the real bridge", () => {
   let host;
   let page;
   let calls;
+  let releaseWatchRefresh;
 
   beforeAll(async () => {
     // The Rust test calls the real FrameHandler and prints the wire envelope.
@@ -47,27 +50,45 @@ describe("watching from the real bridge", () => {
 
   beforeEach(async () => {
     resetChangeEvents();
-    globalThis.indexedDB = new IDBFactory();
+    // Clear the database behind the cache's open connection.
+    await wipeCache();
     document.body.innerHTML = '<div id="task"></div>';
     host = document.querySelector("#task");
     await writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: columns() });
     calls = [];
     page = null;
+    releaseWatchRefresh = null;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     page?.dispose();
+    releaseWatchRefresh?.();
     resetChangeEvents();
+    await vi.waitFor(() => expect(taskMutationsPending("dev-1")).toBe(0));
   });
 
   async function mountWith(greeting) {
+    let watchSent = false, firstWatchPaint;
+    // Leave the optimistic value on disk until the fixture has disposed
+    // this page. Its covering read cannot correct the next fixture's setup.
+    const watchRefresh = new Promise((resolve) => {
+      releaseWatchRefresh = () => resolve(taskAnswer);
+    });
     const call = async (method, params) => {
       calls.push([method, params]);
       if (method === "session.hello") return greeting;
-      if (method === "tasks.secretDetail") return taskAnswer;
+      if (method === "tasks.watch") watchSent = true;
+      if (method === "tasks.secretDetail") return watchSent ? watchRefresh : taskAnswer;
       return {};
     };
     await greetBridge(call, { deviceId: "dev-1", strict: true });
+    const firstPaint = new MutationObserver(() => {
+      const button = host.querySelector(".rail-watch");
+      if (!button) return;
+      firstWatchPaint = button.getAttribute("aria-pressed");
+      firstPaint.disconnect();
+    });
+    firstPaint.observe(host, { childList: true, subtree: true });
     page = mountTaskPage(host, {
       projectId: "proj-1", deviceId: "dev-1", projectKey: "dev-1|proj-1", taskId: "task-1",
       callRpc: call,
@@ -76,7 +97,12 @@ describe("watching from the real bridge", () => {
       feed: () => ({ workspaces: [], items: [], projects: [] }),
       navigate: () => {},
     });
-    await vi.waitFor(() => expect(host.querySelector(".task-page-title")).not.toBeNull());
+    try {
+      await vi.waitFor(() => expect(host.querySelector(".task-page-title")).not.toBeNull());
+      return firstWatchPaint;
+    } finally {
+      firstPaint.disconnect();
+    }
   }
 
   it("renders and wires watching from the real names-only bridge greeting", async () => {
@@ -94,9 +120,10 @@ describe("watching from the real bridge", () => {
       ...realGreeting,
       capabilities: realGreeting.capabilities.filter((name) => name !== "tasks.watching"),
     };
-    await mountWith(greeting);
+    const firstWatchPaint = await mountWith(greeting);
     expect(bridgeCapabilities("dev-1").tasks.watching).toBe(false);
     expect(carriesWatching("dev-1")).toBe(false);
+    expect(firstWatchPaint).toBe("false");
     expect(host.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("false");
     expect(calls.some(([method]) => method === "tasks.read_through")).toBe(false);
   });
@@ -104,9 +131,9 @@ describe("watching from the real bridge", () => {
 
 
 describe("environment list capability wiring", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetChangeEvents();
-    globalThis.indexedDB = new IDBFactory();
+    await wipeCache();
   });
   afterEach(() => resetChangeEvents());
 

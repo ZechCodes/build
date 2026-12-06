@@ -5684,6 +5684,25 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   a workspace's narrowed tab, and the filter bar is hidden on it. Without the
   cached `tasks.subtasks` support, the section, the breadcrumb and
   the Later tab are not drawn, and a saved Later view paints the List.
+- **Task-page watch presses** (#1264). Each press toggles the held task
+  detail, normalized summary and list rows in a cache transaction. The
+  button paints the cached value and stays available through pending presses.
+  The transaction allocates the action order with the watch write. A tab
+  waits for its previous watch call to settle or time out before sending
+  another for the same account, device and task. Every press commits before
+  entering that queue. At dispatch only the current cache owner can send.
+  The transport bounds sent requests, and a call-wide deadline also covers
+  greeting and refresh waits. The queue is local to each tab. The bridge can
+  still apply an older watch after a newer unwatch when the requests come
+  from different tabs or the older call times out after delivery. Cache
+  authority rejects the older reply, and a fresh list read can reconcile the
+  held row to the bridge's value. Each task has one page owner slot, so a press
+  can replace a stamp left by a closed tab.
+  Ordinary reads and full read acknowledgments can advance their fields while
+  the current owner protects the pending value. A successful reply keeps the
+  requested value when newer task fields already landed. If a later press is
+  pending, the earlier success only updates its rollback baseline. A refusal
+  restores the baseline on replicas still stamped with the refused owner.
 - **Sub-task asks** (#1229). A sub-task's inbox row reads "#parent › #child"
   (`inbox.js` `taskRowName`). Watched rows (`watchedTaskRows.js`) resolve the
   parent from the cache only (`trackerAttentionModel.js` `askParentOf`): the

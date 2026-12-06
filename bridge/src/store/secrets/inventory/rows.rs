@@ -2,7 +2,7 @@
 use super::InventoryCoverage;
 use crate::api::v1::secrets::SecretLifecycle;
 use crate::secrets::{validate_id, validate_text, Result, SecretError};
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, Params, Row};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -13,7 +13,7 @@ pub enum InventoryGrant {
     Environment,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InventoryRecipient {
     pub owner_id: String,
@@ -66,6 +66,9 @@ pub struct InventoryRow {
     pub status: String,
     pub revision: i64,
     pub source: InventorySource,
+    /// A live same-name Project grant exists in an active member project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overridden: Option<bool>,
 }
 
 const RANGE_IDS: &str = "
@@ -94,8 +97,8 @@ const PAGE: &str = "
     WITH {candidate_ids}
     SELECT r.id,r.name,r.grant_scope,r.stage_kind,r.stage_target,r.stage_draft_id,
         r.created_at,r.attached_at,r.expires_at,r.revoked_at,r.revocation_reason,r.blob_present,r.revision,
-        r.creator_agent_id,t.task_id,t.comment_id,
-        CASE WHEN f.project_id=?3 AND ?2='project' THEN f.conversation_id END AS origin_conversation,
+        r.creator_agent_id,t.task_id,t.comment_id,r.grant_environment_id,
+        CASE WHEN f.project_id=?3 AND ?2 IN ('project','agent') THEN f.conversation_id END AS origin_conversation,
         COALESCE(f.owner_id,r.agent_owner_id,r.stage_owner_id) AS recipient_owner,
         COALESCE(f.agent_id,r.grant_agent_id) AS recipient_agent,
         COALESCE(f.conversation_id,r.grant_conversation_id) AS recipient_conversation,
@@ -127,19 +130,59 @@ pub(super) fn page(
     } else {
         RANGE_IDS
     };
-    let mut statement = connection.prepare_cached(&PAGE.replace("{candidate_ids}", candidates))?;
-    let mut rows = statement.query(params![
-        device,
-        lane,
+    materialize(
+        connection,
+        candidates,
+        params![
+            device,
+            lane,
+            scope_id,
+            after,
+            limit as i64,
+            coverage.task_lane(),
+            exact,
+        ],
         scope_id,
-        after,
-        limit as i64,
-        coverage.task_lane(),
-        exact,
-    ])?;
-    let mut entries = Vec::with_capacity(limit);
+        now,
+        None,
+    )
+}
+
+pub(super) fn selected(
+    connection: &Connection,
+    project: &str,
+    recipient: &InventoryRecipient,
+    ids: &[&str],
+    now: i64,
+) -> Result<Vec<InventoryRow>> {
+    let ids = serde_json::to_string(ids).map_err(|_| SecretError::Invalid)?;
+    materialize(
+        connection,
+        "page_ids AS MATERIALIZED (SELECT value AS secret_id FROM json_each(?1))",
+        params![ids, "agent", project],
+        project,
+        now,
+        Some(recipient),
+    )
+}
+
+fn materialize(
+    connection: &Connection,
+    candidates: &str,
+    params: impl Params,
+    scope_id: &str,
+    now: i64,
+    recipient: Option<&InventoryRecipient>,
+) -> Result<Vec<InventoryRow>> {
+    let mut statement = connection.prepare_cached(&PAGE.replace("{candidate_ids}", candidates))?;
+    let mut rows = statement.query(params)?;
+    let mut entries = Vec::new();
     while let Some(row) = rows.next()? {
-        let entry = entry(row, scope_id, now)?;
+        let mut entry = entry(row, scope_id, now)?;
+        if let Some(recipient) = recipient.filter(|_| matches!(entry.grant, InventoryGrant::Agent))
+        {
+            entry.recipient = Some(recipient.clone());
+        }
         entry.validate()?;
         entries.push(entry);
     }
@@ -184,6 +227,7 @@ fn entry(row: &Row<'_>, scope_id: &str, now: i64) -> Result<InventoryRow> {
         status: lifecycle.status(now).into(),
         revision: row.get("revision")?,
         source,
+        overridden: None,
     })
 }
 
@@ -209,7 +253,9 @@ fn grant_source(
         ),
         "environment" => (
             InventoryGrant::Environment,
-            InventorySource::Environment { environment_id: id },
+            InventorySource::Environment {
+                environment_id: row.get("grant_environment_id")?,
+            },
         ),
         _ => return Err(SecretError::Invalid),
     })

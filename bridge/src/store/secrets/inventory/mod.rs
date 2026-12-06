@@ -1,9 +1,14 @@
 //! Internal device-user inventory over a committed metadata snapshot.
+mod effective;
 pub(in crate::store) mod projection;
 mod rows;
 
-use super::{metadata, records};
+use super::{
+    eligibility::{self, OverrideScope, ReadTime},
+    metadata,
+};
 use crate::api::v1::secrets::{default_limit, SecretScope};
+use crate::secrets::clock::ClockState;
 use crate::secrets::{Result, SecretError};
 use crate::store::{ReadTransaction, StoreWriter};
 use rusqlite::{params, Connection};
@@ -20,6 +25,23 @@ pub enum InventoryQuery {
         project_id: String,
         #[serde(default)]
         include_task_attachments: bool,
+        #[serde(default)]
+        secret_ids: Option<Vec<String>>,
+        #[serde(default = "default_limit")]
+        limit: usize,
+        #[serde(default)]
+        after: Option<String>,
+    },
+    Agent {
+        project_id: String,
+        owner_id: String,
+        agent_id: String,
+        conversation_id: String,
+        generation: String,
+        #[serde(default)]
+        include_task_attachments: bool,
+        #[serde(default)]
+        include_environment: bool,
         #[serde(default)]
         secret_ids: Option<Vec<String>>,
         #[serde(default = "default_limit")]
@@ -53,6 +75,13 @@ enum InventoryAudience {
         project_id: String,
         include_task_attachments: bool,
     },
+    Agent {
+        project_id: String,
+        #[serde(flatten)]
+        recipient: InventoryRecipient,
+        include_task_attachments: bool,
+        include_environment: bool,
+    },
     Environment {
         environment_id: String,
     },
@@ -80,6 +109,33 @@ impl InventoryQuery {
                 InventoryAudience::Project {
                     project_id: scope_id(project_id)?,
                     include_task_attachments: *include_task_attachments,
+                },
+                secret_ids,
+                *limit,
+                after.as_deref(),
+            ),
+            Self::Agent {
+                project_id,
+                owner_id,
+                agent_id,
+                conversation_id,
+                generation,
+                include_task_attachments,
+                include_environment,
+                secret_ids,
+                limit,
+                after,
+            } => (
+                InventoryAudience::Agent {
+                    project_id: scope_id(project_id)?,
+                    recipient: InventoryRecipient {
+                        owner_id: scope_id(owner_id)?,
+                        agent_id: scope_id(agent_id)?,
+                        conversation_id: scope_id(conversation_id)?,
+                        generation: scope_id(generation)?,
+                    },
+                    include_task_attachments: *include_task_attachments,
+                    include_environment: *include_environment,
                 },
                 secret_ids,
                 *limit,
@@ -136,6 +192,7 @@ impl InventoryCoverage {
         match &self.audience {
             InventoryAudience::Project { project_id, .. } => ("project", project_id),
             InventoryAudience::Environment { environment_id } => ("environment", environment_id),
+            InventoryAudience::Agent { project_id, .. } => ("agent", project_id),
         }
     }
 
@@ -149,9 +206,22 @@ impl InventoryCoverage {
         }
     }
 
+    fn depends_on_membership(&self) -> bool {
+        match self.audience {
+            InventoryAudience::Project { .. } => false,
+            InventoryAudience::Environment { .. } => true,
+            InventoryAudience::Agent {
+                include_task_attachments,
+                include_environment,
+                ..
+            } => include_task_attachments || include_environment,
+        }
+    }
+
     fn authority(&self) -> SecretScope {
         match &self.audience {
-            InventoryAudience::Project { project_id, .. } => SecretScope {
+            InventoryAudience::Project { project_id, .. }
+            | InventoryAudience::Agent { project_id, .. } => SecretScope {
                 project_id: project_id.clone(),
                 environment_id: None,
                 stage: None,
@@ -175,7 +245,22 @@ impl ReadTransaction<'_> {
         device: &str,
         query: &InventoryQuery,
     ) -> Result<InventoryPage> {
-        read(self.connection(), self.secret_retries, device, query)
+        read(self.connection(), self.secret_retries, device, query, None)
+    }
+
+    pub(crate) fn secret_inventory_with_clock(
+        &self,
+        device: &str,
+        query: &InventoryQuery,
+        clock: &ClockState,
+    ) -> Result<InventoryPage> {
+        read(
+            self.connection(),
+            self.secret_retries,
+            device,
+            query,
+            Some(clock),
+        )
     }
 }
 
@@ -185,9 +270,33 @@ impl StoreWriter {
         device: &str,
         query: &InventoryQuery,
     ) -> Result<InventoryPage> {
+        self.inventory_snapshot(device, query, None)
+    }
+
+    pub(crate) fn secret_inventory_with_clock(
+        &self,
+        device: &str,
+        query: &InventoryQuery,
+        clock: &ClockState,
+    ) -> Result<InventoryPage> {
+        self.inventory_snapshot(device, query, Some(clock))
+    }
+
+    fn inventory_snapshot(
+        &self,
+        device: &str,
+        query: &InventoryQuery,
+        clock: Option<&ClockState>,
+    ) -> Result<InventoryPage> {
         let connection = self.connection();
         let transaction = connection.unchecked_transaction()?;
-        let page = read(&transaction, Some(&self.secret_read_retries), device, query)?;
+        let page = read(
+            &transaction,
+            Some(&self.secret_read_retries),
+            device,
+            query,
+            clock,
+        )?;
         transaction.commit()?;
         Ok(page)
     }
@@ -205,10 +314,12 @@ fn read(
     retries: Option<&super::SecretReadRetries>,
     device: &str,
     query: &InventoryQuery,
+    clock: Option<&ClockState>,
 ) -> Result<InventoryPage> {
-    read_at(connection, retries, device, query, metadata::now())
+    read_snapshot(connection, retries, device, query, clock, metadata::now())
 }
 
+#[cfg(test)]
 fn read_at(
     connection: &Connection,
     retries: Option<&super::SecretReadRetries>,
@@ -216,13 +327,89 @@ fn read_at(
     query: &InventoryQuery,
     now: i64,
 ) -> Result<InventoryPage> {
+    read_snapshot(connection, retries, device, query, None, now)
+}
+
+fn read_snapshot(
+    connection: &Connection,
+    retries: Option<&super::SecretReadRetries>,
+    device: &str,
+    query: &InventoryQuery,
+    clock: Option<&ClockState>,
+    now: i64,
+) -> Result<InventoryPage> {
     let (coverage, limit, cursor) = query.parts()?;
     crate::secrets::validate_text(device)?;
     authorize_coverage(connection, retries, &coverage)?;
-    let server_now = now.max(records::highwater(connection)?);
-    let basis = basis(connection, device, &coverage, server_now)?;
-    let after = position(cursor, &basis, server_now)?;
-    let mut secrets = rows::page(connection, device, &coverage, &after, limit + 1, server_now)?;
+    let time = ReadTime::inspect(connection, clock, now)?;
+    let server_now = time.server_now();
+    let (basis, secrets) = match &coverage.audience {
+        InventoryAudience::Agent { .. } => {
+            clock.ok_or(SecretError::Unavailable)?;
+            effective::page(connection, device, &coverage, cursor, limit, &time)?
+        }
+        _ => management_page(connection, device, &coverage, cursor, limit, &time)?,
+    };
+    finish_page(coverage, limit, basis, server_now, secrets)
+}
+
+fn authorize(
+    connection: &Connection,
+    coverage: &InventoryCoverage,
+    scope: &SecretScope,
+) -> Result<()> {
+    metadata::authorize(connection, scope)?;
+    if matches!(coverage.audience, InventoryAudience::Agent { .. }) {
+        super::membership::authorize_active_project(connection, &scope.project_id)
+            .map_err(|_| SecretError::Unavailable)?;
+        if coverage.depends_on_membership() && !super::membership::clean(connection)? {
+            return Err(SecretError::Unavailable);
+        }
+    }
+    Ok(())
+}
+
+fn management_page(
+    connection: &Connection,
+    device: &str,
+    coverage: &InventoryCoverage,
+    cursor: Option<&str>,
+    limit: usize,
+    time: &ReadTime<'_>,
+) -> Result<(String, Vec<InventoryRow>)> {
+    let now = time.server_now();
+    let mut basis = basis(connection, device, coverage, now)?;
+    let overrides = match &coverage.audience {
+        InventoryAudience::Environment { environment_id } => {
+            let names = eligibility::overrides(
+                connection,
+                device,
+                OverrideScope::Environment(environment_id),
+                None,
+                time,
+            )?;
+            basis = metadata::query_digest((&basis, &names))?;
+            Some(names)
+        }
+        _ => None,
+    };
+    let after = position(cursor, &basis, now)?;
+    let mut secrets = rows::page(connection, device, coverage, &after, limit + 1, now)?;
+    if let Some(names) = overrides {
+        for row in &mut secrets {
+            row.overridden = Some(names.contains(&row.name));
+        }
+    }
+    Ok((basis, secrets))
+}
+
+fn finish_page(
+    coverage: InventoryCoverage,
+    limit: usize,
+    basis: String,
+    server_now: i64,
+    mut secrets: Vec<InventoryRow>,
+) -> Result<InventoryPage> {
     let has_more = secrets.len() > limit;
     secrets.truncate(limit);
     let next = secrets
@@ -289,8 +476,8 @@ fn authorize_coverage(
         connection,
         retries,
         &authority,
-        authority.environment_id.is_some(),
-        metadata::authorize(connection, &authority),
+        coverage.depends_on_membership(),
+        authorize(connection, coverage, &authority),
     )
 }
 
@@ -318,11 +505,7 @@ fn basis(
         .task_lane()
         .map(|lane| lane_basis(connection, device, lane, scope, now))
         .transpose()?;
-    let incarnation = connection.query_row(
-        "SELECT value FROM meta WHERE key='sync_incarnation'",
-        [],
-        |row| row.get::<_, String>(0),
-    )?;
+    let incarnation = incarnation(connection)?;
     metadata::query_digest((
         "settings-inventory/id-asc/v1",
         incarnation,
@@ -331,6 +514,14 @@ fn basis(
         primary,
         tasks,
     ))
+}
+
+fn incarnation(connection: &Connection) -> Result<String> {
+    Ok(connection.query_row(
+        "SELECT value FROM meta WHERE key='sync_incarnation'",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 fn lane_basis(

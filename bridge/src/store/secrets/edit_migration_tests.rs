@@ -343,17 +343,14 @@ fn scope_inherits_environment(db: &Connection, project: &str) -> bool {
         "limit": 1
     }))
     .unwrap();
-    let record = super::records::required(db, ENV_SECRET).unwrap();
-    let page = super::metadata::list(db, "fixture-device", "fixture-user", &query).unwrap();
-    let overridden = super::membership::overridden(db, project, &record, page.server_now).unwrap();
-    assert_eq!(page.secrets.is_empty(), overridden);
-    !overridden
+    let page = super::metadata::list(db, "fixture-device", "fixture-user", &query, None).unwrap();
+    !page.secrets.is_empty()
 }
 
 fn assert_project_selector_matrix(db: &Connection, id: &str, project: &str, time: i64) {
     let sql = format!(
         "SELECT
-            ({live_project} AND device_id='fixture-device' AND grant_project_id=?2
+            (grant_scope='project' AND {live} AND device_id='fixture-device' AND grant_project_id=?2
                 AND (expires_at IS NULL OR expires_at>?3)),
             (attached_at IS NULL AND revoked_at IS NULL AND blob_present=1),
             (created_at<=?3-86400 AND attached_at IS NULL),
@@ -362,7 +359,7 @@ fn assert_project_selector_matrix(db: &Connection, id: &str, project: &str, time
                 AND revoked_at IS NULL),
             (blob_present=1 AND active_blob_id IS NOT NULL AND blob_format=2)
          FROM secret_records p WHERE id=?1",
-        live_project = super::membership::LIVE_PROJECT_OVERRIDE,
+        live = super::eligibility::LIVE,
     );
     let read = |project, time| -> [bool; 6] {
         db.query_row(&sql, (id, project, time), |r| {
@@ -403,7 +400,7 @@ fn seed_override_environment(db: &Connection) {
 }
 
 #[test]
-fn edit_migration_task_project_grant_does_not_override_environment() {
+fn edit_migration_live_task_project_grant_overrides_environment() {
     let (dir, db) = legacy_fixture();
     super::schema::initialize_schema_29(&db).unwrap();
     seed_task_attachment(&db);
@@ -421,7 +418,7 @@ fn edit_migration_task_project_grant_does_not_override_environment() {
     .unwrap();
     db.execute("UPDATE secret_clock SET high_water=?1", [now])
         .unwrap();
-    assert!(scope_inherits_environment(&db, "proj-receipt"));
+    assert!(!scope_inherits_environment(&db, "proj-receipt"));
 }
 
 fn assert_reopened_grant_columns(db: &Connection, now: i64) {

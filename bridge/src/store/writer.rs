@@ -2,6 +2,7 @@
 //! share this boundary; journal callers must enter it outside app/domain locks.
 use super::secrets::TaskSecretRecord;
 use super::StoreError;
+use crate::secrets::clock::{ClockState, SecretReadClock};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -13,6 +14,7 @@ pub struct StoreWriter {
     pub(super) connection: Arc<Mutex<Connection>>,
     pub(super) wakeup: Arc<tokio::sync::Notify>,
     pub(crate) secret_read_retries: Arc<super::secrets::SecretReadRetries>,
+    pub(super) secret_clock: Arc<SecretReadClock>,
     secret_change_observer: Arc<Mutex<Option<crate::secrets::ChangeObserver>>>,
     task_secret_observer: Arc<Mutex<Option<TaskSecretObserver>>>,
     task_secret_cleanup: Arc<Mutex<Option<TaskSecretCleanup>>>,
@@ -26,6 +28,7 @@ impl StoreWriter {
             connection: Arc::new(Mutex::new(connection)),
             wakeup: Arc::new(tokio::sync::Notify::new()),
             secret_read_retries: Arc::new(super::secrets::SecretReadRetries::default()),
+            secret_clock: Arc::new(SecretReadClock::default()),
             secret_change_observer: Arc::new(Mutex::new(None)),
             task_secret_observer: Arc::new(Mutex::new(None)),
             task_secret_cleanup: Arc::new(Mutex::new(None)),
@@ -38,6 +41,10 @@ impl StoreWriter {
         self.connection
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub(crate) fn register_secret_clock(&self, clock: &Arc<Mutex<ClockState>>) {
+        self.secret_clock.register(clock);
     }
 
     pub(crate) fn set_secret_change_observer(&self, observer: crate::secrets::ChangeObserver) {

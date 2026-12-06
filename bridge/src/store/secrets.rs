@@ -4,12 +4,14 @@
 mod attach;
 mod post;
 pub use post::attach_post_in;
+pub(crate) use post::attach_post_with_clock_in;
 mod audit;
 mod audit_metadata;
 pub(crate) use audit_metadata::append_metadata_in;
+mod eligibility;
 mod release;
 pub(super) use release::committed_member;
-pub(crate) use release::{clock_observe_in, scope_allows, ReleaseGrant, ReleaseRecord};
+pub(crate) use release::{clock_observe_in, ReleaseGrant, ReleaseRecord};
 mod format_floor;
 mod key_state;
 mod membership;

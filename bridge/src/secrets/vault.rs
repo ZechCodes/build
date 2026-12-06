@@ -288,7 +288,7 @@ impl Vault {
         Ok(())
     }
 
-    fn validate_key(&self) -> Result<()> {
+    pub(super) fn validate_key(&self) -> Result<()> {
         validate_private(&self.directory, FileType::Directory, 0o700)?;
         // A live handle also fails closed if its key disappears or changes.
         // Never replace a key simply because the cached key is still usable.

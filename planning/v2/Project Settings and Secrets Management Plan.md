@@ -110,7 +110,7 @@ On a move the predecessor keeps its identity, original scope and binding. The sa
 | --- | --- |
 | Release and final scope/liveness check | Exact recipient can get the selected version. Foreign recipient, expired deadline or revoked row denies even while the file is present. |
 | Post/attach and task claim | Non-null activation makes either shape ineligible as a new stage. Original thread/task receipt replays its frozen claim with its original TTL. A successor has no attachable task or message receipt. |
-| `membership::overridden()` and inherited list's SQL `NOT EXISTS` | A live Project row of the same name hides the Environment ID in that project for both list and private get. Expiry or revoke lifts the override. Sibling projects retain their own eligibility. |
+| Shared Project override selection | A usable same-name Project grant, including task origin, hides the Environment ID in that project from inherited list and private get and prevents a new post claim for it. Expiry or revoke lifts the override. Sibling projects retain their own eligibility. |
 | Startup and periodic sweep | Skip the active physical version, discover obsolete versions, expire a due grant and retry failed unlinks. Neither shape is collected on the 24-hour *stage* clock. |
 | Retirement | Reset/remove, project/environment retirement and confirmed key loss select by effective grant and device. A historical origin alone cannot retire a successor. |
 | Metadata and audit reads | Exercise the landed ordinary and task readers, final/provisional owner filtering, status, TTL and pagination. Accept supported origin shapes only. R1/R2/R4 reuse these fixtures when adding management reads. R4 verifies source audit remains reachable within its old scope after a move. |

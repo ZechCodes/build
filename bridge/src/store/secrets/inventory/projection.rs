@@ -5,6 +5,12 @@ use rusqlite::{Connection, TransactionBehavior};
 
 pub(in crate::store) fn initialize(connection: &mut Connection) -> rusqlite::Result<()> {
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS secret_effective_live ON secret_records(device_id,id) WHERE {live};
+         CREATE INDEX IF NOT EXISTS secret_effective_projects
+            ON secret_records(device_id,grant_project_id,name,id) WHERE {live} AND grant_scope='project';",
+        live = super::super::eligibility::LIVE,
+    ))?;
     let installed: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='secret_inventory_index')",
         [],

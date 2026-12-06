@@ -2,6 +2,7 @@
 //! on the dedicated read workers, and every request gets one fresh snapshot.
 mod classes;
 use super::StoreError;
+use crate::secrets::clock::SecretReadClock;
 pub(crate) use classes::ReadClass;
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
@@ -17,6 +18,7 @@ pub struct ReadPool {
 
 struct Pool {
     secret_retries: Arc<super::secrets::SecretReadRetries>,
+    secret_clock: Arc<SecretReadClock>,
     available: Mutex<Vec<Connection>>,
     permits: Arc<Semaphore>,
     classes: classes::ReadQuotas,
@@ -52,6 +54,7 @@ pub struct ReadConnection {
 pub struct ReadTransaction<'a> {
     connection: &'a Connection,
     pub(super) secret_retries: Option<&'a super::secrets::SecretReadRetries>,
+    pub(super) secret_clock: Option<&'a SecretReadClock>,
 }
 
 fn open_read_connection(path: &Path) -> Result<Connection, StoreError> {
@@ -66,6 +69,7 @@ impl ReadPool {
         path: &Path,
         writer: Arc<Mutex<Connection>>,
         retries: Arc<super::secrets::SecretReadRetries>,
+        secret_clock: Arc<SecretReadClock>,
     ) -> Result<Self, StoreError> {
         #[cfg(test)]
         let started = std::time::Instant::now();
@@ -88,7 +92,9 @@ impl ReadPool {
             available.push(connection);
         }
         let mut pool = Self::from_connections(available, writer);
-        Arc::get_mut(&mut pool.inner).unwrap().secret_retries = retries;
+        let inner = Arc::get_mut(&mut pool.inner).unwrap();
+        inner.secret_retries = retries;
+        inner.secret_clock = secret_clock;
         #[cfg(test)]
         let pool = {
             let mut pool = pool;
@@ -105,6 +111,7 @@ impl ReadPool {
         Self {
             inner: Arc::new(Pool {
                 secret_retries: Arc::new(super::secrets::SecretReadRetries::default()),
+                secret_clock: Arc::new(SecretReadClock::default()),
                 available: Mutex::new(available),
                 permits: Arc::new(Semaphore::new(READ_CONNECTIONS)),
                 classes: classes::ReadQuotas::new(),
@@ -207,6 +214,7 @@ impl ReadConnection {
         let result = work(&ReadTransaction {
             connection: &transaction,
             secret_retries: Some(&self.pool.secret_retries),
+            secret_clock: Some(&self.pool.secret_clock),
         });
         #[cfg(test)]
         let queried = std::time::Instant::now();
@@ -238,6 +246,7 @@ impl<'a> ReadTransaction<'a> {
         Self {
             connection,
             secret_retries: None,
+            secret_clock: None,
         }
     }
 

@@ -150,11 +150,21 @@ impl Fixture {
         }
     }
     pub(super) fn secret(&self, grant: GrantScope, ttl: Option<i64>) -> SecretRecord {
+        self.secret_named(grant, ttl, "SYNTHETIC_TOKEN", "synthetic-user")
+    }
+
+    pub(super) fn secret_named(
+        &self,
+        grant: GrantScope,
+        ttl: Option<i64>,
+        name: &str,
+        creator: &str,
+    ) -> SecretRecord {
         let context = SecretContext {
             id: format!("sec_{}", uuid::Uuid::new_v4()),
             device_id: self.caller.device_id.clone(),
-            creator: "synthetic-user".into(),
-            name: "SYNTHETIC_TOKEN".into(),
+            creator: creator.into(),
+            name: name.into(),
             ttl_seconds: ttl,
             grant,
             stage: StageContext {
@@ -1225,3 +1235,6 @@ mod environments;
 
 #[path = "task_grant_release_tests.rs"]
 mod task_grant_release_tests;
+
+#[path = "effective_inventory_tests.rs"]
+mod effective_inventory_tests;

@@ -1,6 +1,6 @@
 //! Config is authoritative. SQL is a disposable projection behind the durable
 //! membership dirty fence, shared by writer authorization and metadata snapshots.
-use crate::secrets::{GrantScope, Result, SecretError, SecretRecord};
+use crate::secrets::{GrantScope, Result, SecretError};
 use crate::store::StoreWriter;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
@@ -83,15 +83,24 @@ pub(super) fn current_project(connection: &Connection, project: &str) -> Result<
     Ok(archived == Some(false))
 }
 
+pub(super) fn current_environment(
+    connection: &Connection,
+    project: &str,
+) -> Result<Option<String>> {
+    Ok(connection.query_row(
+        "SELECT m.environment_id FROM secret_project_membership m JOIN secret_environments e USING(environment_id)
+         WHERE m.project_id=?1 AND m.archived=0
+            AND NOT EXISTS(SELECT 1 FROM sync_dirty WHERE kind='secrets' AND key='membership')",
+        [project], |r| r.get(0)
+    ).optional()?)
+}
+
 pub(super) fn environment_allows(
     connection: &Connection,
     project: &str,
     environment: &str,
 ) -> Result<bool> {
-    if !clean(connection)? || !current_project(connection, project)? {
-        return Ok(false);
-    }
-    Ok(connection.query_row("SELECT EXISTS(SELECT 1 FROM secret_project_membership m JOIN secret_environments e USING(environment_id) WHERE m.project_id=?1 AND m.environment_id=?2 AND m.archived=0)",params![project,environment],|r|r.get(0))?)
+    Ok(current_environment(connection, project)?.as_deref() == Some(environment))
 }
 
 pub(in crate::store) fn authorize_active_project(
@@ -129,42 +138,6 @@ pub(super) fn grant_environment(grant: &GrantScope) -> Option<&str> {
         GrantScope::Environment { environment_id } => Some(environment_id),
         _ => None,
     }
-}
-
-pub(super) const LIVE_PROJECT_OVERRIDE: &str =
-    "p.grant_scope='project' AND p.stage_kind!='task' AND p.attached_at IS NOT NULL AND p.revoked_at IS NULL AND p.blob_present=1";
-
-pub(super) fn overridden(
-    connection: &Connection,
-    project: &str,
-    record: &SecretRecord,
-    now: i64,
-) -> Result<bool> {
-    overridden_name(
-        connection,
-        project,
-        &record.context.device_id,
-        &record.context.name,
-        now,
-    )
-}
-
-pub(super) fn overridden_name(
-    connection: &Connection,
-    project: &str,
-    device: &str,
-    name: &str,
-    now: i64,
-) -> Result<bool> {
-    Ok(connection.query_row(
-        &format!(
-            "SELECT EXISTS(SELECT 1 FROM secret_records p
-            WHERE {LIVE_PROJECT_OVERRIDE} AND p.device_id=?1 AND p.name=?2
-            AND p.grant_project_id=?3 AND (p.expires_at IS NULL OR p.expires_at>?4))"
-        ),
-        params![device, name, project, now],
-        |row| row.get(0),
-    )?)
 }
 
 #[cfg(test)]

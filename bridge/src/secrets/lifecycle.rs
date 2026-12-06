@@ -22,7 +22,7 @@ struct Inner {
     writer: StoreWriter,
     vault: Option<Vault>,
     closed: AtomicBool,
-    state: Mutex<ClockState>,
+    state: Arc<Mutex<ClockState>>,
     prepared_blobs: Mutex<HashSet<String>>,
     jobs: Arc<tokio::sync::Semaphore>,
     stage_jobs: Arc<tokio::sync::Semaphore>,
@@ -112,7 +112,7 @@ impl SecretService {
                 writer,
                 vault,
                 closed: AtomicBool::new(false),
-                state: Mutex::new(ClockState::new(clock, highwater)),
+                state: Arc::new(Mutex::new(ClockState::new(clock, highwater))),
                 prepared_blobs: Mutex::new(HashSet::new()),
                 jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS)),
                 stage_jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS - 1)),
@@ -126,6 +126,10 @@ impl SecretService {
                 service.inner.writer.secrets_unretired_count().unwrap_or(0),
             );
         }
+        service
+            .inner
+            .writer
+            .register_secret_clock(&service.inner.state);
         let service_ref = Arc::downgrade(&service.inner);
         service
             .inner
@@ -588,6 +592,8 @@ impl SecretService {
     }
 }
 
+#[path = "inventory.rs"]
+mod inventory;
 #[path = "versions.rs"]
 mod versions;
 pub use versions::PreparedSecretVersion;

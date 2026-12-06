@@ -133,7 +133,7 @@ it("accepts a press on reopen with an orphaned page watch owner", async () => {
   expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(false);
 });
 
-it("settles a press from a second live tab while the first tab's RPC never answers", async () => {
+it.each(["never answers", "executes last"])("settles a press from a second live tab when the first tab's RPC %s", async (firstReply) => {
   const tails = new Map();
   const request = vi.fn((key, work) => {
     const next = (tails.get(key) || Promise.resolve()).then(work);
@@ -143,6 +143,9 @@ it("settles a press from a second live tab while the first tab's RPC never answe
   const first = await mountPage();
   first.call.mockImplementation((method) => method === "tasks.watch" ? response.promise : new Promise(() => {}));
   const firstPage = page;
+  let bridgeWatched = false;
+  const { tasksRecord, writeTasksRecord } = runtime.tracker;
+  await writeTasksRecord(deviceId, projectId, tasksRecord([first.row], []));
   const locks = Object.getOwnPropertyDescriptor(navigator, "locks");
   Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
   try {
@@ -151,13 +154,16 @@ it("settles a press from a second live tab while the first tab's RPC never answe
     vi.resetModules();
     const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
     const outsideTracker = await import("../src/core/trackerCache.js");
+    const outsideContent = await import("../src/core/taskContentAuthority.js");
     const root = document.createElement("div");
     document.body.append(root);
     const host = document.createElement("div");
     root.attachShadow({ mode: "open" }).append(host);
-    const call = vi.fn((method) => method === "tasks.unwatch"
-      ? Promise.resolve({ task: { ...first.row, title: "From the second tab", watched: false } })
-      : new Promise(() => {}));
+    const call = vi.fn((method) => {
+      if (method === "tasks.unwatch") return Promise.resolve({ task: { ...first.row, title: "From the second tab", watched: bridgeWatched } });
+      if (method === "tasks.list") return Promise.resolve({ tasks: [{ ...first.row, watched: bridgeWatched }] });
+      return new Promise(() => {});
+    });
     page = mountTaskPage(host, { ...scope, taskId, projectKey: `${deviceId}|${projectId}`, callRpc: call,
       catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }) });
     const button = () => host.querySelector(".rail-watch");
@@ -170,6 +176,22 @@ it("settles a press from a second live tab while the first tab's RPC never answe
       .not.toHaveProperty("__task_watch_intent");
     expect(runtime.fence.taskMutationsPending(deviceId)).toBeGreaterThan(0);
     expect(request.mock.calls.filter(([key]) => key.startsWith("build.taskPageWatch."))).toEqual([]);
+
+    if (firstReply === "executes last") {
+      // The bridge applies the older watch after the newer unwatch has settled.
+      bridgeWatched = true;
+      response.resolve({ task: { ...first.row, watched: bridgeWatched } });
+      await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
+      expect((await outsideTracker.readTasksRecord(deviceId, projectId)).tasks[0].watched).toBe(false);
+
+      const address = outsideTracker.tasksAddress(deviceId, projectId);
+      const contentRead = await outsideContent.captureTaskContentRead(address, { revalidate: "full" });
+      const { tasks } = await call("tasks.list", { project_id: projectId });
+      const observed = tasks.map((row) => outsideContent.observeTaskContent(row, { contentRead, coverage: "full" }));
+      expect(await outsideTracker.writeTasksRecord(deviceId, projectId,
+        tasksRecord(observed, [], contentRead.readOrder), { contentRead })).toBe(true);
+      expect((await outsideTracker.readTasksRecord(deviceId, projectId)).tasks[0].watched).toBe(true);
+    }
   } finally {
     firstPage.dispose();
     if (locks) Object.defineProperty(navigator, "locks", locks);

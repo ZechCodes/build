@@ -1,6 +1,8 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+mod rescope;
+
 fn stage(f: &mut Fixture, target: &str, task: Option<&str>, name: &str) -> Value {
     f.params = task_params(f, target, task);
     f.params["name"] = json!(name);

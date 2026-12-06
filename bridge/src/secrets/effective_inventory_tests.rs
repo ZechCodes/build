@@ -123,10 +123,14 @@ fn provisional_grant(fixture: &Fixture, recipient: &SecretCaller) -> String {
         draft_id: Some(draft),
         attached_at: 1000,
     };
-    let mut writer = fixture.store.writer_for_test();
-    let tx = writer.transaction().unwrap();
-    crate::store::secrets::attach_post_in(&tx, &binding, "synthetic-post").unwrap();
-    tx.commit().unwrap();
+    fixture
+        .store
+        .writer()
+        .durable_transaction_with_barrier(
+            |tx| crate::store::secrets::attach_post_in(tx, &binding, "synthetic-post"),
+            |_, _| Ok(()),
+        )
+        .unwrap();
     id
 }
 

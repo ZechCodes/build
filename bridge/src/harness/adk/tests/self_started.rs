@@ -85,6 +85,35 @@ fn self_started_turn_holds_working_when_background_work_finishes() {
 }
 
 #[test]
+fn background_work_keeps_the_clock_across_parent_turn_boundaries() {
+    let (mut reader, mut status) = reader_and_its_status(Arc::new(Mutex::new(None)));
+    for line in [INIT, THINKING, TASK_STARTED] {
+        reader.read_line(line);
+    }
+    let active = status.borrow_and_update().clone();
+    assert_eq!(active.turn_open, Some(true));
+    let started = active.working_since.expect("the clock started");
+
+    reader.read_line(RESULT);
+    assert!(status.has_changed().unwrap());
+    let background = status.borrow_and_update().clone();
+    assert_eq!(background.status, AgentStatus::Working);
+    assert_eq!(background.turn_open, Some(false));
+    assert_eq!(background.working_since.as_deref(), Some(started.as_str()));
+
+    reader.read_line(THINKING);
+    assert!(status.has_changed().unwrap());
+    let resumed = status.borrow_and_update().clone();
+    assert_eq!(resumed.turn_open, Some(true));
+    assert_eq!(resumed.working_since, Some(started));
+
+    reader.read_line(TASK_ROSTER_EMPTY);
+    reader.read_line(RESULT);
+    assert_eq!(status.borrow().status, AgentStatus::Waiting);
+    assert!(status.borrow().working_since.is_none());
+}
+
+#[test]
 fn self_started_turn_success_and_usage_limit_are_counted_once_per_turn() {
     let (mut reader, status) = reader_and_its_status(Arc::new(Mutex::new(None)));
     for line in [INIT, NARRATION, RESULT] {

@@ -220,6 +220,7 @@ pub(in crate::app) struct AgentDigestFacts {
         Option<crate::harness::compaction::AppliedCompactionPolicy>,
     pub live: bool,
     pub working: bool,
+    pub turn_open: bool,
     pub has_terminal: bool,
     pub can_interrupt: bool,
     pub surface_session_generation: Option<String>,
@@ -920,7 +921,8 @@ impl SessionRegistry {
         let tab = self.tabs.get(key)?;
         tab.role.agent()?;
         let live = tab.session_is_live();
-        let working = tab.live && matches!(tab.session.status(), AgentStatus::Working);
+        let (status, turn_open) = tab.session.work_state();
+        let working = tab.live && matches!(status, AgentStatus::Working);
         let surfaces = include_surfaces
             .then(|| {
                 tab.session.surfaces().map(|snapshot| {
@@ -942,6 +944,7 @@ impl SessionRegistry {
                 .cloned(),
             live,
             working,
+            turn_open: working && turn_open,
             has_terminal: tab.session.terminal().is_some(),
             can_interrupt: tab.session.can_interrupt(),
             surface_session_generation: tab

@@ -18,7 +18,7 @@ import { agentDisplayName } from "./agentName.js";
 import { entityIdOf } from "./entityId.js";
 import { conversationRoute } from "./router.js";
 import { workspaceDisplayName } from "./workspaceModel.js";
-import { agentIsRunning } from "./agentRunning.js";
+import { agentIsRunning, agentWorkMode, agentWorkTime } from "./agentRunning.js";
 
 const NOTHING_RUNNING = Object.freeze({ running: false, agentsRunning: 0, since: null });
 
@@ -59,6 +59,12 @@ export function lineageMembers(rows, { projectId, workspaces = [], projects = []
 
 const runningSubagents = (agent) => (Array.isArray(agent?.surfaces?.subagents) ? agent.surfaces.subagents : [])
   .filter((entry) => entry && entry.state === SUBAGENT_RUNNING_STATE);
+
+const SURFACE_RUNNING_STATES = new Set(["running", "working", "in_progress"]);
+const runningSurfaces = (agent) => ["shells", "workflows", "tasks"].flatMap((kind) => {
+  const entries = agent.surfaces?.[kind];
+  return Array.isArray(entries) ? entries.filter((entry) => SURFACE_RUNNING_STATES.has(entry?.state)) : [];
+});
 
 const isoOfMs = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
 
@@ -127,11 +133,12 @@ export function agentLineage(members, { namesMakers = true } = {}) {
       .map((child) => ({ child, rollup: rollupOf(child.agent.id) }))
       .filter(({ rollup }) => rollup.running);
     const agentsRunning = subagents.length + madeRunning.length;
+    const surfaces = runningSurfaces(member.agent);
     const answer = {
-      running: agentIsRunning({ working: member.agent.working, agents_running: agentsRunning }),
+      running: agentIsRunning({ working: member.agent.working, agents_running: agentsRunning, background_running: surfaces.length > 0 }),
       agentsRunning,
       since: ownSince(member.agent) || earliest([
-        ...subagents.map((entry) => isoOfMs(entry.started_at)),
+        ...[...subagents, ...surfaces].map((entry) => isoOfMs(entry.started_at)),
         ...madeRunning.map(({ rollup }) => rollup.since),
       ]),
     };
@@ -154,10 +161,12 @@ export function agentLineage(members, { namesMakers = true } = {}) {
  *  `working` is the agent's own loop, which the composer's interrupt asks
  *  about. The same object when nothing in its panel runs. */
 export function withRollup(agent, lineage) {
-  if (!agent || !lineage) return agent;
-  const rollup = lineage.rollup(agent.id);
-  if (!rollup.agentsRunning) return agent;
-  return { ...agent, agents_running: rollup.agentsRunning, agents_since: rollup.since };
+  if (!agent) return agent;
+  const rollup = lineage?.rollup(agent.id) || NOTHING_RUNNING;
+  const surfaces = runningSurfaces(agent);
+  if (!rollup.agentsRunning && !surfaces.length) return agent;
+  return { ...agent, agents_running: rollup.agentsRunning, background_running: surfaces.length > 0,
+    agents_since: rollup.since || earliest(surfaces.map((entry) => isoOfMs(entry.started_at))) };
 }
 
 /** Where a Build agent stands on its creator's panel. */
@@ -168,16 +177,18 @@ const buildAgentState = (member, rollup) => {
 
 /** The Build agents this agent made, as entries on its Agents surface — or
  *  none at all for an agent that made nothing, which keeps the pill away. */
-export function buildAgentEntries(lineage, agentId) {
+export function buildAgentEntries(lineage, agentId, decorate = (agent) => withRollup(agent, lineage)) {
   const made = lineage ? lineage.createdBy(agentId) : [];
   if (!made.length) return null;
   return made.map((member) => {
     const rollup = lineage.rollup(member.agent.id);
-    const since = Date.parse(rollup.since || "");
+    const agent = decorate(member.agent);
+    const since = Date.parse(agentWorkTime(agent)?.since || "");
     return {
       id: member.agent.id,
       name: agentDisplayName(member.agent),
       state: buildAgentState(member, rollup),
+      work_mode: agentWorkMode(agent),
       started_at: Number.isFinite(since) ? since : null,
       entity_id: member.entityId,
       workspace_id: member.workspaceId,
@@ -210,16 +221,21 @@ export function buildAgentChatRoute({ agentId, kind, workspaceId }, { deviceId, 
   return page ? conversationRoute({ kind: page, projectId, deviceId, workspaceId, agentId }) : null;
 }
 
+const workPrint = (agent) => [
+  !!agent.working, agent.working_time?.since || null, agent.turn_open ?? null,
+  runningSubagents(agent).map((entry) => entry.started_at ?? null),
+  runningSurfaces(agent).map((entry) => entry.started_at ?? null),
+];
+
 /** What the lineage answers depend on, as one string: who made whom, where
  *  each lives, and what runs. Two reads with the same print answer alike, so
  *  a row rewritten for anything else (a message, a read cursor) moves nothing
  *  drawn from here. */
 export function lineagePrint(members) {
   return JSON.stringify(members.map(({ agent, kind, entityId, workspaceId, workspaceName }) => [
-    agent.id, canonicalConversationOf(agent), agent.created_by || null, agent.name || null, agent.ordinal || null, !!agent.working,
+    agent.id, canonicalConversationOf(agent), agent.created_by || null, agent.name || null, agent.ordinal || null,
     kind, agent.provider || null, agent.active_model || null, agent.model || null,
-    agent.working_time?.since || null, agent.start_error || null,
-    runningSubagents(agent).map((entry) => entry.started_at ?? null),
+    agent.start_error || null, workPrint(agent),
     entityId, workspaceId, workspaceName,
   ]));
 }

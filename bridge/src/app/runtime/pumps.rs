@@ -91,6 +91,7 @@ pub(in crate::app) fn spawn_status_pump(
         recorded_context_reset_count: 0,
         recorded_completed_success_count: 0,
         recorded_turn_end_count: 0,
+        recorded_turn_open: None,
         recorded_limit: super::usage_limits::UsageObservation::default(),
     };
     tokio::spawn(async move {
@@ -122,6 +123,7 @@ struct StatusPump {
     recorded_context_reset_count: u64,
     recorded_completed_success_count: u64,
     recorded_turn_end_count: u64,
+    recorded_turn_open: Option<bool>,
     recorded_limit: super::usage_limits::UsageObservation,
 }
 
@@ -153,6 +155,11 @@ impl StatusPump {
             let owner = &instance.entity_id;
             let refresh_metadata =
                 app.record_agent_status_snapshot_for_pump(owner, &instance.agent_id, snapshot);
+            if std::mem::replace(&mut self.recorded_turn_open, snapshot.turn_open)
+                != snapshot.turn_open
+            {
+                app.changes.note_entity(owner);
+            }
             if snapshot.context_reset_count > self.recorded_context_reset_count {
                 app.forget_agent_context(owner, &instance.agent_id);
                 self.recorded_context = None;

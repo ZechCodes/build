@@ -486,3 +486,152 @@ it("keeps a touch tap's normal bubble click without opening a hover tooltip", as
     await captureLayout(page, "rail-bubble-touch-tap-390.png");
   }, { width: 390, height: 760, hasTouch: true });
 }, 30_000);
+
+for (const theme of ["light", "dark"]) it(`keeps the working clock in place through ${theme} background transitions`, async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    const startedAt = Date.now() - 158_000;
+    const since = new Date(startedAt).toISOString();
+    const surfaces = { shells: [{ id: "shell-1", state: "running", label: "Index files", started_at: startedAt + 80_000 }] };
+    await mountRail(page, basePath, { agent: {
+      working: true, turn_open: true, working_time: { since }, surfaces,
+    } });
+    await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
+    const lead = page.locator(".rail-status-working");
+    const clock = lead.locator(".rail-status-text");
+    await page.getByRole("button", { name: /Shells/ }).waitFor();
+    await page.locator(".rail-status-working-word").waitFor({ state: "hidden" });
+    const first = await clock.evaluate((node) => {
+      window.__timer = node;
+      const { x, y } = node.getBoundingClientRect();
+      return { x, y, color: getComputedStyle(node).color, text: node.textContent };
+    });
+    await captureLayout(page, `working-timer-${theme}-own.png`);
+
+    const setAgent = (patch) => page.evaluate((patch) => window.__writeRailRow({
+      ...window.__railRow,
+      agents: [{ ...window.__railRow.agents[0], ...patch }],
+    }), patch);
+    await setAgent({ working: false, turn_open: false, working_time: null });
+    await page.waitForFunction((ownColor) => {
+      const node = document.querySelector(".rail-status-working");
+      return node?.getAttribute("aria-label")?.startsWith("Background work running")
+        && getComputedStyle(node.querySelector(".rail-status-text")).color !== ownColor;
+    }, first.color, { timeout: 5_000 });
+    const background = await clock.evaluate((node) => {
+      const { x, y } = node.getBoundingClientRect();
+      return { x, y, same: node === window.__timer, color: getComputedStyle(node).color, text: node.textContent };
+    });
+    assert.equal(background.same, true);
+    assert.deepEqual([background.x, background.y], [first.x, first.y]);
+    assert.notEqual(background.color, first.color);
+    const seconds = (clock) => clock.split(":").reduce((total, unit) => total * 60 + Number(unit), 0);
+    assert.ok(seconds(background.text) >= seconds(first.text), `${first.text} → ${background.text}`);
+    await captureLayout(page, `working-timer-${theme}-background.png`);
+
+    await setAgent({ turn_open: true, working_time: { since: new Date().toISOString() } });
+    await page.waitForFunction((ownColor) => {
+      const node = document.querySelector(".rail-status-working");
+      return node?.getAttribute("aria-label")?.startsWith("Working")
+        && getComputedStyle(node.querySelector(".rail-status-text")).color === ownColor;
+    }, first.color, { timeout: 5_000 });
+    assert.equal(await clock.evaluate((node) => node === window.__timer), true);
+    assert.equal(await clock.evaluate((node) => getComputedStyle(node).color), first.color);
+    assert.ok(seconds(await clock.textContent()) >= seconds(background.text));
+    await setAgent({ working: false, turn_open: false, working_time: null, surfaces: null });
+    await clock.waitFor({ state: "hidden" });
+  }, { width: 390, height: 740 });
+}, 25_000);
+
+for (const reducedMotion of ["no-preference", "reduce"]) it(`paints the cached color and transitions both ways with ${reducedMotion}`, async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion });
+    const since = new Date(Date.now() - 158_000).toISOString();
+    await mountRail(page, basePath, { agent: {
+      working: true, turn_open: false, working_time: { since },
+      surfaces: { shells: [{ id: "shell-1", state: "running", label: "Index files" }] },
+    } });
+    const lead = page.locator(".rail-status-working");
+    await page.getByRole("button", { name: /Shells/ }).waitFor();
+    const first = await lead.evaluate((node) => {
+      const style = getComputedStyle(node);
+      const theme = getComputedStyle(document.documentElement);
+      const probe = document.createElement("span");
+      probe.style.color = theme.getPropertyValue("--amber");
+      document.body.append(probe);
+      const expected = getComputedStyle(probe).color;
+      probe.remove();
+      return { ink: style.getPropertyValue("--working-ink"), expected,
+        transitioning: node.getAnimations().some((animation) => animation.transitionProperty === "--working-ink") };
+    });
+    assert.equal(first.ink, first.expected, "the first cached background paint uses amber");
+    assert.equal(first.transitioning, false, "the first cached background paint should not fade in");
+
+    const change = (turnOpen) => page.evaluate(async (turnOpen) => {
+      const node = document.querySelector(".rail-status-working");
+      const color = () => {
+        const style = getComputedStyle(node);
+        return style.backgroundImage === "none" ? style.color : style.backgroundImage;
+      };
+      const start = color();
+      const target = turnOpen ? "own" : "background";
+      const samples = [];
+      const started = performance.now();
+      let switchedAt;
+      const painted = new Promise((resolve, reject) => {
+        function frame(now) {
+          if (!node.isConnected) {
+            reject(new Error("The working clock was replaced"));
+            return;
+          }
+          if (node.dataset.workMode === target) {
+            switchedAt ??= now;
+            samples.push(color());
+            if (now - switchedAt >= 450) {
+              resolve({ start, samples });
+              return;
+            }
+          }
+          if (now - started >= 5000) {
+            reject(new Error(`Timer stayed in mode ${node.dataset.workMode} when changing to ${target}`));
+            return;
+          }
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      });
+      window.__railRow = { ...window.__railRow,
+        agents: [{ ...window.__railRow.agents[0], turn_open: turnOpen }],
+      };
+      await window.__writeRailRow(window.__railRow);
+      return painted;
+    }, turnOpen);
+
+    for (const turnOpen of [true, false]) {
+      const { start, samples } = await change(turnOpen);
+      const end = samples.at(-1);
+      assert.notEqual(start, end);
+      if (reducedMotion === "reduce") {
+        assert.ok(samples.every((sample) => sample === start || sample === end),
+          `reduced motion painted an intermediate color: ${JSON.stringify([...new Set(samples)])}`);
+      } else {
+        assert.ok(samples.some((sample) => sample !== start && sample !== end), "the gradient has an intermediate color");
+      }
+    }
+
+    const recording = process.env.BUILD_TIMER_RECORDING;
+    if (recording && reducedMotion === "no-preference") {
+      await page.screencast.start({ path: recording, size: { width: 390, height: 740 }, fps: 30 });
+      try {
+        for (const turnOpen of [false, true, false, true]) {
+          await page.evaluate((turnOpen) => window.__writeRailRow({ ...window.__railRow,
+            agents: [{ ...window.__railRow.agents[0], turn_open: turnOpen }],
+          }), turnOpen);
+          await page.waitForTimeout(800);
+        }
+      } finally {
+        await page.screencast.stop();
+      }
+    }
+  }, { width: 390, height: 740 });
+}, 25_000);

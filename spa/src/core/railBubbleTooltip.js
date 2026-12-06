@@ -1,4 +1,6 @@
 import { workingClock, workingSeconds } from "./agentRailModel.js";
+import { agentWorkLabel } from "./agentRunning.js";
+import { patchElement } from "./domPatch.js";
 
 const EDGE = 8;
 const GAP = 8;
@@ -25,7 +27,8 @@ const tooltipStatus = (facts) => {
   if (facts.status === "starting") return "Starting";
   if (facts.status !== "working") return "Idle";
   const elapsed = workingSeconds(facts.workingTime, Date.now());
-  return elapsed === null ? "Working" : `Working · ${workingClock(elapsed)}`;
+  const label = agentWorkLabel(facts.workMode);
+  return elapsed === null ? label : `${label} · ${workingClock(elapsed)}`;
 };
 
 const tooltipLine = (tip, className, content) => {
@@ -33,16 +36,21 @@ const tooltipLine = (tip, className, content) => {
   line.className = className;
   line.textContent = content;
   tip.append(line);
+  return line;
 };
 
 function paintTooltip(tip, facts) {
-  tip.replaceChildren();
-  tooltipLine(tip, "rail-bubble-tooltip-name", facts.name || "Agent");
-  tooltipLine(tip, "rail-bubble-tooltip-work", facts.work || facts.description || "No current work");
-  tooltipLine(tip, "rail-bubble-tooltip-status", tooltipStatus(facts));
+  const next = tip.cloneNode(false);
+  tooltipLine(next, "rail-bubble-tooltip-name", facts.name || "Agent");
+  tooltipLine(next, "rail-bubble-tooltip-work", facts.work || facts.description || "No current work");
+  const status = tooltipLine(next, "rail-bubble-tooltip-status", tooltipStatus(facts));
+  if (facts.status === "working") status.dataset.workMode = facts.workMode || "own";
   const details = [facts.purpose, [facts.provider, facts.model].filter(Boolean).join(" · "), facts.watch, facts.descendants].filter(Boolean);
-  for (const detail of details) tooltipLine(tip, "rail-bubble-tooltip-detail", detail);
-  if (facts.news && facts.news !== "working") tooltipLine(tip, "rail-bubble-tooltip-news", facts.news);
+  for (const detail of details) tooltipLine(next, "rail-bubble-tooltip-detail", detail);
+  if (facts.news && facts.news !== agentWorkLabel(facts.workMode).toLowerCase()) {
+    tooltipLine(next, "rail-bubble-tooltip-news", facts.news);
+  }
+  patchElement(tip, next);
 }
 
 /** One mounted rail owns one tooltip; kept bubble buttons read their current

@@ -16,6 +16,7 @@ import { subscribeCache } from "./localCache.js";
 import { ROW_RECORD_KIND } from "./cachedRows.js";
 import { createFeedCacheReader } from "./feedCacheReader.js";
 import { AGENT_LINEAGE_SUPPORT_KIND } from "./agentLineageSupport.js";
+import { agentIsRunning, agentWorkTime } from "./agentRunning.js";
 import { agentLineage, buildAgentEntries, lineageMembers, lineagePrint, withRollup } from "./agentLineageModel.js";
 
 /** The cache writes a read answers to: a row, the workspace and project lists
@@ -60,7 +61,26 @@ export function mountAgentLineage({ deviceId, projectId, onChanged } = {}) {
     if (print === state.print) return;
     state.print = print;
     state.lineage = agentLineage(members, { namesMakers });
+    for (const id of clocks.keys()) {
+      if (!state.lineage.rollup(id).running) clocks.delete(id);
+    }
     onChanged?.();
+  }
+
+  // Keep the clock anchored while any source of work stays active. The next
+  // idle row releases the interval so a later run starts from its own stamp.
+  const clocks = new Map();
+  function decorate(agent) {
+    const decorated = withRollup(agent, state.lineage);
+    if (!decorated) return decorated;
+    if (!agentIsRunning(decorated)) {
+      clocks.delete(agent.id);
+      return decorated;
+    }
+    const since = clocks.get(agent.id) || agentWorkTime(decorated)?.since;
+    if (!since) return decorated;
+    clocks.set(agent.id, since);
+    return { ...decorated, running_time: { since } };
   }
 
   let unsubscribe = null;
@@ -78,9 +98,9 @@ export function mountAgentLineage({ deviceId, projectId, onChanged } = {}) {
     },
     /** The Build agents this agent made, as Agents-surface entries, or none
      *  at all — which keeps the pill away from an agent that made nothing. */
-    buildAgentsFor: (agentId) => buildAgentEntries(state.lineage, agentId),
+    buildAgentsFor: (agentId) => buildAgentEntries(state.lineage, agentId, decorate),
     /** The agent with how many agents in its panel run laid beside it. */
-    decorate: (agent) => withRollup(agent, state.lineage),
+    decorate,
     dispose() {
       state.disposed = true;
       if (unsubscribe) unsubscribe();

@@ -156,11 +156,11 @@ describe("the Build agents an agent's panel lists", () => {
 
   it("names each by what the rail calls it, with where its chat is", () => {
     expect(buildAgentEntries(lineage, "boss")).toEqual([
-      { id: "worker", name: "Login fixer", state: "idle", started_at: null,
+      { id: "worker", name: "Login fixer", state: "idle", work_mode: "", started_at: null,
         entity_id: "run-ws-a", workspace_id: "ws-a", workspace_name: "Fix login", kind: "workspace", model: "", provider: "" },
-      { id: "busy", name: "Agent 2", state: "running", started_at: Date.parse("2026-09-28T10:00:00Z"),
+      { id: "busy", name: "Agent 2", state: "running", work_mode: "own", started_at: Date.parse("2026-09-28T10:00:00Z"),
         entity_id: "run-ws-b", workspace_id: "ws-b", workspace_name: "Docs", kind: "workspace", model: "", provider: "" },
-      { id: "broken", name: "Agent 3", state: "failed", started_at: null,
+      { id: "broken", name: "Agent 3", state: "failed", work_mode: "", started_at: null,
         entity_id: "run-ws-b", workspace_id: "ws-b", workspace_name: "Docs", kind: "workspace", model: "", provider: "" },
     ]);
   });

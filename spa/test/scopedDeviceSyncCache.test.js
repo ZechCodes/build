@@ -506,12 +506,16 @@ it("runtime state enrichment during a capture does not cancel durable catch-up o
   const writer = create(); await publish(writer, deviceRecords(), { snapshot: true });
   const captured = await writer.capture();
   const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+  const agent = { id: "agent-1", thread_id: "thread-1", thread_generation_revision: 1, working: true, state: "live" };
   await enrichDeviceRuntimeState(deviceId, "owner-1", { working: true, agents_running: 1,
-    agents: [{ id: "agent-1", thread_id: "thread-1", thread_generation_revision: 1, working: true, state: "live" }] }, () => true);
+    agents: [{ ...agent, turn_open: false }] }, () => true);
   const conversation = deviceRecords().find((record) => record.kind === "inbox_conversation");
   expect(await writer.publish({ capture: captured, records: [{ ...conversation, revision: "2", row: { ...conversation.row, title: "New durable title" } }],
     expectedCursor: "cursor-1", response: response("runtime-state") })).toBe(true);
-  expect(await raw("row", "owner-1")).toMatchObject({ title: "New durable title", working: true, agents_running: 1, agents: [{ working: true, state: "live" }] });
+  expect(await raw("row", "owner-1")).toMatchObject({ title: "New durable title", working: true, agents_running: 1,
+    agents: [{ working: true, turn_open: false, state: "live" }] });
+  await enrichDeviceRuntimeState(deviceId, "owner-1", { agents: [agent] }, () => true);
+  expect((await raw("row", "owner-1")).agents[0]).not.toHaveProperty("turn_open");
 });
 
 it("runtime workspace verdict enrichment during a capture survives a durable workspace update", async () => {

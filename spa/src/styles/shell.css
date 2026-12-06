@@ -917,6 +917,20 @@ body .toolbar button.tb-switch:active:not(:disabled, [aria-disabled="true"]) { b
   width:calc(var(--agent-panel) + var(--agent-strip));
   transition:width 240ms cubic-bezier(.2,.8,.2,1); }
 #agent-rail.rail-unpinned, #agent-rail.rail-collapsed { width:var(--agent-strip); }
+/* Animate the color inside the clock gradient and inherit it in each indicator. */
+@property --working-ink {
+  syntax:"<color>";
+  inherits:true;
+  initial-value:transparent;
+}
+[data-work-mode] { --working-ink:var(--accent); }
+[data-work-mode="background"] { --working-ink:var(--amber); }
+@media (prefers-reduced-motion: no-preference) {
+  :is([data-work-mode="own"], [data-work-mode="background"]) {
+    transition:--working-ink var(--motion-slow) var(--ease-out);
+  }
+}
+
 /* The chat overview is a body of the one panel (#148), shown and laid out
    exactly as a conversation is: the list takes the room the timeline would.
    It is an overview of the work on the project (#186): one section per
@@ -962,10 +976,10 @@ body .toolbar button.tb-switch:active:not(:disabled, [aria-disabled="true"]) { b
    press, which reaches under it, and keeps its own hover for its tooltip; the
    overview's click handler hands a press on it to the + (overviewAddFor). */
 .rail-overview-live, .rail-overview-idle { flex:none; position:relative; width:8px; height:8px; border-radius:50%; }
-.rail-overview-live { background:var(--accent); }
+.rail-overview-live { background:var(--working-ink); }
 .rail-overview-idle { background:var(--line3); }
 .rail-overview-live::after { content:""; position:absolute; inset:-3px; border-radius:50%;
-  border:1px solid var(--accent); opacity:.55; animation:rail-pulse 1.6s ease-in-out infinite; }
+  border:1px solid var(--working-ink); opacity:.55; animation:rail-pulse 1.6s ease-in-out infinite; }
 .rail-overview-none { color:var(--dim); font-size:11px; }
 /* The + is a 12px glyph on a 44px press. The press is pulled in by negative
    margins so it adds no visual gap: the heading is 36px, so it reaches 4px
@@ -989,9 +1003,9 @@ body .toolbar button.tb-switch:active:not(:disabled, [aria-disabled="true"]) { b
 .rail-overview-row:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .rail-overview-dot { grid-row:1; width:8px; height:8px; margin:0 1px; border-radius:50%;
   background:var(--line3); position:relative; }
-.rail-overview-row[data-state="working"] .rail-overview-dot { background:var(--accent); }
+.rail-overview-row[data-state="working"] .rail-overview-dot { background:var(--working-ink); }
 .rail-overview-row[data-state="working"] .rail-overview-dot::after { content:""; position:absolute; inset:-3px;
-  border-radius:50%; border:1px solid var(--accent); opacity:.55; animation:rail-pulse 1.6s ease-in-out infinite; }
+  border-radius:50%; border:1px solid var(--working-ink); opacity:.55; animation:rail-pulse 1.6s ease-in-out infinite; }
 .rail-overview-row[data-state="starting"] .rail-overview-dot { background:none; border:1px dashed var(--line3); }
 .rail-overview-row[data-state="waiting"] .rail-overview-dot { background:none; border:2px solid var(--accent); }
 .rail-overview-row[data-state="error"] .rail-overview-dot { background:var(--red); }
@@ -1003,7 +1017,7 @@ body .toolbar button.tb-switch:active:not(:disabled, [aria-disabled="true"]) { b
   color:var(--dim); font-family:var(--mono); font-size:10px; font-weight:500; line-height:1.3; }
 .rail-overview-model { font-size:10px; }
 .rail-overview-state { grid-row:1; color:var(--dim); font-size:11px; font-weight:650; line-height:1.25; white-space:nowrap; }
-.rail-overview-row[data-state="working"] .rail-overview-state,
+.rail-overview-row[data-state="working"] .rail-overview-state { color:var(--working-ink); }
 .rail-overview-row[data-state="waiting"] .rail-overview-state { color:var(--accent); }
 .rail-overview-row[data-state="error"] .rail-overview-state { color:var(--red); }
 .rail-overview-watch { grid-row:1; display:grid; place-items:center; color:var(--dim); }
@@ -1034,7 +1048,7 @@ body .toolbar button.tb-switch:active:not(:disabled, [aria-disabled="true"]) { b
 .rail-bubble.active { border-color:var(--accent); color:var(--accent);
   box-shadow:0 0 0 2px var(--accent-soft); }
 .rail-bubble.working::after { content:""; position:absolute; inset:-3px;
-  border-radius:50%; border:1px solid var(--accent); opacity:.55;
+  border-radius:50%; border:1px solid var(--working-ink); opacity:.55;
   animation:rail-pulse 1.6s ease-in-out infinite; }
 /* A start this browser asked for and has not been answered: the daemon opens
    the harness behind its own reply, so the ring says "on its way" until the
@@ -1064,7 +1078,8 @@ body .toolbar button.tb-switch:active:not(:disabled, [aria-disabled="true"]) { b
 .rail-bubble-tooltip-name { font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .rail-bubble-tooltip-work { margin-top:3px; color:var(--ink2); display:-webkit-box;
   -webkit-box-orient:vertical; -webkit-line-clamp:3; line-clamp:3; overflow:hidden; }
-.rail-bubble-tooltip-status { margin-top:6px; color:var(--accent); font-variant-numeric:tabular-nums; }
+.rail-bubble-tooltip-status { margin-top:6px; color:var(--dim); font-variant-numeric:tabular-nums; }
+.rail-bubble-tooltip-status[data-work-mode] { color:var(--working-ink); }
 .rail-bubble-tooltip-detail, .rail-bubble-tooltip-news { margin-top:3px; color:var(--dim);
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 @media (max-height:240px) {
@@ -1423,7 +1438,9 @@ body .toolbar button.tb-switch:active:not(:disabled, [aria-disabled="true"]) { b
 @keyframes clock-shimmer { from { background-position:120% 0; } to { background-position:-120% 0; } }
 @media (prefers-reduced-motion: reduce) {
   .rail-status-working, .surface-row-clock[data-running-since], .rail-who-starting { animation:none; background-image:none; color:var(--clock-ink); } }
-.rail-status-working { --clock-ink:var(--accent); }
+.rail-status-working, .surface-build-agent [data-work-mode] .surface-row-clock[data-running-since] {
+  --clock-ink:var(--working-ink); }
+.surface-build-agent [data-outcome="running"] { color:var(--working-ink); }
 .rail-who-starting { --clock-ink:var(--dim); font-weight:500; }
 .rail-status-starting { color:var(--dim); }
 /* The one word the row gives up when the pills want the room. It collapses

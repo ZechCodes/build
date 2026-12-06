@@ -108,8 +108,14 @@ function askContext(context, transport, asked) {
   return canAnswer(context) ? transport()(...asked) : Promise.reject(new Error(deviceAwayMark(context)));
 }
 
-async function askSecretManagement(context, transport, [method, params, options]) {
+async function askSecretManagement(context, transport, asked) {
   if (!context.accountActive()) throw new ApiError("scope_ended", "The secret management account changed.");
+  const request = await whenGreeted(context, () => sendSecretManagement(context, transport, asked));
+  if (!request) throw new ApiError("unavailable", deviceAwayMark(context));
+  return request.sent;
+}
+
+async function sendSecretManagement(context, transport, [method, params, options]) {
   const greeting = acceptedDeviceGreeting(context);
   if (!managementCallSupported(greeting?.capabilities, method, params)) {
     throw new ApiError("unsupported_feature", "This bridge does not support the requested secret management coverage.");

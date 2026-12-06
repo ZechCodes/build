@@ -760,8 +760,9 @@ export function watchChanges(registration) {
 export function watchSecretInventory(deviceId, coverage, refresh, current) {
   const environment = coverage.mode === "environment";
   const scope = environment ? { kind: "environment", id: coverage.environment_id } : null;
+  const entity = coverage.mode === "agent" ? [coverage.project_id, coverage.owner_id] : coverage.project_id;
   return watchChanges({
-    deviceId, scope, entity: coverage.project_id, kinds: ["secrets.changed"],
+    deviceId, scope, entity, kinds: ["secrets.changed"],
     enabled: () => current() && supportsManagementCoverage(secretManagementSupport(bridgeCapabilities(deviceId)), coverage),
     optional: true, pausesWhileHidden: false, catchUpOnHold: true, refresh,
   }).dispose;

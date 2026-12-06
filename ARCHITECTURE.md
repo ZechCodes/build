@@ -3789,6 +3789,9 @@ a parent turn. Both starts share interrupt and steering semantics; an
 interrupted result hands the open turn to any queued steering message. The
 reader publishes `Working` before success or activity updates, so the registry
 starts the working clock and the idle sweep protects the resumed turn.
+After the process exits, ADK drains its pipes for up to five seconds. The
+stdout reader reports a pending sign-in failure before closing activity.
+The idle sweep waits for that closure before recording a crash.
 
 Agent harnesses and the user's terminals are placed through
 `bridge/src/priority.rs` as a `ChildKind` (`Agent` or `Terminal`). That covers

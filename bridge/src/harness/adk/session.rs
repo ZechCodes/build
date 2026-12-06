@@ -1,5 +1,6 @@
 use super::activity::ActivitySlot;
-use super::protocol::{publish_status, PendingInterrupt, ProtocolState, ACTIVITY_BACKLOG};
+use super::process_output::{ChildExit, ProcessOutput};
+use super::protocol::{PendingInterrupt, ProtocolState, ACTIVITY_BACKLOG};
 use super::reader::ProtocolReader;
 use crate::harness::surfaces::{AgentSurfaces, SurfaceRevision};
 use crate::harness::{
@@ -12,9 +13,8 @@ use crate::pty::HarnessSpec;
 use serde_json::json;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, RawFd};
-use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, watch};
@@ -31,10 +31,7 @@ pub struct AdkSession {
     status_updates: watch::Sender<SessionStatusSnapshot>,
     activity: ActivitySlot,
     revision: SurfaceRevision,
-    /// The child's exit code, cached the first time it is observed: the status
-    /// can be collected exactly once, and the crash message is written from it
-    /// long after.
-    exit_code: Mutex<Option<i32>>,
+    exit: Arc<ChildExit>,
     #[cfg(test)]
     delimiter_blocked: Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
@@ -154,6 +151,7 @@ impl AdkSession {
         let stderr = child.stderr.take();
         let stdin = child.stdin.take();
         let child = Arc::new(Mutex::new(child));
+        let exit = Arc::new(ChildExit::new(Arc::clone(&child)));
 
         if let Some(stdout) = stdout {
             let mut reader = ProtocolReader::new(
@@ -164,15 +162,16 @@ impl AdkSession {
             )
             .ending(Arc::clone(&child));
             let slot = Arc::clone(&activity);
+            let exit = Arc::clone(&exit);
             std::thread::spawn(move || {
-                for line in BufReader::new(stdout).lines() {
+                for line in BufReader::new(ProcessOutput::new(stdout, Arc::clone(&exit))).lines() {
                     match line {
                         Ok(line) => reader.read_line(&line),
                         Err(_) => break,
                     }
                 }
                 reader.end_stream();
-                reader.publish_status(AgentStatus::Ended { code: None });
+                reader.publish_status(AgentStatus::Ended { code: exit.code() });
                 // The child's account of itself is over: drop the sender so
                 // every subscriber sees `Closed` and the pump performs the
                 // death rites.
@@ -186,6 +185,7 @@ impl AdkSession {
         // epitaph of a child that dies before it can report a result.
         if let Some(stderr) = stderr {
             let state = Arc::clone(&state);
+            let stderr = ProcessOutput::new(stderr, Arc::clone(&exit));
             std::thread::spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                     let line = line.trim().to_string();
@@ -206,7 +206,7 @@ impl AdkSession {
                 status_updates,
                 activity,
                 revision,
-                exit_code: Mutex::new(None),
+                exit,
                 #[cfg(test)]
                 delimiter_blocked: Mutex::new(None),
             },
@@ -316,41 +316,13 @@ impl AdkSession {
         }
         Ok(())
     }
-
-    /// The child's exit code once it has exited, cached on first sight.
-    ///
-    /// `try_wait` reaps the child exactly once, so the status has to be
-    /// remembered here or a later poll would report a running session.
-    fn exit_code(&self) -> Option<i32> {
-        let mut cached = self.exit_code.lock().unwrap();
-        if cached.is_none() {
-            if let Ok(Some(status)) = self.child.lock().unwrap().try_wait() {
-                *cached = Some(observed_code(status));
-            }
-        }
-        let code = *cached;
-        drop(cached);
-        if let Some(code) = code {
-            publish_status(
-                &self.status_updates,
-                AgentStatus::Ended { code: Some(code) },
-                false,
-                false,
-            );
-        }
-        code
-    }
 }
 
 /// Watch for a child that was handed a turn and never announced itself.
 ///
-/// Polls rather than waits on the child, because reaping is the session's
-/// business alone (`try_wait` collects the status exactly once, and a watchdog
-/// that took it would leave the session reporting a running child forever).
-/// Ending is a `kill` and nothing more: the reader sees the stream close and
-/// performs the death rites, and the session reaps on its next poll. The
-/// thread leaves as soon as the child announces itself, the session is
-/// ended, or the deadline has been spent.
+/// The watchdog polls startup state and sends a kill when the deadline
+/// expires. The shared exit observer reaps the child, and the reader drains
+/// its output and closes the activity stream.
 fn start_startup_watchdog(
     state: Arc<Mutex<ProtocolState>>,
     child: Arc<Mutex<Child>>,
@@ -409,15 +381,6 @@ fn seconds(deadline: Duration) -> String {
     } else {
         format!("{secs} seconds")
     }
-}
-
-/// The code a child exited with. A child killed by a signal has no code of its
-/// own, so it is reported the way a shell reports one — `128 + signal` — rather
-/// than as the `None` that means "no process behind this session at all".
-fn observed_code(status: ExitStatus) -> i32 {
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
 impl AgentSession for AdkSession {
@@ -591,7 +554,7 @@ impl AgentSession for AdkSession {
     }
 
     fn work_state(&self) -> (AgentStatus, bool) {
-        if let Some(code) = self.exit_code() {
+        if let Some(code) = self.exit.code() {
             return (AgentStatus::Ended { code: Some(code) }, false);
         }
         let state = self.state.lock().unwrap();
@@ -614,7 +577,7 @@ impl AgentSession for AdkSession {
     fn exited_within(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
-            if self.exit_code().is_some() {
+            if self.exit.code().is_some() {
                 return true;
             }
             if Instant::now() >= deadline {
@@ -636,23 +599,14 @@ impl AgentSession for AdkSession {
         let reaped = {
             let mut child = self.child.lock().unwrap();
             let _ = child.kill();
-            child.wait().ok().map(observed_code)
+            child.wait().ok()
         };
-        if let Some(code) = reaped {
-            let mut cached = self.exit_code.lock().unwrap();
-            cached.get_or_insert(code);
-            drop(cached);
-            publish_status(
-                &self.status_updates,
-                AgentStatus::Ended { code: Some(code) },
-                false,
-                false,
-            );
+        if let Some(status) = reaped {
+            self.exit.record(status);
         }
     }
 
-    /// The last error this session was TOLD — a result line that carried one,
-    /// or failing that the last thing the child said on stderr.
+    /// The latest reported failure, with the last stderr line as a fallback.
     ///
     /// Reported, never scraped: there is no screen here, and the sweep that
     /// explains a crash asks the tab's screen first and this second. A
@@ -684,6 +638,10 @@ impl AgentSession for AdkSession {
                 receiver
             }
         })
+    }
+
+    fn may_report_after_exit(&self) -> bool {
+        true
     }
 
     /// Test-only: age the quiet clock — see the PTY's counterpart. The windows

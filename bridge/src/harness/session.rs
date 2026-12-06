@@ -502,6 +502,13 @@ pub trait AgentSession: Send + Sync {
         None
     }
 
+    /// Whether the activity pump must finish draining before an observed
+    /// process exit can become a crash report. Sessions that opt in close
+    /// their activity stream within a bounded time after the process exits.
+    fn may_report_after_exit(&self) -> bool {
+        false
+    }
+
     fn surfaces(&self) -> Option<AgentSurfaces> {
         None
     }

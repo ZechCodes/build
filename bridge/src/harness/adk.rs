@@ -21,6 +21,7 @@ use std::sync::Arc;
 mod activity;
 #[cfg(test)]
 pub(crate) mod fake;
+mod process_output;
 mod protocol;
 mod reader;
 mod session;

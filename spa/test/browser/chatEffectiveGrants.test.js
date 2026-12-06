@@ -405,3 +405,81 @@ it("focuses the grants heading and restores the lock from project settings", asy
     expect(await trigger(page).evaluate(node => node === document.activeElement)).toBe(true);
   }, { width: 1280, height: 800 });
 }, 30_000);
+
+async function expectLinkedChat(page, agentId, name) {
+  await page.waitForFunction(id => new URLSearchParams(location.hash.split("?")[1]).get("agent") === id, agentId);
+  await expect.poll(() => page.locator(".rail-strip > .active").getAttribute("data-agent")).toBe(agentId);
+  await page.locator(".rail-who-name").getByText(name, { exact: true }).waitFor();
+}
+
+it.each([1400, 390])("restores the selected chat on Back and Forward after switching agents at %i px", async width => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+    await page.locator('[data-agent="project-sibling"]').click();
+    await expectLinkedChat(page, worker.agent_id, "Docs worker");
+
+    await page.evaluate(() => history.back());
+    await expectLinkedChat(page, pin.agent_id, "Build coordinator");
+    await page.evaluate(() => history.forward());
+    await expectLinkedChat(page, worker.agent_id, "Docs worker");
+  }, { width, height: 800 });
+}, 30_000);
+
+it("restores the previous chat across grant history without disturbing a dirty file", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, {
+      hash: "#/device/flow-device/project/p/files?agent=project-pin", snapshots: [[scope(pin), [pinGrant]]],
+    });
+    await greetWithHeldInventory(page);
+    await page.locator('[data-root="code"] .frow[data-path="README.md"]').dblclick();
+    await page.locator('[data-file-mode="edit"]').click();
+    const editor = page.locator(".file-editor");
+    await editor.fill("Draft to keep while switching chats");
+    await editor.evaluate(node => { window.dirtyEditor = node; });
+
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+    await page.locator('[data-agent="project-sibling"]').click();
+    await expectLinkedChat(page, worker.agent_id, "Docs worker");
+    await page.evaluate(() => history.back());
+    const discard = page.getByText("Discard file edits?", { exact: true });
+    await page.locator(".rail-who-name").getByText("Build coordinator", { exact: true }).or(discard).first().waitFor();
+    expect(await discard.count()).toBe(0);
+    await expectLinkedChat(page, pin.agent_id, "Build coordinator");
+    await page.evaluate(() => history.forward());
+    await expectLinkedChat(page, worker.agent_id, "Docs worker");
+    expect(await editor.evaluate(node => node === window.dirtyEditor)).toBe(true);
+    expect(await editor.inputValue()).toBe("Draft to keep while switching chats");
+  }, { width: 1400, height: 800 });
+}, 30_000);
+
+it.each([
+  ["from the settings index", false, false],
+  ["from General", true, false],
+  ["after closing grants in General", true, true],
+])("returns to the exact Files page %s", async (_case, detail, close) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, {
+      hash: "#/device/flow-device/project/p/files?agent=project-pin", snapshots: [[scope(pin), [pinGrant]]],
+    });
+    const caller = await page.evaluate(() => location.hash);
+    await page.getByRole("button", { name: "Project settings", exact: true }).click();
+    const sections = page.getByRole("navigation", { name: "Settings sections" });
+    if (detail) await sections.getByRole("link", { name: "General", exact: true }).click();
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+    if (close) {
+      await panel(page).getByRole("button", { name: "Back to chat" }).click();
+      await trigger(page).waitFor();
+    }
+    await sections.getByRole("link", { name: "Sources", exact: true }).click();
+    await page.getByRole("heading", { name: "Sources", level: 1 }).waitFor();
+    const back = page.locator("[data-settings-return]");
+    expect(await back.getAttribute("href")).toBe(caller);
+    await back.click();
+    await page.waitForFunction(hash => location.hash === hash, caller);
+    await page.locator("#project-pane.project-files-page").waitFor();
+  }, { width: 1400, height: 800 });
+}, 30_000);

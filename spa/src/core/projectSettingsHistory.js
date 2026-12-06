@@ -4,6 +4,8 @@ export const sameProjectSettings = (a, b) => isProjectSettings(a) && isProjectSe
   && a.projectId === b.projectId && a.deviceId === b.deviceId;
 
 const opening = () => history.state?.projectSettings;
+const callerSteps = settings => settings?.callerSteps ?? (settings?.fromIndex ? 2 : 1);
+const indexSteps = settings => settings.indexSteps ?? 1;
 const RAIL_COG = "#dir-rail [data-rail-settings]";
 
 // Advance from the index to one detail entry. Switching details replaces that
@@ -23,9 +25,22 @@ export function writeProjectSettingsHistory(previous, route, hash, { trigger = d
 
 function writeSettingsSection(previous, route, hash) {
   const fromIndex = !previous.section && !!route.section;
-  const state = { projectSettings: { ...opening(), fromIndex: fromIndex || opening()?.fromIndex } };
-  if (fromIndex) history.pushState(state, "", hash);
-  else history.replaceState(state, "", hash);
+  const previousOpening = opening();
+  const settings = { ...previousOpening };
+  if (fromIndex) {
+    settings.fromIndex = true;
+    settings.callerSteps = callerSteps(previousOpening) + 1;
+    settings.indexSteps = 1;
+    history.pushState({ projectSettings: settings }, "", hash);
+  } else history.replaceState({ projectSettings: settings }, "", hash);
+}
+
+export function stateForSettingsSubview() {
+  const settings = opening();
+  if (!settings) return history.state;
+  const next = { ...settings, callerSteps: callerSteps(settings) + 1 };
+  if (settings.fromIndex) next.indexSteps = indexSteps(settings) + 1;
+  return { ...history.state, projectSettings: next };
 }
 
 function pushOpening(hash, trigger, backgroundHash) {
@@ -43,13 +58,14 @@ export const projectSettingsOrigin = () => opening()?.origin ?? null;
 
 export function leaveProjectSettings() {
   if (projectSettingsOrigin() === null) return false;
-  history.go(opening().fromIndex ? -2 : -1);
+  history.go(-callerSteps(opening()));
   return true;
 }
 
 export function returnToSettingsIndex() {
-  if (!opening()?.fromIndex) return false;
-  history.back();
+  const settings = opening();
+  if (!settings?.fromIndex) return false;
+  history.go(-indexSteps(settings));
   return true;
 }
 

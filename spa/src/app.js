@@ -17,7 +17,7 @@ import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
 import { inboxRouteChanged } from "./core/inboxShell.js";
 import { toolbarRouteChanged } from "./core/toolbar.js";
-import { askToOpenLinkedAgent, standChatSubview, standShell } from "./core/shell.js";
+import { askToOpenLinkedAgent, recordChatRoute, standChatSubview, standShell } from "./core/shell.js";
 import { clearCacheScope } from "./core/cacheScope.js";
 import { wipeCache } from "./core/localCache.js";
 import { resetTaskWaitingOnHistory } from "./core/taskWaitingOnSupport.js";
@@ -31,7 +31,8 @@ import { isProjectSettings } from "./core/projectSettingsRoute.js";
 import { routeProjectKey } from "./core/deviceKey.js";
 import {
   focusProjectSettingsHeading, focusProjectSettingsSection, restoreProjectSettingsTrigger,
-  leaveProjectSettings, projectSettingsOrigin, projectSettingsReturn, sameProjectSettings, writeProjectSettingsHistory,
+  leaveProjectSettings, projectSettingsOrigin, projectSettingsReturn, sameProjectSettings,
+  stateForSettingsSubview, writeProjectSettingsHistory,
 } from "./core/projectSettingsHistory.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
 export { App } from "./appState.js";
@@ -203,6 +204,7 @@ function rememberSettingsBackground(previous, next) {
 function acceptProjectSettings(previous, route, hash, trigger) {
   const backgroundHash = isSettingsRoute(previous) ? hashFromRoute(settingsReturnRoute) : undefined;
   writeProjectSettingsHistory(previous, route, hash, { trigger, backgroundHash });
+  rememberChatHistory(route);
   acceptedHash = null;
   const standing = App.route;
   queueMicrotask(() => {
@@ -240,6 +242,27 @@ function chatSubviewTransition(previous, next) {
     && Boolean(previous.newAgent) === Boolean(next.newAgent) && sameChatHost(previous, next);
 }
 
+let chatHistoryEntry = null;
+
+function rememberChatHistory(route) {
+  const origin = history.state?.chatSecretGrants;
+  chatHistoryEntry = origin ? { hash: hashFromRoute(route), origin } : null;
+}
+
+function returnsWithinChatHistory(previous, next) {
+  if (!sameChatHost(previous, next)) return false;
+  const from = hashFromRoute(previous);
+  const to = hashFromRoute(next);
+  // The entry created for grants still owns its Back/Forward pair after a
+  // bubble press replaces it with another chat on the same page.
+  const back = chatHistoryEntry?.hash === from && chatHistoryEntry.origin === to;
+  return back || history.state?.chatSecretGrants === from;
+}
+
+function isChatHistoryChange(previous, next) {
+  return chatSubviewTransition(previous, next) || returnsWithinChatHistory(previous, next);
+}
+
 function updateChatPlace(place) {
   // The page still owns its standing and may be holding a write guard. Keep
   // its route objects live and change only the query fields the rail owns.
@@ -251,6 +274,7 @@ function updateChatPlace(place) {
 
 function acceptChatSubview(place) {
   updateChatPlace(place);
+  rememberChatHistory(App.route);
   if (!App.gated) standChatSubview(App.route);
 }
 
@@ -266,7 +290,7 @@ export function setChatAgentView(agent, agentView) {
   if (agentView && !routeHashAlreadyStands(location.hash, hash)) {
     const origin = hashFromRoute({ ...App.route, ...place, agentView: undefined });
     if (!routeHashAlreadyStands(location.hash, origin)) history.replaceState(history.state, "", origin);
-    history.pushState({ chatSecretGrants: origin }, "", hash);
+    history.pushState({ ...stateForSettingsSubview(), chatSecretGrants: origin }, "", hash);
   } else if (!agentView) {
     if (history.state?.chatSecretGrants === hash) return history.back();
     replaceChatHistory(hash);
@@ -279,7 +303,9 @@ export function setChatAgentView(agent, agentView) {
 export function replaceChatSelection({ agent, newAgent }) {
   routeAttempt += 1;
   updateChatPlace({ agent, newAgent, agentView: undefined });
-  replaceChatHistory(hashFromRoute(App.route));
+  history.replaceState(history.state, "", hashFromRoute(App.route));
+  rememberChatHistory(App.route);
+  recordChatRoute(App.route);
 }
 
 // A deleted project may still be named by a Back or Forward entry, including
@@ -310,6 +336,7 @@ export function markRoute(route, { automaticReviewOpening = false, preserveHash 
   if (history.state?.taskReviewOpening === taskReviewOpening
     && (preserveHash ? routeHashAlreadyStands(location.hash, hash) : location.hash === hash)) return;
   history.replaceState(taskReviewOpening ? { taskReviewOpening } : null, "", hash);
+  rememberChatHistory(App.route);
 }
 
 /** The route the URL names.
@@ -335,6 +362,7 @@ function readRoute() {
     if (canonical !== hash) history.replaceState(history.state, "", canonical);
   }
   if (route.term) markConsoleTerminal(route.term);
+  rememberChatHistory(route);
   return route;
 }
 
@@ -373,7 +401,7 @@ async function acceptHashChange() {
   }
   const attempt = ++routeAttempt;
   const next = survivingRoute(routeFromHash(requestedHash));
-  if (chatSubviewTransition(App.route, next)) {
+  if (isChatHistoryChange(App.route, next)) {
     acceptChatSubview(chatPlaceOf(readRoute()));
     return;
   }

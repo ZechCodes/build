@@ -352,7 +352,7 @@ const sourceFingerprintParts = {
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
-  "app.js": ["f4df16b4", "66ca63e9", "0e14cc79", "9b92dbad", "55c10e9b", "f119d946", "ac3151de", "b4033c61"],
+  "app.js": ["5ab76269", "bdf5c182", "6ab2d2e9", "ad7f5ad1", "366de7e1", "52572828", "428538a1", "dcf30fbd"],
   "appState.js": ["7133f08b", "ca8bfbc3", "d77d2960", "e6ce182d", "ecb4a898", "6dbd0056", "dfd70020", "b077675b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
@@ -497,7 +497,7 @@ const sourceFingerprintParts = {
   "core/sessionRpc.js": ["30466422", "6546ae96", "1ca5abaa", "f478042d", "5762850a", "160eca35", "02ef36d9", "6d72298c"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
-  "core/shell.js": ["ee6b3487", "49f1f086", "4a05c1f3", "1d0dc336", "b4c58867", "74f88c00", "cf44f4f2", "04a4cf3a"],
+  "core/shell.js": ["7eb38877", "32a71954", "6ec89f15", "178da43b", "65617c6c", "5dc66ef5", "1b4424e0", "628aa03d"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   "core/sqlReadCredits.js": ["59e77539", "8ffdcb77", "d9613d84", "8912206c", "ae692d89", "4ac33e1d", "1344f4fd", "564a74b5"],

@@ -207,9 +207,13 @@ export function standShell(route) {
 export function standChatSubview(route) {
   const parts = shellPartsForRoute(route);
   if (!canKeepChatSubview(parts)) return standShell(route);
+  recordChatRoute(route);
+  return live.selection;
+}
+
+export function recordChatRoute(route) {
   stoodAgent = route.agent || null;
   stoodAt = hashFromRoute(route);
-  return live.selection;
 }
 
 function canKeepChatSubview(parts) {

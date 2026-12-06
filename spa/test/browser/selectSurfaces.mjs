@@ -21,6 +21,7 @@ export const SELECT_SOURCES = {
   "core/projectAgentSetting.js": "device settings",
   "core/projectConsole.js": "project Terminal",
   "core/secretComposer.js": "secret composer",
+  "core/secretInventoryRender.js": "project secret inventory",
   "core/taskReviewMerge.js": "PR merge",
   "core/taskReviewRender.js": "task review",
   "core/taskWaitingOnRender.js": "task controls / Waiting on prerequisite",
@@ -51,6 +52,7 @@ export const SELECT_SURFACES = [
   { name: "new conversation", selectors: ["[data-new-agent-role]"] },
   { name: "clear conversation", selectors: ["[data-clear-detail]", "[data-clear-compact]"] },
   { name: "secret composer", selectors: ["#secret-ttl"] },
+  { name: "project secret inventory", selectors: ["#secret-inventory-scope", "#secret-inventory-recipient"] },
 ];
 
 const catalog = {
@@ -77,6 +79,7 @@ const modules = {
   subtasks: "src/core/taskSubtaskSectionRender.js",
   httpControls: "src/core/httpTransportControls.js",
   secretUi: "src/core/secretComposer.js",
+  secretInventory: "src/core/secretInventoryRender.js",
 };
 const appModule = { app: modules.app };
 const terminalModules = {
@@ -175,6 +178,16 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
   if (name === "secret composer") {
     const modal = m.secretUi.openSecretModal({ stage: async () => ({ secret_id: "select-secret" }) });
     disposers.push(() => modal.close());
+  }
+  if (name === "project secret inventory") {
+    const grant = {
+      secret_id: "select-grant", name: "RELEASE_CONFIG", grant: "agent", status: "available", revision: 1, expires_at: null,
+      source: { kind: "agent", project_id: project.id }, origin: { kind: "thread", conversation_id: "release-thread" },
+      recipient: { agent_id: "release-agent", owner_id: project.id, conversation_id: "release-thread", generation: "initial" },
+    };
+    const snapshot = { coverage: { mode: "project", project_id: project.id }, secrets: [grant] };
+    const options = { deviceId: device.id, scopeFilter: "", recipientFilter: "", agentName: () => "Release agent", audit: {} };
+    root.innerHTML = `<section class="secret-inventory">${m.secretInventory.inventoryRowsHtml(snapshot, options)}</section>`;
   }
   if (name === "workspace settings") {
     disposers.push(m.workspace.openWorkspaceSettings({ id: "workspace-1", name: "Select styling", workspaceKey: `${device.id}/workspace-1` }, { callRpc, catalog, deviceId: device.id }));

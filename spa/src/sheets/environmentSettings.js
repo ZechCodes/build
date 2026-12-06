@@ -1,5 +1,7 @@
 import { confirmAction } from "../core/confirm.js";
 import { deleteFromSettings } from "../core/settingsDeletion.js";
+import { knownDeviceContext } from "../core/deviceContexts.js";
+import { mountSecretInventory } from "../core/secretInventoryPanel.js";
 import { createEnvironmentSettingsSecrets } from "../core/environmentSettingsSecrets.js";
 import { readSourceSupport, SOURCE_EDIT_SUPPORT_KIND } from "../core/sourceEditSupport.js";
 import { $ } from "../dom.js";
@@ -51,22 +53,38 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDi
   const notices = {}, syncing = new Map(), inFlight = new Set(), pending = new Set();
   const frame = sheet.firstElementChild;
   const render = retainSettingsMarkup(frame.querySelector(".settings-sheet-body"));
+  const overlay = sheet.appendChild(document.createElement("div"));
+  overlay.setAttribute("data-environment-settings-overlay", "");
   let syncsBase = false;
   const deleteAction = { pending: false, message: "" };
-  let painted = null, support = {}, projects = [], active = true;
+  let painted = null, support = {}, projects = [], active = true, inventory;
   const current = () => active && sheet.firstElementChild === frame && scrim.classList.contains("show");
-  const secrets = createEnvironmentSettingsSecrets({ deviceId, environmentId, callRpc, current });
+  const context = knownDeviceContext(deviceId);
+  const secrets = createEnvironmentSettingsSecrets({
+    deviceId, environmentId, callRpc, current, waitForManagement: context.accountActive(),
+  });
+  function mountInventory(host) {
+    return mountSecretInventory(host, {
+      context, scope: { mode: "environment", environment_id: environmentId },
+      overlay, current, retain: retainSettingsMarkup(host), onCoverage: secrets.useManagement,
+      controls: () => '<h4>Secrets</h4><p class="sub">Shared with projects in this environment.</p>',
+    });
+  }
   const close = () => { const owns = current(); dispose(); if (owns) scrim.classList.remove("show"); };
   const record = watchSettingsRecord(environmentsAddress(deviceId), rows => {
     const environment = rows?.find(row => row.environment_id === environmentId);
     if (environment) paint(environment);
+    else if (rows && painted) close();
   });
   const unsubscribe = subscribeCache({ deviceId }, address => {
     if (["projects", "environment-settings-projects", environmentSupportAddress(deviceId).kind, SOURCE_EDIT_SUPPORT_KIND].includes(address.kind)) void readSupport();
   });
   const navigation = onNavigationCommitted(close);
   const dispose = watchSheetLifetime(current, () => {
-    active = false; secrets.dispose(); record.dispose(); unsubscribe(); navigation(); disposeRepoPickers(frame);
+    active = false;
+    inventory?.dispose();
+    overlay.remove();
+    secrets.dispose(); record.dispose(); unsubscribe(); navigation(); disposeRepoPickers(frame);
     if (onDismiss) queueMicrotask(() => {
       if (!scrim.classList.contains("show")) onDismiss();
     });
@@ -110,6 +128,7 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDi
       <section class="ps-section" data-patch-key="sources"><h4>Sources</h4>${cards}
       ${canEdit ? '<div class="row"><button class="btn" id="esfolder">Add folder…</button><button class="btn" id="esremote">Add Git remote…</button></div><div id="esadd"></div>' : ""}</section>
       <section class="ps-section" data-patch-key="isolation"><h4>Isolation</h4><select id="esisolation" aria-label="Work isolation"${canEdit ? "" : " disabled"}>${isolationOptionsHtml(environment.isolation, null, { inheritLabel: "Inherit device setting" })}</select></section>
+      <div data-environment-inventory data-patch-key="inventory"></div>
       <div data-environment-secrets-host data-patch-key="secrets"></div>
       ${environmentDeletionHtml(support, deleteAction)}
       <div class="adderr" id="eserror" role="alert"></div><button class="btn" id="esclose">Close</button>`);
@@ -118,6 +137,7 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDi
     mountGeneral(environment);
     mountDeletion(environment);
     secrets.mount(sheet.querySelector("[data-environment-secrets-host]"));
+    inventory ??= mountInventory(frame.querySelector("[data-environment-inventory]"));
     const sourceRpc = (method, params) => {
       requireEnvironmentAction(deviceId, "environmentRename");
       const { project_id: _projectId, ...rest } = params;

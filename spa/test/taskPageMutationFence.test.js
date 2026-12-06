@@ -25,7 +25,7 @@ vi.mock("../src/core/trackerCache.js", async (original) => {
 vi.mock("../src/core/notify.js", () => ({ notifyError: vi.fn() }));
 
 const deviceId = "task-page-intent-900", projectId = "proj-1", taskId = "task-intent";
-const wire = { task: task({ id: taskId, number: 12, watched: false, trackers: [] }),
+const wire = { task: task({ id: taskId, project_id: projectId, number: 12, watched: false, trackers: [] }),
   timeline: [comment({ id: "tc-01", task_id: taskId, created_at: "2026-09-21T10:01:00Z", body: "Newest comment" })] };
 let page, host;
 const deferred = () => {
@@ -62,8 +62,8 @@ it("fences before optimistic watch painting and retains pending through refusal 
   });
   button.click();
   expect(taskMutationEpoch(deviceId)).not.toBe(before); expect(taskMutationsPending(deviceId)).toBe(1);
-  expect(painted[0]).toEqual({ value: "true", pending: 1 });
-  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }));
+  await vi.waitFor(() => expect(painted).toContainEqual({ value: "true", pending: 1 }));
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }, { signal: expect.any(AbortSignal) }));
   pending.reject(new Error("watch refused"));
   await vi.waitFor(() => expect(taskMutationsPending(deviceId)).toBe(0));
   expect(painted).toContainEqual({ value: "false", pending: 1 });

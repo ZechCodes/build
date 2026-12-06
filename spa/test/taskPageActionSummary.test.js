@@ -6,11 +6,13 @@ import { readCached, wipeCache } from "../src/core/localCache.js";
 import { readTaskRecord, readTasksRecord, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { beginSummaryQuery, landSummaryPage, readSummaryQuery, summaryAddress } from "../src/core/taskSummaryCache.js";
 import { nextTaskRead } from "../src/core/taskReadOrder.js";
+import * as watchAuthority from "../src/core/taskWatchAuthority.js";
 import { taskMutationsPending } from "../src/core/taskMutationFence.js";
 import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts, retireDeviceContext } from "../src/core/deviceContexts.js";
 import { createTaskWaitingOnActions } from "../src/core/taskWaitingOnActions.js";
 import { mountTaskPage } from "../src/core/trackerTaskPage.js";
 import { fakeSession } from "./deviceSessionFixture.js";
+import { ANSWER_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS } from "../src/core/sessionRpc.js";
 
 const observation = vi.hoisted(() => ({ carries: false, session: null }));
 vi.mock("../src/core/changeEvents.js", () => ({
@@ -38,8 +40,8 @@ const deferred = () => {
 };
 let session, context, pages, ticket;
 const cachedSummary = async () => (await readCached(summaryAddress(scope, taskId)))?.value;
-const mount = async ({ onTaskRead } = {}) => {
-  const host = document.createElement("div"); document.body.append(host);
+const mount = async ({ onTaskRead, root = document.body } = {}) => {
+  const host = document.createElement("div"); root.append(host);
   const page = mountTaskPage(host, { ...scope, taskId, projectKey: `${scope.deviceId}|${scope.projectId}`, callRpc: context.rpc,
     catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }), onTaskRead });
   pages.push(page);
@@ -132,6 +134,177 @@ it("keeps cached watch fields when a non-watch task mutation overlaps a full rea
   await settle();
 });
 
+it("commits a watch press to the shared cache before RPC and restores it on refusal", async () => {
+  const watch = deferred(), earlierRead = deferred(), onTaskRead = vi.fn();
+  let atDispatch;
+  session.call.mockImplementation((method) => {
+    if (method === "tasks.get") return earlierRead.promise;
+    atDispatch = cachedSummary();
+    return watch.promise;
+  });
+  const otherRoot = document.createElement("div");
+  document.body.append(otherRoot);
+  const otherView = await mount({ root: otherRoot.attachShadow({ mode: "open" }) }), mounted = await mount({ onTaskRead });
+  await vi.waitFor(() => expect(count("tasks.get")).toBeGreaterThanOrEqual(2));
+  const button = mounted.button();
+  button.click();
+  await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+  expect((await atDispatch).task.watched).toBe(true);
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(true);
+  expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(true);
+  await vi.waitFor(() => expect(otherView.button().getAttribute("aria-pressed")).toBe("true"));
+  expect(otherView.button().disabled).toBe(false);
+  expect(mounted.button()).toBe(button);
+
+  earlierRead.resolve({ task: full({ read_through: "tc-03" }), timeline });
+  await vi.waitFor(() => expect(onTaskRead).toHaveBeenLastCalledWith(expect.objectContaining({
+    watched: true, read_through: "tc-03",
+  })));
+
+  watch.reject(new Error("Watch refused"));
+  await settle();
+  expect((await cachedSummary()).task.watched).toBe(false);
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task).toMatchObject({ watched: false, read_through: "tc-03" });
+  expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(false);
+  await vi.waitFor(() => expect(otherView.button().getAttribute("aria-pressed")).toBe("false"));
+  expect(otherView.button().disabled).toBe(false);
+});
+
+it("commits and paints a press while earlier press registration never returns", async () => {
+  const blocked = deferred(), watch = deferred();
+  const begin = vi.spyOn(watchAuthority, "beginTaskWatchMutation").mockReturnValueOnce(blocked.promise);
+  session.call.mockImplementation((method) => method === "tasks.watch" ? watch.promise : new Promise(() => {}));
+  const mounted = await mount();
+  try {
+    mounted.button().click();
+    await vi.waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
+    mounted.button().click();
+
+    await vi.waitFor(async () => {
+      expect((await cachedSummary()).task.watched).toBe(true);
+      expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(true);
+      expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(true);
+      expect(mounted.button().getAttribute("aria-pressed")).toBe("true");
+    });
+  } finally {
+    blocked.resolve(null);
+    watch.resolve({ task: full({ watched: true }) });
+    await settle();
+  }
+});
+
+async function expectWatchPaint(button, watched) {
+  await vi.waitFor(async () => {
+    expect((await cachedSummary()).task.watched).toBe(watched);
+    expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(watched);
+    expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(watched);
+    expect(button.getAttribute("aria-pressed")).toBe(String(watched));
+  });
+}
+
+it.each([
+  { firstRefused: false, lastRefused: false, result: false },
+  { firstRefused: false, lastRefused: true, result: true },
+  { firstRefused: true, lastRefused: true, result: false },
+])("paints both presses while ordering replies and rollback %#", async ({ firstRefused, lastRefused, result }) => {
+  const watch = deferred(), unwatch = deferred();
+  let bridgeWatched = false;
+  session.call.mockImplementation(async (method) => {
+    if (method === "tasks.get") return new Promise(() => {});
+    const watching = method === "tasks.watch";
+    await (watching ? watch : unwatch).promise;
+    bridgeWatched = watching;
+    return { task: full({ watched: bridgeWatched }) };
+  });
+  const mounted = await mount(), button = mounted.button();
+  try {
+    button.click();
+    await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+    button.click();
+    await expectWatchPaint(button, false);
+    expect((await cachedSummary()).task.__task_watch_intent).toEqual(expect.any(String));
+    expect(count("tasks.unwatch")).toBe(0);
+
+    if (firstRefused) watch.reject(new Error("Watch refused"));
+    else watch.resolve();
+    await vi.waitFor(() => expect(count("tasks.unwatch")).toBe(1));
+    expect(bridgeWatched).toBe(!firstRefused);
+    await expectWatchPaint(button, false);
+
+    if (lastRefused) unwatch.reject(new Error("Unwatch refused"));
+    else unwatch.resolve();
+    await settle();
+    expect(bridgeWatched).toBe(result);
+    await expectWatchPaint(button, result);
+    expect((await cachedSummary()).task).not.toHaveProperty("__task_watch_intent");
+  } finally {
+    watch.resolve();
+    unwatch.resolve();
+    await settle();
+  }
+});
+
+it("paints three presses and sends only the first and last", async () => {
+  const first = deferred();
+  let watches = 0;
+  session.call.mockImplementation(async (method) => {
+    if (method === "tasks.get") return new Promise(() => {});
+    if (method === "tasks.watch" && ++watches === 1) await first.promise;
+    return { task: full({ watched: method === "tasks.watch" }) };
+  });
+  const mounted = await mount(), button = mounted.button();
+  try {
+    button.click();
+    await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+    button.click();
+    await expectWatchPaint(button, false);
+    button.click();
+    await expectWatchPaint(button, true);
+    expect(count("tasks.unwatch")).toBe(0);
+    expect(count("tasks.watch")).toBe(1);
+
+    first.resolve();
+    await settle();
+    expect(count("tasks.unwatch")).toBe(0);
+    expect(count("tasks.watch")).toBe(2);
+    await expectWatchPaint(button, true);
+  } finally {
+    first.resolve();
+    await settle();
+  }
+});
+
+it("sends the next press after a call that never answers reaches its deadline", async () => {
+  const watch = deferred(), expiry = vi.fn();
+  const original = globalThis.setTimeout;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation((run, delay, ...args) => {
+    if (delay === DEFAULT_RPC_TIMEOUT_MS + ANSWER_TIMEOUT_MS) expiry.mockImplementationOnce(() => run(...args));
+    return original(run, delay, ...args);
+  });
+  session.call.mockImplementation((method) => {
+    if (method === "tasks.get") return new Promise(() => {});
+    return method === "tasks.watch" ? watch.promise : Promise.resolve({ task: full() });
+  });
+  const mounted = await mount(), button = mounted.button();
+  try {
+    button.click();
+    await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+    button.click();
+    await expectWatchPaint(button, false);
+    expect(count("tasks.unwatch")).toBe(0);
+
+    expiry();
+    await vi.waitFor(() => expect(count("tasks.unwatch")).toBe(1));
+    const [, , { signal }] = session.call.mock.calls.find(([method]) => method === "tasks.watch");
+    expect(signal.aborted).toBe(true);
+    await vi.waitFor(async () => expect((await cachedSummary()).task).not.toHaveProperty("__task_watch_intent"));
+    await expectWatchPaint(button, false);
+  } finally {
+    watch.resolve({ task: full({ watched: true }) });
+    await settle();
+  }
+});
+
 it("keeps a pending watch toggle when a full read acknowledgment carries older watch state", async () => {
   observation.carries = true;
   const watch = deferred(), read = deferred(), onTaskRead = vi.fn();
@@ -145,9 +318,10 @@ it("keeps a pending watch toggle when a full read acknowledgment carries older w
 
   read.resolve({ task: full({ watched: false, read_through: "tc-20" }) });
   await vi.waitFor(() => expect(onTaskRead).toHaveBeenLastCalledWith(expect.objectContaining({ read_through: "tc-20" })));
-  expect((await cachedSummary()).task).toMatchObject({ watched: false, read_through: "tc-20" });
+  expect((await cachedSummary()).task).toMatchObject({ watched: true, read_through: "tc-20" });
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task).toMatchObject({ watched: true, read_through: "tc-20" });
   expect(mounted.button().getAttribute("aria-pressed")).toBe("true");
-  expect(mounted.button().disabled).toBe(true);
+  expect(mounted.button().disabled).toBe(false);
 
   watch.resolve({ task: full({ watched: true, read_through: "tc-20", watch_started_after: "", unread_count: 0 }) });
   await settle();
@@ -156,7 +330,7 @@ it("keeps a pending watch toggle when a full read acknowledgment carries older w
   expect(mounted.button().disabled).toBe(false);
 });
 
-it("does not let an older same-timestamp watch reply reverse a newer read action", async () => {
+it("keeps a successful press and the newer read fields when its watch reply is older", async () => {
   const watch = deferred(), read = deferred();
   session.call.mockImplementation((method) => method === "tasks.get" ? new Promise(() => {})
     : method === "tasks.watch" ? watch.promise : read.promise);
@@ -164,24 +338,24 @@ it("does not let an older same-timestamp watch reply reverse a newer read action
   first.page.dispose(); first.host.remove(); pages = [];
   observation.carries = true; await mount(); await vi.waitFor(() => expect(count("tasks.read_through")).toBe(1));
   read.resolve({ task: full({ watched: true, read_through: "tc-20", watch_started_after: "", unread_count: 0 }) });
-  await vi.waitFor(async () => expect((await cachedSummary()).task).toMatchObject({ watched: false, read_through: "tc-20" }));
-  watch.resolve({ task: full({ watched: true, read_through: "tc-10", watch_started_after: "", unread_count: 4 }) });
+  await vi.waitFor(async () => expect((await cachedSummary()).task).toMatchObject({ watched: true, read_through: "tc-20" }));
+  watch.resolve({ task: full({ title: "Older watch reply", watched: true, read_through: "tc-10", watch_started_after: "", unread_count: 4 }) });
   await settle();
-  expect((await cachedSummary()).task).toMatchObject({ watched: false, read_through: "tc-20" });
-  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task).toMatchObject({ watched: false, read_through: "tc-20" });
+  expect((await cachedSummary()).task).toMatchObject({ watched: true, title: "Before", read_through: "tc-20" });
+  expect((await cachedSummary()).task).not.toHaveProperty("__task_watch_intent");
+  expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task).toMatchObject({ watched: true, title: "Before", read_through: "tc-20" });
 });
 
 it.each(["session", "context", "account"])("rejects a full acknowledgment after %s authority replacement", async (kind) => {
   const pending = deferred(); session.call.mockImplementation((method) => method === "tasks.get"
     ? new Promise(() => {}) : pending.promise);
-  const mounted = await mount(); mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
-  const before = await cachedSummary();
+  const mounted = await mount(), before = (await cachedSummary()).task;
+  mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
   if (kind === "context") retireDeviceContext(scope.deviceId);
   if (kind === "account") resetDeviceContexts();
   const replacement = replacementSession(); observation.session = replacement; adoptDeviceSession(replacement);
   pending.resolve({ task: full({ watched: true, title: "Obsolete" }) });
-  await settle();
-  expect(await cachedSummary()).toEqual(before);
+  await vi.waitFor(async () => expect((await cachedSummary()).task).toEqual(watchAuthority.retireTaskWatchFacts(before)));
 });
 
 it("keeps acknowledged cache effects after the originating page is disposed", async () => {
@@ -196,8 +370,9 @@ it("keeps acknowledged cache effects after the originating page is disposed", as
 it("rejects a full acknowledgment whose transaction waits through a session retarget", async () => {
   const pending = deferred(); session.call.mockImplementation((method) => method === "tasks.get"
     ? new Promise(() => {}) : pending.promise);
-  const mounted = await mount(); mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
-  const before = await cachedSummary(), original = IDBObjectStore.prototype.get;
+  const mounted = await mount(), before = (await cachedSummary()).task;
+  mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+  const original = IDBObjectStore.prototype.get;
   let retargeted = false;
   vi.spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (key) {
     if (!retargeted && String(key).includes("|tracker-summary|")) {
@@ -207,7 +382,7 @@ it("rejects a full acknowledgment whose transaction waits through a session reta
     return original.call(this, key);
   });
   pending.resolve({ task: full({ watched: true, title: "Rejected in transaction" }) });
-  await settle(); expect(retargeted).toBe(true); expect(await cachedSummary()).toEqual(before);
+  await settle(); expect(retargeted).toBe(true); expect((await cachedSummary()).task).toEqual(watchAuthority.retireTaskWatchFacts(before));
 });
 
 it("checks fallback read-floor acceptance inside a delayed cache transaction", async () => {
@@ -253,11 +428,11 @@ it.each([{ id: "foreign-task" }, { project_id: "foreign-project" }, { number: 13
     // publications pending while checking the rejected action's exact effects.
     const pending = deferred(); session.call.mockImplementation((method) => method === "tasks.get"
       ? new Promise(() => {}) : pending.promise);
-    const mounted = await mount(); mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+    const mounted = await mount(), before = (await cachedSummary()).task;
+    mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
     expect(count("tasks.get")).toBeGreaterThan(0);
-    const before = await cachedSummary();
     pending.resolve({ task: full({ watched: true, ...patch }) });
-    await settle(); expect(await cachedSummary()).toEqual(before);
+    await settle(); expect((await cachedSummary()).task).toEqual(watchAuthority.retireTaskWatchFacts(before));
   },
 );
 

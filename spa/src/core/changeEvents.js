@@ -68,6 +68,7 @@ import { rememberBridgeUpdateStatus } from "./bridgeUpdates.js";
 import { modelsChangedOn } from "./modelCatalog.js";
 import { harnessesChangedOn } from "./harnessInventoryEvents.js";
 import { secretsChangedOn } from "./secretMetadataEvents.js";
+import { secretManagementSupport, supportsManagementCoverage } from "./secretManagementSupport.js";
 import { rememberNeedsYouRule } from "./needsYouRule.js";
 import { rememberBranchDelete } from "./branchDeleteSupport.js";
 import { NO_REVIEW_SUPPORT, rememberReviewSupport } from "./taskReviewSupport.js";
@@ -114,7 +115,7 @@ const NO_CAPABILITIES = Object.freeze({
     listPaged: false, bodyPrecondition: false, secretAttachments: false, waitingOn: false, assignProjectAgent: false,
   }),
   compaction: Object.freeze({ harnessThresholds: false }),
-  secrets: Object.freeze({ attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false }),
+  secrets: Object.freeze({ attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false }),
   conversations: Object.freeze({ settings: false, reset: false }),
   github: Object.freeze({ repos: false }),
   messages: Object.freeze({ context: false }),
@@ -297,6 +298,7 @@ const watchesBoard = (watcher) => watcher.boardScoped
   || (watcher.legacyBoardFallback && !projectSourceScopeOf(watcher));
 
 function scopesOf(watcher) {
+  if (watcher.scope?.kind === "environment") return [{ id: watcher.id, scope: watcher.scope }];
   const source = projectSourceScopeOf(watcher);
   if (source) return [{ id: watcher.id, scope: source }];
   if (watcher.scope === "all") return [{ id: watcher.id, scope: { kind: "all" } }];
@@ -342,7 +344,7 @@ function desiredSubscriptions(deviceId) {
     },
   });
   for (const watcher of watchers) {
-    if (!watcher.hears(deviceId)) continue;
+    if (!watcher.hears(deviceId) || watcher.enabled?.() === false) continue;
     if (projectSourceScopeOf(watcher) && !bridgeCapabilities(deviceId).changes.projectSources) continue;
     for (const spec of specsOf(watcher)) desired.set(spec.subscription_id, { spec, watcher });
   }
@@ -509,7 +511,7 @@ function confirmSubscription(state, id, wire, watcher) {
   const retried = clearRefusalRetry(state, id)?.wire === wire;
   const deferred = state.deferred.delete(id);
   announceHeld(state.deviceId, id);
-  if (uncertain || retried || deferred) refreshCoveredWatcher(state, watcher);
+  if (watcher?.catchUpOnHold || uncertain || retried || deferred) refreshCoveredWatcher(state, watcher);
 }
 
 function settleSubscription(state, id, wire, watcher, { outcome, refusal }) {
@@ -753,6 +755,17 @@ export function watchChanges(registration) {
       scheduleSyncHeardBy(watcher);
     },
   };
+}
+
+export function watchSecretInventory(deviceId, coverage, refresh, current) {
+  const environment = coverage.mode === "environment";
+  const scope = environment ? { kind: "environment", id: coverage.environment_id } : null;
+  const entity = coverage.mode === "agent" ? [coverage.project_id, coverage.owner_id] : coverage.project_id;
+  return watchChanges({
+    deviceId, scope, entity, kinds: ["secrets.changed"],
+    enabled: () => current() && supportsManagementCoverage(secretManagementSupport(bridgeCapabilities(deviceId)), coverage),
+    optional: true, pausesWhileHidden: false, catchUpOnHold: true, refresh,
+  }).dispose;
 }
 
 const watchersWhere = (matches) => [...watchers].filter(matches);

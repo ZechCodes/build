@@ -10,6 +10,7 @@
 // becomes `ApiError("unknown")` with the text intact. A view therefore reads
 // `error.code` whatever it is talking to.
 
+import { managementCallSupported, usesSecretManagement } from "../../secretManagementSupport.js";
 import { usesTaskSecrets } from "../../taskSecretSupport.js";
 import { satisfies } from "../semver.js";
 import { compactionWriteError } from "./compactionParams.js";
@@ -162,25 +163,32 @@ function secretCapabilities(names, version) {
   };
 }
 
-const taskSecretRequirements = [
-  "tasks.secretAttachments", "tasks.secretDetail",
+const secretRequirements = [
   "secrets.attachments", "secrets.sealedUpload", "secrets.metadataEvents",
   "secrets.create", "secrets.list", "secrets.revoke", "secrets.audit",
 ];
 
-function taskSecretCapability(names, greeting, taskSecretRoute) {
-  return taskSecretRoute && taskSecretRequirements.every(name => names.has(name))
+function supportsSecretFeature(names, greeting, requirements) {
+  return [...secretRequirements, ...requirements].every(name => names.has(name))
     && eventsOf(greeting).includes("secrets.changed");
+}
+
+function supportsManagementFeature(names, greeting, mounted) {
+  return mounted && supportsSecretFeature(names, greeting, ["secrets.management", "secrets.inventory", "secrets.edit"]);
 }
 
 /** The existing surface-facing flags, selected independently by name. Unknown
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
-export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", { taskSecretRoute = true } = {}) {
+export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", {
+  taskSecretRoute = true, managementRoutes = true,
+} = {}) {
   const names = namesOf(greeting, version);
   const base = baseCapabilitiesOf(greeting, names, version);
-  const secretAttachments = base.secrets.attachments && taskSecretCapability(names, greeting, taskSecretRoute);
-  return { ...base, tasks: { ...base.tasks, secretAttachments } };
+  const secretAttachments = taskSecretRoute && base.secrets.attachments
+    && supportsSecretFeature(names, greeting, ["tasks.secretAttachments", "tasks.secretDetail"]);
+  const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
+  return { ...base, tasks: { ...base.tasks, secretAttachments }, secrets: { ...base.secrets, management } };
 }
 
 function baseCapabilitiesOf(greeting, names, version) {
@@ -284,8 +292,14 @@ function baseCapabilitiesOf(greeting, names, version) {
 
 function usesGenericWrite(capabilities, [method, params]) {
   // Uploads and task-secret receipts have their own immediate wire path.
-  return method !== "secrets.create" && !usesTaskSecrets(method, params)
+  return method !== "secrets.create" && !usesTaskSecrets(method, params) && !usesSecretManagement(method, params)
     && capabilities.writes.ackConfirmMethods.includes(method);
+}
+
+function guardManagement(capabilities, [method, params]) {
+  if (usesSecretManagement(method, params) && !managementCallSupported(capabilities, method, params)) {
+    throw new ApiError("unsupported_feature", "This bridge does not support the requested secret management coverage.");
+  }
 }
 
 /** The pushes the greeting names. A greeting that names none claims none. */
@@ -301,11 +315,12 @@ function eventsOf(greeting) {
  *   `{ok:false}` reply. Either becomes an ApiError.
  * @param greeting the `session.hello` reply this adapter was selected for.
  */
-export function create(call, greeting, { writeOperations, taskSecretRoute } = {}) {
+export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes } = {}) {
   const reported = greeting?.api_version;
   const version = typeof reported === "string" && reported ? reported : "0.0.0";
-  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute });
+  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes });
   const wrapped = async (...args) => {
+    guardManagement(capabilities, args);
     const refusal = compactionWriteError(args[0], args[1], capabilities.compaction.harnessThresholds);
     if (refusal) throw new ApiError(refusal.code, refusal.message);
     let reply;

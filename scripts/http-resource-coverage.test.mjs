@@ -49,13 +49,16 @@ const metadataUses = {
     // #1099: four finite secret feature lookups; these names never produce RPC methods.
     ["secrets.metadataEvents",". has ( [\"secrets.metadataEvents\"] ) , environmentScope","7bb78ae88368517d4112053e77e2808e7e821ab9ff080f53624ae97b42fa3e7e"],
     ["secrets.environmentScope",". has ( [\"secrets.environmentScope\"] ) , }","7bb78ae88368517d4112053e77e2808e7e821ab9ff080f53624ae97b42fa3e7e"],
-    // #1287: task attachment requirements inspect the greeting only.
-    ["tasks.secretAttachments","taskSecretRequirements = [ [\"tasks.secretAttachments\"] , \"tasks.secretDetail\" ,","b5b15c6fd6f5c44dad3a4c9a738c3593324e318c02977a2b2ee4741931561f34"],
-    ["tasks.secretDetail","[ \"tasks.secretAttachments\" , [\"tasks.secretDetail\"] , \"secrets.attachments\" ,","b5b15c6fd6f5c44dad3a4c9a738c3593324e318c02977a2b2ee4741931561f34"],
-    ["secrets.attachments",", \"tasks.secretDetail\" , [\"secrets.attachments\"] , \"secrets.sealedUpload\" ,","b5b15c6fd6f5c44dad3a4c9a738c3593324e318c02977a2b2ee4741931561f34"],
-    ["secrets.sealedUpload",", \"secrets.attachments\" , [\"secrets.sealedUpload\"] , \"secrets.metadataEvents\" ,","b5b15c6fd6f5c44dad3a4c9a738c3593324e318c02977a2b2ee4741931561f34"],
-    ["secrets.metadataEvents",", \"secrets.sealedUpload\" , [\"secrets.metadataEvents\"] , \"secrets.create\" ,","b5b15c6fd6f5c44dad3a4c9a738c3593324e318c02977a2b2ee4741931561f34"],
-    ["secrets.changed",". includes ( [\"secrets.changed\"] ) ; }","6717330b2a74c015b23f32fcc869247496813e301bc943b94e19349475f93156"],
+    // #1333: shared secret feature, task coverage and management greeting requirements.
+    ["secrets.attachments","secretRequirements = [ [\"secrets.attachments\"] , \"secrets.sealedUpload\" ,","898fe0a2a40d9cfbdf6713c9ce49e3e4b14495b7b5cb05b33a3b5567af4c1d04"],
+    ["secrets.sealedUpload","[ \"secrets.attachments\" , [\"secrets.sealedUpload\"] , \"secrets.metadataEvents\" ,","898fe0a2a40d9cfbdf6713c9ce49e3e4b14495b7b5cb05b33a3b5567af4c1d04"],
+    ["secrets.metadataEvents",", \"secrets.sealedUpload\" , [\"secrets.metadataEvents\"] , \"secrets.create\" ,","898fe0a2a40d9cfbdf6713c9ce49e3e4b14495b7b5cb05b33a3b5567af4c1d04"],
+    ["secrets.changed",". includes ( [\"secrets.changed\"] ) ; }","942b567f2271d2e17399053474912680e300280e0b82a1ca33adb67c3eff73cf"],
+    ["secrets.management","greeting , [ [\"secrets.management\"] , \"secrets.inventory\" ,","c78ebbfc8140fa4c694cdee1d2c80fcac80f74551e70eb5533cf3a8a17133231"],
+    ["secrets.inventory","[ \"secrets.management\" , [\"secrets.inventory\"] , \"secrets.edit\" ]","c78ebbfc8140fa4c694cdee1d2c80fcac80f74551e70eb5533cf3a8a17133231"],
+    ["secrets.edit",", \"secrets.inventory\" , [\"secrets.edit\"] ] ) ;","c78ebbfc8140fa4c694cdee1d2c80fcac80f74551e70eb5533cf3a8a17133231"],
+    ["tasks.secretAttachments","greeting , [ [\"tasks.secretAttachments\"] , \"tasks.secretDetail\" ]","3543fc632b79107ba49a218713d5afc0c2303ba24030932115ff59001c839388"],
+    ["tasks.secretDetail","[ \"tasks.secretAttachments\" , [\"tasks.secretDetail\"] ] ) ;","3543fc632b79107ba49a218713d5afc0c2303ba24030932115ff59001c839388"],
     ["changes.subscriptions",". has ( [\"changes.subscriptions\"] ) ; const","44d664fb9679f90836ed574cfbc0fb74fdd4b7f8ef358b0452764b3502b47030"],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) , ackConfirmMethods",["49a8064a", "362d59d9", "c389f463", "ba06b7c5", "d027e5e0", "0d303b17", "22573a98", "d930229a"].join("")],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) ) }",["49a8064a", "362d59d9", "c389f463", "ba06b7c5", "d027e5e0", "0d303b17", "22573a98", "d930229a"].join("")],
@@ -155,6 +158,7 @@ const metadataUses = {
   ],
   "core/changeEvents.js": [
     ["compaction.changed","kinds : [ [\"compaction.changed\"] ] , mode","d80859e50787b38542f8ff59bc31fcc158cf0700427d6885eae12a91c14291f1"],
+    ["secrets.changed","kinds : [ [\"secrets.changed\"] ] , enabled","fa4d75f75840e9b10ca1baa1892858ed56eb8b2ea2d43c3b1d160723d805826e"],
     ["files.hints",". includes ( [\"files.hints\"] ) ) ;","696d73df4befe57fd7f675bf2f6987edd81138ce7ab50f6fc79994f47cc2f3ba"],
     ["writes.confirmed","( [ [ [\"writes.confirmed\"] , dispatchWriteConfirmation ]","06d4c42e09cfd3e624d0ea7aaa97f7753fe7b0cbbfa181303be348210ace0719"],
     ["writes.progress","] , [ [\"writes.progress\"] , dispatchWriteConfirmation ]","06d4c42e09cfd3e624d0ea7aaa97f7753fe7b0cbbfa181303be348210ace0719"],
@@ -196,6 +200,15 @@ const metadataUses = {
   "core/httpSession.js": [
     ["writes.confirmed","( ! [ [\"writes.confirmed\"] , \"writes.progress\" ]","f18c0c901618e0fa60c5b764429dc17bfe9267b2b04576dce46159b37451e991"],
     ["writes.progress","[ \"writes.confirmed\" , [\"writes.progress\"] ] . includes","f18c0c901618e0fa60c5b764429dc17bfe9267b2b04576dce46159b37451e991"],
+    // #1333: checks the manifest descriptor for the optional management operations.
+    ["secrets.inventory",". has ( [\"secrets.inventory\"] ) && routes","d57458cf31fa5589e0e9789e37d11b116cdedfb7fba3a326f83f83891da49eeb"],
+    ["secrets.edit",". has ( [\"secrets.edit\"] ) ; const","d57458cf31fa5589e0e9789e37d11b116cdedfb7fba3a326f83f83891da49eeb"],
+  ],
+  "core/secretManagementSupport.js": [
+    // #1333: classify caller-supplied methods before transport dispatch.
+    ["secrets.inventory","Set ( [ [\"secrets.inventory\"] , \"secrets.edit\" ]","4521d160d213a348220a568a5ea710cc03c2831cdb0c109358ad1f1371f928b0"],
+    ["secrets.edit","[ \"secrets.inventory\" , [\"secrets.edit\"] ] ) ;","4521d160d213a348220a568a5ea710cc03c2831cdb0c109358ad1f1371f928b0"],
+    ["secrets.inventory","( method === [\"secrets.inventory\"] ) return params","3248a34afc438d01f59839f98288982a9a5557208fb1a2e924ba12948e85b26e"],
   ],
   "core/peerLink.js": [
     ["rtc.diagnostics","] , [ [\"rtc.diagnostics\"] , receiveCandidateDiagnostic ]","4448b1282477bfb9c6ed1d5b46934f4b21fb358494a5cfdb2c0e66a5961690a3"],
@@ -294,6 +307,10 @@ const metadataUses = {
 // Staged consumers remain real methods. Exclude only an audited occurrence
 // until its bridge wire/HTTP owner lands; mapped methods must retire the entry.
 const stagedConsumerExclusions = {
+  "core/secretManagementCache.js": [{
+    use: ["secrets.inventory","await call ( [\"secrets.inventory\"] , query ,","4059e810ba8d9b276b7eb8b00783cd1bbd4dcb593807e437e3c248bc962f66f9"],
+    reason: "#1333 reads this only with negotiated management support. The settings wire-registration card owns the public HTTP resource.",
+  }],
 };
 
 // Conservatively pin source containing method-shaped producers, recognized
@@ -358,7 +375,7 @@ const sourceFingerprintParts = {
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
-  "core/bridgeApi/v1/index.js": ["38529a0c", "93a7e6f4", "30707df2", "c06f0356", "24637dfd", "2e47be6a", "b469eba9", "d792293d"],
+  "core/bridgeApi/v1/index.js": ["42a49ad0", "eebd8263", "2d786722", "d3f37790", "5bd7a781", "3651c293", "94594668", "516f6cb8"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -375,7 +392,7 @@ const sourceFingerprintParts = {
   // #1224: sub-task support record and top-level board; no new resources.
   // #1372: HTTPS timeouts reschedule the existing subscription diff for the
   // current opening. Subscribe/unsubscribe dispatch and push producers stay fixed.
-  "core/changeEvents.js": ["15ef5d4e", "44c25b79", "fddc84ad", "623eee8c", "90f17b20", "54711842", "948ae64d", "6bad00db"],
+  "core/changeEvents.js": ["e1d4b7ec", "fb3e44eb", "fcdca77d", "ff63d592", "285819e0", "dc5c4dc6", "5380f7e4", "d2685da5"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["efa3d8fd", "2f936aea", "3c017fef", "5e7e463e", "5b6485cf", "abc5c809", "6e9a2636", "42ac75ec"],
@@ -394,7 +411,7 @@ const sourceFingerprintParts = {
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["b67b8ba9", "bd4bdbfb", "fa41a88f", "1467eaf3", "91034d38", "0a505de0", "ff95a258", "6c795d01"],
+  "core/deviceContexts.js": ["e0315950", "7d2a3968", "e50d5ebd", "761d0bf9", "fc203959", "26fb005f", "b2cab5d1", "90223ebd"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
   "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
@@ -413,7 +430,7 @@ const sourceFingerprintParts = {
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
-  "core/httpSession.js": ["2fc5b446", "447fbbfa", "2b974b97", "0cb7c52e", "a28f21ef", "60c2006c", "521cc4fb", "bc578228"],
+  "core/httpSession.js": ["91b0047d", "ab581eab", "aca12264", "8564dc81", "5763394b", "8c4d0018", "46cc6855", "6b2a45c2"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   "core/inboxCaptures.js": ["48a7f5fb", "b2132a83", "5901fb31", "4fb0c5ae", "97005297", "2d0b9db6", "be2c3e6d", "1271b663"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
@@ -463,6 +480,8 @@ const sourceFingerprintParts = {
   // #1108: complete list publication and cache-owned expiry; existing secrets.list method/selectors only.
   // #1108 re-review: atomic acknowledged writes and strict snapshot validation; secrets.list dispatch unchanged.
   "core/secretMetadataCache.js": ["3d8c9c1f", "d80b8938", "b26efb8d", "984e4a9c", "6f678198", "e7d4253f", "db3286bb", "56c2c0d4"],
+  "core/secretManagementSupport.js": ["eac2ffbc", "c7c50c15", "5d491126", "baf5bed3", "b10deb00", "d72ccd6c", "d231f7f4", "02e1ee07"],
+  "core/secretManagementCache.js": ["3d1c1e25", "21424672", "fc276f23", "7b34d83d", "a11a5843", "55359973", "feefa359", "a1ddd1fb"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],
@@ -699,7 +718,8 @@ const dynamicSites = {
   "core/deviceContexts.js": [
     "? transport ( ) ( ... asked )",
     "call ( ... asked )",
-    // #1287: guarded task-secret reads and writes reuse the current device caller.
+    // Guarded task-secret and management dispatch reuse the current device caller.
+    "call ( method )",
     "call ( method )",
     "context . rpc ( ... asked )",
     "producer \"tasks.waiting_on.\"",

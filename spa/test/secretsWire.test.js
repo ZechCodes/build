@@ -10,8 +10,8 @@ it("resolves secret sealing and the original transport API through the package e
 });
 
 it("keeps secret features off until the current greeting names each one", () => {
-  expect(bridgeCapabilities("ungreeted-secrets").secrets).toEqual({ attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false });
-  expect(v1.capabilitiesOf({ api_version: "3.36.0", capabilities: [] }).secrets).toEqual({ attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false });
+  expect(bridgeCapabilities("ungreeted-secrets").secrets).toEqual({ attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false });
+  expect(v1.capabilitiesOf({ api_version: "3.36.0", capabilities: [] }).secrets).toEqual({ attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false });
   for (const feature of ["attachments", "sealedUpload", "metadataEvents"]) {
     const flags = v1.capabilitiesOf({ api_version: "3.36.0", capabilities: [`secrets.${feature}`] }).secrets;
     expect(flags[feature]).toBe(true);
@@ -20,7 +20,7 @@ it("keeps secret features off until the current greeting names each one", () => 
   expect(v1.capabilitiesOf({
     api_version: "3.34.0",
     capabilities: ["secrets.attachments", "secrets.sealedUpload", "secrets.metadataEvents"],
-  }).secrets).toEqual({ attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false });
+  }).secrets).toEqual({ attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false });
 });
 
 it("recognizes the metadata invalidation without treating it as a reply", () => {

@@ -6,6 +6,8 @@ import { httpRequest } from "./httpFetch.js";
 import { TERMINAL_PROTOCOL } from "./terminalWebSocket.js";
 
 const taskSecretDetailOperation = "tasks_secretDetail";
+const managementOperations = ["secrets_inventory", "secrets_edit"];
+const optionalOperations = new Set([taskSecretDetailOperation, ...managementOperations]);
 
 const optionsOf = (options) => typeof options === "number" || options === null ? { timeoutMs: options } : options;
 const handle = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;
@@ -17,7 +19,7 @@ export function validateHttpOpening(opening, routes) {
 
 function validateTransport(transport, routes) {
   if (transport?.resource_manifest_version !== 1 || transport.terminal !== "webrtc" || transport.durable_events !== false) throw httpFailure("unsupported");
-  if (!Array.isArray(transport.operation_ids) || !routes.operationIds().every((id) => id === taskSecretDetailOperation || transport.operation_ids.includes(id))) throw httpFailure("unsupported");
+  if (!Array.isArray(transport.operation_ids) || !routes.operationIds().every((id) => optionalOperations.has(id) || transport.operation_ids.includes(id))) throw httpFailure("unsupported");
 }
 
 const protocolToken = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
@@ -183,6 +185,8 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
   };
 
   const taskSecretRoute = opening.transport.operation_ids.includes(taskSecretDetailOperation);
+  const managementRoutes = managementOperations.every(id => opening.transport.operation_ids.includes(id))
+    && routes.has("secrets.inventory") && routes.has("secrets.edit");
   const rawCall = (method, params, options) => {
     try { check(); } catch (error) { return Promise.reject(error); }
     if (method !== "session.hello") return wireCall(method, params, options);
@@ -207,7 +211,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       return adapter.call(method, params, options);
     },
     installAdapter(selection, options) {
-      adapter = selection && !selection.unsupported ? selection.create(rawCall, { ...options, taskSecretRoute }) : null;
+      adapter = selection && !selection.unsupported ? selection.create(rawCall, { ...options, taskSecretRoute, managementRoutes }) : null;
       gateRelease(); return adapter;
     },
     adapter: () => adapter,

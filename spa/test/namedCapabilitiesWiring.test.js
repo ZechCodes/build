@@ -20,6 +20,7 @@ const { carriesWatching } = await import("../src/core/trackerWatch.js");
 const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
 const { writeTasksRecord } = await import("../src/core/trackerCache.js");
 const { taskMutationsPending } = await import("../src/core/taskMutationFence.js");
+const { wipeCache } = await import("../src/core/localCache.js");
 
 describe("watching from the real bridge", () => {
   const taskAnswer = taskSecretDetail(
@@ -49,12 +50,14 @@ describe("watching from the real bridge", () => {
 
   beforeEach(async () => {
     resetChangeEvents();
-    globalThis.indexedDB = new IDBFactory();
+    // Clear the database behind the cache's open connection.
+    await wipeCache();
     document.body.innerHTML = '<div id="task"></div>';
     host = document.querySelector("#task");
     await writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: columns() });
     calls = [];
     page = null;
+    releaseWatchRefresh = null;
   });
 
   afterEach(async () => {
@@ -128,9 +131,9 @@ describe("watching from the real bridge", () => {
 
 
 describe("environment list capability wiring", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetChangeEvents();
-    globalThis.indexedDB = new IDBFactory();
+    await wipeCache();
   });
   afterEach(() => resetChangeEvents());
 

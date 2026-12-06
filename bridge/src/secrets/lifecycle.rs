@@ -1,3 +1,8 @@
+#[cfg(test)]
+mod edit_admission;
+#[cfg(test)]
+pub(crate) use edit_admission::*;
+
 use super::clock::{ClockState, Observation, SystemClock};
 use super::vault::{format_floor::FormatFloor, Vault};
 use super::{

@@ -46,7 +46,7 @@ pub enum EditSelector {
 }
 
 impl EditSelector {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         match self {
             Self::Project { project_id } | Self::TaskAttachments { project_id } => {
                 validate_text(project_id)
@@ -123,15 +123,15 @@ impl EditContext {
         validate_id(&self.secret_id)?;
         self.source.validate()?;
         self.destination.validate()?;
-        validate_integer(self.expected_revision)?;
+        validate_edit_integer(self.expected_revision)?;
         if let EditExpiry::Set { expires_at } = self.expiry {
-            validate_integer(expires_at)?;
+            validate_edit_integer(expires_at)?;
         }
         Ok(())
     }
 }
 
-fn validate_integer(value: i64) -> Result<()> {
+pub(crate) fn validate_edit_integer(value: i64) -> Result<()> {
     if !(1..=MAX_SAFE_INTEGER).contains(&value) {
         return Err(SecretError::Invalid);
     }

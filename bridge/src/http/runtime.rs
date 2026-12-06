@@ -38,6 +38,8 @@ mod renewal;
 mod subscriptions;
 mod terminal;
 mod terminal_tickets;
+#[cfg(test)]
+mod test_edit_route;
 
 const LIFECYCLE_BYTES: usize = 64 * 1024;
 const MAX_FAMILY_OPENINGS: usize = 16;
@@ -134,6 +136,8 @@ struct HttpState {
     accepting: Arc<AtomicBool>,
     buffers: Arc<super::limits::BufferBudget>,
     discovery: Option<Arc<discovery::Discovery>>,
+    #[cfg(test)]
+    test_edit: bool,
     terminal_tickets: Option<Arc<terminal_tickets::TerminalTickets>>,
     #[cfg(test)]
     output_observer: Arc<Mutex<Option<OutputObserver>>>,
@@ -326,6 +330,8 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
             accepting: Arc::new(AtomicBool::new(true)),
             buffers: Arc::new(super::limits::BufferBudget::default()),
             discovery: None,
+            #[cfg(test)]
+            test_edit: false,
             terminal_tickets: Some(Arc::default()),
             #[cfg(test)]
             output_observer: Arc::new(Mutex::new(None)),
@@ -355,12 +361,8 @@ async fn resource_response(state: &HttpState, request: Request<Body>) -> HttpRes
     authority
         .ensure_scope("bridge:read")
         .map_err(auth_refusal)?;
-    let operation = super::routes::operation(
-        request.method().as_str(),
-        request.uri().path(),
-        request.uri().query(),
-    )
-    .map_err(route_refusal)?;
+    let route = resource_match(state, &request).map_err(route_refusal)?;
+    let operation = route.0;
     authorize_resource(&authority, operation, request.headers())?;
     let session_id = resource_session_id(request.headers())?;
     let output = request
@@ -389,9 +391,6 @@ async fn resource_response(state: &HttpState, request: Request<Body>) -> HttpRes
             )
             .map_err(|_| refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded"))?,
     );
-    let verb = request.method().as_str().to_owned();
-    let path = request.uri().path().to_owned();
-    let query = request.uri().query().map(str::to_owned);
     let metadata = request_metadata(request.headers())?;
     let body_authorization = request_authorization.clone();
     let body_deadline = body_authorization
@@ -405,9 +404,8 @@ async fn resource_response(state: &HttpState, request: Request<Body>) -> HttpRes
     )
     .await
     .map_err(body_refusal)?;
-    let resolved =
-        super::routes::resolve(&verb, &path, query.as_deref(), body).map_err(route_refusal)?;
-    let invocation = Invocation::decode(resolved.method, &resolved.params)
+    let resolved = super::routes::resolve_matched(route, body).map_err(route_refusal)?;
+    let invocation = decode_resource_invocation(&resolved)
         .and_then(|invocation| invocation.with_metadata(metadata))
         .map_err(api_refusal)?;
     let (event, call) = execute_resource(
@@ -423,6 +421,30 @@ async fn resource_response(state: &HttpState, request: Request<Body>) -> HttpRes
         return Err(refusal(StatusCode::INTERNAL_SERVER_ERROR, "response_too_large").into());
     }
     Ok(resource_output(event, call, reservation, output))
+}
+
+fn resource_match(
+    _state: &HttpState,
+    request: &Request<Body>,
+) -> Result<super::routes::ResourceMatch, super::routes::RouteError> {
+    let verb = request.method().as_str();
+    let path = request.uri().path();
+    let query = request.uri().query();
+    #[cfg(test)]
+    if _state.test_edit {
+        return test_edit_route::match_resource(verb, path, query);
+    }
+    super::routes::match_resource(verb, path, query)
+}
+
+fn decode_resource_invocation(
+    resolved: &super::routes::ResolvedRoute,
+) -> Result<Invocation, crate::api::ApiError> {
+    #[cfg(test)]
+    if resolved.method == crate::secrets::edit::METHOD {
+        return Invocation::decode_test_edit(&resolved.params);
+    }
+    Invocation::decode(resolved.method, &resolved.params)
 }
 
 fn authorize_resource(
@@ -1060,6 +1082,7 @@ fn error_body(code: &'static str) -> serde_json::Value {
 mod tests {
     mod discovery;
     mod project_unread;
+    mod secret_edit;
     mod subscriptions;
     mod task_secret_guard;
 

@@ -37,6 +37,8 @@ mod rpc;
 mod rtc;
 mod runs;
 mod runtime;
+#[cfg(test)]
+mod secret_edit;
 mod secret_publication;
 mod secret_reads;
 pub use secret_reads::SecretInventoryReader;
@@ -378,6 +380,8 @@ pub struct AppState {
     /// enabled.
     store: Option<Store>,
     secret_service: Option<crate::secrets::SecretService>,
+    #[cfg(test)]
+    test_secret_edit: Option<Arc<crate::secrets::EditAdmission>>,
     secret_upload_opener: Option<Arc<dyn crate::secrets::upload::UploadOpener>>,
     task_secret_upload_opener:
         Option<Arc<dyn crate::secrets::upload::UploadOpener<crate::secrets::TaskStageContext>>>,
@@ -843,6 +847,8 @@ impl AppState {
             user_session: Default::default(),
             store: None,
             secret_service: None,
+            #[cfg(test)]
+            test_secret_edit: None,
             secret_upload_opener: None,
             task_secret_upload_opener: None,
             secret_state_root: None,

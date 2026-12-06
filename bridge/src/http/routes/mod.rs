@@ -82,7 +82,13 @@ pub fn resolve(
     query: Option<&str>,
     body: Value,
 ) -> Result<ResolvedRoute, RouteError> {
-    let (operation, selectors) = match_resource(verb, path, query)?;
+    resolve_matched(match_resource(verb, path, query)?, body)
+}
+
+pub(super) fn resolve_matched(
+    (operation, selectors): ResourceMatch,
+    body: Value,
+) -> Result<ResolvedRoute, RouteError> {
     let mut params = match body {
         Value::Null if operation.verb == "GET" => Map::new(),
         Value::Object(params) => params,
@@ -108,12 +114,21 @@ pub fn resolve(
     })
 }
 
-type ResourceMatch = (&'static ResourceOperation, Map<String, Value>);
+pub(super) type ResourceMatch = (&'static ResourceOperation, Map<String, Value>);
 
-fn match_resource(
+pub(super) fn match_resource(
     verb: &str,
     path: &str,
     query: Option<&str>,
+) -> Result<ResourceMatch, RouteError> {
+    match_operations(verb, path, query, &manifest().operations)
+}
+
+pub(super) fn match_operations(
+    verb: &str,
+    path: &str,
+    query: Option<&str>,
+    operations: impl IntoIterator<Item = &'static ResourceOperation>,
 ) -> Result<ResourceMatch, RouteError> {
     if query.is_some_and(|query| !query.is_empty()) {
         return Err(RouteError::invalid(
@@ -124,7 +139,7 @@ fn match_resource(
         return Err(RouteError::NotFound);
     }
     let mut allow = Vec::new();
-    for operation in &manifest().operations {
+    for operation in operations {
         let Some(selectors) = match_path(&operation.path, path)? else {
             continue;
         };

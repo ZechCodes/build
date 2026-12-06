@@ -279,3 +279,18 @@ async fn private_agent_stage_shipping_socket_refuses_unauthenticated_stage_and_s
         );
     }
 }
+
+/// Exercise a single release with a test-controlled socket buffer.
+#[cfg(test)]
+impl AppState {
+    pub(in crate::app) fn serve_secret_release_for_test(
+        &self,
+        stream: tokio::net::UnixStream,
+    ) -> tokio::task::JoinHandle<()> {
+        let plane = Arc::new(transport::Plane::new(Arc::new(ReleaseBackend {
+            authority: self.secret_release_authority(),
+            service: self.secret_service(),
+        })));
+        tokio::spawn(transport::handle(stream, plane))
+    }
+}

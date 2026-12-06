@@ -468,7 +468,7 @@ impl Store {
         tx: &rusqlite::Transaction,
         owner_id: &str,
         agents: &[Agent],
-    ) -> Result<Vec<crate::secrets::SecretRecord>, StoreError> {
+    ) -> Result<Vec<super::secrets::change::SecretChange>, StoreError> {
         let mut retired = Vec::new();
         let keep: HashSet<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
         let mut roster = tx.prepare("SELECT id FROM agents WHERE owner_id = ?1")?;
@@ -739,7 +739,7 @@ impl Store {
             write_task(tx, record)?;
             Store::write_agents(tx, &record.id, &record.agents)
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.publish_secret_changes(&retired);
         Ok(())
     }
     /// Every Task with its implementations, oldest first.
@@ -818,7 +818,7 @@ impl Store {
             tx.execute("DELETE FROM tasks WHERE id = ?1", [plan_id])?;
             Ok(retired)
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.publish_secret_changes(&retired);
         Ok(())
     }
     /// Write one run and its agents, whether or not it belongs to a Task.
@@ -827,7 +827,7 @@ impl Store {
             write_run(tx, record)?;
             Store::write_agents(tx, &record.id, &record.agents)
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.publish_secret_changes(&retired);
         Ok(())
     }
     /// Runs belonging to `task_id`, or every run when it is `None`.
@@ -925,7 +925,7 @@ impl Store {
             tx.execute("DELETE FROM implementations WHERE id = ?1", [run_id])?;
             Ok(retired)
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.publish_secret_changes(&retired);
         Ok(())
     }
     /// Done deletes the workspace conversation but keeps its message times in
@@ -976,7 +976,7 @@ impl Store {
             tx.execute("DELETE FROM implementations WHERE id = ?1", [run_id])?;
             Ok(retired)
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.publish_secret_changes(&retired);
         Ok(())
     }
     /// A deleted project no longer has an inbox session. Clear all message
@@ -997,7 +997,7 @@ impl Store {
             super::sync::clear_device_project(tx, project_id)?;
             Ok(retired)
         })?;
-        self.writer.notify_secret_records(&threads);
+        self.writer.publish_secret_changes(&threads);
         self.writer.finish_task_secret_retirements(&tasks);
         Ok(())
     }
@@ -1274,7 +1274,7 @@ pub(super) fn write_run(
 fn remove_owner_identities(
     tx: &rusqlite::Transaction,
     owner: &str,
-) -> Result<Vec<crate::secrets::SecretRecord>, StoreError> {
+) -> Result<Vec<super::secrets::change::SecretChange>, StoreError> {
     let retired =
         super::secrets::retire_owner_in(tx, owner).map_err(super::secrets::store_error)?;
     super::sync::forget_device_owner(tx, owner)?;

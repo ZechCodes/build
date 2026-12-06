@@ -1,10 +1,14 @@
 //! Metadata invalidations are independent of conversation fact publication.
 use super::*;
+mod captured;
+pub(super) use captured::CapturedChanges;
+use captured::{project_refresh, refresh};
 
 #[derive(Default)]
 pub(crate) struct SecretPublication {
     pub routes: Option<Vec<(String, String)>>,
     pub projects: BTreeSet<String>,
+    pub environments: BTreeSet<String>,
     pub all: bool,
 }
 pub(crate) type SecretPublicationSource = Arc<dyn Fn() -> Option<SecretPublication> + Send + Sync>;
@@ -19,28 +23,35 @@ impl ChangeBus {
     }
 
     pub(crate) fn publish_pending_secret_updates(&self) {
-        let Some(batch) = self
+        if let Some(batch) = self
             .secret_publication_source
             .get()
             .and_then(|source| source())
-        else {
-            return;
-        };
-        // Source has released the app guard. Only this half touches subscribers.
+        {
+            // Source has released the app guard. Only this half touches subscribers.
+            self.publish_membership_changes(batch);
+        }
+        self.publish_captured_secret_changes();
+    }
+
+    fn publish_membership_changes(&self, batch: SecretPublication) {
         if let Some(routes) = batch.routes {
             self.replace_secret_routes(routes);
+        }
+        if batch.all {
+            self.note_secret_change(refresh("device", 1));
+            return;
         }
         for project in batch.projects {
             self.note_secret_refresh(&project);
         }
-        if batch.all {
-            self.note_secret_change(json!({"type":SECRETS_CHANGED_EVENT,"scope":"device",
-                "revision":1,"secret_ids":[],"truncated":true}));
+        for environment in batch.environments {
+            self.note_environment_refresh(&environment, 1);
         }
     }
+
     fn note_secret_refresh(&self, project: &str) {
-        self.note_secret_change(json!({"type":SECRETS_CHANGED_EVENT,
-            "scope":"project","project_id":project,"revision":1,"secret_ids":[],"truncated":true}));
+        self.note_secret_change(project_refresh(project, 1));
     }
     /// Routing hints only; SQL revalidates authority independently on each read.
     #[cfg(test)]
@@ -101,49 +112,23 @@ impl ChangeBus {
         }));
     }
 
-    pub(crate) fn note_management_secret_change(
-        &self,
-        row: &crate::store::secrets::inventory::InventoryRow,
-    ) {
-        use crate::store::secrets::inventory::InventorySource;
-        let (id, revision) = (&row.secret_id, row.revision);
-        match &row.source {
-            InventorySource::Project { project_id } | InventorySource::Task { project_id } => {
-                self.note_task_secret_change(project_id, id, revision)
-            }
-            InventorySource::Environment { environment_id } => self.note_secret_change(json!({
-                "type":SECRETS_CHANGED_EVENT,"scope":"environment","environment_id":environment_id,
-                "revision":revision,"secret_ids":[id],
-            })),
-            InventorySource::Agent { project_id } => {
-                if let Some(recipient) = &row.recipient {
-                    self.note_secret_change(json!({
-                        "type":SECRETS_CHANGED_EVENT,"scope":"agent","entity_id":recipient.owner_id,
-                        "conversation_id":recipient.conversation_id,"thread_id":recipient.generation,
-                        "generation":recipient.generation,"revision":revision,"secret_ids":[id],
-                    }));
-                }
-                self.note_secret_refresh(project_id);
-            }
-        }
-    }
-
     pub(crate) fn note_secret_change(&self, payload: Value) {
         let events = self.secret_payloads(payload);
         // Environment-shaped hints are withheld from legacy All subscribers.
         // With no member project hint, give All an existing device refresh.
-        let empty_environment = events.len() == 1 && events[0]["scope"] == "environment";
+        let all_fallback = (events.len() == 1 && events[0]["scope"] == "environment")
+            .then(|| events[0]["revision"].as_i64().unwrap_or(1));
+        self.note_secret_events(&events, all_fallback);
+    }
+
+    fn note_secret_events(&self, events: &[Value], all_fallback: Option<i64>) {
         let now = Instant::now();
         let mut subscriptions = self.subscriptions.lock().unwrap();
         for sub in subscriptions.iter_mut() {
-            if empty_environment && matches!(sub.spec.scope, Scope::All) {
-                sub.note_secret_change(
-                    json!({"type":SECRETS_CHANGED_EVENT,"scope":"device",
-                    "revision":events[0]["revision"],"secret_ids":[],"truncated":true}),
-                    now,
-                );
+            if let Some(revision) = all_fallback.filter(|_| matches!(sub.spec.scope, Scope::All)) {
+                sub.note_secret_change(refresh("device", revision), now);
             }
-            for event in &events {
+            for event in events {
                 sub.note_secret_change(event.clone(), now);
             }
         }
@@ -196,19 +181,20 @@ fn payload(record: &crate::secrets::SecretRecord) -> Value {
 }
 
 pub(super) fn covered(scope: &Scope, payload: &Value) -> bool {
-    if payload["scope"] == "environment" {
-        // Existing All/project subscribers receive the legacy project hints.
-        return matches!(scope,Scope::Environment(id) if payload["environment_id"].as_str()==Some(id.as_str()));
+    match payload["scope"].as_str() {
+        Some("environment") => {
+            matches!(scope, Scope::Environment(id) if payload["environment_id"].as_str() == Some(id))
+        }
+        Some("device") => true,
+        Some("project" | "agent") => {
+            let entity = payload["project_id"]
+                .as_str()
+                .or_else(|| payload["entity_id"].as_str());
+            !matches!(scope, Scope::Environment(_))
+                && entity.is_some_and(|entity| scope.covers(entity))
+        }
+        _ => false,
     }
-    payload["scope"] == "device" || scope.covers(route(payload))
-}
-
-fn route(payload: &Value) -> &str {
-    payload["environment_id"]
-        .as_str()
-        .or_else(|| payload["project_id"].as_str())
-        .or_else(|| payload["entity_id"].as_str())
-        .unwrap_or("")
 }
 
 impl Subscription {

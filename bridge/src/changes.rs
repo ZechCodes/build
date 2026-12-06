@@ -1703,6 +1703,7 @@ pub struct ChangeBus {
     /// subscriptions: a sender that cannot send has no connection left.
     subscriptions: Mutex<Vec<Subscription>>,
     secret_publication_source: OnceLock<SecretPublicationSource>,
+    captured_secret_changes: Mutex<secrets::CapturedChanges>,
     secret_environment_projects: Mutex<BTreeMap<String, BTreeSet<String>>>,
     /// Set whenever a subscription gains something to send, so the flusher
     /// wakes on the change rather than on a tick.
@@ -1756,6 +1757,7 @@ impl ChangeBus {
             publication_clock: OnceLock::new(),
             subscriptions: Mutex::new(Vec::new()),
             secret_publication_source: OnceLock::new(),
+            captured_secret_changes: Mutex::default(),
             secret_environment_projects: Mutex::new(BTreeMap::new()),
             wake: tokio::sync::Notify::new(),
             window,
@@ -2378,7 +2380,9 @@ impl ChangeBus {
     /// read for the thread tails must never run on the flusher's async
     /// worker.
     async fn flush_off_thread(bus: &Arc<Self>) -> usize {
-        if bus.secret_publication_source.get().is_some() {
+        if bus.secret_publication_source.get().is_some()
+            || !bus.captured_secret_changes.lock().unwrap().is_empty()
+        {
             let current = Arc::clone(bus);
             let _ =
                 tokio::task::spawn_blocking(move || current.publish_pending_secret_updates()).await;

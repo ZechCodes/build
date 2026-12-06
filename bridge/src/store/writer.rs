@@ -1,11 +1,12 @@
 //! The sole writable SQLite connection. Legacy Store calls and journal work
 //! share this boundary; journal callers must enter it outside app/domain locks.
-use super::secrets::TaskSecretRecord;
+use super::secrets::{change::SecretChange, TaskSecretRecord};
 use super::StoreError;
 use crate::secrets::clock::{ClockState, SecretReadClock};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+type SecretChangeObserver = Arc<dyn Fn(&[SecretChange]) + Send + Sync>;
 type TaskSecretObserver = Arc<dyn Fn(&str, &str, i64) + Send + Sync>;
 type TaskSecretCleanup = Arc<dyn Fn(&TaskSecretRecord) + Send + Sync>;
 
@@ -15,7 +16,7 @@ pub struct StoreWriter {
     pub(super) wakeup: Arc<tokio::sync::Notify>,
     pub(crate) secret_read_retries: Arc<super::secrets::SecretReadRetries>,
     pub(super) secret_clock: Arc<SecretReadClock>,
-    secret_change_observer: Arc<Mutex<Option<crate::secrets::ChangeObserver>>>,
+    secret_change_observer: Arc<Mutex<Option<SecretChangeObserver>>>,
     task_secret_observer: Arc<Mutex<Option<TaskSecretObserver>>>,
     task_secret_cleanup: Arc<Mutex<Option<TaskSecretCleanup>>>,
     #[cfg(test)]
@@ -47,26 +48,25 @@ impl StoreWriter {
         self.secret_clock.register(clock);
     }
 
-    pub(crate) fn set_secret_change_observer(&self, observer: crate::secrets::ChangeObserver) {
+    pub(crate) fn set_secret_change_observer(&self, observer: SecretChangeObserver) {
         *self
             .secret_change_observer
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(observer);
     }
 
-    pub(super) fn notify_secret_records(&self, records: &[crate::secrets::SecretRecord]) {
+    /// Enqueue captured facts only after releasing the successful transaction.
+    pub(crate) fn publish_secret_changes(&self, changes: &[SecretChange]) {
+        if changes.is_empty() {
+            return;
+        }
         let observer = self
             .secret_change_observer
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone();
-        let Some(observer) = observer else {
-            return;
-        };
-        for record in records {
-            if let Ok(record) = self.secret_metadata_resolve(record) {
-                observer(&record);
-            }
+        if let Some(observer) = observer {
+            observer(changes);
         }
     }
 

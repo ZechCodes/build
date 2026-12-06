@@ -273,15 +273,9 @@ impl AppState {
         canonical_uuid(&params.operation_id)?;
         let service = self.secret_service.clone().ok_or_else(secret_unavailable)?;
         let caller = caller.clone();
-        let changes = Arc::clone(&self.changes);
         self.deferred_work = Some(DeferredWork::External(Box::new(move || {
             let receipt = service
-                .revoke_management(
-                    &creator,
-                    &params,
-                    || caller.execution_is_live(),
-                    |receipt| changes.note_management_secret_change(&receipt.secret),
-                )
+                .revoke_management(&creator, &params, || caller.execution_is_live())
                 .map_err(management_revoke_error)?;
             if !caller.execution_is_live() {
                 return Err("unauthorized".into());

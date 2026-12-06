@@ -7,6 +7,7 @@ pub use post::attach_post_in;
 pub(crate) use post::attach_post_with_clock_in;
 mod audit;
 mod audit_metadata;
+pub(crate) mod change;
 pub(crate) use audit_metadata::append_metadata_in;
 mod eligibility;
 mod release;
@@ -28,7 +29,7 @@ mod records;
 pub(crate) use blobs::Payer;
 mod material;
 pub(crate) use material::{
-    publish_secret_version_in, retire_in as retire_blob_in, BlobOrigin, BlobStatus, ExpiredBlob,
+    publish_secret_version_in, retire_in as retire_blob_in, BlobOrigin, BlobStatus,
     VersionPublication, VersionSource,
 };
 mod retirement;

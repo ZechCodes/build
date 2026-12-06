@@ -54,12 +54,15 @@ pub(super) fn page(
     // This basis covers the eligible IDs before slicing, so both a disappearing
     // grant and a newly unshadowed row invalidate a cursor at either clock's deadline.
     let basis = metadata::query_digest((
-        "settings-effective/id-asc/v1",
+        "settings-effective/id-asc/v2",
         incarnation(connection)?,
         device,
         coverage,
         &member.canonical_owner,
         member.generation_revision,
+        // Registry and membership changes affect the selected project, even
+        // when the eligible IDs happen to be identical.
+        project_authority_revision(connection, project_id)?,
         &keys,
     ))?;
     let after = position(cursor, &basis, time.server_now())?;
@@ -71,4 +74,13 @@ pub(super) fn page(
         .collect::<Vec<_>>();
     let rows = rows::selected(connection, project_id, recipient, &ids, time.server_now())?;
     Ok((basis, rows))
+}
+
+fn project_authority_revision(connection: &Connection, project_id: &str) -> Result<i64> {
+    Ok(connection.query_row(
+        "SELECT COALESCE((SELECT revision FROM secret_inventory_versions
+            WHERE device_id='' AND lane='project' AND scope_id=?1),0)",
+        [project_id],
+        |row| row.get(0),
+    )?)
 }

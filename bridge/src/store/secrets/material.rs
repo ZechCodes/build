@@ -1,4 +1,4 @@
-use super::{records, writes, TaskSecretRecord};
+use super::{change::SecretChange, records, writes};
 use crate::secrets::{
     validate_id, AgentCreator, GrantScope, Result, SecretError, SelectedVersion, StageContext,
     TaskBinding, ThreadBinding, VersionContext, VersionOrigin,
@@ -75,7 +75,7 @@ impl VersionSource {
 
 pub(crate) enum VersionPublication<T> {
     Published(T),
-    Expired(ExpiredBlob),
+    Expired(SecretChange),
 }
 
 fn is_live(connection: &Connection, id: &str) -> Result<bool> {
@@ -298,12 +298,6 @@ pub(crate) enum BlobOrigin {
     SettingsMove,
 }
 
-pub(crate) enum ExpiredBlob {
-    Thread(Box<crate::secrets::SecretRecord>),
-    Task(Box<TaskSecretRecord>),
-    SettingsMove,
-}
-
 impl StoreWriter {
     pub(crate) fn selected_blob_statuses(&self) -> Result<Vec<BlobStatus>> {
         let connection = self.connection();
@@ -325,10 +319,10 @@ impl StoreWriter {
         before: &BlobStatus,
         now: i64,
         reason: &'static str,
-    ) -> Result<Option<ExpiredBlob>> {
+    ) -> Result<Option<SecretChange>> {
         writes::durable(self, |tx| {
             let (current, origin) = status(tx, &before.id)?.ok_or(SecretError::Unavailable)?;
-            if current != *before {
+            if current != *before || current.revoked_at.is_some() {
                 return Ok(None);
             }
             retire_in(tx, &current, origin, now, reason).map(Some)
@@ -396,18 +390,15 @@ pub(crate) fn retire_in(
     origin: BlobOrigin,
     now: i64,
     reason: &'static str,
-) -> Result<ExpiredBlob> {
+) -> Result<SecretChange> {
+    let change = SecretChange::capture(tx, &current.id)?.retired()?;
     match origin {
-        BlobOrigin::Thread => Ok(ExpiredBlob::Thread(Box::new(writes::tombstone_in(
-            tx,
-            &current.id,
-            now,
-            reason,
-        )?))),
+        BlobOrigin::Thread => {
+            writes::tombstone_in(tx, &current.id, now, reason)?;
+        }
         BlobOrigin::Task => {
             let task = super::task::required(tx, &current.id)?;
-            let retired = super::task::retire_task_secret_as_system_in(tx, task, now, reason)?;
-            Ok(ExpiredBlob::Task(Box::new(retired)))
+            super::task::retire_task_secret_as_system_in(tx, task, now, reason)?;
         }
         BlobOrigin::SettingsMove => {
             let changed = tx.execute(
@@ -424,7 +415,7 @@ pub(crate) fn retire_in(
                 &current.device_id,
                 reason,
             )?;
-            Ok(ExpiredBlob::SettingsMove)
         }
     }
+    Ok(change)
 }

@@ -782,3 +782,152 @@ fn review_eligibility_refuses_quota_overflow_before_filtering() {
         "(effective keys, overrides) must refuse an over-cap scan",
     );
 }
+
+#[test]
+fn inventory_cursor_restarts_after_project_registry_move() {
+    let (_dir, store) = fixture();
+    stage(&store, agent_grant(), 1);
+    stage(&store, project_grant(PROJECT), 2);
+    stage(&store, project_grant(PROJECT), 3);
+    store
+        .writer_for_test()
+        .execute(
+            "INSERT INTO device_project_ids VALUES ('project:keep-fixture','fixture-project')",
+            [],
+        )
+        .unwrap();
+
+    let authority_revision = || {
+        store
+            .writer_for_test()
+            .query_row(
+                "SELECT revision FROM secret_inventory_versions
+         WHERE device_id='' AND lane='project' AND scope_id=?1",
+                [PROJECT],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let old_revision = authority_revision();
+    let writer = store.writer();
+    let first = writer
+        .secret_inventory_page(DEVICE, &query(PROJECT, false, 1, None))
+        .unwrap();
+    assert_eq!(ids(&first), [id(1)]);
+    store.writer_for_test().execute(
+        "UPDATE device_project_ids SET project_id='fixture-sibling' WHERE path='project:fixture'",
+        [],
+    ).unwrap();
+
+    assert!(
+        authority_revision() > old_revision,
+        "the old project authority must advance"
+    );
+    assert!(
+        matches!(
+            writer.secret_inventory_page(DEVICE, &query(PROJECT, false, 1, first.next.as_deref())),
+            Err(SecretError::Invalid)
+        ),
+        "the old project's cursor must be invalid after its registry path moves"
+    );
+    let restarted = writer
+        .secret_inventory_page(DEVICE, &query(PROJECT, false, 10, None))
+        .unwrap();
+    assert_eq!(ids(&restarted), [id(2), id(3)]);
+}
+
+#[test]
+fn inventory_cursor_survives_record_update_outside_the_projection() {
+    let (_dir, store) = fixture();
+    stage(&store, project_grant(PROJECT), 1);
+    stage(&store, project_grant(PROJECT), 2);
+    let writer = store.writer();
+    let first = writer
+        .secret_inventory_page(DEVICE, &query(PROJECT, false, 1, None))
+        .unwrap();
+    store
+        .writer_for_test()
+        .execute(
+            "UPDATE secret_records SET upload_digest=?1 WHERE id=?2",
+            params!["cf".repeat(32), id(1)],
+        )
+        .unwrap();
+    let next = writer
+        .secret_inventory_page(DEVICE, &query(PROJECT, false, 1, first.next.as_deref()))
+        .expect("upload digest does not change inventory or its cursor basis");
+    assert_eq!(ids(&next), [id(2)]);
+}
+
+#[test]
+fn inventory_cursor_restarts_for_both_environments_on_membership_move() {
+    let (_dir, store) = fixture();
+    let destination = "destination-environment";
+    store
+        .writer_for_test()
+        .execute("INSERT INTO secret_environments VALUES (?1)", [destination])
+        .unwrap();
+    for (n, environment_id) in [
+        (1, ENVIRONMENT),
+        (2, ENVIRONMENT),
+        (3, destination),
+        (4, destination),
+    ] {
+        stage(
+            &store,
+            GrantScope::Environment {
+                environment_id: environment_id.into(),
+            },
+            n,
+        );
+    }
+    let query = |environment_id: &str, after| InventoryQuery::Environment {
+        environment_id: environment_id.into(),
+        secret_ids: None,
+        limit: 1,
+        after,
+    };
+    let writer = store.writer();
+    let first_pages = [ENVIRONMENT, destination].map(|e| {
+        (
+            e,
+            writer
+                .secret_inventory_page(DEVICE, &query(e, None))
+                .unwrap(),
+        )
+    });
+    store
+        .writer_for_test()
+        .execute(
+            "UPDATE secret_project_membership SET environment_id=?1 WHERE project_id=?2",
+            params![destination, PROJECT],
+        )
+        .unwrap();
+    for (environment_id, first) in first_pages {
+        assert!(
+            matches!(
+                writer.secret_inventory_page(DEVICE, &query(environment_id, first.next)),
+                Err(SecretError::Invalid)
+            ),
+            "{environment_id} must reject its cursor after the membership changes"
+        );
+    }
+}
+
+#[test]
+fn inventory_cursor_restarts_on_stage_expiry_without_a_sweep() {
+    let (_dir, store) = fixture();
+    stage(&store, project_grant(PROJECT), 1);
+    stage(&store, project_grant(PROJECT), 2);
+    let db = store.writer_for_test();
+    let first = read_at(&db, None, DEVICE, &query(PROJECT, false, 1, None), NOW).unwrap();
+    let later = NOW + crate::secrets::STAGED_LIFETIME_SECONDS;
+    assert_invalid(read_at(
+        &db,
+        None,
+        DEVICE,
+        &query(PROJECT, false, 1, first.next.as_deref()),
+        later,
+    ));
+    let restarted = read_at(&db, None, DEVICE, &query(PROJECT, false, 2, None), later).unwrap();
+    assert_eq!(restarted.secrets[0].status, "expired");
+}

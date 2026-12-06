@@ -1,5 +1,8 @@
 //! Capture registry commits under app; enqueue and deliver through the off-lock flusher.
 use super::AppState;
+use crate::changes::SecretPublication;
+use crate::secrets::MAX_RETAINED_BLOBS;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 impl AppState {
@@ -32,7 +35,20 @@ impl AppState {
                 if app.secret_membership_dirty.get() {
                     return None;
                 }
-                app.store.as_ref().map(|store| store.writer())
+                let writer = app.store.as_ref().map(|store| store.writer());
+                if app
+                    .secret_membership_publication
+                    .borrow()
+                    .pending
+                    .routes
+                    .is_none()
+                    && writer
+                        .as_ref()
+                        .is_none_or(|w| w.secret_read_retries.is_empty())
+                {
+                    return None;
+                }
+                writer
             };
             // No writer lifetime is retained by the bus; no SQL runs under app.
             if writer
@@ -55,9 +71,7 @@ impl AppState {
         if let Some(store) = &self.store {
             for scope in store.writer().secret_read_retries.take() {
                 match scope {
-                    Some(project) => {
-                        batch.projects.insert(project);
-                    }
+                    Some(project) => bounded_refresh(&mut batch.projects, &mut batch.all, project),
                     None => batch.all = true,
                 }
             }
@@ -69,29 +83,84 @@ impl AppState {
 /// Plain committed data only; recording it never enters the subscriptions mutex.
 #[derive(Default)]
 pub(in crate::app) struct SecretMembershipPublication {
-    routes: std::collections::BTreeMap<String, String>,
-    pending: crate::changes::SecretPublication,
+    routes: BTreeMap<String, Option<String>>,
+    environments: BTreeSet<String>,
+    pending: SecretPublication,
 }
+
 impl SecretMembershipPublication {
     fn capture(&mut self, config: &serde_json::Value) {
-        let routes: std::collections::BTreeMap<String, String> = config["projects"]
+        let environments: BTreeSet<String> = config["environments"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|p| {
-                Some((
-                    p["id"].as_str()?.to_owned(),
-                    p["environment_id"].as_str()?.to_owned(),
-                ))
-            })
+            .filter_map(|environment| environment["id"].as_str().map(str::to_owned))
             .collect();
+        let routes = member_routes(config, &environments);
+        self.capture_membership_changes(&routes);
+        for environment in self.environments.symmetric_difference(&environments) {
+            bounded_refresh(
+                &mut self.pending.environments,
+                &mut self.pending.all,
+                environment.clone(),
+            );
+        }
+        self.pending.routes = Some(
+            routes
+                .iter()
+                .filter_map(|(project, environment)| {
+                    Some((project.clone(), environment.as_ref()?.clone()))
+                })
+                .collect(),
+        );
+        self.routes = routes;
+        self.environments = environments;
+    }
+
+    fn capture_membership_changes(&mut self, routes: &BTreeMap<String, Option<String>>) {
         for project in self.routes.keys().chain(routes.keys()) {
-            if self.routes.get(project) != routes.get(project) {
-                self.pending.projects.insert(project.clone());
+            let previous = self.routes.get(project);
+            let current = routes.get(project);
+            if previous != current {
+                bounded_refresh(
+                    &mut self.pending.projects,
+                    &mut self.pending.all,
+                    project.clone(),
+                );
+                for environment in previous.into_iter().chain(current).flatten() {
+                    bounded_refresh(
+                        &mut self.pending.environments,
+                        &mut self.pending.all,
+                        environment.clone(),
+                    );
+                }
             }
         }
-        self.pending.routes = Some(routes.iter().map(|(p, e)| (p.clone(), e.clone())).collect());
-        self.routes = routes;
+    }
+}
+
+fn member_routes(
+    config: &serde_json::Value,
+    environments: &BTreeSet<String>,
+) -> BTreeMap<String, Option<String>> {
+    config["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|project| {
+            let id = project["id"].as_str()?;
+            let environment = project["environment_id"].as_str().filter(|environment| {
+                project["archived_at"].is_null() && environments.contains(*environment)
+            });
+            Some((id.to_owned(), environment.map(str::to_owned)))
+        })
+        .collect()
+}
+
+fn bounded_refresh(scopes: &mut BTreeSet<String>, all: &mut bool, scope: String) {
+    if !*all {
+        scopes.insert(scope);
+        *all = scopes.len() > MAX_RETAINED_BLOBS;
     }
 }
 

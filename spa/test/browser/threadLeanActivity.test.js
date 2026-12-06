@@ -276,11 +276,9 @@ it("tries a failed preview once per newest row or visit", async () => {
 
     await page.evaluate(() => window.__updateSparse(104, 104));
     await page.waitForFunction(() => window.__previewCalls.length === 2);
-    await page.evaluate(() => {
-      window.__leanRail.dispose();
-      document.querySelector("#agent-rail").replaceChildren();
-      window.__leanRail = window.__mountLeanRail();
-    });
+    await page.evaluate(() => window.__leanRail.collapse());
+    await page.locator("#rail-panel").waitFor({ state: "hidden" });
+    await page.locator('.rail-bubble[data-agent="lean-agent"]').click();
     await page.waitForFunction(() => window.__previewCalls.length === 3);
   }, { width: 390, height: 844 });
 }, 30_000);

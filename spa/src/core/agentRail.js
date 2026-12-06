@@ -1229,7 +1229,9 @@ function mountRailOnContext(host, context, swap) {
   const unreadMarkers = new Map();
   let unreadMarker = null;
   const chatLanding = createOpeningPosition((body) => reportAfterLanding(body), () => paintChat());
+  let previewVisit = 0;
   const leaveUnreadMarker = () => {
+    previewVisit += 1;
     chatLanding.reset();
     unreadMarker?.leave();
     unreadFrom = null;
@@ -3194,7 +3196,7 @@ function mountRailOnContext(host, context, swap) {
       chatLanding.painted(body.querySelector(".review-thread"));
       syncUserMessageTicks(body);
     });
-    void runs.loadPreview(built.previewDigests, `${conversationOpening}:${newest}`);
+    void runs.loadPreview(built.previewDigests, `${previewVisit}:${newest}`);
   };
 
   const chatIsVisible = () => standing() && panelVisible && !document.hidden && shownPanelMode() === "chat";

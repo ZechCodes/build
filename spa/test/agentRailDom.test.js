@@ -4560,9 +4560,11 @@ describe("the count on a folded run of activity", () => {
     });
   };
 
+  const mountCountedRun = () => mount({}, () => waitForRailPaint(() => expect(foldCount()).toBe("1000")));
+
   it("shows what the bridge counted rather than the rows the page shipped", async () => {
     conversationOf(bigRun());
-    await mount();
+    await mountCountedRun();
 
     expect(foldCount()).toBe("1000");
     expect(railBody().querySelector(".thread-activity-preview").textContent).toBe("Bash(cargo test)");
@@ -4570,7 +4572,7 @@ describe("the count on a folded run of activity", () => {
 
   it("keeps the count through the repaints a poll and a feed snapshot make", async () => {
     conversationOf(bigRun());
-    await mount();
+    await mountCountedRun();
 
     await pushFeed({ items: [], projects: [] });
     expect(foldCount()).toBe("1000");
@@ -4578,7 +4580,7 @@ describe("the count on a folded run of activity", () => {
 
   it("takes in the digest of the run an older page reaches back to", async () => {
     conversationOf(bigRun());
-    await mount();
+    await mountCountedRun();
 
     railBody().dispatchEvent(new Event("scroll"));
     await flush();

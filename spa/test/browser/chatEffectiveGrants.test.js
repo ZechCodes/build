@@ -557,3 +557,91 @@ it.each([
     await page.locator("#project-pane.project-files-page").waitFor();
   }, { width: 1400, height: 800 });
 }, 30_000);
+
+const linkedFiles = "#/device/flow-device/project/p/files?agent=project-pin";
+const newAgentFiles = "#/device/flow-device/project/p/files?newAgent=1";
+const addBubble = '[data-bubble="add"]';
+const overviewBubble = '[data-bubble="overview"]';
+
+async function openGrantsThen(page, bubble) {
+  await trigger(page).click();
+  await byId(page, pinGrant.secret_id).waitFor();
+  await page.locator(bubble).click();
+}
+
+async function returnThroughSettings(page) {
+  await page.getByRole("button", { name: "Project settings", exact: true }).click();
+  await page.locator("[data-settings-return]").click();
+  await page.locator("#project-pane.project-files-page").waitFor();
+}
+
+it.each([
+  ["Add agent and the worker bubble", addBubble, workerFace.bubble],
+  ["the Chat overview row", overviewBubble, '[data-overview-agent="project-sibling"]'],
+  ["a direct new-agent link", null, workerFace.bubble],
+])("keeps the selected worker through Settings after %s", async (_name, start, selection) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, {
+      hash: start ? linkedFiles : newAgentFiles, snapshots: [[scope(pin), [pinGrant]]],
+    });
+    if (start) await openGrantsThen(page, start);
+    else await page.locator(".rail-who-name").getByText("New agent", { exact: true }).waitFor();
+    await page.locator(selection).click();
+    await page.locator(".rail-who-name").getByText(workerFace.title, { exact: true }).waitFor();
+    await returnThroughSettings(page);
+    await expectRailFace(page, workerFace);
+  }, { width: 1400, height: 800 });
+}, 30_000);
+
+it("restores the worker on Forward after leaving the new-agent chooser", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash: linkedFiles, snapshots: [[scope(pin), [pinGrant]]] });
+    await openGrantsThen(page, addBubble);
+    await page.locator(workerFace.bubble).click();
+    await page.locator(".rail-who-name").getByText(workerFace.title, { exact: true }).waitFor();
+    await page.evaluate(() => history.back());
+    await expectRailFace(page, coordinatorFace);
+    await page.evaluate(() => history.forward());
+    await expectRailFace(page, workerFace);
+  }, { width: 1400, height: 800 });
+}, 30_000);
+
+it.each([
+  ["the new-agent chooser onto another agent", newAgentFiles, workerFace],
+  ["grants onto the current agent", linkedFiles, coordinatorFace],
+])("opens chat when a file is dropped from %s", async (_label, hash, target) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash, snapshots: [[scope(pin), [pinGrant]]] });
+    if (target === coordinatorFace) {
+      await trigger(page).click();
+      await byId(page, pinGrant.secret_id).waitFor();
+    }
+    const dataTransfer = await page.evaluateHandle(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(["Fixture attachment"], "fixture.txt", { type: "text/plain" }));
+      return transfer;
+    });
+    await page.locator(target.bubble).dispatchEvent("drop", { dataTransfer });
+    await expectRailFace(page, target);
+    await returnThroughSettings(page);
+    await expectRailFace(page, target);
+  }, { width: 1400, height: 800 });
+}, 30_000);
+
+it("replaces the chooser URL with the worker created by the form", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash: linkedFiles, snapshots: [[scope(pin), [pinGrant]]] });
+    await greetWithHeldInventory(page);
+    await openGrantsThen(page, addBubble);
+    await page.locator('.rail-harness-picker [data-provider="codex"]').click();
+    await page.locator("[data-new-agent-name]").fill("Created worker");
+    await page.locator(".thread-composer textarea").fill("Test the worker");
+    await page.locator(".composer-send").click();
+    await page.waitForFunction(() => window.__flowCalls.some(call =>
+      call.method === "thread.post" && call.params.agent_id === "project-created"));
+    const created = { bubble: '[data-agent="project-created"]', title: "Created worker", agent: "project-created" };
+    await expectRailFace(page, created);
+    await returnThroughSettings(page);
+    await expectRailFace(page, created);
+  }, { width: 1400, height: 800 });
+}, 30_000);

@@ -301,8 +301,8 @@ export function setChatAgentView(agent, agentView) {
   acceptChatSubview(place);
 }
 
-// A rail has already handled this local bubble press. Stamp the new selection
-// into the current entry so later file and tab writes cannot reopen the panel.
+// Stamp a local rail selection into the current history entry so a later
+// page navigation or tab write can restore the chat the reader chose.
 export function replaceChatSelection(place) {
   routeAttempt += 1;
   updateChatPlace(chatPlaceOf(place));

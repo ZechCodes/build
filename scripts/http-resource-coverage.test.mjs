@@ -352,7 +352,7 @@ const sourceFingerprintParts = {
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
-  "app.js": ["1b539f63", "56580993", "961eeca9", "1e10f9fd", "985b7633", "a63b17bb", "6a4bf9ed", "706604c4"],
+  "app.js": ["9bb68a51", "15c5d154", "684516e6", "26b8aeb6", "b13d6d12", "7cb0b468", "960b90e7", "380292fc"],
   "appState.js": ["7133f08b", "ca8bfbc3", "d77d2960", "e6ce182d", "ecb4a898", "6dbd0056", "dfd70020", "b077675b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
@@ -367,7 +367,7 @@ const sourceFingerprintParts = {
   // #1111: consume the settings secret intent after the initial stand; RPC dispatch unchanged.
   // #1111: skip environment-secret observation without a metadata service; RPC dispatch unchanged.
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
-  "core/agentRail.js": ["cf83a397", "02973593", "695fe58b", "24d8bbfa", "4d30f089", "538b1312", "b54f78e6", "f02b7acc"],
+  "core/agentRail.js": ["9f4629ff", "c91f2a37", "1f0a8080", "1ebcd338", "c32b28dc", "4ed4cee6", "468b6d81", "1fe599a1"],
   "core/agentRailContext.js": ["e175542d", "376171c6", "e04b61df", "847af2cf", "a3a2c56e", "8fbeb913", "9593b4cb", "50809f5c"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["546cf5aa", "3a478c63", "4a0f02f5", "4eafcae5", "53a5ffd3", "3ad4f563", "c075aa93", "dcbbef9d"],

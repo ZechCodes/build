@@ -729,3 +729,56 @@ fn effective_inventory_sql_stays_bounded_after_retirement() {
     assert!(vm_steps < 2_000, "{vm_steps} VM steps");
     assert!(bytes < 4 * 1024, "{bytes} response bytes");
 }
+
+#[test]
+fn review_eligibility_refuses_quota_overflow_before_filtering() {
+    use super::super::eligibility::{Audience, OverrideScope, Scope};
+    use crate::secrets::MAX_RETAINED_BLOBS;
+
+    let (_dir, store) = fixture();
+    let db = store.writer_for_test();
+    let seed = |from: usize, through: usize| {
+        db.execute(
+            "WITH RECURSIVE numbers(n) AS (SELECT ?1 UNION ALL SELECT n+1 FROM numbers WHERE n<?2)
+             INSERT INTO secret_records (
+               id,device_id,creator,name,ttl_seconds,grant_scope,grant_project_id,stage_owner_id,
+               stage_conversation_id,stage_generation,created_at,attached_at,expires_at,revision,
+               message_operation_id,upload_request_id,upload_digest,blob_present)
+             SELECT printf('sec_00000000-0000-4000-8000-%012d',n),?3,'device_user','SYNTHETIC_QUOTA',
+               1,'project',?4,'synthetic-owner','synthetic-conversation','synthetic-generation',
+               0,1,2,2,'fixture-claim',printf('fixture-%d',n),hex(zeroblob(32)),1 FROM numbers",
+            params![from as i64, through as i64, DEVICE, PROJECT],
+        ).unwrap();
+    };
+    let scope = Scope::resolve(
+        &db,
+        Audience {
+            device: DEVICE,
+            project: PROJECT,
+            owner: "synthetic-owner",
+            agent: "synthetic-agent",
+            conversation: "synthetic-conversation",
+            generation: "synthetic-generation",
+        },
+        false,
+        false,
+    )
+    .unwrap();
+    let time = ReadTime::inspect(&db, None, NOW).unwrap();
+    let overrides =
+        || eligibility::overrides(&db, DEVICE, OverrideScope::Project(PROJECT), None, &time);
+    seed(1, MAX_RETAINED_BLOBS);
+    assert!(scope.keys(&db, &time).unwrap().is_empty());
+    assert!(overrides().unwrap().is_empty());
+
+    // All candidates are expired, so the boundary must count even discarded rows.
+    seed(MAX_RETAINED_BLOBS + 1, MAX_RETAINED_BLOBS + 1);
+    assert_eq!(
+        (
+            matches!(scope.keys(&db, &time), Err(SecretError::Unavailable)),
+            matches!(overrides(), Err(SecretError::Unavailable))
+        ),
+        (true, true),
+        "(effective keys, overrides) must refuse an over-cap scan",
+    );
+}

@@ -503,3 +503,83 @@ fn effective_inventory_does_not_open_selected_blobs() {
     assert_eq!(audit_count(&fixture), count);
     assert!(fixture.release(&local.context.id).is_err());
 }
+
+#[test]
+fn review_eligibility_task_override_agrees_for_list_post_and_get() {
+    let fixture = Fixture::new();
+    let caller = &fixture.caller;
+    let shared = fixture.secret_named(environment_grant(), None, "SYNTHETIC_TASK", "device_user");
+    let mut stage = shared.context.clone();
+    stage.id = format!("sec_{}", uuid::Uuid::new_v4());
+    fixture
+        .service
+        .stage(
+            stage.clone(),
+            SecretValue::new(b"synthetic".to_vec()).unwrap(),
+            uuid::Uuid::new_v4().to_string(),
+            "af".repeat(32),
+        )
+        .unwrap();
+    let binding = SecretPostBinding {
+        ids: vec![stage.id],
+        device_id: caller.device_id.clone(),
+        creator: "device_user".into(),
+        project_id: caller.project_id.clone(),
+        owner_id: caller.owner_id.clone(),
+        agent_id: caller.agent_id.clone(),
+        conversation_id: caller.conversation_id.clone(),
+        generation: caller.generation.clone(),
+        draft_id: None,
+        attached_at: 1000,
+    };
+    let query = serde_json::from_value(json!({
+        "scope": {"project_id": caller.project_id}, "include_environment": true,
+        "secret_ids": [&shared.context.id],
+    }))
+    .unwrap();
+    let visible = || {
+        let writer = fixture.store.writer();
+        let list = writer
+            .secret_metadata_page(&caller.device_id, "device_user", &query)
+            .unwrap();
+        (
+            !list.secrets.is_empty(),
+            writer.secrets_post_preflight(&binding).is_ok(),
+            fixture.release(&shared.context.id).is_ok(),
+        )
+    };
+    assert_eq!(
+        visible(),
+        (true, true, true),
+        "(list, post, get) without override"
+    );
+
+    let task = fixture
+        .store
+        .create_tracker_task(
+            crate::tracker::Task::drafted(
+                "/synthetic-project",
+                "Synthetic task",
+                crate::tracker::Actor::User,
+                "2026-12-05T00:00:00Z",
+            ),
+            &[],
+        )
+        .unwrap();
+    fixture.service.seed_task_grant_with_ttl_for_test(
+        &fixture.store,
+        &caller.project_id,
+        Some(TaskSecretOwner {
+            project_id: &caller.project_id,
+            task_id: &task.id,
+            comment_id: None,
+        }),
+        TaskSecretCreator::from_agent(caller),
+        None,
+    );
+    assert_eq!(
+        visible(),
+        (false, false, false),
+        "(list, post, get) with task override"
+    );
+}

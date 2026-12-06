@@ -367,7 +367,7 @@ const sourceFingerprintParts = {
   // #1111: consume the settings secret intent after the initial stand; RPC dispatch unchanged.
   // #1111: skip environment-secret observation without a metadata service; RPC dispatch unchanged.
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
-  "core/agentRail.js": ["fa5f353e", "6885626d", "47024392", "8abddf86", "7a1692ca", "a956e979", "dd68878f", "1352ca38"],
+  "core/agentRail.js": ["5074c814", "8feab029", "b6bf70e4", "ecaac72b", "26cc960d", "ecf9d299", "bdb144e4", "e921c2c8"],
   "core/agentRailContext.js": ["e175542d", "376171c6", "e04b61df", "847af2cf", "a3a2c56e", "8fbeb913", "9593b4cb", "50809f5c"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["546cf5aa", "3a478c63", "4a0f02f5", "4eafcae5", "53a5ffd3", "3ad4f563", "c075aa93", "dcbbef9d"],

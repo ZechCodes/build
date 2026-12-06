@@ -5451,7 +5451,10 @@ and activity into consecutive runs. Explicit user mentions stay visible as
 their own rows. The closed run at the end previews its newest five rows, and
 the conversation reads those rows from the thread and activity caches. A
 mixed run holds the individual bridge digest spans for opening and for
-navigation into a span that lean paging omitted.
+navigation into a span that lean paging omitted. Live changes to the preview
+ease its height and fade its rows while keeping the conversation at the reader's
+position. Opening a thread, toggling a fold by hand and using reduced motion
+draw the resulting preview immediately.
 
 Environment lists live in per-device `environments` records, independently of
 device-journal projections. `environmentCache.js` reserves an

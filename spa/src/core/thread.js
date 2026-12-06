@@ -5,9 +5,10 @@ import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
-import { RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
+import { KEYED_LIST_ATTRIBUTE, RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList } from "./patchList.js";
 import { followConversation, paintKeepingPlace } from "./paintKeepingPlace.js";
+import { paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
 import { ACTIVITY_PREVIEW_ROWS, activityRunSummary, digestCovering, firstLine, heldRunComplete, mergeActivityDigests } from "./activityDigest.js";
@@ -1514,8 +1515,8 @@ function activityRunHtml(span, summary, children, preview) {
       ${timeHtml(summary.createdAt)}
     </summary>${children === null ? "" : `
     <div class="thread-activity-group-list">${children}</div>`}
-  </details>${preview ? `
-  <div class="thread-activity-run-preview">${preview}</div>` : ""}
+  </details>
+  <div class="thread-activity-run-preview" ${KEYED_LIST_ATTRIBUTE}>${preview}</div>
   </div>`;
 }
 
@@ -1575,11 +1576,13 @@ function runEntry(run, digests, view, trailing) {
   const open = span.openKeys.length > 0;
   const previewDigests = trailing || open ? previewDigestsOf(run, digests, view.sourceItems) : [];
   const agentSequences = run.filter((row) => isAgentMessage(row.item)).map((row) => Number(row.key));
-  return withLazyHtml({ key: span.key, agentSequences, previewDigests: open ? [] : previewDigests }, () => {
+  let preview;
+  const previewRows = () => preview ??= trailing && !open ? runPreviewRows(run, previewDigests, view) : [];
+  const entry = withLazyHtml({ key: span.key, agentSequences, open, previewDigests: open ? [] : previewDigests }, () => {
     const children = open ? openRunHtml(run, span, previewDigests, view) : null;
-    const preview = trailing && !open ? runPreviewHtml(run, previewDigests, view) : "";
-    return activityRunHtml(span, activityRunSummary(digests, run), children, preview);
+    return activityRunHtml(span, activityRunSummary(digests, run), children, runRowsHtml(previewRows()));
   });
+  return Object.defineProperty(entry, "previewRows", { value: previewRows });
 }
 
 function openRunHtml(run, span, previewDigests, view) {
@@ -1590,9 +1593,8 @@ function openRunHtml(run, span, previewDigests, view) {
 
 const previewItems = (view, digests) => view.previewItemsOf?.(digests) || [];
 
-function runPreviewHtml(run, digests, view) {
-  const rows = mergeRunRows(run, previewItems(view, digests), view);
-  return runRowsHtml(rows.slice(-ACTIVITY_PREVIEW_ROWS));
+function runPreviewRows(run, digests, view) {
+  return mergeRunRows(run, previewItems(view, digests), view).slice(-ACTIVITY_PREVIEW_ROWS);
 }
 
 function runLoadStateHtml(key, state) {
@@ -2260,10 +2262,7 @@ export function paintThreadEntries(container, built, options = {}) {
   const section = container.querySelector(".review-thread");
   patchInnerHtml(section.querySelector(".thread-title"), threadTitleHtml(built.itemCount, options.status));
   showEmptyThread(section, !built.itemCount);
-  patchList(section.querySelector(".thread-items"), timelineRows(built), {
-    keyOf: (row) => row.key,
-    render: (row) => row.html,
-  });
+  paintTimelineRows(section.querySelector(".thread-items"), timelineRows(built), options.activityMotion);
   const source = section.querySelector(".thread-user-nav-source");
   const ticks = built.userTicks.map(userMessageTickHtml).join("");
   if (paintedTicks.get(source) !== ticks) {
@@ -2273,6 +2272,16 @@ export function paintThreadEntries(container, built, options = {}) {
   }
   syncUserMessageTicks(container);
   return framed;
+}
+
+function paintTimelineRows(timeline, rows, motion) {
+  const painted = patchList(timeline, rows, { keyOf: (row) => row.key, render: (row) => row.html });
+  painted.forEach((element, index) => {
+    const row = rows[index];
+    if (!row.previewRows) return;
+    const preview = element.querySelector(".thread-activity-run-preview");
+    paintActivityPreview(preview, row.previewRows(), row.open, motion);
+  });
 }
 
 /// The parts of a rendered thread a repaint may overwrite. The composer is
@@ -2354,9 +2363,23 @@ export function writeThreadKeepingComposer(container, html) {
 /// their place in the timeline (core/paintKeepingPlace.js) and their place
 /// inside every open activity run (core/activityRunScroll.js).
 export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, fallbackToStart = false } = {}) {
-  paintKeepingPlace(scroller, () => paintRunsShowingLatest(scroller, paint), {
-    opening: (element) => opening ?? !element.querySelector(".review-thread"),
-    policy: followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, fallbackToStart }),
+  const opens = (element) => opening ?? !element.querySelector(".review-thread");
+  const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, fallbackToStart });
+  let motion;
+  paintKeepingPlace(scroller, () => paintRunsShowingLatest(scroller, () => paint(motion)), {
+    opening: opens,
+    policy: {
+      hold(element, isOpening) {
+        const held = policy.hold(element, isOpening);
+        if (!isOpening && !olderItemsPrepended) {
+          motion = { restoreScroll: (preview) => {
+            if (element.contains(preview)) policy.restore(element, held, true);
+          } };
+        }
+        return held;
+      },
+      restore: policy.restore,
+    },
   });
 }
 

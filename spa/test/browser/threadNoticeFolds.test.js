@@ -2,11 +2,11 @@ import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
 
-async function seedThread() {
+async function seedThread(history = 0) {
   const { app: { App }, cache: { writeCached }, feed: { startFeed }, rail: { mountAgentRail } } = window.__layoutModules;
   const deviceId = "fold-device", entityId = "fold-run", projectId = "fold-project", agentId = "fold-agent";
   const address = { deviceId, entityId, kind: "thread", sub: agentId };
-  const message = (sequence, data) => ({ type: "message", data: { sequence, role: "agent", ...data } });
+  const message = (sequence, data) => ({ type: "message", data: { sequence: sequence + history, role: "agent", ...data } });
   const notice = (sequence, action, detail) => message(sequence, {
     role: "user", from_build: true,
     from_task: { task_id: "tracked-task", number: 1414, title: "Review sign-in card" },
@@ -15,8 +15,11 @@ async function seedThread() {
   const taskAction = (sequence, action, detail) => message(sequence, {
     task_action: { action, task_id: "work-task", number: 1336, ...detail },
   });
-  const activity = { type: "event", data: { sequence: 19, event: "tool_use", summary: "Read the review" } };
+  const activity = { type: "event", data: { sequence: 19 + history, event: "tool_use", summary: "Read the review" } };
   const items = [
+    ...Array.from({ length: history }, (_, index) => ({
+      type: "message", data: { sequence: index + 1, role: "agent", body: `Earlier post ${index + 1}` },
+    })),
     ...Array.from({ length: 15 }, (_, index) => {
       const sequence = index + 1;
       return index % 2 ? notice(sequence, "moved", { to: "in_review" }) : taskAction(sequence, "moved", { to: "in_progress" });
@@ -51,14 +54,18 @@ async function seedThread() {
   };
 }
 
+async function mountNoticeThread(page, basePath, history = 0) {
+  page.setDefaultTimeout(5000);
+  await mountLayout(page, shellHtml("phone"), { basePath, styles: SHELL_STYLES });
+  await loadBrowserModules(page, {
+    app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
+  }, basePath);
+  await page.evaluate(seedThread, history);
+}
+
 it("shows the latest five fold rows at 390px and collapses them when a post follows", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
-    page.setDefaultTimeout(5000);
-    await mountLayout(page, shellHtml("phone"), { basePath, styles: SHELL_STYLES });
-    await loadBrowserModules(page, {
-      app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
-    }, basePath);
-    await page.evaluate(seedThread);
+    await mountNoticeThread(page, basePath);
     const timeline = page.locator(".thread-items");
     await timeline.locator('[data-sequence="22"]').waitFor();
     await captureLayout(page, "notice-folds-390.png");
@@ -83,7 +90,7 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     await preview.first().waitFor();
     await page.evaluate(() => window.__noticeFold.speak());
     await timeline.getByText("The review is ready.").waitFor();
-    expect(await preview.count()).toBe(0);
+    await preview.first().waitFor({ state: "detached" });
     expect(await head.count()).toBe(1);
     await captureLayout(page, "notice-folds-390-after-post.png");
 
@@ -96,5 +103,69 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     expect(await sequences(preview)).toEqual([26]);
     expect(await sequences(full)).toEqual(Array.from({ length: 23 }, (_, index) => index + 1).filter((sequence) => sequence !== 19));
     expect(await head.count()).toBe(2);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
+
+it.each([
+  { reducedMotion: "no-preference", pinned: true },
+  { reducedMotion: "no-preference", pinned: false },
+  { reducedMotion: "reduce", pinned: true },
+])("collapses in place with $reducedMotion motion and pinned=$pinned", async ({ reducedMotion, pinned }) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion });
+    await mountNoticeThread(page, basePath, 16);
+    await page.locator(".thread-activity-run-preview > article").first().waitFor();
+    const measured = await page.evaluate(async (pinned) => {
+      const scroller = document.querySelector("#rail-body");
+      const run = scroller.querySelector(".thread-activity-run");
+      const head = run.querySelector("summary");
+      const preview = run.querySelector(".thread-activity-run-preview");
+      const previewHeight = () => preview.getBoundingClientRect().height;
+      scroller.scrollTop = pinned ? scroller.scrollHeight : 45;
+      const initial = previewHeight();
+      const top = scroller.scrollTop;
+      const initialAnimations = run.getAnimations({ subtree: true }).length;
+      const update = new Promise((resolve, reject) => {
+        const observer = new MutationObserver(() => {
+          if (!scroller.textContent.includes("The review is ready.")) return;
+          observer.disconnect();
+          const animation = preview.getAnimations()[0];
+          animation?.pause();
+          resolve(animation);
+        });
+        observer.observe(scroller, { childList: true, subtree: true });
+        window.__noticeFold.speak().catch(reject);
+      });
+      const animation = await update;
+      const samples = [];
+      // Advance the real animation at known times so a busy host cannot
+      // skip the intermediate frames this assertion needs to inspect.
+      for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+        if (animation) animation.currentTime = animation.effect.getTiming().duration * fraction;
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        samples.push({
+          height: previewHeight(),
+          opacity: Number(getComputedStyle(preview).opacity),
+          top: scroller.scrollTop,
+          bottomGap: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
+          sameHead: run.querySelector("summary") === head,
+        });
+      }
+      animation?.finish();
+      return { initial, top, initialAnimations, samples };
+    }, pinned);
+    expect(measured.initial).toBeGreaterThan(50);
+    expect(measured.initialAnimations).toBe(0);
+    expect(measured.samples.every(({ sameHead }) => sameHead)).toBe(true);
+    expect(measured.samples.at(-1).height).toBe(0);
+    if (reducedMotion === "reduce") {
+      expect(measured.samples.every(({ height }) => height === 0)).toBe(true);
+    } else {
+      expect(measured.samples[0].height).toBeCloseTo(measured.initial, 0);
+      expect(measured.samples.some(({ height, opacity }) =>
+        height > 0.5 && height < measured.initial - 0.5 && opacity > 0 && opacity < 1)).toBe(true);
+    }
+    if (pinned) expect(Math.max(...measured.samples.map(({ bottomGap }) => Math.abs(bottomGap)))).toBeLessThanOrEqual(2);
+    else expect(Math.max(...measured.samples.map(({ top }) => Math.abs(top - measured.top)))).toBeLessThanOrEqual(2);
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);

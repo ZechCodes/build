@@ -3179,8 +3179,8 @@ function mountRailOnContext(host, context, swap) {
     // No composer in here: the box is pinned below this scroller, so what the
     // poll repaints is the timeline and only the timeline.
     timedPaint("chat", () => {
-      paintThreadKeepingPlace(body, () => {
-        paintThreadEntries(body, built);
+      paintThreadKeepingPlace(body, (activityMotion) => {
+        paintThreadEntries(body, built, { activityMotion });
         wireTimeline(body);
       }, { olderItemsPrepended, ...landing });
       chatLanding.painted(body.querySelector(".review-thread"));

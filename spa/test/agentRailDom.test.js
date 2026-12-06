@@ -6920,7 +6920,7 @@ describe("a run of activity in the rail", () => {
     await flush();
 
     expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]);
-    expect(runRows().map((row) => row.dataset.sequence)).toEqual(["50", "51"]);
+    expect(runRows().map((row) => row.dataset.sequence)).toEqual(["10", "50", "51"]);
   });
 
   // The digest that says how far a run reaches is cut on a PAGED answer, and no
@@ -6945,7 +6945,7 @@ describe("a run of activity in the rail", () => {
     expect(
       await readCached({ deviceId: "dev-1", entityId: "run-3", kind: ACTIVITY_RECORD_KIND, sub: "ag-1:10" }),
     ).toBeUndefined();
-    expect(runRows().map((row) => row.dataset.sequence)).toEqual(["50", "51", "52"]);
+    expect(runRows().map((row) => row.dataset.sequence)).toEqual(["10", "50", "51", "52"]);
   });
 
   // What to fetch is decided over the digests the TIMELINE was painted from,

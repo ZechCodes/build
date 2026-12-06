@@ -128,6 +128,8 @@ import { esc } from "./text.js";
 import {
   activityRunDrawn,
   activityRunThroughAt,
+  activityRunDigestsAt,
+  activityRunOpenKeysAt,
   chatPaintFingerprint,
   createThreadCache,
   cutRunKeyAt,
@@ -3037,7 +3039,7 @@ function mountRailOnContext(host, context, swap) {
 
   /// The items fetched for a run, by the key the fold names it with — the runs
   /// hold the span each fetch covered, so there is nothing to translate here.
-  const fetchedRunItems = (runKey) => conversationRuns().itemsOf(runKey);
+  const fetchedRunItems = (runKey, digestStarts) => conversationRuns().itemsOf(runKey, digestStarts);
 
   /// How far the window has taken delivery of the conversation. The one number
   /// that moves for an item mutated in place — a call answered, a message
@@ -3098,7 +3100,7 @@ function mountRailOnContext(host, context, swap) {
       itemCount: threadItems(thread).length,
       digests: digestsOf(thread),
       openRunKeys: openRuns,
-      fetchedRunKeys: [...openRuns].filter((key) => fetchedRunItems(key)),
+      fetchedRunKeys: conversationRuns().readyStarts(),
       selectedAgentId: selectedId,
       agentLabel,
       unreadFrom,
@@ -3151,7 +3153,8 @@ function mountRailOnContext(host, context, swap) {
     const built = timelineEntries(shown, agentLabel, conversationId, paintedDigests, {
       openRuns: runs.openKeys(),
       runItemsOf: fetchedRunItems,
-      runStateOf: (key) => runs.stateOf(key),
+      runStateOf: (key, digestStarts) => runs.stateOf(key, digestStarts),
+      previewItemsOf: (digests) => runs.previewItems(digests),
       threadState: controllerInFocus().threadState,
       unreadFrom,
       place: conversationPlace(),
@@ -3183,6 +3186,7 @@ function mountRailOnContext(host, context, swap) {
       chatLanding.painted(body.querySelector(".review-thread"));
       syncUserMessageTicks(body);
     });
+    void runs.loadPreview(built.previewDigests);
   };
 
   const chatIsVisible = () => standing() && panelVisible && !document.hidden && shownPanelMode() === "chat";
@@ -3264,16 +3268,15 @@ function mountRailOnContext(host, context, swap) {
   /// cut it, and every delta since has landed on the run without moving it.
   const pressActivityRun = async (runKey) => {
     const runs = conversationRuns();
-    const runThrough = activityRunThroughAt(host.querySelector("#rail-body"), runKey);
-    const opened = runs.toggle(runKey);
-    // Decided against the timeline the press landed on, before the repaint
-    // draws the next one over it.
-    const digest = opened
-      ? runDigestToFetch(digestsInHand(), runKey, paintedThreadItems, runThrough)
-      : null;
-    // Start before fold persistence yields: the click paints its loading state.
-    const opening = digest ? loadActivityRun(runs, digest) : null;
-    await Promise.all([runs.whenFoldPainted(), opening]);
+    const body = host.querySelector("#rail-body");
+    // Read the live span and all its bridge runs before toggling repaints it.
+    const runThrough = activityRunThroughAt(body, runKey);
+    const latestMessage = paintedThreadItems.findLast((item) => item.type === "message")?.data?.sequence || 0;
+    const digests = activityRunDigestsAt(body, runKey).map((start) =>
+      runDigestToFetch(digestsInHand(), start, paintedThreadItems, latestMessage > start ? 0 : runThrough));
+    const opened = runs.toggle(runKey, activityRunOpenKeysAt(body, runKey));
+    const loading = opened ? digests.filter(Boolean).map((digest) => loadActivityRun(runs, digest)) : [];
+    await Promise.all([runs.whenFoldPainted(), ...loading]);
   };
 
   const loadActivityRun = (runs, digest) => runs.open(digest).catch((error) => {
@@ -3282,8 +3285,12 @@ function mountRailOnContext(host, context, swap) {
 
   const retryActivityRun = (runKey) => {
     const runs = conversationRuns();
-    const digest = digestCovering(digestsInHand(), Number(runKey));
-    if (digest) void loadActivityRun(runs, digest);
+    const starts = activityRunDigestsAt(host.querySelector("#rail-body"), runKey);
+    for (const start of starts) {
+      if (!runs.stateOf(runKey, [start])?.error) continue;
+      const digest = digestCovering(digestsInHand(), start);
+      if (digest) void loadActivityRun(runs, digest);
+    }
   };
 
   const composerPlaceholder = () =>
@@ -3589,7 +3596,7 @@ function mountRailOnContext(host, context, swap) {
   /// and reaching for the row before it lands finds nothing.
   const openRunHolding = async (body, sequence) => {
     const runKey = runKeyHolding(body, sequence);
-    if (!runKey || conversationRuns().isOpen(runKey)) return;
+    if (!runKey || activityRunOpenKeysAt(body, runKey).length) return;
     await pressActivityRun(runKey);
   };
 

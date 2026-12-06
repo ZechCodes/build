@@ -6,7 +6,7 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); });
 afterAll(async () => { await session?.close(); });
 
-async function seedLeanThread(warm) {
+async function seedLeanThread({ warm, mixed }) {
   const { App } = window.__layoutModules.app;
   const { readCached, writeCached } = window.__layoutModules.cache;
   const { threadWindow } = window.__layoutModules.sync;
@@ -27,11 +27,21 @@ async function seedLeanThread(warm) {
     kind: "workspace", entity_id: entityId, project_id: "lean-project", workspace_id: "lean-workspace",
     agents: [{ id: agentId, ordinal: 1, topic: "Lean activity", provider: "codex_app_server", state: "idle", working: false, unread_count: 0 }],
   });
+  const notice = { type: "message", data: {
+    sequence: 101, role: "user", from_build: true,
+    from_task: { task_id: "tracked", number: 1417, title: "Notice folds" },
+    task_notice: { action: "moved", actor: { kind: "build" }, to: "in_review" },
+  } };
   const closedThread = {
     items: [message(1, "Start"), activity(100), message(101, "Done")], deliveredSequence: 101,
     activityDigests: [{ from_sequence: 2, through_sequence: 100, rows: 99, tool_calls: 99 }],
   };
-  await writeCached(threadAddress, warm ? {
+  const mixedThread = {
+    items: [message(1, "Start"), activity(100), notice, activity(200)],
+    deliveredSequence: 200,
+    activityDigests: [...closedThread.activityDigests, { from_sequence: 102, through_sequence: 200, rows: 99, tool_calls: 99 }],
+  };
+  await writeCached(threadAddress, mixed ? mixedThread : warm ? {
     items: [message(1, "Start"), activity(2)], deliveredSequence: 2,
     activityDigests: [{ from_sequence: 2, through_sequence: 2, rows: 1, tool_calls: 1 }],
   } : closedThread);
@@ -51,6 +61,7 @@ async function seedLeanThread(warm) {
   ]);
   await startFeed();
   window.__activityCalls = [];
+  window.__previewCalls = [];
   window.__pendingActivity = [];
   window.__answerActivity = (items, hasMore = false) => window.__pendingActivity.shift().resolve({
     items: items.map(activity), has_more: hasMore, oldest_sequence: items[0],
@@ -66,13 +77,17 @@ async function seedLeanThread(warm) {
     call: async (method, params) => {
       if (method === "models.list") return { providers: [] };
       if (method !== "thread.activity") return {};
+      if (params.limit === 5) {
+        window.__previewCalls.push(params);
+        return mixed ? { items: Array.from({ length: 5 }, (_, index) => activity(params.through_sequence - 4 + index)) } : { items: [] };
+      }
       window.__activityCalls.push(params);
       return new Promise((resolve, reject) => window.__pendingActivity.push({ resolve, reject }));
     },
   });
 }
 
-async function mountLeanThread(page, basePath, { warm = false } = {}) {
+async function mountLeanThread(page, basePath, { warm = false, mixed = false } = {}) {
   page.setDefaultTimeout(5000);
   await mountLayout(page, shellHtml(page.viewportSize().width <= 760 ? "phone" : "desktop"), { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, {
@@ -80,7 +95,7 @@ async function mountLeanThread(page, basePath, { warm = false } = {}) {
     feed: "src/core/taskFeed.js", merge: "src/core/feedMerge.js",
     sync: "src/core/threadSync.js",
   }, basePath);
-  await page.evaluate(seedLeanThread, warm);
+  await page.evaluate(seedLeanThread, { warm, mixed });
   await page.locator(".thread-activity-group-head").waitFor();
 }
 
@@ -172,4 +187,28 @@ it("retries a failed lean run inline in Chromium", async () => {
     await page.locator('.thread-activity-group [role="status"] .throbber').waitFor({ state: "detached" });
     expect(await page.locator(".thread-activity-group-list > .thread-activity").count()).toBe(2);
   });
+}, 30_000);
+
+it("fills a sparse mixed tail preview and pages the closed activity beside the notice", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountLeanThread(page, basePath, { mixed: true });
+    const run = page.locator(".thread-activity-run");
+    const preview = run.locator(".thread-activity-run-preview > [data-sequence]");
+    const full = run.locator(".thread-activity-group-list > [data-sequence]");
+    const sequences = (rows) => rows.evaluateAll((nodes) => nodes.map((node) => Number(node.dataset.sequence)));
+    await run.locator('.thread-activity-run-preview > [data-sequence="196"]').waitFor();
+    expect(await sequences(preview)).toEqual([196, 197, 198, 199, 200]);
+    expect(await run.count()).toBe(1);
+    expect(await run.getAttribute("data-activity-from")).toBe("2");
+    expect(await run.getAttribute("data-activity-through")).toBe("200");
+    expect(await run.locator(".thread-activity-count").textContent()).toBe("199");
+    expect(await page.evaluate(() => window.__previewCalls.map(({ limit }) => limit))).toEqual([5, 5]);
+    await run.locator("summary.thread-activity-group-head").click();
+    await page.waitForFunction(() => window.__activityCalls.length === 1);
+    expect(await page.evaluate(() => window.__activityCalls[0])).toMatchObject({ from_sequence: 2, through_sequence: 100, limit: 200 });
+    await page.evaluate(() => window.__answerActivity([2, 3, 100]));
+    await run.locator('.thread-activity-group-list > [data-sequence="2"]').waitFor();
+    expect(await sequences(full)).toEqual([2, 3, 100, 101, 196, 197, 198, 199, 200]);
+    expect(await full.locator("a[data-task-notice]").count()).toBe(1);
+  }, { width: 390, height: 844 });
 }, 30_000);

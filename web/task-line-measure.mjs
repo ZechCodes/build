@@ -111,7 +111,7 @@ async function measure(width, label) {
       // them all together rather than about the task lines alone. One
       // selector, the class the rows themselves are styled through, so a row
       // the product starts drawing is a row this measures without being told.
-      const lines = [...host.querySelectorAll(".thread-quiet-row")];
+      const lines = [...host.querySelectorAll(".thread-quiet-row:not(.thread-activity-run)")];
       const messages = [...host.querySelectorAll(".thread-message:not(.thread-quiet-row)")];
       const isRow = (el) => el.classList.contains("thread-quiet-row");
       const textLeft = (el) => Math.round(box(el.querySelector(".thread-body") || el).left - timeline.left);

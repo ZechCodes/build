@@ -1093,6 +1093,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   mutation and metadata variants from live device-user openings. Coding and
   Project launches receive separate private staging authority, and compatible
   MCP adapters discover secret-bearing create/comment and append by ID.
+  Tracking comments with an explicit user mention also carry optional
+  `task_notice.mentions_user` on thread messages (#1417). The SPA reads the
+  field when present, so the addition shares this wire minor and needs no
+  separate capability.
   3.45.0 advertises `tasks.secretDetail`, the bounded attachment-aware task
   detail query. It accepts the existing timeline anchors and before cursors
   and counts frozen descriptors against the page budget. The SQL lane reads
@@ -5441,6 +5445,13 @@ In practice:
   redraw.
 - No view waits on the wire to show what is already known.
 - No view branches on whether a device is connected, connecting or away.
+
+The conversation groups informational task notices, the agent's task actions
+and activity into consecutive runs. Explicit user mentions stay visible as
+their own rows. The closed run at the end previews its newest five rows, and
+the conversation reads those rows from the thread and activity caches. A
+mixed run holds the individual bridge digest spans for opening and for
+navigation into a span that lean paging omitted.
 
 Environment lists live in per-device `environments` records, independently of
 device-journal projections. `environmentCache.js` reserves an

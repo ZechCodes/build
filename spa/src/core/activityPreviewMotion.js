@@ -3,9 +3,13 @@ import { readerIsMoving } from "./paintKeepingPlace.js";
 import { patchList } from "./patchList.js";
 
 const states = new WeakMap();
+const closingPreviews = new WeakMap();
 const timing = { duration: MOTION_DURATION_MS, easing: MOTION_EASING };
+const resizeTiming = { ...timing, fill: "both" };
 
-function finishResize(preview, state, animation, observer, motion) {
+function finishResize(resize, animation) {
+  if (resize.animation !== animation) return;
+  const { preview, state, observer, motion } = resize;
   observer?.disconnect();
   if (states.get(preview) === state) {
     if (!state.hasRows) preview.replaceChildren();
@@ -13,18 +17,26 @@ function finishResize(preview, state, animation, observer, motion) {
     animation.cancel();
     motion.restoreScroll(preview);
   }
-  motion.finished();
+  motion.finished(resize);
+}
+
+function playResize(resize, before) {
+  const previous = resize.animation;
+  const animation = resize.preview.animate([before, resize.after], resizeTiming);
+  resize.animation = animation;
+  previous?.cancel();
+  const finish = () => finishResize(resize, animation);
+  animation.finished.then(finish, finish);
 }
 
 function resizePreview(preview, state, before, height, motion) {
   const after = { height: `${height}px`, opacity: height ? 1 : 0, overflow: "clip" };
-  const animation = preview.animate([before, after], { ...timing, fill: "both" });
-  state.resize = animation;
-  motion.started(preview, height === 0);
-  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => motion.restoreScroll(preview)) : null;
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => resize.motion.restoreScroll(preview)) : null;
+  const resize = { preview, state, motion, observer, after, animation: null, reveal: [] };
+  state.resize = resize;
+  playResize(resize, before);
+  motion.started(resize, height === 0);
   observer?.observe(preview);
-  const finish = () => finishResize(preview, state, animation, observer, motion);
-  animation.finished.then(finish, finish);
 }
 
 function animatePreviewRows(preview, offsets) {
@@ -44,16 +56,20 @@ function paintRows(preview, rows) {
   patchList(preview, rows, { keyOf: (row) => row.key, render: (row) => row.html });
 }
 
+function previewFrame(preview, wasPainted) {
+  const height = wasPainted ? preview.getBoundingClientRect().height : 0;
+  return { height: `${height}px`, opacity: height ? Number(getComputedStyle(preview).opacity) : 0, overflow: "clip" };
+}
+
 function measurePreview(preview, previous) {
-  const height = previous ? preview.getBoundingClientRect().height : 0;
   return {
-    before: { height: `${height}px`, opacity: height ? Number(getComputedStyle(preview).opacity) : 0, overflow: "clip" },
+    before: previewFrame(preview, previous),
     offsets: new Map([...preview.children].map((row) => [row, row.offsetTop])),
   };
 }
 
 function cancelPreviewMoves(previous) {
-  previous?.resize?.cancel();
+  previous?.resize?.animation.cancel();
   previous?.rowMoves.forEach((animation) => animation.cancel());
 }
 
@@ -69,7 +85,7 @@ function animatePreviewChange(preview, state, { before, offsets }, motion) {
 }
 
 function previewCanAnimate(preview, previous, opened, motion) {
-  return motion?.animate && (!previous || previous.opened === opened)
+  return motion?.canAnimate(preview) && (!previous || previous.opened === opened)
     && typeof preview.animate === "function" && !prefersReducedMotion();
 }
 
@@ -128,39 +144,122 @@ function scrollWasTaken(scroller, expectedTop) {
   return Math.abs(scroller.scrollTop - Math.min(expectedTop, maximum)) >= 1 || readerIsMoving(scroller);
 }
 
-function revealFollowingRows(scroller, held, collapsing) {
-  if (!held.atBottom || !collapsing || readerIsMoving(scroller)) return;
-  const first = collapsing.parentElement.nextElementSibling;
-  if (!first) return;
-  const added = scroller.scrollHeight - held.scrollHeight;
-  if (added <= 0) return;
+const startMargin = (row) => parseFloat(getComputedStyle(row).marginBlockStart) || 0;
 
-  // The old preview is still full height on the first frame. Give the
-  // appended rows their space over the same curve, so a bottom-pinned
-  // reader follows only the net height change.
-  const margin = parseFloat(getComputedStyle(first).marginBlockStart) || 0;
-  const space = first.animate(
-    [{ marginBlockStart: `${margin - added}px` }, { marginBlockStart: `${margin}px` }],
-    { ...timing, fill: "both" },
-  );
+function cancelReveals(resize) {
+  resize.reveal.forEach(({ animations }) => animations.forEach((animation) => animation.cancel()));
+}
+
+function measureReveal(group, previewEdge, totalDistance) {
+  const { boundary, first, last, distance } = group;
+  const edge = boundary.getBoundingClientRect().bottom;
+  const from = Math.max(previewEdge + totalDistance, edge + distance);
+  const to = Math.max(previewEdge, edge);
+  const clips = [];
   for (let row = first; row; row = row.nextElementSibling) {
-    row.animate([{ clipPath: "inset(100% 0 0)" }, { clipPath: "inset(0)" }], timing);
+    const top = row.getBoundingClientRect().top;
+    clips.push({ row, from: from - top, to: to - top });
+    if (row === last) break;
   }
-  space.finished.then(() => space.cancel(), () => {});
+  return { ...group, margin: startMargin(first), clips };
+}
+
+function playReveal({ clips, margin, distance, ...group }) {
+  // The margin releases space for the whole batch while a shared edge
+  // keeps it below the closing preview and any preceding batch.
+  const { first } = group;
+  const space = first.animate(
+    [{ marginBlockStart: `${margin - distance}px` }, { marginBlockStart: `${margin}px` }],
+    resizeTiming,
+  );
+  const masks = clips.map(({ row, from, to }) => row.animate([
+    { clipPath: `inset(${from}px 0 0)` },
+    { clipPath: `inset(${to}px 0 0)` },
+  ], resizeTiming));
+  return { ...group, margin, animations: [space, ...masks] };
+}
+
+function remainingReveals(reveals, first) {
+  const timeline = first.parentElement;
+  if (reveals[0]?.first !== first || reveals.some((group) =>
+    group.first.parentElement !== timeline || group.last.parentElement !== timeline)) return [];
+  return reveals.map(({ boundary, first, last, margin }) => ({
+    boundary, first, last, distance: margin - startMargin(first),
+  }));
+}
+
+function playFollowingReveals(preview, first, remaining, distance) {
+  const last = first.parentElement.lastElementChild;
+  const tail = remaining.at(-1);
+  const added = distance - remaining.reduce((sum, group) => sum + group.distance, 0);
+  if (!tail) remaining.push({ boundary: preview, first, last, distance });
+  else if (tail.last !== last) remaining.push({ boundary: tail.last, first: tail.last.nextElementSibling, last, distance: added });
+  else tail.distance += added;
+
+  // Read every row at its natural position before applying any margins.
+  const edge = preview.getBoundingClientRect().bottom;
+  let total = 0;
+  const measured = remaining.map((group) => {
+    total += group.distance;
+    return measureReveal(group, edge, total);
+  });
+  return measured.map(playReveal);
+}
+
+function revealFollowingRows(scroller, held, resize, nextMotion) {
+  if (!resize) return;
+  const { preview, state } = resize;
+  const first = preview.parentElement?.nextElementSibling;
+  if (!first || states.get(preview) !== state || scroller.scrollHeight === held.scrollHeight) return;
+
+  // Leave each existing batch at its current position. New siblings get
+  // the remaining difference in height in their own batch below them.
+  const remaining = remainingReveals(resize.reveal, first);
+  cancelReveals(resize);
+  const distance = scroller.scrollHeight - held.scrollHeight;
+  if (nextMotion) {
+    resize.motion = nextMotion;
+    playResize(resize, previewFrame(preview, true));
+  }
+  resize.reveal = playFollowingReveals(preview, first, remaining, distance);
+  resize.observer?.observe(first.parentElement);
+}
+
+function followsClosingPreview(preview, resize) {
+  const row = preview.parentElement;
+  const closingRow = resize?.preview.parentElement;
+  return closingRow?.parentElement === row.parentElement
+    && Boolean(closingRow.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING);
 }
 
 export function createActivityPreviewMotion(scroller, held, animate, restore) {
-  let collapsing;
+  const followsTail = animate && held.atBottom && !readerIsMoving(scroller);
+  const active = animate ? closingPreviews.get(scroller) : null;
+  const previous = active?.reveal.length ? active : null;
+  let closing;
   let expectedTop = null;
   let released = false;
-  return {
-    animate,
-    started(preview, closing) {
-      lockNativeAnchor(scroller);
-      if (closing) collapsing = preview;
+  const motion = {
+    canAnimate(preview) {
+      // Following previews are revealed with their own row at full height.
+      // Growing them separately would change the incoming block's height.
+      return animate && !followsClosingPreview(preview, (followsTail && closing) || previous);
     },
-    finished: () => unlockNativeAnchor(scroller),
-    prepare: () => revealFollowingRows(scroller, held, collapsing),
+    started(resize, isClosing) {
+      lockNativeAnchor(scroller);
+      if (!isClosing) return;
+      closing = resize;
+      closingPreviews.set(scroller, resize);
+    },
+    finished(resize) {
+      if (closingPreviews.get(scroller) === resize) closingPreviews.delete(scroller);
+      cancelReveals(resize);
+      unlockNativeAnchor(scroller);
+    },
+    prepare() {
+      if (closing && followsTail) revealFollowingRows(scroller, held, closing);
+      else if (previous) revealFollowingRows(scroller, held, previous, motion);
+    },
     holdScroll: () => { expectedTop = scroller.scrollTop; },
     restoreScroll(preview) {
       if (released || expectedTop === null || !scroller.contains(preview)) return;
@@ -172,4 +271,5 @@ export function createActivityPreviewMotion(scroller, held, animate, restore) {
       expectedTop = scroller.scrollTop;
     },
   };
+  return motion;
 }

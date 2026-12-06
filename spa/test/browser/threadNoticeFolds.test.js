@@ -1,6 +1,12 @@
 import { expect, it } from "vitest";
-import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
+
+const modules = {
+  app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
+  motion: "src/core/motion.js",
+};
+const { withPage: withLayoutPage } = await useLayoutSession([], [Object.values(modules)]);
 
 async function seedThread(history = 0) {
   const { app: { App }, cache: { writeCached }, feed: { startFeed }, rail: { mountAgentRail } } = window.__layoutModules;
@@ -45,22 +51,29 @@ async function seedThread(history = 0) {
     call: async (method) => method === "models.list" ? { providers: [] } : {},
   });
 
-  const append = (row) => { items.push(row); return paint(items); };
+  const append = (...rows) => { items.push(...rows); return paint(items); };
+  const post = (sequence, body = `Review post ${sequence}.`) => message(sequence, { body });
+  const moved = (sequence) => taskAction(sequence, "moved", { to: "in_review" });
   window.__noticeFold = {
     grow: () => append(taskAction(23, "moved", { to: "done" })),
     speak: () => append(message(24, { body: "The review is ready." })),
     ask: () => append(notice(25, "commented", { comment_id: "comment-25", mentions_user: true })),
     restart: () => append(taskAction(26, "moved", { to: "in_review" })),
+    pair: () => append(post(23), post(24)),
+    mixed: () => append(post(23), moved(24)),
+    catchUp: () => append(post(23), moved(24), post(25), post(26), moved(27)),
+    shortPost: () => append(post(23)),
+    longPost: () => append(post(23, "A paragraph with enough text to wrap on the phone.\n\n".repeat(5))),
+    latePost: () => append(post(24)),
+    lateMove: () => append(moved(24)),
   };
 }
 
 async function mountNoticeThread(page, basePath, history = 0) {
-  page.setDefaultTimeout(5000);
   await mountLayout(page, shellHtml("phone"), { basePath, styles: SHELL_STYLES });
-  await loadBrowserModules(page, {
-    app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
-  }, basePath);
+  await loadBrowserModules(page, modules, basePath);
   await page.evaluate(seedThread, history);
+  page.setDefaultTimeout(5000);
 }
 
 it("shows the latest five fold rows at 390px and collapses them when a post follows", async () => {
@@ -104,6 +117,126 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     expect(await sequences(preview)).toEqual([26]);
     expect(await sequences(full)).toEqual(Array.from({ length: 23 }, (_, index) => index + 1).filter((sequence) => sequence !== 19));
     expect(await head.count()).toBe(2);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
+
+async function measureArrivals(page, firstArrival, lateArrival) {
+  if (process.env.BUILD_LAYOUT_SCREENSHOTS) {
+    await page.exposeFunction("captureNoticeFrame", (phase) => captureLayout(page, `${lateArrival || firstArrival}-${phase}.png`));
+  }
+  return page.evaluate(async ({ firstArrival, lateArrival }) => {
+    const { MOTION_DURATION_MS: duration, MOTION_EASING: easing } = window.__layoutModules.motion;
+    const scroller = document.querySelector("#rail-body");
+    const run = scroller.querySelector(".thread-activity-run");
+    const head = run.querySelector("summary");
+    const preview = run.querySelector(".thread-activity-run-preview");
+    function following() {
+      const rows = [...run.parentElement.children];
+      return rows.slice(rows.indexOf(run) + 1);
+    }
+    scroller.scrollTop = scroller.scrollHeight;
+
+    function arrival(action) {
+      const last = following().at(-1);
+      return new Promise((resolve, reject) => {
+        const observer = new MutationObserver(() => {
+          if (following().at(-1) === last) return;
+          observer.disconnect();
+          const animations = scroller.getAnimations({ subtree: true }).filter((animation) => animation.effect.getTiming().duration === duration);
+          animations.forEach((animation) => animation.pause());
+          resolve(animations);
+        });
+        observer.observe(scroller, { childList: true, subtree: true });
+        window.__noticeFold[action]().catch(reject);
+      });
+    }
+
+    function sample() {
+      const previewBottom = preview.getBoundingClientRect().bottom;
+      const rows = following();
+      const overlaps = rows.map((row) => {
+        const bounds = row.getBoundingClientRect();
+        const inset = getComputedStyle(row).clipPath.match(/^inset\(([-.\d]+)(%|px)?/);
+        const clipTop = inset ? Number(inset[1]) * (inset[2] === "%" ? bounds.height / 100 : 1) : 0;
+        // Insets are relative to the border box. An inset past its bottom
+        // leaves no visible pixels to intersect the preview.
+        const visibleTop = bounds.top + Math.max(clipTop, 0);
+        return Math.min(bounds.bottom, previewBottom) - visibleTop;
+      });
+      return {
+        head: head.getBoundingClientRect().top,
+        firstRowTop: rows[0]?.getBoundingClientRect().top,
+        overlap: Math.max(0, ...overlaps),
+        bottomGap: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
+      };
+    }
+
+    const clock = new Animation(new KeyframeEffect(null, [], { duration, easing, fill: "both" }));
+    const nextPaint = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    async function step(animations, times, { continuing = new Set(), join = 0, captureAt = -1, phase } = {}) {
+      const frames = [];
+      for (const time of times) {
+        animations.forEach((animation) => { animation.currentTime = time + (continuing.has(animation) ? join : 0); });
+        clock.currentTime = time;
+        await nextPaint();
+        frames.push({ ...sample(), progress: clock.effect.getComputedTiming().progress });
+        if (time === captureAt) await window.captureNoticeFrame?.(phase);
+      }
+      return frames;
+    }
+
+    const start = sample();
+    const initial = await arrival(firstArrival);
+    const times = Array.from({ length: 11 }, (_, index) => duration * index / 10);
+    const join = 70;
+    const before = await step(initial, lateArrival ? [...times.filter((time) => time < join), join] : times, {
+      captureAt: lateArrival ? join : 54, phase: lateArrival ? "before-join" : "54ms",
+    });
+    if (!lateArrival) return { start, before };
+    const active = await arrival(lateArrival);
+    const after = await step(active, times, { continuing: new Set(initial), join, captureAt: 0, phase: "join" });
+    active.forEach((animation) => { if (animation.playState !== "idle") animation.finish(); });
+    await nextPaint();
+    return { start, before, after, settled: sample() };
+  }, { firstArrival, lateArrival });
+}
+
+function expectNoOverlap(frames) {
+  const overlaps = frames.map(({ overlap }) => overlap);
+  expect(Math.max(...overlaps), `overlap across frames: ${overlaps.join(", ")}`).toBeLessThan(0.5);
+  expect(Math.max(...frames.map(({ bottomGap }) => Math.abs(bottomGap)))).toBeLessThanOrEqual(2);
+}
+
+it.each(["pair", "mixed", "catchUp"])("reveals a %s arrival below the entire closing preview at 390px", async (action) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountNoticeThread(page, basePath, 16);
+    await page.locator(".thread-activity-run-preview > article").first().waitFor();
+    const { start, before } = await measureArrivals(page, action);
+    expectNoOverlap([start, ...before]);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
+
+it.each([
+  { first: "shortPost", late: "latePost", turns: true },
+  { first: "longPost", late: "lateMove", turns: false },
+])("joins $late at the current preview position at 390px (turns=$turns)", async ({ first, late, turns }) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountNoticeThread(page, basePath, 16);
+    await page.locator(".thread-activity-run-preview > article").first().waitFor();
+    const { start, before, after, settled } = await measureArrivals(page, first, late);
+    const atJoin = before.at(-1).head;
+    const originalDirection = Math.sign(atJoin - start.head);
+    const remaining = settled.head - atJoin;
+    expect(Math.abs(remaining)).toBeGreaterThan(5);
+    expect(Math.sign(remaining)).toBe(originalDirection * (turns ? -1 : 1));
+    expect(Math.abs(after[0].head - atJoin), `head across join: ${atJoin} → ${after[0].head}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(after[0].firstRowTop - before.at(-1).firstRowTop), "first post across join").toBeLessThanOrEqual(1);
+    for (const { head, progress } of after) {
+      expect(Math.abs(head - (atJoin + remaining * progress)), `head at ${progress}: ${head}`).toBeLessThanOrEqual(1.5);
+    }
+    const heads = [atJoin, ...after.map(({ head }) => head), settled.head];
+    expect(heads.slice(1).every((head, index) => (head - heads[index]) * Math.sign(remaining) >= -0.5)).toBe(true);
+    expectNoOverlap([start, ...before, ...after, settled]);
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 

@@ -33,6 +33,8 @@ pub enum SecretError {
     Expired,
     #[error("secret_revoked")]
     Revoked,
+    #[error("edit_abandoned")]
+    EditAbandoned,
     #[error("secret_conflict")]
     Conflict,
     #[error("secret_clock_rollback")]
@@ -48,8 +50,8 @@ impl From<crate::store::StoreError> for SecretError {
         }
     }
 }
-#[cfg(test)]
 pub(crate) mod edit;
+pub use edit::{EditReply, EditRequest};
 mod lifecycle;
 pub use lifecycle::*;
 #[cfg(test)]

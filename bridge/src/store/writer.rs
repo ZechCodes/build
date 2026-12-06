@@ -123,7 +123,7 @@ impl StoreWriter {
         &self,
         work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        self.transaction_with_durability(false, work, |_, _| Ok(()))
+        self.transaction_with_durability(false, work, |_, _| Ok(()), |_| {})
     }
 
     pub(super) fn durable_transaction<T>(
@@ -141,7 +141,19 @@ impl StoreWriter {
     where
         E: From<StoreError> + From<rusqlite::Error>,
     {
-        self.transaction_with_durability(true, |tx, _| work(tx), before_commit)
+        self.durable_transaction_with_recovery(work, before_commit, |_| {})
+    }
+
+    pub(crate) fn durable_transaction_with_recovery<T, E>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+        before_commit: impl FnOnce(&Transaction<'_>, &T) -> Result<(), E>,
+        after_failure: impl FnOnce(&Connection),
+    ) -> Result<T, E>
+    where
+        E: From<StoreError> + From<rusqlite::Error>,
+    {
+        self.transaction_with_durability(true, |tx, _| work(tx), before_commit, after_failure)
     }
 
     fn transaction_with_durability<T, E>(
@@ -149,6 +161,7 @@ impl StoreWriter {
         full: bool,
         work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, E>,
         before_commit: impl FnOnce(&Transaction<'_>, &T) -> Result<(), E>,
+        after_failure: impl FnOnce(&Connection),
     ) -> Result<T, E>
     where
         E: From<StoreError> + From<rusqlite::Error>,
@@ -163,16 +176,22 @@ impl StoreWriter {
             return Err(StoreError::Io(std::io::Error::other("injected store failure")).into());
         }
         self.with_connection_durability(full, |connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mut batch = super::sync::PublicationBatch::default();
-            let result = work(&transaction, &mut batch)?;
-            super::sync::collect_tasks(&transaction, &mut batch)?;
-            super::sync::collect_device(&transaction, &mut batch)?;
-            batch.publish(&transaction, super::sync::now_ms())?;
-            before_commit(&transaction, &result)?;
-            transaction.commit()?;
-            Ok(result)
+            let result = (|| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let mut batch = super::sync::PublicationBatch::default();
+                let result = work(&transaction, &mut batch)?;
+                super::sync::collect_tasks(&transaction, &mut batch)?;
+                super::sync::collect_device(&transaction, &mut batch)?;
+                batch.publish(&transaction, super::sync::now_ms())?;
+                before_commit(&transaction, &result)?;
+                transaction.commit()?;
+                Ok(result)
+            })();
+            if result.is_err() && connection.is_autocommit() {
+                after_failure(connection);
+            }
+            result
         })
     }
 

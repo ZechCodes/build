@@ -1,4 +1,6 @@
 //! Exact source, archive and recipient predicates shared across both edit phases.
+pub(crate) mod settlement;
+
 use super::super::{membership, records};
 use super::{authorize, ManagementTarget};
 use crate::secrets::upload::{EditContext, EditDestination, EditSelector};

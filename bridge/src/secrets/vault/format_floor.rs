@@ -12,39 +12,7 @@ use uuid::Uuid;
 const FILE_NAME: &str = "format-floor";
 const LEGACY_BLOBS: u32 = 1;
 const IMMUTABLE_VERSIONS: u32 = 2;
-// E3 (#1330) raises this with the production publish transaction that writes the floor.
-pub const SUPPORTED_FORMAT: u32 = LEGACY_BLOBS;
-
-fn supported_format() -> u32 {
-    #[cfg(test)]
-    {
-        TEST_SUPPORTED_FORMAT.get()
-    }
-    #[cfg(not(test))]
-    {
-        SUPPORTED_FORMAT
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    static TEST_SUPPORTED_FORMAT: std::cell::Cell<u32> = const { std::cell::Cell::new(SUPPORTED_FORMAT) };
-}
-
-#[cfg(test)]
-pub(in crate::secrets) fn allow_immutable_versions_for_test() -> impl Drop {
-    use std::{marker::PhantomData, rc::Rc};
-
-    struct RestoreFormat(u32, PhantomData<Rc<()>>);
-    impl Drop for RestoreFormat {
-        fn drop(&mut self) {
-            TEST_SUPPORTED_FORMAT.set(self.0);
-        }
-    }
-
-    let previous = TEST_SUPPORTED_FORMAT.replace(SUPPORTED_FORMAT.max(IMMUTABLE_VERSIONS));
-    RestoreFormat(previous, PhantomData)
-}
+pub const SUPPORTED_FORMAT: u32 = IMMUTABLE_VERSIONS;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct FormatFloor {
@@ -120,7 +88,7 @@ impl FormatFloor {
             .and_then(|record| record.split_once('\n'))
             .ok_or(SecretError::VaultFormatFloor)?;
         let required_format = format.parse().map_err(|_| SecretError::VaultFormatFloor)?;
-        if !(LEGACY_BLOBS..=supported_format()).contains(&required_format) {
+        if !(LEGACY_BLOBS..=SUPPORTED_FORMAT).contains(&required_format) {
             return Err(SecretError::VaultFormatFloor);
         }
         let uuid = Uuid::parse_str(generation).map_err(|_| SecretError::VaultFormatFloor)?;
@@ -146,51 +114,92 @@ fn missing_as_none<T>(result: Result<T>) -> Result<Option<T>> {
     }
 }
 
-fn next_floor(tx: &Transaction<'_>, previous: Option<FormatFloor>) -> Result<FormatFloor> {
+fn selected_format(connection: &Connection) -> Result<u32> {
     // The partial index on active_blob_id makes this an existence probe.
-    let has_versions = tx.query_row(
+    let has_versions = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM secret_records WHERE active_blob_id IS NOT NULL)",
         [],
         |row| row.get::<_, bool>(0),
     )?;
-    let selected_format = if has_versions {
+    Ok(if has_versions {
         IMMUTABLE_VERSIONS
     } else {
         LEGACY_BLOBS
-    };
-    let required_format = previous
-        .map_or(LEGACY_BLOBS, FormatFloor::required_format)
-        .max(selected_format);
-    if required_format > supported_format() {
-        return Err(SecretError::Unavailable);
-    }
-    Ok(FormatFloor {
-        required_format,
-        generation: Uuid::new_v4(),
     })
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::secrets) struct FloorTransition {
+    previous: Option<FormatFloor>,
+    next: FormatFloor,
+}
+
 impl Vault {
-    /// Called as the final barrier in the FULL transaction. An interrupted
-    /// commit can leave the disk floor ahead; reopening then needs forward
-    /// repair. Reverting the floor on an ambiguous commit could expose old data.
-    pub(in crate::secrets) fn advance_format_floor(&self, tx: &Transaction<'_>) -> Result<()> {
+    /// Record the new generation inside the transaction that selects the blob.
+    pub(in crate::secrets) fn stage_format_floor(
+        &self,
+        tx: &Transaction<'_>,
+    ) -> Result<FloorTransition> {
         self.validate_key()?;
         let previous = FormatFloor::from_database(tx)?;
         if FormatFloor::read_in(&self.directory)? != previous {
-            return Err(SecretError::Unavailable);
+            return Err(SecretError::VaultFormatFloor);
         }
-        let floor = next_floor(tx, previous)?;
+        let next = FormatFloor {
+            required_format: previous
+                .map_or(LEGACY_BLOBS, FormatFloor::required_format)
+                .max(selected_format(tx)?),
+            generation: Uuid::new_v4(),
+        };
         tx.execute(
             "UPDATE meta SET value=?1 WHERE key='schema_version' AND CAST(value AS INTEGER)<?1",
             [SECRET_VAULT_EDIT_SCHEMA_VERSION],
         )?;
-        tx.execute(
+        let changed = tx.execute(
             "INSERT INTO meta(key,value) VALUES('secret_vault_format_floor',?1)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            [floor.encode()],
+            [next.encode()],
         )?;
-        self.persist_format_floor(floor)
+        if changed != 1 || FormatFloor::from_database(tx)? != Some(next) {
+            return Err(SecretError::VaultFormatFloor);
+        }
+        Ok(FloorTransition { previous, next })
+    }
+
+    pub(in crate::secrets) fn sync_edit_floor(&self, transition: FloorTransition) -> Result<()> {
+        self.persist_format_floor(transition.next)
+    }
+
+    /// Only the same live writer can prove that the selecting transaction
+    /// rolled back. A startup or restore mismatch remains fail-closed.
+    pub(in crate::secrets) fn recover_edit_floor(
+        &self,
+        connection: &Connection,
+        transition: FloorTransition,
+    ) -> Result<()> {
+        let previous_format = transition
+            .previous
+            .map_or(LEGACY_BLOBS, FormatFloor::required_format);
+        if FormatFloor::from_database(connection)? != transition.previous
+            || selected_format(connection)? > previous_format
+        {
+            return Err(SecretError::VaultFormatFloor);
+        }
+        let current = FormatFloor::read_in(&self.directory)?;
+        if current == transition.previous {
+            return self.directory.sync_all().map_err(Into::into);
+        }
+        if current != Some(transition.next) {
+            return Err(SecretError::VaultFormatFloor);
+        }
+        match transition.previous {
+            Some(previous) => self.persist_format_floor(previous),
+            None => {
+                io(fs::unlinkat(&self.directory, FILE_NAME, AtFlags::empty()))?;
+                self.directory.sync_all()?;
+                Ok(())
+            }
+        }
     }
 
     pub(in crate::secrets) fn restore_format_floor(&self, floor: FormatFloor) -> Result<()> {

@@ -30,7 +30,6 @@ pub(super) fn edit(f: &Fixture, id: &str, revision: i64, expiry: Option<i64>) ->
 
 #[test]
 fn v3_expiry_can_be_set_cleared_and_set_again_while_wall_time_is_frozen() {
-    let _format = allow_immutable_versions_for_test();
     let f = Fixture::new();
     let id = f.secret(project(&f.caller), None).context.id;
     f.set_time(1000, 50);
@@ -50,7 +49,6 @@ fn v3_expiry_can_be_set_cleared_and_set_again_while_wall_time_is_frozen() {
 
 #[test]
 fn v3_changed_expiry_uses_the_earlier_calibrated_deadline() {
-    let _format = allow_immutable_versions_for_test();
     for (expiry, deadline) in [(1060, 60), (1180, 180)] {
         let f = Fixture::new();
         let id = f.secret(project(&f.caller), Some(120)).context.id;
@@ -69,7 +67,6 @@ fn v3_changed_expiry_uses_the_earlier_calibrated_deadline() {
 
 #[test]
 fn v3_rollback_blocks_expiry_changes_and_kept_expiry_stays_retired_after_restart() {
-    let _format = allow_immutable_versions_for_test();
     let f = Fixture::new();
     let id = f.secret(project(&f.caller), Some(60)).context.id;
     f.set_time(1020, 20);
@@ -133,7 +130,6 @@ fn v3_uncommitted_expiry_cannot_gain_time_while_the_writer_waits() {
 
 #[test]
 fn v3_release_requires_the_same_physical_selection_and_revision_at_audit() {
-    let _format = allow_immutable_versions_for_test();
     for change_pointer in [false, true] {
         let f = Fixture::new();
         let id = f.secret(project(&f.caller), None).context.id;
@@ -168,7 +164,6 @@ fn v3_release_requires_the_same_physical_selection_and_revision_at_audit() {
 
 #[test]
 fn v3_release_and_sweep_retire_expired_versions_that_fail_authentication() {
-    let _format = allow_immutable_versions_for_test();
     for sweep_first in [false, true] {
         let f = Fixture::new();
         let id = f.secret(project(&f.caller), None).context.id;
@@ -204,7 +199,6 @@ fn v3_release_and_sweep_retire_expired_versions_that_fail_authentication() {
 
 #[test]
 fn v3_publication_shares_the_full_transaction_with_vault_admission_and_expiry() {
-    let _format = allow_immutable_versions_for_test();
     let f = Fixture::new();
     let id = f.secret(project(&f.caller), Some(60)).context.id;
     let floor_path = f._dir.path().join("secrets/format-floor");

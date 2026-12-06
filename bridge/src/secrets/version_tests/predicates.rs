@@ -76,7 +76,6 @@ fn assert_inheritance(f: &Fixture, caller: &SecretCaller, inherited: &str, visib
 
 #[test]
 fn v3_thread_edits_and_successors_agree_on_post_shadowing_metadata_and_sweep() {
-    let _format = allow_immutable_versions_for_test();
     for successor in [false, true] {
         let f = Fixture::new();
         let now = crate::store::sync::now_ms() / 1000 + 10;
@@ -221,7 +220,6 @@ fn assert_grant_projection(
 
 #[test]
 fn v3_retirement_uses_the_effective_grant_for_both_versioned_shapes() {
-    let _format = allow_immutable_versions_for_test();
     let f = Fixture::new();
     let edited = f.secret(project(&f.caller), None).context.id;
     let edited_file = edit(&f, &edited, 2, None).unwrap();
@@ -251,7 +249,6 @@ fn v3_retirement_uses_the_effective_grant_for_both_versioned_shapes() {
 
 #[test]
 fn v3_task_edit_keeps_claim_and_audit_binding_with_effective_metadata_ttl() {
-    let _format = allow_immutable_versions_for_test();
     let f = Fixture::new();
     let now = crate::store::sync::now_ms() / 1000 + 10;
     f.set_time(now, 0);
@@ -370,7 +367,6 @@ fn assert_task_metadata(f: &Fixture, id: &str, expiry: i64, status: &str) {
 
 #[test]
 fn v3_edited_provisional_grant_uses_the_committed_final_owner_for_reads_and_audit() {
-    let _format = allow_immutable_versions_for_test();
     let f = Fixture::new();
     let now = crate::store::sync::now_ms() / 1000 + 10;
     f.set_time(now, 0);

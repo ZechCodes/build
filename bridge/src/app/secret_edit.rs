@@ -40,6 +40,7 @@ pub(super) fn dispatch(
 
 fn edit_error(error: SecretError) -> ApiError {
     match error {
+        SecretError::EditAbandoned => ApiError::conflict("edit_abandoned", None),
         SecretError::Database(_) | SecretError::Io(_) | SecretError::VaultFormatFloor => {
             ApiError::unavailable("secret_unavailable")
         }

@@ -24,10 +24,20 @@ import { agentLineage, buildAgentEntries, lineageMembers, lineagePrint, withRoll
  *  the bridge names makers. */
 const REREAD_KINDS = new Set([ROW_RECORD_KIND, "workspaces", "projects", AGENT_LINEAGE_SUPPORT_KIND, PROJECT_AGENTS_KIND, PROJECT_AGENTS_SUPPORT_KIND]);
 
-function clockStart(agent, held) {
-  const reported = agent.working && agent.working_time?.since;
+function clockWithoutReport(agent, held) {
   const background = !agent.working || agent.turn_open === false;
-  return reported || (background && held) || agentWorkTime(agent)?.since;
+  const since = (background && held?.since) || agentWorkTime(agent)?.since;
+  return since ? { since, background } : null;
+}
+
+function clockInterval(agent, held) {
+  const reported = agent.working && agent.working_time?.since;
+  if (!reported) return clockWithoutReport(agent, held);
+
+  // The first stamp after background-only work belongs to the visible clock.
+  // Once recorded, a different stamp identifies a new interval.
+  const continues = held?.background || reported === held?.reported;
+  return { since: continues ? held.since : reported, reported };
 }
 
 /**
@@ -73,19 +83,17 @@ export function mountAgentLineage({ deviceId, projectId, onChanged } = {}) {
     onChanged?.();
   }
 
-  // Provider timestamps identify their working interval even if the cache
-  // missed idle. Hold its start through background work without a newer stamp.
   const clocks = new Map();
   function decorate(agent) {
     const decorated = withRollup(agent, state.lineage);
     if (!decorated) return decorated;
-    const since = agentIsRunning(decorated) && clockStart(decorated, clocks.get(agent.id));
-    if (!since) {
+    const interval = agentIsRunning(decorated) && clockInterval(decorated, clocks.get(agent.id));
+    if (!interval) {
       clocks.delete(agent.id);
       return decorated;
     }
-    clocks.set(agent.id, since);
-    return { ...decorated, running_time: { since } };
+    clocks.set(agent.id, interval);
+    return { ...decorated, running_time: { since: interval.since } };
   }
 
   let unsubscribe = null;

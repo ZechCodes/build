@@ -12,8 +12,9 @@ const markup = (desktop) => `<div id="shell">${desktop ? '<aside id="inbox-rail"
   </div><div id="console-region"></div>
 </div></div>`;
 
-async function mountRail(page, basePath, { agent = {}, projectPin = false } = {}) {
+async function mountRail(page, basePath, { agent = {}, projectPin = false, theme } = {}) {
   await mountLayout(page, markup(page.viewportSize().width > 600), { basePath });
+  if (theme) await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
   await loadBrowserModules(page, { rail: "src/core/agentRail.js", cache: "src/core/localCache.js" }, basePath);
   await page.evaluate(async ({ agent, projectPin }) => {
     const { mountAgentRail } = window.__layoutModules.rail;
@@ -493,10 +494,9 @@ for (const theme of ["light", "dark"]) it(`keeps the working clock in place thro
     const startedAt = Date.now() - 158_000;
     const since = new Date(startedAt).toISOString();
     const surfaces = { shells: [{ id: "shell-1", state: "running", label: "Index files", started_at: startedAt + 80_000 }] };
-    await mountRail(page, basePath, { agent: {
+    await mountRail(page, basePath, { theme, agent: {
       working: true, turn_open: true, working_time: { since }, surfaces,
     } });
-    await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
     const lead = page.locator(".rail-status-working");
     const clock = lead.locator(".rail-status-text");
     await page.getByRole("button", { name: /Shells/ }).waitFor();
@@ -529,7 +529,7 @@ for (const theme of ["light", "dark"]) it(`keeps the working clock in place thro
     assert.ok(seconds(background.text) >= seconds(first.text), `${first.text} → ${background.text}`);
     await captureLayout(page, `working-timer-${theme}-background.png`);
 
-    await setAgent({ turn_open: true, working_time: { since } });
+    await setAgent({ turn_open: true, working_time: { since: new Date().toISOString() } });
     await page.waitForFunction((ownColor) => {
       const node = document.querySelector(".rail-status-working");
       return node?.getAttribute("aria-label")?.startsWith("Working")

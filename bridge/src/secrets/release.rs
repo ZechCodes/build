@@ -33,7 +33,7 @@ impl SecretService {
     }
 
     #[cfg(test)]
-    pub(super) fn release_after_candidate_for_test(
+    pub(crate) fn release_after_candidate_for_test(
         &self,
         caller: &SecretCaller,
         id: &str,

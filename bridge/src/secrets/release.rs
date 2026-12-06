@@ -1,7 +1,7 @@
 use super::*;
 use crate::secrets::SecretCaller;
 use crate::store::secrets::{
-    self as store_secrets, BlobOrigin, ExpiredBlob, ReleaseGrant, ReleaseRecord,
+    self as store_secrets, change::SecretChange, BlobOrigin, ReleaseGrant, ReleaseRecord,
 };
 use rusqlite::Transaction;
 use std::time::{Duration, Instant};
@@ -190,7 +190,7 @@ fn check_release_status(
     record: &ReleaseRecord,
     state: &mut ClockState,
     observation: &Observation,
-    expired: &mut Option<ExpiredBlob>,
+    expired: &mut Option<SecretChange>,
 ) -> Result<()> {
     let status = &record.status;
     if status.revoked_at.is_some() {
@@ -211,7 +211,7 @@ fn check_release_expiry(
     record: &ReleaseRecord,
     state: &mut ClockState,
     observation: &Observation,
-    expired: &mut Option<ExpiredBlob>,
+    expired: &mut Option<SecretChange>,
 ) -> Result<()> {
     let status = &record.status;
     if state.expired_at(

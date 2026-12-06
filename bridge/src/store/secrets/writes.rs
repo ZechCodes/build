@@ -1,5 +1,5 @@
 use super::retirement::ProjectTaskRetirement;
-use super::{attach, attach_in, records, retirement};
+use super::{attach, attach_in, change::SecretChange, records, retirement};
 use crate::secrets::{
     GrantScope, Result, SecretContext, SecretError, SecretRecord, SecretStage, MAX_RETAINED_BLOBS,
     MAX_STAGED_PER_CREATOR,
@@ -23,13 +23,11 @@ impl StoreWriter {
     }
 
     pub fn secrets_stage(&self, record: &SecretRecord) -> Result<()> {
-        validate_stage(record)?;
-        durable(self, |tx| {
-            check_conflict(tx, &record.context, &record.upload_request_id, "browser")?;
-            check_quota(tx, &record.context, "browser")?;
-            insert(tx, record)?;
-            super::append_metadata_in(tx, record, "created", record.created_at)
-        })
+        self.stage_thread(record, None, false)
+    }
+
+    pub(crate) fn secrets_stage_published(&self, record: &SecretRecord) -> Result<()> {
+        self.stage_thread(record, None, true)
     }
 
     /// Recheck committed target authority in the very transaction that publishes
@@ -40,16 +38,32 @@ impl StoreWriter {
         record: &SecretRecord,
         scope: &crate::api::v1::secrets::SecretScope,
     ) -> Result<()> {
+        self.stage_thread(record, Some(scope), true)
+    }
+
+    fn stage_thread(
+        &self,
+        record: &SecretRecord,
+        scope: Option<&crate::api::v1::secrets::SecretScope>,
+        publish: bool,
+    ) -> Result<()> {
         validate_stage(record)?;
-        durable(self, |tx| {
-            super::metadata::authorize(tx, scope)?;
-            super::membership::authorize_active_project(tx, &scope.project_id)?;
-            super::membership::authorize_grant(tx, &scope.project_id, &record.context.grant)?;
+        let change = durable(self, |tx| {
+            if let Some(scope) = scope {
+                super::metadata::authorize(tx, scope)?;
+                super::membership::authorize_active_project(tx, &scope.project_id)?;
+                super::membership::authorize_grant(tx, &scope.project_id, &record.context.grant)?;
+            }
             check_conflict(tx, &record.context, &record.upload_request_id, "browser")?;
             check_quota(tx, &record.context, "browser")?;
             insert(tx, record)?;
-            super::append_metadata_in(tx, record, "created", record.created_at)
-        })
+            super::append_metadata_in(tx, record, "created", record.created_at)?;
+            publish
+                .then(|| SecretChange::capture(tx, &record.context.id))
+                .transpose()
+        })?;
+        self.publish_secret_changes(change.as_slice());
+        Ok(())
     }
 
     pub(crate) fn secrets_authorize_upload(
@@ -131,7 +145,7 @@ impl StoreWriter {
         let (threads, tasks) = durable(self, |tx| {
             retirement::retire_project_in(tx, project_id, task_retirement)
         })?;
-        self.notify_secret_records(&threads);
+        self.publish_secret_changes(&threads);
         self.finish_task_secret_retirements(&tasks);
         Ok(())
     }
@@ -140,7 +154,7 @@ impl StoreWriter {
         let retired = durable(self, |tx| {
             retirement::retire_environment_in(tx, environment_id)
         })?;
-        self.notify_secret_records(&retired);
+        self.publish_secret_changes(&retired);
         Ok(())
     }
 
@@ -158,7 +172,16 @@ fn tombstone(
     if now < 0 {
         return Err(SecretError::Invalid);
     }
-    durable(writer, |tx| tombstone_in(tx, id, now, reason))
+    let (record, change) = durable(writer, |tx| {
+        let before = records::required(tx, id)?;
+        if before.revoked_at.is_some() {
+            return Ok((before, None));
+        }
+        let change = SecretChange::capture(tx, id)?.retired()?;
+        Ok((tombstone_in(tx, id, now, reason)?, Some(change)))
+    })?;
+    writer.publish_secret_changes(change.as_slice());
+    Ok(record)
 }
 
 pub(super) fn tombstone_in(

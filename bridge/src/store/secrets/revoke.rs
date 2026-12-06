@@ -1,5 +1,5 @@
 //! Durable, context-bound receipts for user revocations.
-use super::{metadata, records, task, writes, TaskSecretRecord};
+use super::{change::SecretChange, metadata, records, task, writes, TaskSecretRecord};
 use crate::api::v1::secrets::{ListParams, RevokeParams, SecretMetadata};
 use crate::secrets::{Result, SecretError, SecretRecord};
 use crate::store::StoreWriter;
@@ -95,19 +95,22 @@ impl StoreWriter {
             request: serde_json::to_string(&(&asked.scope, &asked.secret_id))
                 .map_err(|_| SecretError::Invalid)?,
         };
-        writes::durable(self, |tx| {
+        let (response, retired, change) = writes::durable(self, |tx| {
             let before = Revocation::in_scope(tx, device, creator, asked)?;
             let (now, expired) = observe(tx, &before)?;
             prune_in(tx, now)?;
             if let Some(response) = key.recover(tx)? {
-                return Ok((response, None));
+                return Ok((response, None, None));
             }
             let reason = if expired { "expired" } else { "revoked" };
             let transitioned = !before.is_retired();
+            let change = before.capture_retirement(tx)?;
             let (response, record) = before.tombstone(tx, creator, asked, now, reason)?;
             key.accept(tx, &response, now)?;
-            Ok((response, transitioned.then_some(record)))
-        })
+            Ok((response, transitioned.then_some(record), change))
+        })?;
+        self.publish_secret_changes(change.as_slice());
+        Ok((response, retired))
     }
 }
 
@@ -137,6 +140,15 @@ impl Revocation {
             return Err(SecretError::Unavailable);
         }
         records::required(tx, &asked.secret_id).map(Self::Thread)
+    }
+
+    fn capture_retirement(&self, tx: &Transaction<'_>) -> Result<Option<SecretChange>> {
+        match self {
+            Self::Thread(record) if record.revoked_at.is_none() => Ok(Some(
+                SecretChange::capture(tx, &record.context.id)?.retired()?,
+            )),
+            _ => Ok(None),
+        }
     }
 
     fn is_retired(&self) -> bool {

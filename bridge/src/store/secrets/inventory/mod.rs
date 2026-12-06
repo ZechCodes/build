@@ -507,7 +507,7 @@ fn basis(
         .transpose()?;
     let incarnation = incarnation(connection)?;
     metadata::query_digest((
-        "settings-inventory/id-asc/v1",
+        "settings-inventory/id-asc/v2",
         incarnation,
         device,
         coverage,

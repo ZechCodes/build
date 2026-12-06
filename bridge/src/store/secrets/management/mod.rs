@@ -4,7 +4,10 @@ mod audit;
 pub(crate) mod edit;
 
 use super::inventory::{InventoryRow, InventorySource};
-use super::{inventory, material, metadata, records, revoke, task, writes, BlobOrigin, BlobStatus};
+use super::{
+    change::SecretChange, inventory, material, metadata, records, revoke, task, writes, BlobOrigin,
+    BlobStatus,
+};
 use crate::api::v1::secrets::{ManagementRevokeParams, ManagementRevokeReceipt};
 use crate::secrets::{Result, SecretError};
 use crate::store::StoreWriter;
@@ -62,7 +65,7 @@ impl StoreWriter {
             request: serde_json::to_string(&("management", &asked.scope, &asked.secret_id))
                 .map_err(|_| SecretError::Invalid)?,
         };
-        writes::durable(self, |tx| {
+        let (receipt, change) = writes::durable(self, |tx| {
             require_live(&live)?;
             let server_now = metadata::now().max(records::highwater(tx)?);
             let target = authorize(
@@ -76,7 +79,7 @@ impl StoreWriter {
             )?;
             if let Some(receipt) = key.recover(tx)? {
                 require_live(&live)?;
-                return Ok((receipt, false));
+                return Ok((receipt, None));
             }
             let (now, expired) = observe(tx, &target.current)?;
             let now = now.max(
@@ -86,11 +89,13 @@ impl StoreWriter {
                     .unwrap_or(target.current.created_at),
             );
             revoke::prune_in(tx, now)?;
-            let (receipt, changed) = target.revoke(tx, principal, now, expired)?;
+            let (receipt, change) = target.revoke(tx, principal, now, expired)?;
             key.accept(tx, &receipt, now)?;
             require_live(&live)?;
-            Ok((receipt, changed))
-        })
+            Ok((receipt, change))
+        })?;
+        self.publish_secret_changes(change.as_slice());
+        Ok((receipt, change.is_some()))
     }
 }
 
@@ -109,19 +114,19 @@ impl ManagementTarget {
         principal: &str,
         now: i64,
         expired: bool,
-    ) -> Result<(ManagementRevokeReceipt, bool)> {
+    ) -> Result<(ManagementRevokeReceipt, Option<SecretChange>)> {
         if let Some(revoked_at) = self.current.revoked_at {
             return Ok((
                 ManagementRevokeReceipt {
                     secret: self.row,
                     revoked_at,
                 },
-                false,
+                None,
             ));
         }
 
         let reason = if expired { "expired" } else { "revoked" };
-        self.retire(tx, principal, now, reason)?;
+        let change = self.retire(tx, principal, now, reason)?;
         let (current, _) =
             material::status(tx, &self.current.id)?.ok_or(SecretError::Unavailable)?;
         let revoked_at = current.revoked_at.ok_or(SecretError::Unavailable)?;
@@ -132,7 +137,7 @@ impl ManagementTarget {
                 secret: self.row,
                 revoked_at,
             },
-            true,
+            Some(change),
         ))
     }
 
@@ -142,13 +147,15 @@ impl ManagementTarget {
         principal: &str,
         now: i64,
         reason: &'static str,
-    ) -> Result<()> {
+    ) -> Result<SecretChange> {
         if matches!(self.origin, BlobOrigin::Task) {
+            let change = SecretChange::capture(tx, &self.current.id)?.retired()?;
             task::retire_task_secret_in(tx, &self.current.id, principal, now, reason)?;
+            Ok(change)
         } else {
-            material::retire_in(tx, &self.current, self.origin, now, reason)?;
+            let change = material::retire_in(tx, &self.current, self.origin, now, reason)?;
             audit::attribute_revocation(tx, &self.current.id, principal, reason)?;
+            Ok(change)
         }
-        Ok(())
     }
 }

@@ -11,15 +11,13 @@ use super::{
 };
 use crate::api::v1::secrets::{ManagementRevokeParams, ManagementRevokeReceipt};
 use crate::store::{
-    secrets::{ExpiredBlob, Payer},
+    secrets::{change::SecretChange, Payer},
     StoreWriter,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-
-pub(crate) type ChangeObserver = Arc<dyn Fn(&SecretRecord) + Send + Sync>;
 
 struct Inner {
     device_id: String,
@@ -32,7 +30,6 @@ struct Inner {
     jobs: Arc<tokio::sync::Semaphore>,
     stage_jobs: Arc<tokio::sync::Semaphore>,
     unauthenticated: Mutex<release::UnauthenticatedFailures>,
-    change_observer: Mutex<Option<ChangeObserver>>,
 }
 
 /// Device-local storage service. Call from blocking work outside the app lock.
@@ -51,28 +48,6 @@ pub struct SweepReport {
 impl SecretService {
     pub fn device_id(&self) -> &str {
         &self.inner.device_id
-    }
-
-    pub fn set_change_observer(&self, observer: ChangeObserver) {
-        *self
-            .inner
-            .change_observer
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = Some(observer);
-    }
-
-    pub(super) fn changed(&self, record: &SecretRecord) {
-        let observer = self
-            .inner
-            .change_observer
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        if let Some(observer) = observer {
-            if let Ok(record) = self.inner.writer.secret_metadata_resolve(record) {
-                observer(&record);
-            }
-        }
     }
 
     pub fn open(state_root: &Path, device_id: &str, writer: StoreWriter) -> Result<Self> {
@@ -122,7 +97,6 @@ impl SecretService {
                 jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS)),
                 stage_jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS - 1)),
                 unauthenticated: Mutex::new(release::UnauthenticatedFailures::default()),
-                change_observer: Mutex::new(None),
             }),
         };
         if service.sweep().is_err() {
@@ -252,10 +226,9 @@ impl SecretService {
         // the serialized sweeper removes it; no accepted value can be unlinked.
         match authority {
             Some(scope) => self.inner.writer.secrets_stage_authorized(&record, scope)?,
-            None => self.inner.writer.secrets_stage(&record)?,
+            None => self.inner.writer.secrets_stage_published(&record)?,
         }
         state.expired(&record, &observation);
-        self.changed(&record);
         Ok(record)
     }
 
@@ -364,7 +337,6 @@ impl SecretService {
             .secrets_revoke(id, observation.effective_now)?;
         // Unlink failure does not undo or fail the committed revocation.
         self.delete_record(&record, &mut state);
-        self.changed(&record);
         Ok(record)
     }
 
@@ -402,7 +374,6 @@ impl SecretService {
         match record {
             Some(Revocation::Thread(record)) => {
                 self.delete_record(&record, &mut state);
-                self.changed(&record);
             }
             Some(Revocation::Task(task)) => {
                 self.delete_record(&task.record, &mut state);
@@ -418,7 +389,6 @@ impl SecretService {
         principal: &str,
         params: &ManagementRevokeParams,
         live: impl Fn() -> bool,
-        publish: impl FnOnce(&ManagementRevokeReceipt),
     ) -> Result<ManagementRevokeReceipt> {
         let mut state = self.state();
         let (response, changed) = self.inner.writer.secret_management_revoke(
@@ -438,11 +408,8 @@ impl SecretService {
                 Ok((clock.effective_now, expired))
             },
         )?;
-        if changed {
-            if self.delete_retired_blob(&response.secret.secret_id).is_ok() {
-                state.forget(&response.secret.secret_id);
-            }
-            publish(&response);
+        if changed && self.delete_retired_blob(&response.secret.secret_id).is_ok() {
+            state.forget(&response.secret.secret_id);
         }
         Ok(response)
     }
@@ -534,12 +501,8 @@ impl SecretService {
         Ok(retired)
     }
 
-    fn notify_retired(&self, change: ExpiredBlob) {
-        match change {
-            ExpiredBlob::Thread(record) => self.changed(&record),
-            ExpiredBlob::Task(task) => self.inner.writer.notify_task_secret_record(&task),
-            ExpiredBlob::SettingsMove => {}
-        }
+    fn notify_retired(&self, change: SecretChange) {
+        self.inner.writer.publish_secret_changes(&[change]);
     }
 
     fn sweep_files(

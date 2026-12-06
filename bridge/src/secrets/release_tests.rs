@@ -1091,9 +1091,14 @@ fn release_invalidations_require_a_committed_revision_change() {
     let record = f.secret(f.agent_grant(), Some(10));
     let changes = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = changes.clone();
-    f.service.set_change_observer(Arc::new(move |record| {
-        observed.lock().unwrap().push(record.revision);
-    }));
+    f.store
+        .writer()
+        .set_secret_change_observer(Arc::new(move |changes| {
+            observed
+                .lock()
+                .unwrap()
+                .extend(changes.iter().map(|change| change.revision));
+        }));
 
     f.release(&record.context.id).unwrap();
     f.release(&record.context.id).unwrap();

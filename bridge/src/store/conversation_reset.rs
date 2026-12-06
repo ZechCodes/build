@@ -70,7 +70,7 @@ impl Store {
             super::sync::reset_device_sessions(tx,&owners)?;
             Ok(retired)
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.publish_secret_changes(&retired);
         Ok(())
     }
 

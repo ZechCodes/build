@@ -1,11 +1,11 @@
-use super::{append_metadata_in, records, task, TaskSecretRecord};
-use crate::secrets::{Result, SecretError, SecretRecord};
+use super::{append_metadata_in, change::SecretChange, records, task, TaskSecretRecord};
+use crate::secrets::{Result, SecretError};
 use rusqlite::{params, Transaction};
 
 pub(in crate::store) fn retire_conversation_in(
     tx: &Transaction<'_>,
     conversation: &str,
-) -> Result<Vec<SecretRecord>> {
+) -> Result<Vec<SecretChange>> {
     retire(
         tx,
         "grant_scope='agent' AND (grant_conversation_id=?1
@@ -17,7 +17,7 @@ pub(in crate::store) fn retire_conversation_in(
 pub(in crate::store) fn retire_agent_in(
     tx: &Transaction<'_>,
     agent: &str,
-) -> Result<Vec<SecretRecord>> {
+) -> Result<Vec<SecretChange>> {
     retire(
         tx,
         "grant_scope='agent' AND (grant_agent_id=?1 OR grant_conversation_id=?1
@@ -29,7 +29,7 @@ pub(in crate::store) fn retire_agent_in(
 pub(in crate::store) fn retire_owner_in(
     tx: &Transaction<'_>,
     owner: &str,
-) -> Result<Vec<SecretRecord>> {
+) -> Result<Vec<SecretChange>> {
     retire(
         tx,
         "grant_scope='agent' AND ((stage_kind='settings_move' AND agent_owner_id=?1)
@@ -51,7 +51,7 @@ pub(in crate::store) fn retire_project_in(
     tx: &Transaction<'_>,
     project: &str,
     task_retirement: ProjectTaskRetirement,
-) -> Result<(Vec<SecretRecord>, Vec<TaskSecretRecord>)> {
+) -> Result<(Vec<SecretChange>, Vec<TaskSecretRecord>)> {
     let mut threads = retire(tx, "grant_scope='project' AND grant_project_id=?1", project)?;
     threads.extend(retire(
         tx,
@@ -129,9 +129,8 @@ fn ids(tx: &Transaction<'_>, sql: &str, values: impl rusqlite::Params) -> Result
 }
 
 /// Entity retirement is local to the store and uses canonical effective
-/// grants. Carry the selected device with each ID through the write and audit.
-/// Only legacy thread records have a representation in the existing change observer.
-fn retire(tx: &Transaction<'_>, predicate: &str, entity: &str) -> Result<Vec<SecretRecord>> {
+/// grants. Capture their audience before the caller drops roster or registry rows.
+fn retire(tx: &Transaction<'_>, predicate: &str, entity: &str) -> Result<Vec<SecretChange>> {
     let sql = format!(
         "SELECT id,device_id,stage_kind='settings_move' FROM secret_records
          WHERE ({predicate}) AND stage_kind!='task' AND revoked_at IS NULL"
@@ -152,6 +151,7 @@ fn retire(tx: &Transaction<'_>, predicate: &str, entity: &str) -> Result<Vec<Sec
     let now = wall_now(tx)?;
     let mut retired = Vec::new();
     for (id, device, successor) in targets {
+        let change = SecretChange::capture(tx, &id)?.retired()?;
         let changed = tx.execute(
             "UPDATE secret_records SET
                 revoked_at=CASE WHEN stage_kind='settings_move' THEN MAX(?2,attached_at) ELSE ?2 END,
@@ -167,8 +167,8 @@ fn retire(tx: &Transaction<'_>, predicate: &str, entity: &str) -> Result<Vec<Sec
         } else {
             let record = records::required(tx, &id)?;
             append_metadata_in(tx, &record, "revoked", now)?;
-            retired.push(record);
         }
+        retired.push(change);
     }
     Ok(retired)
 }
@@ -176,7 +176,7 @@ fn retire(tx: &Transaction<'_>, predicate: &str, entity: &str) -> Result<Vec<Sec
 pub(super) fn retire_environment_in(
     tx: &Transaction<'_>,
     environment: &str,
-) -> Result<Vec<SecretRecord>> {
+) -> Result<Vec<SecretChange>> {
     retire(
         tx,
         "grant_scope='environment' AND grant_environment_id=?1",

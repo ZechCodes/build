@@ -91,7 +91,7 @@ impl Store {
             insert_operation(tx, receipt)?;
             Ok((receipt.clone(), retired))
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.publish_secret_changes(&retired);
         Ok(receipt)
     }
     /// An immutable receipt by its client-generated id.
@@ -409,7 +409,7 @@ impl Store {
                 Ok((receipt.clone(), retired))
             })
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.publish_secret_changes(&retired);
         Ok(receipt)
     }
     /// Run-owned counterpart of
@@ -443,7 +443,7 @@ impl Store {
                 Ok((receipt.clone(), retired))
             })
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.publish_secret_changes(&retired);
         Ok(receipt)
     }
     /// Refuse to start when the imported JSON has been written to since the

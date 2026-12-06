@@ -1904,6 +1904,27 @@ the read. A separate bounded statement loads the page's management descriptors. 
 so wall or monotonic expiry can invalidate a page. Enumeration performs no
 per-grant vault reads, decryption, capability issuance or release audit.
 
+#### Secret inventory invalidation (#1327)
+
+Secret lifecycle writers capture each affected ID and its audience inside the
+transaction. After commit they enqueue those facts for the off-lock ChangeBus
+flusher. Agent changes reach the captured generation and enqueue a truncated
+canonical Project refresh even after reset or removal. An Environment hint
+carries the ID only on its explicit Environment route. Member projects and
+legacy All receive the existing project-shaped refresh. A Project override can
+refresh the Environment view without carrying the Project ID or secret ID.
+Facts carry no origin history or old-to-new link. Environment membership
+overflow queues a single truncated refresh per matching Environment, member
+project or source, and legacy All subscription. Each refresh retains its
+subscription scope through delivery. The membership fence retains only a
+bounded set of refused read scopes for retry after the projection settles.
+
+Updating a project registry key or membership advances both affected scope
+versions transactionally. The derived inventory installs the new triggers and
+repairs stale entries on first open. Record updates that leave the inventory
+fields intact preserve the page basis. Effective pagination also binds the
+canonical Project authority revision alongside the generation and eligible IDs.
+
 #### Private session secret release (#1002)
 
 Agent launches mint dedicated `BRIDGE_SECRET_*` environment capabilities bound

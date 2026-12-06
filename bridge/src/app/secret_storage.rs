@@ -27,8 +27,8 @@ impl AppState {
             let changes = Arc::clone(&self.changes);
             store
                 .writer()
-                .set_secret_change_observer(Arc::new(move |record| {
-                    changes.note_secret_records(std::slice::from_ref(record))
+                .set_secret_change_observer(Arc::new(move |facts| {
+                    changes.enqueue_secret_changes(facts);
                 }));
             let changes = Arc::clone(&self.changes);
             store
@@ -47,13 +47,7 @@ impl AppState {
             .ok_or(SecretError::Unavailable)
             .and_then(|store| SecretService::open(state_root, device_id, store.writer()));
         match opened {
-            Ok(service) => {
-                let changes = Arc::clone(&self.changes);
-                service.set_change_observer(Arc::new(move |record| {
-                    changes.note_secret_records(std::slice::from_ref(record))
-                }));
-                self.secret_service = Some(service);
-            }
+            Ok(service) => self.secret_service = Some(service),
             Err(error @ SecretError::VaultFormatFloor) => {
                 eprintln!("secret vault unavailable. {error}")
             }

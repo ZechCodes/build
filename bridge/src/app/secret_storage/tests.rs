@@ -877,3 +877,108 @@ fn vault_floor_metadata_restore_without_a_vault_can_recover_a_fresh_key() {
     let reopened = protected_app(&restored_path);
     assert!(reopened.secret_service().unwrap().read(&new_id).is_ok());
 }
+
+#[test]
+fn secret_reset_routes_to_the_retired_generation_and_its_project_only_after_commit() {
+    use crate::changes::{Kind, Scope, SubscriptionSpec};
+    use crate::secrets::{GrantScope, SecretContext, SecretRecord, StageContext};
+
+    let root = tempfile::tempdir().unwrap();
+    let state = protected_app(root.path());
+    let store = state.store.as_ref().unwrap();
+    let bus = &state.changes;
+    let stage = StageContext {
+        owner_id: "reset-owner".into(),
+        conversation_id: "reset-conversation".into(),
+        generation: "retired-generation".into(),
+        draft_id: None,
+    };
+    let record = SecretRecord {
+        context: SecretContext {
+            id: format!("sec_{}", uuid::Uuid::new_v4()),
+            device_id: "synthetic-device".into(),
+            creator: "device_user".into(),
+            name: "SYNTHETIC_RESET".into(),
+            ttl_seconds: None,
+            grant: GrantScope::Agent {
+                agent_id: "reset-agent".into(),
+                conversation_id: stage.conversation_id.clone(),
+                generation: stage.generation.clone(),
+            },
+            stage,
+        },
+        created_at: 1_800_000_000,
+        attached_at: None,
+        expires_at: None,
+        revoked_at: None,
+        revocation_reason: None,
+        revision: 1,
+        message_operation_id: None,
+        upload_request_id: uuid::Uuid::new_v4().to_string(),
+        upload_digest: "ab".repeat(32),
+        blob_present: true,
+    };
+    store.writer_for_test().execute_batch(
+        "INSERT INTO device_project_ids VALUES ('reset-path','reset-project');
+         INSERT INTO device_owner_projects(owner_id,project_path) VALUES ('reset-owner','reset-path');",
+    ).unwrap();
+    store.writer().secrets_stage(&record).unwrap();
+    let (mut owner, owner_key) = subscribe_to_secret_changes(bus, "reset-owner");
+    let (mut project, project_key) = subscribe_to_secret_changes(bus, "reset-project");
+    let (mut other, _) = subscribe_to_secret_changes(bus, "other-project");
+    let reset = || {
+        store.reset_conversation(
+            "reset-conversation",
+            &[],
+            &Default::default(),
+            &Default::default(),
+        )
+    };
+
+    store
+        .writer_for_test()
+        .execute_batch(
+            "CREATE TRIGGER refuse_reset_audit BEFORE INSERT ON secret_audit
+         WHEN NEW.outcome='revoked' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;",
+        )
+        .unwrap();
+    assert!(reset().is_err());
+    assert_eq!(bus.flush(), 0);
+
+    store
+        .writer_for_test()
+        .execute_batch("DROP TRIGGER refuse_reset_audit")
+        .unwrap();
+    reset().unwrap();
+    assert_eq!(bus.flush(), 2);
+    let hint = crate::carrier::SessionSender::decrypt_push(&owner_key, &owner.try_recv().unwrap());
+    assert_eq!(hint["generation"], "retired-generation");
+    assert_eq!(hint["secret_ids"], json!([record.context.id]));
+    let hint =
+        crate::carrier::SessionSender::decrypt_push(&project_key, &project.try_recv().unwrap());
+    assert_eq!(hint["scope"], "project");
+    assert_eq!(hint["truncated"], true);
+    assert_eq!(hint["secret_ids"], json!([]));
+    assert!(other.try_recv().is_err());
+
+    fn subscribe_to_secret_changes(
+        bus: &crate::changes::ChangeBus,
+        entity: &str,
+    ) -> (
+        tokio::sync::mpsc::UnboundedReceiver<crate::carrier::OutboundEnvelope>,
+        String,
+    ) {
+        let (sender, rx, key) = crate::carrier::SessionSender::observable(entity);
+        bus.subscribe(
+            &sender,
+            SubscriptionSpec {
+                id: "secrets".into(),
+                scope: Scope::Entity(entity.into()),
+                kinds: [Kind::SecretsChanged].into_iter().collect(),
+                mode: Default::default(),
+                priority: Default::default(),
+            },
+        );
+        (rx, key)
+    }
+}

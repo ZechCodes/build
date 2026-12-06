@@ -349,6 +349,41 @@ fn effective_inventory_shadow_expires_when_wall_time_is_frozen() {
 }
 
 #[test]
+fn effective_inventory_cursor_restarts_after_project_membership_move() {
+    let fixture = Fixture::new();
+    let caller = &fixture.caller;
+    fixture.secret(project_grant(caller), None);
+    fixture.secret(project_grant(caller), None);
+    let mut query = selection(caller);
+    query["limit"] = json!(1);
+
+    let first = page(&fixture, query.clone()).unwrap();
+    let mut resume = query.clone();
+    resume["after"] = json!(first.next.as_ref().unwrap());
+    let second = page(&fixture, resume.clone()).unwrap();
+
+    fixture
+        .store
+        .writer_for_test()
+        .execute_batch(
+            "INSERT INTO secret_environments VALUES ('destination-environment');
+         UPDATE secret_project_membership SET environment_id='destination-environment'
+         WHERE project_id='synthetic-project';",
+        )
+        .unwrap();
+    assert!(
+        matches!(page(&fixture, resume), Err(SecretError::Invalid)),
+        "moving the project must invalidate the cursor even when eligible grants stay the same"
+    );
+
+    let restarted = page(&fixture, query.clone()).unwrap();
+    assert_eq!(restarted.secrets[0].secret_id, first.secrets[0].secret_id);
+    query["after"] = json!(restarted.next.as_ref().unwrap());
+    let resumed = page(&fixture, query).unwrap();
+    assert_eq!(resumed.secrets[0].secret_id, second.secrets[0].secret_id);
+}
+
+#[test]
 fn effective_inventory_task_grant_shadows_environment_even_with_partial_coverage() {
     let fixture = Fixture::new();
     let caller = &fixture.caller;

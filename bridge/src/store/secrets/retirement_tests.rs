@@ -233,7 +233,7 @@ fn seed_retirement_grants(db: &rusqlite::Connection, scope: &str) {
     .unwrap();
 }
 
-fn assert_retirement(scope: &str, retire: impl Fn(&Transaction<'_>) -> Result<Vec<SecretRecord>>) {
+fn assert_retirement(scope: &str, retire: impl Fn(&Transaction<'_>) -> Result<Vec<SecretChange>>) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     seed_retirement_grants(&store.writer_for_test(), scope);
@@ -244,9 +244,9 @@ fn assert_retirement(scope: &str, retire: impl Fn(&Transaction<'_>) -> Result<Ve
     assert_eq!(
         retired
             .iter()
-            .map(|r| r.context.id.as_str())
+            .map(|r| r.secret_id.as_str())
             .collect::<Vec<_>>(),
-        [EDITED]
+        [EDITED, MOVED]
     );
     assert!(writer
         .durable_transaction(|tx| retire(tx).map_err(super::super::store_error))

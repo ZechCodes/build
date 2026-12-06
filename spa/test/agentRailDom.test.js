@@ -6680,6 +6680,10 @@ describe("a run of activity in the rail", () => {
   const runHead = () => railHost().querySelector(".thread-activity-group-head");
   const runBox = () => railHost().querySelector("details.thread-activity-group");
   const runRows = () => [...railHost().querySelectorAll(".thread-activity-group-list > .thread-activity")];
+  const mountSparseTail = async () => {
+    await mount({}, () => waitForRailPaint(() => expect(runHead()).not.toBeNull()));
+    await vi.waitFor(() => expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]));
+  };
 
   const answering = (activityPage) => {
     bridge.call.mockImplementation(async (method, params) => {
@@ -6750,7 +6754,7 @@ describe("a run of activity in the rail", () => {
     ]);
     payload.run.thread.thread_last_sequence = 101;
     answering({ items: [], has_more: false });
-    await mount();
+    await mountSparseTail();
     runHead().click();
     expect(runBox().querySelector(".throbber")).toBeNull();
     await flush();
@@ -6793,7 +6797,7 @@ describe("a run of activity in the rail", () => {
     payload = conversation([said(1, "Start"), toolCall(51, "Read newest.js")], [
       { from_sequence: 10, through_sequence: 51, rows: 40, tool_calls: 40 },
     ]);
-    await mount();
+    await mountSparseTail();
     runHead().click();
     await flush();
     expect(runRows().map((row) => row.dataset.sequence)).toEqual(["51"]);
@@ -6914,7 +6918,7 @@ describe("a run of activity in the rail", () => {
       { from_sequence: 10, through_sequence: 51, tool_calls: 40, rows: 40, last_tool_call: null },
     ]);
     answering({ items: [toolCall(10, "Read a.js")], oldest_sequence: 10, has_more: false });
-    await mount();
+    await mountSparseTail();
 
     runHead().click();
     await flush();
@@ -6933,7 +6937,7 @@ describe("a run of activity in the rail", () => {
       { from_sequence: 10, through_sequence: 51, tool_calls: 40, rows: 40, last_tool_call: null },
     ]);
     answering({ items: [toolCall(10, "Read a.js")], oldest_sequence: 10, has_more: false });
-    await mount();
+    await mountSparseTail();
 
     await pushRailThreadItems("run-3", "ag-1", [toolCall(52, "Read q.js")]);
     await flush();

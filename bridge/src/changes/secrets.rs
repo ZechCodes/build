@@ -1,5 +1,6 @@
 //! Metadata invalidations are independent of conversation fact publication.
 use super::*;
+use crate::secrets::GrantScope;
 mod captured;
 pub(super) use captured::CapturedChanges;
 use captured::{project_refresh, refresh};
@@ -99,9 +100,18 @@ impl ChangeBus {
         events.push(payload);
         events
     }
-    pub fn note_secret_records(&self, records: &[crate::secrets::SecretRecord]) {
+    pub fn note_secret_records(&self, project_id: &str, records: &[crate::secrets::SecretRecord]) {
         for record in records {
-            self.note_secret_change(payload(record));
+            let hint = payload(record);
+            if matches!(record.context.grant, GrantScope::Agent { .. }) {
+                // Project inventory also covers agent grants.
+                self.note_secret_events(
+                    &[hint, project_refresh(project_id, record.revision)],
+                    None,
+                );
+            } else {
+                self.note_secret_change(hint);
+            }
         }
     }
 
@@ -154,7 +164,6 @@ fn changed_projects(
 }
 
 fn payload(record: &crate::secrets::SecretRecord) -> Value {
-    use crate::secrets::GrantScope;
     let mut value = json!({"type":SECRETS_CHANGED_EVENT,"revision":record.revision,"secret_ids":[record.context.id]});
     match &record.context.grant {
         GrantScope::Environment { environment_id } => {

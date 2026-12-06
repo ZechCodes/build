@@ -807,6 +807,45 @@ fn post_acceptance_failure_restores_the_taken_plan() {
 }
 
 #[test]
+fn secret_post_binding_publishes_agent_and_project_secret_changes() {
+    let mut f = Fixture::new();
+    let id = f.stage(None, false);
+    // Drain staging notifications so only the post can trigger this refresh.
+    f.app.changes.flush();
+    let (browser, mut rx, key) = SessionSender::observable("secret-post-binding");
+    f.app.changes.subscribe(
+        &browser,
+        crate::changes::SubscriptionSpec {
+            id: "secret-post-binding".into(),
+            scope: crate::changes::Scope::All,
+            kinds: [crate::changes::Kind::SecretsChanged].into_iter().collect(),
+            mode: Default::default(),
+            priority: Default::default(),
+        },
+    );
+    let params = f.params(std::slice::from_ref(&id));
+    f.send(&params).unwrap();
+    f.app.changes.flush();
+
+    let agent = SessionSender::decrypt_push(&key, &rx.try_recv().expect("agent secret change"));
+    assert_eq!(agent["type"], "secrets.changed");
+    assert_eq!(agent["scope"], "agent");
+    assert_eq!(agent["entity_id"], f.owner);
+    assert_eq!(agent["conversation_id"], f.agent);
+    assert_eq!(agent["thread_id"], f.generation());
+    assert_eq!(agent["secret_ids"], json!([id]));
+
+    let project =
+        SessionSender::decrypt_push(&key, &rx.try_recv().expect("project secret refresh"));
+    assert_eq!(project["type"], "secrets.changed");
+    assert_eq!(project["scope"], "project");
+    assert_eq!(project["project_id"], f.project);
+    assert_eq!(project["revision"], agent["revision"]);
+    assert_eq!(project["truncated"], true);
+    assert_eq!(project["secret_ids"], json!([]));
+}
+
+#[test]
 fn conversation_retirement_immediately_publishes_secret_changes() {
     let f = Fixture::new();
     let id = f.stage(None, false);

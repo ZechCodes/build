@@ -1,12 +1,15 @@
 //! Authenticated metadata reads use the shared bounded SQL executor.
 use super::{AppState, DeferredWork};
-use crate::api::v1::secrets::{AuditPage, AuditParams, ListParams, MetadataPage};
+use crate::api::v1::secrets::{
+    require_management, AuditPage, AuditParams, AuditRequest, ListParams, ManagementAuditParams,
+    MetadataPage, ScopedRequest,
+};
 use crate::api::v1::{answer, Answer};
 use crate::api::{self, ApiError};
 use crate::execution::{session::RequestContext, CallContext};
 use crate::secrets::SecretError;
 use crate::store::secrets::inventory::{InventoryPage, InventoryQuery};
-use crate::store::{ReadConnection, StoreWriter};
+use crate::store::{ReadConnection, ReadTransaction, StoreWriter};
 use crate::transport::Frame;
 use serde_json::Value;
 use std::sync::Arc;
@@ -114,6 +117,27 @@ impl AppState {
         })));
         answer(Ok(Value::Null))
     }
+    pub(crate) fn secret_management_audit(
+        &mut self,
+        context: &CallContext,
+        params: ManagementAuditParams,
+    ) -> Result<Answer<AuditPage>, ApiError> {
+        let reads = self.secret_read_service();
+        let device = reads.authorize_management(context)?.to_owned();
+        let context = context.clone();
+        let writer = self.secret_metadata_writer()?;
+        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+            let result = (|| {
+                reads.authorize_management(&context)?;
+                let _lease = reads.admit()?;
+                let result = writer.secret_management_audit(&device, "device_user", &params);
+                reads.authorize_management(&context)?;
+                to_value(result.map_err(read_error)?)
+            })();
+            result.map_err(|error: ApiError| error.message().to_owned())
+        })));
+        answer(Ok(Value::Null))
+    }
     fn secret_metadata_writer(&self) -> Result<StoreWriter, ApiError> {
         self.store
             .as_ref()
@@ -160,6 +184,12 @@ impl SecretReadService {
             .ok_or_else(|| ApiError::unavailable("secret_unavailable"))
     }
 
+    fn authorize_management(&self, sender: &CallContext) -> Result<&str, ApiError> {
+        let device = self.authorize(sender)?;
+        authorize_management_device(sender, device)?;
+        Ok(device)
+    }
+
     fn admit(&self) -> Result<Option<crate::update::AdmissionLease>, ApiError> {
         self.admission
             .as_ref()
@@ -190,28 +220,60 @@ impl SecretReadService {
         let _lease = self.admit()?;
         let method = payload["method"].as_str().unwrap_or("");
         let params = api::v1::normalize_read_params(method, &payload["params"])?;
+        let query = SecretQuery::parse(method, &params)?;
+        if matches!(&query, SecretQuery::Audit(ScopedRequest::Management(_))) {
+            require_management()?;
+            authorize_management_device(sender, device)?;
+        }
         let connection = connection.ok_or_else(|| ApiError::unavailable("secret_unavailable"))?;
         let result = connection
-            .read(|read| match method {
-                "secrets.list" => {
-                    let params = api::v1::parse_params::<ListParams>(&params)?;
-                    read.secret_metadata_page(device, "device_user", &params)
-                        .map_err(read_error)
-                        .and_then(to_value)
-                }
-                "secrets.audit" => {
-                    let params = api::v1::parse_params::<AuditParams>(&params)?;
-                    read.secret_metadata_audit(device, "device_user", &params)
-                        .map_err(read_error)
-                        .and_then(to_value)
-                }
-                _ => Err(ApiError::unknown_method(method)),
-            })
+            .read(|read| query.run(read, device))
             .map_err(|_| ApiError::unavailable("secret_unavailable"))??;
         if !sender.read_is_live() {
             return Err(ApiError::unavailable("request authorization has ended"));
         }
         api::v1::check_read_result(method, result)
+    }
+}
+
+fn authorize_management_device(sender: &CallContext, device: &str) -> Result<(), ApiError> {
+    if sender.is_verified_device(device) {
+        Ok(())
+    } else {
+        Err(ApiError::unavailable("secret_unavailable"))
+    }
+}
+
+enum SecretQuery {
+    List(ListParams),
+    Audit(AuditRequest),
+}
+
+impl SecretQuery {
+    fn parse(method: &str, params: &Value) -> Result<Self, ApiError> {
+        match method {
+            "secrets.list" => api::v1::parse_params(params).map(Self::List),
+            "secrets.audit" => api::v1::parse_params(params).map(Self::Audit),
+            _ => Err(ApiError::unknown_method(method)),
+        }
+    }
+
+    fn run(self, read: &ReadTransaction<'_>, device: &str) -> Result<Value, ApiError> {
+        let principal = "device_user";
+        match self {
+            Self::List(params) => to_value(
+                read.secret_metadata_page(device, principal, &params)
+                    .map_err(read_error)?,
+            ),
+            Self::Audit(ScopedRequest::Legacy(params)) => to_value(
+                read.secret_metadata_audit(device, principal, &params)
+                    .map_err(read_error)?,
+            ),
+            Self::Audit(ScopedRequest::Management(params)) => to_value(
+                read.secret_management_audit(device, principal, &params)
+                    .map_err(read_error)?,
+            ),
+        }
     }
 }
 
@@ -230,6 +292,33 @@ mod tests {
         fn try_send(&self, _: EncodedEvent) -> Result<(), DeliveryError> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn management_authority_requires_a_live_verified_device() {
+        let reads = SecretReadService {
+            device: Some("fixture-device".into()),
+            admission: None,
+        };
+        let sessions = ClientSessions::new("fixture-epoch");
+        let session = sessions
+            .open(VerifiedCaller::verified_relay(
+                "fixture-device",
+                Opening::new(),
+            ))
+            .unwrap();
+        let request = sessions.request(&session, Arc::new(Sink), None).unwrap();
+        let caller = CallContext::from_request(&request);
+        assert_eq!(
+            reads.authorize_management(&caller).unwrap(),
+            "fixture-device"
+        );
+        assert!(authorize_management_device(&caller, "fixture-other-device").is_err());
+
+        let internal = CallContext::legacy("internal", Opening::new(), Arc::new(|_| true));
+        assert!(reads.authorize_management(&internal).is_err());
+        session.opening().invalidate();
+        assert!(reads.authorize_management(&caller).is_err());
     }
 
     #[tokio::test]

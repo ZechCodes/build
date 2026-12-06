@@ -4,6 +4,7 @@ use crate::api::ApiError;
 use crate::app::AppState;
 use crate::execution::CallContext;
 use crate::secrets::{GrantScope, SecretRecord, SecretStage, StageContext, TaskStageContext};
+use crate::store::secrets::inventory::{InventoryRow, InventorySource};
 use crate::{v1_context_method, v1_methods};
 use serde::{Deserialize, Serialize};
 
@@ -11,8 +12,8 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
     v1_methods![
         v1_context_method!("secrets.create", create, CreateParams, SecretMetadata),
         v1_context_method!("secrets.list", list, ListParams, MetadataPage),
-        v1_context_method!("secrets.revoke", revoke, RevokeParams, SecretMetadata),
-        v1_context_method!("secrets.audit", audit, AuditParams, AuditPage),
+        v1_context_method!("secrets.revoke", revoke, RevokeRequest, RevokeReply),
+        v1_context_method!("secrets.audit", audit, AuditRequest, AuditPage),
     ]
 }
 
@@ -145,11 +146,99 @@ pub struct AuditParams {
     pub limit: usize,
 }
 
+/// Inventory selectors opt in by carrying a tagged scope. Keep the ordinary
+/// decoder and its diagnostics for existing callers.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum ScopedRequest<Legacy, Management> {
+    Legacy(Legacy),
+    Management(Management),
+}
+
+impl<'de, Legacy, Management> Deserialize<'de> for ScopedRequest<Legacy, Management>
+where
+    Legacy: serde::de::DeserializeOwned,
+    Management: serde::de::DeserializeOwned,
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let params = serde_json::Value::deserialize(deserializer)?;
+        let scope = &params["scope"];
+        if scope.is_object() && management_selector(scope) {
+            serde_json::from_value(params)
+                .map(Self::Management)
+                .map_err(|_| serde::de::Error::custom("secret_invalid"))
+        } else {
+            serde_json::from_value(params)
+                .map(Self::Legacy)
+                .map_err(serde::de::Error::custom)
+        }
+    }
+}
+
+pub(crate) type AuditRequest = ScopedRequest<AuditParams, ManagementAuditParams>;
+pub(crate) type RevokeRequest = ScopedRequest<RevokeParams, ManagementRevokeParams>;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManagementAuditParams {
+    pub scope: InventorySource,
+    pub secret_id: String,
+    #[serde(default)]
+    pub after: Option<String>,
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManagementRevokeParams {
+    pub scope: InventorySource,
+    pub secret_id: String,
+    pub operation_id: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManagementRevokeReceipt {
+    pub secret: InventoryRow,
+    pub revoked_at: i64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub(crate) enum RevokeReply {
+    Legacy(SecretMetadata),
+    Management(ManagementRevokeReceipt),
+}
+
+#[derive(Deserialize)]
+struct ManagementSelector {
+    // A present tag opts in even when the selector will fail typed validation.
+    #[serde(rename = "kind")]
+    _kind: serde::de::IgnoredAny,
+}
+
+pub(crate) fn management_selector<'de>(scope: impl serde::Deserializer<'de>) -> bool {
+    ManagementSelector::deserialize(scope).is_ok()
+}
+
+pub(crate) fn require_management() -> Result<(), ApiError> {
+    // The settings management rollout opens this guard with its capability.
+    const ENABLED: bool = false;
+    if ENABLED {
+        Ok(())
+    } else {
+        Err(ApiError::UnsupportedFeature {
+            message: "Secret management is not supported",
+        })
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum AuditPosition {
     Legacy(i64),
-    Task(String),
+    Scoped(String),
 }
 
 impl Default for AuditPosition {
@@ -276,8 +365,35 @@ pub struct AuditPage {
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum AuditEvent {
+    Management(ManagementAuditEvent),
     Task(TaskAuditEvent),
     Legacy(crate::secrets::SecretAuditRecord),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManagementAuditEvent {
+    pub sequence: i64,
+    pub secret_id: String,
+    pub actor_kind: Option<String>,
+    pub actor_id: Option<String>,
+    pub occurred_at: i64,
+    pub attempt_count: i64,
+    pub last_occurred_at: i64,
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit: Option<ManagementAuditEdit>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManagementAuditEdit {
+    pub previous_revision: Option<i64>,
+    pub revision: i64,
+    pub value_changed: bool,
+    pub expiry_changed: bool,
+    pub previous_expires_at: Option<i64>,
+    pub expires_at: Option<i64>,
 }
 
 /// Task lifecycle facts carry the authenticated actor and any resolved task
@@ -311,9 +427,15 @@ fn create(
 fn revoke(
     app: &mut AppState,
     context: &CallContext,
-    params: RevokeParams,
-) -> Result<Answer<SecretMetadata>, ApiError> {
-    app.secret_revoke(Some(context), params)
+    params: RevokeRequest,
+) -> Result<Answer<RevokeReply>, ApiError> {
+    match params {
+        ScopedRequest::Legacy(params) => app.secret_revoke(Some(context), params),
+        ScopedRequest::Management(params) => {
+            require_management()?;
+            app.secret_management_revoke(context, params)
+        }
+    }
 }
 fn list(
     app: &mut AppState,
@@ -325,14 +447,56 @@ fn list(
 fn audit(
     app: &mut AppState,
     context: &CallContext,
-    params: AuditParams,
+    params: AuditRequest,
 ) -> Result<Answer<AuditPage>, ApiError> {
-    app.secret_audit(Some(context), params)
+    match params {
+        ScopedRequest::Legacy(params) => app.secret_audit(Some(context), params),
+        ScopedRequest::Management(params) => {
+            require_management()?;
+            app.secret_management_audit(context, params)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn management_audit_accepts_inventory_source() {
+        let params = serde_json::json!({
+            "scope": {"kind": "agent", "project_id": "fixture-project"},
+            "secret_id": "sec_00000000-0000-4000-8000-000000000007",
+            "limit": 1,
+        });
+        let parsed = super::super::normalize_read_params("secrets.audit", &params);
+        assert!(
+            parsed.is_ok(),
+            "management audit should accept the inventory source selector"
+        );
+    }
+
+    #[test]
+    fn management_wire_keeps_existing_secret_contracts_and_refuses_mixed_selectors() {
+        use super::super::normalize_read_params;
+        use super::super::testing::{fixture, fixture_round_trips};
+
+        for method in ["secrets.audit", "secrets.revoke"] {
+            fixture_round_trips(methods(), method);
+            let fixture = fixture(method);
+            for example in fixture["examples"].as_array().unwrap() {
+                super::super::check_read_result(method, example["result"].clone()).unwrap();
+                normalize_read_params(method, &example["params"]).unwrap();
+            }
+        }
+
+        let params = serde_json::json!({
+            "scope": {"kind":"environment", "environment_id":"fixture", "SYNTHETIC_HIDDEN_FIELD":true},
+            "secret_id": "sec_00000000-0000-4000-8000-000000000007",
+        });
+        let error = normalize_read_params("secrets.audit", &params).unwrap_err();
+        assert_eq!(error.message(), "secret_invalid");
+    }
+
     #[test]
     fn swept_expiry_tombstone_remains_expired_metadata() {
         let context = crate::secrets::SecretContext {

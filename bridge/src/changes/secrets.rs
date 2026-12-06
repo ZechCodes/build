@@ -101,6 +101,33 @@ impl ChangeBus {
         }));
     }
 
+    pub(crate) fn note_management_secret_change(
+        &self,
+        row: &crate::store::secrets::inventory::InventoryRow,
+    ) {
+        use crate::store::secrets::inventory::InventorySource;
+        let (id, revision) = (&row.secret_id, row.revision);
+        match &row.source {
+            InventorySource::Project { project_id } | InventorySource::Task { project_id } => {
+                self.note_task_secret_change(project_id, id, revision)
+            }
+            InventorySource::Environment { environment_id } => self.note_secret_change(json!({
+                "type":SECRETS_CHANGED_EVENT,"scope":"environment","environment_id":environment_id,
+                "revision":revision,"secret_ids":[id],
+            })),
+            InventorySource::Agent { project_id } => {
+                if let Some(recipient) = &row.recipient {
+                    self.note_secret_change(json!({
+                        "type":SECRETS_CHANGED_EVENT,"scope":"agent","entity_id":recipient.owner_id,
+                        "conversation_id":recipient.conversation_id,"thread_id":recipient.generation,
+                        "generation":recipient.generation,"revision":revision,"secret_ids":[id],
+                    }));
+                }
+                self.note_secret_refresh(project_id);
+            }
+        }
+    }
+
     pub(crate) fn note_secret_change(&self, payload: Value) {
         let events = self.secret_payloads(payload);
         // Environment-shaped hints are withheld from legacy All subscribers.

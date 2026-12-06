@@ -162,6 +162,11 @@ CREATE INDEX IF NOT EXISTS secret_audit_by_caller ON secret_audit(agent_id,seque
 CREATE INDEX IF NOT EXISTS secret_audit_denial_order ON secret_audit(sequence) WHERE outcome IN {DENIAL_OUTCOMES};
 CREATE INDEX IF NOT EXISTS secret_audit_denial_group ON secret_audit(agent_id,secret_id,outcome,occurred_at) WHERE outcome IN {DENIAL_OUTCOMES};
 CREATE INDEX IF NOT EXISTS secret_audit_retention ON secret_audit(occurred_at,sequence);
+-- Preserve user attribution on the existing non-task lifecycle audit sequence.
+CREATE TABLE IF NOT EXISTS secret_audit_user_revocations (
+    audit_sequence INTEGER PRIMARY KEY REFERENCES secret_audit(sequence) ON DELETE CASCADE,
+    principal_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS secret_audit_summaries (
     secret_id TEXT PRIMARY KEY,
     release_count INTEGER NOT NULL,

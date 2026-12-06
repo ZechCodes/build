@@ -4,6 +4,7 @@ use crate::api::v1::secrets::{ListParams, RevokeParams, SecretMetadata};
 use crate::secrets::{Result, SecretError, SecretRecord};
 use crate::store::StoreWriter;
 use rusqlite::{params, OptionalExtension, Transaction};
+use serde::{de::DeserializeOwned, Serialize};
 
 pub(crate) enum Revocation {
     Thread(SecretRecord),
@@ -25,6 +26,54 @@ fn cap_in(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+pub(super) struct ReceiptKey<'a> {
+    pub device: &'a str,
+    pub creator: &'a str,
+    pub operation_id: &'a str,
+    pub secret_id: &'a str,
+    pub request: String,
+}
+
+impl ReceiptKey<'_> {
+    pub(super) fn recover<T: DeserializeOwned>(&self, tx: &Transaction<'_>) -> Result<Option<T>> {
+        let prior: Option<(String, String)> = tx
+            .query_row(
+                "SELECT request,response FROM secret_revocations
+             WHERE device_id=?1 AND creator=?2 AND operation_id=?3",
+                params![self.device, self.creator, self.operation_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((accepted, response)) = prior else {
+            return Ok(None);
+        };
+        if accepted != self.request {
+            return Err(SecretError::Conflict);
+        }
+        serde_json::from_str(&response)
+            .map(Some)
+            .map_err(|_| SecretError::Unavailable)
+    }
+
+    pub(super) fn accept<T: Serialize>(
+        &self,
+        tx: &Transaction<'_>,
+        response: &T,
+        now: i64,
+    ) -> Result<()> {
+        let response = serde_json::to_string(response).map_err(|_| SecretError::Unavailable)?;
+        let inserted = tx.execute(
+            "INSERT INTO secret_revocations(device_id,creator,operation_id,request,response,secret_id,accepted_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![self.device,self.creator,self.operation_id,self.request,response,self.secret_id,now],
+        )?;
+        if inserted != 1 {
+            return Err(SecretError::Unavailable);
+        }
+        cap_in(tx)
+    }
+}
+
 impl StoreWriter {
     pub(crate) fn secrets_revoke_operation(
         &self,
@@ -38,31 +87,25 @@ impl StoreWriter {
         } else if uuid::Uuid::parse_str(&asked.operation_id).is_err() {
             return Err(SecretError::Invalid);
         }
-        let request = serde_json::to_string(&(&asked.scope, &asked.secret_id))
-            .map_err(|_| SecretError::Invalid)?;
+        let key = ReceiptKey {
+            device,
+            creator,
+            operation_id: &asked.operation_id,
+            secret_id: &asked.secret_id,
+            request: serde_json::to_string(&(&asked.scope, &asked.secret_id))
+                .map_err(|_| SecretError::Invalid)?,
+        };
         writes::durable(self, |tx| {
             let before = Revocation::in_scope(tx, device, creator, asked)?;
             let (now, expired) = observe(tx, &before)?;
             prune_in(tx, now)?;
-            let prior: Option<(String, String)> = tx.query_row(
-                "SELECT request,response FROM secret_revocations WHERE device_id=?1 AND creator=?2 AND operation_id=?3",
-                params![device, creator, asked.operation_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            ).optional()?;
-            if let Some((accepted, response)) = prior {
-                if accepted != request {
-                    return Err(SecretError::Conflict);
-                }
-                let response =
-                    serde_json::from_str(&response).map_err(|_| SecretError::Unavailable)?;
+            if let Some(response) = key.recover(tx)? {
                 return Ok((response, None));
             }
             let reason = if expired { "expired" } else { "revoked" };
             let transitioned = !before.is_retired();
             let (response, record) = before.tombstone(tx, creator, asked, now, reason)?;
-            let json = serde_json::to_string(&response).map_err(|_| SecretError::Unavailable)?;
-            tx.execute("INSERT INTO secret_revocations(device_id,creator,operation_id,request,response,secret_id,accepted_at) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![device,creator,asked.operation_id,request,json,asked.secret_id,now])?;
-            cap_in(tx)?;
+            key.accept(tx, &response, now)?;
             Ok((response, transitioned.then_some(record)))
         })
     }

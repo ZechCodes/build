@@ -2047,7 +2047,7 @@
       "requires_events": false,
       "contract": {
         "source": "bridge/src/api/v1/secrets.rs",
-        "params": "AuditParams",
+        "params": "AuditRequest",
         "result": "AuditPage"
       }
     },
@@ -2103,8 +2103,8 @@
       "requires_events": false,
       "contract": {
         "source": "bridge/src/api/v1/secrets.rs",
-        "params": "RevokeParams",
-        "result": "SecretMetadata"
+        "params": "RevokeRequest",
+        "result": "RevokeReply"
       }
     },
     {

@@ -833,10 +833,19 @@ fn conversation_retirement_immediately_publishes_secret_changes() {
             &std::collections::HashSet::new(),
         )
         .unwrap();
-    assert_eq!(f.app.changes.flush(), 1);
+    assert_eq!(f.app.changes.flush(), 2);
     let event = SessionSender::decrypt_push(&key, &rx.try_recv().unwrap());
     assert_eq!(event["type"], "secrets.changed");
+    assert_eq!(event["scope"], "agent");
     assert_eq!(event["secret_ids"], json!([id]));
+
+    // All subscribers also receive the project refresh for this agent retirement.
+    let event = SessionSender::decrypt_push(&key, &rx.try_recv().unwrap());
+    assert_eq!(event["type"], "secrets.changed");
+    assert_eq!(event["scope"], "project");
+    assert_eq!(event["project_id"], f.project);
+    assert_eq!(event["truncated"], true);
+    assert_eq!(event["secret_ids"], json!([]));
 }
 
 #[test]

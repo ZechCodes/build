@@ -129,9 +129,11 @@ function scrollWasTaken(scroller, expectedTop) {
 }
 
 function revealFollowingRows(scroller, held, collapsing) {
-  const first = collapsing?.parentElement.nextElementSibling;
+  if (!held.atBottom || !collapsing || readerIsMoving(scroller)) return;
+  const first = collapsing.parentElement.nextElementSibling;
+  if (!first) return;
   const added = scroller.scrollHeight - held.scrollHeight;
-  if (!held.atBottom || !first || added <= 0 || readerIsMoving(scroller)) return;
+  if (added <= 0) return;
 
   // The old preview is still full height on the first frame. Give the
   // appended rows their space over the same curve, so a bottom-pinned

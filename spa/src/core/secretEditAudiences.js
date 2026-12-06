@@ -1,0 +1,80 @@
+import { projectIsArchived } from "./archivedProjectModel.js";
+import { readCachedMany, subscribeCache } from "./localCache.js";
+import { readProjectAgents } from "./projectAgentsCache.js";
+import { editSelectorOf } from "./secretEditMetadata.js";
+
+const projectIdOf = project => project.project_id || project.id;
+const ownerOf = row => row.entity_id || row.run_id;
+const nameOf = row => row.name || row.display_name || projectIdOf(row);
+const conversationOf = agent => agent.conversation_id || agent.id;
+const address = (deviceId, kind, entityId = "", sub) => ({ deviceId, kind, entityId, sub });
+
+function scopedProjects(source, projects, project) {
+  if (source.kind === "environment") return projects.filter(row => row.environment_id === source.environment_id);
+  const current = project?.() ?? projects.find(row => projectIdOf(row) === source.project_id);
+  return current ? [current] : [];
+}
+
+function audience(scope, id, name) {
+  const key = scope === "project" ? "project_id" : "environment_id";
+  return id && { label: `${scope === "project" ? "Project" : "Environment"} · ${name || id}`, grant: { scope, [key]: id } };
+}
+
+function agentChoices(project, ownerId, agents) {
+  const active = agents.filter(agent => agent.id && agent.state !== "ended");
+  return active.map(agent => ({
+    agent, ownerId, project,
+    canonical: active.find(candidate => candidate.id === conversationOf(agent)),
+  }));
+}
+
+async function projectAgentChoices(deviceId, project, workspaces) {
+  const ownerId = ownerOf(project);
+  const children = workspaces.filter(row => row.project_id === projectIdOf(project) && ownerOf(row));
+  const [roster, cached] = await Promise.all([
+    readProjectAgents(deviceId, ownerId), readCachedMany(children.map(row => address(deviceId, "row", ownerOf(row)))),
+  ]);
+  const projectAgents = agentChoices(project, ownerId, roster?.agents || project.agents || []);
+  return projectAgents.concat(children.flatMap((row, index) =>
+    agentChoices(project, ownerOf(row), cached[index]?.value?.agents || row.agents || [])));
+}
+
+function agentAudience({ agent, ownerId, project, canonical }, saved) {
+  const generation = saved?.thread_id || canonical?.thread_id;
+  if (saved?.retired_thread_ids?.includes(generation)) return null;
+  if (canonical?.thread_id && canonical.thread_id !== generation) return null;
+  const grant = editSelectorOf({ scope: "agent", project_id: projectIdOf(project), owner_id: ownerId,
+    agent_id: agent.id, conversation_id: conversationOf(agent), generation });
+  return grant && { grant, label: `Agent · ${agent.name || agent.id} (${nameOf(project)})` };
+}
+
+async function readAudiences(deviceId, row, project, environmentName) {
+  const [projects, workspaces, environments] = await readCachedMany(
+    ["projects", "workspaces", "environments"].map(kind => address(deviceId, kind)));
+  const candidates = scopedProjects(row.source, projects?.value || [], project);
+  const active = candidates.filter(candidate => !projectIsArchived(candidate));
+  const grouped = await Promise.all(active.map(candidate => projectAgentChoices(deviceId, candidate, workspaces?.value || [])));
+  const agents = grouped.flat();
+  const threads = await readCachedMany(agents.map(({ agent, ownerId }) => address(deviceId, "thread", ownerId, conversationOf(agent))));
+  const environmentId = row.source.environment_id || candidates[0]?.environment_id;
+  const environment = environments?.value?.find(candidate => candidate.environment_id === environmentId);
+  const scopes = [audience("environment", environmentId, environment?.name || environmentName?.()),
+    ...active.map(candidate => audience("project", projectIdOf(candidate), nameOf(candidate)))];
+  return [...scopes, ...agents.map((agent, index) => agentAudience(agent, threads[index]?.value))].filter(Boolean);
+}
+
+/** Read current labels and canonical recipient tuples from the local replica. */
+export function watchSecretEditAudiences(deviceId, row, options, publish) {
+  let revision = 0;
+  const refresh = () => {
+    const request = ++revision;
+    void readAudiences(deviceId, row, options.project, options.environmentName).then(audiences => {
+      if (request === revision) publish(audiences);
+    }).catch(() => {});
+  };
+  const stop = subscribeCache({ deviceId }, ({ kind }) => {
+    if (!kind || ["projects", "project-settings", "workspaces", "row", "project-agents", "thread", "environments"].includes(kind)) refresh();
+  });
+  refresh();
+  return () => { revision += 1; stop(); };
+}

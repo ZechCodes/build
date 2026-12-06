@@ -1,10 +1,12 @@
 import { mergeCachedAtomically, readCached, readCachedMany, subscribeCache } from "./localCache.js";
+import { claimsInInventory, editSourceOf, matchingEditRow, sameEditSource } from "./secretEditMetadata.js";
+import { createSecretEditOperations } from "./secretEditOperations.js";
 import { onSecretsChanged } from "./secretMetadataEvents.js";
 import { createSecretExpiry, newerSecretEntry } from "./secretMetadataRecords.js";
 import { INVENTORY_PAGE_SIZE, inventoryCoverageOf, inventoryPageOf, inventoryRowOf, inventoryScopeOf } from "./secretInventoryMetadata.js";
 import {
   acknowledgeInventory, admitInventoryRead, expireInventory, inventoryAddress, inventoryDeadline,
-  invalidateInventory, managementInventoryAddress, publishInventory,
+  claimInventoryEdit, invalidateInventory, managementInventoryAddress, pendingEditAddress, publishInventory, reconcileInventoryEdits,
 } from "./secretInventoryRecords.js";
 import { secretManagementSupport, supportsManagementCoverage } from "./secretManagementSupport.js";
 
@@ -59,9 +61,11 @@ const matchesHint = {
     && scope.generation === hint.generation,
 };
 const trackingActive = entry => [...entry.registrations].some(registration => registration());
-const renderedSnapshot = (record, scope) => Object.freeze({
-  coverage: inventoryCoverageOf(scope), secrets: Object.freeze(record.secrets.map(inventoryRowOf)),
-});
+function renderedSnapshot(record, scope, pending, serverNow) {
+  const secrets = Object.freeze(record.secrets.map(inventoryRowOf));
+  return Object.freeze({ coverage: inventoryCoverageOf(scope), secrets,
+    pending: claimsInInventory(pending, secrets), serverNow });
+}
 
 function sharesInventorySource(scope, { project_id, environment_id }) {
   return project_id ? scope.project_id === project_id : (scope.environment_id ?? scope.environmentId) === environment_id;
@@ -83,17 +87,21 @@ function entriesByRevision(raw) {
  * cached support. The caller owns navigation and exact roster authority. */
 export function createSecretManagementCache({
   deviceId, accountId, call, greeting, active = () => true, watchCoverage = () => () => {},
+  deviceTransportPublicKey = () => null, sealEdit,
 }) {
   const namespace = { deviceId, accountId };
   const supportAddress = inventoryAddress(namespace, "secret-management-support");
+  const pendingAddress = pendingEditAddress(namespace);
   const tracked = new Map();
   let disposed = false;
   const current = () => Boolean(accountId && deviceId) && !disposed && active();
   const addressOf = scope => managementInventoryAddress(deviceId, accountId, scope);
+  const render = (address, record, scope, pending) => renderedSnapshot(record, scope, pending, expiry.now(address, record));
   const expiry = createSecretExpiry(current, {
     deadline: inventoryDeadline, expire: expireInventory, onExpire: address => {
       const entry = tracked.get(address.sub);
       if (entry) schedule(entry);
+      void reconcileInventoryEdits(namespace, address, current).catch(() => {});
     },
   });
 
@@ -147,9 +155,16 @@ export function createSecretManagementCache({
     const owns = ownsView(address, callerActive);
     if (!supportsManagementCoverage(await publishedSupport(), scope) || !owns()) return null;
     await expiry.watch(address);
-    const [support, record] = await readCachedMany([supportAddress, address]);
-    return owns() && record?.value && supportsManagementCoverage(support?.value, scope)
-      ? renderedSnapshot(record.value, scope) : null;
+    const observed = await readCachedMany([supportAddress, address, pendingAddress]);
+    const [support, record] = observed;
+    if (!owns() || !record?.value || !supportsManagementCoverage(support?.value, scope)) return null;
+    const pending = observed[2]?.value || [];
+    if (!pending.length) return render(address, record.value, scope, pending);
+    const changed = await reconcileInventoryEdits(namespace, address, owns);
+    if (!changed) return owns() ? render(address, record.value, scope, pending) : null;
+    const [latestSupport, latest, claims] = await readCachedMany([supportAddress, address, pendingAddress]);
+    return owns() && latest?.value && supportsManagementCoverage(latestSupport?.value, scope)
+      ? render(address, latest.value, scope, claims?.value || []) : null;
   }
 
   async function acknowledge(raw, { active: callerActive = () => true } = {}) {
@@ -163,6 +178,30 @@ export function createSecretManagementCache({
     refreshAcknowledgedScopes(addresses, rows);
     return true;
   }
+
+  const edits = createSecretEditOperations({
+    deviceId, greeting, call, current, deviceTransportPublicKey, seal: sealEdit,
+    claimEdit: (claim, owns) => claimInventoryEdit(namespace, claim, owns),
+    async readClaim(scope, row) {
+      const [record, pending] = await readCachedMany([addressOf(scope), pendingAddress]);
+      const source = editSourceOf(row);
+      if (!current() || !source) return null;
+      const claims = pending?.value || [];
+      const claim = claims.find(item => item.secret_id === row.secret_id && sameEditSource(item.source, source));
+      return claim && matchingEditRow(record?.value?.secrets || [], claim) ? claim : null;
+    },
+    async settleEdit(claim, { entries = [], removeThrough }, owns) {
+      return Boolean(await acknowledgeInventory(namespace, entries.map(inventoryRowOf), owns, expiry.now,
+        { claim, removeThrough }));
+    },
+    refreshSource(claim) {
+      const covered = tracked.get(addressOf(claim.coverage).sub);
+      for (const entry of tracked.values()) {
+        if ([claim.source, claim.target].some(source => source && sharesInventorySource(entry.scope, source))) schedule(entry);
+      }
+      if (!covered) void refresh(claim.coverage);
+    },
+  });
 
   function refreshAcknowledgedScopes(addresses, rows) {
     for (const address of addresses) {
@@ -231,7 +270,7 @@ export function createSecretManagementCache({
 
   // Consumers choosing between coverages can wake on changes before reading a snapshot.
   function watch(scope, listener) {
-    const stops = [subscribeCache(addressOf(scope), listener), subscribeCache(supportAddress, listener)];
+    const stops = [addressOf(scope), supportAddress, pendingAddress].map(address => subscribeCache(address, listener));
     return () => stops.forEach(stop => stop());
   }
 
@@ -258,14 +297,14 @@ export function createSecretManagementCache({
       retireTracking(entry);
     }
     expiry.unwatch(address);
-    return invalidateInventory(address, current);
+    return invalidateInventory(namespace, address, current);
   }
 
   const stopEvents = onSecretsChanged(deviceId, hint => {
     for (const entry of tracked.values()) if (matchesHint[hint.scope](entry.scope, hint)) schedule(entry);
   });
   return Object.freeze({
-    read, refresh, acknowledge, track, subscribe, watch, invalidate, rememberGreeting, readSupport: publishedSupport,
+    ...edits, read, refresh, acknowledge, track, subscribe, watch, invalidate, rememberGreeting, readSupport: publishedSupport,
     refreshTracked() { for (const entry of tracked.values()) schedule(entry); },
     dispose() {
       disposed = true;

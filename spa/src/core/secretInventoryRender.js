@@ -32,12 +32,20 @@ function inventoryButton(action, label, id, { busy, expanded } = {}) {
   return `<button class="btn mini" type="button" data-patch-key="${action}" data-secret-${action}="${esc(id)}"${busy ? ' aria-disabled="true"' : ""}${expanded === undefined ? "" : ` aria-expanded="${expanded}"`}>${label}</button>`;
 }
 
+function editActions(row, options) {
+  const id = row.secret_id;
+  if (Object.hasOwn(options.pending || {}, id)) {
+    return `<span role="status">Edit pending</span>${inventoryButton("edit-recover", "Check edit result", id, { busy: options.recovering })}`;
+  }
+  return options.canEdit && row.status === "available" ? inventoryButton("edit", "Edit", id) : "";
+}
+
 function rowActions(row, options) {
   const id = row.secret_id;
   return `<div class="secret-inventory-actions">
     ${inventoryButton("audit", "Audit", id, { expanded: options.audit.row?.secret_id === id })}
     ${inventoryButton("copy", "Copy ID", id)}
-    ${options.canEdit && row.status === "available" ? inventoryButton("edit", "Edit", id) : ""}
+    ${editActions(row, options)}
     ${canRevokeInventoryRow(row) ? inventoryButton("revoke", "Revoke", id, { busy: options.revoking }) : ""}
   </div>`;
 }

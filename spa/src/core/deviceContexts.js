@@ -307,6 +307,7 @@ function createDeviceContext(deviceId) {
   context.secretManagementCache = createSecretManagementCache({
     deviceId, accountId, call: context.rpc,
     greeting: () => acceptedDeviceGreeting(context),
+    deviceTransportPublicKey: () => App.devices.find(device => device.id === deviceId)?.transport_public_key_b64,
     watchCoverage: (scope, refresh, current) => watchSecretInventory(deviceId, scope, refresh, current),
     active: () => context.active() && context.accountActive(),
   });

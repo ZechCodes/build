@@ -3,6 +3,7 @@ import { randomToken } from "./idbRecords.js";
 import {
   newerSecretEntry, nextSecretObservation, secretOrderAddress, secretReadAdmitted, terminalSecretEntry,
 } from "./secretMetadataRecords.js";
+import { matchingEditRow, settledEditClaims } from "./secretEditMetadata.js";
 import { belongsToInventory, inventoryScopeOf } from "./secretInventoryMetadata.js";
 
 // The board evicts unnamed entity records. Management data instead belongs
@@ -15,6 +16,7 @@ export const inventoryAddress = (namespace, kind, key = null) =>
 export const managementInventoryAddress = (deviceId, accountId, scope) =>
   inventoryAddress({ deviceId, accountId }, "secret-inventory", inventoryScopeOf(scope));
 
+export const pendingEditAddress = namespace => inventoryAddress(namespace, "secret-inventory-pending-edits");
 const controlAddress = namespace => inventoryAddress(namespace, "secret-inventory-control");
 const revisionAddress = (namespace, id) => inventoryAddress(namespace, "secret-inventory-revision", id);
 const mutationAddress = (namespace, key) => inventoryAddress(namespace, "secret-inventory-mutation", key);
@@ -76,21 +78,54 @@ function publicationIsCurrent(order, fences, admission, active) {
 
 export function publishInventory(namespace, address, admission, snapshot, active, observe) {
   const revisions = snapshot.secrets.map(row => revisionAddress(namespace, row.secret_id));
-  const addresses = [controlAddress(namespace), secretOrderAddress(address), address, ...admission.mutations, ...revisions];
-  return mergeCachedRecordsTogether(addresses, ([control, order, held, ...guards]) => {
+  const addresses = [controlAddress(namespace), secretOrderAddress(address), address, pendingEditAddress(namespace),
+    ...admission.mutations, ...revisions];
+  return mergeCachedRecordsTogether(addresses, ([, order, held, pending, ...guards]) => {
     const fences = guards.slice(0, admission.mutations.length);
     if (!publicationIsCurrent(order, fences, admission, active)) return null;
     const markers = guards.slice(admission.mutations.length);
     if (snapshot.secrets.some((row, index) => olderThan(row, markers[index]?.value))) return null;
     const next = snapshotOf(held?.value, snapshot, observe);
     if (!next) return null;
-    return [held ? null : { scopes: randomToken() }, { token: randomToken() }, next];
+    const coverage = JSON.parse(address.sub)[1];
+    const remaining = settledEditClaims(pending?.value || [], coverage, next.secrets, true);
+    return [held ? null : { scopes: randomToken() }, { token: randomToken() }, next, remaining];
   });
 }
 
-export function invalidateInventory(address, active) {
-  return mergeCachedRecordsTogether([secretOrderAddress(address), address], () =>
-    active() ? [{ token: randomToken() }, DELETE_CACHED_RECORD] : null);
+export function invalidateInventory(namespace, address, active) {
+  const coverage = JSON.parse(address.sub)[1];
+  return mergeCachedRecordsTogether([secretOrderAddress(address), address, pendingEditAddress(namespace)], ([, , pending]) =>
+    active() ? [{ token: randomToken() }, DELETE_CACHED_RECORD, settledEditClaims(pending?.value || [], coverage, [], true)] : null);
+}
+
+const claimRow = (record, claim) => matchingEditRow(record?.value?.secrets || [], claim);
+
+export async function claimInventoryEdit(namespace, claim, active) {
+  const address = managementInventoryAddress(namespace.deviceId, namespace.accountId, claim.coverage);
+  let verdict = "unavailable";
+  const written = await mergeCachedRecordsTogether([pendingEditAddress(namespace), address], ([pending, record]) => {
+    if (!active()) return null;
+    const claims = pending?.value || [];
+    if (claims.some(item => item.secret_id === claim.secret_id)) {
+      verdict = "pending";
+      return null;
+    }
+    const row = claimRow(record, claim);
+    if (row?.status !== "available" || row.revision !== claim.expected_revision) {
+      verdict = "changed";
+      return null;
+    }
+    return [[...claims, claim]];
+  });
+  return written ? "claimed" : verdict;
+}
+
+export function reconcileInventoryEdits(namespace, address, active) {
+  return mergeCachedRecordsTogether([pendingEditAddress(namespace), address], ([pending, record]) => {
+    if (!active() || !pending || !record?.value) return null;
+    return [settledEditClaims(pending.value, JSON.parse(address.sub)[1], record.value.secrets, true)];
+  });
 }
 
 function withAcknowledgment(rows, entry, scope) {
@@ -114,9 +149,14 @@ function removeShadowedEnvironment(rows, scope, entries) {
   }
 }
 
-function patchRows(record, scope, entries, observe) {
+function patchRows(record, scope, entries, observe, settlement) {
   if (!record) return null;
   const rows = new Map(record.secrets.map(row => [row.secret_id, row]));
+  const removeThrough = settlement?.removeThrough;
+  if (removeThrough) {
+    const source = matchingEditRow(record.secrets, settlement.claim);
+    if (source && source.revision <= removeThrough) rows.delete(source.secret_id);
+  }
   entries.forEach(entry => withAcknowledgment(rows, entry, scope));
   removeShadowedEnvironment(rows, scope, entries);
   if (rows.size === record.secrets.length && record.secrets.every(row => rows.get(row.secret_id) === row)) return null;
@@ -138,24 +178,33 @@ function eligibleAcks(entries, markers, records) {
   });
 }
 
-function applyAcks(entries, markers, mutations, heldScopes, scopes, observe) {
+function applyAcks(entries, markers, mutations, heldScopes, scopes, observe, settlement) {
   const changes = eligibleAcks(entries, markers, heldScopes);
   const accepted = changes.filter(Boolean);
-  if (!accepted.length) return null;
   const affected = new Set(accepted.map(row => sourceMutation(row.source)));
+  if (settlement?.removeThrough) affected.add(sourceMutation(settlement.claim.source));
   const fences = mutations.map(sub => affected.has(sub) ? { token: randomToken() } : null);
   const patches = heldScopes.map((held, index) =>
-    patchRows(held?.value, scopes[index], accepted, record => observe(index, record)));
-  return [null, ...changes.map(row => row && { revision: row.revision, status: row.status }), ...fences, ...patches];
+    patchRows(held?.value, scopes[index], accepted, record => observe(index, record), settlement));
+  return { writes: [...changes.map(row => row && { revision: row.revision, status: row.status }), ...fences, ...patches],
+    accepted };
 }
 
-// An acknowledgment updates every held coverage, including another tab's.
+function remainingClaims(claims, settlement, accepted) {
+  const remaining = settlement ? claims.filter(claim => claim.operation_id !== settlement.claim.operation_id) : claims;
+  return settledEditClaims(remaining, null, accepted) ?? (settlement ? remaining : null);
+}
+
 // A first publication between enumeration and the transaction changes the
 // scope token. Re-enumerate before applying so that coverage is included too.
-export async function acknowledgeInventory(namespace, entries, active, observe) {
+export async function acknowledgeInventory(namespace, entries, active, observe, settlement) {
   const control = controlAddress(namespace);
+  const pending = pendingEditAddress(namespace);
   const revisions = entries.map(row => revisionAddress(namespace, row.secret_id));
   const mutations = [...new Set(entries.map(row => sourceMutation(row.source)))];
+  if (settlement?.removeThrough && !mutations.includes(sourceMutation(settlement.claim.source))) {
+    mutations.push(sourceMutation(settlement.claim.source));
+  }
   const fences = mutations.map(sub => mutationAddress(namespace, sub));
   while (active()) {
     const scopeToken = (await readCached(control))?.value?.scopes;
@@ -163,13 +212,17 @@ export async function acknowledgeInventory(namespace, entries, active, observe) 
       .filter(address => JSON.parse(address.sub)[0] === namespace.accountId);
     const scopes = addresses.map(address => JSON.parse(address.sub)[1]);
     let retry = false;
-    const committed = await mergeCachedRecordsTogether([control, ...revisions, ...fences, ...addresses], ([held, ...rest]) => {
-      if (!active()) return null;
-      retry = held?.value?.scopes !== scopeToken;
-      if (retry) return null;
-      return applyAcks(entries, rest.slice(0, revisions.length), mutations, rest.slice(revisions.length + fences.length), scopes,
-        (index, record) => observe(addresses[index], record));
-    });
+    const committed = await mergeCachedRecordsTogether([control, pending, ...revisions, ...fences, ...addresses],
+      ([held, pendingRecord, ...rest]) => {
+        if (!active()) return null;
+        retry = held?.value?.scopes !== scopeToken;
+        if (retry) return null;
+        const claims = pendingRecord?.value || [];
+        if (settlement && !claims.some(claim => claim.operation_id === settlement.claim.operation_id)) return null;
+        const { accepted, writes } = applyAcks(entries, rest.slice(0, revisions.length), mutations,
+          rest.slice(revisions.length + fences.length), scopes, (index, record) => observe(addresses[index], record), settlement);
+        return [null, remainingClaims(claims, settlement, accepted), ...writes];
+      });
     if (!retry) return committed ? addresses : null;
   }
   return null;

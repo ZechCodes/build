@@ -21,6 +21,7 @@ export const SELECT_SOURCES = {
   "core/projectAgentSetting.js": "device settings",
   "core/projectConsole.js": "project Terminal",
   "core/secretComposer.js": "secret composer",
+  "core/secretEditDialog.js": "secret edit",
   "core/secretInventoryRender.js": "project secret inventory",
   "core/taskReviewMerge.js": "PR merge",
   "core/taskReviewRender.js": "task review",
@@ -52,6 +53,7 @@ export const SELECT_SURFACES = [
   { name: "new conversation", selectors: ["[data-new-agent-role]"] },
   { name: "clear conversation", selectors: ["[data-clear-detail]", "[data-clear-compact]"] },
   { name: "secret composer", selectors: ["#secret-ttl"] },
+  { name: "secret edit", selectors: ["#secret-edit-value-mode", "#secret-edit-expiry", "#secret-edit-audience"] },
   { name: "project secret inventory", selectors: ["#secret-inventory-scope", "#secret-inventory-recipient"] },
 ];
 
@@ -79,6 +81,7 @@ const modules = {
   subtasks: "src/core/taskSubtaskSectionRender.js",
   httpControls: "src/core/httpTransportControls.js",
   secretUi: "src/core/secretComposer.js",
+  secretEdit: "src/core/secretEditDialog.js",
   secretInventory: "src/core/secretInventoryRender.js",
 };
 const appModule = { app: modules.app };
@@ -178,6 +181,11 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
   if (name === "secret composer") {
     const modal = m.secretUi.openSecretModal({ stage: async () => ({ secret_id: "select-secret" }) });
     disposers.push(() => modal.close());
+  }
+  if (name === "secret edit") {
+    const row = { name: "SYNTHETIC", expires_at: null, source: { kind: "project", project_id: project.id } };
+    const modal = m.secretEdit.openSecretEditDialog({ row, overlay: root, active: () => true });
+    disposers.push(modal.close);
   }
   if (name === "project secret inventory") {
     const grant = {

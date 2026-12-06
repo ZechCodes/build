@@ -66,7 +66,7 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDi
   function mountInventory(host) {
     return mountSecretInventory(host, {
       context, scope: { mode: "environment", environment_id: environmentId },
-      overlay, current, onEdit, retain: retainSettingsMarkup(host), onCoverage: secrets.useManagement,
+      overlay, current, onEdit, editAudiences: { environmentName: () => painted?.name }, retain: retainSettingsMarkup(host), onCoverage: secrets.useManagement,
       controls: () => '<h4>Secrets</h4><p class="sub">Shared with projects in this environment.</p>',
     });
   }

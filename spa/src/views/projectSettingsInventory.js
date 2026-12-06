@@ -13,6 +13,7 @@ export function mountProjectSettingsInventory(host, {
   const inventory = mountSecretInventory(host, {
     context, scope: { mode: "project", project_id: projectId }, current, retain, overlay, onEdit,
     archived: () => projectIsArchived(project()),
+    editAudiences: { project },
     agentName: id => roster?.agents.find(agent => agent.id === id)?.name || id,
     controls: () => projectControls(project(), environments()),
   });

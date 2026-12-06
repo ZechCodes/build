@@ -6,7 +6,7 @@ import { readCached, wipeCache } from "../src/core/localCache.js";
 import { readTaskRecord, readTasksRecord, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { beginSummaryQuery, landSummaryPage, readSummaryQuery, summaryAddress } from "../src/core/taskSummaryCache.js";
 import { nextTaskRead } from "../src/core/taskReadOrder.js";
-import { retireTaskWatchFacts } from "../src/core/taskWatchAuthority.js";
+import * as watchAuthority from "../src/core/taskWatchAuthority.js";
 import { taskMutationsPending } from "../src/core/taskMutationFence.js";
 import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts, retireDeviceContext } from "../src/core/deviceContexts.js";
 import { createTaskWaitingOnActions } from "../src/core/taskWaitingOnActions.js";
@@ -169,6 +169,61 @@ it("commits a watch press to the shared cache before RPC and restores it on refu
   expect(otherView.button().disabled).toBe(false);
 });
 
+it("commits and paints a press while earlier press registration never returns", async () => {
+  const blocked = deferred();
+  const begin = vi.spyOn(watchAuthority, "beginTaskWatchMutation").mockReturnValueOnce(blocked.promise);
+  const mounted = await mount();
+  try {
+    mounted.button().click();
+    await vi.waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
+    mounted.button().click();
+
+    await vi.waitFor(async () => {
+      expect((await cachedSummary()).task.watched).toBe(true);
+      expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(true);
+      expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(true);
+      expect(mounted.button().getAttribute("aria-pressed")).toBe("true");
+    });
+  } finally {
+    blocked.resolve(null);
+    await settle();
+  }
+});
+
+it.each(["never answers", "answers last"])("settles a later press when the earlier RPC %s", async (when) => {
+  const watch = deferred();
+  let bridgeWatched = false;
+  session.call.mockImplementation((method) => {
+    if (method === "tasks.get") return new Promise(() => {});
+    bridgeWatched = method === "tasks.watch";
+    return bridgeWatched ? watch.promise : Promise.resolve({ task: full({ watched: false, title: "Latest reply" }) });
+  });
+  const mounted = await mount();
+  try {
+    mounted.button().click();
+    await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
+    mounted.button().click();
+    await vi.waitFor(() => expect(count("tasks.unwatch")).toBe(1));
+    await vi.waitFor(async () => expect((await cachedSummary()).task).toMatchObject({ watched: false, title: "Latest reply" }));
+    expect((await cachedSummary()).task).not.toHaveProperty("__task_watch_intent");
+    expect(taskMutationsPending(scope.deviceId)).toBeGreaterThan(0);
+
+    if (when === "answers last") {
+      watch.resolve({ task: full({ watched: true, title: "Older reply" }) });
+      await settle();
+    }
+
+    expect(bridgeWatched).toBe(false);
+    expect((await cachedSummary()).task).toMatchObject({ watched: false, title: "Latest reply" });
+    expect((await readTaskRecord(scope.deviceId, scope.projectId, taskId)).task.watched).toBe(false);
+    expect((await readTasksRecord(scope.deviceId, scope.projectId)).tasks[0].watched).toBe(false);
+    await vi.waitFor(() => expect(mounted.button().getAttribute("aria-pressed")).toBe("false"));
+  } finally {
+    watch.resolve({ task: full({ watched: true, title: "Older reply" }) });
+    await settle();
+  }
+});
+
 it.each([
   { firstRefused: false, lastRefused: false, result: false },
   { firstRefused: false, lastRefused: true, result: true },
@@ -263,7 +318,7 @@ it.each(["session", "context", "account"])("rejects a full acknowledgment after 
   if (kind === "account") resetDeviceContexts();
   const replacement = replacementSession(); observation.session = replacement; adoptDeviceSession(replacement);
   pending.resolve({ task: full({ watched: true, title: "Obsolete" }) });
-  await vi.waitFor(async () => expect((await cachedSummary()).task).toEqual(retireTaskWatchFacts(before)));
+  await vi.waitFor(async () => expect((await cachedSummary()).task).toEqual(watchAuthority.retireTaskWatchFacts(before)));
 });
 
 it("keeps acknowledged cache effects after the originating page is disposed", async () => {
@@ -290,7 +345,7 @@ it("rejects a full acknowledgment whose transaction waits through a session reta
     return original.call(this, key);
   });
   pending.resolve({ task: full({ watched: true, title: "Rejected in transaction" }) });
-  await settle(); expect(retargeted).toBe(true); expect((await cachedSummary()).task).toEqual(retireTaskWatchFacts(before));
+  await settle(); expect(retargeted).toBe(true); expect((await cachedSummary()).task).toEqual(watchAuthority.retireTaskWatchFacts(before));
 });
 
 it("checks fallback read-floor acceptance inside a delayed cache transaction", async () => {
@@ -340,7 +395,7 @@ it.each([{ id: "foreign-task" }, { project_id: "foreign-project" }, { number: 13
     mounted.button().click(); await vi.waitFor(() => expect(count("tasks.watch")).toBe(1));
     expect(count("tasks.get")).toBeGreaterThan(0);
     pending.resolve({ task: full({ watched: true, ...patch }) });
-    await settle(); expect((await cachedSummary()).task).toEqual(retireTaskWatchFacts(before));
+    await settle(); expect((await cachedSummary()).task).toEqual(watchAuthority.retireTaskWatchFacts(before));
   },
 );
 

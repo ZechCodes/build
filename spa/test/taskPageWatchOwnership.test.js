@@ -133,6 +133,45 @@ it("accepts a press on reopen with an orphaned page watch owner", async () => {
   expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(false);
 });
 
+it("settles a press from a second live tab while the first tab's RPC never answers", async () => {
+  const tails = new Map();
+  const request = vi.fn((key, work) => {
+    const next = (tails.get(key) || Promise.resolve()).then(work);
+    tails.set(key, next.catch(() => {}));
+    return next;
+  });
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  const first = await mountPage();
+  const firstPage = page;
+  try {
+    first.button().click();
+    await vi.waitFor(() => expect(first.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }));
+    vi.resetModules();
+    const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
+    const outsideTracker = await import("../src/core/trackerCache.js");
+    const root = document.createElement("div");
+    document.body.append(root);
+    const host = document.createElement("div");
+    root.attachShadow({ mode: "open" }).append(host);
+    const call = vi.fn((method) => method === "tasks.unwatch"
+      ? Promise.resolve({ task: { ...first.row, title: "From the second tab", watched: false } })
+      : new Promise(() => {}));
+    page = mountTaskPage(host, { ...scope, taskId, projectKey: `${deviceId}|${projectId}`, callRpc: call,
+      catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }) });
+    const button = () => host.querySelector(".rail-watch");
+    await vi.waitFor(() => expect(button()?.getAttribute("aria-pressed")).toBe("true"));
+    button().click();
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.unwatch", { task_id: taskId }));
+    await vi.waitFor(async () => expect((await outsideTracker.readTaskRecord(deviceId, projectId, taskId)).task)
+      .toMatchObject({ watched: false, title: "From the second tab" }));
+    expect(runtime.fence.taskMutationsPending(deviceId)).toBeGreaterThan(0);
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    firstPage.dispose();
+    delete navigator.locks;
+  }
+});
+
 it("returns watch cleanup to known zero and requests one covering page read", async () => {
   const mounted = await mountPage();
   const read = vi.spyOn(runtime.watch, "readTaskWatchState");

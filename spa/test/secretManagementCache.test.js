@@ -522,6 +522,29 @@ it("replaces a value in place while keeping the exact deadline and rejects a no-
   expect(snapshot.pending).toEqual({});
 });
 
+it("seals a replacement with the default transport codec before dispatch", async () => {
+  const held = row("sec_00000000-0000-4000-8000-000000000091");
+  const plaintext = "synthetic-default-sealer-input";
+  const call = vi.fn(async (method, params) => method === "secrets.inventory" ? page(params, [held])
+    : { status: "accepted", revision: 2, expires_at: held.expires_at });
+  const { cache } = await setup(call, {
+    deviceTransportPublicKey: () => "CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  });
+  await cache.refresh(project);
+
+  const intents = { ...editIntents, valueMode: "replace", expiry: { mode: "keep" } };
+  expect(await cache.applyEdit(project, held, intents, { takeValue: () => plaintext })).toBe("accepted");
+  const request = call.mock.calls.find(([method]) => method === "secrets.edit")?.[1];
+  const { mode, secret_id, value_mode, sealed_payload } = request ?? {};
+  expect({ mode, secret_id, value_mode }).toEqual({
+    mode: "apply", secret_id: held.secret_id, value_mode: "replace",
+  });
+  expect(typeof sealed_payload).toBe("string");
+  expect(sealed_payload.length).toBeGreaterThan(0);
+  expect(sealed_payload.includes(plaintext)).toBe(false);
+  expect(JSON.stringify(request).includes(plaintext)).toBe(false);
+});
+
 it.each([
   ["WebRTC conflict", () => carrierRefusal("WebRTC", "conflict")],
   ["HTTP conflict", () => carrierRefusal("HTTP", "conflict")],

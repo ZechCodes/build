@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { ApiError } from "../src/core/bridgeApi/index.js";
 import { cachedAddresses, cachedEntityIds, readCached, subscribeCache, wipeCache } from "../src/core/localCache.js";
 import { secretsChangedOn } from "../src/core/secretMetadataEvents.js";
 import { createSecretManagementCache, managementInventoryAddress } from "../src/core/secretManagementCache.js";
@@ -11,6 +12,11 @@ const movedAgent = { ...agent, owner_id: "new-owner" };
 const capabilities = { secrets: { management: true, environmentScope: true }, tasks: { secretAttachments: true } };
 const now = () => Math.floor(Date.now() / 1000);
 const deferred = () => Promise.withResolvers();
+const carrierRefusal = (transport, error_code, message = error_code) => Object.assign(new Error(message), {
+  bridgeRefusal: true, error_code, retryable: error_code === "busy", details: {},
+  ...(transport === "HTTP" ? { uncertain: false } : {}),
+});
+const lostReply = message => Object.assign(new Error(message), { uncertain: true });
 
 function row(secret_id, changes = {}) {
   return {
@@ -202,10 +208,10 @@ it("fences aborted navigation, retired owners, account switches and superseded g
   expect((await readCached(managementInventoryAddress("device", "account", project))).value.secrets[0].secret_id).toBe("held");
 });
 
-it("restarts once after the bridge refuses a stale continuation", async () => {
+it.each(["WebRTC", "HTTP"])("restarts once after a stale continuation refusal on %s", async transport => {
   const call = vi.fn()
     .mockImplementationOnce(async (_, query) => page(query, [row("abandoned-page")], { next: "old-basis" }))
-    .mockRejectedValueOnce(Object.assign(new Error("stale"), { code: "invalid_params" }))
+    .mockRejectedValueOnce(carrierRefusal(transport, "invalid_params", "stale cursor"))
     .mockImplementationOnce(async (_, query) => page(query, [row("current-page")]));
   const { cache } = await setup(call);
   await expect(cache.refresh(project)).resolves.toBe(true);
@@ -274,20 +280,20 @@ it("claims the same pending operation across tabs before adapter entry and aband
         abandoned.add(originalId);
         rows = [{ ...left, revision: 2 }, other];
       }
-      if (loseRecovery) throw new Error("lost recovery reply");
+      if (loseRecovery) throw lostReply("lost recovery reply");
       return { status: "abandoned", revision: 2 };
     }
-    if (params.secret_id === "other") throw new Error("lost other reply");
+    if (params.secret_id === "other") throw lostReply("lost other reply");
     if (params.expected_revision === 2) {
       expect(params.operation_id).not.toBe(originalId);
-      throw new Error("lost next edit reply");
+      throw lostReply("lost next edit reply");
     }
     originalId = params.operation_id;
     expect((await second.cache.read(project)).pending.held.operation_id).toBe(originalId);
     entered.resolve();
     await original.promise;
     expect(abandoned.has(originalId)).toBe(true);
-    throw Object.assign(new Error("edit_abandoned"), { code: "conflict", uncertain: false });
+    throw carrierRefusal("WebRTC", "conflict", "edit_abandoned");
   };
   const first = await setup(wire);
   const second = await setup(wire);
@@ -335,12 +341,12 @@ it("recovers one accepted edit after commit and reply loss while a newer claim s
       }
       return receipt;
     }
-    if (didCommit) throw new Error("second apply in flight");
+    if (didCommit) throw lostReply("second apply in flight");
     operation = params.operation_id;
     didCommit = true;
     current = { ...current, revision: 2, expires_at: null };
     await original.promise;
-    throw new Error("apply reply lost after commit");
+    throw lostReply("apply reply lost after commit");
   });
   const { cache } = await setup(call);
   await cache.refresh(project);
@@ -370,7 +376,7 @@ it.each(["removed", "retired"])("retains scope-safe unavailable until its source
   let rows = [held, other];
   const call = async (method, params) => {
     if (method === "secrets.inventory") return page(params, rows);
-    throw Object.assign(new Error("secret_unavailable"), { code: "unavailable", uncertain: false });
+    throw carrierRefusal("WebRTC", "unavailable", "secret_unavailable");
   };
   const first = (await setup(call)).cache;
   const second = (await setup(call)).cache;
@@ -409,7 +415,7 @@ it.each([true, false])("settles a task move with successor authorized = %s witho
       expect(params).not.toHaveProperty("sealed_payload");
       moved = true;
       await stale.promise;
-      throw new Error("lost move reply");
+      throw lostReply("lost move reply");
     }
     return { status: "accepted", revision: 2, expires_at: null,
       ...(authorized ? { successor: { secret_id: movedId, revision: 1, expires_at: task.expires_at } } : {}) };
@@ -458,7 +464,7 @@ it("dispatches a sealed replacement with exact Agent A and B tuples, and persist
     await opened.promise;
     const records = await Promise.all((await cachedAddresses({ deviceId: "device" })).map(readCached));
     for (const marker of Object.values(probe)) expect(JSON.stringify({ records, announcements })).not.toContain(marker);
-    reply.reject(Object.assign(new Error("secret_invalid"), { code: "invalid_params", uncertain: false }));
+    reply.reject(carrierRefusal("HTTP", "invalid_params", "secret_invalid"));
     expect(await pending).toBe("refused");
     expect((await cache.read(project)).pending).toEqual({});
     expect((await cache.read(project)).secrets).toEqual([held]);
@@ -514,4 +520,80 @@ it("replaces a value in place while keeping the exact deadline and rejects a no-
   const snapshot = await cache.read(project);
   expect(snapshot.secrets).toEqual([{ ...held, revision: 2 }]);
   expect(snapshot.pending).toEqual({});
+});
+
+it.each([
+  ["WebRTC conflict", () => carrierRefusal("WebRTC", "conflict")],
+  ["HTTP conflict", () => carrierRefusal("HTTP", "conflict")],
+  ["bridge busy", () => carrierRefusal("WebRTC", "busy")],
+  ["away before sending", () => new ApiError("unavailable")],
+  ["scope ended before sending", () => new ApiError("scope_ended")],
+  ["HTTP unsupported before sending", () => Object.assign(new Error("unsupported"), { error_code: "unsupported", uncertain: false })],
+  ["timeout during local admission", () => Object.assign(new Error("admission"), {
+    timedOut: true, deadline: "admission", uncertain: false, retryable: true,
+  })],
+])("settles a definitively unsent or refused apply after %s", async (_case, failure) => {
+  const held = row("held", { expires_at: now() + 300 });
+  const { cache } = await setup(async (method, params) => {
+    if (method === "secrets.inventory") return page(params, [held]);
+    throw await failure();
+  });
+  await cache.refresh(project);
+  expect(await cache.applyEdit(project, held, editIntents)).toBe("refused");
+  expect((await cache.read(project)).pending).toEqual({});
+});
+
+it("clears an unavailable outcome, fences an older pull, and refreshes the source before enabling edits again", async () => {
+  const original = row("held", { expires_at: now() + 300 });
+  const advanced = { ...original, revision: 3 };
+  const stale = deferred();
+  const refresh = deferred();
+  let state = "initial";
+  const wire = vi.fn(async (method, params) => {
+    if (method === "secrets.inventory") {
+      if (state === "stale") { await stale.promise; return page(params, [original]); }
+      if (state === "refresh") { await refresh.promise; return page(params, [advanced]); }
+      return page(params, [original]);
+    }
+    if (params.mode === "apply") throw lostReply("synthetic lost edit reply");
+    state = "refresh";
+    return { status: "outcome_unavailable", revision: 3 };
+  });
+  const { cache } = await setup(wire);
+  const other = (await setup(wire)).cache;
+  await cache.refresh(project);
+  expect(await cache.applyEdit(project, original, editIntents)).toBe("pending");
+  state = "stale";
+  const oldPull = other.refresh(project);
+  await vi.waitFor(() => expect(wire).toHaveBeenCalledTimes(3));
+  expect(await cache.recoverEdit(project, original)).toBe("outcome_unavailable");
+  expect(await other.read(project)).toMatchObject({ secrets: [], pending: {} });
+  stale.resolve();
+  expect(await oldPull).toBe(false);
+  expect(await ids(other, project)).toEqual([]);
+  refresh.resolve();
+  await vi.waitFor(async () => expect((await other.read(project)).secrets).toEqual([advanced]));
+});
+
+it("keeps the dispatch guard when a pending editor is closed before the carrier can send", async () => {
+  const held = row("held", { expires_at: now() + 300 });
+  const claimed = deferred();
+  const send = deferred();
+  let active = true;
+  const handedOff = vi.fn();
+  const { cache } = await setup(async (method, params, options) => {
+    if (method === "secrets.inventory") return page(params, [held]);
+    claimed.resolve();
+    await send.promise;
+    options.assertCurrent();
+    handedOff();
+  });
+  await cache.refresh(project);
+  const reply = cache.applyEdit(project, held, editIntents, { active: () => active });
+  await claimed.promise;
+  active = false;
+  send.resolve();
+  await reply;
+  expect(handedOff).not.toHaveBeenCalled();
+  expect((await cache.read(project)).pending).toEqual({});
 });

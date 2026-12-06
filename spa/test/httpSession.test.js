@@ -296,3 +296,23 @@ it.each([
   }
   session.close();
 });
+
+it("checks the sent HTTP reply independently of the dispatch guard", async () => {
+  const entered = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const { endpoint } = make({ request: vi.fn(() => { entered.resolve(); return response.promise; }) });
+  const session = await open(endpoint);
+  session.allowRefresh();
+  let editorOpen = true;
+  const assertReplyCurrent = vi.fn();
+  const request = session.rawCall("tasks.update", { task_id: "task" }, {
+    assertCurrent() { if (!editorOpen) throw new Error("editor closed"); },
+    assertReplyCurrent,
+  });
+  await entered.promise;
+  editorOpen = false;
+  response.resolve({ ok: true, result: { stored: true }, bridge_epoch: "epoch" });
+  await expect(request).resolves.toEqual({ stored: true });
+  expect(assertReplyCurrent).toHaveBeenCalledOnce();
+  session.close();
+});

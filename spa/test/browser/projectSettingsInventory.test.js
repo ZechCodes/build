@@ -419,7 +419,7 @@ it("blocks a duplicate submit in another browser tab and recovers the reloaded m
     await dialog(page).getByRole("button", { name: "Save changes" }).click();
     await page.waitForFunction(() => window.beginEdit);
     await expect.poll(() => dialog(other).getByRole("button", { name: "Save changes" }).isDisabled()).toBe(true);
-    await page.evaluate(() => window.loseEdit(new Error("synthetic reply loss")));
+    await page.evaluate(() => window.loseEdit(Object.assign(new Error("synthetic reply loss"), { uncertain: true })));
     await dialog(page).waitFor({ state: "detached" });
 
     await other.reload();
@@ -444,3 +444,55 @@ it("blocks a duplicate submit in another browser tab and recovers the reloaded m
     await other.close();
   });
 }, 50_000);
+
+it.each(["WebRTC", "HTTP"])("keeps the refusal alert after the pending snapshot settles on %s", async transport => {
+  await session.withPage(async ({ page, basePath }) => {
+    const available = { ...userGrant, expires_at: 1800007200 };
+    await openInventory(page, basePath, [available], false);
+    await greetForActions(page, []);
+    await page.evaluate(transport => {
+      window.inventoryEdit = () => new Promise((_resolve, reject) => {
+        window.refuseEdit = () => reject(Object.assign(new Error("secret_conflict"), {
+          bridgeRefusal: true, error_code: "conflict", retryable: false, details: {},
+          ...(transport === "HTTP" ? { uncertain: false } : {}),
+        }));
+      });
+    }, transport);
+    const grant = row(page, available.secret_id);
+    const edit = page.locator("[data-settings-overlay]").getByRole("dialog");
+    await grant.getByRole("button", { name: "Edit", exact: true }).click();
+    await edit.getByLabel("Expiry", { exact: true }).selectOption("none");
+    await edit.getByRole("button", { name: "Save changes" }).click();
+    await grant.getByText("Edit pending", { exact: true }).waitFor({ state: "attached" });
+    await page.evaluate(() => window.refuseEdit());
+    await expect.poll(() => grant.getByText("Edit pending", { exact: true }).count()).toBe(0);
+    await expect.poll(() => edit.getByRole("button", { name: "Save changes" }).isEnabled()).toBe(true);
+    expect(await edit.getByRole("alert").textContent()).toBe("The device refused the edit. Check the current grant and try again.");
+  });
+}, 30_000);
+
+it.each(["cancel", "navigate"])("settles an accepted edit after the editor is closed by %s", async action => {
+  await session.withPage(async ({ page, basePath }) => {
+    const available = { ...userGrant, expires_at: 1800007200 };
+    await openInventory(page, basePath, [available], false);
+    await greetForActions(page, []);
+    await page.evaluate(() => {
+      window.inventoryEdit = () => new Promise(resolve => {
+        window.acceptEdit = () => resolve({ status: "accepted", revision: 2, expires_at: null });
+      });
+    });
+    const grant = row(page, available.secret_id);
+    const edit = page.locator("[data-settings-overlay]").getByRole("dialog");
+    await grant.getByRole("button", { name: "Edit", exact: true }).click();
+    await edit.getByLabel("Expiry", { exact: true }).selectOption("none");
+    await edit.getByRole("button", { name: "Save changes" }).click();
+    await page.waitForFunction(() => window.acceptEdit);
+    if (action === "cancel") await edit.getByRole("button", { name: "Cancel" }).click();
+    else await page.evaluate(() => { window.location.hash = "#/device/flow-device/project/p/settings/general"; });
+    await edit.waitFor({ state: "detached" });
+    await page.evaluate(() => window.acceptEdit());
+    if (action === "navigate") await page.evaluate(() => { window.location.hash = "#/device/flow-device/project/p/settings/secrets"; });
+    await expect.poll(() => grant.getByText("No expiry", { exact: true }).count()).toBe(1);
+    expect(await grant.getByText("Edit pending", { exact: true }).count()).toBe(0);
+  });
+}, 30_000);

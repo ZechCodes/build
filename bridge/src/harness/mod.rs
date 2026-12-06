@@ -72,6 +72,9 @@ pub use session::{
     TurnContext, TurnReceiptSnapshot, TurnReceiptSupport,
 };
 
+/// Time to drain a provider's pipes after its process exits.
+const PROCESS_PIPE_DRAIN_GRACE: Duration = Duration::from_secs(5);
+
 /// How long a real harness TUI must stop painting before its input is live.
 ///
 /// Startup is a burst with GAPS in it, so the window has to outlast the largest

@@ -352,7 +352,7 @@ const sourceFingerprintParts = {
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
-  "app.js": ["9bb68a51", "15c5d154", "684516e6", "26b8aeb6", "b13d6d12", "7cb0b468", "960b90e7", "380292fc"],
+  "app.js": ["f2db6569", "d27e77b2", "153c82b8", "6d2a43ed", "9aa88d22", "e979eac1", "2ca3830b", "3309b088"],
   "appState.js": ["7133f08b", "ca8bfbc3", "d77d2960", "e6ce182d", "ecb4a898", "6dbd0056", "dfd70020", "b077675b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
@@ -367,7 +367,7 @@ const sourceFingerprintParts = {
   // #1111: consume the settings secret intent after the initial stand; RPC dispatch unchanged.
   // #1111: skip environment-secret observation without a metadata service; RPC dispatch unchanged.
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
-  "core/agentRail.js": ["9f4629ff", "c91f2a37", "1f0a8080", "1ebcd338", "c32b28dc", "4ed4cee6", "468b6d81", "1fe599a1"],
+  "core/agentRail.js": ["938da890", "09cb19a3", "c3838b9f", "04605164", "4bc95481", "948e17e2", "e78cf815", "afd789fa"],
   "core/agentRailContext.js": ["e175542d", "376171c6", "e04b61df", "847af2cf", "a3a2c56e", "8fbeb913", "9593b4cb", "50809f5c"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["546cf5aa", "3a478c63", "4a0f02f5", "4eafcae5", "53a5ffd3", "3ad4f563", "c075aa93", "dcbbef9d"],
@@ -497,7 +497,7 @@ const sourceFingerprintParts = {
   "core/sessionRpc.js": ["30466422", "6546ae96", "1ca5abaa", "f478042d", "5762850a", "160eca35", "02ef36d9", "6d72298c"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
-  "core/shell.js": ["7bd6f013", "e5ab2446", "222d6456", "0a18993d", "9e1b9e6a", "84fdc467", "3112311d", "ff21d5e3"],
+  "core/shell.js": ["cd4936da", "a131bed7", "d4339338", "ffbccdbc", "3ee5eb57", "7ddf8b87", "f3cae6c8", "e0b1adb3"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   "core/sqlReadCredits.js": ["59e77539", "8ffdcb77", "d9613d84", "8912206c", "ae692d89", "4ac33e1d", "1344f4fd", "564a74b5"],

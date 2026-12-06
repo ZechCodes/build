@@ -645,3 +645,110 @@ it("replaces the chooser URL with the worker created by the form", async () => {
     await expectRailFace(page, created);
   }, { width: 1400, height: 800 });
 }, 30_000);
+
+async function enterSettings(page) {
+  await page.getByRole("button", { name: "Project settings", exact: true }).click();
+  await page.locator("[data-settings-return]").waitFor();
+}
+
+async function leaveSettings(page) {
+  await page.locator("[data-settings-return]").click();
+  await page.locator("#project-pane.project-files-page").waitFor();
+}
+
+it.each([
+  ["Add agent", linkedFiles, addBubble],
+  ["Chat overview", linkedFiles, overviewBubble],
+  ["a direct new-agent link", newAgentFiles, null],
+  ["a grants panel that was closed", linkedFiles, "grants"],
+  ["a plain agent link", linkedFiles, null],
+])("keeps a worker chosen inside Settings after entering from %s", async (start, hash, preparation) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash, snapshots: [[scope(pin), [pinGrant]]] });
+    if (preparation === "grants") {
+      await trigger(page).click();
+      await byId(page, pinGrant.secret_id).waitFor();
+      await panel(page).getByRole("button", { name: "Back to chat" }).click();
+      await trigger(page).waitFor();
+    } else if (preparation) await page.locator(preparation).click();
+
+    await enterSettings(page);
+    await page.locator(workerFace.bubble).click();
+    await page.locator(".rail-who-name").getByText(workerFace.title, { exact: true }).waitFor();
+    await leaveSettings(page);
+    if (start === "a plain agent link") {
+      await page.locator(`${workerFace.bubble}.active`).waitFor();
+      await page.locator(".rail-who-name").getByText(workerFace.title, { exact: true }).waitFor();
+    } else await expectRailFace(page, workerFace);
+  }, { width: 1400, height: 800 });
+}, 30_000);
+
+it.each([
+  ["Add agent", addBubble, { bubble: addBubble, title: "New agent", newAgent: true }],
+  ["Chat overview", overviewBubble, { bubble: overviewBubble, title: "Agents", view: "overview" }],
+])("keeps %s chosen inside Settings when returning to Files", async (_name, button, face) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash: linkedFiles });
+    await enterSettings(page);
+    await page.locator(button).click();
+    await page.locator(`${button}.active`).waitFor();
+    await leaveSettings(page);
+    await expectRailFace(page, face);
+  }, { width: 1400, height: 800 });
+}, 30_000);
+
+it("keeps the worker created inside Settings when returning to Files", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash: newAgentFiles });
+    await greetWithHeldInventory(page);
+    await enterSettings(page);
+    await page.locator('.rail-harness-picker [data-provider="codex"]').click();
+    await page.locator("[data-new-agent-name]").fill("Settings worker");
+    await page.locator(".thread-composer textarea").fill("Test the worker");
+    await page.locator(".composer-send").click();
+    await page.waitForFunction(() => window.__flowCalls.some(call =>
+      call.method === "thread.post" && call.params.agent_id === "project-created"));
+    await leaveSettings(page);
+    await expectRailFace(page, { bubble: '[data-agent="project-created"]', title: "Settings worker", agent: "project-created" });
+  }, { width: 1400, height: 800 });
+}, 30_000);
+
+it.each([false, true])("keeps the grants state chosen inside Settings (closed %s)", async close => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash: newAgentFiles, snapshots: [[scope(pin), [pinGrant]]] });
+    await enterSettings(page);
+    await page.locator(coordinatorFace.bubble).click();
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+    if (close) {
+      await panel(page).getByRole("button", { name: "Back to chat" }).click();
+      await trigger(page).waitFor();
+    }
+    await leaveSettings(page);
+    await expectRailFace(page, close ? coordinatorFace : grantsFace);
+  }, { width: 1400, height: 800 });
+}, 30_000);
+
+it("restores an explicitly linked Settings rail state on Back and Forward before returning", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash: linkedFiles });
+    await enterSettings(page);
+    await page.locator(workerFace.bubble).click();
+    await expectRailFace(page, workerFace);
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Sources", exact: true }).click();
+    await page.getByRole("heading", { name: "Sources", level: 1 }).waitFor();
+    await expectRailFace(page, workerFace);
+    await page.locator(overviewBubble).click();
+    const overview = { bubble: overviewBubble, title: "Agents", view: "overview" };
+    await expectRailFace(page, overview);
+
+    await page.evaluate(() => history.back());
+    await expectRailFace(page, workerFace);
+    await page.evaluate(() => history.forward());
+    await expectRailFace(page, overview);
+    await page.evaluate(() => history.back());
+    await expectRailFace(page, workerFace);
+    await leaveSettings(page);
+    await expectRailFace(page, workerFace);
+  }, { width: 1400, height: 800 });
+}, 30_000);

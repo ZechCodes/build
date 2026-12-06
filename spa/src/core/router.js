@@ -483,6 +483,18 @@ const railAgentPairs = (route) => [
   ["agentView", chatViewOf(route)],
 ];
 
+export function hashWithChatPlace(hash, place) {
+  const [path, query] = hash.split("?");
+  const params = new URLSearchParams(query);
+  for (const [key, value] of railAgentPairs(place)) {
+    if (value) params.set(key, value);
+    else params.delete(key);
+  }
+  return params.size ? `${path}?${params}` : path;
+}
+
+export const hasChatPlace = route => Boolean(route.agent || route.agentView || route.newAgent);
+
 export const chatPlaceOf = ({ agent, agentView, newAgent }) => ({ agent, agentView, newAgent });
 
 function sameChatPage(left, right) {

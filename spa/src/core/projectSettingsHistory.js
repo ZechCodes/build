@@ -1,3 +1,5 @@
+import { randomToken } from "./idbRecords.js";
+import { chatPlaceOf, hasChatPlace, hashWithChatPlace, routeFromHash } from "./router.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
 
 export const sameProjectSettings = (a, b) => isProjectSettings(a) && isProjectSettings(b)
@@ -7,6 +9,7 @@ const opening = () => history.state?.projectSettings;
 const callerSteps = settings => settings?.callerSteps ?? (settings?.fromIndex ? 2 : 1);
 const indexSteps = settings => settings.indexSteps ?? 1;
 const RAIL_COG = "#dir-rail [data-rail-settings]";
+let returnRailChoice = null;
 
 // Advance from the index to one detail entry. Switching details replaces that
 // entry, so Back visits the index once before returning to the opening caller.
@@ -47,14 +50,43 @@ function pushOpening(hash, trigger, backgroundHash) {
   const origin = location.hash;
   // Back reaches this entry before the caller is remounted. Remember both its
   // trigger and the page underneath an Account or Device settings panel.
-  const projectSettingsReturn = { id: trigger?.id, railCog: trigger?.matches(RAIL_COG), backgroundHash };
+  const entryId = randomToken();
+  const projectSettingsReturn = { id: trigger?.id, railCog: trigger?.matches(RAIL_COG), backgroundHash, entryId };
+  returnRailChoice = null;
   history.replaceState({ ...history.state, projectSettingsReturn }, "");
-  history.pushState({ projectSettings: { origin } }, "", hash);
+  history.pushState({ projectSettings: { origin, entryId } }, "", hash);
 }
 
 export const projectSettingsReturn = () => history.state?.projectSettingsReturn;
 
 export const projectSettingsOrigin = () => opening()?.origin ?? null;
+
+function sameProjectRailCaller(settings, caller) {
+  return (caller.name === "project" || caller.name === "trackerTask") && !isProjectSettings(caller)
+    && settings.deviceId === caller.deviceId && settings.projectId === caller.projectId;
+}
+
+export function rememberProjectSettingsRail(route, { fromHistory = false } = {}) {
+  if (!isProjectSettings(route)) {
+    returnRailChoice = null;
+    return;
+  }
+  if (fromHistory && !hasChatPlace(route)) return;
+  const settings = opening();
+  if (!settings?.entryId || !sameProjectRailCaller(route, routeFromHash(settings.origin))) return;
+  returnRailChoice = { entryId: settings.entryId, place: chatPlaceOf(route) };
+}
+
+// Only the entry that opened this Settings visit inherits its live rail
+// choice. Other history entries keep the selections encoded in their URLs.
+export function restoreProjectSettingsRail(previous, route) {
+  if (!isProjectSettings(previous) || sameProjectSettings(previous, route)) return route;
+  const choice = returnRailChoice;
+  returnRailChoice = null;
+  if (!choice || choice.entryId !== projectSettingsReturn()?.entryId || !sameProjectRailCaller(previous, route)) return route;
+  history.replaceState(history.state, "", hashWithChatPlace(location.hash, choice.place));
+  return { ...route, ...choice.place };
+}
 
 export function leaveProjectSettings() {
   if (projectSettingsOrigin() === null) return false;

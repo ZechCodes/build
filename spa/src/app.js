@@ -31,8 +31,8 @@ import { isProjectSettings } from "./core/projectSettingsRoute.js";
 import { routeProjectKey } from "./core/deviceKey.js";
 import {
   focusProjectSettingsHeading, focusProjectSettingsSection, restoreProjectSettingsTrigger,
-  leaveProjectSettings, projectSettingsOrigin, projectSettingsReturn, sameProjectSettings,
-  stateForSettingsSubview, writeProjectSettingsHistory,
+  leaveProjectSettings, projectSettingsOrigin, projectSettingsReturn, rememberProjectSettingsRail,
+  restoreProjectSettingsRail, sameProjectSettings, stateForSettingsSubview, writeProjectSettingsHistory,
 } from "./core/projectSettingsHistory.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
 export { App } from "./appState.js";
@@ -174,6 +174,7 @@ function applyRoute(route, { newEntry = false, automaticReviewOpening = false, t
     acceptProjectSettings(previous, route, hash, trigger);
     return;
   }
+  rememberProjectSettingsRail(route);
   // Promotion from a workspace task to its default review keeps the current
   // entry a plain visit. A copied URL carries only the saved review target.
   if (automaticReviewOpening) {
@@ -204,6 +205,7 @@ function rememberSettingsBackground(previous, next) {
 function acceptProjectSettings(previous, route, hash, trigger) {
   const backgroundHash = isSettingsRoute(previous) ? hashFromRoute(settingsReturnRoute) : undefined;
   writeProjectSettingsHistory(previous, route, hash, { trigger, backgroundHash });
+  if (sameProjectSettings(previous, route)) rememberProjectSettingsRail(route, { fromHistory: true });
   rememberChatHistory(route);
   acceptedHash = null;
   const standing = App.route;
@@ -278,6 +280,7 @@ function updateChatPlace(place) {
 function acceptChatSubview(place) {
   updateChatPlace(place);
   rememberChatHistory(App.route);
+  rememberProjectSettingsRail(App.route);
   if (!App.gated) standChatSubview(App.route);
 }
 
@@ -308,6 +311,7 @@ export function replaceChatSelection(place) {
   updateChatPlace(chatPlaceOf(place));
   history.replaceState(history.state, "", hashFromRoute(App.route));
   rememberChatHistory(App.route);
+  rememberProjectSettingsRail(App.route);
   recordChatRoute(App.route);
 }
 
@@ -357,8 +361,9 @@ function readRoute() {
     history.replaceState(null, "", hash);
   }
   const requested = routeFromHash(hash);
-  const route = survivingRoute(requested);
-  if (route !== requested) history.replaceState(null, "", hashFromRoute(route));
+  const surviving = survivingRoute(requested);
+  if (surviving !== requested) history.replaceState(null, "", hashFromRoute(surviving));
+  const route = restoreProjectSettingsRail(App.route, surviving);
   const settings = route.name === "resolve" ? route.route : route;
   if (isProjectSettings(settings) && settings.section) {
     const canonical = hashFromRoute(settings);
@@ -366,6 +371,7 @@ function readRoute() {
   }
   if (route.term) markConsoleTerminal(route.term);
   rememberChatHistory(route);
+  rememberProjectSettingsRail(route, { fromHistory: true });
   return route;
 }
 

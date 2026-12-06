@@ -1,3 +1,4 @@
+import { isProjectSettings } from "./projectSettingsRoute.js";
 import { watchSecretEnvironment } from "./secretEnvironmentContext.js";
 import { agentIsRunning } from "./agentRunning.js";
 // The agent rail: the conversation surface for whatever the view area is
@@ -111,7 +112,7 @@ import { createSecretComposer, secretComposerAvailable } from "./secretComposer.
 import { createSecretMetadataBinding } from "./secretMetadataBinding.js";
 import { createChatSecretGrants, effectiveGrantRecipient } from "./chatSecretGrants.js";
 import { createAgentRailContext } from "./agentRailContext.js";
-import { hashFromRoute, routeFromHash, sameChatHost, supportsChatAgentRoute } from "./router.js";
+import { hashFromRoute, hasChatPlace, routeFromHash, sameChatHost, supportsChatAgentRoute } from "./router.js";
 import { notifyThreadReaders, registerSyncThread, syncPaneShown, threadReaderIsHere } from "./syncVisibleScopes.js";
 import { lazyViewReadsEnabled } from "./scopedSyncRuntime.js";
 import { createRailWorkItem } from "./railWorkItem.js";
@@ -4359,7 +4360,8 @@ function mountRailOnContext(host, context, swap) {
 
   const replaceLinkedRailSelection = place => {
     if (!standing() || !grantsRouteIsCurrent()) return;
-    if (!(App.route.agent || App.route.agentView || App.route.newAgent)) return;
+    const route = App.route;
+    if (!hasChatPlace(route) && !isProjectSettings(route)) return;
     grantsAgentId = null;
     wantedAgentId = null;
     chatSecretGrants.close();

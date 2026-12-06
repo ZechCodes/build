@@ -30,7 +30,7 @@ import { createAgentSelection } from "./agentSelection.js";
 import { surfaceContext } from "./surfaceContext.js";
 import { canAnswer, onDeviceStateChanged, whenGreeted } from "./deviceContexts.js";
 import { deviceKey } from "./deviceKey.js";
-import { hashFromRoute, routeFromHash, sameChatHost } from "./router.js";
+import { hashFromRoute, hasChatPlace, routeFromHash, sameChatHost } from "./router.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
 import { notifyError } from "./notify.js";
 import { readCached, subscribeCache } from "./localCache.js";
@@ -226,8 +226,9 @@ function keepCurrentChat(route, parts, context, key, { fromNotification, secretI
 function reconcileStandingRail(parts, context, reopen) {
   // An explicit link can name another agent on the same host. Other
   // navigations dismiss a grant view with the rest of the chat panel.
-  if (reopen || parts.rail.agentView || parts.rail.addingAgent) standRail(parts, context);
-  else live.rail?.setAgentView?.();
+  const linked = parts.rail.agentView || parts.rail.addingAgent;
+  if (reopen || (linked && !live.rail?.setAgentView?.(parts.rail))) standRail(parts, context);
+  else if (!linked) live.rail?.setAgentView?.();
 }
 
 function keepChatSubview(route, rail) {
@@ -242,7 +243,7 @@ const sameStanding = (context, key) => Boolean(key && live?.key === key && live.
 function reopenAgentOnStand(route, fromNotification, context, key) {
   // An unqualified settings URL inside this project keeps its conversation.
   // Back to the linked agent then has no reason to rebuild the composer.
-  if (isProjectSettings(route) && !route.agent && !fromNotification && sameStanding(context, key)) return false;
+  if (isProjectSettings(route) && !hasChatPlace(route) && !fromNotification && sameStanding(context, key)) return false;
   return linkReopensAgent(route, fromNotification);
 }
 

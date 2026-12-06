@@ -151,7 +151,7 @@ function wireFrame(host, route, state, rename, openEnvironment) {
     if (control.matches("[data-settings-environment]")) {
       openEnvironment(projectOf(state).environment_id, control);
     }
-    followSettingsReturn(event, control, route);
+    followSettingsLink(event, control, route);
   });
 }
 
@@ -168,8 +168,17 @@ function openSettingsEnvironment(host, route, context, environmentId, trigger, o
   });
 }
 
-function followSettingsReturn(event, control, route) {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+const isPlainClick = event => event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+
+function followSettingsLink(event, control, route) {
+  if (!isPlainClick(event)) return;
+  const section = control.dataset.settingsSection;
+  if (section) {
+    event.preventDefault();
+    const { agentView } = App.route;
+    void go({ ...App.route, section, agentView: agentView === "secrets" ? undefined : agentView });
+    return;
+  }
   if (control.matches("[data-settings-return]") && leaveProjectSettings()) event.preventDefault();
   if (!control.matches("[data-settings-index]")) return;
   event.preventDefault();

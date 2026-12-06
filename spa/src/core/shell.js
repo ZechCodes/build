@@ -202,11 +202,12 @@ export function standShell(route) {
   return live.selection;
 }
 
-/** The neighboring page is already standing. Keep its selected chat when
- * only the rail's subview changed, even after an in-place file or tab move. */
+/** Restore a chat history entry while keeping the neighboring page mounted. */
 export function standChatSubview(route) {
   const parts = shellPartsForRoute(route);
-  if (!canKeepChatSubview(parts)) return standShell(route);
+  const { context, key } = shellStanding(route, parts);
+  if (agentAsked || !sameStanding(context, key)) return standShell(route);
+  if (!live.rail?.setAgentView?.(parts.rail)) standRail(parts, context);
   recordChatRoute(route);
   return live.selection;
 }
@@ -214,11 +215,6 @@ export function standChatSubview(route) {
 export function recordChatRoute(route) {
   stoodAgent = route.agent || null;
   stoodAt = hashFromRoute(route);
-}
-
-function canKeepChatSubview(parts) {
-  if (agentAsked || !parts || parts.key !== live?.key) return false;
-  return live.rail?.setAgentView?.(parts.rail.agentView, parts.rail.openAgentId);
 }
 
 function keepCurrentChat(route, parts, context, key, { fromNotification, secretIntent }) {
@@ -230,7 +226,7 @@ function keepCurrentChat(route, parts, context, key, { fromNotification, secretI
 function reconcileStandingRail(parts, context, reopen) {
   // An explicit link can name another agent on the same host. Other
   // navigations dismiss a grant view with the rest of the chat panel.
-  if (reopen || parts.rail.agentView) standRail(parts, context);
+  if (reopen || parts.rail.agentView || parts.rail.addingAgent) standRail(parts, context);
   else live.rail?.setAgentView?.();
 }
 
@@ -238,7 +234,7 @@ function keepChatSubview(route, rail) {
   if (!stoodAt || !live.rail) return false;
   const previous = routeFromHash(stoodAt);
   if (!(route.agentView || previous.agentView) || !sameChatHost(previous, route)) return false;
-  return live.rail.setAgentView?.(rail.agentView, rail.openAgentId || previous.agent);
+  return live.rail.setAgentView?.(rail);
 }
 
 const sameStanding = (context, key) => Boolean(key && live?.key === key && live.context === context);

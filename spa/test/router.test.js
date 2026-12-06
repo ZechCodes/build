@@ -693,6 +693,19 @@ describe("the conversation a URL names", () => {
     }
   });
 
+  it("round-trips a closed named chat and chat overview", () => {
+    const cases = [
+      ["#/device/d1/project/p?agent=ag-1&agentView=closed", { agent: "ag-1", agentView: "closed" }],
+      ["#/device/d1/project/p/workspace/ws/changes?agentView=overview", { agentView: "overview" }],
+    ];
+    for (const [hash, selection] of cases) {
+      const route = routeFromHash(hash);
+      expect(route).toMatchObject(selection);
+      expect(hashFromRoute(route)).toBe(hash);
+    }
+    expect(routeFromHash("#/device/d1/project/p?agentView=closed").agentView).toBeUndefined();
+  });
+
   it("ignores grants without a named agent or outside a conversation host", () => {
     for (const hash of [
       "#/device/d1/project/p?agentView=secrets",

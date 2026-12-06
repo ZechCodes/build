@@ -267,11 +267,18 @@ export const supportsChatAgentRoute = route => AGENT_SURFACES.has(route.name);
 // and the subset a workspace's agents hold (#29).
 const TASKS_SURFACES = new Set(["project", "workspace"]);
 
-/// The agent a URL names, or null for one that names none.
+const NAMED_CHAT_VIEWS = new Set(["secrets", "closed"]);
+const chatViewOf = ({ agent, agentView }) => agent
+  ? (NAMED_CHAT_VIEWS.has(agentView) ? agentView : undefined)
+  : (agentView === "overview" ? agentView : undefined);
+
+/// The selection and visibility a URL names for the rail.
 function railAgent(query) {
   const params = new URLSearchParams(query || "");
   const agent = params.get("agent");
-  if (agent) return { agent, ...(params.get("agentView") === "secrets" ? { agentView: "secrets" } : {}) };
+  const agentView = chatViewOf({ agent, agentView: params.get("agentView") });
+  if (agentView) return { ...(agent ? { agent } : {}), agentView };
+  if (agent) return { agent };
   return params.get("newAgent") === "1" ? { newAgent: true } : null;
 }
 
@@ -473,7 +480,7 @@ const tabPlacePairs = (route, tab) =>
 /// The conversation the rail is standing on, where the route names one.
 const railAgentPairs = (route) => [
   ["agent", route.agent || ""], ["newAgent", route.newAgent ? "1" : ""],
-  ["agentView", route.agent && route.agentView === "secrets" ? "secrets" : ""],
+  ["agentView", chatViewOf(route)],
 ];
 
 export const chatPlaceOf = ({ agent, agentView, newAgent }) => ({ agent, agentView, newAgent });

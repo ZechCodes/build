@@ -884,7 +884,7 @@ export function mountAgentRail(host, context) {
     toProject: (entityId, openAgentId = null, agentView) => {
       known = { ...known, entityId };
       stand(projectSide(openAgentId), workItemContext(context, known),
-        { panelOpen: true, selectedKind: "agent", agentView });
+        { panelOpen: agentView !== "closed", selectedKind: "agent", agentView });
     },
     toWorkItem: (openAgentId, { adding = false } = {}) => {
       stand(workItemContext(context, known, { openAgentId, addingAgent: adding }), projectSide(),
@@ -916,8 +916,8 @@ export function mountAgentRail(host, context) {
         alongside: context.kind === "workspace" ? workItemContext(context, known) : null }, swap);
       return true;
     },
-    setAgentView(view, agentId) {
-      return live?.setAgentView(view, agentId);
+    setAgentView(next) {
+      return live?.setAgentView(next);
     },
     collapse() {
       live?.collapse();
@@ -1011,14 +1011,17 @@ const openingAgentId = (context, railView, agents) => {
 const reopenedBeforeAgentsKnown = (context, agents, selectedId) =>
   !context.openAgentId && !agents.length && !!selectedId;
 
+function linkedChatSelection({ openAgentId, addingAgent, agentView }) {
+  if (openAgentId) return { kind: "agent", agentId: openAgentId };
+  if (addingAgent) return { kind: "add" };
+  return agentView === "overview" ? { kind: "overview" } : null;
+}
+
 /** Which of the rail's one selection this mount opens on (#148): what a swap
  *  pressed, the `+` or the agent a URL named, else the one this page was left
  *  on — an open overview included, so a remount never trades it for a chat. */
-const openingKind = (context, pageView) => {
-  if (context.selectedKind) return context.selectedKind;
-  if (context.addingAgent === true) return "add";
-  return context.openAgentId ? "agent" : pageView.selectedKind();
-};
+const openingKind = (context, pageView) =>
+  context.selectedKind || linkedChatSelection(context)?.kind || pageView.selectedKind();
 
 /** Whether the panel comes up on screen.
  *
@@ -1029,8 +1032,8 @@ const openingKind = (context, pageView) => {
  *  conversations changing places in the same panel — is handed the panel it is
  *  taking over instead: the card was already out, and a re-mount is not a
  *  reason to put it away. */
-const panelStartsOut = (context, pinned) =>
-  context.panelOpen ?? (pinned || context.autofocusComposer === true || !!context.openAgentId || context.addingAgent === true);
+const panelStartsOut = (context, pinned) => context.agentView !== "closed"
+  && (context.panelOpen ?? (pinned || context.autofocusComposer === true || Boolean(linkedChatSelection(context))));
 
 /** The verb that watches a conversation; its opposite unwatches it. */
 const WATCH_VERB = "conversation.watch";
@@ -2022,7 +2025,7 @@ function mountRailOnContext(host, context, swap) {
     const wanted = wantedAgentId;
     wantedAgentId = null;
     if (agentOf(wanted) || !alongsideEntity.agents.some((agent) => agent.id === wanted)) return;
-    swap.toProject(projectOwner, wanted, wanted === grantsAgentId ? "secrets" : undefined);
+    swap.toProject(projectOwner, wanted, context.agentView);
   };
 
   /// The project's own page, on the machine this rail is mounted on.
@@ -2359,8 +2362,9 @@ function mountRailOnContext(host, context, swap) {
   };
 
   /** Collapse the live panel without changing its docked/card preference. */
-  const closePanel = ({ restoreFocus = false } = {}) => {
+  const closePanel = ({ restoreFocus = false, recordDismissal = false } = {}) => {
     if (!panelVisible) return;
+    if (recordDismissal && grantsAreShown()) leaveGrantsForSelection({ agent: selectedId, agentView: "closed" });
     leaveUnreadMarker();
     const trigger = activeBubble();
     closeSurfaceMenu?.();
@@ -2378,9 +2382,9 @@ function mountRailOnContext(host, context, swap) {
 
   /** Outside press, Escape and navigation put an unpinned card away without
    * changing the remembered pin preference. */
-  const dismissPopover = ({ restoreFocus = false } = {}) => {
+  const dismissPopover = ({ restoreFocus = false, recordDismissal = false } = {}) => {
     if (pinned || !panelVisible) return;
-    closePanel({ restoreFocus });
+    closePanel({ restoreFocus, recordDismissal });
   };
 
   // Native hash navigation reaches this listener before the shell finishes
@@ -2396,13 +2400,13 @@ function mountRailOnContext(host, context, swap) {
 
   const dismissOnEscape = (event) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
-    dismissPopover({ restoreFocus: true });
+    dismissPopover({ restoreFocus: true, recordDismissal: true });
   };
 
   const dismissOnOutsidePointer = (event) => {
     if (pinned || !panelVisible || host.contains(event.target)) return;
     if (event.target.closest?.(".confirm-popover, #confirm-scrim")) return;
-    dismissPopover();
+    dismissPopover({ recordDismissal: true });
   };
 
   const shownPanelMode = () => (!agentInFocus() || !agentHasTerminal(agentInFocus()) ? "chat" : mode);
@@ -4352,14 +4356,27 @@ function mountRailOnContext(host, context, swap) {
   const isSelected = ({ kind, agentId }) =>
     kind === selectedKind && (kind !== "agent" || agentId === selectedId);
 
-  const leaveGrantsForSelection = (kind, agentId) => {
+  const leaveGrantsForSelection = place => {
     grantsAgentId = null;
+    wantedAgentId = null;
     chatSecretGrants.close();
-    if (App.route.agentView) replaceChatSelection({
-      agent: kind === "agent" ? agentId || undefined : undefined,
-      newAgent: kind === "add" || undefined,
-    });
+    if (grantsRouteIsCurrent() && App.route.agentView) {
+      context.agentView = place.agentView;
+      replaceChatSelection(place);
+    }
   };
+
+  function chatPlaceForSelection(kind, agentId) {
+    if (kind === "add") return { newAgent: true };
+    if (kind === "overview") return { agentView: "overview" };
+    return { agent: agentId || undefined };
+  }
+
+  function agentNamedByBubble(type, agentId) {
+    if (type !== "project") return agentId;
+    if (onProjectAgentRail) return selectedId;
+    return projectPin(alongsideEntity.agents, alongsideEntity.pinnedAgentId)?.id;
+  }
 
   /** Every bubble toggles the same way (#148): pressing the selected one puts
    *  the panel away, or brings it back on the same selection, whichever way it
@@ -4367,17 +4384,20 @@ function mountRailOnContext(host, context, swap) {
   const pressBubble = (type, agentId) => {
     const swapping = swapForPress(type, agentId);
     const pressed = pressedSelection(type, agentId);
-    if (grantsAgentId && (swapping || !isSelected(pressed))) leaveGrantsForSelection(pressed.kind, agentId);
+    if (App.route.agentView && (swapping || !isSelected(pressed))) {
+      leaveGrantsForSelection(chatPlaceForSelection(pressed.kind, agentNamedByBubble(type, agentId)));
+    }
     if (swapping) {
       swapping();
       return;
     }
     if (!isSelected(pressed)) select(pressed);
-    else if (panelOut()) closePanel({ restoreFocus: true });
+    else if (panelOut()) closePanel({ restoreFocus: true, recordDismissal: true });
     else reopenPanel();
   };
 
   const reopenPanel = () => {
+    if (App.route.agentView === "closed" && App.route.agent === selectedId && grantsRouteIsCurrent()) setChatAgentView(selectedId);
     if (selectedKind === "agent" && lazyViewReadsEnabled(context.deviceId)) conversationOpening += 1;
     showPanel();
   };
@@ -4696,7 +4716,7 @@ function mountRailOnContext(host, context, swap) {
     pageView.chooseKind(selectedKind);
     fromWorkspace = context.fromWorkspace;
     composerViewingContext.retarget(fromWorkspace);
-    panelVisible = true;
+    panelVisible = next.agentView !== "closed";
     unwatchAlongsideRow?.();
     unwatchAlongsideRow = null;
     watchedAlongsideId = undefined;
@@ -4711,22 +4731,27 @@ function mountRailOnContext(host, context, swap) {
     overview.refresh();
   };
 
+  function applyLinkedChatView(next, selection) {
+    const hadGrants = grantsAgentId;
+    context.agentView = next.agentView;
+    grantsAgentId = linkedGrantsAgent(next);
+    if (next.agentView === "closed") {
+      closePanel();
+      return;
+    }
+    if (grantsAgentId) mode = "chat";
+    if (selection) showPanel();
+    if (hadGrants || grantsAgentId) paint();
+    else if (panelOut() && host.querySelector("#rail-panel")) syncChatSecretGrants();
+  }
+
   return {
     canRetarget,
     retarget,
-    setAgentView(view, agentId) {
-      if (!standing() || (agentId && selectedId !== agentId)) return false;
-      if (!view && !grantsAgentId) {
-        if (panelOut() && host.querySelector("#rail-panel")) syncChatSecretGrants();
-        return true;
-      }
-      if (selectedKind !== "agent") return false;
-      grantsAgentId = linkedGrantsAgent({ agentView: view, openAgentId: agentId });
-      if (grantsAgentId) {
-        mode = "chat";
-        showPanel();
-      }
-      paint();
+    setAgentView(next = {}) {
+      const selection = linkedChatSelection(next);
+      if (!standing() || (selection && !isSelected(selection))) return false;
+      applyLinkedChatView(next, selection);
       return true;
     },
     /** Put the panel away without touching the docked/card preference — what a

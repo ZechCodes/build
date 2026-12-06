@@ -238,7 +238,10 @@ export function go(route, options) {
 }
 
 function chatSubviewTransition(previous, next) {
-  return previous.agent && previous.agent === next.agent && previous.agentView !== next.agentView
+  const { agentView: from } = previous;
+  const { agentView: to } = next;
+  const togglesGrants = (from || to) === "secrets" && !(from && to);
+  return togglesGrants && previous.agent && previous.agent === next.agent
     && Boolean(previous.newAgent) === Boolean(next.newAgent) && sameChatHost(previous, next);
 }
 
@@ -300,9 +303,9 @@ export function setChatAgentView(agent, agentView) {
 
 // A rail has already handled this local bubble press. Stamp the new selection
 // into the current entry so later file and tab writes cannot reopen the panel.
-export function replaceChatSelection({ agent, newAgent }) {
+export function replaceChatSelection(place) {
   routeAttempt += 1;
-  updateChatPlace({ agent, newAgent, agentView: undefined });
+  updateChatPlace(chatPlaceOf(place));
   history.replaceState(history.state, "", hashFromRoute(App.route));
   rememberChatHistory(App.route);
   recordChatRoute(App.route);

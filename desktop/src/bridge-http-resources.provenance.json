@@ -1,11 +1,12 @@
 {
-  "sourceTask": 1286,
+  "sourceTask": 1325,
+  "sourceCommit": "04d827bff0ec01ccdcc630ebf37043451069bf0c",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "d7559397ea11269248becadcdf6d08f5d73a098786fea39e3a9e304bb5414b83",
+  "sha256": "a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3",
   "predecessor": {
-    "sourceTask": 1131,
-    "sourceCommit": "26920e1291c6628f9aef94003a87ff70aaa7b39e",
-    "sha256": "df5b5a9ddc618a64b03aa7af84336e04cddccae9108f70760a3f197e74eee05c"
+    "sourceTask": 1286,
+    "sourceCommit": "87317b8a0f5f7fc582d57581312d2e64dc98a74b",
+    "sha256": "d7559397ea11269248becadcdf6d08f5d73a098786fea39e3a9e304bb5414b83"
   },
-  "scope": "#1286 packages the 173-operation manifest. The bounded task secret detail POST is optional for baseline HTTP admission."
+  "scope": "#1325 packages the 173-operation manifest with the management audit and revoke contract declarations."
 }

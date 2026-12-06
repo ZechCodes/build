@@ -670,6 +670,28 @@ describe("the conversation a URL names", () => {
     expect(routeFromHash("#/device/d1/project/p/branch/main/changes?agent=ag-1").agent).toBeUndefined();
   });
 
+  it("round-trips the grants subview with a named agent and preserves the host place", () => {
+    const project = "#/device/d1/project/p/changes?agent=ag-1&agentView=secrets&source=s&commit=deadbeef";
+    const workspace = "#/device/d1/project/p/workspace/ws/directory/src/files?path=lib%2Fa.js&line=8&agent=ag-2&agentView=secrets";
+    for (const hash of [project, workspace]) {
+      const route = routeFromHash(hash);
+      expect(route.agentView).toBe("secrets");
+      expect(hashFromRoute(route)).toBe(hash);
+    }
+    expect(routeFromHash("#/project/p?agent=ag-1&agentView=secrets").route).toMatchObject({
+      agent: "ag-1", agentView: "secrets",
+    });
+  });
+
+  it("ignores grants without a named agent or outside a conversation host", () => {
+    for (const hash of [
+      "#/device/d1/project/p?agentView=secrets",
+      "#/device/d1/project/p?newAgent=1&agentView=secrets",
+      "#/device/d1/project/p/branch/main/changes?agent=ag-1&agentView=secrets",
+      "#/device/d1/project/p?agent=ag-1&agentView=unknown",
+    ]) expect(routeFromHash(hash).agentView).toBeUndefined();
+  });
+
   // A device-less workspace URL is still a question for the feed, and the
   // conversation it named has to survive the parking.
   it("keeps the agent through the resolve a device-less URL parks on", () => {

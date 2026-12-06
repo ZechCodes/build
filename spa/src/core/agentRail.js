@@ -33,7 +33,7 @@ import { AGENT_CAPABILITIES, AGENT_ROLES, modelForRole } from "./agentRoles.js";
 import { wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { chatOverlaysPage, panelDocksByDefault } from "./railLayout.js";
-import { App, go } from "../app.js";
+import { App, go, markRoute } from "../app.js";
 import { createPatternRenderer } from "./agentCanvas.js";
 import { hashString } from "./patternMotion.js";
 import { createAdoptingCall } from "./adoption.js";
@@ -109,8 +109,9 @@ import { createChatRepository } from "./chatRepository.js";
 import { createSecretDraftService } from "./secretDrafts.js";
 import { createSecretComposer, secretComposerAvailable } from "./secretComposer.js";
 import { createSecretMetadataBinding } from "./secretMetadataBinding.js";
+import { createChatSecretGrants, effectiveGrantRecipient } from "./chatSecretGrants.js";
 import { createAgentRailContext } from "./agentRailContext.js";
-import { hashFromRoute, routeFromHash } from "./router.js";
+import { hashFromRoute, routeFromHash, sameChatHost, supportsChatAgentRoute } from "./router.js";
 import { notifyThreadReaders, registerSyncThread, syncPaneShown, threadReaderIsHere } from "./syncVisibleScopes.js";
 import { lazyViewReadsEnabled } from "./scopedSyncRuntime.js";
 import { createRailWorkItem } from "./railWorkItem.js";
@@ -854,7 +855,7 @@ export function mountAgentRail(host, context) {
   // overview opened on the project's side is the overview a fresh mount of
   // this page comes back to.
   let pageKey = createAgentRailContext(context).key;
-  const stand = (standing, alongside, { panelOpen = null, selectedKind = null } = {}) => {
+  const stand = (standing, alongside, { panelOpen = null, selectedKind = null, agentView } = {}) => {
     live?.dispose();
     live = mountRailOnContext(host, {
       ...standing,
@@ -867,6 +868,7 @@ export function mountAgentRail(host, context) {
       alongside: alongside ? { ...alongside, payload: payloads.get(alongside.kind) || null } : null,
       panelOpen,
       selectedKind,
+      agentView,
     }, context.projectAgent ? swap : null);
   };
   const swap = {
@@ -879,10 +881,10 @@ export function mountAgentRail(host, context) {
     named: (name) => {
       workspaceName = name || workspaceName;
     },
-    toProject: (entityId, openAgentId = null) => {
+    toProject: (entityId, openAgentId = null, agentView) => {
       known = { ...known, entityId };
       stand(projectSide(openAgentId), workItemContext(context, known),
-        { panelOpen: true, selectedKind: "agent" });
+        { panelOpen: true, selectedKind: "agent", agentView });
     },
     toWorkItem: (openAgentId, { adding = false } = {}) => {
       stand(workItemContext(context, known, { openAgentId, addingAgent: adding }), projectSide(),
@@ -894,8 +896,8 @@ export function mountAgentRail(host, context) {
   // from every workspace in the project — and the side that finds it in its own
   // half of the strip is the side that stands the rail there.
   if (context.projectAgent) stand(workItemContext(context, known, { openAgentId: context.openAgentId || null,
-    addingAgent: context.addingAgent === true }), projectSide());
-  else stand(context, null);
+    addingAgent: context.addingAgent === true }), projectSide(), { agentView: context.agentView });
+  else stand(context, null, { agentView: context.agentView });
   // The first stand owns this one-shot request. Later retargets and swaps
   // derive from the retained context and must not replay it.
   delete context.secretEnvironmentIntent;
@@ -913,6 +915,9 @@ export function mountAgentRail(host, context) {
       live.retarget({ ...project, pageKey, overviewPageKind: context.kind,
         alongside: context.kind === "workspace" ? workItemContext(context, known) : null }, swap);
       return true;
+    },
+    setAgentView(view, agentId) {
+      return live?.setAgentView(view, agentId);
     },
     collapse() {
       live?.collapse();
@@ -1041,6 +1046,9 @@ function watchStateFor(agent) {
   return { watching: agentIsWatched(agent), watchers: agent.watchers || 0, pending: false };
 }
 
+const openingPanelMode = (agentId, railView) => agentId ? "chat" : railView.panelMode();
+const linkedGrantsAgent = context => context.agentView === "secrets" ? context.openAgentId : null;
+
 /** The rail standing on ONE of its contexts. `swap` is how it moves to the
  *  other, and is null for a rail that has only one. */
 function mountRailOnContext(host, context, swap) {
@@ -1139,6 +1147,8 @@ function mountRailOnContext(host, context, swap) {
   let mintingProjectAgent = false;
   // The agent a URL named and this side has not accounted for yet.
   let wantedAgentId = context.openAgentId || null;
+  let grantsAgentId = linkedGrantsAgent(context);
+  let grantsRosterEmpty = false;
   let alongside = context.alongside && createAgentRailContext(context.alongside);
   let alongsideEntity = railEntity(seedPayload(context.alongside), alongsideKind(context));
   // Docked beside the work, or a card on the strip. The pin is the reader's
@@ -1162,7 +1172,7 @@ function mountRailOnContext(host, context, swap) {
   }) : NO_SCOPE_RECORD;
   let overviewScopeRecord = watchOverviewScope();
   const panelOut = () => panelVisible;
-  let mode = railView.panelMode();
+  let mode = openingPanelMode(grantsAgentId, railView);
   let disposed = false;
   // A rail stands until it is disposed, or until the machine it was mounted
   // over is retired under it: that retires the machine's chat repository
@@ -1826,7 +1836,13 @@ function mountRailOnContext(host, context, swap) {
   const standOnRow = (pushed) => {
     const row = rowAsRead(pushed);
     const answered = railEntity(row, context.kind);
-    if (answerLostTheAgents(answered)) return;
+    grantsRosterEmpty = answered.agents.length === 0;
+    if (answerLostTheAgents(answered)) {
+      // The chat retains its last frame through a transient empty roster.
+      // The grant view loses membership as soon as that roster is observed.
+      if (panelOut()) syncChatSecretGrants();
+      return;
+    }
     // A start that never reached a harness is answered here and nowhere else:
     // the daemon replied to the press long before the spawn, so the row is the
     // first word about it.
@@ -2006,7 +2022,7 @@ function mountRailOnContext(host, context, swap) {
     const wanted = wantedAgentId;
     wantedAgentId = null;
     if (agentOf(wanted) || !alongsideEntity.agents.some((agent) => agent.id === wanted)) return;
-    swap.toProject(projectOwner, wanted);
+    swap.toProject(projectOwner, wanted, wanted === grantsAgentId ? "secrets" : undefined);
   };
 
   /// The project's own page, on the machine this rail is mounted on.
@@ -2282,6 +2298,7 @@ function mountRailOnContext(host, context, swap) {
       host.insertBefore(panel, host.querySelector(".rail-strip"));
     }
     if (panelOut()) paintPanel();
+    else chatSecretGrants.close();
     syncPopover();
     syncOverviewRead();
   };
@@ -2305,8 +2322,13 @@ function mountRailOnContext(host, context, swap) {
 
   const activeBubble = () => host.querySelector(`${STRIP_BUTTONS}.active`);
 
+  const grantsRouteIsCurrent = () => supportsChatAgentRoute(App.route)
+    && App.route.deviceId === context.deviceId && App.route.projectId === projectOfRail(context, projectId);
+  const grantsAreShown = () => selectedKind === "agent" && grantsAgentId === selectedId
+    && App.route.agentView === "secrets" && App.route.agent === grantsAgentId && grantsRouteIsCurrent();
+
   const syncThreadTimeVisibility = () => {
-    threadTimeWatcher?.setVisible(panelVisible && selectedKind !== "overview" && shownPanelMode() === "chat");
+    threadTimeWatcher?.setVisible(panelVisible && selectedKind !== "overview" && shownPanelMode() === "chat" && !grantsAreShown());
     notifyThreadReaders();
   };
 
@@ -2367,6 +2389,7 @@ function mountRailOnContext(host, context, swap) {
   const dismissOnNavigation = () => {
     const route = routeFromHash(location.hash);
     const kind = route.name === "trackerTask" ? "project" : route.name;
+    if (route.agent && route.agent === selectedId && sameChatHost(App.route, route)) return;
     if (!route.newAgent && canRetarget({ ...route, kind, openAgentId: route.agent, chatRepository })) return;
     dismissPopover();
   };
@@ -2600,11 +2623,62 @@ function mountRailOnContext(host, context, swap) {
     panel.querySelector(".rail-head")?.after(message);
   };
 
+  const grantsRecipient = () => {
+    if (grantsRosterEmpty) return null;
+    return effectiveGrantRecipient(entity.agents.find(agent => agent.id === selectedId), {
+      projectId: projectOfRail(context, projectId), ownerId: entity.entityId,
+      workspaceId: context.workspaceId,
+    });
+  };
+
+  const openGrants = () => {
+    const recipient = grantsRecipient();
+    if (!recipient || !grantsRouteIsCurrent()) return;
+    const previous = App.route;
+    const chat = { ...previous, agent: recipient.agent_id, newAgent: undefined, agentView: undefined };
+    const next = { ...chat, agentView: "secrets" };
+    return go(next, {
+      beforeCommit: () => {
+        if (!standing() || App.route !== previous || selectedId !== chat.agent || selectedKind !== "agent") return false;
+        // The bubble selection can be newer than the page's ?agent. Back
+        // returns to the conversation the header control was pressed from.
+        const chatHash = hashFromRoute(chat);
+        if (location.hash !== chatHash) history.replaceState(history.state, "", chatHash);
+        history.pushState({ chatSecretGrants: chatHash }, "", hashFromRoute(next));
+        return true;
+      },
+    });
+  };
+
+  const closeGrants = () => {
+    const chat = { ...App.route, agentView: undefined };
+    if (history.state?.chatSecretGrants === hashFromRoute(chat)) return history.back();
+    return go(chat);
+  };
+
+  const chatSecretGrants = createChatSecretGrants({
+    context, active: standing, onOpen: openGrants, onClose: closeGrants, onEdit: context.onSecretEdit,
+    agentName: id => agentOf(id)?.name || id,
+  });
+
+  const syncChatSecretGrants = () => {
+    if (!context.secretManagementCache) return;
+    const chat = selectedKind === "agent" && shownPanelMode() === "chat";
+    const recipient = chat && !resettingConversation ? grantsRecipient() : null;
+    chatSecretGrants.sync(host.querySelector("#rail-panel"), {
+      recipient,
+      open: chat && grantsAreShown(),
+      canOpen: Boolean(recipient) && grantsRouteIsCurrent(),
+      current: grantsAreShown,
+    });
+  };
+
   /** The panel, painted for whatever the rail has selected. */
   const paintPanel = () => {
     if (selectedKind === "overview") paintOverviewPanel();
     else paintConversationPanel();
     syncProjectAgentsUpdateNotice();
+    syncChatSecretGrants();
     syncThreadTimeVisibility();
   };
 
@@ -3189,7 +3263,7 @@ function mountRailOnContext(host, context, swap) {
   const unregisterSyncThread = registerSyncThread(
     () => ({ ...controllerInFocus().identity, deviceId: context.deviceId }),
     () => selectedKind === "agent" && !resettingConversation && !conversationIsUnselected()
-      && chatIsVisible() && syncPaneShown(host),
+      && !grantsAreShown() && chatIsVisible() && syncPaneShown(host),
   );
 
   const paintChat = ({ olderItemsPrepended = false } = {}) => {
@@ -4301,11 +4375,16 @@ function mountRailOnContext(host, context, swap) {
    *  is on the screen; pressing another selects it and shows the panel. */
   const pressBubble = (type, agentId) => {
     const swapping = swapForPress(type, agentId);
+    const pressed = pressedSelection(type, agentId);
+    if (grantsAgentId && (swapping || !isSelected(pressed))) {
+      grantsAgentId = null;
+      chatSecretGrants.close();
+      if (App.route.agentView) markRoute({ ...App.route, agentView: undefined });
+    }
     if (swapping) {
       swapping();
       return;
     }
-    const pressed = pressedSelection(type, agentId);
     if (!isSelected(pressed)) select(pressed);
     else if (panelOut()) closePanel({ restoreFocus: true });
     else reopenPanel();
@@ -4604,6 +4683,7 @@ function mountRailOnContext(host, context, swap) {
     unsubscribeFeed();
     unsubscribeReferenceIndex();
     secretEnvironmentContext.dispose();
+    chatSecretGrants.close();
     unsubscribeComposerController?.();
     unsubscribeComposerController = null;
   };
@@ -4622,6 +4702,8 @@ function mountRailOnContext(host, context, swap) {
   const retarget = (next, nextSwap) => {
     swap = nextSwap;
     Object.assign(context, { projectAgent: null, alongside: null, fromWorkspace: null }, next);
+    grantsAgentId = linkedGrantsAgent(next);
+    if (grantsAgentId) mode = "chat";
     ({ projectAgent, standing: onProjectAgentRail } = projectAgentState(context));
     pageView = chatRepository.railView(context.pageKey || key);
     pageView.chooseKind(selectedKind);
@@ -4645,6 +4727,18 @@ function mountRailOnContext(host, context, swap) {
   return {
     canRetarget,
     retarget,
+    setAgentView(view, agentId) {
+      if (agentId && selectedId !== agentId) return false;
+      if (!view && !grantsAgentId) return true;
+      if (!standing() || selectedKind !== "agent") return false;
+      grantsAgentId = linkedGrantsAgent({ agentView: view, openAgentId: agentId });
+      if (grantsAgentId) {
+        mode = "chat";
+        showPanel();
+      }
+      paint();
+      return true;
+    },
     /** Put the panel away without touching the docked/card preference — what a
      *  toolbar tab press means on a phone, where the chat covers the page it
      *  is about to change (#62). Unlike `dismissPopover` this does not spare a

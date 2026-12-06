@@ -262,6 +262,7 @@ const FILE_TAB_SURFACES = new Set(["branch", "workspace", "project"]);
 // an agent belongs to. Which agent the rail stands on is not part of the
 // surface — the page is the same page — so it rides as a query beside the file.
 const AGENT_SURFACES = new Set(["workspace", "project"]);
+export const supportsChatAgentRoute = route => AGENT_SURFACES.has(route.name);
 
 // The surfaces with a Tasks tab of their own: the project's whole tracker,
 // and the subset a workspace's agents hold (#29).
@@ -271,7 +272,7 @@ const TASKS_SURFACES = new Set(["project", "workspace"]);
 function railAgent(query) {
   const params = new URLSearchParams(query || "");
   const agent = params.get("agent");
-  if (agent) return { agent };
+  if (agent) return { agent, ...(params.get("agentView") === "secrets" ? { agentView: "secrets" } : {}) };
   return params.get("newAgent") === "1" ? { newAgent: true } : null;
 }
 
@@ -293,7 +294,7 @@ function placeInSurface(route, query) {
   if (route.name === "trackerTask" && route.review) return { review: { ...route.review, ...reviewRouteQuery(query) } };
   const place = FILE_TAB_SURFACES.has(route.name) && route.tab === "files" ? tabPlace(query) : null;
   const commit = commitPlace(route, query);
-  const agent = AGENT_SURFACES.has(route.name) ? railAgent(query) : null;
+  const agent = supportsChatAgentRoute(route) ? railAgent(query) : null;
   // Both Tasks faces read their layout; the project opens Dashboard and a
   // named workspace opens List. Board is available on either face.
   const view = TASKS_SURFACES.has(route.name) && route.tab === TASKS_TAB ? tasksView(query, route) : null;
@@ -471,7 +472,15 @@ const tabPlacePairs = (route, tab) =>
     : [];
 
 /// The conversation the rail is standing on, where the route names one.
-const railAgentPairs = (route) => [["agent", route.agent || ""], ["newAgent", route.newAgent ? "1" : ""]];
+const railAgentPairs = (route) => [
+  ["agent", route.agent || ""], ["newAgent", route.newAgent ? "1" : ""],
+  ["agentView", route.agent && route.agentView === "secrets" ? "secrets" : ""],
+];
+
+export function sameChatHost(left, right) {
+  const host = route => hashFromRoute({ ...route, agent: undefined, agentView: undefined, newAgent: undefined });
+  return supportsChatAgentRoute(left) && left.name === right.name && host(left) === host(right);
+}
 
 /// The Tasks tab's layout, omitting its own default on each surface.
 const tasksViewPairs = (route, standing = TASKS_TAB) => {

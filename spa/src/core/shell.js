@@ -30,7 +30,7 @@ import { createAgentSelection } from "./agentSelection.js";
 import { surfaceContext } from "./surfaceContext.js";
 import { canAnswer, onDeviceStateChanged, whenGreeted } from "./deviceContexts.js";
 import { deviceKey } from "./deviceKey.js";
-import { hashFromRoute } from "./router.js";
+import { hashFromRoute, routeFromHash, sameChatHost } from "./router.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
 import { notifyError } from "./notify.js";
 import { readCached, subscribeCache } from "./localCache.js";
@@ -139,6 +139,7 @@ export function shellPartsForRoute(route = {}) {
     // Every opening, including notifications, starts at the unread line.
     rail: {
       ...parts.rail, deviceId, openAgentId: route.agent || null, addingAgent: route.newAgent === true,
+      ...(route.agentView ? { agentView: route.agentView } : {}),
       landOnLatest: false,
     },
     console: parts.console ? { ...parts.console, deviceId } : null,
@@ -185,18 +186,13 @@ export function standShell(route) {
   const reopensAgent = reopenAgentOnStand(route, fromNotification, context, key);
   const secretIntent = parts && takeEnvironmentSecretNavigation(parts.rail);
   if (secretIntent) parts.rail.secretEnvironmentIntent = secretIntent.environmentId;
-  const kept = !secretIntent && keepLinkedPin(parts, context, key);
-  if (kept) { stoodAt = hashFromRoute(route); return live.selection; }
+  if (keepCurrentChat(route, parts, context, key, { fromNotification, secretIntent })) {
+    stoodAt = hashFromRoute(route);
+    return live.selection;
+  }
   collapseChatOnNavigation(route);
-  // The same standing over the same machine's context is kept. A machine
-  // retired and landed anew is a new context, and the rail over the old one
-  // stands on a retired repository (core/agentRail.js `standing`), so the
-  // route's shell is stood up again over the new one, from the cache.
   if (sameStanding(context, key)) {
-    // Same standing, but the link names a conversation: the rail stands again
-    // on it, panel out, from the cache — however it was left (collapsed, or
-    // open on another agent).
-    if (reopensAgent || secretIntent) standRail(parts, context);
+    reconcileStandingRail(parts, context, reopensAgent || secretIntent);
     return live.selection;
   }
   teardown();
@@ -204,6 +200,26 @@ export function standShell(route) {
   if (!key) return live.selection;
   mountShellParts(parts, context);
   return live.selection;
+}
+
+function keepCurrentChat(route, parts, context, key, { fromNotification, secretIntent }) {
+  if (secretIntent) return false;
+  if (keepLinkedPin(parts, context, key)) return true;
+  return !fromNotification && sameStanding(context, key) && keepChatSubview(route, parts.rail);
+}
+
+function reconcileStandingRail(parts, context, reopen) {
+  // An explicit link can name another agent on the same host. Other
+  // navigations dismiss a grant view with the rest of the chat panel.
+  if (reopen || parts.rail.agentView) standRail(parts, context);
+  else live.rail?.setAgentView?.();
+}
+
+function keepChatSubview(route, rail) {
+  if (!stoodAt || !live.rail) return false;
+  const previous = routeFromHash(stoodAt);
+  if (!(route.agentView || previous.agentView) || !sameChatHost(previous, route)) return false;
+  return live.rail.setAgentView?.(rail.agentView, rail.openAgentId || previous.agent);
 }
 
 const sameStanding = (context, key) => Boolean(key && live?.key === key && live.context === context);
@@ -222,7 +238,7 @@ function shellStanding(route, parts) {
 
 function keepLinkedPin(parts, context, key) {
   if (!key || !live || live.key === key || live.context !== context) return false;
-  const kept = live.rail?.retarget?.({ ...parts.rail, call: context.rpc,
+  const kept = live.rail?.retarget?.({ agentView: null, ...parts.rail, call: context.rpc,
     cacheScope: context.cacheScope, chatRepository: context.chatRepository,
     secretMetadataCache: context.secretMetadataCache });
   if (!kept) return false;
@@ -424,6 +440,7 @@ function mountRail(descriptor, context) {
     cacheScope: context.cacheScope,
     chatRepository: context.chatRepository,
     secretMetadataCache: context.secretMetadataCache,
+    secretManagementCache: context.secretManagementCache,
     selection: live.selection,
     // One-shot, set right before navigating to a branch just cut from the
     // toolbar's create form. Read here because the rail is mounted here now,

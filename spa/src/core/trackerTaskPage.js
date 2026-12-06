@@ -67,6 +67,9 @@ import { carriesWatching, readThrough, watchStateOf } from "./trackerWatch.js";
 import { subscribeTaskMutations, taskMutationsPendingFor, wrapTaskMutationCall } from "./taskMutationFence.js";
 import { cacheTaskWaitingOnResponse } from "./taskWaitingOnCache.js";
 import { contextFor, deviceContextIdentity, onDeviceStateChanged } from "./deviceContexts.js";
+import { authenticatedAccountId } from "./accountIdentity.js";
+import { createTaskReadQueue } from "./serialTaskReads.js";
+import { ANSWER_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS } from "./sessionRpc.js";
 import { captureTaskContentRead, taskFullRefreshKey } from "./taskContentAuthority.js";
 import { admitTaskPageWatchDispatch, beginTaskWatchMutation, settleTaskWatchMutation, readTaskWatchState, taskWatchControlAddress } from "./taskWatchAuthority.js";
 import { summaryAddress } from "./taskSummaryCache.js";
@@ -146,16 +149,23 @@ async function dispatchTaskAction(authority, method, params, readThrough) {
   return answer;
 }
 
+const orderTaskWatchCalls = createTaskReadQueue();
+
 async function dispatchTaskWatchPress(authority) {
   const { deviceId, projectId, taskId, accept } = authority;
+  const key = JSON.stringify([authenticatedAccountId(), deviceId, projectId, taskId]);
   const owner = await beginTaskWatchMutation({ deviceId, projectId }, taskId, { paintReplicas: true, accept });
   if (!owner) throw new Error("Could not save this task's watch change.");
-  try {
-    return await sendTaskWatchPress(authority, owner);
-  } catch (error) {
-    await settleTaskWatchMutation(owner, { rollback: true, accept });
-    throw error;
-  }
+  // Queue only the RPC and its settlement. The press has already painted,
+  // and dispatch admission skips it if a newer cache owner took its place.
+  return orderTaskWatchCalls(key, null, async () => {
+    try {
+      return await sendTaskWatchPress(authority, owner);
+    } catch (error) {
+      await settleTaskWatchMutation(owner, { rollback: true, accept });
+      throw error;
+    }
+  });
 }
 
 async function sendTaskWatchPress(authority, owner) {
@@ -167,11 +177,31 @@ async function sendTaskWatchPress(authority, owner) {
   }
   const method = owner.watched ? "tasks.watch" : "tasks.unwatch";
   if (!authority.accept()) throw new Error("This task's session changed before sending the action.");
-  const answer = await authority.callRpc(method, { task_id: authority.taskId });
+  const answer = await callTaskWatch(authority, method);
   if (!authority.accept()) throw new Error("This task's session changed while the action was running.");
   validateTaskWatchReply(answer, authority, owner.watched);
   await settleTaskWatchMutation(owner, { answer, contentRead, accept: authority.accept });
   return answer;
+}
+
+async function callTaskWatch(authority, method) {
+  const controller = new AbortController();
+  let timer;
+  // Bound the whole call, including greeting or refresh gates before the
+  // transport's path and answer deadlines start.
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error("The bridge did not answer the watch request before the deadline.");
+      controller.abort(error);
+      reject(error);
+    }, DEFAULT_RPC_TIMEOUT_MS + ANSWER_TIMEOUT_MS);
+  });
+  try {
+    const answer = authority.callRpc(method, { task_id: authority.taskId }, { signal: controller.signal });
+    return await Promise.race([answer, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function validateTaskWatchReply(answer, authority, watched) {

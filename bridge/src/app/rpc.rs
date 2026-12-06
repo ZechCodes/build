@@ -518,6 +518,13 @@ fn routed(
     timer: &FrameTimer,
     admission: &RequestAdmission,
 ) -> Result<Value, ApiError> {
+    #[cfg(test)]
+    if method == crate::secrets::edit::METHOD {
+        let reply = super::secret_edit::dispatch(state, context, params, timer)?;
+        return serde_json::to_value(reply)
+            .map_err(|_| ApiError::unavailable("secret_unavailable"));
+    }
+
     // A verb whose git work must not run under the lock hands that work back
     // rather than doing it here; the drain below runs it with the mutex
     // released. See `AppState::deferred_work`.

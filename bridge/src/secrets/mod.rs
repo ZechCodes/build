@@ -48,6 +48,8 @@ impl From<crate::store::StoreError> for SecretError {
         }
     }
 }
+#[cfg(test)]
+pub(crate) mod edit;
 mod lifecycle;
 pub use lifecycle::*;
 #[cfg(test)]

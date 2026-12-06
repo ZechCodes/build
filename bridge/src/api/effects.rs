@@ -238,6 +238,10 @@ const WRITE_METHODS: &[&str] = &[
 ];
 
 pub(crate) fn effect(method: &str) -> Option<Effect> {
+    #[cfg(test)]
+    if method == crate::secrets::edit::METHOD {
+        return Some(Effect::Write);
+    }
     [
         (SQL_READ_METHODS, Effect::SqlRead),
         (CONTROL_METHODS, Effect::Control),

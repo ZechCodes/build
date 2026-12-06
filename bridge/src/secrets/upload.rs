@@ -15,6 +15,9 @@ pub use edit::{
     EditContext, EditDestination, EditExpiry, EditSelector, EditValueMode, MAX_EDIT_REQUEST_BYTES,
 };
 
+#[cfg(test)]
+pub(crate) use edit::validate_edit_integer;
+
 pub const PADDED_BYTES: usize = 32 * 1024;
 pub const MAX_CREATE_REQUEST_BYTES: usize = 64 * 1024;
 const SEAL_BYTES: usize = 48;
@@ -41,11 +44,8 @@ impl<S: SecretStage> UploadContext<S> {
         if !valid_name(&self.name) {
             return Err(SecretError::Invalid);
         }
-        if self
-            .ttl_seconds
-            .is_some_and(|ttl| !(60..=2_592_000).contains(&ttl))
-        {
-            return Err(SecretError::Invalid);
+        if let Some(ttl) = self.ttl_seconds {
+            validate_upload_ttl(ttl)?;
         }
         self.secret_context(format!("sec_{}", uuid::Uuid::nil()))
             .validate()
@@ -61,6 +61,14 @@ impl<S: SecretStage> UploadContext<S> {
             grant: self.grant.clone(),
             stage: self.stage.clone(),
         }
+    }
+}
+
+pub(crate) fn validate_upload_ttl(seconds: i64) -> Result<()> {
+    if (60..=2_592_000).contains(&seconds) {
+        Ok(())
+    } else {
+        Err(SecretError::Invalid)
     }
 }
 

@@ -113,6 +113,26 @@ impl ClockState {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
+    }
+
+    #[cfg(test)]
+    pub(super) fn edit_observation(&self, persisted_highwater: i64) -> Result<Observation> {
+        let now = self.clock.wall_seconds();
+        if now < 0 {
+            return Err(SecretError::Unavailable);
+        }
+        let highwater = self.highwater.max(persisted_highwater);
+        Ok(Observation {
+            now,
+            effective_now: now.max(highwater),
+            monotonic: self.clock.monotonic_seconds(),
+            rollback: now < highwater,
+        })
+    }
+
     pub fn wall_now(&self) -> i64 {
         self.clock.wall_seconds()
     }

@@ -4,7 +4,12 @@ import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
 
-const inventoryModules = { inventory: "src/core/secretInventoryRecords.js" };
+const inventoryModules = {
+  inventory: "src/core/secretInventoryRecords.js",
+  projectSettingsPage: "src/views/projectSettingsPage.js",
+  environmentSettings: "src/sheets/environmentSettings.js",
+  settingsRecords: "src/core/settingsRecords.js",
+};
 const session = await useLayoutSession([deviceShim, flowTerminalShim],
   [...chatOverviewModuleGroups({ ...projectFlowModules, ...inventoryModules }).map(Object.values)]);
 const namespace = { deviceId: "flow-device", accountId: "00000000-0000-0000-0000-000000000133" };
@@ -220,4 +225,96 @@ it("keeps environment grant and audit nodes while appending scoped audit pages",
       params: { scope: shared.source, secret_id: shared.secret_id, operation_id: expect.any(String) },
     });
   }, { width: 390, height: 700 });
+}, 30_000);
+
+
+async function expectEditHandoff(page, grant, overlaySelector) {
+  const edit = row(page, grant.secret_id).getByRole("button", { name: "Edit", exact: true });
+  await expect.poll(() => edit.count()).toBe(1);
+  await edit.evaluate(button => { window.expectedEditTrigger = button; });
+  await edit.click();
+  expect(await page.evaluate(selector => {
+    const [{ row, trigger, overlay }] = window.editHandoffs;
+    return {
+      row, calls: window.editHandoffs.length,
+      exactTrigger: trigger === window.expectedEditTrigger,
+      exactOverlay: overlay === document.querySelector(selector),
+      outsideInventory: !trigger.closest('[aria-label="Secret inventory"]').contains(overlay),
+    };
+  }, overlaySelector)).toEqual({
+    row: grant, calls: 1, exactTrigger: true, exactOverlay: true, outsideInventory: true,
+  });
+}
+
+it("passes the editable project grant and its trigger to the routed overlay", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openInventory(page, basePath, [userGrant, staged]);
+    await row(page, userGrant.secret_id).getByText(userGrant.name).waitFor();
+    await page.evaluate(() => {
+      const { app, contexts, projectSettingsPage } = window.__layoutModules;
+      const route = app.App.route;
+      window.editHandoffs = [];
+      app.App.viewDispose();
+      projectSettingsPage.renderProjectSettings(document.querySelector("#root"), route, contexts.contextFor(route.deviceId), {
+        onEdit: request => window.editHandoffs.push(request),
+      });
+    });
+    await row(page, userGrant.secret_id).getByText(userGrant.name).waitFor();
+    await page.getByText("Archived project", { exact: true }).waitFor();
+    expect(await row(page, userGrant.secret_id).getByRole("button", { name: "Edit", exact: true }).count()).toBe(0);
+
+    await page.evaluate(async () => {
+      const { cache } = window.__layoutModules;
+      const address = { deviceId: "flow-device", entityId: "p", kind: "project-settings" };
+      const { value: project } = await cache.readCached(address);
+      await cache.writeCached(address, { ...project, archived_at: null });
+    });
+    await page.getByRole("button", { name: "Add secret in chat" }).waitFor();
+    expect(await row(page, staged.secret_id).getByRole("button", { name: "Edit", exact: true }).count()).toBe(0);
+    await expectEditHandoff(page, userGrant, "[data-settings-overlay]");
+  });
+}, 30_000);
+
+it("passes the editable environment grant and its trigger to the sheet overlay", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openInventory(page, basePath, []);
+    const unavailable = { ...shared, secret_id: "sec_unavailable", name: "UNAVAILABLE_CONFIG", status: "unavailable" };
+    await page.evaluate(async ({ scope, rows }) => {
+      const { contexts, environmentSettings } = window.__layoutModules;
+      window.editHandoffs = [];
+      await window.writeInventory(scope, rows);
+      const { deviceId, rpc } = contexts.contextFor("flow-device");
+      environmentSettings.openEnvironmentSettings(scope.environment_id, {
+        deviceId, callRpc: rpc, onEdit: request => window.editHandoffs.push(request),
+      });
+    }, { scope: environmentScope, rows: [shared, unavailable] });
+    await row(page, unavailable.secret_id).getByText("Unavailable", { exact: true }).waitFor();
+    expect(await row(page, unavailable.secret_id).getByRole("button", { name: "Edit", exact: true }).count()).toBe(0);
+    await expectEditHandoff(page, shared, "[data-environment-settings-overlay]");
+  });
+}, 30_000);
+
+it("keeps the environment sheet open across a cache write missing the environment", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openInventory(page, basePath, []);
+    await page.getByRole("button", { name: "Build environment" }).click();
+    const name = page.getByLabel("Environment name");
+    await name.waitFor();
+    await page.evaluate(async () => {
+      const { cache, settingsRecords } = window.__layoutModules;
+      const address = { deviceId: "flow-device", entityId: "", kind: "environments" };
+      const { value: [environment] } = await cache.readCached(address);
+      let sawOmission;
+      const omitted = new Promise(resolve => { sawOmission = resolve; });
+      const watch = settingsRecords.watchSettingsRecord(address, rows => {
+        if (rows?.length === 0) sawOmission();
+      });
+      await cache.writeCached(address, []);
+      await omitted;
+      watch.dispose();
+      await cache.writeCached(address, [{ ...environment, name: "Updated environment" }]);
+    });
+    await expect.poll(() => name.inputValue({ timeout: 1000 })).toBe("Updated environment");
+    expect(await name.isVisible()).toBe(true);
+  });
 }, 30_000);

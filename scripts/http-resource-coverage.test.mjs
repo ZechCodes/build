@@ -346,7 +346,7 @@ const sourceFingerprintParts = {
   "core/archivedProjectView.js": ["3752fb0a", "1bd74b83", "477027f9", "0caa3694", "75e564ba", "74d7a7f2", "668502e2", "c6f97911"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
-  "sheets/environmentSettings.js": ["e317ab72", "f44af6ff", "f50e3d22", "4b4ff4c0", "02e95d56", "8e4e0cbb", "3560eb45", "8007fe7e"],
+  "sheets/environmentSettings.js": ["25fc9e6b", "ca5b611b", "f8616784", "7d1cd1b4", "9aba49b1", "60c1f218", "d45f1d13", "38e08f70"],
   "sheets/projectGeneral.js": ["5671150f", "5f75094d", "5a588139", "b8302eac", "293c778e", "c1dae8ec", "a2f3fdd0", "ec2d0d40"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.

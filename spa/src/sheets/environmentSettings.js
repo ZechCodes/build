@@ -46,7 +46,7 @@ function sharedSourceNote(source, environmentId, projects) {
   return users.length ? `<p class="dim">${esc(users.map(name => `also used by ${name}`).join(" · "))}</p>` : "";
 }
 
-export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDismiss }) {
+export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDismiss, onEdit }) {
   const sheet = $("#sheet"), scrim = $("#scrim");
   scrim.classList.add("show");
   sheet.innerHTML = settingsSheetHtml({ title: "Environment settings", bodyHtml: '<p class="dim">loading…</p>' });
@@ -66,7 +66,7 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDi
   function mountInventory(host) {
     return mountSecretInventory(host, {
       context, scope: { mode: "environment", environment_id: environmentId },
-      overlay, current, retain: retainSettingsMarkup(host), onCoverage: secrets.useManagement,
+      overlay, current, onEdit, retain: retainSettingsMarkup(host), onCoverage: secrets.useManagement,
       controls: () => '<h4>Secrets</h4><p class="sub">Shared with projects in this environment.</p>',
     });
   }
@@ -74,7 +74,6 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDi
   const record = watchSettingsRecord(environmentsAddress(deviceId), rows => {
     const environment = rows?.find(row => row.environment_id === environmentId);
     if (environment) paint(environment);
-    else if (rows && painted) close();
   });
   const unsubscribe = subscribeCache({ deviceId }, address => {
     if (["projects", "environment-settings-projects", environmentSupportAddress(deviceId).kind, SOURCE_EDIT_SUPPORT_KIND].includes(address.kind)) void readSupport();

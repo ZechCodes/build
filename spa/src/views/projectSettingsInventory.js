@@ -7,11 +7,11 @@ import { mountSecretInventory } from "../core/secretInventoryPanel.js";
 import { esc } from "../core/text.js";
 
 export function mountProjectSettingsInventory(host, {
-  context, projectId, project, ownerId, environments, current, retain, overlay,
+  context, projectId, project, ownerId, environments, current, retain, overlay, onEdit,
 }) {
   let roster, requestedOwner, generation = 0;
   const inventory = mountSecretInventory(host, {
-    context, scope: { mode: "project", project_id: projectId }, current, retain, overlay,
+    context, scope: { mode: "project", project_id: projectId }, current, retain, overlay, onEdit,
     archived: () => projectIsArchived(project()),
     agentName: id => roster?.agents.find(agent => agent.id === id)?.name || id,
     controls: () => projectControls(project(), environments()),

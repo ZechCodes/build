@@ -253,3 +253,56 @@ it("coalesces a burst during a pull and keeps its invalidated answer out of cach
   expect(call).toHaveBeenCalledTimes(2);
   stop();
 });
+
+const editIntents = { valueMode: "keep", expiry: { mode: "none" }, destination: { mode: "keep" } };
+
+it("claims the same pending operation across tabs before adapter entry and abandons through the writer after reload", async () => {
+  const original = deferred();
+  const entered = deferred();
+  const left = row("held", { expires_at: now() + 300 });
+  const other = row("other", { expires_at: now() + 300 });
+  let rows = [left, other];
+  const abandoned = new Set();
+  let originalId;
+  let loseRecovery = true;
+  const wire = async (method, params) => {
+    if (method === "secrets.inventory") return page(params, rows);
+    if (params.mode === "edit_receipt") {
+      expect(params).toEqual({ mode: "edit_receipt", source: { scope: "project", project_id: "same" },
+        secret_id: "held", expected_revision: 1, operation_id: originalId });
+      if (!abandoned.has(originalId)) {
+        abandoned.add(originalId);
+        rows = [{ ...left, revision: 2 }, other];
+      }
+      if (loseRecovery) throw new Error("lost recovery reply");
+      return { status: "abandoned", revision: 2 };
+    }
+    if (params.secret_id === "other") throw new Error("lost other reply");
+    originalId = params.operation_id;
+    expect((await second.cache.read(project)).pending.held.operation_id).toBe(originalId);
+    entered.resolve();
+    await original.promise;
+    expect(abandoned.has(originalId)).toBe(true);
+    throw Object.assign(new Error("edit_abandoned"), { code: "conflict", uncertain: false });
+  };
+  const first = await setup(wire);
+  const second = await setup(wire);
+  await first.cache.refresh(project);
+  expect(typeof first.cache.applyEdit).toBe("function");
+  const applying = first.cache.applyEdit(project, left, editIntents);
+  await entered.promise;
+  await expect(second.cache.applyEdit(project, left, editIntents)).resolves.toBe("pending");
+  await second.cache.applyEdit(project, other, editIntents);
+  const reloaded = await setup(wire);
+  await expect(reloaded.cache.recoverEdit(project, left)).resolves.toBe("pending");
+  expect((await second.cache.read(project)).pending.held.operation_id).toBe(originalId);
+  loseRecovery = false;
+  await expect(reloaded.cache.recoverEdit(project, left)).resolves.toBe("abandoned");
+  const read = await second.cache.read(project);
+  expect(Object.keys(read.pending)).toEqual(["other"]);
+  expect(read.secrets[0]).toEqual({ ...left, revision: 2 });
+  original.resolve();
+  await applying;
+  expect((await first.cache.read(project)).secrets).toEqual(rows);
+  expect(Object.keys((await first.cache.read(project)).pending)).toEqual(["other"]);
+});

@@ -38,9 +38,9 @@ const shared = cachedRow("sec_shared", "SHARED_CONFIG", {
 });
 const filler = Array.from({ length: 10 }, (_, index) => cachedRow(`sec_filler_${index}`, `CONFIG_${index}`));
 
-async function openInventory(page, basePath, secrets) {
+async function openInventory(page, basePath, secrets, archived = true) {
   await mountProjectFlow(page, basePath, { greeting: false, accountId: namespace.accountId, modules: inventoryModules });
-  await page.evaluate(async ({ namespace, projectScope, environmentScope, secrets, shared }) => {
+  await page.evaluate(async ({ namespace, projectScope, environmentScope, secrets, shared, archived }) => {
     const { app, cache, inventory } = window.__layoutModules;
     const { deviceId, accountId } = namespace;
     const inventoryAddress = scope => inventory.managementInventoryAddress(deviceId, accountId, scope);
@@ -50,7 +50,7 @@ async function openInventory(page, basePath, secrets) {
     await cache.writeCached(inventory.inventoryAddress(namespace, "secret-management-support"), {
       management: true, environment: true, taskAttachments: true,
     });
-    const project = { ...window.__flowDevices[deviceId].record, environment_id: "env", archived_at: "2026-11-30" };
+    const project = { ...window.__flowDevices[deviceId].record, environment_id: "env", archived_at: archived ? "2026-11-30" : null };
     await cache.writeCached({ deviceId, entityId: "p", kind: "project-settings" }, project);
     await cache.writeCached({ deviceId, entityId: "", kind: "environments" },
       [{ environment_id: "env", name: "Build environment", home_path: "/fixture/code" }]);
@@ -61,7 +61,7 @@ async function openInventory(page, basePath, secrets) {
     app.App.gated = false;
     app.initRouter();
     app.render();
-  }, { namespace, projectScope, environmentScope, secrets, shared });
+  }, { namespace, projectScope, environmentScope, secrets, shared, archived });
 }
 
 async function greetForActions(page, entries) {
@@ -316,5 +316,37 @@ it("keeps the environment sheet open across a cache write missing the environmen
     });
     await expect.poll(() => name.inputValue({ timeout: 1000 })).toBe("Updated environment");
     expect(await name.isVisible()).toBe(true);
+  });
+}, 30_000);
+
+it("keeps the revealed edit input and selection outside the retained inventory and wipes it on navigation", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openInventory(page, basePath, [agentGrant, userGrant], false);
+    await greetForActions(page, []);
+    const edit = row(page, agentGrant.secret_id).getByRole("button", { name: "Edit", exact: true });
+    await expect.poll(() => edit.count()).toBe(1);
+    await edit.click();
+    const dialog = page.locator("[data-settings-overlay]").getByRole("dialog");
+    await dialog.getByLabel("Value", { exact: true }).selectOption("replace");
+    const input = dialog.getByLabel("New value", { exact: true });
+    await input.fill("synthetic-edit-input");
+    await dialog.getByRole("button", { name: "Show new value" }).click();
+    await input.evaluate(node => {
+      node.setSelectionRange(1, 6, "backward");
+      window.editInput = node;
+    });
+    await page.evaluate(({ scope, rows }) => window.writeInventory(scope, rows), {
+      scope: projectScope, rows: [agentGrant, { ...userGrant, name: "AAA_REORDERED" }],
+    });
+    await page.getByText("AAA_REORDERED").waitFor();
+    expect(await input.evaluate(node => ({
+      held: node === window.editInput, focused: node === document.activeElement,
+      outside: !node.closest("[data-settings-frame]"), type: node.type, value: node.value,
+      selection: [node.selectionStart, node.selectionEnd, node.selectionDirection],
+    }))).toEqual({ held: true, focused: true, outside: true, type: "text", value: "synthetic-edit-input",
+      selection: [1, 6, "backward"] });
+    await page.evaluate(() => { window.location.hash = "#/device/flow-device/project/p/settings/general"; });
+    await dialog.waitFor({ state: "detached" });
+    expect(await page.evaluate(() => [window.editInput.value, window.editInput.type])).toEqual(["", "password"]);
   });
 }, 30_000);

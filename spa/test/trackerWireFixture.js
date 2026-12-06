@@ -65,6 +65,16 @@ export const event = (over = {}) => ({
 /** What `tasks.get` answers: the task, and its whole timeline ascending. */
 export const taskDetail = (over = {}, timeline = [event()]) => ({ task: task(over), timeline });
 
+/** A complete attachment-aware page for a fixture with no secret attachments. */
+export const taskSecretDetail = (task, timeline, readThrough = null) => ({
+  task: { ...task, secrets: [] },
+  timeline: timeline.map((row) => row.type === "comment" ? { ...row, secrets: [] } : row),
+  has_more: false,
+  next_cursor: null,
+  timeline_incarnation: "fixture-timeline",
+  timeline_read_through: readThrough,
+});
+
 /** What a dispatching `tasks.assign` answers beside the task. */
 export const dispatch = (over = {}) => ({
   kind: "new_workspace",

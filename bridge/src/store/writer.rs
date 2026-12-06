@@ -1,15 +1,24 @@
 //! The sole writable SQLite connection. Legacy Store calls and journal work
 //! share this boundary; journal callers must enter it outside app/domain locks.
+use super::secrets::{change::SecretChange, TaskSecretRecord};
 use super::StoreError;
+use crate::secrets::clock::{ClockState, SecretReadClock};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::sync::{Arc, Mutex, MutexGuard};
+
+type SecretChangeObserver = Arc<dyn Fn(&[SecretChange]) + Send + Sync>;
+type TaskSecretObserver = Arc<dyn Fn(&str, &str, i64) + Send + Sync>;
+type TaskSecretCleanup = Arc<dyn Fn(&TaskSecretRecord) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct StoreWriter {
     pub(super) connection: Arc<Mutex<Connection>>,
     pub(super) wakeup: Arc<tokio::sync::Notify>,
     pub(crate) secret_read_retries: Arc<super::secrets::SecretReadRetries>,
-    secret_change_observer: Arc<Mutex<Option<crate::secrets::ChangeObserver>>>,
+    pub(super) secret_clock: Arc<SecretReadClock>,
+    secret_change_observer: Arc<Mutex<Option<SecretChangeObserver>>>,
+    task_secret_observer: Arc<Mutex<Option<TaskSecretObserver>>>,
+    task_secret_cleanup: Arc<Mutex<Option<TaskSecretCleanup>>>,
     #[cfg(test)]
     pub(super) fail_next_write: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -20,7 +29,10 @@ impl StoreWriter {
             connection: Arc::new(Mutex::new(connection)),
             wakeup: Arc::new(tokio::sync::Notify::new()),
             secret_read_retries: Arc::new(super::secrets::SecretReadRetries::default()),
+            secret_clock: Arc::new(SecretReadClock::default()),
             secret_change_observer: Arc::new(Mutex::new(None)),
+            task_secret_observer: Arc::new(Mutex::new(None)),
+            task_secret_cleanup: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             fail_next_write: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -32,25 +44,70 @@ impl StoreWriter {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    pub(crate) fn set_secret_change_observer(&self, observer: crate::secrets::ChangeObserver) {
+    pub(crate) fn register_secret_clock(&self, clock: &Arc<Mutex<ClockState>>) {
+        self.secret_clock.register(clock);
+    }
+
+    pub(crate) fn set_secret_change_observer(&self, observer: SecretChangeObserver) {
         *self
             .secret_change_observer
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(observer);
     }
 
-    pub(super) fn notify_secret_records(&self, records: &[crate::secrets::SecretRecord]) {
+    /// Enqueue captured facts only after releasing the successful transaction.
+    pub(crate) fn publish_secret_changes(&self, changes: &[SecretChange]) {
+        if changes.is_empty() {
+            return;
+        }
         let observer = self
             .secret_change_observer
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone();
-        let Some(observer) = observer else {
-            return;
-        };
-        for record in records {
-            if let Ok(record) = self.secret_metadata_resolve(record) {
-                observer(&record);
+        if let Some(observer) = observer {
+            observer(changes);
+        }
+    }
+
+    pub(crate) fn set_task_secret_observer(&self, observer: TaskSecretObserver) {
+        *self
+            .task_secret_observer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(observer);
+    }
+
+    pub(crate) fn set_task_secret_cleanup(&self, cleanup: TaskSecretCleanup) {
+        *self
+            .task_secret_cleanup
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(cleanup);
+    }
+
+    pub(crate) fn notify_task_secret_record(&self, task: &TaskSecretRecord) {
+        let observer = self
+            .task_secret_observer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let (Some(observer), crate::secrets::GrantScope::Project { project_id }) =
+            (observer, &task.record.context.grant)
+        {
+            observer(project_id, &task.record.context.id, task.record.revision);
+        }
+    }
+
+    // Only after the writer and all enclosing publication transactions commit.
+    pub(super) fn finish_task_secret_retirements(&self, retired: &[TaskSecretRecord]) {
+        let cleanup = self
+            .task_secret_cleanup
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        for task in retired {
+            self.notify_task_secret_record(task);
+            if let Some(cleanup) = &cleanup {
+                cleanup(task);
             }
         }
     }
@@ -66,21 +123,49 @@ impl StoreWriter {
         &self,
         work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        self.transaction_with_durability(false, work)
+        self.transaction_with_durability(false, work, |_, _| Ok(()), |_| {})
     }
 
     pub(super) fn durable_transaction<T>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        self.transaction_with_durability(true, |tx, _| work(tx))
+        self.durable_transaction_with_barrier(work, |_, _| Ok(()))
     }
 
-    fn transaction_with_durability<T>(
+    pub(crate) fn durable_transaction_with_barrier<T, E>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+        before_commit: impl FnOnce(&Transaction<'_>, &T) -> Result<(), E>,
+    ) -> Result<T, E>
+    where
+        E: From<StoreError> + From<rusqlite::Error>,
+    {
+        self.durable_transaction_with_recovery(work, before_commit, |_| {})
+    }
+
+    pub(crate) fn durable_transaction_with_recovery<T, E>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+        before_commit: impl FnOnce(&Transaction<'_>, &T) -> Result<(), E>,
+        after_failure: impl FnOnce(&Connection),
+    ) -> Result<T, E>
+    where
+        E: From<StoreError> + From<rusqlite::Error>,
+    {
+        self.transaction_with_durability(true, |tx, _| work(tx), before_commit, after_failure)
+    }
+
+    fn transaction_with_durability<T, E>(
         &self,
         full: bool,
-        work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, StoreError>,
-    ) -> Result<T, StoreError> {
+        work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, E>,
+        before_commit: impl FnOnce(&Transaction<'_>, &T) -> Result<(), E>,
+        after_failure: impl FnOnce(&Connection),
+    ) -> Result<T, E>
+    where
+        E: From<StoreError> + From<rusqlite::Error>,
+    {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("sql.write");
         #[cfg(test)]
@@ -88,20 +173,25 @@ impl StoreWriter {
             .fail_next_write
             .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
-            return Err(StoreError::Io(std::io::Error::other(
-                "injected store failure",
-            )));
+            return Err(StoreError::Io(std::io::Error::other("injected store failure")).into());
         }
         self.with_connection_durability(full, |connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mut batch = super::sync::PublicationBatch::default();
-            let result = work(&transaction, &mut batch)?;
-            super::sync::collect_tasks(&transaction, &mut batch)?;
-            super::sync::collect_device(&transaction, &mut batch)?;
-            batch.publish(&transaction, super::sync::now_ms())?;
-            transaction.commit()?;
-            Ok(result)
+            let result = (|| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let mut batch = super::sync::PublicationBatch::default();
+                let result = work(&transaction, &mut batch)?;
+                super::sync::collect_tasks(&transaction, &mut batch)?;
+                super::sync::collect_device(&transaction, &mut batch)?;
+                batch.publish(&transaction, super::sync::now_ms())?;
+                before_commit(&transaction, &result)?;
+                transaction.commit()?;
+                Ok(result)
+            })();
+            if result.is_err() && connection.is_autocommit() {
+                after_failure(connection);
+            }
+            result
         })
     }
 

@@ -14,18 +14,25 @@ import { creationDeviceId, homeDeviceId } from "./devicePolicy.js";
 import { createChatRepository } from "./chatRepository.js";
 import { deviceView, feedHoldsDevice } from "./feedMerge.js";
 import { createModelCatalog } from "./modelCatalog.js";
-import { disarmChangeEvents } from "./changeEvents.js";
+import { disarmChangeEvents, watchSecretInventory } from "./changeEvents.js";
 import { deviceAwayMark } from "./deviceAway.js";
 import { dropFeedDevice } from "./taskFeed.js";
 import { createDeviceLifecycles } from "./deviceLifecycle.js";
 import { needsCompactionSupport } from "./bridgeApi/v1/compactionParams.js";
 import { ApiError } from "./bridgeApi/v1/index.js";
+import { PRE_ALPHA_API_VERSION } from "./bridgeApi/index.js";
+import { TASK_BODY_UPDATE_REQUIRED } from "./taskChecklistSupport.js";
 import { TASK_WAITING_ON_UPDATE } from "./taskWaitingOnSupport.js";
+import { authenticatedAccountId } from "./accountIdentity.js";
 import { deviceWriteOperations } from "./writeOperationRuntime.js";
 import { resetTaskMutationFences, retireTaskMutationFence, retargetTaskMutationFence,
   wrapTaskMutationCall } from "./taskMutationFence.js";
 import { rememberTaskCountsSupport } from "./taskCountsSupport.js";
+import { rememberTaskSecretSupport } from "./secretSupport.js";
+import { taskSecretsAvailable, TASK_SECRET_UPDATE_REQUIRED, usesTaskSecrets } from "./taskSecretSupport.js";
 import { createSecretMetadataCache, secretFeaturesAvailable } from "./secretMetadataCache.js";
+import { createSecretManagementCache } from "./secretManagementCache.js";
+import { managementCallSupported, usesSecretManagement } from "./secretManagementSupport.js";
 
 const contexts = new Map(); // deviceId → context, in the order they were adopted
 const deviceLifecycles = createDeviceLifecycles();
@@ -82,11 +89,13 @@ export const announceDeviceTransport = () => announceDeviceState();
  */
 const ownerRequests = new Set(["project.ensure_conversation", "workspace.ensure_conversation"]);
 const asking = (context, transport) => (...asked) => {
+  if (usesSecretManagement(asked[0], asked[1])) return askSecretManagement(context, transport, asked);
   const dispatch = () => askContext(context, transport, asked);
   return context.active() ? wrapTaskMutationCall(context.deviceId, asked[0], dispatch) : dispatch();
 };
 
 function askContext(context, transport, asked) {
+  if (usesTaskSecrets(asked[0], asked[1])) return askTaskSecrets(context, transport, asked);
   if (needsCompactionSupport(asked[0], asked[1])) return askCompaction(context, transport, asked);
   if (ownerRequests.has(asked[0])) return askOwner(context, transport, asked);
   if (needsTaskWaitingOn(asked[0], asked[1])) return askTaskWaitingOn(context, transport, asked);
@@ -99,12 +108,84 @@ function askContext(context, transport, asked) {
   return canAnswer(context) ? transport()(...asked) : Promise.reject(new Error(deviceAwayMark(context)));
 }
 
+async function askSecretManagement(context, transport, asked) {
+  if (!context.accountActive()) throw new ApiError("scope_ended", "The secret management account changed.");
+  const request = await whenGreeted(context, () => sendSecretManagement(context, transport, asked));
+  if (!request) throw new ApiError("unavailable", deviceAwayMark(context));
+  return request.sent;
+}
+
+async function sendSecretManagement(context, transport, [method, params, options]) {
+  const greeting = acceptedDeviceGreeting(context);
+  if (!managementCallSupported(greeting?.capabilities, method, params)) {
+    throw new ApiError("unsupported_feature", "This bridge does not support the requested secret management coverage.");
+  }
+  const call = transport();
+  const assertCurrent = () => {
+    options?.assertCurrent?.();
+    if (!context.accountActive() || !greeting.current() || call !== context.call) {
+      throw new ApiError("scope_ended", "The secret management request lost its current scope.");
+    }
+  };
+  assertCurrent();
+  const reply = await call(method, params, { ...taskSecretCallOptions(options), assertCurrent });
+  try { assertCurrent(); }
+  catch { throw new ApiError("scope_ended", "The secret management request lost its current scope.", { uncertain: true }); }
+  return reply;
+}
+
 const needsProjectWorkerAssignment = (method, params) => method === "tasks.assign"
   && params?.assignee?.kind === "new_project_agent";
 
 const needsTaskWaitingOn = (method, params = {}) => method.startsWith("tasks.waiting_on.")
   || method === "tasks.create" && Object.hasOwn(params, "waiting_on")
   || method === "tasks.assign" && Object.hasOwn(params, "retry_deferred_id");
+
+const taskSecretTarget = (method, params) => method === "tasks.update" ? "body"
+  : params?.scope?.task_stage?.target ?? params?.scope?.target;
+
+function requireTaskSecretPlacement(capabilities, method, params = {}) {
+  if (!["tasks.create", "tasks.update"].includes(method) || capabilities.tasks.subtasks === true) return;
+  if (["parent_task_id", "later"].some(field => Object.hasOwn(params, field))) {
+    throw new ApiError("unknown_method", "Update this device’s bridge to set task placement.");
+  }
+}
+
+function requireTaskSecretGreeting(greeting, method, params) {
+  const target = taskSecretTarget(method, params);
+  if (!taskSecretsAvailable(greeting?.capabilities, target)) {
+    throw new ApiError("unknown_method", TASK_SECRET_UPDATE_REQUIRED);
+  }
+  if (needsTaskWaitingOn(method, params) && !greeting.capabilities.tasks.waitingOn) {
+    throw new ApiError("unknown_method", TASK_WAITING_ON_UPDATE);
+  }
+  requireTaskSecretPlacement(greeting.capabilities, method, params);
+}
+
+async function askTaskSecrets(context, transport, [method, params, options]) {
+  const request = await whenGreeted(context, () => {
+    const greeting = acceptedDeviceGreeting(context);
+    const call = transport();
+    const assertCurrent = () => {
+      options?.assertCurrent?.();
+      if (!greeting?.current() || call !== context.call) {
+        throw new ApiError("scope_ended", "The device greeting changed.");
+      }
+    };
+    requireTaskSecretGreeting(greeting, method, params);
+    assertCurrent();
+    return Promise.resolve(call(method, params, { ...taskSecretCallOptions(options), assertCurrent })).then(answer => {
+      try { assertCurrent(); }
+      catch { throw new ApiError("scope_ended", "The task secret request lost its current scope.", { uncertain: true }); }
+      return answer;
+    });
+  });
+  if (!request) throw new ApiError("unavailable", deviceAwayMark(context));
+  return request.sent;
+}
+
+const taskSecretCallOptions = options => typeof options === "number" || options === null
+  ? { timeoutMs: options } : options;
 
 // Cached support paints controls; only the current greeting admits writes.
 async function askCompaction(context, transport, asked) {
@@ -145,7 +226,7 @@ async function askProjectWorkerAssignment(context, transport, asked) {
 async function askTaskBodyUpdate(context, transport, asked) {
   const request = await whenGreeted(context, () => {
     if (context.adapter?.capabilities?.tasks?.bodyPrecondition !== true) {
-      throw new Error("Update this device's bridge to tick task checklists.");
+      throw new Error(TASK_BODY_UPDATE_REQUIRED);
     }
     return transport()(...asked);
   });
@@ -169,6 +250,8 @@ async function askOwner(context, transport, asked) {
 
 function createDeviceContext(deviceId) {
   const lifecycle = deviceLifecycles.forDevice(deviceId);
+  const accountId = authenticatedAccountId();
+  const accountEpoch = App.accountEpoch;
   const context = {
     deviceId,
     rpc: null, // asking this machine; stood up below, over the context itself
@@ -184,6 +267,7 @@ function createDeviceContext(deviceId) {
     /** Still the registry's context for this device, and still able to address
      *  the cache: what a late answer must ask before it writes anything. */
     active: () => contexts.get(deviceId) === context && Boolean(context.cacheScope?.active()),
+    accountActive: () => Boolean(accountId) && accountEpoch === App.accountEpoch && accountId === authenticatedAccountId(),
   };
   for (const field of ["session", "call", "peerLink", "offline", "offlineSince", "blocked"]) {
     Object.defineProperty(context, field, {
@@ -212,12 +296,26 @@ function createDeviceContext(deviceId) {
   }));
   contexts.set(deviceId, context);
   context.secretMetadataCache = createSecretMetadataCache({
+    taskAccountId: accountId,
+    taskActive: context.accountActive,
+    taskGreeting: () => taskMetadataGreeting(context),
     deviceId,
     call: (...asked) => context.rpc(...asked),
     capabilities: () => context.adapter?.capabilities?.secrets || {},
     active: context.active,
   });
+  context.secretManagementCache = createSecretManagementCache({
+    deviceId, accountId, call: context.rpc,
+    greeting: () => acceptedDeviceGreeting(context),
+    watchCoverage: (scope, refresh, current) => watchSecretInventory(deviceId, scope, refresh, current),
+    active: () => context.active() && context.accountActive(),
+  });
   return context;
+}
+
+function taskMetadataGreeting(context) {
+  const greeting = acceptedDeviceGreeting(context);
+  return taskSecretsAvailable(greeting?.capabilities) ? greeting : null;
 }
 
 export function contextFor(deviceId) {
@@ -252,10 +350,26 @@ export function adoptBridgeSelection(context, selection, adapter, authority = gr
   context.unsupported = verdict.unsupported || null;
   authority.compatible = Boolean(selection) && !context.unsupported;
   rememberCountsGreeting(context, authority);
+  rememberTaskSecretGreeting(context, authority);
+  rememberSecretManagementGreeting(context, authority);
   releaseGreeting(context, authority); // only this greeting has said what it speaks
   announceDeviceState(); // an unsupported bridge is a machine that cannot answer
   context.answering?.(); // what a surface wanted while it could not be asked
   return context;
+}
+
+function rememberSecretManagementGreeting(context, authority) {
+  if (!context.apiVersion || context.apiVersion === PRE_ALPHA_API_VERSION) return;
+  const cache = context.secretManagementCache;
+  const current = () => authority.current() && context.active();
+  void cache?.rememberGreeting(context.adapter?.capabilities, current).then(() => {
+    if (current()) cache.refreshTracked();
+  }).catch(() => {});
+}
+
+function rememberTaskSecretGreeting(context, authority) {
+  void rememberTaskSecretSupport(context.deviceId, context.adapter?.capabilities,
+    () => authority.current() && authority.compatible && context.active()).catch(() => {});
 }
 
 function rememberCountsGreeting(context, authority) {
@@ -556,6 +670,7 @@ export function retireDeviceContext(deviceId) {
   retireTaskMutationFence(deviceId);
   deviceEras.set(deviceId, (deviceEras.get(deviceId) || 0) + 1);
   context.secretMetadataCache?.dispose();
+  context.secretManagementCache?.dispose();
   context.chatRepository?.dispose();
   context.disposeModelCatalog?.();
   dropFeedDevice(deviceId);

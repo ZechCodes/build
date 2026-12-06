@@ -304,6 +304,7 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "operations/delivery_status.rs::write_status -> thread_items",
         "retention.rs::prune_conversation_batch -> thread_items",
         "reviews.rs::write_header -> reviews",
+        "secrets/schema_task.rs::rebuild -> <dynamic>", // Startup only: copies private vault tables before the store is published.
         "task_rename.rs::rewrite_table -> <dynamic>",
         "task_summaries.rs::reset_table -> <dynamic>",
         "terminal_attention.rs::save_terminal_interaction -> attention",

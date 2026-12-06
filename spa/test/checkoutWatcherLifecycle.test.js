@@ -1,23 +1,30 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-const ownership = vi.hoisted(() => ({ lazy: true }));
-vi.mock("../src/core/scopedSyncRuntime.js", async (original) => ({ ...await original(), lazyViewReadsEnabled: () => ownership.lazy }));
 const deviceId = "synthetic-checkout-lifecycle", entityId = "run-1";
 const address = (kind, sub = "") => ({ deviceId, entityId, kind, sub });
 const listing = (name = "held.txt") => ({ path: "", entries: [{ name, kind: "file", size: 1 }] });
 const status = { branch: "dev", status_key: "held", files: [], stat: { files_changed: 0, insertions: 0, deletions: 0 } };
 const log = { commits: [], more: false };
 const unpushed = { base: { kind: "empty", label: null }, commits: [], files: [], diff_key: "held-diff" };
-let cache, events, host, mounted, wire, current, read;
+let cache, events, host, mounted, wire, current, read, releaseScope, previousLocks;
 const heldSubscriptions = new Map();
 const hidden = (value) => Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
 const changeVisibility = (value) => { hidden(value); document.dispatchEvent(new Event("visibilitychange")); };
-const capabilities = (version) => ["changes.subscriptions", "errors.codes", ...(version === "3.35.0" ? ["changes.filesHints", "fs.treePaged"] : [])];
+const scoped = (version) => version !== "3.33.0";
+const capabilities = (version) => ["changes.subscriptions", "errors.codes",
+  ...(scoped(version) ? ["sync.device", "sync.projectTasks", "sync.task"] : []),
+  ...(version === "3.35.0" ? ["changes.filesHints", "fs.treePaged"] : [])];
 const liveKinds = () => [...heldSubscriptions.values()].flatMap((spec) => spec.kinds || []);
 beforeEach(async () => {
-  vi.resetModules(); ownership.lazy = true; hidden(false); heldSubscriptions.clear(); mounted = null;
+  vi.resetModules(); hidden(false); heldSubscriptions.clear(); mounted = null;
   globalThis.indexedDB = new IDBFactory(); globalThis.IDBKeyRange = IDBKeyRange;
+  // Model a tracked device on a browser with Web Locks so the reader and
+  // watcher both derive ownership from the installed greeting.
+  previousLocks = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request: vi.fn() } });
+  const { deviceSyncScope, registerScopedSync } = await import("../src/core/scopedSyncRegistry.js");
+  releaseScope = registerScopedSync({ deviceId, scope: deviceSyncScope() });
   cache = await import("../src/core/localCache.js"); events = await import("../src/core/changeEvents.js");
   host = document.createElement("div"); document.body.appendChild(host);
   current = "3.34.0";
@@ -32,7 +39,15 @@ beforeEach(async () => {
   await cache.writeCached(address("tree"), listing());
   await cache.writeCached(address("status"), status); await cache.writeCached(address("log"), log); await cache.writeCached(address("unpushed"), unpushed);
 });
-afterEach(() => { mounted?.dispose(); events.resetChangeEvents(); host.remove(); vi.restoreAllMocks(); hidden(false); });
+afterEach(() => {
+  mounted?.dispose();
+  releaseScope();
+  events.resetChangeEvents();
+  host.remove();
+  if (previousLocks) Object.defineProperty(navigator, "locks", previousLocks);
+  else delete navigator.locks;
+  vi.restoreAllMocks(); hidden(false);
+});
 const greet = async (version) => { current = version; await events.greetBridge(wire, { deviceId }); await events.subscriptionsSettled(); };
 const settle = () => events.subscriptionsSettled();
 const mountFiles = async () => {
@@ -42,7 +57,7 @@ const mountFiles = async () => {
   mounted = renderFilesTab(host, { roots: [{ id: "code", label: "Code", scope: { run_id: entityId } }],
     layoutEntityId: "synthetic-layout", callRpc: wire, cacheScope: scopeFor(deviceId) });
   await vi.waitFor(() => expect(host.querySelector('[data-path="held.txt"]')).not.toBeNull());
-  if (ownership.lazy) await vi.waitFor(async () => expect(cache.recordWriteOf(await cache.readCached(address("tree")))).not.toBe(written));
+  if (scoped(current)) await vi.waitFor(async () => expect(cache.recordWriteOf(await cache.readCached(address("tree")))).not.toBe(written));
   await settle();
 };
 const toggleRoot = async () => { host.querySelector('[data-root-head="code"]').click(); await settle(); };
@@ -88,7 +103,7 @@ it("retains modern root-free hints while folded and marks held cache stale witho
 });
 
 it("does not add scoped watchers or reopen reads to the unchanged 3.33 Files path", async () => {
-  ownership.lazy = false; await greet("3.33.0"); await mountFiles();
+  await greet("3.33.0"); await mountFiles();
   read.mockClear(); await toggleRoot(); await toggleRoot(); changeVisibility(true); changeVisibility(false); await settle();
   expect(liveKinds()).toEqual([]); expect(read).not.toHaveBeenCalled();
 });
@@ -134,7 +149,7 @@ it("releases a scoped visible Git watcher when the document hides", async () => 
 });
 
 it("preserves an uncovered 3.33 Git pane's existing subscription across hide and show", async () => {
-  ownership.lazy = false; await greet("3.33.0"); await mountGit({ project_id: "synthetic-project" });
+  await greet("3.33.0"); await mountGit({ project_id: "synthetic-project" });
   const ids = [...heldSubscriptions.keys()]; expect(ids.length).toBeGreaterThan(0); read.mockClear();
   mounted.setVisible(false); changeVisibility(true); await settle(); expect([...heldSubscriptions.keys()]).toEqual(ids);
   changeVisibility(false); mounted.setVisible(true); await settle(); expect([...heldSubscriptions.keys()]).toEqual(ids);

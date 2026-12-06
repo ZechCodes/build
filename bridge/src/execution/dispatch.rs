@@ -11,14 +11,43 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 use super::SessionSender;
+use crate::api::{v1::secrets, ApiError};
 use crate::timing::{FrameClock, FrameTimer, Priority, QueuedFrame, WaitTimer};
 use crate::transport::{Frame, CLOSE_FRAME_TYPE, SENDER_DEVICE};
+
+pub(crate) fn has_task_secret_write_fields(params: &Value) -> bool {
+    [
+        "secret_ids",
+        "expected_secret_ids",
+        "draft_id",
+        "operation_id",
+        "secrets",
+        "sealed_payload",
+        "value",
+        "value_b64",
+        "secret_value",
+        "upload_digest",
+    ]
+    .iter()
+    .any(|field| params.get(field).is_some())
+}
+
+fn guard_management_request(method: &str, params: &Value) -> Result<(), ApiError> {
+    let scope = &params["scope"];
+    if matches!(method, "secrets.audit" | "secrets.revoke")
+        && scope.is_object()
+        && secrets::management_selector(scope)
+    {
+        secrets::require_management()?;
+    }
+    Ok(())
+}
 
 /// A frame's dispatcher and the clock shared by its queue and app-lock phases.
 #[derive(Clone)]
 pub struct FrameHandler {
     pub(crate) clock: Arc<FrameClock>,
-    pub(crate) dispatch: Arc<dyn Fn(SessionSender, Frame, FrameTimer) -> Value + Send + Sync>,
+    dispatch: Arc<Dispatch>,
     session_end: Arc<dyn Fn(&str) + Send + Sync>,
     snapshot: Option<Arc<dyn Fn(Frame) -> Value + Send + Sync>>,
     greeting: Option<Arc<GreetingRead>>,
@@ -26,6 +55,8 @@ pub struct FrameHandler {
     pub(crate) sql: Option<SqlHandler>,
     pub(crate) observations: Option<ObservationHandler>,
     pub(crate) read_executors: Arc<OnceLock<super::sql::ReadExecutors>>,
+    #[cfg(test)]
+    legacy_task_secret_request: Option<fn(&str, &Value) -> bool>,
     #[cfg(test)]
     pub(crate) io_thread_starts: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
@@ -36,7 +67,64 @@ pub struct FrameHandler {
 
 type GreetingRead = dyn Fn(&str) -> Value + Send + Sync;
 
-pub(crate) type PreparedObservation = Box<dyn FnOnce() -> Value + Send>;
+type Dispatch = dyn Fn(SessionSender, Frame, FrameTimer, &mut AfterReply) -> Value + Send + Sync;
+
+/// An owned follow-up that runs on its own thread. The dispatcher can start
+/// it after enqueueing the reply. Payload-only paths start it at extraction.
+/// In both cases the reply proceeds without waiting for the job.
+#[derive(Default)]
+pub(crate) struct AfterReply(Option<Box<dyn FnOnce() + Send>>);
+
+impl AfterReply {
+    /// Each frame may register at most one follow-up.
+    pub(crate) fn defer(&mut self, job: impl FnOnce() + Send + 'static) {
+        assert!(self.0.replace(Box::new(job)).is_none());
+    }
+
+    pub(crate) fn start(self) {
+        let Some(job) = self.0 else {
+            return;
+        };
+        if let Err(error) = std::thread::Builder::new()
+            .name("bridge-after-reply".into())
+            .spawn(job)
+        {
+            eprintln!("could not start reply follow-up: {error}");
+        }
+    }
+}
+
+pub(crate) struct FrameReply {
+    pub(crate) payload: Value,
+    pub(crate) after_reply: AfterReply,
+}
+
+impl FrameReply {
+    pub(crate) fn capture(work: impl FnOnce(&mut AfterReply) -> Value) -> Self {
+        let mut after_reply = AfterReply::default();
+        let payload = work(&mut after_reply);
+        Self {
+            payload,
+            after_reply,
+        }
+    }
+
+    pub(crate) fn into_payload(self) -> Value {
+        self.after_reply.start();
+        self.payload
+    }
+}
+
+impl From<Value> for FrameReply {
+    fn from(payload: Value) -> Self {
+        Self {
+            payload,
+            after_reply: AfterReply::default(),
+        }
+    }
+}
+
+pub(crate) type PreparedObservation = Box<dyn FnOnce() -> FrameReply + Send>;
 
 type ObservationPrepare =
     dyn Fn(Frame, Option<crate::store::ReadConnection>) -> PreparedObservation + Send + Sync;
@@ -62,6 +150,18 @@ impl FrameHandler {
         clock: Arc<FrameClock>,
         dispatch: impl Fn(SessionSender, Frame, FrameTimer) -> Value + Send + Sync + 'static,
     ) -> Self {
+        Self::with_reply_work(clock, move |sender, frame, timer, _| {
+            dispatch(sender, frame, timer)
+        })
+    }
+
+    pub(crate) fn with_reply_work(
+        clock: Arc<FrameClock>,
+        dispatch: impl Fn(SessionSender, Frame, FrameTimer, &mut AfterReply) -> Value
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
         Self {
             clock,
             dispatch: Arc::new(dispatch),
@@ -69,6 +169,8 @@ impl FrameHandler {
             sql: None,
             observations: None,
             read_executors: Arc::new(OnceLock::new()),
+            #[cfg(test)]
+            legacy_task_secret_request: None,
             #[cfg(test)]
             io_thread_starts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
@@ -95,6 +197,16 @@ impl FrameHandler {
     /// Handler clones and both read lanes reuse this executor.
     pub fn start_read_workers(&self) -> std::io::Result<()> {
         super::sql::start_read_workers(self)
+    }
+
+    /// Reproduce a previous daemon's admission in carrier compatibility tests.
+    #[cfg(test)]
+    pub(crate) fn with_legacy_task_secret_admission(
+        mut self,
+        is_protected: fn(&str, &Value) -> bool,
+    ) -> Self {
+        self.legacy_task_secret_request = Some(is_protected);
+        self
     }
 
     #[cfg(test)]
@@ -174,7 +286,22 @@ impl FrameHandler {
         self
     }
 
+    #[cfg(test)]
     pub(crate) fn with_observation_reads(
+        self,
+        pool: Option<crate::store::ReadPool>,
+        prepare: impl Fn(Frame, Option<crate::store::ReadConnection>) -> Box<dyn FnOnce() -> Value + Send>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        self.with_observation_reply_work(pool, move |frame, connection| {
+            let work = prepare(frame, connection);
+            Box::new(move || work().into())
+        })
+    }
+
+    pub(crate) fn with_observation_reply_work(
         mut self,
         pool: Option<crate::store::ReadPool>,
         prepare: impl Fn(Frame, Option<crate::store::ReadConnection>) -> PreparedObservation
@@ -200,7 +327,11 @@ impl FrameHandler {
             None => {
                 let handler = self.clone();
                 Box::new(move || {
-                    handler.run(handler.clock.queued_at(Priority::Foreground), sender, frame)
+                    handler.run_with_reply_work(
+                        handler.clock.queued_at(Priority::Foreground),
+                        sender,
+                        frame,
+                    )
                 })
             }
         }
@@ -267,13 +398,35 @@ impl FrameHandler {
     }
 
     pub(crate) fn run(&self, queued: QueuedFrame, sender: SessionSender, frame: Frame) -> Value {
+        self.run_with_reply_work(queued, sender, frame)
+            .into_payload()
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn dispatch_with_reply_work(
+        &self,
+        sender: SessionSender,
+        frame: Frame,
+        timer: FrameTimer,
+        after_reply: &mut AfterReply,
+    ) -> Value {
+        (self.dispatch)(sender, frame, timer, after_reply)
+    }
+
+    fn run_with_reply_work(
+        &self,
+        queued: QueuedFrame,
+        sender: SessionSender,
+        frame: Frame,
+    ) -> FrameReply {
         let method = frame.payload["method"]
             .as_str()
             .unwrap_or(&frame.frame_type);
         // Only internal teardown dispatches CLOSE after its opening was retired.
         if frame.frame_type != CLOSE_FRAME_TYPE && !sender.method_is_live(method) {
             return crate::api::ApiError::unavailable("request ended before execution")
-                .into_reply(frame.payload.get("id").cloned().unwrap_or(Value::Null));
+                .into_reply(frame.payload.get("id").cloned().unwrap_or(Value::Null))
+                .into();
         }
         #[cfg(test)]
         let worker_started = std::time::Instant::now();
@@ -288,7 +441,8 @@ impl FrameHandler {
                 .mark_request(&frame, "worker_start", worker_started);
             timer
         };
-        let answer = (self.dispatch)(sender, frame, timer);
+        let answer =
+            FrameReply::capture(|after_reply| (self.dispatch)(sender, frame, timer, after_reply));
         #[cfg(test)]
         self.clock
             .mark_observed(&observed, "handler_complete", std::time::Instant::now());
@@ -562,24 +716,14 @@ impl Dispatcher {
         self.handler.clone()
     }
 
-    pub(crate) async fn dispatch_sql(
-        &self,
-        sender: SessionSender,
-        frame: Frame,
-        arrived: WaitTimer,
-    ) {
+    async fn dispatch_sql(&self, sender: SessionSender, frame: Frame, arrived: WaitTimer) {
         self.sql
             .get_or_init(|| super::sql::ReadDispatcher::new(self.handler.clone()))
             .dispatch(sender, frame, arrived)
             .await;
     }
 
-    pub(crate) async fn dispatch_observation(
-        &self,
-        sender: SessionSender,
-        frame: Frame,
-        arrived: WaitTimer,
-    ) {
+    async fn dispatch_observation(&self, sender: SessionSender, frame: Frame, arrived: WaitTimer) {
         #[cfg(test)]
         self.handler
             .clock
@@ -645,6 +789,22 @@ impl Dispatcher {
             .as_str()
             .unwrap_or(&frame.frame_type);
         if !sender.method_is_live(method) {
+            return;
+        }
+        if let Err(error) = guard_management_request(method, &frame.payload["params"]) {
+            sender.push_reply(error.into_reply(frame.payload["id"].clone()));
+            return;
+        }
+        #[cfg(test)]
+        if self
+            .handler
+            .legacy_task_secret_request
+            .is_some_and(|is_protected| is_protected(method, &frame.payload["params"]))
+        {
+            sender.push_reply(
+                crate::api::ApiError::task_secret_writes_unsupported()
+                    .into_reply(frame.payload["id"].clone()),
+            );
             return;
         }
         if crate::api::effects::is_observation_read(&frame.payload) {
@@ -1096,10 +1256,10 @@ async fn run_folded_read(handler: &FrameHandler, folded: FoldedRead) {
     let answer = match run_handler(handler, &sender, frame, queued).await {
         None => return,
         Some(Ok(payload)) => payload,
-        Some(Err(_)) => json!({ "ok": false, "error": "handler failed" }),
+        Some(Err(_)) => json!({ "ok": false, "error": "handler failed" }).into(),
     };
     for (id, caller) in callers {
-        let mut for_caller = answer.clone();
+        let mut for_caller = answer.payload.clone();
         match for_caller.as_object_mut() {
             // The handler stamped the running frame's id; each caller needs its
             // own, or its `pending` entry never resolves.
@@ -1121,6 +1281,7 @@ async fn run_folded_read(handler: &FrameHandler, folded: FoldedRead) {
             .clock
             .mark_observed(&observed, "reply_enqueued", std::time::Instant::now());
     }
+    answer.after_reply.start();
 }
 
 /// Run one frame's handler and push its answer. A handler that panicked (or a
@@ -1146,7 +1307,10 @@ async fn run_job(handler: &FrameHandler, job: Job) {
         .mark_request(&frame, "lane_pop", std::time::Instant::now());
     match run_handler(handler, &sender, frame, queued).await {
         None => {}
-        Some(Ok(payload)) => {
+        Some(Ok(FrameReply {
+            payload,
+            after_reply,
+        })) => {
             #[cfg(test)]
             handler
                 .clock
@@ -1163,6 +1327,7 @@ async fn run_job(handler: &FrameHandler, job: Job) {
             handler
                 .clock
                 .mark_observed(&observed, "reply_enqueued", std::time::Instant::now());
+            after_reply.start();
         }
         Some(Err(_)) => {
             let error = json!({ "id": id, "ok": false, "error": "handler failed" });
@@ -1193,7 +1358,7 @@ async fn run_handler(
     sender: &SessionSender,
     frame: Frame,
     queued: QueuedFrame,
-) -> Option<Result<Value, tokio::task::JoinError>> {
+) -> Option<Result<FrameReply, tokio::task::JoinError>> {
     let method = frame.payload["method"]
         .as_str()
         .unwrap_or(&frame.frame_type);
@@ -1202,7 +1367,10 @@ async fn run_handler(
     }
     let handler = handler.clone();
     let answering = sender.clone();
-    Some(tokio::task::spawn_blocking(move || handler.run(queued, answering, frame)).await)
+    Some(
+        tokio::task::spawn_blocking(move || handler.run_with_reply_work(queued, answering, frame))
+            .await,
+    )
 }
 
 #[cfg(test)]

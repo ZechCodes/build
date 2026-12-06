@@ -232,3 +232,29 @@ it("offers This environment only with cached support and preselects it for setti
   await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce());
   expect(stage.mock.calls[0][0]).toMatchObject({ scope: "environment", name: "ENV_TOKEN" });
 });
+
+it("offers only Project for a task and wipes and re-masks its revealed field before staging or closing", async () => {
+  const stage = vi.fn(async () => ({ secret_id: "sec_task" }));
+  const open = () => openSecretModal({ stage, mode: "task", scope: "environment", environmentAvailable: true });
+  const modal = open();
+  expect(dialog().textContent).toContain("Available to current agents in this project");
+  expect(dialog().textContent).toContain("attached to the task");
+  expect(dialog().querySelector('[name="secret-scope"]')).toBeNull();
+  field("secret-key").value = "TASK_TOKEN";
+  const value = field("secret-value");
+  value.value = "synthetic value";
+  dialog().querySelector("[data-secret-reveal]").click();
+  await modal.submit();
+  expect(stage.mock.calls[0][0].scope).toBe("project");
+  expect(value.value).toBe("");
+  expect(value.type).toBe("password");
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+
+  const dismissed = open();
+  const pendingValue = field("secret-value");
+  pendingValue.value = "synthetic unused value";
+  dialog().querySelector("[data-secret-reveal]").click();
+  await dismissed.close();
+  expect(pendingValue.value).toBe("");
+  expect(pendingValue.type).toBe("password");
+});

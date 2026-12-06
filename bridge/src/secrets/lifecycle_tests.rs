@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 
-struct TestClock {
+pub(super) struct TestClock {
     wall: AtomicI64,
     mono: AtomicU64,
 }
@@ -41,7 +41,7 @@ fn context(ttl: Option<i64>) -> SecretContext {
         },
     }
 }
-fn fixture() -> (TempDir, Store, Arc<TestClock>, SecretService) {
+pub(super) fn fixture() -> (TempDir, Store, Arc<TestClock>, SecretService) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().join("tasks")).unwrap();
     let clock = clock();
@@ -54,7 +54,7 @@ fn fixture() -> (TempDir, Store, Arc<TestClock>, SecretService) {
     .unwrap();
     (dir, store, clock, service)
 }
-fn stage(service: &SecretService, ttl: Option<i64>) -> SecretRecord {
+pub(super) fn stage(service: &SecretService, ttl: Option<i64>) -> SecretRecord {
     service
         .stage(
             context(ttl),
@@ -64,7 +64,7 @@ fn stage(service: &SecretService, ttl: Option<i64>) -> SecretRecord {
         )
         .unwrap()
 }
-fn attach(service: &SecretService, record: &SecretRecord) {
+pub(super) fn attach(service: &SecretService, record: &SecretRecord) {
     service
         .attach(
             std::slice::from_ref(&record.context.id),
@@ -658,6 +658,8 @@ fn revoke_operation_preserves_expiry_when_only_monotonic_time_advances() {
     clock.mono.store(60, Ordering::SeqCst);
     let params = crate::api::v1::secrets::RevokeParams {
         scope: crate::api::v1::secrets::SecretScope {
+            task_attachments: false,
+            task_stage: None,
             environment_id: None,
             project_id: "synthetic-project".into(),
             stage: None,
@@ -687,12 +689,16 @@ fn revoke_operation_with_a_new_id_does_not_republish_an_existing_tombstone() {
     attach(&service, &record);
     let changed = Arc::new(AtomicU64::new(0));
     let observed = Arc::clone(&changed);
-    service.set_change_observer(Arc::new(move |_| {
-        observed.fetch_add(1, Ordering::SeqCst);
-    }));
+    store
+        .writer()
+        .set_secret_change_observer(Arc::new(move |_| {
+            observed.fetch_add(1, Ordering::SeqCst);
+        }));
     crate::store::secrets::seed_current_project_for_test(&store, "synthetic-project");
     let mut params = crate::api::v1::secrets::RevokeParams {
         scope: crate::api::v1::secrets::SecretScope {
+            task_attachments: false,
+            task_stage: None,
             environment_id: None,
             project_id: "synthetic-project".into(),
             stage: None,
@@ -715,4 +721,132 @@ fn revoke_operation_with_a_new_id_does_not_republish_an_existing_tombstone() {
         )
         .unwrap();
     assert_eq!(audit, 1);
+}
+
+fn seed_selected_blob(store: &Store, record: &SecretRecord) -> String {
+    let physical = context(None).id;
+    store
+        .writer_for_test()
+        .execute(
+            "UPDATE secret_records SET active_blob_id=?2, original_ttl_seconds=ttl_seconds,
+         revision=revision+1 WHERE id=?1",
+            rusqlite::params![record.context.id, physical],
+        )
+        .unwrap();
+    physical
+}
+
+#[test]
+fn v2a_carry_orphan_sweep_preserves_selected_physical_file() {
+    let (dir, store, _, service) = fixture();
+    let record = stage(&service, None);
+    attach(&service, &record);
+    let physical = seed_selected_blob(&store, &record);
+    let directory = dir.path().join("secrets");
+    std::fs::copy(
+        directory.join(&record.context.id),
+        directory.join(&physical),
+    )
+    .unwrap();
+    service.sweep().unwrap();
+    assert!(
+        directory.join(physical).is_file(),
+        "sweep removed the committed active_blob_id"
+    );
+}
+
+#[test]
+fn v2a_carry_unlink_clears_only_the_selected_version_once() {
+    let (_dir, store, _, service) = fixture();
+    let record = stage(&service, None);
+    attach(&service, &record);
+    seed_selected_blob(&store, &record);
+    service.revoke(&record.context.id).unwrap();
+
+    let persisted = || {
+        store
+            .writer()
+            .secret_record(&record.context.id)
+            .unwrap()
+            .unwrap()
+    };
+    assert!(
+        !persisted().blob_present,
+        "confirmed unlink left the versioned row marked present"
+    );
+    let revision = persisted().revision;
+    service.sweep().unwrap();
+    assert_eq!(service.sweep().unwrap().deleted, 0);
+    assert_eq!(persisted().revision, revision);
+}
+
+#[test]
+fn v2a_carry_read_never_falls_back_to_the_legacy_file_after_pointer_change() {
+    let (_dir, store, _, service) = fixture();
+    let record = stage(&service, None);
+    attach(&service, &record);
+    seed_selected_blob(&store, &record);
+    assert!(
+        matches!(
+            service.read(&record.context.id),
+            Err(SecretError::Unavailable)
+        ),
+        "read opened the old file when the committed physical version was missing"
+    );
+}
+
+#[test]
+fn committed_revoke_and_sweep_deliver_scoped_hints_once() {
+    use crate::carrier::SessionSender;
+    use crate::changes::{ChangeBus, Kind, Scope, SubscriptionSpec};
+    use serde_json::json;
+
+    let (_dir, store, clock, service) = fixture();
+    let revoked = stage(&service, None);
+    let expired = stage(&service, Some(10));
+    attach(&service, &revoked);
+    attach(&service, &expired);
+
+    let bus = Arc::new(ChangeBus::new(std::time::Duration::ZERO));
+    let publisher = Arc::clone(&bus);
+    store
+        .writer()
+        .set_secret_change_observer(Arc::new(move |facts| {
+            publisher.enqueue_secret_changes(facts);
+        }));
+    let (sender, mut rx, key) = SessionSender::observable("lifecycle-secret-reader");
+    bus.subscribe(
+        &sender,
+        SubscriptionSpec {
+            id: "secret-hints".into(),
+            scope: Scope::Entity("synthetic-project".into()),
+            kinds: [Kind::SecretsChanged].into_iter().collect(),
+            mode: Default::default(),
+            priority: Default::default(),
+        },
+    );
+
+    let mut assert_hint = |record: &SecretRecord| {
+        assert_eq!(bus.flush(), 1);
+        let mut event = SessionSender::decrypt_push(&key, &rx.try_recv().unwrap());
+        event.as_object_mut().unwrap().remove("bridge_epoch");
+        assert_eq!(
+            event,
+            json!({
+                "type":"secrets.changed", "scope":"project", "project_id":"synthetic-project",
+                "revision":3, "secret_ids":[record.context.id],
+            })
+        );
+    };
+    service.revoke(&revoked.context.id).unwrap();
+    assert_hint(&revoked);
+    service.revoke(&revoked.context.id).unwrap();
+    assert_eq!(bus.flush(), 0);
+
+    clock.wall.store(1010, Ordering::SeqCst);
+    clock.mono.store(10, Ordering::SeqCst);
+    service.sweep().unwrap();
+    assert_hint(&expired);
+    service.sweep().unwrap();
+    assert_eq!(bus.flush(), 0);
 }

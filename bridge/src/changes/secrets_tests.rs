@@ -243,3 +243,316 @@ fn environment_secret_without_members_still_invalidates_all_in_legacy_shape() {
     assert_eq!(hint["revision"], 17);
     assert!(hint.get("environment_id").is_none());
 }
+
+fn captured_case(
+    bus: &ChangeBus,
+    subscriber: &str,
+    scope: Scope,
+    kind: Kind,
+) -> (
+    tokio::sync::mpsc::UnboundedReceiver<crate::carrier::OutboundEnvelope>,
+    String,
+) {
+    let (sender, rx, key) = SessionSender::observable(subscriber);
+    let mut spec = subscription(scope);
+    spec.kinds = [kind].into_iter().collect();
+    bus.subscribe(&sender, spec);
+    (rx, key)
+}
+
+#[test]
+fn captured_secret_moves_route_only_authorized_ids_and_legacy_refreshes() {
+    use crate::store::secrets::change::{SecretAudience, SecretChange};
+
+    let bus = ChangeBus::new(Duration::ZERO);
+    bus.set_secret_project_environments([("member".into(), "env-destination".into())]);
+    let cases = [
+        (
+            "former-owner",
+            Scope::Entity("former-owner".into()),
+            Kind::SecretsChanged,
+        ),
+        (
+            "new-owner",
+            Scope::Entity("new-owner".into()),
+            Kind::SecretsChanged,
+        ),
+        (
+            "former-project",
+            Scope::Entity("former-project".into()),
+            Kind::SecretsChanged,
+        ),
+        (
+            "new-project",
+            Scope::Entity("new-project".into()),
+            Kind::SecretsChanged,
+        ),
+        (
+            "source-project",
+            Scope::Entity("source-project".into()),
+            Kind::SecretsChanged,
+        ),
+        (
+            "destination",
+            Scope::Environment("env-destination".into()),
+            Kind::SecretsChanged,
+        ),
+        (
+            "member",
+            Scope::Entity("member".into()),
+            Kind::SecretsChanged,
+        ),
+        (
+            "unrelated",
+            Scope::Environment("source-project".into()),
+            Kind::SecretsChanged,
+        ),
+        ("legacy", Scope::All, Kind::SecretsChanged),
+        ("state-only", Scope::All, Kind::State),
+    ];
+    let mut received = cases.map(|(id, scope, kind)| captured_case(&bus, id, scope, kind));
+    let agent =
+        |project: &str, owner: &str, conversation: &str, generation: &str| SecretAudience::Agent {
+            project_id: Some(project.into()),
+            owner_id: owner.into(),
+            conversation_id: conversation.into(),
+            generation: generation.into(),
+        };
+    let change = |audience, id: &str| SecretChange {
+        audience,
+        secret_id: id.into(),
+        revision: 3,
+    };
+    bus.enqueue_secret_changes(&[
+        change(
+            agent(
+                "former-project",
+                "former-owner",
+                "old-chat",
+                "old-generation",
+            ),
+            "sec_retired_agent",
+        ),
+        change(
+            agent("new-project", "new-owner", "new-chat", "new-generation"),
+            "sec_new_agent",
+        ),
+        change(
+            SecretAudience::Project {
+                project_id: "source-project".into(),
+                override_environment: None,
+            },
+            "sec_retired_project",
+        ),
+        change(
+            SecretAudience::Environment {
+                environment_id: "env-destination".into(),
+            },
+            "sec_new_environment",
+        ),
+    ]);
+    assert!(
+        !bus.has_pending(),
+        "capturing cannot enter the subscriptions queue"
+    );
+    bus.flush();
+    let [former, new, former_project, new_project, source, environment, member, unrelated, legacy, state_only] =
+        received.each_mut().map(|(rx, key)| {
+            let mut hints = Vec::new();
+            while let Ok(envelope) = rx.try_recv() {
+                let mut hint = SessionSender::decrypt_push(key, &envelope);
+                hint.as_object_mut().unwrap().remove("bridge_epoch");
+                hints.push(hint);
+            }
+            hints
+        });
+    let hint = |scope: &str, fields: Value| {
+        let mut hint = json!({"type":SECRETS_CHANGED_EVENT,"scope":scope,"revision":3});
+        hint.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        hint
+    };
+    assert_eq!(
+        former,
+        [hint(
+            "agent",
+            json!({"entity_id":"former-owner",
+        "conversation_id":"old-chat","generation":"old-generation","thread_id":"old-generation",
+        "secret_ids":["sec_retired_agent"]})
+        )]
+    );
+    assert_eq!(
+        new,
+        [hint(
+            "agent",
+            json!({"entity_id":"new-owner",
+        "conversation_id":"new-chat","generation":"new-generation","thread_id":"new-generation",
+        "secret_ids":["sec_new_agent"]})
+        )]
+    );
+    for (events, project) in [
+        (former_project, "former-project"),
+        (new_project, "new-project"),
+        (member, "member"),
+    ] {
+        assert_eq!(
+            events,
+            [hint(
+                "project",
+                json!({"project_id":project,"secret_ids":[],"truncated":true})
+            )]
+        );
+    }
+    assert_eq!(
+        source,
+        [hint(
+            "project",
+            json!({"project_id":"source-project","secret_ids":["sec_retired_project"]})
+        )]
+    );
+    assert_eq!(
+        environment,
+        [hint(
+            "environment",
+            json!({"environment_id":"env-destination","secret_ids":["sec_new_environment"]})
+        )]
+    );
+    assert_eq!(legacy.len(), 6);
+    assert!(legacy
+        .iter()
+        .all(|event| matches!(event["scope"].as_str(), Some("agent" | "project"))));
+    assert!(unrelated.is_empty());
+    assert!(state_only.is_empty());
+}
+
+#[test]
+fn captured_secret_queue_coalesces_repeats_before_overflow() {
+    use crate::store::secrets::change::{SecretAudience, SecretChange};
+    let bus = ChangeBus::new(Duration::ZERO);
+    let (mut rx, key) = captured_case(&bus, "bounded", Scope::All, Kind::SecretsChanged);
+    let change = |id, revision| SecretChange {
+        audience: SecretAudience::Project {
+            project_id: "project".into(),
+            override_environment: None,
+        },
+        secret_id: id,
+        revision,
+    };
+    let cap = crate::secrets::MAX_RETAINED_BLOBS as i64;
+    for revision in 1..=cap + 1 {
+        bus.enqueue_secret_changes(&[change("sec_repeat".into(), revision)]);
+    }
+    assert_eq!(bus.flush(), 1);
+    let frame = SessionSender::decrypt_push(&key, &rx.try_recv().unwrap());
+    assert_eq!(frame["secret_ids"], json!(["sec_repeat"]));
+    assert_eq!(frame["revision"], cap + 1);
+
+    for revision in 1..=cap + 2 {
+        bus.enqueue_secret_changes(&[change(format!("sec_{revision}"), revision)]);
+    }
+    assert_eq!(bus.flush(), 1);
+    let frame = SessionSender::decrypt_push(&key, &rx.try_recv().unwrap());
+    assert_eq!(frame["scope"], "device");
+    assert_eq!(frame["revision"], cap + 2);
+    assert_eq!(frame["secret_ids"], json!([]));
+    assert_eq!(frame["truncated"], true);
+}
+
+fn environment_overflow_bus() -> Arc<ChangeBus> {
+    let bus = ChangeBus::new(Duration::ZERO);
+    bus.set_secret_project_environments(
+        (0..=crate::secrets::MAX_RETAINED_BLOBS)
+            .map(|index| (format!("member-{index}"), "environment".into())),
+    );
+    bus
+}
+
+fn enqueue_environment_overflow(bus: &ChangeBus) {
+    use crate::store::secrets::change::{SecretAudience, SecretChange};
+    bus.enqueue_secret_changes(&[SecretChange {
+        audience: SecretAudience::Environment {
+            environment_id: "environment".into(),
+        },
+        secret_id: "sec_synthetic".into(),
+        revision: 5,
+    }]);
+}
+
+#[test]
+fn captured_environment_overflow_refreshes_scoped_members() {
+    let bus = environment_overflow_bus();
+    let source = |project: &str| {
+        Scope::ProjectSource(ProjectSourceScope::new(
+            project.into(),
+            "fixture-source".into(),
+            "/fixture".into(),
+        ))
+    };
+    let matching = [
+        ("member", Scope::Entity("member-0".into())),
+        ("environment", Scope::Environment("environment".into())),
+        ("member-source", source("member-1")),
+        ("legacy", Scope::All),
+    ]
+    .map(|(id, scope)| captured_case(&bus, id, scope, Kind::SecretsChanged));
+    let (mut non_member, _) = captured_case(
+        &bus,
+        "non-member",
+        Scope::Entity("outside-project".into()),
+        Kind::SecretsChanged,
+    );
+    let (mut other_environment, _) = captured_case(
+        &bus,
+        "other-environment",
+        Scope::Environment("other-environment".into()),
+        Kind::SecretsChanged,
+    );
+    let (mut non_member_source, _) = captured_case(
+        &bus,
+        "non-member-source",
+        source("outside-project"),
+        Kind::SecretsChanged,
+    );
+    enqueue_environment_overflow(&bus);
+    let sent = bus.flush();
+    assert_eq!(
+        (
+            non_member.try_recv().is_ok(),
+            other_environment.try_recv().is_ok()
+        ),
+        (false, false),
+        "overflow must leave non-member project and environment subscriptions silent"
+    );
+    assert!(non_member_source.try_recv().is_err());
+    assert_eq!(sent, matching.len());
+    for (mut receiver, key) in matching {
+        let hint = SessionSender::decrypt_push(&key, &receiver.try_recv().unwrap());
+        assert_eq!(hint["scope"], "device");
+        assert_eq!(hint["secret_ids"], json!([]));
+        assert_eq!(hint["truncated"], true);
+        assert!(receiver.try_recv().is_err());
+    }
+}
+
+#[test]
+fn captured_environment_overflow_stays_fenced_after_rescope() {
+    for in_flight in [false, true] {
+        let bus = environment_overflow_bus();
+        let (sender, mut receiver, _) = SessionSender::observable("rescope");
+        bus.subscribe(&sender, subscription(Scope::Entity("member-0".into())));
+        enqueue_environment_overflow(&bus);
+        bus.publish_pending_secret_updates();
+        let due = in_flight.then(|| bus.take_due());
+
+        bus.subscribe(
+            &sender,
+            subscription(Scope::Entity("outside-project".into())),
+        );
+        if let Some(due) = due {
+            assert_eq!(bus.deliver(due, Vec::new()), 0);
+        }
+        assert_eq!(bus.flush(), 0, "rescope with in-flight frame {in_flight}");
+        assert!(receiver.try_recv().is_err());
+    }
+}

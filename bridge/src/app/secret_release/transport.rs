@@ -9,12 +9,12 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-const MAX_FRAME_BYTES: usize = 2048;
-const MAX_CONNECTIONS: usize = 4;
+pub(super) const MAX_FRAME_BYTES: usize = 2048;
+pub(super) const MAX_CONNECTIONS: usize = 4;
 const GLOBAL_PER_SECOND: u32 = 64;
 const PER_CAPABILITY_PER_SECOND: u32 = 16;
-const PRE_AUTH_BUDGET: Duration = Duration::from_millis(250);
-const IO_BUDGET: Duration = Duration::from_secs(5);
+pub(super) const PRE_AUTH_BUDGET: Duration = Duration::from_millis(250);
+pub(super) const IO_BUDGET: Duration = Duration::from_secs(5);
 
 // No Debug/Serialize: capability material never enters diagnostics.
 #[derive(Deserialize)]
@@ -49,9 +49,13 @@ impl Plane {
             limits: Mutex::new(RateLimits::default()),
         }
     }
+
+    pub(super) fn connections(&self) -> Arc<Semaphore> {
+        self.connections.clone()
+    }
 }
 
-struct RateLimits {
+pub(super) struct RateLimits {
     start: Instant,
     total: u32,
     buckets: HashMap<[u8; 32], u32>,
@@ -66,7 +70,7 @@ impl Default for RateLimits {
     }
 }
 impl RateLimits {
-    fn admit(&mut self, capability: &str, now: Instant) -> bool {
+    pub(super) fn admit(&mut self, capability: &str, now: Instant) -> bool {
         if now.saturating_duration_since(self.start) >= Duration::from_secs(1) {
             self.start = now;
             self.total = 0;
@@ -86,8 +90,7 @@ impl RateLimits {
     }
 }
 
-pub(super) async fn serve(listener: UnixListener, backend: Arc<dyn Backend>) {
-    let plane = Arc::new(Plane::new(backend));
+pub(super) async fn serve(listener: UnixListener, plane: Arc<Plane>) {
     let mut backoff =
         crate::backoff::Backoff::new(Duration::from_millis(100), Duration::from_secs(5));
     loop {
@@ -181,12 +184,12 @@ async fn read_request(stream: &mut UnixStream) -> Option<Request> {
     (uuid.hyphenated().to_string() == request.request_id).then_some(request)
 }
 
-async fn write_error(stream: &mut UnixStream, code: &'static str) {
+pub(super) async fn write_error(stream: &mut UnixStream, code: &'static str) {
     let line = format!("{{\"ok\":false,\"error\":\"{code}\"}}\n");
     let _ = tokio::time::timeout(IO_BUDGET, stream.write_all(line.as_bytes())).await;
 }
 
-fn error_code(error: &SecretError) -> &'static str {
+pub(super) fn error_code(error: &SecretError) -> &'static str {
     match error {
         SecretError::Unauthorized => "unauthorized",
         SecretError::ProjectArchived => "project_archived",

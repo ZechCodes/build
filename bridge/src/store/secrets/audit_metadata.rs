@@ -3,6 +3,31 @@ use super::{metadata, records};
 use crate::secrets::{GrantScope, Result, SecretError, SecretRecord};
 use rusqlite::{params, OptionalExtension, Transaction};
 
+pub(super) fn append_successor_retirement_in(
+    tx: &Transaction<'_>,
+    id: &str,
+    device: &str,
+    reason: &str,
+) -> Result<()> {
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let changed = tx.execute(
+        "INSERT INTO secret_audit (
+            secret_id,creator,project_id,environment_id,owner_id,agent_id,conversation_id,generation,
+            request_id,occurred_at,last_occurred_at,outcome,stage_kind,actor_kind,actor_id
+         )
+         SELECT id,creator,COALESCE(grant_project_id,agent_project_id),grant_environment_id,
+            agent_owner_id,grant_agent_id,grant_conversation_id,grant_generation,?3,
+            revoked_at,revoked_at,?4,'settings_move','system','build'
+         FROM secret_records WHERE id=?1 AND device_id=?2 AND stage_kind='settings_move'
+            AND revoked_at IS NOT NULL AND revocation_reason=?4",
+        params![id, device, request_id, reason],
+    )?;
+    if changed != 1 {
+        return Err(SecretError::Unavailable);
+    }
+    Ok(())
+}
+
 pub(crate) fn append_metadata_in(
     tx: &Transaction<'_>,
     record: &SecretRecord,

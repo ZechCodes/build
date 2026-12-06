@@ -1,4 +1,4 @@
-# Session secret release
+# Session secret release and task staging
 
 This is a private device-local protocol for trusted launched Build agents. It
 has no MCP tool, HTTP route or browser value-read verb. Agent scope authorizes
@@ -108,16 +108,67 @@ skipped with a warning; its directory is not added to agent PATH. Rollback,
 older-ref deployment and pinned installs tolerate older bridges that lack the
 launcher subcommand.
 
-This slice does not advertise public secret capabilities or enable uploads or
-message attachment admission. Those are separate slices.
+## Stage a task secret
+
+With wire 3.46.0 or later, a local producer can pipe a value
+into either runtime launcher. Supply a canonical draft UUID and a separate
+canonical request UUID.
+
+```sh
+producer | buildctl --env dev secrets stage-task --stdin --target new_body \
+  --draft-id "$draft_id" --request-id "$request_id" --name "Service credential"
+buildctl --env dev secrets stage-status --request-id "$request_id"
+```
+
+Use `body` or `comment` with `--task-id` for an existing task. Optional
+`--ttl-seconds` takes a positive integer. The CLI reads 1–16,384 UTF-8 bytes
+without NUL from a pipe or redirected descriptor and keeps them in wipeable
+memory. Stdin acquisition and the socket exchange each have a six-second
+absolute client deadline. The client reads stdin on a blocking worker.
+Status reads only the request UUID. The CLI writes no value
+files and takes only stage metadata in its arguments. Producers control their
+own output and should pipe bytes directly.
+
+Supported Coding and Project launches receive `BRIDGE_SECRET_STAGE_SOCKET`
+and `BRIDGE_SECRET_STAGE_TOKEN`. The socket is a separate mode-0600 sibling of
+the release socket. The server checks the token's purpose and the current
+agent, generation, project and session incarnation. Both commands require an
+explicit `--env` matching `BRIDGE_SECRET_CHANNEL`. Shell descendants can stage
+and check status as that agent, consuming its quota. Binding an ID uses the
+separately authenticated MCP tracker tool. Release uses its own socket and
+token. The stage token confers neither authority.
+
+The tagged JSON header has a 2,048-byte cap and the server's pre-auth deadline
+is 250 ms. After `ready`, the server allows one second for the exact declared
+value and EOF on the client's write side. Stage and status share a separate
+rate budget of 64 requests per second overall and 16 per capability per second.
+They can use at most three of the four private connections and three of the
+four vault jobs. Each canonical agent can have up to 100 live unbound
+private stages across its generations. At most 800 retained agent-origin
+blobs count against the device's 1,000-blob cap, preserving 200 slots for
+device-user uploads. An unattached stage has the existing 24-hour lifetime.
+
+Stdout is one validated JSON metadata line. A fresh stage returns `staged`
+with exit 0. A replay with the same scoped request UUID and metadata returns
+`already_staged` with exit 3 and the original metadata and ID, even when the
+producer supplies different bytes. A matching duplicate can be answered before
+the client sends the value. After a lost reply, `stage-status` looks up the
+UUID under the current agent, generation and project. A successful lookup
+returns `stage_status`, the same metadata and current `state`, with exit 0.
+Use a new UUID for a different value. An unavailable or incompatible peer
+fails with a fixed stderr diagnostic. Both launchers report every argument-parse
+error as `invalid_arguments` on stderr and exit 2. Input validation retains
+`secret_invalid` with exit 1. Legacy `get` continues to write exact value bytes
+to stdout.
 
 
 ## Codex shell capability and on-disk exposure
 
 Codex applies its configured shell environment policy before commands run.
 Build extends the user's effective policy: inheritance and custom set values
-remain, `BRIDGE_*` joins exclusions, and the six dedicated names join any
-existing include allowlist. Only those six launch values are restored. The MCP
+remain, `BRIDGE_*` joins exclusions, and the six release names plus the two
+stage names join any existing include allowlist when issued. Only the issued
+secret launch values are restored. The MCP
 token is not part of that restored set. PATH is prepended only in the harness
 process environment when the private Build launcher is present; user shell
 PATH policy remains authoritative. Capability bytes never

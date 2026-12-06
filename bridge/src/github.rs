@@ -103,6 +103,8 @@ impl GhFailure {
 pub struct GithubCli {
     program: OsString,
     machine: Option<String>,
+    #[cfg(test)]
+    deadline: Duration,
 }
 
 impl Default for GithubCli {
@@ -110,6 +112,8 @@ impl Default for GithubCli {
         GithubCli {
             program: OsString::from("gh"),
             machine: None,
+            #[cfg(test)]
+            deadline: GH_DEADLINE,
         }
     }
 }
@@ -129,14 +133,26 @@ impl GithubCli {
         GithubCli {
             program: program.into(),
             machine: Some(machine.into()),
+            #[cfg(test)]
+            deadline: GH_DEADLINE,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_deadline_for_test(mut self, deadline: Duration) -> Self {
+        self.deadline = deadline;
+        self
     }
 
     /// Every repository the signed-in account and its organisations hold, or
     /// the sentence saying why there is no list. An organisation whose own
     /// listing fails is left out rather than failing the rest.
     pub fn list_repos(&self) -> Result<Vec<GithubRepo>, String> {
-        let expiry = Instant::now() + GH_DEADLINE;
+        #[cfg(test)]
+        let deadline = self.deadline;
+        #[cfg(not(test))]
+        let deadline = GH_DEADLINE;
+        let expiry = Instant::now() + deadline;
         let own = self
             .repo_list(None, expiry)
             .map_err(|failure| failure.sentence(&self.machine()))?;

@@ -127,7 +127,10 @@ function entityFields(task) {
 function pageRow(held, task, read, basis, options) {
   const incoming = entityFields(task), older = olderRow(held, incoming, read);
   const row = observedSummaryValue(held, incoming, incoming, read, options);
-  const value = summaryContent(held, row, incoming, options).row;
+  const headerSource = summaryPatch(summaryContentBaseline(held, options.headerBarrier), incoming, true);
+  // Complete summary rows omit progress when the final relationship clears.
+  if (!Object.hasOwn(incoming, "progress")) delete headerSource.progress;
+  const value = summaryContent(held, row, incoming, { ...options, headerSource }).row;
   if (!value.task) return value;
   return pageRowBasis(held, incoming, value, { older, read, basis });
 }

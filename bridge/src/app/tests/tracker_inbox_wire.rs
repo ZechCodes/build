@@ -3,7 +3,7 @@
 //! An agent's real MCP `tools/call` changes a watched task; the SPA's inbox
 //! subscription (`s-inbox`: every entity, `state`/`thread`/`tasks`) is
 //! flushed; and the encrypted pushes it was sent are decrypted, beside what
-//! `tasks.list` and `tasks.get` answer after each step. The SPA wiring test
+//! `tasks.list` and `tasks.secretDetail` answer after each step. The SPA wiring test
 //! (spa/test/watchedTaskInboxWire.test.js) runs this and replays exactly that
 //! through its real subscriptions, cache and rail.
 
@@ -63,6 +63,13 @@ impl Reader {
         events
     }
 
+    fn detail(&self, task_id: &str) -> Value {
+        self.call(
+            "tasks.secretDetail",
+            json!({ "task_id": task_id, "timeline_paged": true, "limit": 50 }),
+        )
+    }
+
     /// What the SPA reads after a push: the project's whole list, and the
     /// task's own record.
     fn step(&mut self, label: &str, task_id: &str) -> Value {
@@ -71,7 +78,7 @@ impl Reader {
             "label": label,
             "events": events,
             "list": self.call("tasks.list", json!({ "project_id": self.project })),
-            "get": self.call("tasks.get", json!({ "task_id": task_id })),
+            "detail": self.detail(task_id),
         })
     }
 }
@@ -101,7 +108,10 @@ fn pushed_task_ids(step: &Value) -> Vec<String> {
 #[test]
 fn watched_task_inbox_wire_probe() {
     let (dir, repo) = init_repo();
-    let mut app = qa_state(&repo, dir.path()).with_change_window(Duration::ZERO);
+    let mut app = qa_state(&repo, dir.path())
+        .with_change_window(Duration::ZERO)
+        .with_secret_vault(dir.path(), "inbox-wire-device")
+        .unwrap();
     let board = app.handle(req("board.list", json!({})));
     let project = board["result"]["projects"][0]["project_id"]
         .as_str()
@@ -151,7 +161,7 @@ fn watched_task_inbox_wire_probe() {
     // The comment case starts from the same filed state, with its own task.
     let asked_start = json!({
         "label": "filed", "events": [], "list": start["list"],
-        "get": reader.call("tasks.get", json!({ "task_id": asked })),
+        "detail": reader.detail(&asked),
     });
     for id in [&review, &asked] {
         let listed = start["list"]["tasks"].as_array().unwrap();
@@ -203,7 +213,7 @@ fn watched_task_inbox_wire_probe() {
         json!({ "task_id": asked, "body": "Which name should the row use?", "notify_user": true }),
     );
     let commented = reader.step("commented", &asked);
-    let comment_id = commented["get"]["timeline"]
+    let comment_id = commented["detail"]["timeline"]
         .as_array()
         .unwrap()
         .iter()
@@ -235,8 +245,8 @@ fn watched_task_inbox_wire_probe() {
         .unwrap()
         .to_string();
     let created_ask = reader.step("created_ask", &created_task);
-    let created_event = &created_ask["get"]["timeline"][0];
-    assert_eq!(created_ask["get"]["task"]["watched"], true);
+    let created_event = &created_ask["detail"]["timeline"][0];
+    assert_eq!(created_ask["detail"]["task"]["watched"], true);
     assert_eq!(created_event["kind"], "created");
     assert_eq!(created_event["mentions_user"], true);
     let created_event_id = created_event["id"].as_str().unwrap().to_string();
@@ -246,7 +256,7 @@ fn watched_task_inbox_wire_probe() {
     );
     let created_read = reader.step("created_read", &created_task);
     for (step, expected) in [(&created_ask, 1), (&created_read, 0)] {
-        assert_eq!(step["get"]["task"]["unread_count"], json!(expected));
+        assert_eq!(step["detail"]["task"]["unread_count"], json!(expected));
         let listed = step["list"]["tasks"]
             .as_array()
             .unwrap()
@@ -276,7 +286,7 @@ fn watched_task_inbox_wire_probe() {
     }
     assert_eq!(task_status(&in_review, &review), "in_review");
     assert_eq!(
-        commented["get"]["timeline"]
+        commented["detail"]["timeline"]
             .as_array()
             .unwrap()
             .iter()
@@ -286,7 +296,7 @@ fn watched_task_inbox_wire_probe() {
         true
     );
     assert_eq!(task_status(&done, &review), "done");
-    assert_eq!(read["get"]["task"]["read_through"], json!(comment_id));
+    assert_eq!(read["detail"]["task"]["read_through"], json!(comment_id));
 
     println!(
         "WATCHED_TASK_INBOX_WIRE={}",

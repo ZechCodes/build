@@ -1,5 +1,9 @@
 use super::*;
 use crate::secrets::SecretCaller;
+use crate::store::secrets::{
+    self as store_secrets, change::SecretChange, BlobOrigin, ReleaseGrant, ReleaseRecord,
+};
+use rusqlite::Transaction;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -22,34 +26,64 @@ impl SecretService {
         is_current: impl FnOnce() -> bool,
     ) -> Result<SecretValue> {
         let _job = self.job()?;
-        let mut state = self.state();
-        let observed_at = state.wall_now();
-        // Load and decrypt off the SQLite writer. The final transaction compares
-        // this immutable context/revision again before it commits the audit.
+        // Decrypt before acquiring the final writer. A concurrent retirement
+        // can commit here but invalidates the candidate at the audit boundary.
         let candidate = self.release_candidate(caller, id);
-        let mut checked_revision = None;
+        self.finish_release(caller, id, request_id, is_current, candidate)
+    }
+
+    #[cfg(test)]
+    pub(super) fn release_after_candidate_for_test(
+        &self,
+        caller: &SecretCaller,
+        id: &str,
+        after_decryption: impl FnOnce(),
+    ) -> Result<SecretValue> {
+        let _job = self.job()?;
+        let candidate = self
+            .release_candidate(caller, id)?
+            .expect("authorized candidate");
+        assert!(
+            candidate.value.is_ok(),
+            "value was decrypted before the competing commit"
+        );
+        after_decryption();
+        self.finish_release(
+            caller,
+            id,
+            "synthetic-request",
+            || true,
+            Ok(Some(candidate)),
+        )
+    }
+
+    fn finish_release(
+        &self,
+        caller: &SecretCaller,
+        id: &str,
+        request_id: &str,
+        is_current: impl FnOnce() -> bool,
+        candidate: Result<Option<ReleaseCandidate>>,
+    ) -> Result<SecretValue> {
+        let mut state = self.state();
+        let mut expired = None;
         let result = self.inner.writer.secrets_release(
             caller,
             id,
             request_id,
-            observed_at,
+            &mut state,
             is_current,
-            |tx, record| {
-                checked_revision = Some(record.revision);
-                let observation = state.observe_in(tx)?;
-                self.release_status(record, &mut state, &observation, tx)?;
-                let (before, value) = candidate?.ok_or(SecretError::Unavailable)?;
-                if before.context != record.context || before.revision != record.revision {
-                    return Err(SecretError::Unavailable);
-                }
-                value
+            |tx, record, state, observation| {
+                check_release_status(tx, record, state, observation, &mut expired)?;
+                candidate?
+                    .filter(|candidate| matches_revision(&candidate.record, record))
+                    .ok_or(SecretError::Unavailable)?
+                    .value
             },
         );
-        if let Ok(Some(record)) = self.inner.writer.secret_record(id) {
-            // Audit-only releases and denials do not alter metadata. An expiry
-            // invalidates only after its revision change survives the commit.
-            if checked_revision.is_some_and(|before| record.revision != before) {
-                self.changed(&record);
+        if matches!(result, Err(SecretError::Expired)) {
+            if let Some(change) = expired {
+                self.notify_retired(change);
             }
         }
         result
@@ -59,58 +93,17 @@ impl SecretService {
         &self,
         caller: &SecretCaller,
         id: &str,
-    ) -> Result<Option<(SecretRecord, Result<SecretValue>)>> {
-        if validate_id(id).is_err() {
-            return Ok(None);
-        }
-        let Some(record) = self.inner.writer.secret_record(id)? else {
-            return Ok(None);
-        };
-        if !self
+    ) -> Result<Option<ReleaseCandidate>> {
+        let record = self
             .inner
             .writer
-            .secret_release_scope_allows(caller, &record)?
-            || record.revoked_at.is_some()
-            || record.attached_at.is_none()
-            || !record.blob_present
-        {
+            .secret_release_candidate(caller, id, &self.state())?;
+        let Some(record) = record else {
             return Ok(None);
-        }
-        let value = self
-            .vault()
-            .and_then(|vault| vault.read(&record.context))
-            .map_err(|_| SecretError::Unavailable);
-        Ok(Some((record, value)))
-    }
-
-    fn release_status(
-        &self,
-        record: &SecretRecord,
-        state: &mut ClockState,
-        observation: &Observation,
-        tx: &rusqlite::Transaction<'_>,
-    ) -> Result<()> {
-        if record.revoked_at.is_some() {
-            return match record.revocation_reason.as_deref() {
-                Some("expired") => Err(SecretError::Expired),
-                Some("revoked") => Err(SecretError::Revoked),
-                _ => Err(SecretError::Unavailable),
-            };
-        }
-        if record.attached_at.is_none() {
-            return Err(SecretError::Unavailable);
-        }
-        if state.expired(record, observation) {
-            crate::store::secrets::expire_in(tx, &record.context.id, observation.effective_now)?;
-            return Err(SecretError::Expired);
-        }
-        if observation.rollback && record.context.ttl_seconds.is_some() {
-            return Err(SecretError::Unavailable);
-        }
-        if !record.blob_present {
-            return Err(SecretError::Unavailable);
-        }
-        Ok(())
+        };
+        let vault = self.vault()?;
+        let value = read_candidate(vault, &record).map_err(|_| SecretError::Unavailable);
+        Ok(Some(ReleaseCandidate { record, value }))
     }
 
     /// Coalesce failures without recording a claimed ID, capability, selector,
@@ -154,4 +147,96 @@ impl SecretService {
             failures.pending = 0;
         }
     }
+}
+
+struct ReleaseCandidate {
+    record: ReleaseRecord,
+    value: Result<SecretValue>,
+}
+
+fn read_candidate(vault: &Vault, record: &ReleaseRecord) -> Result<SecretValue> {
+    let status = &record.status;
+    if status.revoked_at.is_some() || status.attached_at.is_none() || !status.blob_present {
+        return Err(SecretError::Unavailable);
+    }
+    if let Some(version) = &record.version {
+        return vault.read_version(version);
+    }
+    match &record.grant {
+        ReleaseGrant::Thread(thread) => vault.read(&thread.context),
+        ReleaseGrant::Task(task, _) => vault.read(&task.record.context),
+        ReleaseGrant::SettingsMove => Err(SecretError::Unavailable),
+    }
+}
+
+fn matches_revision(before: &ReleaseRecord, after: &ReleaseRecord) -> bool {
+    if before.status != after.status || before.version != after.version {
+        return false;
+    }
+    match (&before.grant, &after.grant) {
+        (ReleaseGrant::Thread(before), ReleaseGrant::Thread(after)) => {
+            before.context == after.context
+        }
+        (ReleaseGrant::Task(before, before_owner), ReleaseGrant::Task(after, after_owner)) => {
+            before.record.context == after.record.context && before_owner == after_owner
+        }
+        (ReleaseGrant::SettingsMove, ReleaseGrant::SettingsMove) => true,
+        _ => false,
+    }
+}
+
+fn check_release_status(
+    tx: &Transaction<'_>,
+    record: &ReleaseRecord,
+    state: &mut ClockState,
+    observation: &Observation,
+    expired: &mut Option<SecretChange>,
+) -> Result<()> {
+    let status = &record.status;
+    if status.revoked_at.is_some() {
+        return match status.revocation_reason.as_deref() {
+            Some("expired") => Err(SecretError::Expired),
+            Some("revoked") => Err(SecretError::Revoked),
+            _ => Err(SecretError::Unavailable),
+        };
+    }
+    if status.attached_at.is_none() || !status.blob_present {
+        return Err(SecretError::Unavailable);
+    }
+    check_release_expiry(tx, record, state, observation, expired)
+}
+
+fn check_release_expiry(
+    tx: &Transaction<'_>,
+    record: &ReleaseRecord,
+    state: &mut ClockState,
+    observation: &Observation,
+    expired: &mut Option<SecretChange>,
+) -> Result<()> {
+    let status = &record.status;
+    if state.expired_at(
+        &status.id,
+        status.created_at,
+        status.attached_at,
+        status.expires_at,
+        observation,
+    ) {
+        let origin = match record.grant {
+            ReleaseGrant::Thread(_) => BlobOrigin::Thread,
+            ReleaseGrant::Task(..) => BlobOrigin::Task,
+            ReleaseGrant::SettingsMove => BlobOrigin::SettingsMove,
+        };
+        *expired = Some(store_secrets::retire_blob_in(
+            tx,
+            status,
+            origin,
+            observation.effective_now,
+            "expired",
+        )?);
+        return Err(SecretError::Expired);
+    }
+    if observation.rollback && status.expires_at.is_some() {
+        return Err(SecretError::Unavailable);
+    }
+    Ok(())
 }

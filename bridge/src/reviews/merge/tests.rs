@@ -470,9 +470,18 @@ fn agent_merge_refuses_open_and_changes_requested_then_accepts_approved() {
     let mut unapproved = job(&f);
     unapproved.request.actor = actor.clone();
     unapproved.caller = actor.clone();
-    assert!(merge(&f.store, &unapproved, || {})
-        .unwrap_err()
-        .contains("Approved"));
+    let refusal = merge(&f.store, &unapproved, || {}).unwrap_err();
+    for guidance in [
+        "requires the current PR status to be Approved",
+        "The review is Open and needs approval.",
+        "Only the review task's assignee and the user decide",
+        "other agents' opinions are advisory",
+        "Use assign_task to assign the review task to yourself or another reviewer agent",
+        "that agent's latest verdict on the current revision counts",
+        "You can also ask the user for a verdict.",
+    ] {
+        assert!(refusal.contains(guidance), "{refusal}");
+    }
     assert!(f
         .store
         .load_review_merge_intent(&unapproved.project_path, &unapproved.request_id)
@@ -493,9 +502,13 @@ fn agent_merge_refuses_open_and_changes_requested_then_accepts_approved() {
         selected.request.actor = actor.clone();
         selected.caller = actor.clone();
         if verdict == "request_changes" {
-            assert!(merge(&f.store, &selected, || {})
-                .unwrap_err()
-                .contains("Approved"));
+            let refusal = merge(&f.store, &selected, || {}).unwrap_err();
+            assert!(
+                refusal.contains("Address the requested changes and push a new revision, or ask the user how to proceed."),
+                "{refusal}"
+            );
+            assert!(refusal.contains("The review status is Changes requested."));
+            assert!(!refusal.contains("assign_task"), "{refusal}");
         } else {
             assert_eq!(
                 merge(&f.store, &selected, || {})
@@ -507,6 +520,16 @@ fn agent_merge_refuses_open_and_changes_requested_then_accepts_approved() {
             );
         }
     }
+    let mut already_merged = job(&f);
+    already_merged.request_id = "merge-already-merged".into();
+    already_merged.request.actor = actor.clone();
+    already_merged.caller = actor;
+    let refusal = merge(&f.store, &already_merged, || {}).unwrap_err();
+    assert!(
+        refusal.contains("The review is already merged."),
+        "{refusal}"
+    );
+    assert!(!refusal.contains("assign_task"), "{refusal}");
 }
 
 #[test]

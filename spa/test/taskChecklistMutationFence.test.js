@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createTaskChecklist } from "../src/core/taskChecklist.js";
+import { createTaskBodyWrites } from "../src/core/taskBodyWrites.js";
 import { resetTaskMutationFences, subscribeTaskMutations, taskMutationEpoch, taskMutationsPending,
   wrapTaskMutationCall } from "../src/core/taskMutationFence.js";
 
@@ -9,8 +9,11 @@ const mock = vi.hoisted(() => ({ merge: vi.fn(), support: vi.fn() }));
 vi.mock("../src/core/taskContentAuthority.js", () => ({
   mergeTaskContentRecordsTogether: (...args) => mock.merge(...args),
   retireTaskContent: (task) => task,
+  TASK_CONTENT_CACHE: "__task_content_cache",
 }));
-vi.mock("../src/core/taskChecklistSupport.js", () => ({ readTaskChecklistSupport: (...args) => mock.support(...args) }));
+vi.mock("../src/core/taskChecklistSupport.js", async (original) => ({
+  ...await original(), readTaskChecklistSupport: (...args) => mock.support(...args),
+}));
 vi.mock("../src/core/trackerCache.js", () => ({
   readTaskRecord: async () => null,
   taskAddress: (deviceId, projectId, taskId) => ({ deviceId, entityId: projectId, kind: "tracker-task", sub: taskId }),
@@ -21,7 +24,7 @@ const deferred = () => {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 };
-const checklist = (taskId, call = vi.fn().mockResolvedValue({}), extra = {}) => createTaskChecklist({
+const checklist = (taskId, call = vi.fn().mockResolvedValue({}), extra = {}) => createTaskBodyWrites({
   deviceId, projectId: "proj-1", taskId, call, refresh: vi.fn(), onPending: vi.fn(), onFailure: vi.fn(), ...extra,
 });
 

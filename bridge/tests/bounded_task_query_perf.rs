@@ -76,6 +76,14 @@ impl Fixture {
                 .unwrap();
         let project = app.add_project(repo.clone(), "main".into());
         let store = app.attached_store_for_test().unwrap();
+        // The carrier reads the live task projections. Boot before seeding
+        // so the fixture does not migrate newly written tasks as legacy rows.
+        let started = Instant::now();
+        let state = app.shared();
+        println!(
+            "carrier_setup tasks={count} shared_us={}",
+            started.elapsed().as_micros()
+        );
         let started = Instant::now();
         seed(&store, repo.to_str().unwrap(), count);
         println!(
@@ -89,12 +97,6 @@ impl Fixture {
         );
         println!(
             "carrier_setup tasks={count} fixture_validation_us={}",
-            started.elapsed().as_micros()
-        );
-        let started = Instant::now();
-        let state = app.shared();
-        println!(
-            "carrier_setup tasks={count} shared_us={}",
             started.elapsed().as_micros()
         );
         let started = Instant::now();

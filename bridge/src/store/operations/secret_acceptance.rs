@@ -1,4 +1,5 @@
 use crate::operation::OperationReceipt;
+use crate::secrets::clock::ClockState;
 use crate::secrets::SecretPostBinding;
 use crate::store::StoreError;
 use rusqlite::{Connection, OptionalExtension, Transaction};
@@ -7,6 +8,7 @@ pub(super) fn claim_secrets_in(
     tx: &Transaction<'_>,
     claim: Option<&SecretPostBinding>,
     receipt: &OperationReceipt,
+    clock: Option<&ClockState>,
 ) -> Result<(), StoreError> {
     let Some(claim) = claim else {
         return Ok(());
@@ -20,8 +22,9 @@ pub(super) fn claim_secrets_in(
     {
         return Err(StoreError::Io(std::io::Error::other("secret_unavailable")));
     }
-    let records = crate::store::secrets::attach_post_in(tx, claim, &receipt.operation_id)
-        .map_err(|error| StoreError::Io(std::io::Error::other(error.to_string())))?;
+    let records =
+        crate::store::secrets::attach_post_with_clock_in(tx, claim, &receipt.operation_id, clock)
+            .map_err(|error| StoreError::Io(std::io::Error::other(error.to_string())))?;
     let expected = records
         .iter()
         .map(crate::thread::MessageSecret::from_record)

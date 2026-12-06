@@ -91,7 +91,7 @@ impl Store {
             insert_operation(tx, receipt)?;
             Ok((receipt.clone(), retired))
         })?;
-        self.writer.notify_secret_records(&retired);
+        self.writer.publish_secret_changes(&retired);
         Ok(receipt)
     }
     /// An immutable receipt by its client-generated id.
@@ -394,18 +394,22 @@ impl Store {
         receipt: &OperationReceipt,
         secrets: Option<&crate::secrets::SecretPostBinding>,
     ) -> Result<OperationReceipt, StoreError> {
-        let (receipt, retired) =
+        let clock = secrets
+            .is_some()
+            .then_some(self.writer.secret_clock.as_ref());
+        let (receipt, retired) = crate::secrets::clock::SecretReadClock::with(clock, |clock| {
             self.in_waiting_on_transaction_with_durability(secrets.is_some(), |tx| {
                 if let Some(existing) = existing_operation_or_conflict(tx, receipt)? {
                     return Ok((existing, Vec::new()));
                 }
-                secret_acceptance::claim_secrets_in(tx, secrets, receipt)?;
+                secret_acceptance::claim_secrets_in(tx, secrets, receipt, clock)?;
                 write_task(tx, record)?;
                 let retired = Store::write_agents(tx, &record.id, &record.agents)?;
                 insert_operation(tx, receipt)?;
                 Ok((receipt.clone(), retired))
-            })?;
-        self.writer.notify_secret_records(&retired);
+            })
+        })?;
+        self.writer.publish_secret_changes(&retired);
         Ok(receipt)
     }
     /// Run-owned counterpart of
@@ -424,18 +428,22 @@ impl Store {
         receipt: &OperationReceipt,
         secrets: Option<&crate::secrets::SecretPostBinding>,
     ) -> Result<OperationReceipt, StoreError> {
-        let (receipt, retired) =
+        let clock = secrets
+            .is_some()
+            .then_some(self.writer.secret_clock.as_ref());
+        let (receipt, retired) = crate::secrets::clock::SecretReadClock::with(clock, |clock| {
             self.in_waiting_on_transaction_with_durability(secrets.is_some(), |tx| {
                 if let Some(existing) = existing_operation_or_conflict(tx, receipt)? {
                     return Ok((existing, Vec::new()));
                 }
-                secret_acceptance::claim_secrets_in(tx, secrets, receipt)?;
+                secret_acceptance::claim_secrets_in(tx, secrets, receipt, clock)?;
                 write_run(tx, record)?;
                 let retired = Store::write_agents(tx, &record.id, &record.agents)?;
                 insert_operation(tx, receipt)?;
                 Ok((receipt.clone(), retired))
-            })?;
-        self.writer.notify_secret_records(&retired);
+            })
+        })?;
+        self.writer.publish_secret_changes(&retired);
         Ok(receipt)
     }
     /// Refuse to start when the imported JSON has been written to since the

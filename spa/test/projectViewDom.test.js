@@ -14,8 +14,6 @@ vi.mock("../src/core/agentRail.js", () => ({ mountAgentRail: (...args) => mountA
 
 const openCreateWorkspaceWizard = vi.fn();
 vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: (...args) => openCreateWorkspaceWizard(...args) }));
-const openProjectSettings = vi.fn();
-vi.mock("../src/sheets/projectSettings.js", () => ({ openProjectSettings: (...args) => openProjectSettings(...args) }));
 
 // The Tasks tab is its own surface with its own reads and its own push; this
 // file is about the page that holds it, so it is mocked to the handle the page
@@ -54,7 +52,7 @@ vi.mock("../src/core/taskFeed.js", () => ({
   joinFeed: () => {},
 }));
 
-import { App } from "../src/app.js";
+import { App, render, unmountView } from "../src/app.js";
 import { renderProject } from "../src/views/projectView.js";
 import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts } from "../src/core/deviceContexts.js";
 import { standShell, stopShell } from "../src/core/shell.js";
@@ -117,7 +115,6 @@ beforeEach(() => {
   mountProjectChanges.mockClear();
   readProjectFilesSupport.mockReset().mockResolvedValue(false);
   openCreateWorkspaceWizard.mockClear();
-  openProjectSettings.mockClear();
   subscribers = [];
   snapshot = { items: [], projects: [project], workspaces: [workspace("ws-1"), workspace("ws-2", { name: "docs" })], pending: [], devices: {} };
   App.viewDispose = null;
@@ -147,6 +144,20 @@ const rail = () => document.querySelector("#dir-rail");
 const pressProjectTab = (tab) => rail().querySelector(`[data-tab="${tab}"]`).click();
 
 describe("the project surface", () => {
+  it("leaves viewing context alone when switching project tabs in place", async () => {
+    const clear = vi.spyOn(App.viewingContext, "clear");
+    try {
+      await render();
+      pressProjectTab("workspaces");
+      expect(location.hash).toBe("#/device/dev-1/project/proj-1/workspaces");
+      pressProjectTab("tasks");
+      expect(location.hash).toBe("#/device/dev-1/project/proj-1");
+      expect(clear).not.toHaveBeenCalled();
+    } finally {
+      unmountView();
+    }
+  });
+
   it("uses one name-line status dot for workspace unread and running activity", async () => {
     snapshot = {
       ...snapshot,
@@ -458,14 +469,10 @@ describe("the project's rail", () => {
     expect(collapseChat).not.toHaveBeenCalled();
   });
 
-  it("opens the project's settings sheet from the cog at its foot", async () => {
+  it("offers the Project settings cog on the project surface", async () => {
     await openProject();
     await flush();
-    rail().querySelector("[data-rail-settings]").click();
-    expect(openProjectSettings).toHaveBeenCalledWith(
-      "proj-1",
-      expect.objectContaining({ callRpc: expect.any(Function), deviceId: "dev-1" }),
-    );
+    expect(rail().querySelector("[data-rail-settings]")?.getAttribute("aria-label")).toBe("Project settings");
   });
 
   it("draws no project tabs in the bar", async () => {

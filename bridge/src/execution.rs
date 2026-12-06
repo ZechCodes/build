@@ -17,7 +17,7 @@ pub use context::CallContext;
 use context::CallContext as SessionSender;
 pub(crate) use context::PreparedOutput;
 pub use dispatch::FrameHandler;
-pub(crate) use dispatch::PreparedObservation;
+pub(crate) use dispatch::{AfterReply, FrameReply, PreparedObservation};
 pub use invocation::{Invocation, RequestMetadata};
 
 mod service;

@@ -10,16 +10,14 @@
 // machine rather than one row — the create dialog — asks the same way, by
 // device id.
 //
-// Nothing here shuts a control. What the rail paints is what the cache holds,
-// and a machine that is still connecting is painted as if it had answered: its
-// rows are greyed and say why, beside everything they held, and every control
-// on them stays live. The call behind the control is what refuses.
+// Rows mark the presence held in the device cache and keep their controls.
+// The call behind each control checks whether the machine can answer.
 
 import { App } from "../app.js";
 import { canAnswer, contextFor, creationDevice, homeContext } from "./deviceContexts.js";
 import { deviceNameOf } from "./devicePolicy.js";
-import { allDevicesOfflineText } from "./text.js";
-import { deviceAwayBecause, deviceAwayMark, deviceAwayWord } from "./deviceAway.js";
+import { allDevicesOfflineText, deviceOfflineWord } from "./text.js";
+import { deviceAwayBecause, deviceAwayMark } from "./deviceAway.js";
 import { deviceOfflineNotice } from "./deviceNotice.js";
 import { notifyError } from "./notify.js";
 import { EMPTY_CATALOG } from "./modelCatalog.js";
@@ -27,20 +25,6 @@ import { EMPTY_CATALOG } from "./modelCatalog.js";
 /** The machine a surface is about: the one it names, or the one creation goes
  *  to when it names none. */
 const contextOf = (deviceId) => (deviceId ? contextFor(deviceId) : homeContext());
-
-/**
- * The word a machine's greyed rows wear while it cannot answer — which says
- * why it cannot, since a machine answering in a shape this tab cannot read is
- * not away at all — and null while it can.
- *
- * Naming no machine means the one where creation goes: home. A row this client
- * is holding itself — a capture taken while no device could take it — names
- * none, and so does a surface that is about nowhere in particular.
- */
-function awayWordOf(deviceId) {
-  const context = contextOf(deviceId);
-  return canAnswer(context) ? null : deviceAwayWord(context);
-}
 
 /**
  * The harnesses one machine offers, for a surface that starts work there.
@@ -119,47 +103,20 @@ export function deviceCall(deviceId, doing = null) {
  *  no verb site asks whose row it is. */
 export const verbCall = (row, doing = null) => deviceCall(row && row.deviceId, doing);
 
-/**
- * After the paint: grey what no device can answer for right now, and say why
- * on the row.
- *
- * A row's device is its own; a block's is its project's. It is a pass over the
- * painted list rather than a class inside the row renderers because a device
- * goes offline between paints and nothing about a row changes when it does.
- * It only ever marks: every control on a greyed row or block is exactly what it
- * is on a live one, and a press on it is refused by its own call.
- * `lookup`: { entryFor(key), blockFor(projectKey) } — the wiring's own record
- * of what it painted, since a row is never found by a selector built from a key
- * the daemon minted.
- */
-export function paintDeviceState(list, { entryFor, blockFor }) {
+/** Paint the cached offline mark on a row's own device. Client-held rows name
+ * no device. The same pass updates the mark on each kept row after a redraw. */
+export function paintOfflineRows(list, entryFor, offlineDeviceIds) {
   for (const element of list.querySelectorAll(".inbox-entry")) {
-    markAway(element, greyAway(element, entryFor(element.dataset.key)));
-  }
-  for (const element of list.querySelectorAll(".inbox-project")) {
-    greyAway(element, blockFor(element.dataset.project));
+    const offline = offlineDeviceIds.has(entryFor(element.dataset.key)?.deviceId);
+    element.classList.toggle("inbox-offline", offline);
+    markAway(element, offline);
   }
 }
 
-/** One row or block: greyed while its own device cannot answer. A row this
- *  client holds itself names no device and is nobody's to grey. Hands back the
- *  word that device's rows wear, which is what a row's own mark is painted
- *  from. */
-function greyAway(element, painted) {
-  const word = painted && painted.deviceId ? awayWordOf(painted.deviceId) : null;
-  element.classList.toggle("inbox-offline", Boolean(word));
-  return word;
-}
-
-/** The word a greyed row wears — offline, or the update that would make its
- *  machine readable again. Grey on its own says "this matters less", not "the
- *  machine holding it cannot be asked", so the row says it — on its first line,
- *  where its own tags are, ahead of the unread count. It is put there after the
- *  paint, with the grey, because nothing about a row changes when its machine
- *  goes. */
-function markAway(element, away) {
+/** Put the mark beside the row's other tags, ahead of the unread count. */
+function markAway(element, offline) {
   const shown = element.querySelector(".inbox-away");
-  if (!away) {
+  if (!offline) {
     shown?.remove();
     return;
   }
@@ -167,7 +124,7 @@ function markAway(element, away) {
   if (!line) return;
   const word = shown || line.insertBefore(document.createElement("span"), line.querySelector(".badge"));
   word.className = "dim inbox-away";
-  word.textContent = away;
+  word.textContent = deviceOfflineWord;
 }
 
 /**

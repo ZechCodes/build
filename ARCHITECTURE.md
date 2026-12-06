@@ -93,10 +93,13 @@ the relay binary `bridge/src/bin/relay.rs`.
 | --- | --- |
 | `serve` (default) | runs the daemon |
 | `secrets get --id <id> [--env <channel>]` | reads a value from the private release socket using only launch-supplied `BRIDGE_SECRET_*` context; exact stdout bytes, fixed stderr errors |
+| `secrets stage-task --env <channel> --stdin --target <target> --draft-id <uuid> --request-id <uuid> --name <name>` | sends a bounded stdin value after `ready` on the purpose-specific staging socket. Existing targets require `--task-id`, and `--ttl-seconds` is optional. Stdout is tagged metadata. Exit 0 means `staged`, and exit 3 means `already_staged`. |
+| `secrets stage-status --env <channel> --request-id <uuid>` | looks up task-stage metadata and state using the current staging authority. Exit 0 reports `stage_status`. |
 | `mcp --task <owner>` | the stdio MCP server an agent's harness launches (`mcp_stdio`) |
 | `pair` | device-initiated pairing: prints a code, the short fingerprint and an approve link (`<web>/app/#/pair/<code>`), all within 80 columns, and waits for approval in Build (`bridge/src/pairing.rs`); an identity stored as approved that the api's status answer reports `revoked` or `unknown` (or, from an older api, just not approved) is renamed to `identity.json.retired-<device id>` and a new identity is paired in its place, when that answer comes from the api that approved it (`approved_by` in the identity file, recorded only when a pairing through that api completes, else the default api; urls compared by scheme, host and effective port) or `pair --retire` says so; another api's answer ends `pair` with the identity untouched and exit status 3, which `install.sh` answers with `pair --retire` |
 | `install-service` / `uninstall-service` | systemd user unit or launchd agent (`bridge/src/service/`); both gate on the same status answer as `pair`, and uninstalling keeps the identity file and says so |
 | `update-helper` | the detached self-update helper (`bridge/src/update/installer.rs`) |
+| `--vault-format` | reports the highest supported vault format for updater admission without opening device state |
 | `provision`, `backup` | print an identity bundle; online SQLite backup |
 | `--version` | prints the version |
 
@@ -187,8 +190,9 @@ The installer, management deploy/rollback and self-update install the embedded
 `bridge/runtime/buildctl` launcher at `<bin>/.build-runtime/buildctl`. Agent
 launches prepend only that private directory, after recognizing the Build
 wrapper; ordinary terminal PATH and global `buildctl` remain untouched. A
-foreign runtime destination is skipped with a warning. The launcher forwards `buildctl --env <channel> secrets get --id
-<id>` to `../build-bridge` without a checkout or language runtime. The
+foreign runtime destination is skipped with a warning. The launcher forwards
+`buildctl --env <channel> secrets get`, `stage-task` and `stage-status` to
+`../build-bridge` without a checkout or language runtime. The
 repository management facade execs the launch-supplied absolute
 `BRIDGE_SECRET_BRIDGE` and retains its production management restrictions.
 
@@ -198,9 +202,18 @@ context, checks any explicit environment against that channel, sends one bounded
 request, buffers at most 16 KiB under an absolute I/O deadline, and writes exact
 value bytes with no added newline. Diagnostics use a fixed error allowlist.
 Values are intentionally visible to stdout consumers and their transcripts.
+Task staging matches the explicit channel and uses only the issued stage socket
+and stage token. The CLI reads up to 16 KiB plus one overflow byte directly
+from stdin into wipeable memory, then sends a bounded header. It sends the
+value after `ready` and half-closes the write side. Both stdin acquisition and
+socket exchange have absolute six-second budgets. Status reads only the
+scoped request UUID and can reconcile a lost reply. Stage and status emit one
+validated metadata line on success and fixed diagnostics on failure. See
+[private agent task staging](#private-agent-task-staging-1291) for server-side
+admission, framing and quotas.
 Codex extends the user's effective shell policy, preserving inheritance,
-custom settings and filters while restoring only the six dedicated secret
-variables. Runtime PATH enters the harness environment, not the policy set.
+custom settings and filters while restoring the six release variables and the
+two stage variables when issued. Runtime PATH enters the harness environment, not the policy set.
 Secret setup is optional: home/probe/profile failures keep Codex launchable,
 with no secret environment, overlay or injected runtime PATH, and one fixed
 reason warning. The TUI uses a unique 0600 profile under CODEX_HOME, removed
@@ -360,8 +373,8 @@ It reuses the SQL lane's bounded per-opening queue and queued-only folding, with
 demand and are reused; they are not all started before the first read. Excess
 intake waits without capacity refusals. Review and task-attachment metadata preparation runs on the
 same fixed SQL executor as ordinary SQL reads; its transaction and connection
-are released before any filesystem/Git work. Pure I/O reads take no SQL slot or
-connection. Carrier closure cancels preparation waits and suppresses replies
+are released before any filesystem/Git work. Pure I/O reads take no SQL read
+slot or pooled read connection. Carrier closure cancels preparation waits and suppresses replies
 from released carriers; compatible callers on surviving carriers remain live.
 
 Mixed jobs remain counted in the same 16-caller opening backlog while pending,
@@ -434,7 +447,7 @@ A stream also ends, and returns its reservation, on any of these:
    shared state (`session.hello`, `bridge.stats`, `term.*`, `agent.attach`,
    `agent.start`, `agent.interrupt`).
 4. `routed()` → `AppState::route` → `crate::api::v1::dispatch`, then the legacy
-   arms (`ping`, `term.list`, `term.close`, and the QA stream fixtures). Native read frames
+   arms (`ping` and the QA stream fixtures). Native read frames
    have already entered their snapshot, SQL or observation lane at intake.
 
 Application dispatch receives an explicit neutral `CallContext`; it does not
@@ -607,7 +620,8 @@ Task identity/done-at backfills and cursor key creation happen before reader
 admission; task reads retain pure derived fallbacks for older records.
 Parked-project revival, legacy workspace adoption, manifest refresh, board
 attention and cache/sweep work run during initial warming and from lifecycle
-or periodic producers. Published list/detail reads do none of that work.
+or periodic producers. Published list/detail replies do not wait on this work. An observation of an
+unregistered terminal workspace can schedule adoption on a separate thread.
 
 `timing.rs::FrameClock` exposes per-method `queued`, `lock_wait` and `held`
 aggregates through `bridge.stats`: each has `count`, `sum_ms`, `p50_ms`,
@@ -754,9 +768,22 @@ receipt before replying. Merge prune uses the same registration checks after
 successful removal; its existing synchronous filesystem work remains guarded.
 Process kill and reap still run separately through `reaper.rs::Retirement`.
 
-User shell creation captures registered scope identity under a brief app guard,
-resolves its physical path outside the app mutex, then reserves a terminal slot
-and a **per-checkout** lifecycle hold. The PTY opens outside the mutex; another
+Terminal create, list, attach and close share scope capture and physical
+resolution in `app/runtime/terminals/scope_resolution.rs`. Registered lists
+capture and revalidate scope identity against the immutable observation
+publication and resolve the path on the observation I/O lane. Scoped attach
+and close capture the tab key and scope under a brief app guard, probe off-lock,
+then recheck the key, scope identity and source ownership before taking the
+attachment or retiring the tab. Calls by terminal ID alone skip scope probing.
+
+When a terminal names an unregistered legacy workspace, only the selected alias
+is discovered and prepared, including its Git and local metadata, off-lock.
+A guard revalidates the source and installs the prepared alias in memory.
+The device-registry dirty marker precedes the install, and SQLite reconciliation
+uses a generation-fenced snapshot. Both store phases run outside the app mutex.
+
+After resolving its scope, shell creation reserves a terminal slot and a
+**per-checkout** lifecycle hold. The PTY opens outside the mutex. Another
 off-lock path probe and a guarded identity check precede registration. Pending
 shells count toward the cap and prevent movement, deletion, locking and reclaim
 of their own checkout. Other checkouts remain available. A failed or invalidated
@@ -1060,7 +1087,26 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.43.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.46.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.46.0 advertises `tasks.secretAttachments` for Project grants on task
+  bodies and comments. HTTP and WebRTC accept the task-specific upload,
+  mutation and metadata variants from live device-user openings. Coding and
+  Project launches receive separate private staging authority, and compatible
+  MCP adapters discover secret-bearing create/comment and append by ID.
+  3.45.0 advertises `tasks.secretDetail`, the bounded attachment-aware task
+  detail query. It accepts the existing timeline anchors and before cursors
+  and counts frozen descriptors against the page budget. The SQL lane reads
+  the task, timeline and project-scoped descriptors in one snapshot. HTTP
+  mounts it at `POST /v1/tasks/{task_id}/secret-detail-queries` and treats it
+  as optional when admitting an older opening. The path-only GET keeps its
+  existing detail shape. That read was available in 3.45 before the writes.
+  3.44.0 advertises `tasks.relationshipProgress`. Task summaries, task
+  details and synced task rows carry optional `progress` with exact done/total
+  counts and up to 50 states each for required direct sub-tasks, dependents and
+  prerequisites. The bridge refreshes related rows on graph and status writes
+  in the same transaction and omits progress when no row has members. The SPA
+  paints from the cached row, uses grey dashes for unavailable states, and
+  shows one `+N` mark for tasks beyond the 50-dash cap.
   3.43.0 adds `tasks.subtasks` (in `FEATURE_CAPABILITIES`, advertised since
   the SPA board consumed it, #1224): `tasks.create` and `tasks.update` take
   `parent_task_id` (an id, or `null` to detach) and `later`, and a task
@@ -1431,11 +1477,15 @@ and its controls are
   their tables: `migrate_agents_to_v6` in `bridge/src/store/entities.rs` and
   `ensure_operation_receipt_columns` in `bridge/src/store/operations.rs`. The
   store refuses to open a newer schema before applying pragmas or DDL. The
-  current schema is 27 (environment secret grants and config-owned membership
-  projections); schema 26’s creation write-ahead effect-evidence migration marks
+  normal startup schema is 31 (vault allocation accounting and successor audit).
+  The first vault edit publishes schema 32 to fence earlier readers.
+  Schema 30 added secret edit metadata, receipts and audit. Schema 29
+  added task-secret stage and owner storage. Schema 28 added secret-bearing
+  task write receipts. Schema 27 added environment secret grants
+  and config-owned membership projections. Schema 26’s
+  creation write-ahead effect-evidence migration marks
   older pending creation records without proof as unknown. Binaries supporting
-  a schema below 27 cannot open this store; startup fails rather than serving
-  without it. Restoring only an older config does not cross that boundary.
+  an older schema refuse the newer store before startup writes.
   Task-summary initialization and its
   completion marker run during Store startup before the writer and read pool are
   published. Concurrent normal daemon opens of the same store are unsupported;
@@ -1649,7 +1699,13 @@ secret record's retention: permanent tombstones retain them, and deleting a
 tombstone deletes its lifecycle rows atomically.
 
 The private `secrets/` directory contains a dedicated key and AES-256-GCM blobs.
-Build backups contain metadata only; migration excludes source vaults and
+The secret edit writer syncs a format floor in that directory before committing
+the edit and a matching database generation in a FULL SQLite transaction. Vault
+startup checks the pair before key recovery, value access or sweeping.
+The floor also records the minimum binary format. Selecting immutable physical
+versions requires format 2 and a reader and sweeper that support that format.
+Build backups contain metadata only and exclude all ciphertext versions and
+the floor file. Migration excludes source vaults and
 refuses a target with a vault, including forced rollback backups. Configuration,
 restored project/workspace layouts and dynamic source admission are checked
 against the vault. New overlapping sources are refused; a persisted overlap
@@ -1670,6 +1726,220 @@ See [device vault storage and lifetime](docs/device-secret-vault.md) for the fil
 policy. Sealed upload validation and atomic message admission sit above this
 storage layer and precede the now-enabled greeting capabilities.
 
+#### Physical vault versions (#1320, #1323)
+
+A legacy grant selects its public-ID file and uses the original vault header
+and AAD. An edited grant selects its committed `active_blob_id`. The versioned
+header and AAD authenticate the key ID, device, logical and physical IDs,
+material version, creator, immutable origin and activation, effective recipient
+and absolute expiry. Private get releases a decrypted value only when the
+final audited writer transaction still sees that exact selection and revision.
+A durable revocation or expiry reason takes precedence over a decryption or
+candidate lookup failure.
+Settings-move successors authorize against their committed recipient. The
+same-name Project override excludes task-stage grants.
+
+The allocation table charges both pending and committed files. Private agent
+stages count against the 800-agent cap until their physical file is durably
+absent. Device-user edits use the device-wide 1,000-file cap and preserve the
+grant's original creator. A FULL reservation precedes the exclusive write to
+the pinned vault directory. File and directory fsync precede SQLite
+publication. The candidate holds a shared vault-job permit and a local sweep
+pin. `prepare_secret_version(source_id, expected_revision, …)` captures the
+live source and checks its expiry before reserving the candidate. Publication
+checks that the source snapshot still matches and rechecks expiry inside the
+FULL transaction. If the source expired, that transaction retires it and
+skips the edit. When an edit selects the prepared context, the same FULL
+transaction checks update admission and advances the durable vault format
+floor before committing the selection. A failed commit can restore the
+previous floor while the same writer can verify the rollback. Startup and
+restore require the committed database and vault generations to match.
+An aborted publication loses its pin and startup or periodic sweep can
+collect the candidate.
+
+A same-scope settings edit preserves the public ID, grant and attaching actor.
+It commits the selected version, edit receipt, audit and audience revision
+together. Receipt recovery uses the FULL writer even on archived projects.
+When it wins the race at the expected revision, it records abandonment and
+advances only the metadata revision. That revision fences the original
+request after the receipt expires or is evicted. Exact receipt replays
+return the saved outcome. Missing-UUID recovery can create up to 32 receipts
+per one-minute window per device user. Revoke receipts have a separate budget.
+Both outcomes emit a scoped metadata hint only when their transaction has
+committed a revision change. The HTTP and WebRTC edit facades are available
+through test registration.
+
+Keeping the absolute expiry carries its process monotonic deadline through a
+same-ID edit or to a successor's new ID. Changing it uses the earlier of the
+observed and calibrated deadlines. Clock rollback refuses expiry changes.
+
+Sweep expires grants using their effective deadline and checks the current
+revision before recording retirement. Release and sweep can retire expired
+metadata even if the selected file fails authentication. Decryption and
+authentication remain mandatory for releasing a value. Sweep preserves live
+committed selections and prepared candidates. It retries failed unlinks and
+releases an allocation only after syncing confirmed absence. Cleanup clears
+`blob_present` only when the removed file is still selected by a retired row.
+The shared four-job limit and the three private-stage permits still govern
+vault work.
+
+#### Task secret receipts (#1276)
+
+Schema 28 adds a receipt for secret-bearing tracker mutations. A live
+device-user opening or authenticated MCP action supplies the receipt principal. Create, update, and comment
+reuse the observed tracker writers, which check the registered project and
+look up the operation UUID before running write preparation. An exact replay
+returns the accepted task or comment identity and frozen project descriptors.
+A changed method, project, target, draft, or normalized request conflicts.
+The receipt and tracker activity commit in one FULL transaction. An explicit
+clear uses the same receipt with an empty descriptor list. Project or row
+deletion retains the operation identity and removes the descriptors.
+Only a fresh result carries the observation used for post-commit publication
+and assignment. Ordinary task calls with no secret intent remain receipt-free.
+
+#### Task secret stage storage (#1278)
+
+Schema 29 stores immutable task stages for new bodies, existing bodies, and
+comments. The task binding relation records the canonical project, final task
+and optional comment, ordinal, operation ID, and frozen descriptor. The
+binding is unique by secret ID. Each owner has ten distinct ordinal slots
+across all claims. Foreign keys enforce comment ownership and indexes support
+owner reads and retirement. A task with bindings cannot
+change projects. Trusted callers write the stage, claim, or revocation using
+the existing FULL writer. Task claims namespace the original operation UUID
+by device and creator kind/key. Thread claims retain their original operation
+strings in a separate kind.
+
+Browser stages require the sealed-envelope digest. Private stages leave that
+column null and retain the canonical agent ID, generation and incarnation.
+A versioned creator key binds the agent and generation into the existing
+vault AAD field. Task lifecycle audit rows retain the actual stage, attachment,
+or revocation actor and leave thread-specific columns null. User revocation
+appends a separate fact with its own actor and uses the durable clock
+high-water during rollback. The schema transaction copies
+legacy rows by name, preserves the audit sequence high-water and leaves the
+vault files untouched.
+
+#### Device-user task stages (#1280)
+
+HTTP and WebRTC share typed task upload and write params. HTTP normalization
+preserves the task scope and reference fields, including an explicit empty set.
+A capable client checks the current greeting before dispatch and preserves its
+draft across a downgrade. Sealed staging requires a live device-user opening. It checks the
+canonical project, exact Project grant, draft UUID and any existing task
+through the registered project key. The service opens the complete sealed
+context off the app lock and rechecks the caller, membership and destination
+inside the FULL writer. The encrypted blob precedes the metadata and audit
+commit. Exact browser request replay returns the same metadata. Only a fresh
+commit publishes a project hint with the secret ID and revision.
+
+#### Task secret metadata selectors (#1281)
+
+The task selector on `secrets.list`, `secrets.audit` and `secrets.revoke`
+requires a live device-user opening on either carrier. List and audit enter
+the bounded SQL lane. The device user can
+read and revoke task-origin grants by canonical project across creators, including after
+agent departure or project archive. Browser upload recovery also checks the
+original creator and exact task stage. Task audit cursors bind the scope and
+secret. A FULL revocation transaction appends the user audit fact and freezes
+the metadata receipt before unlink and the existing project hint. See
+[task metadata selectors](docs/secret-wire.md#task-metadata-selectors).
+
+#### Project and environment secret inventory (#1324)
+
+The internal inventory reader accepts a live device-user request, takes the
+existing update read lease, and checks the request again after the SQL snapshot
+or writer fallback. A Project inventory uses the canonical project ID. Agent
+rows use committed final bindings, settings-move destinations, matching legacy
+lifecycle evidence, or the registered owner key for an unbound draft. Final
+and provable retired grants retain their recipient IDs when the roster changes.
+An Environment inventory requires its explicit selector and the membership
+fence. It includes shared grants even where a member project overrides the name.
+
+Including task attachments adds the #1281 project selection to the page.
+Attached rows can come from either creator. Unattached rows belong to the
+device user's browser stages. Body and comment links come from committed task
+bindings. Thread links are limited to the selected project. A scope-move
+descriptor carries its destination and the move origin kind, with no
+predecessor or original attachment link.
+
+The derived inventory index is installed and backfilled atomically after the
+registry schema is available. Migrations discard the projection inside the
+transaction that replaces a vault table, including audit-only upgrades.
+Startup rebuilds it from the migrated metadata. SQL triggers track committed
+row, binding, owner and membership changes in the same transactions as their
+inputs. Reads seek the relevant scope indexes and materialize at most one
+lookahead per lane. Exact-ID reads probe at most 100 supplied IDs and carry partial
+coverage. The cursor binds the device, mode, scope, task coverage, ID filter,
+restore incarnation, scoped change versions and the next status transition.
+A changed basis requires a new first page. Pages contain only management
+metadata.
+
+#### Management audit and safety revoke (#1325)
+
+The opt-in forms of `secrets.audit` and `secrets.revoke` take the inventory
+row's tagged `source` as `scope` and the exact `secret_id`. Authority comes
+from the committed inventory ownership index and the authenticated device-user
+opening. Historical Agent grants keep their recorded project after chat
+removal. Task grants use the shared task-origin selection across creators.
+Environment grants require the explicit Environment selector and the current
+membership fence. Archived projects remain eligible for audit and safety revoke.
+
+Management audit pages use a cursor bound to the store incarnation, device,
+principal, selector and ID. Revoke rechecks scope before recovering a receipt
+or changing the grant. Its FULL transaction stores the tombstone, attributable
+audit and frozen management row together. Existing task facts carry the
+authenticated actor directly. A link to the lifecycle sequence preserves user
+attribution on thread and scope-move facts through the existing audit
+retention policy. Cleanup and change hints follow a fresh commit. The staged
+rollout keeps management admission closed on both carriers until the
+management capability is advertised.
+
+#### Effective agent secret inventory (#1326)
+
+The agent mode resolves the selected agent and its canonical conversation from
+the saved roster and owner registry in the inventory transaction. Both must
+belong to the requested project and the conversation's immutable thread ID
+must match the requested generation. Resumable agents can be selected by their
+own agent ID, including when another agent shares their conversation.
+
+Private get and effective inventory share committed grant scope. Inherited
+`secrets.list` and both post admission checks use the same live Project
+override selection and vault clock. A committed task body or comment binding is a
+Project grant independent of assignment and closure. A usable same-name
+Project grant shadows inherited Environment grants even when the request omits
+task rows. Environment management rows keep their IDs and carry an
+`overridden` flag when any active member project has a live override.
+
+The read samples the vault key and clock once. The clock uses the durable wall
+high-water and the service's monotonic deadline calibration. A partial index
+keeps the candidate scan within the device's live vault quota and excludes
+retired rows. A scan that encounters a candidate beyond the quota refuses
+the read. A separate bounded statement loads the page's management descriptors. The eligible IDs and revisions participate in the cursor basis,
+so wall or monotonic expiry can invalidate a page. Enumeration performs no
+per-grant vault reads, decryption, capability issuance or release audit.
+
+#### Secret inventory invalidation (#1327)
+
+Secret lifecycle writers capture each affected ID and its audience inside the
+transaction. After commit they enqueue those facts for the off-lock ChangeBus
+flusher. Agent changes reach the captured generation and enqueue a truncated
+canonical Project refresh even after reset or removal. An Environment hint
+carries the ID only on its explicit Environment route. Member projects and
+legacy All receive the existing project-shaped refresh. A Project override can
+refresh the Environment view without carrying the Project ID or secret ID.
+Facts carry no origin history or old-to-new link. Environment membership
+overflow queues a single truncated refresh per matching Environment, member
+project or source, and legacy All subscription. Each refresh retains its
+subscription scope through delivery. The membership fence retains only a
+bounded set of refused read scopes for retry after the projection settles.
+
+Updating a project registry key or membership advances both affected scope
+versions transactionally. The derived inventory installs the new triggers and
+repairs stale entries on first open. Record updates that leave the inventory
+fields intact preserve the page basis. Effective pagination also binds the
+canonical Project authority revision alongside the generation and eligible IDs.
+
 #### Private session secret release (#1002)
 
 Agent launches mint dedicated `BRIDGE_SECRET_*` environment capabilities bound
@@ -1686,15 +1956,16 @@ on every config write and at startup/reconciliation. Synchronous config persiste
 and config migration mark a dedicated `secrets/membership` dirty fence before
 writing the file; projection rewrite and marker clear commit together afterwards.
 A refused file write cancels the marker without changing the old projection.
-Only environment-dependent operations consult that fence, including the whole
-`include_environment:true` list. The independent registry/lifecycle fence and
-long-running registry jobs never block secrets. The writer transaction rechecks
-membership, grant and project-name override before environment release.
-Project/agent/stage operations do not depend on environment membership or either
-fence. Archive refuses create/release with `project_archived`, while project list,
+Environment-dependent operations consult that fence, including the whole
+`include_environment:true` list. Internal task staging also checks it when
+authorizing a new project stage. The writer transaction rechecks membership,
+grant and project-name override before environment release.
+Legacy Project, Agent and thread-stage operations retain their independent
+authority checks. Archive refuses create/release with `project_archived`, while project list,
 audit and safety revoke remain available. Environment revoke/audit require the
 explicit environment selector; project/stage selectors never reach those grants.
-A live project grant with the same name hides the inherited environment grant.
+A live project grant outside the task stage kind hides the inherited
+environment grant with the same name.
 Unknown IDs and wrong scope share one error.
 
 Schema 25 adds metadata-only release/denial audit and persistent summaries.
@@ -1707,6 +1978,49 @@ unauthenticated failure counters are coalesced. The off-lock sweeper removes
 90-day detail in bounded batches while preserving summaries. See
 [the private release protocol](docs/device-secret-release.md) for framing,
 errors, launch authority, ordering and the intentional raw-output boundary.
+
+#### Private agent task staging (#1291)
+
+The mode-0600 sibling `<control socket>.stage` accepts one private stage
+operation per connection. A current Coding or Project launch can receive `BRIDGE_SECRET_STAGE_SOCKET` and a random
+`BRIDGE_SECRET_STAGE_TOKEN`. The release socket and `BRIDGE_SECRET_TOKEN`
+still authorize get. An agent's shell children inherit its staging authority.
+MCP binding uses its own session credential.
+
+The request is a JSON line of at most 2,048 bytes, including its LF. Both
+operations carry `op`, `agent_id`, `capability` and a canonical UUID
+`request_id`. A `stage_task` request also carries `name`, optional
+`ttl_seconds`, byte `length` and `destination`. The destination contains
+`target` and a canonical UUID `draft_id`. Target `body` or `comment`
+also requires `task_id`. The bridge derives the current agent, generation,
+incarnation, channel, device and project from the issued session and confirms
+membership and destination in SQLite.
+
+A new request gets `{"ok":true,"status":"ready"}`. The client then writes the
+declared 1–16,384 UTF-8 bytes without NUL and half-closes its write side.
+The one-second absolute deadline covers the ready reply, value and EOF.
+The header has a separate 250 ms budget. Stage and status share their own
+rate budget and can occupy at most three of four private connections and
+three of four vault jobs. Blocking jobs retain those permits after cancellation.
+
+Final success replies carry `ok: true`, `status` and a `secret` object with
+`secret_id`, `request_id`, `name`, `scope`, `stage`, `ttl_seconds`,
+`created_at`, `staged_until` and `expires_at`. The authenticated `stage`
+includes the canonical project. A fresh commit returns `staged`. A matching
+UUID returns `already_staged` with the saved metadata. The declared value
+length is framing information. It does not participate in replay identity.
+`stage_status` looks up the UUID under the current agent, generation and
+project and returns `status: "stage_status"` and the current `state` alongside
+the same metadata. Errors return `ok: false` and a fixed `error` code.
+
+The vault writes ciphertext before the FULL metadata and audit transaction.
+The transaction rechecks the live incarnation, committed agent and destination.
+The metadata carries a typed actor and a generation-scoped key. Private
+uploads have a null digest. At most 100 live unbound stages per canonical
+agent can span its generations, and 800 retained private blobs across the
+device leave 200 of 1,000 vault slots protected for device-user uploads.
+The existing 24-hour stage clock retires abandoned stages. The sweeper commits
+denial before unlink and also deletes ciphertext left by a failed publication.
 
 #### Durable write foundation (#739)
 
@@ -2378,13 +2692,30 @@ Client detach or reconnect keeps the shell and ID. Explicit tab close, EOF,
 a missing root and project deletion use the existing kill/reap and screen
 closure lifecycle. Source move/remove refuses while shells stand in that
 source folder, naming their IDs. Create and move/remove admission run under
-the app lock; physical scope probes and PTY spawn run outside it. A pending
-spawn holds its checkout and source location until registration or child
-retirement. The existing Updating reservation blocks shell starts and source
-removal throughout deferred source update work and settlement. Reserve and
-commit guards recheck project deletion; deletion refuses while that project's
-shell spawn is pending and collects its registered shells for retirement,
-even when their original source folders survive deletion.
+the app lock. All four terminal verbs probe physical scope paths outside it,
+as does PTY spawn. Primary and scanned external lists retain the stored path
+if canonicalization fails. Workspace and explicit source scopes require a
+canonical root, and run scopes require the checkout to exist. Attach and close
+use `term_id` alone unless `workspace_id`, `source_id`, or `source_path` is
+supplied. A pending spawn holds its checkout and source location until
+registration or child retirement. The existing Updating reservation blocks
+shell starts and source removal throughout deferred source update work and
+settlement. Reserve and commit guards recheck project deletion. Deletion
+refuses while that project's shell spawn is pending and collects its registered
+shells for retirement, even when their original source folders survive deletion.
+
+An unregistered legacy workspace list uses published scope inputs to find
+the candidate checkout, probes its canonical root, and filters published
+shell rows by that root. It takes no application guard and waits on no
+SQLite work. A single-flight job for the alias runs on a separate thread,
+revalidates the scope, writes the registry dirty marker, and installs the
+alias under a memory-only guard. Create, attach, and close persist the
+marker before committing a legacy alias. Fenced registry reconciliation
+for all four runs off the app lock on a separate thread, and the reply
+never waits on it. Dispatch paths that retain the reply envelope start
+follow-up work after enqueueing the reply. Paths that extract the payload
+start the thread before returning the payload and do not join it.
+
 Label changes leave live shells alone. These holds
 keep the source's membership/location consistent; they do not restrict shell
 commands or serialize them with Git/base sync. Worker holds also permit
@@ -3016,10 +3347,15 @@ source's saved success. Recovery and publication retries require explicit calls.
 
 The opening service uses schema 15's journal to reserve a task identity by project and
 request ID, prepare dedicated branches in a managed workspace, then publish
-the task, PR header and first snapshot in one store transaction. Failed or
-interrupted preparations retain their recovery claim; retry resumes the same
-identity, and explicit cancellation removes only owned setup at expected
-values. The original workspace branches and dirty index/files are preserved.
+the task, PR header and first snapshot in one store transaction. Comparison
+bases resolve in the project source repository. Workspace HEAD supplies the
+committed work to publish. If preflight fails before a Git plan is saved, the
+journal retains the original request for retry and releases the workspace
+claim. A failed or interrupted opening with a saved plan retains its recovery
+claim. The creator or project coordinator can use `cancel_review_opening`
+with its workspace and request ID to unwind that setup and release the claim.
+Cancellation removes only owned setup at expected values. The original
+workspace branches and dirty index/files are preserved.
 Cancellation checks all original branches for checkout, rebase and bisect
 holders and validates owned receiver and tracking refs before removing setup.
 It repeats the original-branch holder check before restoring HEAD.
@@ -3031,7 +3367,10 @@ It also establishes the working repository's owned remote-tracking ref before
 success, including retries after the receiving write, so UI Push uses the local
 review remote.
 Git ref and config writes use registered Git locks that can
-recover a dead owner's exact inode while preserving replacement locks. A new
+recover a dead owner's exact inode while preserving replacement locks.
+Foreground waits for the Git recovery directory lock are bounded at 30 seconds
+per acquisition. A timed-out guard can record its released ownership for the
+next recovery pass. A new
 receiver is initialized in a separate staging directory and published only
 after its files are durable. Interrupted staging is retained without blocking
 retry. The caller holds the workspace mutation lease and supplies hooks for
@@ -3712,6 +4051,20 @@ settings are retained, and the empty conversation opens in the same place.
 
 ### MCP tools
 
+With wire 3.46 or later, an agent's local producer feeds
+`buildctl --env <channel> secrets stage-task` via stdin. Staging and status
+use the private runtime socket. The agent passes the resulting staged ID and
+draft metadata to the authorized tracker tool over the separately authenticated
+MCP session. Discovery controls what a compatible adapter can show and send.
+
+On a capable Coding or Project session, `attach_task_secrets` takes an existing
+task ID, new stages for its body, the ordered IDs observed on that body, and the
+draft and operation UUIDs. The FULL writer compares the reference set, keeps
+the current body and existing attachments, and advances the task revision.
+The reply contains the task ID, task number, and frozen attachment descriptors.
+An exact retry returns that receipt. The device user retains authority to revoke
+Project grants, including agent attachments.
+
 Coding agents have `set_workspace_name`, taking only `name`, for their own
 workspace when its creator left the name blank. It collapses whitespace and
 refuses empty labels, labels over 80 bytes, callers outside a workspace, and
@@ -3724,7 +4077,7 @@ overwrite the person's choice. This is an ordinary mutating control turn,
 like `set_name`; no provider or external work runs under a new lock scope.
 
 
-Review tools expose one workspace flow: `open_review`, `push_review`,
+Review tools expose one workspace flow: `open_review`, `cancel_review_opening`, `push_review`,
 `update_review_base`, `merge_review`, `close_review`, `reopen_review`,
 `refresh_review` and `retry_review_delivery`. Shared `get_review` and `read_review`
 read both current and legacy reviews. Legacy snapshot creation, selected Git
@@ -3750,6 +4103,22 @@ unchanged. If the outer
 tool-call deadline fires, it also warns to check the outcome before retrying.
 An authenticated action the daemon cannot parse gets an explicit error response,
 so a newer adapter's unsupported action does not wait for the reply deadline.
+
+On each `tools/list`, the stdio adapter asks the live daemon whether that
+session has `tasks.secretAttachments`. The private discovery frame carries its
+usual MCP owner and token. The daemon checks the issued conversation generation,
+current project binding and persisted surface. A short, bounded negotiation
+requires an affirmative response for the adapter's surface. Old peers, refused
+or malformed replies, and an unavailable socket select the legacy inventory.
+Router sessions have no task-secret capability.
+
+A protected action requires fresh discovery before the adapter sends it. The
+receiving daemon checks the current session and its allowed surface under the
+app guard before dispatching the action. Discovery replies travel only as
+answers to discovery requests. They grant no authority when supplied with an
+action. Discovery and action or completion report fields cannot share a frame.
+The shared task-secret switch remains closed during A0.
+
 MCP control-frame slow logs account for semaphore admission (`permit_wait`) and
 blocking pool scheduling (`pool_wait`). These fields appear only when measured;
 ordinary RPC frames omit them. Both MCP and ordinary RPC dispatch measure every
@@ -3778,14 +4147,16 @@ request instead of retargeting it. No request initializes producers, probes
 workspace paths or drains deferred writer work.
 
 SQL reads use the shared asynchronous reader pool and one transaction across
-related rows. The pool shares quotas across listeners and service clones:
-three in-flight MCP task-list requests and two per other MCP SQL read type.
-A caller acquires its type's permit before borrowing a connection, so excess
-callers wait outside the eight-reader pool. Three task pages, two task details
-and two history reads occupy at most seven connections, leaving one reader
-for other read types; a fourth task page waits before SQL checkout. Both the
-connection and type permit are released before external I/O; their acquisition
-and work take no app lock.
+related rows. Listeners and service clones share quotas on the eight-reader
+pool. MCP task lists can borrow up to four readers, and each other MCP SQL
+type can borrow up to two. Task lists and details, conversation reads and
+searches, and both review reads share an additional seven-reader cap. A call
+acquires its type permit, then any combined permit, then a connection. This
+keeps excess callers outside the pool and leaves at least one connection
+outside heavy MCP use, regardless of the mix. Comment and dependent lookups
+bypass the combined cap. SQL-free reads enter neither queue. The connection
+and its permits stay with the SQL job through cancellation and are released
+before external I/O. Admission and work take no app lock.
 Snapshot materialization and the exact harness catalogue resolver
 run off-lock. The catalogue combines accepted default/ordered-role settings
 with the existing CLI readings service, preserving TTL/executable refresh and
@@ -3805,7 +4176,12 @@ Only an absent `next_cursor` ends the walk: a filtered page may be empty.
 The existing store/project/filter-scoped cursor seeks below an immutable task
 number, in descending order, so editing a task does not move it between pages.
 Selection and the cursor probe precede timeline, identity and summary hydration.
-`get_task` retains the complete task and timeline. This MCP paging contract
+`get_task` retains the complete task and timeline. It batches frozen
+attachment descriptors by body and comment inside the authorized project
+snapshot. `read_comment` returns that comment's descriptors in the same
+scope. Agents retrieve eligible values separately with
+`buildctl --env <channel> secrets get --id <secret_id>`.
+This MCP paging contract
 does not change the SPA's separate `tasks.list` RPC or its 100-row page requests.
 Router `list_work` selects its compact fields directly from the accepted shared
 board fragments, without materializing the full board first.
@@ -4583,7 +4959,13 @@ binary, whose explicit release-replacement behavior below is unchanged.
 - `bridge/src/update/`: `UpdateService` (`service.rs`) checks the public releases
   repo (`release.rs`) and verifies the signed `SHA256SUMS`. `installer.rs` runs a
   detached helper (via `systemd-run` on Linux) that swaps the binary, watches the
-  new one on probation, and rolls back if it fails. The SPA reads the status
+  new one on probation, and rolls back if it fails. The helper checks the live
+  and backup task trees against the device vault. When a vault format floor is
+  present it verifies the selected binaries' support and the database edit
+  generation. Rollback verifies the database it will serve, using the retained
+  backup when present. It rechecks admission after stopping the service and before
+  copying or restoring state. Edits cannot advance the floor during a pending
+  update. The SPA reads the status
   through the `bridge.update_status` push and the verbs in
   `bridge/src/api/v1/updates.rs`.
 - A release build checks once a day. A development build (`provenance.rs`:
@@ -4631,20 +5013,20 @@ applies to all frame and caller totals, alongside the hold percentile and
 maximum gates. Status timing covers observation work, not watch-notification
 delivery latency.
 
-Three focused MCP timing tests reuse that fixture's 200 conversations, 190 Git
-worktrees, 700 initial tasks and 12 simulated running agents. They measure
-`list_task_dependents`, `search_conversation`, `read_review`, `read_comment`,
-`list_work` and `list_workspaces` with only the read cohort, with the unchanged
-writer/status/RPC cohort, and with that same busy cohort plus concurrent
-`list_tasks`. Each mode captures 24 decoded socket replies per read type,
-rotates the first action across readers, and enforces the 100 ms caller p99
-and maximum for every cohort MCP read and ordinary read RPC.
-Per-type overlap counters require every read type to start while writers are
-outstanding, and while task-list requests are in flight in the final mode.
-`.github/workflows/timing.yml` builds the release test binary before running
-these three tests serially alongside the existing busy lock-hold regression.
-Ordinary tests verify that the recipes use the independent lane and return
-their saved task, comment, conversation, workspace and review witnesses.
+Four MCP timing cases reuse that fixture's 200 saved conversations, 190 Git
+worktrees, 700 initial tasks and 12 simulated running agents. They cover the
+read cohort alone, with writers/status/RPCs, and with that same busy cohort
+plus concurrent task pages. The fourth case adds synchronized bursts of
+`get_task`, `read_conversation`, and `get_review` alongside `list_tasks` and
+measures all 15 independent MCP reads. The tests capture at least 24 decoded
+socket replies per measured MCP tool and require caller p99 and max at most
+100 ms for each MCP tool and read RPC. Per-tool counters check overlap with
+writers and, in the two task-page cases, with task lists. The release timing
+workflow also checks the 100 ms ceiling with seven readers, the app mutex,
+and both writer turns held. The default saturation test proves that fast
+replies finish before any of those holds are released and that queued heavy
+reads finish after release. The default assertions also verify tool routing
+and saved response contents.
 
 The test-only `timing/phase_samples.rs` collector reports exact p50, p95, p99
 and maximum durations. MCP read samples separate blocking-pool scheduling
@@ -5110,6 +5492,17 @@ the metadata cache; `secrets.changed` only invalidates a scope and causes an
 authoritative `secrets.list` refresh. No value enters IndexedDB, thread history,
 push content or chip markup.
 
+Task filing, body editing and task comments use the project-only mode of
+`secretComposer.js`. `taskSecretForm.js` journals pending forms under account,
+device, project, target and existing task ID, and keeps the draft UUID with
+each attempt. The view reads pending text and staged chip descriptors from
+that cache. `taskSecretSubmission.js` publishes canonical results and retires
+the matching pending operation in one cache transaction. A body edit uses
+its captured original body hash and ordered secret IDs. After a timeout or
+reload the form replays its exact task receipt UUID and parameters under a
+capable greeting. An exact stage lookup on the original opening can recover
+metadata. Releasing an empty stage reservation waits for a later greeting.
+
 **How it is built:**
 
 - **The cache** is `spa/src/core/localCache.js`: one IndexedDB database
@@ -5163,12 +5556,17 @@ push content or chip markup.
   retaining unrelated roster fields and clearing removed overrides. Rendering
   support is the per-device `compaction-support` record from
   `compactionSupport.js`; dispatch requires the current greeting separately.
+- **Project and environment settings** (#1306). Cache readers render into the
+  mounted sheet body. The keyed patch compares successive renderings, retains
+  source cards and secret actions by ID, and writes only changed markup.
+  Embedded editors and remote or folder pickers own their live controls.
+  Unsubmitted text and selection remain on the same inputs, and sheet
+  scroll positions survive content updates.
 - **Compaction editors** (#661). `scopedCompactionEditor.js` mounts the same five
   harness rows in device, project and workspace settings. It reads the scope's
   settings record and `compaction-support`; existing readers and invalidations
   own network refreshes. Drafts stay in the mounted editor, and project settings
-  retains its section across surrounding sheet paints, with stable action IDs for
-  the sheet’s keyboard focus restoration. Positive safe integers
+  keeps its section mounted across surrounding sheet paints. Positive safe integers
   set an override; Inherit sends null. Setters use the current adapter, and replies
   publish only while the captured record and push fence still hold. No compaction
   preferences are stored in localStorage. The conversation menu uses the digest's
@@ -5747,22 +6145,22 @@ push content or chip markup.
   omitted history. An unavailable history read preserves the cursor.
 - **Optimistic writes** also go into the cache first, and the push that follows
   confirms them.
-  Task body checklist changes (#347, `spa/src/core/taskChecklist.js`) rewrite
-  only the checked character of a marker identified by the markdown renderer,
-  then save through `tasks.update` with the original body's SHA-256 digest as
-  `expected_body_hash`. The bridge checks the exact saved bytes under its app
-  lock and refuses a changed body with `stale_body`, preserving edits from
-  other devices and agents. The greeting's `tasks.bodyPrecondition` is cached
-  in `taskChecklistSupport.js`; body boxes enable only when that cached fact
-  says the bridge supports safe ticks. The device caller gates dispatch on the
-  current greeting too. Saves run one
-  at a time; a per-task Web Lock orders saves and the brief pre-read cache
-  snapshot across tabs, with a shared queue for mounts in the same tab when
-  Locks are unavailable. A refusal conditionally restores that body while retaining newer
-  fields and timeline entries. Reads begun before or during a save cannot undo
-  its optimistic copy, with authority and the pre-read body checked inside the cache transaction;
-  a read after the save or refusal confirms the current server body. A refusal
-  never retries the stale body. Checkboxes elsewhere are disabled.
+  Edit body and checklist ticks share `spa/src/core/taskBodyWrites.js`. Ticks
+  rewrite only the checked character of a marker identified by the markdown
+  renderer. Both save through `tasks.update` with the original cached body's
+  SHA-256 digest as `expected_body_hash`. The editor keeps the draft on refusal
+  and asks the user to choose the new cached base after a conflict.
+  The bridge checks the exact saved bytes under its app lock and refuses a
+  changed body with `stale_body`, preserving edits from other devices and agents.
+  The editor and body checkboxes use the greeting capability cached by
+  `taskChecklistSupport.js`. The device caller also checks the current greeting
+  at dispatch. A per-task Web Lock orders saves and the brief pre-read cache
+  snapshot across tabs. A shared queue orders same-tab mounts when Locks are
+  unavailable. A refusal conditionally restores the prior body and retains
+  newer fields and timeline entries. Each read checks authority and its pre-read
+  body inside the cache transaction to protect pending edits. A read after the
+  save or refusal confirms the current server body. After a refusal, another save
+  requires user action. Checkboxes elsewhere are disabled.
 - **A reconnect keeps the route** (#170). The gate (`spa/src/views/gate.js`)
   hands the app back through `renderUnlessStanding()` in `spa/src/app.js`,
   which leaves the page in `#root` as it is (nodes, scroll, focus) when it was
@@ -5842,7 +6240,10 @@ connected. Other data timers are the device presence poll against skriftapp
 and the served-version check. The presence poll runs
 every 15 s in the app and every 3 s on the waiting screen, and every second
 after this page approves a device, until the cached list calls it online or
-90 s pass (`spa/src/core/pendingPairing.js`, #321). The transport has its own:
+90 s pass (`spa/src/core/pendingPairing.js`, #321). The inbox redraws when
+the committed account device listing is read back. Only a device listed
+offline greys its project heads and rows. Action refusals still check the
+session at the time of the press. The transport has its own:
 the reconnect backoff (`spa/src/core/deviceRecovery.js`) and the peer's open
 timeout and TURN-to-direct upgrade (`spa/src/core/peerLink.js`). Two more
 touch data without polling for it: the persistence debounce in
@@ -5885,8 +6286,8 @@ them into new code; each is a candidate to bring under the rule.
   `LOCK_WAIT_MS` (4 s) syncs anyway, in case the holder is frozen, and a
   browser without the Locks API syncs every tab. The cost is duplicate reads.
 - **Connection-aware rendering.** Some surfaces still show device state:
-  - greyed "offline" rows and the strip over a surface whose machine is away
-    and not being dialled, worded by `spa/src/core/deviceAway.js`;
+  - the strip over a surface whose machine is away and not being dialled,
+    worded by `spa/src/core/deviceAway.js`;
   - the notice a link to a machine with no records here shows ("Connecting
     to …" or away), `spa/src/core/deviceNotice.js`;
   - the connection icon (`spa/src/connectionStatus.js`);
@@ -6036,9 +6437,10 @@ subscriptions. For HTTPS it holds at most seven ordinary subscriptions, so the
 mounted conversation fits even when talking to an older eight-slot bridge.
 It releases stale coverage before adding other watches and accounts for an
 uncertain subscribe until the ID is acknowledged or unsubscribed. A `busy`
-refusal stays pending on the current opening and records one `subscription`
-diagnostic per refusal episode with the ID and code. It gets one retry after
-500 ms even on a quiet opening. Subsequent pushes can trigger a retry after
+refusal or HTTPS subscription timeout stays pending on the current opening and
+records one `subscription` diagnostic per episode with the ID and code. Both get
+a retry after 500 ms. A repeated HTTPS timeout retries after two seconds even
+without a push. After repeated `busy` refusals, pushes can trigger a retry after
 a two-second cooldown. A slot release or an updated spec can retry sooner.
 Restored coverage triggers a catch-up read into the cache. On a normal
 conversation switch, the mounted conversation uses its regular foreground
@@ -6468,9 +6870,10 @@ a bare head: the same height as a folded block, its chevron disabled. If the
 agent's conversation is open when it goes quiet, its row leaves and the block
 keeps its active fill. The ungrouped Inbox face still lists every project agent.
 Every project head carries a Chat button (a Lucide message circle, accessible name and
-tooltip "Chat"), always shown on every head, in its own column before the
-device tag and the hover-revealed Hide and New workspace; those keep their
-space while faded, so Chat never moves. It opens the project agent's conversation through the same
+tooltip "Chat") in its own column before the device tag, Hide, and New
+workspace. These actions keep their space and appear on head hover or focus
+within the head, and stay visible on devices without hover. It opens the
+project agent's conversation through the same
 `openEntry` path as pressing the agent's row, falling back to the project route
 when the cache holds no agent entry, and it carries no connection, unread or
 working state. The Projects face's side insets are its own variables on
@@ -6605,8 +7008,11 @@ badges contribute no DOM text or accessible name to neighboring labels.
 
 - `--accent` is the foreground and affordance colour (text, icons, borders). It
   is `#006d43` in light and `#51ffb4` in dark.
-- `--accent-fill` is a background: `#51ffb4` in both themes, always paired with
-  `--accent-ink` text (`.btn.primary`, `.badge`). Never use it as a foreground.
+- `--accent-fill` is a background: `#51ffb4` in both themes. Controls and
+  badges pair it with `--accent-ink` text. Task progress dashes use it as a
+  fill. Never use it as a foreground.
+- `--progress-blue` fills in-progress prerequisite dashes and has a value in
+  each theme.
 
 ### SPA tests
 

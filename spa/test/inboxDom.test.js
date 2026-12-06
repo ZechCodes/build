@@ -40,7 +40,7 @@ vi.mock("../src/core/taskFeed.js", () => ({
   dropFeedDevice: () => {},
   joinFeed: () => {},
 }));
-vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: (...args) => navigate(...args) }));
+vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: (...args) => navigate(...args), paintBridgeUpdateMark: () => {} }));
 vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: (...args) => createWorkspace(...args) }));
 const projectSettings = vi.fn();
 vi.mock("../src/sheets/projectSettings.js", () => ({ openProjectSettings: (...args) => projectSettings(...args) }));
@@ -666,6 +666,41 @@ describe("an account with more than one device", () => {
     feed([workspace(), workspace({ id: "workspace-2", deviceId: "dev-2", name: "Refunds" })], projectsOnBoth());
   };
 
+  const paintLaptopStatus = (status) => {
+    App.devices = App.devices.map((device) => device.id === "dev-2" ? { ...device, status } : device);
+    inboxListRouteChanged();
+  };
+
+  it("clears Offline on the same project and workspace when the device cache says online", async () => {
+    const { DEVICES_ADDRESS, writeCached } = await import("../src/core/localCache.js");
+    const devices = App.devices;
+    const [workshop, laptop] = devices;
+    setContextOffline(laptop.id, { offline: true });
+    await writeCached(DEVICES_ADDRESS, [workshop, { ...laptop, status: "offline" }]);
+    await vi.waitFor(() => expect(App.devices[1]?.status).toBe("offline"));
+    feed([workspace(), workspace({ id: "workspace-2", deviceId: laptop.id })], projectsOnBoth(),
+      [capture({ deviceId: null, state: "queued" })]);
+    setInboxView("projects");
+
+    const block = document.querySelector('[data-project="dev-2/project-1"]');
+    const row = block.querySelector('[data-key="workspace:dev-2/workspace-2"]');
+    const local = document.querySelector('[data-key="capture:cap-1"]');
+    expect(block.querySelector(".inbox-project-device").textContent.trim()).toBe("Offline");
+    expect(row.querySelector(".inbox-away").textContent).toBe(deviceOfflineWord);
+    expect(local.matches(".inbox-offline")).toBe(false);
+    expect(local.querySelector(".inbox-away")).toBeNull();
+
+    await writeCached(DEVICES_ADDRESS, devices);
+    await vi.waitFor(() => {
+      expect(block.querySelector(".inbox-project-device").textContent.trim()).toBe("laptop");
+      expect(row.querySelector(".inbox-away")).toBeNull();
+      expect(block.matches(".inbox-offline")).toBe(false);
+      expect(row.matches(".inbox-offline")).toBe(false);
+    });
+    expect(contextFor(laptop.id).offline).toBe(true);
+    expect(document.querySelector('[data-key="workspace:dev-2/workspace-2"]')).toBe(row);
+  });
+
   /** The same two machines, with a workspace on each the bridge calls clean —
    *  so each row carries the one verb that would ask its own machine. */
   const twoDevicesWithDone = () => {
@@ -691,6 +726,7 @@ describe("an account with more than one device", () => {
     twoDevicesWithDone();
 
     setContextOffline("dev-2", { offline: true });
+    paintLaptopStatus("offline");
 
     expect(rows()[1].classList.contains("inbox-offline")).toBe(true);
     expect(rows()[0].classList.contains("inbox-offline")).toBe(false);
@@ -709,38 +745,33 @@ describe("an account with more than one device", () => {
     expect(laptopCall).not.toHaveBeenCalledWith("workspace.finish", expect.anything());
   });
 
-  // Grey on its own says "this matters less", not "the machine holding it is
-  // not here", so the row says the word too — and stops saying it the moment
-  // the machine is back.
-  it("wears the word offline while its machine is away", () => {
+  it("paints the cached offline word even if the session can answer", () => {
     twoDevices();
 
-    setContextOffline("dev-2", { offline: true });
+    paintLaptopStatus("offline");
 
     expect(rows()[1].querySelector(".inbox-away").textContent).toBe(deviceOfflineWord);
     expect(rows()[0].querySelector(".inbox-away")).toBeNull();
 
-    setContextOffline("dev-2", { offline: false });
+    paintLaptopStatus("online");
 
     expect(rows()[1].querySelector(".inbox-away")).toBeNull();
   });
 
-  // A machine whose bridge speaks an API this app cannot read is answering:
-  // calling its rows offline would be a lie, and waiting for it would never
-  // end. The row says which side is out of date instead.
-  it("asks for the update on a row whose bridge this app cannot read", () => {
+  it("keeps an online device's rows active when its session requires an update", () => {
     twoDevicesWithDone();
 
     adoptBridgeSelection(contextFor("dev-2"), { version: "0.9.0", unsupported: "bridge" }, null);
+    inboxListRouteChanged();
 
-    expect(rows()[1].classList.contains("inbox-offline")).toBe(true);
-    expect(rows()[1].querySelector(".inbox-away").textContent).toBe("update");
+    expect(rows()[1].classList.contains("inbox-offline")).toBe(false);
+    expect(rows()[1].querySelector(".inbox-away")).toBeNull();
     expect(rows()[1].querySelector("[data-workspace-done]").disabled).toBe(false);
     expect(rows()[0].querySelector(".inbox-away")).toBeNull();
   });
 
-  it.each([["inbox", "offline"], ["inbox", "update"], ["projects", "offline"], ["projects", "update"]])(
-    "keeps Recent workspace and project-agent labels in %s when the device needs %s", async (face, word) => {
+  it.each(["inbox", "projects"])(
+    "updates Recent workspace and project-agent labels in %s from the device listing", async (face) => {
       const old = Date.now() - 25 * 3600_000;
       const work = workspace({ deviceId: "dev-2", session_started_ms: old, last_activity_ms: old });
       const projects = [project("project-1", "Payments"), project("project-1", "Payments", "dev-2", { entity_id: "away-run" })];
@@ -765,14 +796,14 @@ describe("an account with more than one device", () => {
         current.forEach((row, index) => expect(row).toBe(recentRows[index]));
       };
 
-      if (word === "offline") setContextOffline("dev-2", { offline: true });
-      else adoptBridgeSelection(contextFor("dev-2"), { version: "0.9.0", unsupported: "bridge" }, null);
+      paintLaptopStatus("offline");
+      expectSameRows();
 
       for (const row of recentRows) {
         expect(row.classList.contains("inbox-offline")).toBe(true);
         expect(row.querySelectorAll(".inbox-away")).toHaveLength(1);
         const label = row.querySelector(".inbox-away");
-        expect(label.textContent).toBe(word);
+        expect(label.textContent).toBe(deviceOfflineWord);
         expect(label.parentElement.classList.contains(face === "inbox" ? "inbox-project-line" : "inbox-name")).toBe(true);
       }
       expect(recentRows.map((row) => row.querySelector(".inbox-actions").innerHTML)).toEqual(actions);
@@ -787,23 +818,15 @@ describe("an account with more than one device", () => {
         for (const row of recentRows) expect(row.querySelector(".inbox-device").textContent).toBe("laptop");
       }
 
-      const replacement = word === "offline" ? "update" : "offline";
-      if (replacement === "update") {
-        adoptBridgeSelection(contextFor("dev-2"), { version: "0.9.0", unsupported: "bridge" }, null);
-      } else {
-        adoptBridgeSelection(contextFor("dev-2"), { version: "2.0.0", unsupported: null }, {});
-        setContextOffline("dev-2", { offline: true });
-      }
+      // A feed redraw while the device is still offline keeps exactly one mark.
       feed([work], projects, [conversation]);
       expectSameRows();
       for (const row of recentRows) {
         expect(row.querySelectorAll(".inbox-away")).toHaveLength(1);
-        expect(row.querySelector(".inbox-away").textContent).toBe(replacement);
+        expect(row.querySelector(".inbox-away").textContent).toBe(deviceOfflineWord);
       }
 
-      adoptBridgeSelection(contextFor("dev-2"), { version: "2.0.0", unsupported: null }, {});
-      setContextOffline("dev-2", { offline: false });
-      feed([work], projects, [conversation]);
+      paintLaptopStatus("online");
       expectSameRows();
       for (const row of recentRows) {
         expect(row.querySelectorAll(".inbox-away")).toHaveLength(0);
@@ -821,7 +844,7 @@ describe("an account with more than one device", () => {
     twoDevices();
     setInboxView("projects");
 
-    setContextOffline("dev-2", { offline: true });
+    paintLaptopStatus("offline");
 
     const away = document.querySelector('[data-project="dev-2/project-1"]');
     expect(away.classList.contains("inbox-offline")).toBe(true);
@@ -837,26 +860,20 @@ describe("an account with more than one device", () => {
     expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ projectId: "project-1", deviceId: "dev-2" }));
   });
 
-  // A block whose machine cannot be asked anything says why it is inert, and
-  // says it whether or not another machine shares the name: "which laptop" is
-  // not the reader's question once none of them can answer.
-  it("says Offline on a block whose machine is away, and on one nothing names", () => {
+  it("says Offline only while the device listing reports it", () => {
     twoDevices();
     setInboxView("projects");
 
-    setContextOffline("dev-2", { offline: true });
+    paintLaptopStatus("offline");
 
     const tagOf = (projectKey) =>
       document.querySelector(`[data-project="${projectKey}"] .inbox-project-device`).textContent.trim();
     expect(tagOf("dev-2/project-1")).toBe("Offline");
     expect(tagOf("dev-1/project-1")).toBe("workshop");
 
-    // A machine the account's device list has never heard of can answer for
-    // nothing either, so its block reads the same way.
     App.devices = App.devices.filter((device) => device.id !== "dev-2");
-    setContextOffline("dev-2", { offline: false });
     twoDevices();
-    expect(tagOf("dev-2/project-1")).toBe("Offline");
+    expect(tagOf("dev-2/project-1")).toBe("");
   });
 
   // Which controls a block has is what the cache holds: Hide is in every

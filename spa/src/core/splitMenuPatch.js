@@ -3,6 +3,8 @@
 // and slider previews are never mistaken for stale markup.
 import { MENU_SLIDER_SELECTOR, disposeMenuSlider, updateMenuSlider } from "./menuSlider.js";
 
+import { orderKeptChildren } from "./domPatch.js";
+
 const FOCUS_ROWS = `.mi, ${MENU_SLIDER_SELECTOR}`;
 
 function renderedTree(markup) {
@@ -30,41 +32,6 @@ function keyedChildren(parent) {
   });
 }
 
-function adjacentKeptNode(node, direction, kept) {
-  // A retired sibling must not force a surviving row to move before cleanup.
-  let sibling = node[direction];
-  while (sibling && !kept.has(sibling)) sibling = sibling[direction];
-  return sibling;
-}
-
-function placeBefore(parent, nodes, anchor, kept) {
-  for (const node of [...nodes].reverse()) {
-    if (node.parentNode !== parent || adjacentKeptNode(node, "nextSibling", kept) !== anchor) parent.insertBefore(node, anchor);
-    anchor = node;
-  }
-}
-
-function placeAfter(parent, nodes, anchor, kept) {
-  for (const node of nodes) {
-    if (node.parentNode !== parent || adjacentKeptNode(node, "previousSibling", kept) !== anchor) parent.insertBefore(node, anchor.nextSibling);
-    anchor = node;
-  }
-}
-
-function orderChildren(parent, nodes) {
-  const kept = new Set(nodes);
-  const focused = nodes.find((node) => node.contains(document.activeElement));
-  if (!focused) {
-    placeBefore(parent, nodes, null, kept);
-    return;
-  }
-  // Moving a focused node (or its ancestor) with insertBefore blurs it.
-  // Reorder siblings around that fixed node instead, keeping focus untouched.
-  const index = nodes.indexOf(focused);
-  placeBefore(parent, nodes.slice(0, index), focused, kept);
-  placeAfter(parent, nodes.slice(index + 1), focused, kept);
-}
-
 function patchChildren(live, before, after, removed) {
   const previous = new Map(keyedChildren(before).map(({ node, index, key }) =>
     [key, { rendered: node, live: live.childNodes[index] }]));
@@ -75,7 +42,7 @@ function patchChildren(live, before, after, removed) {
     patchNode(standing.live, standing.rendered, node, removed);
     return standing.live;
   });
-  orderChildren(live, next);
+  orderKeptChildren(live, next);
   previous.forEach((node) => removed.push(node.live));
 }
 

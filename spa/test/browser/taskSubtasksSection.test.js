@@ -150,7 +150,7 @@ it("adds, marks later and promotes on a parent's page, keeping its rows and the 
     expect(await section.locator("details[data-subtasks-later]").evaluate((details) => details.open)).toBe(false);
     expect(await section.locator("[data-subtasks-later-count]").textContent()).toBe("(1)");
     expect(await section.locator("[data-subtasks-reviews]").textContent()).toContain("Review #45");
-    expect(await section.locator(".task-progress-count").textContent()).toBe("1 of 2");
+    expect(await section.locator(".task-progress-count").textContent()).toBe("1/2");
     expect(await page.locator("#task .task-page-head").textContent()).not.toContain("Review #45");
     expect(await page.locator("#task .task-event-text").first().textContent()).toContain("#44");
 
@@ -178,7 +178,7 @@ it("adds, marks later and promotes on a parent's page, keeping its rows and the 
     // lists is drawn in its new one.
     expect(await page.evaluate(() => document.querySelector('#task [data-subtask-row="c-42"]').__kept)).toBe(true);
     expect(await callsOf(page, "tasks.update")).toEqual([{ task_id: "c-43", later: true }, { task_id: "c-44", later: false }]);
-    expect(await section.locator(".task-progress-count").textContent()).toBe("1 of 3");
+    expect(await section.locator(".task-progress-count").textContent()).toBe("1/3");
 
     await field.fill("");
     await page.locator("#task").evaluate((host) => { host.scrollTop = 0; });

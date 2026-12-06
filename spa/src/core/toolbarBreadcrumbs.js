@@ -1,5 +1,6 @@
 // Ancestry comes only from the URL. Cache metadata supplies labels, never a
 // different host because a task's assignee or workspace ownership changed.
+import { isProjectSettings } from "./projectSettingsRoute.js";
 import { hashFromRoute } from "./router.js";
 
 const link = (label, route, current = false, hash = null) => ({
@@ -17,7 +18,7 @@ function currentLeaf(route, label, task, hash) {
 }
 
 const isTaskPage = (route) => route.name === "trackerTask" || (route.name === "workspace" && route.tab === "tasks" && !!route.taskId);
-const projectLink = (route, name, hash) => route.name === "project" ? link(name, route, true, hash)
+const projectLink = (route, name, hash) => route.name === "project" && !isProjectSettings(route) ? link(name, route, true, hash)
   : link(name, { name: "project", deviceId: route.deviceId, projectId: route.projectId });
 
 export function toolbarBreadcrumbs({ route = {}, currentHash = null, project = "", label = "", task = null } = {}) {

@@ -195,11 +195,8 @@ const clashingProjectNames = (projects) => clashingNames(projects, projectNameOf
  *  and every project reads itself out of that one answer. The rail's blocks and
  *  the toolbar's menu rows are both minted here, so they wear the same tag.
  *
- *  `offlineDeviceIds` is the set of machines that cannot be asked anything right
- *  now, and null means the caller is not asking about that at all — the toolbar
- *  lists projects to go to, not machines to worry about, so its rows are marked
- *  exactly as they always were. A project whose machine the account's device
- *  list has never heard of is offline too: nothing can answer for it. */
+ *  `offlineDeviceIds` is the set of devices listed offline in the cache. The
+ *  toolbar omits it to show project identity alone. */
 export function deviceTags(projects, devices = [], offlineDeviceIds = null) {
   const clashes = clashingProjectNames(projects);
   const known = new Map(devices.map((device) => [device.id, device]));
@@ -209,9 +206,7 @@ export function deviceTags(projects, devices = [], offlineDeviceIds = null) {
       {
         clash: clashes.has(projectNameOf(project)),
         deviceName: known.get(project.deviceId)?.name || null,
-        offline: offlineDeviceIds
-          ? !known.has(project.deviceId) || offlineDeviceIds.has(project.deviceId)
-          : false,
+        offline: offlineDeviceIds?.has(project.deviceId) ?? false,
       },
     ]),
   );
@@ -222,10 +217,8 @@ export function deviceTags(projects, devices = [], offlineDeviceIds = null) {
  *  Takes anything carrying `{ clash, deviceName, offline }`: the rail's blocks
  *  and the toolbar's menu rows both wear it, and they wear the same tag.
  *
- *  A project whose machine is away says so ALWAYS, clash or no clash. Which
- *  laptop holds it stops being the useful fact the moment none of them can
- *  answer: what the reader needs to know is why nothing in the block is
- *  moving, and "Offline" is that in one word. */
+ *  Cached offline presence takes the device name's slot regardless of whether
+ *  the project name is shared. */
 const deviceTagOf = (project) => {
   if (project?.offline) return OFFLINE_TAG;
   return project?.clash ? project.deviceName || "" : "";
@@ -306,7 +299,8 @@ export function projectHeadHtml(block, ui = {}) {
   const folded = !!(ui.folded && ui.folded.has(block.projectKey));
   const dot = folded ? statusDotHtml({ running: block.running, unread: block.unread }) : "";
   const create = `<button class="iconbtn inbox-project-create" type="button" data-project-create="${esc(block.projectKey)}" aria-label="New workspace in ${esc(block.name)}" title="New workspace in ${esc(block.name)}">${ICON_PLUS}</button>`;
-  const device = block.environmentIdentity ? dimDeviceHtml(block.environmentIdentity.deviceLabel) : deviceTagHtml(block);
+  const device = block.offline || !block.environmentIdentity
+    ? deviceTagHtml(block) : dimDeviceHtml(block.environmentIdentity.deviceLabel);
   const name = block.environmentIdentity ? projectIdentityHtml(block.environmentIdentity) : esc(block.name);
   return `<div class="inbox-project-head">
     ${foldButtonHtml(block, folded)}
@@ -324,6 +318,7 @@ export function projectHeadHtml(block, ui = {}) {
 export function projectBlockHtml(block, ui = {}) {
   const classes = [
     "inbox-project",
+    block.offline ? "inbox-offline" : "",
     ui.folded && ui.folded.has(block.projectKey) ? "inbox-folded" : "",
     ui.activeProjectId === block.projectKey ? "active" : "",
   ]

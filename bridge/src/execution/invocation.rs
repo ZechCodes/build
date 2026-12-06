@@ -45,6 +45,17 @@ impl Invocation {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn decode_test_edit(params: &Value) -> Result<Self, ApiError> {
+        use crate::secrets::edit::{EditRequest, METHOD};
+        EditRequest::decode(params)?;
+        Ok(Self {
+            method: METHOD.into(),
+            params: params.clone(),
+            metadata: RequestMetadata::default(),
+        })
+    }
+
     pub fn with_metadata(mut self, metadata: RequestMetadata) -> Result<Self, ApiError> {
         let mut payload = serde_json::json!({"method":self.method});
         if let Some(write) = &metadata.write {

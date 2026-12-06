@@ -1,5 +1,5 @@
 use super::project_agent::{project_agent, workspace};
-use super::tracker::{filed, tracked};
+use super::tracker::{filed, seed_waiting_tasks, tracked};
 use super::*;
 use crate::tracker::Actor;
 
@@ -125,14 +125,21 @@ fn unblock_fan_in_and_fan_out() {
         }))
         .unwrap();
     assert_eq!(blockers.len(), 103);
-    let mut dependents = Vec::new();
-    for other in blockers {
-        let blockers = [other.id.clone(), shared_blocker.clone()];
-        let id = super::tracker::seed_waiting_task(&app, &path, "dependent", &blockers);
-        let answer = assign_waiting(&mut app, &id, json!({"kind":"agent","agent_id":pin}));
+    let dependents = seed_waiting_tasks(
+        &app,
+        &path,
+        blockers.iter().map(|other| {
+            (
+                "dependent".to_owned(),
+                vec![other.id.clone(), shared_blocker.clone()],
+            )
+        }),
+    );
+    assert_eq!(dependents.len(), blockers.len());
+    for (other, id) in blockers.iter().zip(&dependents) {
+        let answer = assign_waiting(&mut app, id, json!({"kind":"agent","agent_id":pin}));
         assert!(answer["dispatch"].is_null(), "{answer}");
         finish(&mut app, &other.id);
-        dependents.push(id);
     }
     pump(&mut app);
     assert!(dependents.iter().all(|id| dispatched_count(&app, id) == 0));

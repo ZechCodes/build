@@ -1,6 +1,7 @@
 // Scope settings are cache observations; edits stay local until the adapter
 // accepts them. Every repaint updates standing nodes, preserving draft focus.
 import "../styles/scoped-compaction.css";
+import { projectIsArchived } from "./environmentWrites.js";
 import { esc } from "./text.js";
 import { compactionTokenLabel, inheritedCompactionLabel, positiveCompactionTokens, COMPACTION_TIMING, COMPACTION_SAVED } from "./compactionPresentation.js";
 import { compactionSupportAddress } from "./compactionSupport.js";
@@ -24,7 +25,7 @@ const thresholdText = (value) => positiveCompactionTokens(value) ? String(value)
 
 function rowHtml([provider, label], prefix) {
   const id = `${prefix}-${provider}`;
-  return `<div class="scoped-compaction-row" data-compaction-provider="${provider}" data-compaction-harness="${provider}">
+  return `<div class="scoped-compaction-row" data-patch-key="${provider}" data-compaction-provider="${provider}" data-compaction-harness="${provider}">
     <h4>${label}</h4>
     <div class="scoped-compaction-controls">
       <label for="${esc(id)}">Compact at</label>
@@ -38,9 +39,10 @@ function rowHtml([provider, label], prefix) {
   </div>`;
 }
 
-export function scopedCompactionEditorHtml({ scope, prefix = `compaction-${scope}` }) {
+export function scopedCompactionEditorHtml({ scope, prefix = `compaction-${scope}`, routed = false }) {
+  const heading = routed ? "h2" : "h3";
   return `<section class="scoped-compaction" data-compaction-editor="${esc(prefix)}" aria-labelledby="${esc(prefix)}-heading">
-    <h3 id="${esc(prefix)}-heading">${scopes[scope].heading}</h3>
+    <${heading} id="${esc(prefix)}-heading">${scopes[scope].heading}</${heading}>
     <p class="sub">${COMPACTION_TIMING}</p>
     <p class="sub" data-compaction-support role="status" hidden></p>
     ${harnesses.map((harness) => rowHtml(harness, prefix)).join("")}
@@ -67,15 +69,25 @@ function updateInputValue(input, value) {
   if (focused) input.setSelectionRange(...selection);
 }
 
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function setFlag(node, flag, value) {
+  if (node[flag] !== value) node[flag] = value;
+}
+
 function paintRow(row, state) {
-  const { value, supported, pending } = state;
+  const { value, supported, pending, scope } = state;
   const { threshold, inherited, effective } = observedRow(value, row.provider);
   if (!row.dirty && !pending) updateInputValue(row.input, threshold);
-  row.inherit.textContent = inheritedLabel(inherited);
-  row.effective.textContent = effective ? `Effective: ${compactionTokenLabel(effective)}` : "";
-  row.save.disabled = !supported || !value || Boolean(pending);
-  row.inherit.disabled = row.save.disabled;
-  row.input.readOnly = !supported;
+  setText(row.inherit, inheritedLabel(inherited));
+  setText(row.effective, effective ? `Effective: ${compactionTokenLabel(effective)}` : "");
+  const archived = scope === "project" && projectIsArchived(value);
+  const disabled = !supported || !value || Boolean(pending) || archived;
+  setFlag(row.save, "disabled", disabled);
+  setFlag(row.inherit, "disabled", disabled);
+  setFlag(row.input, "readOnly", !supported || archived);
 }
 
 function saveErrorMessage(error) {
@@ -84,7 +96,8 @@ function saveErrorMessage(error) {
   return `Build could not save this compaction default. ${message || "Try again."}`;
 }
 
-const canSave = (state) => state.active && state.supported && state.value && !state.pending;
+const canSave = (state) => state.active && state.supported && state.value && !state.pending
+  && !(state.scope === "project" && projectIsArchived(state.value));
 
 const parameters = (scope, ownerId, provider, tokens) => ({
   ...(scope === "device" ? {} : { [`${scope}_id`]: ownerId }), compaction_thresholds: { [provider]: tokens },
@@ -112,15 +125,15 @@ function parseInput(row) {
 export function mountScopedCompactionEditor(root, { scope, ownerId, deviceId, callRpc, prefix = `compaction-${scope}` }) {
   const section = [...root.querySelectorAll("[data-compaction-editor]")].find((node) => node.dataset.compactionEditor === prefix);
   const address = scopes[scope].address(deviceId, ownerId);
-  const state = { active: true, value: null, supported: false, pending: null };
+  const state = { scope, active: true, value: null, supported: false, pending: null };
   const rows = harnesses.map((harness) => rowControls(section, harness));
   const paint = () => rows.forEach((row) => paintRow(row, state));
   const record = watchSettingsRecord(address, (value) => { state.value = value; paint(); }, { owner: section });
   const support = watchSettingsRecord(compactionSupportAddress(deviceId), (value) => {
     state.supported = value?.harnessThresholds === true;
     const message = section.querySelector("[data-compaction-support]");
-    message.textContent = OLD_BRIDGE;
-    message.hidden = !value || state.supported;
+    setText(message, OLD_BRIDGE);
+    setFlag(message, "hidden", !value || state.supported);
     paint();
   }, { owner: section });
 
@@ -173,8 +186,6 @@ export function mountScopedCompactionEditor(root, { scope, ownerId, deviceId, ca
   section.addEventListener("input", onInput);
   section.addEventListener("click", onClick);
   section.addEventListener("keydown", onKeydown);
-  // The same section may be transplanted during a synchronous sheet repaint.
-  // Only a removal that is still disconnected at observation retires this owner.
   const observer = new MutationObserver(() => { if (!section.isConnected) dispose(); });
   observer.observe(section.ownerDocument.documentElement, { childList: true, subtree: true });
   function dispose() {

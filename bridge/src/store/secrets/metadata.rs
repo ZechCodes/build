@@ -1,14 +1,22 @@
 //! Scoped, bounded metadata reads on either an independent snapshot or writer fallback.
-use super::records;
-use crate::api::v1::secrets::{
-    AuditPage, AuditParams, ListParams, MetadataPage, SecretMetadata, SecretScope,
+use super::{
+    eligibility::{self, OverrideScope, ReadTime},
+    records,
 };
+use crate::api::v1::secrets::{
+    AuditEvent, AuditPage, AuditParams, AuditPosition, ListParams, MetadataPage, SecretMetadata,
+    SecretScope,
+};
+use crate::secrets::clock::{ClockState, SecretReadClock};
 use crate::secrets::{Result, SecretError, StageContext};
 use crate::store::{ReadTransaction, StoreWriter};
 use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+pub(super) mod task_metadata;
+pub(super) use task_metadata::task_in_scope;
 
 impl ReadTransaction<'_> {
     pub fn secret_metadata_page(
@@ -17,13 +25,17 @@ impl ReadTransaction<'_> {
         creator: &str,
         params: &ListParams,
     ) -> Result<MetadataPage> {
-        remember_refusal(
-            self.connection(),
-            self.secret_retries,
-            &params.scope,
-            params.include_environment || params.scope.environment_id.is_some(),
-            list(self.connection(), device, creator, params),
-        )
+        let clock = self.secret_clock.filter(|_| params.include_environment);
+        SecretReadClock::with(clock, |clock| {
+            read_page(
+                self.connection(),
+                self.secret_retries,
+                device,
+                creator,
+                params,
+                clock,
+            )
+        })
     }
     pub fn secret_metadata_audit(
         &self,
@@ -55,14 +67,21 @@ impl StoreWriter {
         creator: &str,
         params: &ListParams,
     ) -> Result<MetadataPage> {
-        let connection = self.connection();
-        remember_refusal(
-            &connection,
-            Some(&self.secret_read_retries),
-            &params.scope,
-            params.include_environment || params.scope.environment_id.is_some(),
-            list(&connection, device, creator, params),
-        )
+        // Lock calibration before the writer, just as private release does.
+        let clock = params
+            .include_environment
+            .then_some(self.secret_clock.as_ref());
+        SecretReadClock::with(clock, |clock| {
+            let connection = self.connection();
+            let retries = Some(self.secret_read_retries.as_ref());
+            if !params.include_environment {
+                return read_page(&connection, retries, device, creator, params, None);
+            }
+            let transaction = connection.unchecked_transaction()?;
+            let page = read_page(&transaction, retries, device, creator, params, clock);
+            transaction.commit()?;
+            page
+        })
     }
     pub fn secret_metadata_audit(
         &self,
@@ -81,7 +100,24 @@ impl StoreWriter {
     }
 }
 
-fn remember_refusal<T>(
+fn read_page(
+    connection: &Connection,
+    retries: Option<&super::SecretReadRetries>,
+    device: &str,
+    creator: &str,
+    params: &ListParams,
+    clock: Option<&ClockState>,
+) -> Result<MetadataPage> {
+    remember_refusal(
+        connection,
+        retries,
+        &params.scope,
+        params.include_environment || params.scope.environment_id.is_some(),
+        list(connection, device, creator, params, clock),
+    )
+}
+
+pub(super) fn remember_refusal<T>(
     connection: &Connection,
     retries: Option<&super::SecretReadRetries>,
     scope: &SecretScope,
@@ -158,7 +194,7 @@ fn authorize_project(connection: &Connection, scope: &SecretScope) -> Result<()>
     Ok(())
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     crate::store::sync::now_ms() / 1000
 }
 fn stage_values(stage: Option<&StageContext>) -> (&str, &str, &str, Option<&str>) {
@@ -191,43 +227,49 @@ fn filters(params: &ListParams) -> Result<(String, String)> {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Cursor {
+struct Cursor<T> {
     query: String,
-    id: String,
+    id: T,
 }
 fn query_hash(params: &ListParams) -> Result<String> {
-    let json = if params.include_environment {
-        serde_json::to_vec(&(&params.scope, &params.secret_ids, &params.request_ids, true))
+    if params.include_environment {
+        query_digest((&params.scope, &params.secret_ids, &params.request_ids, true))
     } else {
         // Preserve the original cursor basis for old-shaped requests.
-        serde_json::to_vec(&(&params.scope, &params.secret_ids, &params.request_ids))
+        query_digest((&params.scope, &params.secret_ids, &params.request_ids))
     }
-    .map_err(|_| SecretError::Invalid)?;
+}
+
+pub(super) fn query_digest(query: impl Serialize) -> Result<String> {
+    let json = serde_json::to_vec(&query).map_err(|_| SecretError::Invalid)?;
     Ok(format!("{:x}", Sha256::digest(json)))
 }
-fn position(params: &ListParams) -> Result<String> {
-    let Some(after) = &params.after else {
-        return Ok(String::new());
-    };
+
+pub(super) fn decode_cursor<T: DeserializeOwned>(after: &str, query: &str) -> Result<T> {
     if after.len() > 1024 {
         return Err(SecretError::Invalid);
     }
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(after)
         .map_err(|_| SecretError::Invalid)?;
-    let cursor: Cursor = serde_json::from_slice(&bytes).map_err(|_| SecretError::Invalid)?;
-    if cursor.query != query_hash(params)? {
+    let cursor: Cursor<T> = serde_json::from_slice(&bytes).map_err(|_| SecretError::Invalid)?;
+    if cursor.query != query {
         return Err(SecretError::Invalid);
     }
-    crate::secrets::validate_id(&cursor.id)?;
     Ok(cursor.id)
 }
-fn cursor(params: &ListParams, id: String) -> Result<String> {
-    let bytes = serde_json::to_vec(&Cursor {
-        query: query_hash(params)?,
-        id,
-    })
-    .map_err(|_| SecretError::Invalid)?;
+
+fn list_position(after: Option<&str>, query: &str) -> Result<String> {
+    let Some(after) = after else {
+        return Ok(String::new());
+    };
+    let id: String = decode_cursor(after, query)?;
+    crate::secrets::validate_id(&id)?;
+    Ok(id)
+}
+
+pub(super) fn encode_cursor<T: Serialize>(query: String, id: T) -> Result<String> {
+    let bytes = serde_json::to_vec(&Cursor { query, id }).map_err(|_| SecretError::Invalid)?;
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 pub(super) fn list(
@@ -235,19 +277,29 @@ pub(super) fn list(
     device: &str,
     creator: &str,
     asked: &ListParams,
+    clock: Option<&ClockState>,
 ) -> Result<MetadataPage> {
-    let (ids, requests) = filters(asked)?;
-    let after = position(asked)?;
+    let filters = filters(asked)?;
+    if asked.scope.task_attachments {
+        authorize(connection, &asked.scope)?;
+        return task_metadata::list(connection, device, creator, asked, filters);
+    }
+    let (ids, requests) = filters;
+    let hash = query_hash(asked)?;
+    let after = list_position(asked.after.as_deref(), &hash)?;
     authorize(connection, &asked.scope)?;
     if asked.include_environment && !super::membership::clean(connection)? {
         return Err(SecretError::Unavailable);
     }
     let (owner, conversation, generation, draft) = stage_values(asked.scope.stage.as_ref());
-    let sql = format!("SELECT {} FROM secret_records WHERE device_id=?1 AND creator=?2 AND id>?3 AND (
+    let time = ReadTime::inspect(connection, clock, now())?;
+    let server_now = time.server_now();
+    let (inherited, overridden_names) = inherited_environment(connection, device, asked, &time)?;
+    let sql = format!("SELECT {} FROM secret_records WHERE stage_kind='thread' AND device_id=?1 AND creator=?2 AND id>?3 AND (
         (grant_scope='project' AND grant_project_id=?4)
         OR (grant_scope='environment' AND (
-            grant_environment_id=?12 OR (?14=1 AND grant_environment_id=(SELECT environment_id FROM secret_project_membership WHERE project_id=?4 AND archived=0)
-                AND NOT EXISTS(SELECT 1 FROM secret_records p WHERE p.device_id=secret_records.device_id AND p.name=secret_records.name AND p.grant_scope='project' AND p.grant_project_id=?4 AND p.attached_at IS NOT NULL AND p.revoked_at IS NULL AND p.blob_present=1 AND (p.expires_at IS NULL OR p.expires_at>?13)))))
+            grant_environment_id=?12 OR (grant_environment_id=?14
+                AND name NOT IN (SELECT value FROM json_each(?13)))))
         OR (grant_scope='agent' AND ?5!='' AND ((stage_owner_id=?5 AND stage_conversation_id=?6 AND stage_generation=?7 AND stage_draft_id IS ?8)
             OR EXISTS(SELECT 1 FROM secret_final_bindings b WHERE b.secret_id=secret_records.id AND b.project_id=?4 AND b.owner_id=?5 AND b.conversation_id=?6 AND b.generation=?7))))
         AND (json_array_length(?9)=0 OR id IN (SELECT value FROM json_each(?9))) AND (json_array_length(?10)=0 OR upload_request_id IN (SELECT value FROM json_each(?10))) ORDER BY id LIMIT ?11", records::COLUMNS);
@@ -267,8 +319,8 @@ pub(super) fn list(
                 requests,
                 asked.limit as i64 + 1,
                 asked.scope.environment_id.as_deref().unwrap_or(""),
-                now(),
-                asked.include_environment
+                overridden_names,
+                inherited
             ],
             records::from_row,
         )?
@@ -277,26 +329,63 @@ pub(super) fn list(
         records::validate_loaded(record)?;
         resolve_binding(connection, record, asked.scope.stage.as_ref())?;
     }
-    let has_more = records.len() > asked.limit;
-    records.truncate(asked.limit);
+    let secrets = records
+        .iter()
+        .map(|record| SecretMetadata::from_record(record, server_now))
+        .collect();
+    metadata_page(secrets, server_now, asked.limit, hash)
+}
+
+fn inherited_environment(
+    connection: &Connection,
+    device: &str,
+    asked: &ListParams,
+    time: &ReadTime<'_>,
+) -> Result<(Option<String>, String)> {
+    let project = &asked.scope.project_id;
+    let environment = if asked.include_environment {
+        super::membership::current_environment(connection, project)?
+    } else {
+        None
+    };
+    let names = if environment.is_some() {
+        let names = eligibility::overrides(
+            connection,
+            device,
+            OverrideScope::Project(project),
+            None,
+            time,
+        )?;
+        serde_json::to_string(&names).map_err(|_| SecretError::Invalid)?
+    } else {
+        "[]".into()
+    };
+    Ok((environment, names))
+}
+
+fn metadata_page(
+    mut secrets: Vec<SecretMetadata>,
+    server_now: i64,
+    limit: usize,
+    hash: String,
+) -> Result<MetadataPage> {
+    let has_more = secrets.len() > limit;
+    secrets.truncate(limit);
     let next = if has_more {
-        records
+        secrets
             .last()
-            .map(|record| cursor(asked, record.context.id.clone()))
+            .map(|record| encode_cursor(hash, record.secret_id.clone()))
             .transpose()?
     } else {
         None
     };
-    let server_now = now();
     Ok(MetadataPage {
-        secrets: records
-            .iter()
-            .map(|record| SecretMetadata::from_record(record, server_now))
-            .collect(),
+        secrets,
         server_now,
         next,
     })
 }
+
 pub(super) fn resolve_binding(
     connection: &Connection,
     record: &mut crate::secrets::SecretRecord,
@@ -335,7 +424,17 @@ fn audit(
     creator: &str,
     asked: &AuditParams,
 ) -> Result<AuditPage> {
-    if !(1..=100).contains(&asked.limit) || asked.after < 0 {
+    if !(1..=100).contains(&asked.limit) {
+        return Err(SecretError::Invalid);
+    }
+    asked.scope.require_grant_selector()?;
+    if asked.scope.task_attachments {
+        return task_metadata::audit(connection, device, asked);
+    }
+    let AuditPosition::Legacy(after) = asked.after else {
+        return Err(SecretError::Invalid);
+    };
+    if after < 0 {
         return Err(SecretError::Invalid);
     }
     let query = ListParams {
@@ -346,7 +445,7 @@ fn audit(
         after: None,
         limit: 1,
     };
-    if list(connection, device, creator, &query)?
+    if list(connection, device, creator, &query, None)?
         .secrets
         .is_empty()
     {
@@ -355,19 +454,21 @@ fn audit(
     let mut statement=connection.prepare("SELECT sequence,secret_id,creator,project_id,owner_id,agent_id,conversation_id,generation,session_incarnation,request_id,occurred_at,outcome,attempt_count,last_occurred_at,environment_id FROM secret_audit WHERE secret_id=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3")?;
     let mut events = statement
         .query_map(
-            params![asked.secret_id, asked.after, asked.limit as i64 + 1],
+            params![asked.secret_id, after, asked.limit as i64 + 1],
             super::audit::audit_row,
         )?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let has_more = events.len() > asked.limit;
     events.truncate(asked.limit);
     let next = if has_more {
-        events.last().map(|event| event.sequence)
+        events
+            .last()
+            .map(|event| AuditPosition::Legacy(event.sequence))
     } else {
         None
     };
     Ok(AuditPage {
-        events,
+        events: events.into_iter().map(AuditEvent::Legacy).collect(),
         server_now: now(),
         next,
     })
@@ -383,6 +484,8 @@ mod tests {
         ListParams {
             include_environment: false,
             scope: SecretScope {
+                task_attachments: false,
+                task_stage: None,
                 environment_id: None,
                 project_id: "project-a".into(),
                 stage: None,
@@ -530,8 +633,12 @@ mod tests {
             .secret_metadata_page("synthetic-device", "device_user", &asked)
             .unwrap();
         assert_eq!(page.secrets.len(), 1);
-        assert_eq!(page.secrets[0].scope.generation, agent.thread.id);
-        assert_eq!(page.secrets[0].scope.draft_id, None);
+        let crate::api::v1::secrets::WireStageContext::Thread(stage) = &page.secrets[0].scope
+        else {
+            panic!("legacy selector returned a task stage");
+        };
+        assert_eq!(stage.generation, agent.thread.id);
+        assert_eq!(stage.draft_id, None);
         let event = store.writer().secret_metadata_resolve(&secret).unwrap();
         assert_eq!(event.context.stage.generation, agent.thread.id);
         agent.thread.id = uuid::Uuid::new_v4().to_string();
@@ -597,23 +704,29 @@ mod tests {
         let asked = AuditParams {
             scope: params().scope,
             secret_id: secret.context.id.clone(),
-            after: 0,
+            after: Default::default(),
             limit: 100,
         };
         let audit = store
             .writer()
             .secret_metadata_audit("synthetic-device", "device_user", &asked)
             .unwrap();
+        let events: Vec<_> = audit
+            .events
+            .iter()
+            .map(|event| match event {
+                AuditEvent::Legacy(event) => event,
+                _ => panic!("unexpected audit shape for a legacy selector"),
+            })
+            .collect();
         assert_eq!(
-            audit
-                .events
+            events
                 .iter()
                 .map(|event| event.outcome.as_str())
                 .collect::<Vec<_>>(),
             vec!["created", "attached", "revoked"]
         );
-        assert!(audit
-            .events
+        assert!(events
             .windows(2)
             .all(|pair| pair[0].sequence < pair[1].sequence));
         let wire = serde_json::to_string(&audit).unwrap();

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use base64::{engine::general_purpose, Engine};
-use reqwest::StatusCode;
+use reqwest::{header::HeaderMap, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -65,6 +65,11 @@ pub(super) enum Reply {
     Personal,
     Setup { reason: SetupReason },
     Assigned(Assignment),
+}
+
+pub(super) struct ClaimReply {
+    pub reply: Reply,
+    pub rtc_allowed: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -250,33 +255,33 @@ impl ClaimClient {
         Ok(Self { client, signer })
     }
 
-    pub async fn claim(&self, report: Report) -> Result<Reply, ClaimFailure> {
-        self.exchange(report).await
-    }
-
-    async fn exchange(&self, report: Report) -> Result<Reply, ClaimFailure> {
+    pub async fn claim(&self, report: Report) -> Result<ClaimReply, ClaimFailure> {
         let proof =
             sign_challenge(&self.signer, report, clock()?).map_err(|_| ClaimFailure::Refused)?;
         let url = claim_url(&self.signer);
-        let challenge: Challenge = self
+        let challenge = self
             .post(&format!("{url}/challenge"), proof, StatusCode::CREATED)
             .await?;
+        let challenge: Challenge = read_body(challenge).await?;
         let now = clock()?;
         let generation = challenge.validate(now).map_err(|_| ClaimFailure::Refused)?;
         let proof =
             sign_claim(&self.signer, report, &challenge, now).map_err(|_| ClaimFailure::Refused)?;
-        let response: Reply = self.post(&url, proof, StatusCode::OK).await?;
-        response
+        let response = self.post(&url, proof, StatusCode::OK).await?;
+        let rtc_allowed = rtc_permission_header(response.headers())?;
+        let reply = read_body::<Reply>(response)
+            .await?
             .validate(report, generation)
-            .map_err(|_| ClaimFailure::Refused)
+            .map_err(|_| ClaimFailure::Refused)?;
+        Ok(ClaimReply { reply, rtc_allowed })
     }
 
-    async fn post<T: serde::de::DeserializeOwned>(
+    async fn post(
         &self,
         url: &str,
         proof: String,
         expected: StatusCode,
-    ) -> Result<T, ClaimFailure> {
+    ) -> Result<Response, ClaimFailure> {
         let response = self
             .client
             .post(url)
@@ -285,13 +290,7 @@ impl ClaimClient {
             .await
             .map_err(|_| ClaimFailure::Unavailable)?;
         match response.status() {
-            status if status == expected => bounded_json(response).await.map_err(|error| {
-                if error == ProofError::Unavailable {
-                    ClaimFailure::Unavailable
-                } else {
-                    ClaimFailure::Refused
-                }
-            }),
+            status if status == expected => Ok(response),
             StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
                 Err(ClaimFailure::LegacyIssuer)
             }
@@ -299,6 +298,27 @@ impl ClaimClient {
             status if status.is_server_error() => Err(ClaimFailure::Unavailable),
             _ => Err(ClaimFailure::Refused),
         }
+    }
+}
+
+async fn read_body<T: serde::de::DeserializeOwned>(response: Response) -> Result<T, ClaimFailure> {
+    bounded_json(response).await.map_err(|error| {
+        if error == ProofError::Unavailable {
+            ClaimFailure::Unavailable
+        } else {
+            ClaimFailure::Refused
+        }
+    })
+}
+
+fn rtc_permission_header(headers: &HeaderMap) -> Result<Option<bool>, ClaimFailure> {
+    let all = headers.get_all("x-build-rtc-allowed");
+    let mut values = all.iter();
+    match (values.next().map(|value| value.as_bytes()), values.next()) {
+        (None, None) => Ok(None),
+        (Some(b"true"), None) => Ok(Some(true)),
+        (Some(b"false"), None) => Ok(Some(false)),
+        _ => Err(ClaimFailure::Refused),
     }
 }
 

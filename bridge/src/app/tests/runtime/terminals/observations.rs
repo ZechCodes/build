@@ -44,17 +44,37 @@ async fn terminal_observation_keeps_scope_refusals_and_source_fences() {
     let selector = source_selector(&state, &project, "source-1");
     let good = prepared_list(&state, selector.clone())();
     assert_eq!(good["ok"], true, "{good}");
-    for params in [
-        json!({}),
-        json!({"project_id":"missing"}),
-        json!({"run_id":"missing"}),
-        json!({"workspace_id":"missing"}),
-        json!({"project_id":"missing", "worktree_id":"missing"}),
-        on_source(&selector, json!({"run_id":"mixed"})),
+    for (params, message) in [
+        (
+            json!({}),
+            "missing scope: run_id or project_id required".into(),
+        ),
+        (json!({"project_id":"missing"}), "unknown project_id".into()),
+        (json!({"run_id":"missing"}), "unknown run_id".into()),
+        (
+            json!({"workspace_id":"missing"}),
+            "unknown workspace_id: missing".into(),
+        ),
+        (
+            json!({"project_id":"missing", "worktree_id":"missing"}),
+            format!(
+                "unknown worktree_id: missing ({})",
+                crate::app::board::cache::scan_may_yet_show_it(false)
+            ),
+        ),
+        (
+            on_source(&selector, json!({"run_id":"mixed"})),
+            "project source terminal scope cannot be combined with other scope ids or caller roots"
+                .into(),
+        ),
     ] {
         let expected = crate::api::reply(
             json!("1"),
-            state.lock().unwrap().route("term.list", &params, None),
+            Err(crate::app::rpc::terminal_session_refusal(
+                "term.list",
+                &params,
+                message,
+            )),
         );
         let refused = prepared_list(&state, params)();
         assert_eq!(refused["ok"], false, "{refused}");
@@ -143,7 +163,7 @@ async fn terminal_observation_lists_live_shell_while_its_screen_mutex_is_held() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "timing: isolated debug run in .github/workflows/timing.yml"]
+#[ignore = "timing: isolated release run in .github/workflows/timing.yml"]
 async fn terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held() {
     assert_live_shell_list_with_both_locks_held(Duration::from_millis(100)).await;
 }
@@ -194,6 +214,72 @@ async fn assert_live_shell_list_with_both_locks_held(budget: Duration) {
     assert_eq!(rows[0]["term_id"], term_id);
     assert_eq!(rows[0]["cols"], 111);
     assert_eq!(rows[0]["rows"], 37);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_observation_stalled_root_probe_allows_concurrent_list() {
+    use crate::execution::dispatch::Dispatcher;
+    use crate::execution::session::Opening;
+    use std::sync::mpsc;
+
+    let (dir, repo) = init_repo();
+    let (state, handler) = shared_state_and_handler(&repo, dir.path());
+    let project = state.lock().unwrap().project_at(0).id.clone();
+    let params = json!({"project_id":project});
+    let created = call(&handler, "term.create", params.clone());
+    assert_eq!(created["ok"], true, "{created}");
+    let term_id = created["result"]["term_id"].as_str().unwrap();
+    let dispatcher = Arc::new(Dispatcher::new(handler.clone()));
+    let list = |session: &str| {
+        let (reply, received) = mpsc::channel();
+        let sender = SessionSender::legacy(
+            session,
+            Opening::new(),
+            Arc::new(move |answer| {
+                if answer["id"] == "1" {
+                    let _ = reply.send(answer);
+                }
+                true
+            }),
+        );
+        let dispatcher = dispatcher.clone();
+        let frame = req("term.list", params.clone());
+        tokio::spawn(async move { dispatcher.dispatch(sender, frame).await });
+        received
+    };
+
+    let (probing, reached) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let watchdog = Duration::from_secs(30);
+    let app = state.lock().unwrap();
+    let root = app.projects.get(&project).unwrap().repo_path.clone();
+    let key = app.tab_key_of_wire_id(term_id).unwrap();
+    let screen = app.session_registry.terminal_screen(&key).unwrap();
+    let held_screen = screen.hold();
+    let _probe = crate::test_support::off_lock::pause_terminal_probe(
+        root,
+        Box::new(move || {
+            probing.send(()).unwrap();
+            released.recv().unwrap();
+        }),
+    );
+    let stalled = list("stalled-probe");
+    reached
+        .recv_timeout(watchdog)
+        .expect("the first list reaches canonicalization while both locks are held");
+    let concurrent = list("concurrent-list").recv_timeout(watchdog);
+    release.send(()).unwrap();
+    let first = stalled.recv_timeout(watchdog);
+    drop(held_screen);
+    drop(app);
+
+    let closed = call(&handler, "term.close", json!({"term_id":term_id}));
+    assert_eq!(closed["ok"], true, "{closed}");
+    let second = concurrent.expect("the concurrent list replies before the probe is released");
+    let first = first.expect("the first list replies after the probe is released");
+    for reply in [first, second] {
+        assert_eq!(listed_ids(&reply), [term_id], "{reply}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

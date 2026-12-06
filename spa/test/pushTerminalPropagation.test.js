@@ -4,7 +4,7 @@ import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { passesSettled } from "./waits.js";
 import { directoryCacheId } from "../src/core/directoryScope.js";
 
-const App = { route: { name: "inbox" }, devices: [{ id: "dev-1" }] };
+const App = vi.hoisted(() => ({ route: { name: "inbox" }, devices: [{ id: "dev-1" }] }));
 vi.mock("../src/appState.js", () => ({ App }));
 vi.mock("../src/app.js", () => ({ App }));
 let watchers = [];

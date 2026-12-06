@@ -42,6 +42,21 @@ fn foreground_recovery_preserves_its_original_wait_semantics() {
 
 #[cfg(unix)]
 #[test]
+fn foreground_recovery_reports_contention_when_its_budget_expires() {
+    let directory = tempfile::tempdir().unwrap();
+    let held = RecoveryDirectoryLock::acquire(directory.path()).unwrap();
+    let budget = Duration::from_millis(25);
+    let started = Instant::now();
+    let result = RecoveryDirectoryLock::acquire_for(directory.path(), budget);
+    let error = result.err().expect("the contended recovery lock times out");
+    assert!(error.contains("timed out waiting"), "{error}");
+    assert!(started.elapsed() >= budget);
+    drop(held);
+    assert!(RecoveryDirectoryLock::acquire_for(directory.path(), budget).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
 fn maintenance_guard_drop_is_deferred_and_reaped_while_owner_is_alive() {
     let _ = drop_contended_maintenance_guard();
 }

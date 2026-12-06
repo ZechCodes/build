@@ -2,7 +2,7 @@
 
 use super::{
     branch_held_elsewhere, current_branch_ref, open_source_root, open_working_root,
-    ref_namespace_occupied, refuse_operation, short_identity, validate_comparison,
+    ref_namespace_occupied, refuse_operation, short_identity, source_base, validate_comparison,
 };
 use crate::reviews::model::{
     ReviewBranchBinding, ReviewMembership, ReviewMembershipKind, ReviewPreparationState,
@@ -199,7 +199,9 @@ fn plan_directory(
             .map(String::as_str)
             .unwrap_or(&directory.base_branch),
     )?;
-    validate_comparison(&working, &source, head, &base_branch_ref)?;
+    let base = source_base(&source, &base_branch_ref)
+        .map_err(|_| missing_base(workspace, directory, &base_branch_ref))?;
+    validate_comparison(&working, &source, head, base)?;
     Ok(ReviewBranchBinding {
         directory_id: directory.id.clone(),
         source_id: directory.source_id.clone(),
@@ -218,6 +220,24 @@ fn plan_directory(
         publication: ReviewPublicationState::Pending,
         recovery: None,
     })
+}
+
+fn missing_base(workspace: &Workspace, directory: &WorkspaceDirectory, branch: &str) -> String {
+    let recovery = "Omit the base override to use the configured base, or choose a local branch that exists in the project source repository. Commit the changes to review in your workspace and retry with a new request_id if you change the base.";
+    crate::api::v1::reviews::errors::encode(
+        "conflict",
+        format!(
+            "Source review base unavailable: {branch} in {}. {recovery}",
+            directory.name
+        ),
+        serde_json::json!({
+            "reason": "missing_base",
+            "workspace_id": workspace.id,
+            "directory_id": directory.id,
+            "base_branch_ref": branch,
+            "recovery": recovery,
+        }),
+    )
 }
 
 fn base_ref(name: &str) -> Result<String, String> {

@@ -12,10 +12,18 @@
 //! agent, so a comment is signed by whoever wrote it and an event by whoever
 //! caused it, rather than by whoever the call claims.
 
-use super::{edits, AssignTarget, StoredAnswer, TaskWrite};
+use super::{
+    edits,
+    secret_receipts::{claim_descriptors, task_secret_store_message},
+    AssignTarget, StoredAnswer, TaskWrite,
+};
 use crate::app::AppState;
 use crate::mcp::BridgeAction;
-use crate::tracker::{Actor, Placement, Task, MAX_BODY_BYTES};
+use crate::store::{
+    task_secret_receipts::{ObservedTaskCreate, TaskSecretMutation},
+    StoreError, TaskSecretRequest,
+};
+use crate::tracker::{Actor, Placement, Task};
 use serde_json::{json, Value};
 
 impl AppState {
@@ -26,6 +34,7 @@ impl AppState {
         entity_id: &str,
         agent_id: &str,
         action: &BridgeAction,
+        secret: Option<TaskSecretRequest>,
     ) -> Option<Result<Value, String>> {
         // Resolved once, before any arm runs: an agent whose owner is bound to
         // no project has no tasks to reach, and saying so once beats each arm
@@ -51,6 +60,18 @@ impl AppState {
             Ok(scope) => scope,
             Err(refusal) => return is_a_task_tool(action).then_some(Err(refusal)),
         };
+        if matches!(action, BridgeAction::TrackerAttachTaskSecrets(_)) {
+            let request = secret
+                .as_ref()
+                .filter(|request| request.project_id() == scope.project_id)
+                .ok_or_else(|| task_secret_store_message(StoreError::TaskSecretUnauthorized));
+            return Some(request.and_then(|request| self.attach_task_secrets_as_agent(request)));
+        }
+        match self.replay_agent_task_write(&scope, action, secret.as_ref()) {
+            Ok(None) => {}
+            Ok(Some(reply)) => return Some(Ok(reply)),
+            Err(error) => return Some(Err(error)),
+        }
         let watch_baseline = match self.watch_baseline_for_action(&scope, action) {
             Ok(baseline) => baseline,
             Err(refusal) => return Some(Err(refusal)),
@@ -75,11 +96,7 @@ impl AppState {
                 self.tracker_store()
                     .and_then(|store| self.task_read_context().mcp_tasks_list(store, &params))
             }
-            BridgeAction::TrackerGetTask { task_id } => {
-                self.scoped_task_call(&scope, task_id, json!({}), |app, params| {
-                    app.tasks_get(params)
-                })
-            }
+            BridgeAction::TrackerGetTask { task_id } => self.get_task_as_agent(&scope, task_id),
             BridgeAction::TrackerReadComment { comment_id } => {
                 self.read_comment_as_agent(&scope, comment_id)
             }
@@ -106,6 +123,7 @@ impl AppState {
                 mention_user,
                 placement,
                 waiting_on,
+                secret.as_ref(),
             ),
             BridgeAction::TrackerCommentTask {
                 task_id,
@@ -126,6 +144,7 @@ impl AppState {
                     notifies_user: notify_user.unwrap_or(false),
                     metadata: Value::Null,
                     post: None,
+                    secret,
                 },
             ),
             BridgeAction::TrackerReviewCommentTask {
@@ -157,6 +176,7 @@ impl AppState {
                             action: action.clone(),
                             watch_baseline: watch_baseline.clone(),
                         }),
+                    secret,
                 },
             ),
             BridgeAction::TrackerAssignTask {
@@ -279,7 +299,7 @@ impl AppState {
             return Ok(answered);
         };
         match self.set_tracking_as_agent(scope, &task_id, true) {
-            Ok(tracked) => answered["task"] = tracked["task"].clone(),
+            Ok(tracked) => replace_task_reply(&mut answered, tracked),
             Err(why) => eprintln!("track {task_id} alongside the write: {why}"),
         }
         Ok(answered)
@@ -323,7 +343,7 @@ impl AppState {
             return Ok(answered);
         }
         match self.set_watching_after(&project_id, task, true, scope.actor.clone(), baseline) {
-            Ok(watched) => answered["task"] = watched["task"].clone(),
+            Ok(watched) => replace_task_reply(&mut answered, watched),
             Err(why) => eprintln!("show {task_id} to the user alongside the write: {why}"),
         }
         Ok(answered)
@@ -462,6 +482,18 @@ impl AppState {
         Ok(task)
     }
 
+    fn get_task_as_agent(&self, scope: &TaskScope, task_id: &str) -> Result<Value, String> {
+        let context = self.task_read_context();
+        let params = json!({"task_id":task_id});
+        self.tracker_store()?.read_task_projection(|read| {
+            let fence = context.validate_scope(read, "tasks.secretDetail", &params)?;
+            if fence.project_id() != scope.project_id {
+                return Err(format!("unknown task_id: {task_id}"));
+            }
+            context.mcp_task_detail(read, &scope.project_id, &params)
+        })
+    }
+
     /// One comment, with enough of its task to know what it is about.
     ///
     /// Scoped like every other read here: a comment on another project's task
@@ -472,17 +504,10 @@ impl AppState {
         scope: &TaskScope,
         comment_id: &str,
     ) -> Result<Value, String> {
-        let unknown = || format!("There is no comment {comment_id} on this project's tasks.");
-        let comment = self
-            .tracker_store()?
-            .load_tracker_comment(comment_id)
-            .stored()?
-            .ok_or_else(unknown)?;
-        let (project_id, task) = self.tracker_task(&comment.task_id).map_err(|_| unknown())?;
-        if project_id != scope.project_id {
-            return Err(unknown());
-        }
-        let mut read = Self::comment_read_value(&task, &comment);
+        let context = self.task_read_context();
+        let (mut read, comment, _) = self.tracker_store()?.read_task_projection(|read| {
+            context.mcp_comment(read, &scope.project_id, comment_id)
+        })?;
         self.decorate_comment_read(
             scope.actor.agent_id().unwrap_or_default(),
             &comment,
@@ -566,6 +591,7 @@ impl AppState {
         mention_user: &Option<bool>,
         placement: &Placement,
         waiting_on: &[String],
+        secret: Option<&TaskSecretRequest>,
     ) -> Result<Value, String> {
         self.check_scoped_waiting_ids(scope, waiting_on)?;
         let placement = self.agent_placement(scope, placement);
@@ -604,10 +630,39 @@ impl AppState {
         );
         created.mentions_user = mention_user.unwrap_or(false);
         let (draft, events) = self.placed_draft(draft, created, &placement, &now)?;
-        let publication = self
+        let mut records = Vec::new();
+        let result = self
             .tracker_store()?
-            .create_tracker_task_waiting_on_observed(draft, &events, waiting_on)
-            .stored()?;
+            .create_tracker_task_waiting_on_with_receipt(
+                secret,
+                |_| {
+                    Ok(ObservedTaskCreate {
+                        draft,
+                        events: events.as_slice().into(),
+                        waiting_on: waiting_on.into(),
+                    })
+                },
+                |tx, task| {
+                    let request = secret.ok_or(StoreError::TaskSecretInvalid)?;
+                    records = request.claim_new_body(tx, task)?;
+                    claim_descriptors(&records)
+                },
+            )
+            .map_err(|error| match secret {
+                Some(_) => task_secret_store_message(error),
+                None => error.to_string(),
+            })?;
+        let TaskSecretMutation::Applied {
+            observed: publication,
+            acceptance,
+        } = result
+        else {
+            let request = secret.expect("ordinary filings do not replay");
+            return self
+                .replay_agent_create(request)?
+                .ok_or_else(|| task_secret_store_message(StoreError::TaskSecretUnavailable));
+        };
+        self.publish_task_secret_claims(&scope.project_id, records);
         self.note_observed_tasks_changed(&scope.project_id, &publication);
         // A create does not pass through `commit_task_write` — the number is
         // minted inside the insert's own transaction — so what that funnel does
@@ -617,10 +672,51 @@ impl AppState {
         write.events = events;
         self.push_task_news(&write);
         self.say_what_the_agent_did(&write);
-        Ok(json!({
-            "task": self.observed_task_json(&scope.project_id, &publication.current),
-            "placed": placed_word(&publication.current.task),
-        }))
+        let mut row = self.observed_task_json(&scope.project_id, &publication.current);
+        if let Some(accepted) = acceptance {
+            row["secrets"] = json!(accepted.secrets);
+        }
+        Ok(json!({"task": row, "placed": placed_word(&publication.current.task)}))
+    }
+
+    fn replay_agent_task_write(
+        &self,
+        scope: &TaskScope,
+        action: &BridgeAction,
+        request: Option<&TaskSecretRequest>,
+    ) -> Result<Option<Value>, String> {
+        let Some(request) = request else {
+            return Ok(None);
+        };
+        if request.project_id() != scope.project_id {
+            return Err(task_secret_store_message(StoreError::TaskSecretUnavailable));
+        }
+        if matches!(action, BridgeAction::TrackerCreateTask { .. }) {
+            self.replay_agent_create(request)
+        } else {
+            self.replay_secret_comment(request)
+        }
+    }
+
+    fn replay_agent_create(&self, request: &TaskSecretRequest) -> Result<Option<Value>, String> {
+        self.tracker_store()?
+            .task_secret_reader()
+            .and_then(|mut reader| {
+                reader.read(|snapshot| {
+                    let Some(accepted) = snapshot.replay_task_secret_write(request)? else {
+                        return Ok(None);
+                    };
+                    let task = snapshot
+                        .load_tracker_task_bounded(&accepted.task_id)?
+                        .ok_or(StoreError::TaskSecretUnavailable)?;
+                    let placed = placed_word(&task);
+                    let observation = snapshot.tracker_task_observation(task)?;
+                    let mut row = self.observed_task_json(request.project_id(), &observation);
+                    row["secrets"] = json!(accepted.secrets);
+                    Ok(Some(json!({"task":row, "placed":placed})))
+                })?
+            })
+            .map_err(task_secret_store_message)
     }
 
     /// Where an agent's filing goes when it did not say (#1217): under the
@@ -675,7 +771,7 @@ impl AppState {
     ) -> Result<Value, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
         let params = json!({ "body": body, "refs": refs });
-        let body = edits::required_text(&params, "body", MAX_BODY_BYTES)?;
+        let body = edits::comment_body(&params, asks.secret.is_some())?;
         let refs = super::refs::fenced_refs(&params, &task, &self.task_checkout_ids(&task))?;
         let attachments = self.parse_task_attachments(
             &json!({ "attachments": self.take_in_agent_files(attachments)? }),
@@ -709,16 +805,12 @@ impl AppState {
                 expected_review_version: metadata.expected_review_version,
                 check,
                 post: asks.post,
+                secret_request: asks.secret,
             });
         }
-        let mut write = TaskWrite::by(scope.actor.clone(), task);
-        write.expected_review_version = metadata.expected_review_version;
-        write.comments.push(comment.clone());
-        let answered = self.commit_task_write(&scope.project_id, write, &now)?;
-        Ok(json!({
-            "task": answered["task"],
-            "comment": serde_json::to_value(&comment).map_err(|error| error.to_string())?,
-        }))
+        let write =
+            super::comments::comment_write(task, comment, metadata.expected_review_version, &now);
+        self.commit_comment_write(&scope.project_id, write, &now, asks.secret.as_ref())
     }
 
     fn assign_task_as_agent(
@@ -894,6 +986,7 @@ struct CommentAsks {
     notifies_user: bool,
     metadata: Value,
     post: Option<DeferredCommentPost>,
+    secret: Option<TaskSecretRequest>,
 }
 
 /// Original caller and post-write hooks carried across commit validation.
@@ -961,11 +1054,17 @@ fn asked(fields: &[(&str, &Option<String>)]) -> Value {
     params
 }
 
-/// Whether this action is one of the tracker's twelve.
-///
-/// Asked only where the scope could not be resolved at all: an agent whose
-/// owner is bound to no project has no tasks to reach, and must still be able
-/// to call every tool that is not about a project.
+// Tracking and watching can refresh the ordinary row after the accepted write.
+fn replace_task_reply(answer: &mut Value, mut updated: Value) {
+    let secrets = answer["task"]
+        .as_object_mut()
+        .and_then(|task| task.remove("secrets"));
+    answer["task"] = updated["task"].take();
+    if let Some(secrets) = secrets {
+        answer["task"]["secrets"] = secrets;
+    }
+}
+
 /// Whether this write asked for the user to be told about the task.
 ///
 /// A create answers for itself — the draft is already marked watched or not,
@@ -1072,6 +1171,7 @@ fn is_a_task_tool(action: &BridgeAction) -> bool {
             | BridgeAction::TrackerGetTask { .. }
             | BridgeAction::TrackerReadComment { .. }
             | BridgeAction::TrackerCreateTask { .. }
+            | BridgeAction::TrackerAttachTaskSecrets(_)
             | BridgeAction::TrackerCommentTask { .. }
             | BridgeAction::TrackerReviewCommentTask { .. }
             | BridgeAction::TrackerAssignTask { .. }

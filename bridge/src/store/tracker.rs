@@ -485,14 +485,15 @@ impl Store {
         ) -> Result<crate::reviews::history_pins::HistoryPins, StoreError>,
         deletion: Option<&super::ProjectDeletion>,
     ) -> Result<Vec<crate::reviews::history_pins::HistoryPins>, StoreError> {
-        self.in_waiting_on_transaction_with_durability(deletion.is_some(), |tx| {
+        let (pins, retired) = self.in_waiting_on_transaction_with_durability(true, |tx| {
             if let Some(deletion)=deletion {
                 super::mutations::project_deletion::verify_history(tx,deletion)?;
+                super::task_secret_receipts::retire_project_in(tx, &deletion.plan.project_id)?;
             }
             if let Some(deletion) = deletion.filter(|d| !d.plan.delete_tasks) {
                 super::delivery_intents::cancel_project(tx, project_path)?;
                 super::mutations::project_deletion::checkpoint(tx, deletion)?;
-                return Ok(vec![]);
+                return Ok((Vec::new(), Vec::new()));
             }
             // Capture endpoints before FK cascades remove their edge rows.
             let deleted = tx.prepare("SELECT id FROM tracker_tasks WHERE project_key=?1")?
@@ -505,8 +506,10 @@ impl Store {
                 .query_map([project_path], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
             let unfinished: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM review_openings WHERE project_key = ?1
-                 AND state IN ('preparing', 'failed', 'interrupted')) OR EXISTS(
+                "SELECT EXISTS(SELECT 1 FROM review_openings AS opening
+                 JOIN review_workspace_claims AS claim ON claim.task_id = opening.task_id
+                 WHERE opening.project_key = ?1
+                 AND opening.state IN ('preparing', 'failed', 'interrupted')) OR EXISTS(
                     SELECT 1 FROM review_sync_candidates AS candidates
                     JOIN tracker_tasks ON tracker_tasks.id = candidates.task_id
                     WHERE tracker_tasks.project_key = ?1) OR EXISTS(
@@ -525,6 +528,8 @@ impl Store {
                 pins.push(plan_pins(&review)?);
                 super::reviews::clear_tracking_expectations(tx, &review.task_id)?;
             }
+            let retired = super::secrets::retire_project_task_bindings_in(tx, project_path)
+                .map_err(super::secrets::store_error)?;
             for table in [
                 "tracker_comments",
                 "tracker_events",
@@ -568,8 +573,10 @@ impl Store {
                 deletion.pending_pins = pins.clone();
                 super::mutations::project_deletion::checkpoint(tx, &deletion)?;
             }
-            Ok(pins)
-        })
+            Ok((pins, retired))
+        })?;
+        self.writer.finish_task_secret_retirements(&retired);
+        Ok(pins)
     }
 }
 
@@ -713,6 +720,7 @@ pub(super) fn write_tracker_task(tx: &Transaction, task: &Task) -> Result<(), St
             != Some(after)
         {
             super::task_summaries::task_dependents_refresh(tx, &task.id)?;
+            super::task_summaries::task_prerequisites_refresh(tx, &task.id)?;
         }
     }
     Ok(())

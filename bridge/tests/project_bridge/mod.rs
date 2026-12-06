@@ -74,6 +74,10 @@ pub struct Bridge {
 
 impl Bridge {
     pub fn boot(root: &Path) -> Bridge {
+        Self::boot_configured(root, std::convert::identity)
+    }
+
+    pub fn boot_configured(root: &Path, configure: impl FnOnce(AppState) -> AppState) -> Bridge {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -81,7 +85,7 @@ impl Bridge {
             .unwrap();
         let handler = {
             let _in_runtime = runtime.enter();
-            AppState::new_unrooted_configured(
+            let app = AppState::new_unrooted_configured(
                 root.join("worktrees"),
                 "main",
                 true,
@@ -90,8 +94,8 @@ impl Bridge {
             .with_config(root.join("config.json"))
             .unwrap()
             .with_task_store(root.join("store"))
-            .unwrap()
-            .into_handler()
+            .unwrap();
+            configure(app).into_handler()
         };
         Bridge { runtime, handler }
     }

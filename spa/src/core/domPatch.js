@@ -140,3 +140,38 @@ export function patchInnerHtml(host, html) {
   next.innerHTML = html;
   patchElement(host, next);
 }
+
+function adjacentKeptNode(node, direction, kept) {
+  // A retired sibling must not force a surviving row to move before cleanup.
+  let sibling = node[direction];
+  while (sibling && !kept.has(sibling)) sibling = sibling[direction];
+  return sibling;
+}
+
+function placeBefore(parent, nodes, anchor, kept) {
+  for (const node of [...nodes].reverse()) {
+    if (node.parentNode !== parent || adjacentKeptNode(node, "nextSibling", kept) !== anchor) parent.insertBefore(node, anchor);
+    anchor = node;
+  }
+}
+
+function placeAfter(parent, nodes, anchor, kept) {
+  for (const node of nodes) {
+    if (node.parentNode !== parent || adjacentKeptNode(node, "previousSibling", kept) !== anchor) parent.insertBefore(node, anchor.nextSibling);
+    anchor = node;
+  }
+}
+
+export function orderKeptChildren(parent, nodes) {
+  const kept = new Set(nodes);
+  const focused = nodes.find((node) => node.contains(parent.ownerDocument.activeElement));
+  if (!focused) {
+    placeBefore(parent, nodes, null, kept);
+    return;
+  }
+  // Moving a focused node (or its ancestor) with insertBefore blurs it.
+  // Reorder siblings around that fixed node instead, keeping focus untouched.
+  const index = nodes.indexOf(focused);
+  placeBefore(parent, nodes.slice(0, index), focused, kept);
+  placeAfter(parent, nodes.slice(index + 1), focused, kept);
+}

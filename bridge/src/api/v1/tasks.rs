@@ -19,7 +19,8 @@
 use super::{answer, Answer, Handler, WireParams};
 use crate::api::ApiError;
 use crate::app::AppState;
-use crate::{v1_method, v1_methods};
+use crate::execution::CallContext;
+use crate::{v1_method, v1_methods, v1_optional_context_method};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -36,14 +37,20 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             TasksFilterChoices
         ),
         v1_method!("tasks.get", tasks_get, TasksGetParams, TaskDetail),
-        v1_method!(
+        v1_optional_context_method!(
+            "tasks.secretDetail",
+            tasks_secret_detail,
+            TasksSecretDetailParams,
+            TaskSecretDetail
+        ),
+        v1_optional_context_method!(
             "tasks.create",
             tasks_create,
             TasksCreateParams,
             TaskAssigned
         ),
-        v1_method!("tasks.update", tasks_update, TasksUpdateParams, TaskAnswer),
-        v1_method!(
+        v1_optional_context_method!("tasks.update", tasks_update, TasksUpdateParams, TaskAnswer),
+        v1_optional_context_method!(
             "tasks.comment",
             tasks_comment,
             TasksCommentParams,
@@ -127,6 +134,33 @@ pub struct TasksGetParams {
     pub timeline_anchor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u64>,
+}
+
+/// Attachment-aware detail always uses a bounded timeline window.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TasksSecretDetailParams {
+    #[serde(deserialize_with = "bounded_detail_task_id")]
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_anchor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    /// Existing page callers may send their paging flag. The read always pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_paged: Option<bool>,
+}
+
+fn bounded_detail_task_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let id = crate::renamed_ids::current(deserializer)?;
+    if id.is_empty() || id.len() > 256 {
+        return Err(serde::de::Error::custom("invalid task timeline selector"));
+    }
+    Ok(id)
 }
 
 /// One project's tasks, narrowed. Every filter is optional and they are ANDed.
@@ -519,6 +553,35 @@ pub struct TasksAttachmentParams {
     pub length: Option<u64>,
 }
 
+/// Presence survives HTTP normalization, including an explicit empty set.
+#[derive(Debug, Deserialize, Serialize)]
+struct TaskSecretWriteFields {
+    #[serde(
+        default,
+        deserialize_with = "nonnull_provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    secret_ids: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nonnull_provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    draft_id: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "nonnull_provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    operation_id: Option<String>,
+}
+
+impl TaskSecretWriteFields {
+    fn is_present(&self) -> bool {
+        self.secret_ids.is_some() || self.draft_id.is_some() || self.operation_id.is_some()
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TasksCreateParams {
     pub project_id: String,
@@ -557,12 +620,32 @@ pub struct TasksCreateParams {
     /// Since 3.43.0: non-essential, kept for later. Absent leaves it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<bool>,
+    #[serde(flatten)]
+    secret_write: TaskSecretWriteFields,
 }
 
 /// Only the fields present are applied. An absent field is not "set this to
 /// nothing" — there is no verb here that empties a title.
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(try_from = "TaskUpdateFields")]
 pub struct TasksUpdateParams {
+    #[serde(flatten)]
+    fields: TaskUpdateFields,
+}
+
+impl TryFrom<TaskUpdateFields> for TasksUpdateParams {
+    type Error = &'static str;
+
+    fn try_from(fields: TaskUpdateFields) -> Result<Self, Self::Error> {
+        if fields.has_secret_fields() && !fields.extras.is_empty() {
+            return Err("secret_invalid");
+        }
+        Ok(Self { fields })
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct TaskUpdateFields {
     #[serde(deserialize_with = "crate::renamed_ids::current")]
     pub task_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -594,6 +677,24 @@ pub struct TasksUpdateParams {
     /// Since 3.43.0: non-essential, kept for later. Absent leaves it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<bool>,
+    #[serde(flatten)]
+    secret_write: TaskSecretWriteFields,
+    #[serde(
+        default,
+        deserialize_with = "nonnull_provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    expected_secret_ids: Option<Vec<String>>,
+    // Legacy edits ignore unknown fields. Reference-bearing edits accept only
+    // their typed parameters and reject extras before HTTP normalizes them.
+    #[serde(flatten, skip_serializing)]
+    extras: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+impl TaskUpdateFields {
+    fn has_secret_fields(&self) -> bool {
+        self.secret_write.is_present() || self.expected_secret_ids.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -613,6 +714,8 @@ pub struct TasksCommentParams {
     /// The files said with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<TaskAttachmentRef>>,
+    #[serde(flatten)]
+    secret_write: TaskSecretWriteFields,
 }
 
 /// One attachment as a REQUEST names it: the path it was stored at, and
@@ -839,6 +942,8 @@ pub struct TaskView {
     pub later: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtasks: Option<TaskSubtaskCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<TaskRelationshipProgress>,
     /// The parent `links.parent_task_id` names, while it is in this project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<TaskParentDigest>,
@@ -856,6 +961,9 @@ pub struct TaskView {
     /// that dropped them, and `[]` says it carried none.
     #[serde(default)]
     pub attachments: Vec<TaskAttachment>,
+    /// Frozen descriptors on secret-bearing acceptances.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<Vec<crate::thread::MessageSecret>>,
     /// Whether the USER is watching this task — the inbox's flag, not
     /// `trackers`, which is the agents'. Absent means no, so a task nobody
     /// watches says nothing.
@@ -1047,6 +1155,48 @@ pub struct TaskSubtaskCounts {
     pub asks_open: u64,
 }
 
+/// Since 3.44.0 (`tasks.relationshipProgress`). Each nonempty relation has
+/// exact done/total counts and states for at most 50 tasks, by number.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskRelationshipProgress {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtasks: Option<TaskProgressRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependents: Option<TaskProgressRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blockers: Option<TaskProgressRow>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskProgressRow {
+    pub done: u64,
+    pub total: u64,
+    pub states: Vec<TaskProgressState>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskProgressState {
+    pub status: TaskProgressStatus,
+    /// Present for a blocked dependent. Other unresolved tasks take priority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<TaskProgressBlocker>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskProgressStatus {
+    Done,
+    InProgress,
+    Open,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskProgressBlocker {
+    This,
+    Other,
+}
+
 /// Since 3.43.0 (`tasks.subtasks`): the parent a task page names in its
 /// breadcrumb, so the page paints it from its own cached detail.
 #[derive(Debug, Deserialize, Serialize)]
@@ -1120,6 +1270,8 @@ pub struct TaskSummaryView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtasks: Option<TaskSubtaskCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<TaskRelationshipProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_through: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch_started_after: Option<String>,
@@ -1173,6 +1325,8 @@ pub struct TaskAnswer {
 /// One comment on one task.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskCommentView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<Vec<crate::thread::MessageSecret>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_notice: Option<crate::tracker::ReviewNoticeKind>,
     pub id: String,
@@ -1262,6 +1416,34 @@ pub struct TaskDetail {
         skip_serializing_if = "Option::is_none"
     )]
     pub timeline_read_through: Option<Option<String>>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskSecretDetail {
+    pub task: TaskSecretView,
+    pub timeline: Vec<TaskSecretTimelineEntry>,
+    pub has_more: bool,
+    pub next_cursor: Option<String>,
+    pub timeline_incarnation: String,
+    pub timeline_read_through: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskSecretView {
+    #[serde(flatten)]
+    pub task: TaskView,
+    pub secrets: Vec<crate::thread::MessageSecret>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TaskSecretTimelineEntry {
+    Comment {
+        #[serde(flatten)]
+        comment: Box<crate::tracker::TaskComment>,
+        secrets: Vec<crate::thread::MessageSecret>,
+    },
+    Event(crate::tracker::TaskEvent),
 }
 
 /// One kanban column: the slug that is stored, the name that is shown.
@@ -1604,11 +1786,26 @@ fn tasks_get(app: &mut AppState, params: TasksGetParams) -> Result<Answer<TaskDe
     answer(app.tasks_get(&params.wire())).map_err(refine)
 }
 
+fn tasks_secret_detail(
+    app: &mut AppState,
+    context: Option<&CallContext>,
+    params: TasksSecretDetailParams,
+) -> Result<Answer<TaskSecretDetail>, ApiError> {
+    let context = context.ok_or_else(|| ApiError::unavailable("unauthorized"))?;
+    app.secret_user_context(context)
+        .map_err(ApiError::classify)?;
+    answer(app.tasks_secret_detail(&params.wire())).map_err(refine)
+}
+
 fn tasks_create(
     app: &mut AppState,
+    context: Option<&CallContext>,
     params: TasksCreateParams,
 ) -> Result<Answer<TaskAssigned>, ApiError> {
     let wire = params.wire();
+    if params.secret_write.is_present() {
+        return answer(Ok(app.defer_task_secret_create(context, wire)?));
+    }
     answer(app.tasks_create(&wire).map(super::deferral_placeholder)).map_err(|error| {
         refine_waiting(
             app,
@@ -1636,17 +1833,28 @@ fn tasks_attachment(
 
 fn tasks_update(
     app: &mut AppState,
+    context: Option<&CallContext>,
     params: TasksUpdateParams,
 ) -> Result<Answer<TaskAnswer>, ApiError> {
     let wire = params.wire();
+    if params.fields.has_secret_fields() {
+        let reply = app.tasks_update_with_secrets(context, wire, &crate::store::now_rfc3339());
+        return answer(Ok(reply.map_err(|error| {
+            refine_waiting(app, error, Some(&params.fields.task_id), None, &[])
+        })?));
+    }
     answer(app.tasks_update(&wire))
-        .map_err(|error| refine_waiting(app, error, Some(&params.task_id), None, &[]))
+        .map_err(|error| refine_waiting(app, error, Some(&params.fields.task_id), None, &[]))
 }
 
 fn tasks_comment(
     app: &mut AppState,
+    context: Option<&CallContext>,
     params: TasksCommentParams,
 ) -> Result<Answer<TaskComment>, ApiError> {
+    if params.secret_write.is_present() {
+        return answer(Ok(app.tasks_comment_with_secrets(context, params)?));
+    }
     answer(app.tasks_comment(&params.wire())).map_err(refine)
 }
 

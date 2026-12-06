@@ -24,7 +24,7 @@ ownership/setup is in [README.md](README.md).
 | --- | --- | --- |
 | `E2E-MVP.md` | `984ddc9c7582a6340b073274602d03f3e50a889d2ae8deb42de9f3b7d4e35c38` | `c606c628deff57f5b357292f157e9e5559a84b490838c0522e57e7b285a22574` |
 | `LICENSE.md` | `964cd7fcc4be51375162c2bbcf1b814e264d6477a24469530e73e1b113e616f2` | `964cd7fcc4be51375162c2bbcf1b814e264d6477a24469530e73e1b113e616f2` |
-| `README.md` | `4794e30bbf5b744b5b05f1186cdd804185cc6fc673f6ec3d8fd4804f39e6d54e` | `761db05a9f01c4c862c36f2c5e42792a72a3c1e32b5698e358fc8674321c9a20` |
+| `README.md` | `4794e30bbf5b744b5b05f1186cdd804185cc6fc673f6ec3d8fd4804f39e6d54e` | `7626d70b9acc6f414622774d9c199545c9a719ee57493ccbe28b82118554a4df` |
 | `js/README.md` | `5cc959b5d8fe9a31cb273a18eca62840debb441b4294680c0a878c955e0a75b1` | `5cc959b5d8fe9a31cb273a18eca62840debb441b4294680c0a878c955e0a75b1` |
 | `js/package-lock.json` | `fe06ddb52117f0767fba5e613167a446a13879ff07bfd5417a4c317dd3ebba5f` | `709c8ce1b4e4b13507a87cb8df4c5dba046f15122a530adaed73eda1bb074b21` |
 | `js/package.json` | `17ad3fb3cf0874c4c640295620113ad167741ce1d9a910f5d7519492c85a4208` | `1127b2e9fbcf1314c5908b9ce6d82c0f0394044c73d5dc9646926226b3984dd1` |
@@ -160,6 +160,28 @@ Its Build-owned tests reject missing, empty and mixed scope selectors; the real
 Rust opener tests consume environment uploads produced by the JS helper.
 `README.md` documents that variant; only its current digest changes. No imported
 crypto source or Python reference changes are needed for this upload helper.
+
+## #1279 task-stage codec amendment
+
+The Build-owned upload helper and tests accept the tagged task stage with a
+matching Project grant. The root README documents the new codec shapes. Its
+current digest records this amendment and the upstream source pin is retained.
+
+## #1328 Build-owned edit codec pins
+
+The reviewed edit codec adds `js/src/secretEdit.js` and its interoperability
+fixtures. The wrapper, shared upload sealer and export tests record their
+current Build-owned bytes. The npm archive includes all three Build-owned
+runtime sources alongside the original transport entry point.
+
+| Build-owned path | Current SHA-256 |
+| --- | --- |
+| `js/src/build.js` | `1bc838ce0db00fc03011a2e56858578e89bc128c5445b1567a989dbf337ad9fc` |
+| `js/src/secretEdit.js` | `87ce8e82f55520f7ab3b685aae5844abefadc819425bf82cd0e2d9206fa8eac9` |
+| `js/src/secretsUpload.js` | `6a9d9636f019b31357a9b1d8335c205aef26453bc8d81fd0ee614f6a9d99a82d` |
+| `js/test/secretsUpload.test.js` | `64545e3110c9c46aee90607f37799ee414b51ae8ab3c78c7497dbc7c8bdb64fe` |
+| `js/testing/secret-edit-context.json` | `3dc22c7e2213a8374ab16e441c262a2eb8a2b13d3cf76fe945cca3c4ac926a69` |
+| `js/testing/secret-edit.mjs` | `4592986bf0fc80ab671b6a0dfc30404b9dad5115f4f3d89c7830b68d6771219f` |
 
 ## Maintenance and future imports
 

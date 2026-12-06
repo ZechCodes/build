@@ -43,6 +43,7 @@ fn fixture() -> ScopeReadContext {
         patch.runs.insert(
             format!("run-{index:02}"),
             Some(Arc::new(RunInput {
+                name: format!("run-{index:02}"),
                 plan_id: Some(format!("plan-{}", index % 4)),
                 created_at: format!("created-{index:02}"),
                 workspace_id: Some(format!("workspace-{}", index % 8)),

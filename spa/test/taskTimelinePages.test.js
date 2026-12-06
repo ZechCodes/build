@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-const greeting = vi.hoisted(() => ({ paged: false }));
-vi.mock("../src/core/changeEvents.js", () => ({ bridgeCapabilities: () => ({ tasks: { timelinePaged: greeting.paged } }) }));
+const greeting = vi.hoisted(() => ({ paged: false, secrets: false }));
+vi.mock("../src/core/changeEvents.js", () => ({ bridgeCapabilities: () => ({ tasks: { timelinePaged: greeting.paged, secretAttachments: greeting.secrets } }) }));
 
 let pages, cache;
 const entry = (id, at = id) => ({ type: "comment", id, created_at: at, body: id });
@@ -11,7 +11,7 @@ const record = (ids, cursor = null) => ({ task: { id: "t1", body: "saved body" }
 const address = { deviceId: "d1", entityId: "p1", kind: "tracker-task", sub: "t1" };
 
 beforeEach(async () => {
-  vi.resetModules(); greeting.paged = false;
+  vi.resetModules(); greeting.paged = false; greeting.secrets = false;
   globalThis.indexedDB = new IDBFactory(); globalThis.IDBKeyRange = IDBKeyRange;
   pages = await import("../src/core/taskTimelinePages.js");
   cache = await import("../src/core/localCache.js");
@@ -190,4 +190,45 @@ it("does not merge loaded history or anchors across a changed store incarnation"
   expect(next.timeline.map((row) => row.id)).toEqual(["b", "c"]);
   expect(next.next_cursor).toBe("older-b");
   expect(next.timeline_anchor_pages).toBeUndefined();
+});
+
+it("selects the bounded secret detail for newest, older and anchor reads and fences a held account change", async () => {
+  greeting.secrets = true;
+  const expires_at = "2026-12-03T16:00:00Z";
+  const ref = { secret_id: "sec_fixture", name: "FIXTURE", scope: "project", ttl_seconds: 60, expires_at };
+  const answer = record(["a"]);
+  answer.task.secrets = [{ ...ref, envelope: "synthetic-extra" }];
+  answer.timeline[0].secrets = [];
+  const callRpc = vi.fn(async () => answer);
+  const owner = { deviceId: "d1", taskId: "t1", callRpc };
+  for (const selector of [{}, { before: "older" }, { anchor: "a" }]) {
+    const reply = await pages.requestTaskDetail({ ...owner, ...selector });
+    expect(reply.answer.task.secrets).toEqual([ref]);
+    expect(reply.accept()).toBe(true);
+  }
+  expect(callRpc.mock.calls.map(([method, params]) => [method, params])).toEqual([
+    ["tasks.secretDetail", { task_id: "t1", timeline_paged: true, limit: 50 }],
+    ["tasks.secretDetail", { task_id: "t1", timeline_paged: true, limit: 50, before: "older" }],
+    ["tasks.secretDetail", { task_id: "t1", timeline_paged: true, limit: 50, timeline_anchor: "a" }],
+  ]);
+  const { App } = await import("../src/appState.js");
+  let finish;
+  const inFlight = pages.requestTaskDetail({ ...owner, callRpc: () => new Promise(resolve => { finish = resolve; }) });
+  App.accountEpoch += 1;
+  finish(answer);
+  await expect(inFlight).resolves.toBeNull();
+});
+
+it("preserves immutable comment refs across legacy heads and fills the exact gap from an anchor", async () => {
+  const old = record(["a", "b"], "old");
+  old.timeline[0].secrets = [{ secret_id: "sec_a" }];
+  const head = record(["a", "b", "c"]);
+  const merged = pages.mergeTaskTimeline(old, head);
+  expect(merged.timeline[0].secrets).toEqual(old.timeline[0].secrets);
+  await cache.writeCached(address, merged);
+  const bounded = record(["b"]);
+  bounded.timeline[0].secrets = [];
+  expect(await pages.supplementTaskCommentSecrets(address, "b", bounded, () => true)).toBe(true);
+  expect((await cache.readCached(address)).value.timeline.map(row => row.secrets)).toEqual([old.timeline[0].secrets, [], undefined]);
+  expect(await pages.supplementTaskCommentSecrets(address, "b", bounded, () => true)).toBe(false);
 });

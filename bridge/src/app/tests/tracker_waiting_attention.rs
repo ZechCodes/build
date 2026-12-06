@@ -1,6 +1,6 @@
 //! Quiet waiting assignments, completion and durable user attention.
 use super::project_agent::project_agent;
-use super::tracker::{filed, tracked};
+use super::tracker::{filed, seed_waiting_tasks, tracked};
 use super::*;
 use crate::mcp::{BridgeAction, DoneReport, DoneStatus};
 use crate::tracker::Actor;
@@ -449,16 +449,12 @@ fn waiting_on_invalidation_fanout_contract() {
     let (_repo, mut app, project) = tracked(root.path());
     let blocker = id(&filed(&mut app, &project, "fanout blocker"));
     let path = app.tracker_project_path(&project).unwrap();
-    let dependents = (0..=crate::changes::TASKS_PER_FLUSH)
-        .map(|number| {
-            super::tracker::seed_waiting_task(
-                &app,
-                &path,
-                &format!("fanout {number}"),
-                std::slice::from_ref(&blocker),
-            )
-        })
-        .collect::<Vec<_>>();
+    let dependents = seed_waiting_tasks(
+        &app,
+        &path,
+        (0..=crate::changes::TASKS_PER_FLUSH)
+            .map(|number| (format!("fanout {number}"), vec![blocker.clone()])),
+    );
     let state = app.shared();
     while AppState::pump_waiting_on_changes_for_test(&state).unwrap() {}
     let handler = AppState::handler(Arc::clone(&state));

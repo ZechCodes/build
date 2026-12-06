@@ -2,8 +2,8 @@ import { expect, it } from "vitest";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { mountProjectsFace } from "./projectsFaceSeed.mjs";
 
-// #1215: Chat stands first of the project head's buttons and is always shown,
-// the Projects face's side insets are about half of #514's, and a narrow rail
+// Chat stands first of the project head's buttons. The Projects face's
+// side insets are about half of #514's, and a narrow rail
 // truncates the name rather than wrapping or overflowing the buttons.
 const BUILD = '.inbox-project[data-project="projects-review/build"]';
 
@@ -41,31 +41,66 @@ async function headGeometry(page) {
 
 async function revealHeadActions(page) {
   await page.locator(`${BUILD} .inbox-project-head`).hover();
-  await page.waitForFunction((selector) =>
-    getComputedStyle(document.querySelector(`${selector} .inbox-project-actions`)).opacity === "1", BUILD);
+  await waitForHeadActionsOpacity(page, "1");
 }
 
-it("keeps Chat shown and in place with and without hover, on every head (#1215)", async () => {
+async function waitForHeadActionsOpacity(page, opacity) {
+  await page.waitForFunction(({ selector, opacity }) => {
+    const head = document.querySelector(selector);
+    return [".inbox-project-chat", ".inbox-project-actions"].every((action) => {
+      const element = head?.querySelector(action);
+      return element && getComputedStyle(element).opacity === opacity;
+    });
+  }, { selector: `${BUILD} .inbox-project-head`, opacity });
+}
+
+it("reveals Chat on hover and keyboard focus while keeping its slot reserved", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountProjectsFace(page, basePath);
     const resting = await headGeometry(page);
     const [chat, hide, create] = resting.actions;
     expect(chat.className).toContain("inbox-project-chat");
-    expect(chat.shown).toBe(true);
+    expect(chat.shown).toBe(false);
     expect([hide.shown, create.shown]).toEqual([false, false]);
     const chats = await page.locator(".inbox-project-chat").evaluateAll((buttons) => buttons.map((button) =>
-      getComputedStyle(button.closest(".inbox-project-actions") || button).opacity));
-    expect(chats).toEqual(["1", "1", "1", "1"]);
+      getComputedStyle(button).pointerEvents));
+    expect(chats).toEqual(["none", "none", "none", "none"]);
+    await captureLayout(page, "project-head-chat-at-rest.png");
     await revealHeadActions(page);
     const hovered = await headGeometry(page);
     expect(hovered.actions.map((action) => action.shown)).toEqual([true, true, true]);
-    // Hide and + keep their space reserved while hidden, so nothing moves.
+    // Hidden actions keep their space, so nothing moves.
     expect(hovered.actions.map(({ x, y }) => ({ x, y }))).toEqual(resting.actions.map(({ x, y }) => ({ x, y })));
     expect(hovered.name).toEqual(resting.name);
+    await captureLayout(page, "project-head-chat-hovered.png");
     await page.mouse.move(0, 0);
-    await page.waitForFunction((selector) =>
-      getComputedStyle(document.querySelector(`${selector} .inbox-project-actions`)).opacity === "0", BUILD);
-    expect((await headGeometry(page)).actions[0]).toMatchObject({ x: chat.x, shown: true });
+    await waitForHeadActionsOpacity(page, "0");
+    expect((await headGeometry(page)).actions[0]).toMatchObject({ x: chat.x, shown: false });
+    const head = page.locator(`${BUILD} .inbox-project-head`);
+    await head.locator(".inbox-project-name").focus();
+    await page.keyboard.press("Tab");
+    expect(await head.locator(".inbox-project-chat").evaluate((button) => button === document.activeElement)).toBe(true);
+    await waitForHeadActionsOpacity(page, "1");
+    expect((await headGeometry(page)).actions.map((action) => action.shown)).toEqual([true, true, true]);
+
+    await head.locator(".inbox-project-chat").blur();
+    await waitForHeadActionsOpacity(page, "0");
+    const setCachedStatus = (status) => page.evaluate((status) => {
+      const { app, cache } = window.__layoutModules;
+      return cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices.map((device) => ({ ...device, status })));
+    }, status);
+    await setCachedStatus("offline");
+    const block = page.locator(BUILD);
+    const offline = block.locator(".inbox-project-device").getByText("Offline", { exact: true });
+    const workspaceMark = block.locator('[data-key="workspace:projects-review/build-live"] .inbox-away');
+    await offline.waitFor();
+    await workspaceMark.waitFor();
+    await captureLayout(page, "project-device-offline.png");
+    await setCachedStatus("online");
+    await offline.waitFor({ state: "detached" });
+    await workspaceMark.waitFor({ state: "detached" });
+    expect(await block.evaluate((element) => element.matches(".inbox-offline"))).toBe(false);
+    await captureLayout(page, "project-device-online.png");
   }, { width: 1280, height: 800 });
 }, 60_000);
 
@@ -104,7 +139,7 @@ it("truncates a long project name in a 320px inbox without wrapping the head's b
       { buildName: "An exceptionally long project name that cannot possibly fit the rail" });
     await page.evaluate(() => document.documentElement.style.setProperty("--inbox-rail", "320px"));
     const resting = await headGeometry(page);
-    expect(resting.actions[0].shown).toBe(true);
+    expect(resting.actions[0].shown).toBe(false);
     expect(resting.nameTruncated).toBe(true);
     expect(resting.headOverflow).toBe(0);
     await revealHeadActions(page);
@@ -126,6 +161,14 @@ it("truncates a long project name in a 320px inbox without wrapping the head's b
     expect(geometry.head.height).toBeLessThan(40);
     await captureLayout(page, "project-head-chat-320.png");
   }, { width: 1280, height: 800 });
+}, 60_000);
+
+it("shows Chat at rest alongside Hide and New workspace on touch", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountProjectsFace(page, basePath);
+    expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
+    expect((await headGeometry(page)).actions.map((action) => action.shown)).toEqual([true, true, true]);
+  }, { width: 390, height: 760, hasTouch: true });
 }, 60_000);
 
 it("draws a project whose only row was its quiet agent as a bare head, no taller than a folded block (#1215)", async () => {

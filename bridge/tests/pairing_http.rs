@@ -9,6 +9,20 @@ use build_bridge::pairing::{
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+fn refused_connection_endpoint() -> (socket2::Socket, String) {
+    // Binding without listening refuses connections while reserving the port.
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV4,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )
+    .unwrap();
+    let address: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+    socket.bind(&address.into()).unwrap();
+    let address = socket.local_addr().unwrap().as_socket().unwrap();
+    (socket, format!("http://{address}"))
+}
+
 #[tokio::test]
 async fn register_posts_signed_payload_and_succeeds() {
     let server = MockServer::start().await;
@@ -226,9 +240,7 @@ async fn poll_until_approved_ends_on_an_unknown_device() {
 /// the pairing with that error once the ride-out is spent.
 #[tokio::test]
 async fn poll_until_approved_ends_on_an_api_gone_for_good() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let gone = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
+    let (_socket, gone) = refused_connection_endpoint();
 
     let client = reqwest::Client::new();
     let started = std::time::Instant::now();
@@ -655,18 +667,8 @@ async fn assert_retires_nothing(api_url: &str) {
 
 #[tokio::test]
 async fn a_refused_connection_retires_nothing() {
-    // Binding without listening refuses connections while reserving the port:
-    // another test cannot reuse it to answer this request.
-    let socket = socket2::Socket::new(
-        socket2::Domain::IPV4,
-        socket2::Type::STREAM,
-        Some(socket2::Protocol::TCP),
-    )
-    .unwrap();
-    let address: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
-    socket.bind(&address.into()).unwrap();
-    let port = socket.local_addr().unwrap().as_socket().unwrap().port();
-    assert_retires_nothing(&format!("http://127.0.0.1:{port}")).await;
+    let (_socket, gone) = refused_connection_endpoint();
+    assert_retires_nothing(&gone).await;
 }
 
 #[tokio::test]

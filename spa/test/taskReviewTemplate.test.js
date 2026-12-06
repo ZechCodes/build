@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { taskPageParts, isReviewTask, taskPageFrame } from '../src/core/trackerTaskRender.js';
+import { taskPageHtml, taskPageParts, isReviewTask, taskPageFrame } from '../src/core/trackerTaskRender.js';
 import { reviewRailHtml, reviewBaseline } from '../src/core/taskReviewRender.js';
 
 const task = { id: 't', title: 'Review caching', state: 'open', status: 'in_review', labels: [], attachments: [] };
@@ -48,4 +48,13 @@ it('uses only earlier opinion revisions as a since baseline and scopes cached co
   expect(reviewSinceCount(record, snapshots[0], directory)).toBe(3);
   expect(reviewSinceCount(record, snapshots[1], directory)).toBeNull();
   expect(reviewSinceCount(record, snapshots[0], { ...directory, head: 'old' })).toBeNull();
+});
+
+it.each([false, true])('uses the mounted body region in the full page fixture (review=%s)', review => {
+  const described = { ...task, body: 'Body fixture', ...(review ? { review_summary: { status: 'open' } } : {}) };
+  const parts = taskPageParts(described, context);
+  const body = parts.main.find(part => part.name === 'body').html;
+  const region = body.replace('<div data-task-body-preview></div>',
+    `<div data-task-body-preview>${parts.body.map(part => part.html).join('')}</div>`);
+  expect(taskPageHtml(described, context)).toContain(region);
 });

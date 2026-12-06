@@ -386,7 +386,7 @@ describe("openProjectSettings", () => {
     expect(callRpc).toHaveBeenCalledWith("project.set_isolation", { project_id: "proj-1", isolation: "rift" });
     await vi.waitFor(() => {
       const current = document.querySelector("#sheet [data-isolation=select]");
-      expect(current).not.toBe(select);
+      expect(current).toBe(select);
       expect(current.disabled).toBe(false);
       expect(current.value).toBe("rift");
     });
@@ -394,11 +394,9 @@ describe("openProjectSettings", () => {
     refreshed.value = "";
     refreshed.dispatchEvent(new Event("change"));
     await vi.waitFor(() => expect(callRpc).toHaveBeenCalledWith("project.set_isolation", { project_id: "proj-1", isolation: null }));
-    // The repaint draws a disabled "loading…" placeholder before the mount
-    // fills it in, so wait for the filled select, not just a new node.
     await vi.waitFor(() => {
       const current = document.querySelector("#sheet [data-isolation=select]");
-      expect(current).not.toBe(refreshed);
+      expect(current).toBe(refreshed);
       expect(current.disabled).toBe(false);
       expect(current.value).toBe("");
     });
@@ -1040,6 +1038,15 @@ describe("keeping a source's base branch up to date", () => {
   const syncsBase = () => writeCached(sourceEditSupportAddress("dev-1"), { editsSources: true, syncsBase: true });
   const toggle = (sourceId) => card(sourceId)?.querySelector("[data-sync-base]");
   const statusOf = (sourceId) => card(sourceId)?.querySelector("[data-sync-status]")?.textContent;
+  async function repaintWhileKeepingSources(repaint) {
+    if (repaint === "support") {
+      await writeCached(sourceEditSupportAddress("dev-1"), { editsSources: false, syncsBase: true });
+      await vi.waitFor(() => expect(document.querySelector("#sheet").textContent).toContain("Update Build on this device to edit a folder"));
+    } else {
+      await writeCached(projectSettingsAddress("dev-1", PROJECT.project_id), { ...SYNCING, name: "Updated from cache" });
+      await vi.waitFor(() => expect(document.querySelector("#psproject").value).toBe("Updated from cache"));
+    }
+  }
 
   it("shows the setting and the last sync on each Git source, and nothing on a folder", async () => {
     await syncsBase();
@@ -1115,17 +1122,14 @@ describe("keeping a source's base branch up to date", () => {
     const method = action === "sync now" ? "project.sync_source" : "project.update_source";
     expect(callRpc.mock.calls.filter(([called]) => called === method)).toHaveLength(0);
     const before = card("source-1");
-    if (repaint === "support") await syncsBase();
-    else await writeCached(projectSettingsAddress("dev-1", PROJECT.project_id), { ...SYNCING, name: "Repainted project" });
-    await vi.waitFor(() => expect(card("source-1")).not.toBe(before));
+    await repaintWhileKeepingSources(repaint);
+    expect(card("source-1")).toBe(before);
     expect(statusOf("source-1")).not.toBe("Syncing…");
     expect(card("source-1").querySelector("[data-sync-now]").disabled).toBe(false);
     expect(toggle("source-1").disabled).toBe(false);
     sourceAuthority.greetingError = null;
     const current = (await readCached(environmentSupportAddress("dev-1"))).value;
-    const beforeRecovery = card("source-1");
     await writeCached(environmentSupportAddress("dev-1"), { ...current, bridge_epoch: sourceAuthority.epoch });
-    await vi.waitFor(() => expect(card("source-1")).not.toBe(beforeRecovery));
     attempt();
     await vi.waitFor(() => expect(callRpc.mock.calls.filter(([called]) => called === method)).toHaveLength(1));
     if (action === "sync now") await vi.waitFor(() => expect(statusOf("source-1")).toBe("Syncing…"));
@@ -1160,14 +1164,14 @@ describe("keeping a source's base branch up to date", () => {
     if (beforeDispatch) expect(sourceAuthority.waiting).toBe(1);
     else await vi.waitFor(() => expect(sends).toBe(1));
     const current = card("source-1");
-    if (repaint === "support") await syncsBase();
-    else await writeCached(projectSettingsAddress("dev-1", PROJECT.project_id), { ...SYNCING, name: "Repaint during request" });
-    await vi.waitFor(() => expect(card("source-1")).not.toBe(current));
-    const replacement = card("source-1").querySelector("[data-sync-now]");
-    expect(replacement.disabled).toBe(true);
+    await repaintWhileKeepingSources(repaint);
+    expect(card("source-1")).toBe(current);
+    const retained = current.querySelector("[data-sync-now]");
+    expect(retained).toBe(first);
+    expect(retained.disabled).toBe(true);
     expect(statusOf("source-1")).toBe("Syncing…");
-    replacement.click();
-    await replacement.onclick(); // A retained/direct handler must also refuse a duplicate.
+    retained.click();
+    await retained.onclick(); // A retained/direct handler must also refuse a duplicate.
     expect(sends).toBe(beforeDispatch ? 0 : 1);
     if (beforeDispatch) expect(sourceAuthority.waiting).toBe(1);
     if (outcome === "success") finish({ pending: true });
@@ -1280,7 +1284,7 @@ describe("M3 settings", () => {
     await writeCached(projectSettingsAddress("dev-1", "proj-1"), { ...row, name: "Changed in cache" });
     await vi.waitFor(() => expect(document.querySelector("#psproject").value).toBe("Changed in cache"));
     const repainted = document.querySelector("#psarchive");
-    expect(repainted).not.toBe(first); expect(repainted.disabled).toBe(true);
+    expect(repainted).toBe(first); expect(repainted.disabled).toBe(true);
     repainted.onclick();
     expect(callRpc.mock.calls.filter(([method]) => method === "project.archive")).toHaveLength(1);
     release();

@@ -16,7 +16,7 @@ class PackageArchives(unittest.TestCase):
     def npm(self):
         return {f'package/{name}': (ROOT / 'transport/js' / name).read_bytes()
                 for name in ('package.json', 'README.md', 'LICENSE.md', 'src/index.js',
-                             'src/build.js', 'src/secretsUpload.js')}
+                             'src/build.js', 'src/secretEdit.js', 'src/secretsUpload.js')}
 
     def wheel(self):
         files = {f'build_secure_transport/{p.name}': p.read_bytes()
@@ -51,7 +51,7 @@ class PackageArchives(unittest.TestCase):
                         packages.check_python(files, ROOT, wheel=True)
 
     def test_npm_build_owned_sources_must_be_present_and_byte_exact(self):
-        for source in ('src/build.js', 'src/secretsUpload.js'):
+        for source in ('src/build.js', 'src/secretEdit.js', 'src/secretsUpload.js'):
             with self.subTest(source=source):
                 key = 'package/' + source
                 files = self.npm()

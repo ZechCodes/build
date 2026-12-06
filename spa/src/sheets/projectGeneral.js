@@ -3,22 +3,41 @@ import { esc } from "../core/text.js";
 import { fieldTraits } from "../core/fieldTraits.js";
 import { environmentAction, writeEnvironmentProject, projectIsArchived } from "../core/environmentWrites.js";
 
-export function projectGeneralHtml(project, { projectRename, environmentRename, environmentName, deviceId }) {
-  const editable = projectRename && !projectIsArchived(project);
-  const environment = projectEnvironmentHtml(project, environmentName, environmentRename);
-  return `<section class="ps-section" aria-labelledby="ps-general-h"><h4 id="ps-general-h">General</h4>
-    <div class="field"><label for="psproject">Project name</label>
-    <input id="psproject" style="width:100%" ${fieldTraits("identifier")} value="${esc(project.name || "")}"${editable ? "" : " readonly"}>
-    ${editable ? '<button class="btn" id="psrename">Save name</button>' : '<div class="dim ps-hint">Named after the project\'s first folder.</div>'}</div>
-    ${environment}${deviceId ? `<p class="dim">Device: ${esc(deviceLabelOf(deviceId))}</p>` : ""}<div class="adderr" id="psrenameerr" role="alert"></div></section>`;
+export function projectGeneralHtml(project, { deviceId, ...options }) {
+  return `<section class="ps-section" aria-labelledby="ps-general-h" data-patch-key="general"><h4 id="ps-general-h">General</h4>
+    ${projectNameHtml(project, options.projectRename)}
+    ${projectEnvironmentHtml(project, options.environmentName, options.environmentRename)}
+    ${deviceId ? `<p class="dim">Device: ${esc(deviceLabelOf(deviceId))}</p>` : ""}
+    <div class="adderr" id="psrenameerr" role="alert"></div></section>`;
 }
 
-export function projectArchiveHtml(project, support, action) {
+export function projectNameHtml(project, renameSupported, pending = false) {
+  const editable = renameSupported && !projectIsArchived(project);
+  return `<div class="field"><label for="psproject">Project name</label>
+    <input id="psproject" style="width:100%" ${fieldTraits("identifier")} value="${esc(project.name || "")}"${editable ? "" : " readonly"}>
+    ${projectNameAction(editable, renameSupported, pending)}</div>`;
+}
+
+function projectNameAction(editable, renameSupported, pending) {
+  if (editable) return `<button class="btn" type="button" id="psrename"${pending ? " disabled" : ""}>Save name</button>`;
+  return renameSupported ? "" : '<div class="dim ps-hint">Named after the project\'s first folder.</div>';
+}
+
+export function renameProject(project, name, { deviceId, callRpc, current = () => true }) {
+  return environmentAction(deviceId, "projectRename", () => {
+    if (!current()) throw new Error("Project settings changed. Try again.");
+    return callRpc("project.rename", { project_id: project.project_id, name });
+  }).then(reply => writeEnvironmentProject(deviceId, reply));
+}
+
+export function projectArchiveHtml(project, support, action, routed = false) {
   if (!support.archive) return "";
   const archived = projectIsArchived(project);
-  return `<section class="ps-section"><h4>${archived ? "Archived" : "Archive"}</h4>
+  const heading = routed ? "h2" : "h4";
+  const disabled = routed ? ' aria-disabled="true"' : " disabled";
+  return `<section class="ps-section" data-patch-key="archive"><${heading}>${archived ? "Archived" : "Archive"}</${heading}>
     <p class="sub">${archived ? "Restore this project to make changes." : "Keep this project's history and hide it from active work."}</p>
-    <button class="btn" id="psarchive"${action.pending ? " disabled" : ""}>${archived ? "Restore" : "Archive project"}</button>
+    <button class="btn" id="psarchive"${action.pending ? disabled : ""}>${archived ? "Restore" : "Archive project"}</button>
     <div class="adderr" id="psarchiveerr" role="alert">${esc(action.message || "")}</div></section>`;
 }
 
@@ -31,14 +50,15 @@ export function mountProjectGeneral(sheet, project, options) {
   const rename = sheet.querySelector("#psrename");
   if (rename) rename.onclick = () => void write(rename, sheet.querySelector("#psrenameerr"), async () => {
     const name = sheet.querySelector("#psproject").value.trim();
-    return environmentAction(deviceId, "projectRename", () => callRpc("project.rename", { project_id: project.project_id, name }));
+    return renameProject(project, name, { deviceId, callRpc });
   });
   mountArchive(sheet, project, options);
   async function write(button, error, send) {
     button.disabled = true; error.textContent = "";
-    try { await writeEnvironmentProject(deviceId, await send()); }
+    try { await send(); }
     catch (failure) {
       error.textContent = failure.message;
+    } finally {
       button.disabled = false;
     }
   }
@@ -61,15 +81,22 @@ function mountArchive(sheet, project, { deviceId, callRpc, archiveAction, onArch
     archiveAction.pending = true; archiveAction.message = "";
     button.disabled = true; sheet.querySelector("#psarchiveerr").textContent = "";
     try {
-      const reply = await environmentAction(deviceId, "archive", () => projectIsArchived(project)
-        ? callRpc("project.restore", { project_id: project.project_id })
-        : callRpc("project.archive", { project_id: project.project_id }));
-      await writeEnvironmentProject(deviceId, reply);
+      await writeProjectArchive(project, { deviceId, callRpc });
     } catch (failure) {
       archiveAction.message = failure.message;
     } finally {
       archiveAction.pending = false;
+      button.disabled = false;
       onArchiveSettled();
     }
   };
+}
+
+export async function writeProjectArchive(project, { deviceId, callRpc, current = () => true }) {
+  const reply = await environmentAction(deviceId, "archive", () => {
+    if (!current()) throw new Error("Project settings changed. Try again.");
+    const params = { project_id: project.project_id };
+    return projectIsArchived(project) ? callRpc("project.restore", params) : callRpc("project.archive", params);
+  });
+  await writeEnvironmentProject(deviceId, reply);
 }

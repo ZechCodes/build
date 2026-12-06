@@ -1,9 +1,129 @@
-use super::{audit, records, writes};
-use crate::secrets::{GrantScope, Result, SecretCaller, SecretError, SecretRecord};
+use super::{
+    audit, eligibility, material, records, task, writes, BlobOrigin, BlobStatus, TaskSecretRecord,
+};
+use crate::agent::{Agent, AgentLifecycle};
+use crate::secrets::clock::{ClockState, Observation};
+use crate::secrets::{
+    GrantScope, Result, SecretCaller, SecretError, SecretRecord, SelectedVersion,
+};
 use crate::store::StoreWriter;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
+pub(crate) struct ReleaseRecord {
+    pub grant: ReleaseGrant,
+    pub status: BlobStatus,
+    pub version: Option<SelectedVersion>,
+}
+
+pub(crate) enum ReleaseGrant {
+    Thread(SecretRecord),
+    Task(TaskSecretRecord, (String, Option<String>)),
+    SettingsMove,
+}
+
+impl ReleaseRecord {
+    fn authorized(
+        connection: &Connection,
+        caller: &SecretCaller,
+        id: &str,
+        time: &eligibility::ReadTime<'_>,
+    ) -> Result<Option<Self>> {
+        if crate::secrets::validate_id(id).is_err() {
+            return Ok(None);
+        }
+        let Some((status, origin)) = material::status(connection, id)? else {
+            return Ok(None);
+        };
+        if status.device_id != caller.device_id {
+            return Ok(None);
+        }
+        let scope = eligibility::Scope::resolve(connection, caller.into(), true, true)?;
+        if !scope.allows(connection, id)? {
+            return Ok(None);
+        }
+        let grant = match origin {
+            BlobOrigin::Thread => ReleaseGrant::Thread(records::required(connection, id)?),
+            BlobOrigin::Task => {
+                let task = task::required(connection, id)?;
+                let Some(owner) = release_task_owner(connection, &task)? else {
+                    return Ok(None);
+                };
+                ReleaseGrant::Task(task, owner)
+            }
+            BlobOrigin::SettingsMove => ReleaseGrant::SettingsMove,
+        };
+        let version = material::selected_version(connection, id)?;
+        if is_overridden(connection, caller, &grant, version.as_ref(), time)? {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            grant,
+            status,
+            version,
+        }))
+    }
+}
+
+fn is_overridden(
+    connection: &Connection,
+    caller: &SecretCaller,
+    grant: &ReleaseGrant,
+    version: Option<&SelectedVersion>,
+    time: &eligibility::ReadTime<'_>,
+) -> Result<bool> {
+    let (scope, name) = match grant {
+        ReleaseGrant::Thread(record) => (&record.context.grant, &record.context.name),
+        ReleaseGrant::SettingsMove => {
+            let context = &version.ok_or(SecretError::Unavailable)?.context;
+            (&context.grant, &context.name)
+        }
+        ReleaseGrant::Task(..) => return Ok(false),
+    };
+    Ok(matches!(scope, GrantScope::Environment { .. })
+        && !eligibility::overrides(
+            connection,
+            &caller.device_id,
+            eligibility::OverrideScope::Project(&caller.project_id),
+            Some(name),
+            time,
+        )?
+        .is_empty())
+}
+
+fn release_task_owner(
+    connection: &Connection,
+    task: &TaskSecretRecord,
+) -> Result<Option<(String, Option<String>)>> {
+    let id = &task.record.context.id;
+    let owner = eligibility::task_owner(connection, id)?;
+    if owner.is_some() || task.record.revoked_at.is_none() {
+        return Ok(owner);
+    }
+    // A hard-deleted owner loses its binding. Its original audit preserves the
+    // target of later, same-project denials without reopening the grant.
+    Ok(connection
+        .query_row(
+            "SELECT task_id,comment_id FROM secret_audit
+         WHERE secret_id=?1 AND stage_kind='task' AND outcome='attached' LIMIT 1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 impl StoreWriter {
+    pub(crate) fn secret_release_candidate(
+        &self,
+        caller: &SecretCaller,
+        id: &str,
+        clock: &ClockState,
+    ) -> Result<Option<ReleaseRecord>> {
+        let connection = self.connection();
+        let observation = clock.inspect(records::highwater(&connection)?);
+        let time = eligibility::ReadTime::observed(clock, observation);
+        ReleaseRecord::authorized(&connection, caller, id, &time)
+    }
+
     /// The writer/IMMEDIATE transaction is the shared linearization boundary
     /// with every revoke, reset, roster removal and project retirement.
     pub(crate) fn secrets_release<T>(
@@ -11,9 +131,9 @@ impl StoreWriter {
         caller: &SecretCaller,
         id: &str,
         client_request_id: &str,
-        observed_at: i64,
+        clock: &mut ClockState,
         is_current: impl FnOnce() -> bool,
-        read: impl FnOnce(&Transaction<'_>, &SecretRecord) -> Result<T>,
+        read: impl FnOnce(&Transaction<'_>, &ReleaseRecord, &mut ClockState, &Observation) -> Result<T>,
     ) -> Result<T> {
         validate_request(caller, client_request_id)?;
         let result = writes::durable(self, |tx| {
@@ -21,25 +141,15 @@ impl StoreWriter {
                 return Err(SecretError::Unauthorized);
             }
             super::membership::authorize_active_project(tx, &caller.project_id)?;
-            clock_observe_in(tx, observed_at)?;
-            // A malformed identifier is indistinguishable from an absent one.
-            let record = if crate::secrets::validate_id(id).is_ok() {
-                records::load(tx, id)?
-            } else {
-                None
-            };
-            let authorized = match record.as_ref() {
-                Some(record) if super::post::final_scope_allows(tx, caller, record)? => {
-                    Some(record)
-                }
-                _ => None,
-            };
-            let result = match authorized {
-                Some(record) => read(tx, record),
+            let observation = clock.observe_in(tx)?;
+            let time = eligibility::ReadTime::observed(clock, observation);
+            let authorized = ReleaseRecord::authorized(tx, caller, id, &time)?;
+            let result = match authorized.as_ref() {
+                Some(record) => read(tx, record, clock, &observation),
                 None => Err(SecretError::Unavailable),
             };
             let outcome = outcome(&result);
-            audit::append_in(tx, caller, authorized, outcome)?;
+            append_release_audit(tx, caller, authorized.as_ref(), outcome)?;
             Ok(result)
         })?;
         result
@@ -69,71 +179,79 @@ fn validate_request(caller: &SecretCaller, request: &str) -> Result<()> {
     Ok(())
 }
 
-fn committed_member(connection: &Connection, caller: &SecretCaller) -> Result<bool> {
-    for owner in [&caller.owner_id, &caller.canonical_owner_id] {
-        let project: Option<String> = connection.query_row(
-            "SELECT p.project_id FROM device_owner_projects o JOIN device_project_ids p ON p.path=o.project_path WHERE o.owner_id=?1",
-            [owner], |row| row.get(0)).optional()?;
-        if project.as_deref() != Some(caller.project_id.as_str()) {
-            return Ok(false);
-        }
-    }
-    let agent = saved_agent(connection, &caller.agent_id)?;
-    let canonical = saved_agent(connection, &caller.conversation_id)?;
-    Ok(match (agent, canonical) {
-        (Some((owner, agent)), Some((canonical_owner, canonical))) => {
-            owner == caller.owner_id
-                && agent.id == caller.agent_id
-                && agent.owner_id == owner
-                && agent.state != crate::agent::AgentLifecycle::Ended
-                && agent.conversation_id() == caller.conversation_id
-                && canonical_owner == caller.canonical_owner_id
-                && canonical.id == caller.conversation_id
-                && canonical.owner_id == canonical_owner
-                && canonical.state != crate::agent::AgentLifecycle::Ended
-                && canonical.conversation_id() == caller.conversation_id
-                && canonical.thread.id == caller.thread_id
-                && canonical.thread.generation_revision == caller.generation_revision
-                && caller.generation == caller.thread_id
-        }
-        _ => false,
-    })
+pub(in crate::store) fn committed_member(
+    connection: &Connection,
+    caller: &SecretCaller,
+) -> Result<bool> {
+    let member = committed_recipient(connection, &caller.project_id, &caller.agent_id)?;
+    Ok(member.is_some_and(|member| {
+        member.owner == caller.owner_id
+            && member.canonical_owner == caller.canonical_owner_id
+            && member.conversation == caller.conversation_id
+            && member.generation == caller.thread_id
+            && member.generation == caller.generation
+            && member.generation_revision == caller.generation_revision
+    }))
 }
 
-fn saved_agent(connection: &Connection, id: &str) -> Result<Option<(String, crate::agent::Agent)>> {
+pub(super) struct CommittedRecipient {
+    pub owner: String,
+    pub canonical_owner: String,
+    pub conversation: String,
+    pub generation: String,
+    pub generation_revision: u64,
+}
+
+/// Resolve both the selected rail identity and its canonical conversation
+/// under the same committed project. An alias keeps its own recipient ID.
+pub(super) fn committed_recipient(
+    connection: &Connection,
+    project: &str,
+    id: &str,
+) -> Result<Option<CommittedRecipient>> {
+    let Some(agent) = saved_agent(connection, project, id)? else {
+        return Ok(None);
+    };
+    let conversation = agent.conversation_id().to_owned();
+    let canonical = if conversation == id {
+        None
+    } else {
+        let Some(canonical) = saved_agent(connection, project, &conversation)? else {
+            return Ok(None);
+        };
+        Some(canonical)
+    };
+    let canonical = canonical.as_ref().unwrap_or(&agent);
+    if canonical.conversation_id() != conversation {
+        return Ok(None);
+    }
+    Ok(Some(CommittedRecipient {
+        owner: agent.owner_id.clone(),
+        canonical_owner: canonical.owner_id.clone(),
+        conversation,
+        generation: canonical.thread.id.clone(),
+        generation_revision: canonical.thread.generation_revision,
+    }))
+}
+
+fn saved_agent(connection: &Connection, project: &str, id: &str) -> Result<Option<Agent>> {
     let row: Option<(String, String)> = connection
         .query_row(
-            "SELECT owner_id,record FROM agents WHERE id=?1",
-            [id],
+            "SELECT a.owner_id,a.record FROM agents a
+             JOIN device_owner_projects o ON o.owner_id=a.owner_id
+             JOIN device_project_ids p ON p.path=o.project_path WHERE a.id=?1 AND p.project_id=?2",
+            [id, project],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    row.map(|(owner, json)| {
-        serde_json::from_str(&json)
-            .map(|agent| (owner, agent))
-            .map_err(|_| SecretError::Unavailable)
-    })
-    .transpose()
-}
-
-pub(crate) fn scope_allows(caller: &SecretCaller, record: &SecretRecord) -> bool {
-    if caller.device_id != record.context.device_id {
-        return false;
-    }
-    match &record.context.grant {
-        GrantScope::Agent {
-            agent_id,
-            conversation_id,
-            generation,
-        } => {
-            agent_id == &caller.agent_id
-                && conversation_id == &caller.conversation_id
-                && generation == &caller.generation
-        }
-        GrantScope::Project { project_id } => project_id == &caller.project_id,
-        // Environment authority requires the current SQL membership, never a launch snapshot.
-        GrantScope::Environment { .. } => false,
-    }
+    let Some((owner, json)) = row else {
+        return Ok(None);
+    };
+    let agent: Agent = serde_json::from_str(&json).map_err(|_| SecretError::Unavailable)?;
+    Ok(
+        (agent.id == id && agent.owner_id == owner && agent.state != AgentLifecycle::Ended)
+            .then_some(agent),
+    )
 }
 
 fn outcome<T>(result: &Result<T>) -> &'static str {
@@ -154,11 +272,27 @@ pub(crate) fn clock_observe_in(tx: &Transaction<'_>, now: i64) -> Result<(bool, 
     Ok((now >= highwater, now.max(highwater)))
 }
 
-pub(crate) fn expire_in(tx: &Transaction<'_>, id: &str, now: i64) -> Result<()> {
-    let changed=tx.execute("UPDATE secret_records SET revoked_at=?2,revocation_reason='expired',revision=revision+1 WHERE id=?1 AND revoked_at IS NULL",rusqlite::params![id,now])?;
-    if changed == 1 {
-        let record = records::required(tx, id)?;
-        super::append_metadata_in(tx, &record, "expired", now)?;
+fn append_release_audit(
+    tx: &Transaction<'_>,
+    caller: &SecretCaller,
+    authorized: Option<&ReleaseRecord>,
+    outcome: &str,
+) -> Result<()> {
+    let Some(record) = authorized else {
+        return audit::append_in(tx, caller, None, outcome);
+    };
+    match &record.grant {
+        ReleaseGrant::Thread(thread) => audit::append_in(tx, caller, Some(thread), outcome),
+        ReleaseGrant::Task(task, owner) => {
+            audit::append_task_release_in(tx, caller, task, owner, outcome)
+        }
+        ReleaseGrant::SettingsMove => {
+            let context = &record
+                .version
+                .as_ref()
+                .ok_or(SecretError::Unavailable)?
+                .context;
+            audit::append_successor_release_in(tx, caller, context, outcome)
+        }
     }
-    Ok(())
 }

@@ -550,7 +550,7 @@ fn open_session_with_harness(
     Ok(opened)
 }
 
-/// Open a PTY session and subscribe before waiting for its line editor.
+/// Open a PTY session with its screen stream subscribed from startup.
 ///
 /// Harnesses use this as their shared default. The app also uses it directly
 /// for a human shell, which has no provider to dispatch through.
@@ -568,15 +568,11 @@ fn open_terminal_session_with_ready_wait(
     options: TerminalOpenOptions,
     wait_for_ready: impl FnOnce(&PtySession, Duration) -> bool,
 ) -> Result<OpenedSession, HarnessError> {
-    let session = PtySession::spawn(spec, Some(root), options.size)?
+    let (session, bytes) = PtySession::spawn_with_output(spec, Some(root), options.size)?;
+    let session = session
         .with_session_identity(options.identity)
         .with_activity_locator(options.activity_locator);
-    let output = match session.terminal() {
-        Some(terminal) => {
-            SessionOutput::painting_with_activity(terminal.subscribe(), session.activity())
-        }
-        None => SessionOutput::silent(),
-    };
+    let output = SessionOutput::painting_with_activity(bytes, session.activity());
     if let Some(grace) = options.turn_ready_grace {
         wait_for_ready(&session, grace);
     }

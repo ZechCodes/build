@@ -125,7 +125,7 @@ fn archive_retiring_closed_shell_blocks_until_reaped() {
     let (key, control) = install_shell(&f);
     let retirement = {
         let mut app = f.state.lock().unwrap();
-        app.term_close(&json!({"term_id":key.tab_id})).unwrap();
+        app.close_shell(&key).unwrap();
         app.session_registry.test_retirements().pop().unwrap()
     };
     let generation = f.state.lock().unwrap().session_registry.shell_generation();

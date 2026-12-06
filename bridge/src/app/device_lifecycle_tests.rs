@@ -1384,3 +1384,55 @@ fn secrets_real_settings_write_rehints_refused_read_after_unchanged_membership_s
         .secret_metadata_page("device", "device_user", &query)
         .is_ok());
 }
+
+#[test]
+fn terminal_adoption_projects_the_selected_workspace() {
+    let (root, app, store) = fixture();
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+    let (settled, settlement) = std::sync::mpsc::channel();
+    let (workspace, path) = {
+        let mut app = state.lock().unwrap();
+        let project = app.project_at(0);
+        let workspace = format!("legacy-{}", project.id);
+        let path = project.repo_path.clone();
+        app.mark_device_lifecycle_dirty().unwrap();
+        app.workspaces.remove_staged_adoption(&workspace);
+        app.settle_device_lifecycle();
+        app.publish_snapshot_projection();
+        app.terminal_adoption_observer = Some(Arc::new(move |phase| {
+            if phase == crate::app::device_lifecycle::AdoptionPhase::Settled {
+                settled.send(()).unwrap();
+            }
+        }));
+        (workspace, path)
+    };
+    assert!(row(root.path(), "workspace", &workspace).is_none());
+    let reply = handler.call(
+        crate::execution::CallContext::detached("terminal-adoption"),
+        crate::transport::Frame {
+            session_id: "terminal-adoption".into(),
+            message_id: "list".into(),
+            sender: "client".into(),
+            created_at: String::new(),
+            frame_type: "data".into(),
+            payload: json!({"id":1,"method":"term.list","params":{"workspace_id":workspace}}),
+        },
+    );
+    assert_eq!(reply["result"]["terminals"], json!([]), "{reply}");
+    settlement
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the legacy workspace adoption reconciles after the list answers");
+    assert_eq!(
+        row(root.path(), "workspace", &workspace).unwrap()["root"],
+        json!(path)
+    );
+    assert!(store
+        .writer()
+        .device_registry_generation()
+        .unwrap()
+        .is_none());
+    let app = state.lock().unwrap();
+    assert_eq!(app.active_device_registry_jobs, 0);
+    assert!(!app.device_lifecycle_dirty.get());
+}

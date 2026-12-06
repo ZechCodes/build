@@ -24,13 +24,20 @@ AMENDABLE = {'README.md', 'E2E-MVP.md', 'js/package.json',
              'js/package-lock.json', 'python/pyproject.toml', 'js/test/index.test.js',
              'python/tests/test_device.py'}
 LOCAL_FILES = {'.gitignore', 'UPSTREAM.md', 'js/LICENSE.md',
-               'js/src/build.js', 'js/src/secretsUpload.js',
-               'js/test/secretsUpload.test.js', 'js/testing/secrets-upload.mjs',
+               'js/testing/secrets-upload.mjs',
                'python/LICENSE.md', 'python/MANIFEST.in',
                'js/testing/python.mjs', 'js/test/vectors.test.js',
                'compatibility/test_vectors.py', 'testing/generate_vectors.py',
                'testing/generate_vectors.mjs', 'fixtures/v1.json',
                'fixtures/SHA256SUMS', 'fixtures/README.md'}
+PINNED_LOCAL_FILES = {
+    'js/src/build.js',
+    'js/src/secretEdit.js',
+    'js/src/secretsUpload.js',
+    'js/test/secretsUpload.test.js',
+    'js/testing/secret-edit-context.json',
+    'js/testing/secret-edit.mjs',
+}
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -119,7 +126,13 @@ def manifest(root):
     for path, source, current in rows:
         if path not in AMENDABLE and source != current:
             raise ValueError(f'immutable source amendment: {path}')
-    return rows
+    # A fresh import has only upstream rows. The maintained tree pins the
+    # Build-owned edit codec in a separate table with no upstream digests.
+    local_rows = re.findall(r'^\| `([^`]+)` \| `([0-9a-f]{64})` \|$',
+                            text, re.MULTILINE)
+    if local_rows and sorted(path for path, _ in local_rows) != sorted(PINNED_LOCAL_FILES):
+        raise ValueError('Build-owned file allowlist mismatch')
+    return rows, local_rows
 
 
 def regular_bytes(path):
@@ -139,16 +152,18 @@ def source_files(root):
 
 
 def check_import(root, upstream=None):
-    rows = manifest(root)
-    for path, _, current in rows:
+    rows, local_rows = manifest(root)
+    current_rows = [(path, current) for path, _, current in rows] + local_rows
+    for path, current in current_rows:
         if digest(regular_bytes(root / 'transport' / path)) != current:
             raise ValueError(f'digest mismatch: {path}')
+    allowed = LOCAL_FILES | {path for path, _ in current_rows}
     for path in source_files(root):
         relative = path.relative_to(root / 'transport').as_posix()
         if path.is_symlink():
             raise ValueError(f'symlink: {relative}')
         if path.is_file() and '__pycache__' not in path.parts:
-            if relative not in IMPORT_PATHS and relative not in LOCAL_FILES and not relative.startswith('tests/'):
+            if relative not in allowed and not relative.startswith('tests/'):
                 raise ValueError(f'unexpected file: {relative}')
     if upstream:
         blobs, excluded = pinned_blobs(upstream)
@@ -159,6 +174,8 @@ def check_import(root, upstream=None):
                 raise ValueError(f'pinned source bytes mismatch: {path}')
         print(f'compared {len(rows)} original digests and immutable bytes; {len(excluded)} exclusions')
     print(f'checked {len(rows)} imported file digests at {SOURCE_COMMIT}')
+    if local_rows:
+        print(f'checked {len(local_rows)} Build-owned file digests')
 
 
 def main():

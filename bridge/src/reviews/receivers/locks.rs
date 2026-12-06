@@ -4,6 +4,9 @@ use super::write_owned_json;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const RECOVERY_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecoveryWait {
@@ -114,10 +117,8 @@ impl Drop for OwnedGitFileLock {
         let recovery =
             RecoveryDirectoryLock::acquire_with_wait(&self.owner.git_directory, self.recovery_wait);
         let Ok(_recovery_lock) = recovery else {
-            if self.recovery_wait == RecoveryWait::TryOnly {
-                if let Err(error) = self.defer_cleanup() {
-                    eprintln!("review maintenance: retain Git lock until restart; could not record released ownership: {error}");
-                }
+            if let Err(error) = self.defer_cleanup() {
+                eprintln!("retain review Git lock until restart; could not record released ownership: {error}");
             }
             return;
         };
@@ -470,8 +471,12 @@ impl Drop for RecoveryDirectoryLock {
 
 impl RecoveryDirectoryLock {
     fn acquire(directory: &Path) -> Result<Self, String> {
+        Self::acquire_for(directory, RECOVERY_LOCK_TIMEOUT)
+    }
+
+    fn acquire_for(directory: &Path, budget: Duration) -> Result<Self, String> {
         let file = File::open(directory).map_err(|error| error.to_string())?;
-        lock_recovery_directory(&file)?;
+        lock_recovery_directory(&file, budget)?;
         Ok(Self { _directory: file })
     }
 
@@ -479,48 +484,36 @@ impl RecoveryDirectoryLock {
         if wait == RecoveryWait::Wait {
             return Self::acquire(directory);
         }
-        let file = File::open(directory).map_err(|error| error.to_string())?;
-        try_lock_recovery_directory(&file)?;
-        Ok(Self { _directory: file })
+        Self::acquire_for(directory, Duration::ZERO)
     }
 }
 
-fn lock_recovery_directory(file: &File) -> Result<(), String> {
+fn lock_recovery_directory(file: &File, budget: Duration) -> Result<(), String> {
     #[cfg(unix)]
     {
-        use std::os::fd::AsRawFd;
+        let deadline = Instant::now() + budget;
         loop {
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-                return Ok(());
+            let contention = match file.try_lock() {
+                Ok(()) => return Ok(()),
+                Err(std::fs::TryLockError::Error(error))
+                    if error.kind() != std::io::ErrorKind::Interrupted =>
+                {
+                    return Err(error.to_string());
+                }
+                Err(contention) => contention,
+            };
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "busy: timed out waiting for review Git recovery directory: {contention}"
+                ));
             }
-            let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::Interrupted {
-                return Err(error.to_string());
-            }
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
         }
     }
     #[cfg(not(unix))]
     {
-        let _ = file;
-        Err("owned Git locks require directory locking on this platform".into())
-    }
-}
-
-fn try_lock_recovery_directory(file: &File) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(());
-        }
-        Err(format!(
-            "busy: review maintenance Git recovery directory: {}",
-            std::io::Error::last_os_error()
-        ))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = file;
+        let _ = (file, budget);
         Err("owned Git locks require directory locking on this platform".into())
     }
 }

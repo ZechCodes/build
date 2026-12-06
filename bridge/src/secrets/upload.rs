@@ -1,11 +1,21 @@
-//! Sealed upload opening is the only browser-upload consumer of the device key.
+//! Open browser secret envelopes with the device key.
 //! Values and keys have no Debug or Serialize implementation.
-use super::{GrantScope, Result, SecretContext, SecretError, SecretValue, StageContext};
+use super::model::validate_uuid;
+use super::{
+    GrantScope, Result, SecretContext, SecretError, SecretStage, SecretValue, StageContext,
+};
 use base64::{engine::general_purpose::STANDARD_NO_PAD as BASE64, Engine};
 use dryoc::classic::crypto_box::crypto_box_seal_open;
 use dryoc::classic::crypto_core::crypto_scalarmult_base;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
+
+mod edit;
+pub use edit::{
+    EditContext, EditDestination, EditExpiry, EditSelector, EditValueMode, MAX_EDIT_REQUEST_BYTES,
+};
+
+pub(crate) use edit::validate_edit_integer;
 
 pub const PADDED_BYTES: usize = 32 * 1024;
 pub const MAX_CREATE_REQUEST_BYTES: usize = 64 * 1024;
@@ -17,33 +27,30 @@ const VERSION: u32 = 1;
 /// Metadata authenticated inside the seal and compared with authorized input.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct UploadContext {
+pub struct UploadContext<S = StageContext> {
     pub device_id: String,
     pub creator: String,
     pub request_id: String,
     pub name: String,
     pub ttl_seconds: Option<i64>,
     pub grant: GrantScope,
-    pub stage: StageContext,
+    pub stage: S,
 }
 
-impl UploadContext {
+impl<S: SecretStage> UploadContext<S> {
     pub fn validate(&self) -> Result<()> {
-        let uuid = uuid::Uuid::parse_str(&self.request_id).map_err(|_| SecretError::Invalid)?;
-        if uuid.hyphenated().to_string() != self.request_id || !valid_name(&self.name) {
+        validate_uuid(&self.request_id)?;
+        if !valid_name(&self.name) {
             return Err(SecretError::Invalid);
         }
-        if self
-            .ttl_seconds
-            .is_some_and(|ttl| !(60..=2_592_000).contains(&ttl))
-        {
-            return Err(SecretError::Invalid);
+        if let Some(ttl) = self.ttl_seconds {
+            validate_upload_ttl(ttl)?;
         }
         self.secret_context(format!("sec_{}", uuid::Uuid::nil()))
             .validate()
     }
 
-    pub fn secret_context(&self, id: String) -> SecretContext {
+    pub fn secret_context(&self, id: String) -> SecretContext<S> {
         SecretContext {
             id,
             device_id: self.device_id.clone(),
@@ -53,6 +60,14 @@ impl UploadContext {
             grant: self.grant.clone(),
             stage: self.stage.clone(),
         }
+    }
+}
+
+pub(crate) fn validate_upload_ttl(seconds: i64) -> Result<()> {
+    if (60..=2_592_000).contains(&seconds) {
+        Ok(())
+    } else {
+        Err(SecretError::Invalid)
     }
 }
 
@@ -68,8 +83,8 @@ fn valid_name(name: &str) -> bool {
 }
 
 /// Injected at startup; application state never receives raw transport keys.
-pub trait UploadOpener: Send + Sync {
-    fn open(&self, sealed_payload: &str, expected: &UploadContext) -> Result<SecretValue>;
+pub trait UploadOpener<S = StageContext>: Send + Sync {
+    fn open(&self, sealed_payload: &str, expected: &UploadContext<S>) -> Result<SecretValue>;
 }
 
 pub struct SealedUploadOpener {
@@ -93,11 +108,8 @@ impl SealedUploadOpener {
         crypto_scalarmult_base(&mut public, &private);
         Ok(Self { private, public })
     }
-}
 
-impl UploadOpener for SealedUploadOpener {
-    fn open(&self, sealed_payload: &str, expected: &UploadContext) -> Result<SecretValue> {
-        expected.validate()?;
+    fn open_frame(&self, sealed_payload: &str) -> Result<Zeroizing<Vec<u8>>> {
         if sealed_payload.len() != ENCODED_BYTES {
             return Err(SecretError::Invalid);
         }
@@ -110,16 +122,30 @@ impl UploadOpener for SealedUploadOpener {
         let mut plaintext = Zeroizing::new(vec![0; PADDED_BYTES]);
         crypto_box_seal_open(&mut plaintext, &ciphertext, &self.public, &self.private)
             .map_err(|_| SecretError::Invalid)?;
-        open_padded(&plaintext, expected)
+        Ok(plaintext)
+    }
+}
+
+impl<S: SecretStage> UploadOpener<S> for SealedUploadOpener {
+    fn open(&self, sealed_payload: &str, expected: &UploadContext<S>) -> Result<SecretValue> {
+        expected.validate()?;
+        let plaintext = self.open_frame(sealed_payload)?;
+        let envelope: UploadEnvelope<S> =
+            serde_json::from_slice(frame_json(&plaintext)?).map_err(|_| SecretError::Invalid)?;
+        if envelope.domain != DOMAIN || envelope.version != VERSION || &envelope.context != expected
+        {
+            return Err(SecretError::Invalid);
+        }
+        decode_value(&envelope.value_b64.0)
     }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct UploadEnvelope {
+struct UploadEnvelope<S> {
     domain: String,
     version: u32,
-    context: UploadContext,
+    context: UploadContext<S>,
     value_b64: UploadValue,
 }
 
@@ -133,7 +159,7 @@ impl Drop for UploadValue {
     }
 }
 
-fn open_padded(plaintext: &[u8], expected: &UploadContext) -> Result<SecretValue> {
+fn frame_json(plaintext: &[u8]) -> Result<&[u8]> {
     let encoded_len = u32::from_be_bytes(plaintext[..4].try_into().unwrap()) as usize;
     if encoded_len == 0 || encoded_len > PADDED_BYTES - 4 {
         return Err(SecretError::Invalid);
@@ -142,23 +168,21 @@ fn open_padded(plaintext: &[u8], expected: &UploadContext) -> Result<SecretValue
     if plaintext[end..].iter().any(|byte| *byte != 0) {
         return Err(SecretError::Invalid);
     }
-    let envelope: UploadEnvelope =
-        serde_json::from_slice(&plaintext[4..end]).map_err(|_| SecretError::Invalid)?;
-    if envelope.domain != DOMAIN || envelope.version != VERSION || &envelope.context != expected {
+    Ok(&plaintext[4..end])
+}
+
+fn decode_value(value_b64: &str) -> Result<SecretValue> {
+    if value_b64.len() > (super::MAX_VALUE_BYTES * 4).div_ceil(3) {
         return Err(SecretError::Invalid);
     }
-    if envelope.value_b64.0.len() > (super::MAX_VALUE_BYTES * 4).div_ceil(3) {
-        return Err(SecretError::Invalid);
-    }
-    let decoded = Zeroizing::new(
-        BASE64
-            .decode(&envelope.value_b64.0)
-            .map_err(|_| SecretError::Invalid)?,
-    );
+    let mut decoded = Zeroizing::new(Vec::new());
+    BASE64
+        .decode_vec(value_b64, &mut decoded)
+        .map_err(|_| SecretError::Invalid)?;
     if decoded.is_empty() || std::str::from_utf8(&decoded).is_err() {
         return Err(SecretError::Invalid);
     }
-    SecretValue::new(decoded.to_vec())
+    SecretValue::new(std::mem::take(&mut *decoded))
 }
 
 #[cfg(test)]

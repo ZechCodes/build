@@ -330,6 +330,7 @@ impl ReadService {
             "tasks.list" => context.tasks.tasks_list(read, params),
             "tasks.filterChoices" => context.tasks.tasks_filter_choices(read, params),
             "tasks.get" => context.tasks.tasks_get(read, params),
+            "tasks.secretDetail" => context.tasks.tasks_secret_detail(read, params),
             "tasks.waiting_on.blocks" => context.tasks.tasks_waiting_on_blocks(read, params),
             _ => return Err(ApiError::unknown_method(method)),
         }
@@ -495,11 +496,25 @@ fn removed_sync_error(error: crate::store::sync::SyncError, missing: &str) -> Ap
 }
 
 impl ReadContext {
+    pub(in crate::app) fn secret_stage_project_key(
+        &self,
+        caller: &crate::secrets::SecretCaller,
+    ) -> Option<&str> {
+        if !self.validates_secret_caller(caller) {
+            return None;
+        }
+        self.tasks.secret_stage_project_key(&caller.project_id)
+    }
+
     pub(in crate::app) fn validates_secret_caller(
         &self,
         caller: &crate::secrets::SecretCaller,
     ) -> bool {
-        if self.deleting_project {
+        if self.deleting_project
+            || self.deletion_addresses.contains(&caller.project_id)
+            || self.deletion_addresses.contains(&caller.owner_id)
+            || self.deletion_addresses.contains(&caller.canonical_owner_id)
+        {
             return false;
         }
         let address = IssuedCodingAddress {

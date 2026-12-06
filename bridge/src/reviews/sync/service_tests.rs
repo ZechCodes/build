@@ -6,6 +6,7 @@ use tokio::sync::mpsc;
 
 struct Running {
     alive: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
     handle: Option<ReviewSyncHandle>,
     invalidations: mpsc::UnboundedReceiver<SyncResult>,
 }
@@ -13,16 +14,22 @@ impl Running {
     fn start(fixture: &Fixture) -> Self {
         let alive = Arc::new(AtomicBool::new(true));
         let living = alive.clone();
+        let paused = Arc::new(AtomicBool::new(false));
+        let admission_paused = paused.clone();
         let (sender, invalidations) = mpsc::unbounded_channel();
-        let handle = spawn(
+        let handle = spawn_admitted(
             fixture.store.clone(),
             Arc::new(move || living.load(Ordering::Acquire)),
             Arc::new(move |result| {
                 let _ = sender.send(result);
             }),
+            Arc::new(move |_| {
+                (!admission_paused.load(Ordering::Acquire)).then(|| Box::new(()) as Box<dyn Send>)
+            }),
         );
         Self {
             alive,
+            paused,
             handle: Some(handle),
             invalidations,
         }
@@ -84,22 +91,11 @@ async fn review(fixture: &Fixture) -> Review {
 }
 async fn push(fixture: Fixture, names: &'static [&'static str]) -> (Fixture, String) {
     tokio::task::spawn_blocking(move || {
-        // Keep this fixture's reconciliation pending until the whole batch lands,
-        // even when loaded test runners take longer than the debounce interval.
-        let capture = (names.len() > 1).then(|| {
-            super::reconcile::recovery::CaptureJournal::acquire_with_wait(
-                fixture.task_id(),
-                &fixture.opened.review.bindings,
-                Duration::from_secs(2),
-            )
-            .unwrap()
-        });
         let mut head = String::new();
         for name in names {
             head = fixture.commit(name);
             fixture.push();
         }
-        drop(capture);
         (fixture, head)
     })
     .await
@@ -134,7 +130,17 @@ async fn terminal_pushes_publish_while_alive_and_a_burst_collapses_to_the_latest
         Some(head.as_str())
     );
 
+    // Keep admissions queued until both pushes land. Let any turn already
+    // in flight finish before the first push changes the receiver.
+    running.paused.store(true, Ordering::Release);
+    tokio::time::timeout(
+        Duration::from_secs(8),
+        running.handle.as_mut().unwrap().wait_for_completed_turn(),
+    )
+    .await
+    .expect("review sync completes a turn with admission paused");
     let (fixture, latest) = push(fixture, &["burst-first.txt", "burst-latest.txt"]).await;
+    running.paused.store(false, Ordering::Release);
     let saved = running.published(&fixture, &latest).await;
     assert_eq!(
         saved.snapshots.len(),

@@ -344,13 +344,10 @@ describe("a project on a machine that is away", () => {
     expect(projectHeadHtml(block({ offline: true }))).toContain("Offline");
   });
 
-  // A machine the account's device list has never heard of can answer for
-  // nothing, so a project on it is offline by the same rule.
-  it("counts a machine the device list does not name as offline", () => {
+  it("marks a project offline only when the device is listed offline", () => {
     const projects = [on("dev-9", { id: "p1", name: "relaydb" })];
     const tags = deviceTags(projects, devices, new Set());
-    expect(tags.get("dev-9/p1")).toEqual({ clash: false, deviceName: null, offline: true });
-    // …and a machine the list DOES name is offline only while it says so.
+    expect(tags.get("dev-9/p1")).toEqual({ clash: false, deviceName: null, offline: false });
     const here = [on("dev-1", { id: "p1", name: "relaydb" })];
     expect(deviceTags(here, devices, new Set()).get("dev-1/p1").offline).toBe(false);
     expect(deviceTags(here, devices, new Set(["dev-1"])).get("dev-1/p1").offline).toBe(true);

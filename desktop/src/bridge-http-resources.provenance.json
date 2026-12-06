@@ -1,11 +1,12 @@
 {
-  "sourceTask": 1131,
+  "sourceTask": 1325,
+  "sourceCommit": "04d827bff0ec01ccdcc630ebf37043451069bf0c",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "df5b5a9ddc618a64b03aa7af84336e04cddccae9108f70760a3f197e74eee05c",
+  "sha256": "a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3",
   "predecessor": {
-    "sourceTask": 913,
-    "sourceCommit": "ac7be8780336698dae39bf7fe58272ee60bd595e",
-    "sha256": "bf75fca58d9ea75db89092d65621d99ca422bda7b164dfcabb3c40a1c713cd97"
+    "sourceTask": 1286,
+    "sourceCommit": "87317b8a0f5f7fc582d57581312d2e64dc98a74b",
+    "sha256": "d7559397ea11269248becadcdf6d08f5d73a098786fea39e3a9e304bb5414b83"
   },
-  "scope": "#1131 synchronizes the desktop package with the generated 172-operation resource manifest. Terminal WSS remains a separately gated lifecycle contract."
+  "scope": "#1325 packages the 173-operation manifest with the management audit and revoke contract declarations."
 }

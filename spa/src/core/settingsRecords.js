@@ -1,3 +1,4 @@
+import { pullDeviceProjection } from "./scopedDeviceReads.js";
 import { pushFence, pushedSince } from "./pushFence.js";
 import { captureCachedRecord, mergeCachedRecordsTogether, readCached, recordWriteOf, subscribeCache, writeCached } from "./localCache.js";
 
@@ -105,4 +106,13 @@ export function watchSettingsRecord(address, paint, { owner } = {}) {
     },
     dispose,
   };
+}
+
+export function pullProjectSettings(projectId, { callRpc, deviceId, record }) {
+  return pullDeviceProjection(deviceId, record, async () => {
+    const listed = await callRpc("project.list");
+    const project = (listed.projects || []).find(candidate => candidate.project_id === projectId);
+    if (!project) throw new Error("This project is no longer registered on this device.");
+    return project;
+  });
 }

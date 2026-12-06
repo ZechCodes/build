@@ -22,6 +22,7 @@ use crate::reclaim::containment::WorkspaceBoundary;
 use crate::tracker::{Actor, TaskEventKind};
 use crate::workspace::{Workspace, WorkspaceStatus};
 use serde_json::{json, Value};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// What the drain removes, resolved before the mutex was released: the
@@ -71,6 +72,13 @@ pub(super) struct Reclaiming {
     pub(super) branches: Vec<BranchDeletion>,
 }
 
+struct CheckoutRegistration<'a> {
+    source: &'a Path,
+    path: &'a Path,
+    name: String,
+    repository: git2::Repository,
+}
+
 impl DeferredGitWork for DeleteWorkspaceFiles {
     fn run(&self, _: &Value) -> Result<Value, String> {
         self.boundary.validate_removal().map_err(|error| {
@@ -102,33 +110,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
                 self.root.display()
             )
         })?;
-        // Capture the registered names while the workspace manifest still
-        // exists: managed mounts include the workspace name in that key.
-        let mut registrations = Vec::new();
-        for (source, path) in &self.checkouts {
-            self.boundary.validate_removal().map_err(|error| {
-                format!(
-                    "Workspace cleanup refused at {}: {error}. Retry the deletion",
-                    self.root.display()
-                )
-            })?;
-            let name = crate::isolation::checkout_name(path)
-                .ok_or_else(|| "Workspace checkout has no registered name".to_string())?;
-            registrations.push((source.clone(), path.clone(), name));
-        }
-        // A missing source would make registration cleanup impossible after
-        // the files were gone, so open each source before the pinned removal.
-        let repositories = registrations
-            .iter()
-            .map(|(source, _, _)| {
-                git2::Repository::open(source).map_err(|error| {
-                    format!(
-                        "Workspace cleanup cannot open source {}: {error}. Retry the deletion",
-                        source.display()
-                    )
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let registrations = self.checkout_registrations()?;
         let guard = self.boundary.validate_removal().map_err(|error| {
             format!(
                 "Workspace cleanup refused at {}: {error}. Retry the deletion",
@@ -151,8 +133,9 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         // The working trees are already gone through pinned descriptors. Let
         // libgit2 remove only its own administrative files, then ask Rift to
         // collect records whose directories have disappeared.
-        for ((_, path, name), repo) in registrations.iter().zip(&repositories) {
-            match repo.find_worktree(name) {
+        for registration in &registrations {
+            let path = registration.path;
+            match registration.repository.find_worktree(&registration.name) {
                 Ok(worktree) => {
                     let mut options = git2::WorktreePruneOptions::new();
                     options.valid(true).working_tree(false);
@@ -172,10 +155,14 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
                 }
             }
         }
-        for (source, path) in &self.checkouts {
-            crate::worktree::WorktreeManager::new(source, path.parent().unwrap_or(path))
-                .with_rift_registry_root(&self.rift_root)
-                .prune();
+        for registration in &registrations {
+            let path = registration.path;
+            crate::worktree::WorktreeManager::new(
+                registration.source,
+                path.parent().unwrap_or(path),
+            )
+            .with_rift_registry_root(&self.rift_root)
+            .prune();
         }
         guard.finish_remove_workspace(&budget).map_err(|error| {
             format!(
@@ -227,6 +214,32 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
 }
 
 impl DeleteWorkspaceFiles {
+    /// Open sources before removing any files. Managed mounts include the
+    /// workspace name in their registered key, so read it with the manifest
+    /// still present.
+    fn checkout_registrations(&self) -> Result<Vec<CheckoutRegistration<'_>>, String> {
+        let mut registrations = Vec::new();
+        for (source, path) in &self.checkouts {
+            self.boundary.validate_removal().map_err(|error| {
+                format!(
+                    "Workspace cleanup refused at {}: {error}. Retry the deletion",
+                    self.root.display()
+                )
+            })?;
+            let name = crate::isolation::checkout_name(path)
+                .ok_or_else(|| "Workspace checkout has no registered name".to_string())?;
+            if let Some(repository) = open_checkout_source(source)? {
+                registrations.push(CheckoutRegistration {
+                    source,
+                    path,
+                    name,
+                    repository,
+                });
+            }
+        }
+        Ok(registrations)
+    }
+
     /// The files are gone: take the branches the removal was asked to, and
     /// answer. Done says how its branch went beside the record of what it
     /// finished; a reclaim answers as a delete does, with what became of each
@@ -252,6 +265,27 @@ impl DeleteWorkspaceFiles {
             _ => json!({ "workspace_id": self.workspace_id, "deleted": true }),
         }
     }
+}
+
+fn open_checkout_source(source: &Path) -> Result<Option<git2::Repository>, String> {
+    // The filesystem distinguishes a vanished source from an existing
+    // directory whose Git metadata libgit2 may also report as NotFound.
+    let repository = match std::fs::metadata(source) {
+        Ok(metadata) if metadata.is_dir() => {
+            git2::Repository::open(source).map_err(|error| error.to_string())
+        }
+        Ok(_) => return Ok(None),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None);
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    repository.map(Some).map_err(|error| {
+        format!(
+            "Workspace cleanup cannot open source {}: {error}. Retry the deletion",
+            source.display()
+        )
+    })
 }
 
 /// Delete the branches a Done was asked to take, now the checkouts holding

@@ -17,7 +17,7 @@ afterEach(() => { editor?.dispose(); vi.unstubAllGlobals(); });
 it("retires only body observation proof on both optimistic checklist mutation and rollback", async () => {
   const tracker = await import("../src/core/trackerCache.js");
   const { writeCached } = await import("../src/core/localCache.js");
-  const { createTaskChecklist } = await import("../src/core/taskChecklist.js");
+  const { createTaskBodyWrites } = await import("../src/core/taskBodyWrites.js");
   const { rememberTaskChecklistSupport } = await import("../src/core/taskChecklistSupport.js");
   const metadata = { header: { read_order: 3, updated_at }, body: { read_order: 3, updated_at } };
   // Persisted component metadata is fixture input here; this test checks its
@@ -28,7 +28,7 @@ it("retires only body observation proof on both optimistic checklist mutation an
   let reject;
   const call = vi.fn(() => new Promise((_yes, no) => { reject = no; }));
   const refresh = vi.fn();
-  editor = createTaskChecklist({ deviceId, projectId, taskId, call, refresh, onPending: vi.fn(), onFailure: vi.fn() });
+  editor = createTaskBodyWrites({ deviceId, projectId, taskId, call, refresh, onPending: vi.fn(), onFailure: vi.fn() });
   const saving = editor.press(0, true, source);
   await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
   const optimistic = (await tracker.readTaskRecord(deviceId, projectId, taskId)).task;
@@ -49,7 +49,7 @@ it("keeps a scope action captured before optimistic checklist mutation and rollb
   const { writeCached } = await import("../src/core/localCache.js");
   const { captureTaskContentRead } = await import("../src/core/taskContentAuthority.js");
   const { cacheTaskWaitingOnResponse } = await import("../src/core/taskWaitingOnCache.js");
-  const { createTaskChecklist } = await import("../src/core/taskChecklist.js");
+  const { createTaskBodyWrites } = await import("../src/core/taskBodyWrites.js");
   const { rememberTaskChecklistSupport } = await import("../src/core/taskChecklistSupport.js");
   const held = { id: taskId, project_id: projectId, number: 42, title: "Held title", body: source,
     watched: false, state: "open", status: "ready", updated_at };
@@ -58,7 +58,7 @@ it("keeps a scope action captured before optimistic checklist mutation and rollb
   const contentRead = await captureTaskContentRead({ deviceId, projectId });
   let reject;
   const call = vi.fn(() => new Promise((_yes, no) => { reject = no; }));
-  editor = createTaskChecklist({ deviceId, projectId, taskId, call, refresh: vi.fn(), onPending: vi.fn(), onFailure: vi.fn() });
+  editor = createTaskBodyWrites({ deviceId, projectId, taskId, call, refresh: vi.fn(), onPending: vi.fn(), onFailure: vi.fn() });
   const saving = editor.press(0, true, source);
   await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
   reject(new Error("Refused"));

@@ -407,3 +407,20 @@ it.each([
   await publish(writer, [{ kind: "task", key: "task-1", revision: "1", row: task("task-1") }], { snapshot: true });
   expect(await raw({ deviceId, entityId: projectId, kind: "tracker-tasks" })).toBeUndefined();
 });
+
+it("publishes progress-only rows without changing the task body refresh identity", async () => {
+  const writer = create();
+  const id = "task-1";
+  const address = summaries.summaryAddress(place, id);
+  const dependents = (blocked) => ({ dependents: { done: 0, total: 1, states: [{ status: "open", blocked }] } });
+  const row = (blocked) => task(id, { progress: dependents(blocked) });
+  await publish(writer, [record(id, "1", { row: row("other") })], { snapshot: true });
+  const before = (await raw(address)).task;
+  await publish(writer, [record(id, "2", { row: row("this") })], { expectedCursor: "opaque-cursor" });
+  const after = (await raw(address)).task;
+  expect(after.progress).toEqual(dependents("this"));
+  expect(after.__task_content_cache.identities.header).toBe(before.__task_content_cache.identities.header);
+
+  await publish(writer, [record(id, "3", { row: task(id) })], { expectedCursor: "opaque-cursor" });
+  expect((await raw(address)).task).not.toHaveProperty("progress");
+});

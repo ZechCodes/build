@@ -15,7 +15,7 @@ import { networkOptions } from "../src/bridge-http-network.mjs";
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 const expectedHash =
-  "df5b5a9ddc618a64b03aa7af84336e04cddccae9108f70760a3f197e74eee05c";
+  "a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -32,22 +32,26 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
   );
   assert.equal(
     provenance.predecessor.sourceCommit,
-    "ac7be8780336698dae39bf7fe58272ee60bd595e",
+    "87317b8a0f5f7fc582d57581312d2e64dc98a74b",
   );
   assert.equal(
     provenance.predecessor.sha256,
-    "bf75fca58d9ea75db89092d65621d99ca422bda7b164dfcabb3c40a1c713cd97",
+    "d7559397ea11269248becadcdf6d08f5d73a098786fea39e3a9e304bb5414b83",
   );
-  assert.equal(provenance.sourceTask, 1131);
+  assert.equal(provenance.sourceTask, 1325);
+  assert.equal(
+    provenance.sourceCommit,
+    "04d827bff0ec01ccdcc630ebf37043451069bf0c",
+  );
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
-  assert.equal(provenance.predecessor.sourceTask, 913);
+  assert.equal(provenance.predecessor.sourceTask, 1286);
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 172 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 173 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 172);
+  assert.equal(m.operations.length, 173);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -97,6 +101,20 @@ test("all 172 generated operations preserve method, path, body, event and byte-l
       }),
     { code: "incompatible_transport" },
   );
+});
+
+test("legacy and read-only task secret openings keep baseline operations mandatory", () => {
+  const current = manifest();
+  assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
+  const legacyIds = current.transport.operation_ids.filter((id) => id !== "tasks_secretDetail");
+  assert.equal(legacyIds.length, 172);
+  const legacyTransport = { ...current.transport, operation_ids: legacyIds };
+  const legacy = { ...current, operations: current.operations.filter((op) => op.operationId !== "tasks_secretDetail") };
+  assert.doesNotThrow(() => compatibleTransport(current, legacyTransport));
+  assert.doesNotThrow(() => compatibleTransport(legacy, current.transport));
+  assert.throws(() => compatibleTransport(current, {
+    ...current.transport, operation_ids: current.transport.operation_ids.filter((id) => id !== "tasks_get"),
+  }), { code: "incompatible_transport" });
 });
 
 test("reviewed upload exceptions and stream requirements remain exact", () => {

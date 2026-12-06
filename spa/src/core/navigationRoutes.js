@@ -4,7 +4,9 @@
 import { routeProjectKey, routeWorkspaceKey } from "./deviceKey.js";
 import { projectRoute } from "./projectModel.js";
 import { projectReturnRoute } from "./projectRailState.js";
-import { hashFromRoute } from "./router.js";
+import { hashFromRoute, routeFromHash } from "./router.js";
+import { isProjectSettings } from "./projectSettingsRoute.js";
+import { projectSettingsOrigin } from "./projectSettingsHistory.js";
 
 const PROJECT_HOSTS = new Set(["project", "trackerTask"]);
 
@@ -35,10 +37,17 @@ export async function projectReturnTarget(project, { route = {}, currentHash = n
   const target = projectRoute(project);
   const key = routeProjectKey(route);
   if (route.name === "project" && key && key === routeProjectKey(target)) {
-    return { current: true, route, hash: currentHash ?? hashFromRoute(route) };
+    const standing = standingProjectReturn(route, currentHash);
+    if (standing) return standing;
   }
   const returned = await projectReturnRoute(project);
   return { current: false, route: returned, hash: hashFromRoute(returned) };
+}
+
+function standingProjectReturn(route, currentHash) {
+  if (!isProjectSettings(route)) return { current: true, route, hash: currentHash ?? hashFromRoute(route) };
+  const origin = projectSettingsOrigin();
+  return origin === null ? null : { current: false, route: routeFromHash(origin), hash: origin || "#/inbox" };
 }
 
 /** Picker rows advertise returnToProject only in the local sibling list.

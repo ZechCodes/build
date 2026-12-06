@@ -12,7 +12,7 @@ const COMMIT = "d".repeat(40);
 
 async function mountProject(page, basePath, options = {}) {
   page.setDefaultTimeout(5000);
-  await mountLayout(page, `${SHELL_HTML}<aside id="agent-rail">Kept project chat</aside><div id="console">Kept console</div>`, { basePath, styles: SHELL_STYLES });
+  await mountLayout(page, `${SHELL_HTML}<aside id="agent-rail">Kept project chat</aside><div id="console-region">Kept console</div>`, { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, {
     app: "src/app.js", project: "src/views/projectView.js", contexts: "src/core/deviceContexts.js",
     cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", adapter: "src/core/bridgeApi/v1/index.js",
@@ -21,7 +21,7 @@ async function mountProject(page, basePath, options = {}) {
   await page.evaluate(seedProject, { theme: "dark", sourceId: "code", supported: true, greeting: true, patch: PATCH, ...options });
 }
 
-async function seedProject({ theme, sourceId, supported, greeting, commit, patch, lateProject, removedSource }) {
+async function seedProject({ theme, sourceId, supported, greeting, commit, patch, lateProject, removedSource, renderWithContext }) {
   document.documentElement.dataset.theme = theme;
   document.head.insertAdjacentHTML("afterbegin", '<meta name="viewport" content="width=device-width, initial-scale=1">');
   const { app, project, contexts, cache, feed, adapter, support, filesSupport, directory, changes } = window.__layoutModules;
@@ -69,9 +69,18 @@ async function seedProject({ theme, sourceId, supported, greeting, commit, patch
     await cache.writeCached({ deviceId, entityId, kind: "log" }, { commits: [history] });
   }
   await feed.startFeed();
-  await project.renderProject();
+  if (renderWithContext) {
+    window.history.replaceState(null, "", `#/device/${deviceId}/project/p/changes?commit=${commit}&source=${sourceId}&anchor=held`);
+    app.App.viewingContext.setEnabled(true);
+    app.App.viewingContext.set({ kind: "commit", sha: commit });
+    window.__contextChanges = [];
+    app.App.viewingContext.subscribe(snapshot => window.__contextChanges.push(snapshot ?? null));
+    await app.render();
+  } else {
+    await project.renderProject();
+  }
   window.__chat = document.querySelector("#agent-rail");
-  window.__console = document.querySelector("#console");
+  window.__console = document.querySelector("#console-region");
 }
 
 it("opens a source-qualified commit deep link and carries its diff location to Files", async () => {
@@ -84,7 +93,22 @@ it("opens a source-qualified commit deep link and carries its diff location to F
     await page.waitForFunction(() => document.querySelector(".fpdoc")?.textContent.includes("shared source wording"));
     expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({ tab: "files", sourceId: "docs", file: "README.md", line: 7 });
     expect(await page.evaluate(() => location.hash)).toContain("/files?source=docs&path=README.md&line=7");
-    expect(await page.evaluate(() => document.querySelector("#agent-rail") === window.__chat && document.querySelector("#console") === window.__console)).toBe(true);
+    expect(await page.evaluate(() => document.querySelector("#agent-rail") === window.__chat && document.querySelector("#console-region") === window.__console)).toBe(true);
+  });
+}, 60_000);
+
+it("keeps agent viewing context when Changes opens a commit held in the log", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProject(page, basePath, { sourceId: "docs", commit: COMMIT, renderWithContext: true });
+    await page.locator(`[data-surface="docs"] .commitheader[data-hash="${COMMIT}"]`).waitFor();
+    const { hash, context, changes } = await page.evaluate(() => ({
+      hash: location.hash,
+      context: window.__layoutModules.app.App.viewingContext.snapshot(),
+      changes: window.__contextChanges,
+    }));
+    expect(hash).toBe(`#/device/project-changes-device/project/p/changes?commit=${COMMIT}&source=docs&anchor=held`);
+    expect(context).toMatchObject({ items: [{ kind: "commit", sha: COMMIT }] });
+    expect(changes).toEqual([]);
   });
 }, 60_000);
 

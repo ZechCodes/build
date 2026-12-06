@@ -77,6 +77,10 @@ impl AppState {
 }
 
 impl TaskReadContext {
+    pub(in crate::app) fn secret_stage_project_key(&self, project: &str) -> Option<&str> {
+        self.project_paths.get(project).map(String::as_str)
+    }
+
     pub(in crate::app) fn sync_scope(
         &self,
         source: &impl TaskReadSource,
@@ -238,7 +242,9 @@ impl TaskReadContext {
             require_str(params, "project_id")?
         } else {
             let id = require_str(params, "task_id")?;
-            if method == "tasks.get" && super::bounded_detail::requested(params)? {
+            if method == "tasks.secretDetail"
+                || method == "tasks.get" && super::bounded_detail::requested(params)?
+            {
                 let (path, _) = source
                     .task_project_authority(&id)
                     .stored()?
@@ -399,7 +405,7 @@ impl TaskReadContext {
         params: &Value,
     ) -> Result<Value, String> {
         if super::bounded_detail::requested(params)? {
-            return self.tasks_get_paged(source, params);
+            return self.tasks_get_paged(source, params, false);
         }
         let task_id = require_str(params, "task_id")?;
         let (project, task) = self.tracker_task(source, &task_id)?;
@@ -521,8 +527,8 @@ pub(super) fn extend_task_summary(
     extend_assignment(source, &task.id, row)
 }
 
-/// The child counts and, on detail, the same-project parent digest (Tasks
-/// Spec §3.7).
+/// The relationship progress, child counts and, on detail, the same-project
+/// parent digest (Tasks Spec §3.7).
 fn extend_subtasks(
     source: &impl TaskReadSource,
     task: &Task,
@@ -535,13 +541,16 @@ fn extend_subtasks(
     if let Some(subtasks) = digest.subtasks {
         row["subtasks"] = subtasks;
     }
+    if let Some(progress) = digest.progress {
+        row["progress"] = progress;
+    }
     if let Some(digest) = digest.parent.filter(|_| parent == Parent::Include) {
         row["parent"] = digest;
     }
     Ok(())
 }
 
-fn extend_assignment(
+pub(super) fn extend_assignment(
     source: &impl TaskReadSource,
     id: &str,
     row: &mut Value,

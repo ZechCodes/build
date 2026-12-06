@@ -151,9 +151,19 @@ fn claim_workspace(
         .optional()?;
     if let Some(owner) = owner {
         if owner != task {
+            let request_id = tx
+                .query_row(
+                    "SELECT request_id FROM review_openings
+                     WHERE task_id = ?1 AND project_key = ?2
+                       AND state IN ('preparing', 'failed', 'interrupted')",
+                    params![owner, project],
+                    |row| row.get(0),
+                )
+                .optional()?;
             return Err(StoreError::ReviewWorkspaceBusy {
                 workspace_id: workspace.into(),
                 task_id: owner,
+                request_id,
             });
         }
         return Ok(());

@@ -1,5 +1,5 @@
 use super::*;
-use crate::api::v1::reviews::{ReviewOpenParams, ReviewReviewer};
+use crate::api::v1::reviews::{ReviewBaseSelection, ReviewOpenParams, ReviewReviewer};
 use crate::tracker::Actor;
 
 pub(super) fn open_direct(state: &mut AppState, params: ReviewOpenParams, actor: Actor) -> Value {
@@ -21,6 +21,69 @@ pub(super) fn params(workspace_id: &str) -> ReviewOpenParams {
         bases: vec![],
         excluded_git_directory_ids: vec![],
     }
+}
+
+#[test]
+fn mcp_open_review_refuses_a_workspace_only_base_without_leaving_a_claim() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let workspace_id = workspace(&mut app, &project, "workspace only base");
+    let (owner, agent) = project_agent(&mut app, &project);
+    let checkout = app.workspaces.get(&workspace_id).unwrap().directories[0].clone();
+    let path = checkout.path.to_str().unwrap();
+    let source = &checkout.source_path;
+    git_in(source, &["worktree", "remove", path]);
+    git_in(
+        source,
+        &["clone", "--no-local", source.to_str().unwrap(), path],
+    );
+    git_in(&checkout.path, &["switch", "-c", "workspace-only"]);
+    let branch = "refs/heads/workspace-only";
+    assert!(git2::Repository::open(source)
+        .unwrap()
+        .find_reference(branch)
+        .is_err());
+    assert!(git2::Repository::open(&checkout.path)
+        .unwrap()
+        .find_reference(branch)
+        .is_ok());
+
+    let mut asked = params(&workspace_id);
+    asked.bases = vec![ReviewBaseSelection {
+        directory_id: checkout.id,
+        branch: "workspace-only".into(),
+    }];
+    let server = crate::mcp::DoneServer::for_owner(&agent);
+    let open_review = |app: &mut AppState, arguments: ReviewOpenParams| {
+        let action = server
+            .handle_message(
+                &json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":"open_review","arguments":arguments}})
+                .to_string(),
+            )
+            .action
+            .expect("open_review parses");
+        app.agent_action(&owner, &agent, action)
+    };
+    let error = crate::api::ApiError::classify(open_review(&mut app, asked).unwrap_err());
+    assert_eq!(error.details().unwrap()["reason"], "missing_base");
+    let pending = app
+        .tracker_store()
+        .unwrap()
+        .load_unfinished_review_openings()
+        .unwrap();
+    let mut corrected = params(&workspace_id);
+    corrected.request_id = "corrected-opening".into();
+    let corrected = open_review(&mut app, corrected);
+    assert!(
+        pending.is_empty() && corrected.is_ok(),
+        "refusal: {error:?}\nunfinished openings: {pending:?}\ncorrected opening: {corrected:?}"
+    );
+    assert_eq!(corrected.unwrap()["opening_state"], "published");
+    assert!(
+        error.message().contains("Omit the base override"),
+        "{error:?}"
+    );
 }
 
 #[test]

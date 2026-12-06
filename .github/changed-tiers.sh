@@ -88,6 +88,10 @@ relay_base="$(deployed_commit "${RELAY_IMAGE:-}")"
 app="$(moved_since "$app_base" "$APP_PATHS")"
 relay="$(moved_since "$relay_base" "$RELAY_PATHS")"
 
+# The schema proof has its own filter so a CI-only edit runs it without
+# rebuilding the app. Use the deployed app as the baseline for owed checks.
+postgres="$(moved_since "$app_base" '^skriftapp/|^\.github/workflows/ci\.yml$')"
+
 # A relay none of whose sources moved is as good as HEAD, however old its tag:
 # bridge-only merges no longer roll it, so its tag can sit weeks behind, and
 # judging the checks from it would rerun every check on every push.
@@ -123,8 +127,8 @@ else
     e2e="$(moved_since "$checks_base" "$E2E_HARNESS_PATHS")"
 fi
 
-for tier in app relay bridge e2e desktop scripts shell transport; do
+for tier in app relay bridge e2e desktop scripts shell transport postgres; do
     eval "printf '%s=%s\n' \"$tier\" \"\$$tier\""
 done
-printf 'production: app@%s relay@%s → app=%s relay=%s bridge=%s e2e=%s desktop=%s scripts=%s shell=%s transport=%s\n' \
-    "${app_base:-unknown}" "${relay_base:-unknown}" "$app" "$relay" "$bridge" "$e2e" "$desktop" "$scripts" "$shell" "$transport" >&2
+printf 'production: app@%s relay@%s → app=%s relay=%s bridge=%s e2e=%s desktop=%s scripts=%s shell=%s transport=%s postgres=%s\n' \
+    "${app_base:-unknown}" "${relay_base:-unknown}" "$app" "$relay" "$bridge" "$e2e" "$desktop" "$scripts" "$shell" "$transport" "$postgres" >&2

@@ -127,7 +127,7 @@ async function paintFromCache() {
   // repaint. The gate's own watch re-boots while it is up, and painting the
   // last good board over it would take away the only thing saying why.
   if (gatedDeviceId) return false;
-  const devices = await readCachedDevices({ offline: true });
+  const devices = await readCachedDevices({ clearMissing: true });
   if (!devices.length) return false;
   await restoreWriteOperations(App.devices);
   setGate(false);

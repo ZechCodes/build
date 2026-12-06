@@ -42,7 +42,7 @@ pub(super) fn edit(
     for id in add.iter().chain(remove) {
         crate::store::task_summaries::dependency_refresh(tx, id)?;
     }
-    Ok(())
+    crate::store::task_summaries::task_prerequisites_refresh(tx, &task.id)
 }
 
 fn validate_endpoints(

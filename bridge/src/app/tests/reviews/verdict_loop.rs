@@ -265,6 +265,11 @@ fn assigning_a_prior_advisory_approver_delivers_that_saved_batch_once() {
         json!({"task_id":task_id,"body":"Advisory approval.",
             "opinion":{"snapshot_id":first["id"],"verdict":"approve"}}),
     );
+    assert!(anchored.get("guidance").is_none());
+    assert_eq!(
+        advisory["guidance"],
+        "Your opinion was saved as advisory. Use assign_task to become the review task's assignee so your latest verdict on the current revision counts."
+    );
     let comment_id = advisory["comment"]["id"].as_str().unwrap();
     let current = review_call(&mut state, "tasks.review.get", json!({"task_id":task_id}));
     assert_eq!(current["review"]["pull_request"]["status"], "open");

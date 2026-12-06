@@ -1,6 +1,6 @@
 # Secret attachment wire (3.36.0)
 
-Secret uploads are accepted only through an authenticated device-user opening.
+Public sealed uploads require an authenticated device-user opening.
 HTTP and WebRTC share the same typed methods and execution authority. The
 creator binding is the bridge's single-owner principal, `device_user`, rather
 than a transient opening ID. The device ID must match the local vault.
@@ -59,6 +59,53 @@ yet been swept.
 accepts scope, secret ID, nonnegative `after` sequence and limit 1–100. It
 returns metadata events, server time and nullable next sequence. List/audit
 execute in the shared bounded SQL lane.
+
+## Task attachments (3.46.0)
+
+A greeting advertising `tasks.secretAttachments` releases the task upload
+and write variants alongside agent staging and MCP binding. Clients require
+the three secret features, four secret methods, `secrets.changed` and
+`tasks.secretDetail`. HTTP openings also require the mounted
+`tasks_secretDetail` operation. The bounded detail read arrived in 3.45.0.
+Body edits additionally require `tasks.bodyPrecondition`.
+Only peers older than wire 3.46 emit `unsupported_feature` for the task attachment variants, including the metadata selectors below.
+
+For `secrets.create`, use `scope: {kind:"task", project_id, target, draft_id}`
+and an exact Project grant. Targets are `new_body`, `body` and `comment`.
+The last two require `task_id` in the sealed and outer scopes. The draft ID
+is a canonical UUID. The authenticated device user may bind eligible stages
+through `tasks.create`, `tasks.update` and `tasks.comment` with
+`secret_ids`, `draft_id` and a canonical `operation_id`. A body update
+also supplies the saved body hash and ordered `expected_secret_ids`. A
+legacy edit omitting these fields preserves the saved references. A project
+agent stages over its private socket and binds through authenticated
+`create_task`, `attach_task_secrets` or `comment_task`. See
+[private runtime staging](device-secret-release.md#stage-a-task-secret).
+
+## Task metadata selectors
+
+The task selector uses `scope: {project_id, task_attachments: true}` on
+`secrets.list`, `secrets.audit` and `secrets.revoke`. It selects task-origin
+project grants for the local device and canonical project, including grants
+from departed agents. Archived projects retain metadata, audit and safety
+revoke.
+
+Task lists accept up to 100 `secret_ids` and use the usual 1–100 page limit.
+For lost browser upload recovery, supply up to 100 canonical `request_ids`
+and set `scope.task_stage` to the exact `scope` originally sent to
+`secrets.create`. The stage includes the target, project, draft and any
+existing task ID. Recovery also matches the authenticated creator and browser
+upload origin. Task selectors exclude the thread `stage` and environment
+options. Audit and revoke use the project selector without `task_stage`.
+
+Task audit starts with omitted `after` or zero and returns an opaque `next`
+cursor bound to the task selector, device, project and secret. Facts carry
+`actor_kind`, `actor_id`, nullable actor generation and incarnation, and
+nullable task and comment IDs. A user revocation adds a separate fact and
+preserves the original attachment fact. Legacy audit keeps numeric cursors
+and its thread-shaped facts. Task revoke uses the existing bounded receipts
+and project-scoped `secrets.changed` hint. The tombstone, audit fact and
+receipt commit together before unlink or hint publication.
 
 ## Send and delivery
 

@@ -1,8 +1,8 @@
-//! Resolve terminal scopes and enforce immutable source ownership under the
-//! app lock. A captured source path asserts location; it never supplies a cwd.
+//! Terminal selector grammar and source ownership. This module also retains
+//! legacy root resolution for the file and agent callers.
 
 use crate::app::git::optional_scope_id;
-use crate::app::{AppState, TabKey};
+use crate::app::AppState;
 use crate::changes::ProjectSourceScope;
 use crate::lifecycle::PendingState;
 use serde_json::Value;
@@ -197,28 +197,6 @@ pub(super) fn resolve_terminal_scope(
 }
 
 impl AppState {
-    pub(in crate::app) fn check_terminal_scope(
-        &mut self,
-        params: &Value,
-        key: &TabKey,
-    ) -> Result<(), String> {
-        if !["workspace_id", "source_id", "source_path"]
-            .iter()
-            .any(|field| params.get(field).is_some())
-        {
-            return Ok(());
-        }
-        let scope = resolve_terminal_scope(self, params)?;
-        if scope.root != key.root
-            || (scope.source.is_some() && key.is_agent())
-            || !scope.accepts(self.session_registry.shell_source(key))
-        {
-            // Unknown in this exact scope, even when its wire id exists elsewhere.
-            return Err("unknown term_id in requested scope".into());
-        }
-        Ok(())
-    }
-
     /// Shell reservation and move admission share the app lock. The existing
     /// Updating reservation lasts through off-lock work and its settlement.
     pub(in crate::app) fn refuse_source_shell_start_at(&self, root: &Path) -> Result<(), String> {

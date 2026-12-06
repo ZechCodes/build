@@ -386,6 +386,29 @@ fn missing_runtime_environment_aborts_before_spawning_mcp() {
     }
 }
 
+fn real_mcp_daemon_reply(index: usize, frame: &Value) -> Option<Value> {
+    if index == 0 {
+        assert_eq!(
+            frame,
+            &serde_json::json!({
+                "task_id": "agent-real-mcp",
+                "session_token": "rotated-real-token",
+                "discover": "tasks.secretAttachments"
+            })
+        );
+        return Some(serde_json::json!({
+            "ok": true,
+            "result": { "surface": "coding", "capabilities": [] }
+        }));
+    }
+    frame.get("request").map(|_| {
+        serde_json::json!({
+            "ok": true,
+            "result": { "message_id": "message-real-mcp" }
+        })
+    })
+}
+
 #[test]
 fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
     let temp = tempfile::tempdir().unwrap();
@@ -396,14 +419,14 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
     let received = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut frames = Vec::new();
-        while frames.len() < 2 {
+        while frames.len() < 3 {
             let (mut stream, _) = loop {
                 match listener.accept() {
                     Ok(accepted) => break accepted,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         assert!(
                             Instant::now() < deadline,
-                            "real MCP child did not send both the message action and report"
+                            "real MCP child did not send discovery, the message action and report"
                         );
                         std::thread::sleep(Duration::from_millis(10));
                     }
@@ -418,16 +441,8 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
                 .read_line(&mut line)
                 .unwrap();
             let frame = serde_json::from_str::<Value>(&line).unwrap();
-            if frame.get("request").is_some() {
-                writeln!(
-                    stream,
-                    "{}",
-                    serde_json::json!({
-                        "ok": true,
-                        "result": { "message_id": "message-real-mcp" }
-                    })
-                )
-                .unwrap();
+            if let Some(reply) = real_mcp_daemon_reply(frames.len(), &frame) {
+                writeln!(stream, "{reply}").unwrap();
             }
             frames.push(frame);
         }
@@ -453,7 +468,9 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
         r#"{"message_id":"message-real-mcp"}"#
     );
     let forwarded = received.join().unwrap();
-    let request = &forwarded[0];
+    let [_, request, report] = forwarded.as_slice() else {
+        panic!("expected discovery, action and report: {forwarded:?}");
+    };
     assert_eq!(request["task_id"], "agent-real-mcp");
     assert_eq!(request["session_token"], "rotated-real-token");
     assert_eq!(request["request"]["action"], "post_thread_message");
@@ -462,7 +479,6 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
         request["request"]["body"],
         "waiting for deterministic input"
     );
-    let report = &forwarded[1];
     assert_eq!(report["task_id"], "agent-real-mcp");
     assert_eq!(report["session_token"], "rotated-real-token");
     assert_eq!(report["report"]["status"], "blocked");
@@ -479,4 +495,61 @@ fn compaction_hook_and_default_export_contracts_run_with_the_bridge_suite() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn real_mcp_stdio_refuses_task_secret_mutations_before_forwarding() {
+    use std::process::Stdio;
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_build-bridge"))
+        .args(["mcp", "--task", "agent-real-mcp"])
+        .env_clear()
+        .env("HOME", temp.path())
+        .env("BRIDGE_MCP_SOCKET", temp.path().join("no-daemon.sock"))
+        .env("BRIDGE_MCP_TOKEN", "test-mcp-capability")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for (id, (name, field, value)) in [
+        ("comment_task", "task_id", "task-fixture"),
+        ("create_task", "title", "Text"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut arguments = serde_json::json!({
+            "secret_ids": ["sec_00000000-0000-0000-0000-000000000001"],
+            "draft_id": "00000000-0000-0000-0000-000000000002",
+            "operation_id": "00000000-0000-0000-0000-000000000003",
+        });
+        arguments[field] = serde_json::json!(value);
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({
+                "jsonrpc":"2.0","id":id,"method":"tools/call",
+                "params":{"name":name,"arguments":arguments}
+            })
+        )
+        .unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let replies = std::io::BufReader::new(output.stdout.as_slice())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    for (id, reply) in replies.iter().enumerate() {
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["result"]["isError"], true);
+        assert_eq!(
+            reply["result"]["content"][0]["text"],
+            "MCP task secret attachments are unavailable"
+        );
+    }
 }

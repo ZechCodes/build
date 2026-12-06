@@ -78,6 +78,13 @@ impl ReviewOpenParams {
     }
 }
 
+impl ReviewCancelOpeningParams {
+    pub fn validate(&self) -> Result<(), String> {
+        identifier(&self.workspace_id)?;
+        identifier(&self.request_id)
+    }
+}
+
 impl ReviewPushParams {
     pub fn validate(&self) -> Result<(), String> {
         identifier(&self.task_id)?;

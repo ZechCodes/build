@@ -3,12 +3,16 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
+import { greetLiveBridge } from "../src/connection.js";
+import * as bridgeUpdates from "../src/core/bridgeUpdates.js";
+import { resetChangeEvents, subscriptionsSettled, watchChanges } from "../src/core/changeEvents.js";
 import { createDeviceConnectionAttempts } from "../src/core/deviceConnectionAttempts.js";
 import { contextFor, onDeviceStateChanged, resetDeviceContexts } from "../src/core/deviceContexts.js";
 import * as connections from "../src/core/httpConnections.js";
 import { openHttpDeviceConnection } from "../src/core/httpDeviceConnection.js";
 import { uiAddress } from "../src/core/localUiState.js";
 import * as uiStore from "../src/core/localUiStore.js";
+import manifest from "../../fixtures/api/http/resource-manifest.json";
 
 const accountId = "10000000-0000-4000-8000-000000000056";
 const deviceId = "studio";
@@ -23,10 +27,10 @@ const opening = {
   },
 };
 
-function serveOpening() {
+function serveOpening(overrides = {}) {
   const endpoint = {
     identity: { deviceId, origin },
-    open: async () => opening,
+    open: vi.fn(async () => opening),
     openTerminal: vi.fn(),
     async subscribe(_opening, deliver) {
       await deliver({ event: "hello", data: {
@@ -35,14 +39,15 @@ function serveOpening() {
       return { binding: "stream", close: vi.fn() };
     },
     close: vi.fn(),
+    ...overrides,
   };
   vi.spyOn(connections, "httpEndpointFor").mockResolvedValue(endpoint);
+  return endpoint;
 }
 
-function attemptConnection() {
+function attemptConnection(greet = vi.fn()) {
   const owner = createDeviceConnectionAttempts().forDevice(deviceId);
   const selection = connections.deviceTransportFor(deviceId);
-  const greet = vi.fn();
   let openingResult;
   const result = owner.connect((attempt) => {
     openingResult = openHttpDeviceConnection(deviceId, attempt, { selection, greet, onAdopt: vi.fn() });
@@ -61,6 +66,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
+  resetChangeEvents();
   resetDeviceContexts();
   connections.resetHttpConnections();
   await uiStore.wipeUiRecords();
@@ -68,6 +75,67 @@ afterEach(async () => {
   delete window.buildBridgeHttp;
   document.head.replaceChildren();
   App.devices = [];
+});
+
+it("keeps the authenticated opening through two subscription timeouts and catches up without a push", async () => {
+  // A live greeting starts a detached update-status refresh whose cache reread can outlive jsdom.
+  vi.spyOn(bridgeUpdates, "refreshBridgeUpdateStatus").mockResolvedValue(null);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const hello = manifest.operations.find(({ method }) => method === "session.hello");
+  const subscribe = manifest.operations.find(({ method }) => method === "changes.subscribe");
+  const operations = [hello, subscribe];
+  connections.configureHttpManifest({ ...manifest, operations });
+  const greeting = {
+    ...opening.greeting, push_events: true, journal_incarnation: "journal",
+    capabilities: [...opening.greeting.capabilities, "bridge.epoch", "changes.subscriptions"],
+  };
+  const offered = {
+    ...opening, greeting,
+    transport: { ...opening.transport, operation_ids: operations.map(({ operationId }) => operationId) },
+  };
+  const firstSubscribe = Promise.withResolvers();
+  const requests = [];
+  const endpoint = serveOpening({
+    open: vi.fn(async () => offered),
+    async request(held, route, { subscriptionId }) {
+      if (route.operationId === hello.operationId) return { ok: true, result: greeting, bridge_epoch: "epoch" };
+      requests.push([held, subscriptionId, route.body]);
+      if (requests.length <= 2) {
+        firstSubscribe.resolve();
+        return new Promise(() => {});
+      }
+      return { ok: true, result: {}, bridge_epoch: "epoch" };
+    },
+  });
+  const refresh = vi.fn();
+  const catchUp = vi.fn();
+  watchChanges({ id: "inbox", deviceId, scope: "all", kinds: ["state"], refresh, catchUp });
+
+  const { result } = attemptConnection(greetLiveBridge);
+  const settled = result.then((context) => ({ context }), (error) => ({ error }));
+  await expect(Promise.race([firstSubscribe.promise.then(() => "subscribing"), settled])).resolves.toBe("subscribing");
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(await settled).toMatchObject({ context: { session: { sessionId: opening.session_id } } });
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(catchUp).not.toHaveBeenCalled();
+  expect(endpoint.close).not.toHaveBeenCalled();
+  expect(requests).toHaveLength(1);
+
+  await vi.advanceTimersByTimeAsync(500);
+  expect(requests).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(12_000);
+  await subscriptionsSettled();
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(requests).toHaveLength(2);
+  expect(catchUp).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1);
+  await subscriptionsSettled();
+  expect(requests).toEqual([requests[0], requests[0], requests[0]]);
+  expect(requests[0].slice(0, 2)).toEqual([offered, "stream"]);
+  expect(catchUp).toHaveBeenCalledOnce();
+  expect(endpoint.open).toHaveBeenCalledOnce();
+  expect(endpoint.close).not.toHaveBeenCalled();
 });
 
 it("publishes WSS from the committed cache at the first observation of an adopted opening", async () => {

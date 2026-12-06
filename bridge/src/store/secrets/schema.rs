@@ -1,6 +1,10 @@
 use rusqlite::OptionalExtension;
+#[path = "schema_edit.rs"]
+mod edit;
 #[path = "schema_environment.rs"]
 mod environment;
+#[path = "schema_task.rs"]
+mod task;
 
 pub(super) const DENIAL_OUTCOMES: &[&str] =
     &["secret_unavailable", "secret_expired", "secret_revoked"];
@@ -158,6 +162,11 @@ CREATE INDEX IF NOT EXISTS secret_audit_by_caller ON secret_audit(agent_id,seque
 CREATE INDEX IF NOT EXISTS secret_audit_denial_order ON secret_audit(sequence) WHERE outcome IN {DENIAL_OUTCOMES};
 CREATE INDEX IF NOT EXISTS secret_audit_denial_group ON secret_audit(agent_id,secret_id,outcome,occurred_at) WHERE outcome IN {DENIAL_OUTCOMES};
 CREATE INDEX IF NOT EXISTS secret_audit_retention ON secret_audit(occurred_at,sequence);
+-- Preserve user attribution on the existing non-task lifecycle audit sequence.
+CREATE TABLE IF NOT EXISTS secret_audit_user_revocations (
+    audit_sequence INTEGER PRIMARY KEY REFERENCES secret_audit(sequence) ON DELETE CASCADE,
+    principal_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS secret_audit_summaries (
     secret_id TEXT PRIMARY KEY,
     release_count INTEGER NOT NULL,
@@ -198,6 +207,14 @@ pub(in crate::store) fn initialize_store(
             found: stored.unwrap_or(0),
         });
     }
+    if stored.is_some_and(|version| version >= 29) {
+        return rebuild_transaction(connection, |tx| {
+            initialize_in(tx)?;
+            task::upgrade(tx)?;
+            reconcile_config(tx, config)
+        })
+        .map_err(Into::into);
+    }
     initialize_atomic(connection, config, true).map_err(Into::into)
 }
 
@@ -206,23 +223,81 @@ fn initialize_atomic(
     config: Option<&serde_json::Value>,
     publish_version: bool,
 ) -> rusqlite::Result<()> {
+    rebuild_transaction(connection, |tx| {
+        initialize_in(tx)?;
+        reconcile_config(tx, config)?;
+        if publish_version {
+            tx.execute("INSERT INTO meta(key,value) VALUES('schema_version','27') ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(meta.value AS INTEGER)<27", [])?;
+        }
+        Ok(())
+    })
+}
+
+pub(in crate::store) fn upgrade_edit_schema(
+    connection: &rusqlite::Connection,
+    stored: i64,
+    config: Option<&serde_json::Value>,
+) -> rusqlite::Result<()> {
+    rebuild_transaction(connection, |tx| {
+        // Finish any legacy same-version repairs before copying the vault tables.
+        initialize_in(tx)?;
+        if stored == 27 {
+            crate::store::task_secret_receipts::initialize_schema_28_in(tx)?;
+        }
+        if stored < 29 {
+            task::upgrade(tx)?;
+            publish_version(tx, 29)?;
+        }
+        edit::upgrade(tx, stored)?;
+        reconcile_config(tx, config)?;
+        publish_version(tx, crate::store::SCHEMA_VERSION)
+    })
+}
+
+#[cfg(test)]
+pub(super) fn initialize_schema_29(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
+    rebuild_transaction(connection, |tx| {
+        initialize_in(tx)?;
+        task::upgrade(tx)?;
+        publish_version(tx, 29)
+    })
+}
+
+fn publish_version(connection: &rusqlite::Connection, version: i64) -> rusqlite::Result<()> {
+    let published = connection.execute(
+        "UPDATE meta SET value=?1 WHERE key='schema_version'",
+        [version.to_string()],
+    )?;
+    if published != 1 {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(())
+}
+
+fn reconcile_config(
+    tx: &rusqlite::Transaction<'_>,
+    config: Option<&serde_json::Value>,
+) -> rusqlite::Result<()> {
+    if let Some(config) = config {
+        super::membership::reconcile_config_in(tx, config).map_err(|error| match error {
+            crate::secrets::SecretError::Database(error) => error,
+            _ => rusqlite::Error::InvalidQuery,
+        })?;
+    }
+    Ok(())
+}
+
+fn rebuild_transaction(
+    connection: &rusqlite::Connection,
+    work: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
     // SQLite requires FK enforcement disabled outside the table-rebuild
-    // transaction. The rebuild, all DDL/indexes, projection and schema fence
-    // commit together; any failure leaves the old store usable by its binary.
+    // transaction. The rebuilt rows, indexes and schema fence commit together.
     let foreign_keys: bool = connection.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
     connection.pragma_update(None, "foreign_keys", false)?;
     let result = (|| {
         let tx = connection.unchecked_transaction()?;
-        initialize_in(&tx)?;
-        if let Some(config) = config {
-            super::membership::reconcile_config_in(&tx, config).map_err(|error| match error {
-                crate::secrets::SecretError::Database(error) => error,
-                _ => rusqlite::Error::InvalidQuery,
-            })?;
-        }
-        if publish_version {
-            tx.execute("INSERT INTO meta(key,value) VALUES('schema_version',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value!=excluded.value",[crate::store::SCHEMA_VERSION.to_string()])?;
-        }
+        work(&tx)?;
         tx.commit()
     })();
     let restored = connection.pragma_update(None, "foreign_keys", foreign_keys);
@@ -230,6 +305,11 @@ fn initialize_atomic(
 }
 
 fn initialize_in(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
+    if !task::has_column(connection, "secret_records", "active_blob_id")?
+        || !task::has_column(connection, "secret_audit", "edit_operation_id")?
+    {
+        super::inventory::projection::discard_for_migration(connection)?;
+    }
     environment::upgrade(connection)?;
     connection.execute_batch(&SCHEMA)?;
     let columns = connection
@@ -245,14 +325,16 @@ fn initialize_in(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn ensure_lifecycle_retention(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
+pub(super) fn ensure_lifecycle_retention(
+    connection: &rusqlite::Connection,
+) -> rusqlite::Result<()> {
     connection.execute_batch(
         "CREATE TRIGGER IF NOT EXISTS secret_records_prune_lifecycle_audit
          AFTER DELETE ON secret_records
          BEGIN
              DELETE FROM secret_audit
              WHERE secret_id=OLD.id
-             AND outcome IN ('created','attached','expired','revoked');
+             AND outcome IN ('created','attached','expired','revoked','edited','move_retired','move_activated');
          END;",
     )
 }
@@ -273,7 +355,9 @@ fn ensure_audit_upgrades(connection: &rusqlite::Connection) -> rusqlite::Result<
     connection.execute_batch("SAVEPOINT secret_audit_upgrade")?;
     let result = (|| {
         ensure_audit_group_columns(connection)?;
-        ensure_lifecycle_audit(connection)?;
+        if !task::has_column(connection, "secret_audit", "stage_kind")? {
+            ensure_lifecycle_audit(connection)?;
+        }
         ensure_audit_indexes(connection)?;
         ensure_revocation_receipts(connection)?;
         connection.execute_batch("RELEASE secret_audit_upgrade")
@@ -366,8 +450,19 @@ fn ensure_lifecycle_audit(connection: &rusqlite::Connection) -> rusqlite::Result
     connection.execute_batch("DROP TRIGGER IF EXISTS secret_records_prune_lifecycle_audit")?;
     let revised = upgraded_audit_table()?;
     connection.execute_batch(&revised)?;
+    copy_audit_and_preserve_sequence(connection, AUDIT_COLUMNS)
+}
+
+pub(super) fn copy_audit_and_preserve_sequence(
+    connection: &rusqlite::Connection,
+    columns: &str,
+) -> rusqlite::Result<()> {
+    // SQLite validates dependent triggers and views during the rename.
+    // Reinstall the task guard and backfill the inventory after the swap.
+    task::drop_owner_insert(connection)?;
+    super::inventory::projection::discard_for_migration(connection)?;
     connection.execute_batch(&format!(
-        "INSERT INTO secret_audit_next ({AUDIT_COLUMNS}) SELECT {AUDIT_COLUMNS} FROM secret_audit"
+        "INSERT INTO secret_audit_next ({columns}) SELECT {columns} FROM secret_audit"
     ))?;
     connection.execute_batch("INSERT INTO sqlite_sequence(name,seq) SELECT 'secret_audit_next',seq FROM sqlite_sequence WHERE name='secret_audit' AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='secret_audit_next'); UPDATE sqlite_sequence SET seq=MAX(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='secret_audit'),0)) WHERE name='secret_audit_next'; DROP TABLE secret_audit; ALTER TABLE secret_audit_next RENAME TO secret_audit;")?;
     Ok(())

@@ -137,3 +137,52 @@ async fn malformed_action_receives_a_socket_reply_without_waiting_for_the_client
     drop(client);
     server.await.unwrap();
 }
+
+mod task_secret_capability;
+
+#[tokio::test]
+async fn task_secret_comment_mcp_rejects_markers_before_legacy_dispatch() {
+    let (_dir, state, agent) = fixture(Surface::Project);
+    let task = {
+        let mut app = state.lock().unwrap();
+        let project = app.project_at(0).id.clone();
+        app.dispatch_api(
+            "tasks.create",
+            &json!({"project_id":project,"title":"MCP comment"}),
+        )
+        .unwrap()["task"]["id"]
+            .clone()
+    };
+    let request = json!({
+        "action":"tracker_comment_task", "task_id":task, "body":"Ordinary-looking body",
+        "refs":[], "attachments":[], "secret_ids":[],
+    });
+    let mut review = request.clone();
+    review["action"] = json!("tracker_review_comment_task");
+    let wrapped = json!({
+        "action":"tracker_with_waiting_on", "waiting_on":[],
+        "wrapped":{"action":"tracker_create_task","title":"Legacy filing","draft_id":null}
+    });
+    for protected in [&request, &review, &wrapped] {
+        let frame = frame(&agent, json!({"request":protected}));
+        assert_eq!(
+            answer(&state, &frame).await,
+            Some(json!({"ok":false,"error":"MCP task secret attachments are unavailable"}))
+        );
+    }
+    let mut request = frame(&agent, json!({"request":request}));
+    request["session_token"] = json!("wrong-test-capability");
+    assert_eq!(
+        answer(&state, &request).await,
+        Some(json!({"ok":false,"error":"unauthorized MCP session"}))
+    );
+    let app = state.lock().unwrap();
+    let timeline = app
+        .tracker_store()
+        .unwrap()
+        .load_tracker_timeline(task.as_str().unwrap())
+        .unwrap();
+    assert!(!timeline
+        .iter()
+        .any(|entry| matches!(entry, crate::tracker::TimelineEntry::Comment(_))));
+}

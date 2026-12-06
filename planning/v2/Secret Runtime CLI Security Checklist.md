@@ -240,3 +240,64 @@ or ignored. The all-target Clippy warnings gate, formatting, 51-rule Semgrep sca
 of both changed Rust files, gitleaks range scan and diff checks all exited zero.
 All test, lint and scan commands used the task's private temp/target roots where
 applicable and reduced priority.
+
+## Private staging transport (#1291, slice A1)
+
+**Scoped score 100/100.** This is the socket, framing and launch inheritance
+evidence for the runtime command.
+
+| Control | Passing evidence |
+|---|---|
+| Separate mode-0600 socket and exact launch capability names. | The closed-policy socket test inspects the mode. `private_agent_stage_launch_replaces_inherited_entries_and_only_overlays_issued_pair` checks the inherited environment and Codex shell policy, including capability redaction in Debug. |
+| Header authentication precedes value intake. | The token-purpose, forged-identity and foreign-task cases return a fixed error before `ready`. The frame tests enforce the 16 KiB cap and refuse truncation, extra bytes, NUL and invalid UTF-8. |
+| Partial reads consume an absolute budget. | Virtual-clock tests cover the 250 ms header window and one-second post-ready window with bytes arriving mid-window. |
+| Stage load preserves get capacity. | The three-ready client test holds all three stage jobs, closes the fourth stage connection and completes legacy get. The partial-header test also completes get while three stage connections are held. The cancelled blocking-job test checks that its permit stays held until that worker exits. |
+
+The A1 protocol is pinned in the [private agent task staging architecture](../../ARCHITECTURE.md#private-agent-task-staging-1291).
+
+## Runtime stage and status (#1292, slice A2)
+
+**Scoped score 100/100.** The stage/status and launch inheritance controls below
+passed targeted qualification against the A1 base `9b294d4f9`.
+
+The [runtime command contract](../../docs/device-secret-release.md#stage-a-task-secret)
+defines stdin staging, metadata-only lookup and the inherited-child boundary.
+The [A1 private staging transport](#private-staging-transport-1291-slice-a1)
+supplies the authority, reservation and server framing evidence.
+
+| Control | Evidence |
+|---|---|
+| 5. Both agent launchers forward stage and status through the purpose-specific runtime. | `both_launchers_stage_a_complete_value_and_reconcile_without_more_bytes` drives the installed wrapper and `scripts/buildctl` over synthetic sockets. `both_facades_share_the_runtime_contract` pins legacy get bytes. |
+| 6. Codex retains the user's shell policy and overlays only the issued secret launch values. | A1 `private_agent_stage_launch_replaces_inherited_entries_and_only_overlays_issued_pair` proves scrub, replacement, allowlist and Debug redaction. An absent stage pair fails even with a release pair present. |
+| 9. Only an eligible issued session gives shell children stage authority. The stage token grants neither release nor MCP binding. | A1 `private_agent_stage_launch_requires_an_eligible_current_issuer_and_policy` and `private_agent_stage_child_can_stage_and_cannot_use_token_for_release_or_mcp` cover session issuance and token substitution. `wrong_purpose_token_is_sent_only_to_the_stage_socket` verifies that the CLI uses the stage socket and sends no value on refusal. |
+| Bounded stdin, complete framing and recovery. | `secret_stage_cli` covers the exact 16 KiB limit, empty/oversize/NUL/invalid UTF-8, stdin without EOF, disconnect, old peers, malformed or out-of-sequence replies, a partial-reply timeout, fresh exit 0 and duplicate exit 3 after reply loss with changed producer bytes. `short_writes_are_retried_and_the_value_ends_with_eof` forces short writes and verifies the half-close. A1 covers pre-auth and post-ready absolute deadlines, current authority and concurrent replay. |
+| Stage/status expose metadata only. | The launcher tests assert the complete JSON result and fixed stderr. The status fixture retains an open stdin writer throughout lookup. The synthetic marker sweep covers the launched process argv on Linux and the fixture's stdout, stderr and scratch paths, including its configured history and temp destinations. The producer controls its own output. |
+
+The focused Rust commands passed 9 staging launcher tests, 9 legacy get tests,
+22 `private_agent_stage` tests and the forced short-write test. The frozen
+buildctl run passed 33 tests. Targeted Clippy with warnings denied, scoped
+Ruff, Shellcheck on the installed wrapper, rustfmt and Semgrep on the seven
+changed code files also passed. The wider
+buildctl Ruff run reports a baseline C901 finding in the test fixture
+`tools/buildctl/tests/test_bridge.py::systemctl`.
+
+## Wire 3.46 release qualification (#1290)
+
+**Scoped score 100/100.** Qualified implementation commit `b74436e1f5d37404becdc1e3ec91841c2078e38c`.
+
+- `task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke`
+  runs the stdin reader, A2 exchange and metadata output against the A1
+  Unix listener. It checks fresh acceptance, replay with different input and
+  original metadata, and UUID status recovery after discarding the committed
+  final reply. `task_secret` passed 80 tests, exit 0.
+- `missing_draft_id_uses_the_same_fixed_argument_error_in_both_facades`
+  pins `invalid_arguments` and exit 2 on the installed and repository
+  launchers. `secret_stage_cli` passed 10
+  tests, exit 0, including stdin and exchange deadlines, output filtering,
+  and a closed or old peer receiving no value. The repository facade Python
+  tests passed 8 tests, exit 0.
+- The bounded stdin read uses a blocking worker. It retains the six-second
+  deadline, zeroizing buffer and fixed `secret_invalid` diagnostics.
+  `private_agent_stage` passed 22 tests, `secret_launch` passed
+  9, and the legacy `secret_cli` target passed
+  9. All exited 0.

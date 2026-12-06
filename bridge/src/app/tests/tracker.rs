@@ -305,24 +305,28 @@ pub(super) fn tracked_with_origin(state_root: &Path) -> (AppState, String) {
     (state, project_id)
 }
 
-pub(super) fn seed_waiting_task(
+pub(super) fn seed_waiting_tasks(
     state: &AppState,
     project_path: &str,
-    title: &str,
-    blockers: &[String],
-) -> String {
-    let draft = crate::tracker::Task::drafted(
-        project_path,
-        title,
-        crate::tracker::Actor::User,
-        &crate::store::now_rfc3339(),
-    );
+    fixtures: impl IntoIterator<Item = (String, Vec<String>)>,
+) -> Vec<String> {
+    let drafts = fixtures.into_iter().map(|(title, blockers)| {
+        let draft = crate::tracker::Task::drafted(
+            project_path,
+            &title,
+            crate::tracker::Actor::User,
+            &crate::store::now_rfc3339(),
+        );
+        (draft, blockers)
+    });
     state
         .tracker_store()
         .unwrap()
-        .create_tracker_task_waiting_on(draft, &[], blockers)
+        .seed_tracker_tasks_waiting_on_for_test(drafts)
         .unwrap()
-        .id
+        .into_iter()
+        .map(|task| task.id)
+        .collect()
 }
 
 pub(super) fn filed(state: &mut AppState, project_id: &str, title: &str) -> Value {
@@ -1200,4 +1204,40 @@ fn a_worktree_relative_path_resolves_to_the_durable_copy() {
     let files = created["result"]["task"]["attachments"].as_array().unwrap();
     assert_eq!(files.len(), 1, "{created:?}");
     assert_eq!(files[0]["size"], 10);
+}
+
+#[test]
+fn task_secret_receipts_internal_admission_requires_a_live_device_opening() {
+    use crate::execution::CallContext;
+    use crate::store::TaskSecretMethod;
+
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(root.path());
+    let app = app
+        .with_secret_vault(root.path(), "synthetic-device")
+        .unwrap();
+    let params = json!({
+        "project_id": project,
+        "title": "synthetic filing",
+        "secret_ids": ["sec_00000000-0000-4000-8000-000000000001"],
+        "draft_id": "00000000-0000-4000-8000-000000000002",
+        "operation_id": "00000000-0000-4000-8000-000000000003"
+    });
+    let caller = CallContext::detached("synthetic-opening");
+    let intent = app
+        .prepare_task_secret_write(&caller, TaskSecretMethod::Create, params.clone())
+        .unwrap();
+    assert!(app
+        .tracker_store()
+        .unwrap()
+        .replay_task_secret_write(&intent)
+        .unwrap()
+        .is_none());
+
+    caller.opening_ended();
+    let error = app
+        .prepare_task_secret_write(&caller, TaskSecretMethod::Create, params)
+        .err()
+        .expect("a retired opening cannot authorize a receipt");
+    assert_eq!(error.code(), "unavailable");
 }

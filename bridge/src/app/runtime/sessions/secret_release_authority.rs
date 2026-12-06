@@ -17,6 +17,42 @@ impl SecretReleaseAuthority {
         self.revalidate(&caller).then_some(caller)
     }
 
+    pub(in crate::app) fn authenticate_stage(
+        &self,
+        agent: &str,
+        token: &str,
+    ) -> Option<SecretCaller> {
+        let caller = self.sessions.authenticate_stage(agent, token)?;
+        self.stage_project_key(&caller)?;
+        Some(caller)
+    }
+
+    pub(in crate::app) fn stage_principal(
+        &self,
+        issued: &crate::app::read_context::IssuedCodingAddress,
+    ) -> Option<SecretCaller> {
+        let caller = self.sessions.stage_principal(&issued.agent)?;
+        (caller.owner_id == issued.owner
+            && caller.canonical_owner_id == issued.canonical_owner
+            && caller.conversation_id == issued.conversation
+            && caller.thread_id == issued.thread_id
+            && caller.generation_revision == issued.generation)
+            .then_some(caller)
+    }
+
+    pub(in crate::app) fn stage_project_key(&self, caller: &SecretCaller) -> Option<String> {
+        if !self.sessions.is_stage_current(caller)
+            || self.resets.load().is_resetting(&caller.conversation_id)
+        {
+            return None;
+        }
+        self.committed
+            .load()
+            .as_ref()?
+            .secret_stage_project_key(caller)
+            .map(str::to_owned)
+    }
+
     pub(crate) fn revalidate(&self, caller: &SecretCaller) -> bool {
         self.sessions.is_current(caller)
             && !self.resets.load().is_resetting(&caller.conversation_id)
@@ -65,19 +101,34 @@ impl AppState {
             generation_revision: address.generation,
             session_incarnation: uuid::Uuid::new_v4().to_string(),
         };
-        let launch = crate::harness::SecretLaunchEnvironment::new(
+        let mut launch = crate::harness::SecretLaunchEnvironment::new(
             socket.into(),
             channel.into(),
             address.agent.clone(),
             address.owner.clone(),
             token.clone(),
-            std::env::current_exe()
-                .ok()?
-                .into_os_string()
-                .into_string()
-                .ok()?,
+            self.bridge_exe.to_str()?.into(),
         );
-        self.session_registry.install_secret_token(token, caller);
+        let stage_token = if self.can_issue_stage_token(&caller) {
+            let stage_socket = self.session_registry.secret_stage_socket()?;
+            let stage_token = uuid::Uuid::new_v4().to_string();
+            launch = launch.with_stage(stage_socket.into(), stage_token.clone());
+            Some(stage_token)
+        } else {
+            None
+        };
+        self.session_registry
+            .install_secret_token(token, stage_token, caller);
         Some(launch)
+    }
+
+    fn can_issue_stage_token(&self, caller: &SecretCaller) -> bool {
+        self.secret_service().is_some()
+            && self
+                .secret_release_authority()
+                .committed
+                .load()
+                .as_ref()
+                .is_some_and(|context| context.secret_stage_project_key(caller).is_some())
     }
 }

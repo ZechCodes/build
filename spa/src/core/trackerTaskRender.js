@@ -7,6 +7,8 @@
 //
 // Pure: HTML in, no DOM, no app imports. core/trackerTaskPage.js mounts it.
 
+import { taskBodyEditorHtml } from "./taskBodyEditor.js";
+import { pendingTaskSecretChips, taskSecretChipsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { hashFromRoute } from "./router.js";
@@ -87,7 +89,7 @@ export const taskBodyHtml = (task, context = {}) =>
 export const taskAttachmentsHtml = (attachments) =>
   attachmentListHtml(attachments, { className: "task-page-attachments" });
 
-const whenHtml = (row) => (row.at ? `<span class="task-when" title="${esc(row.at)}">${esc(ageText(row.at))}</span>` : "");
+const whenHtml = (row) => (row.pending ? "<span class=\"task-when\">Sending…</span>" : row.at ? `<span class="task-when" title="${esc(row.at)}">${esc(ageText(row.at))}</span>` : "");
 
 const reviewVerdictHtml = (opinion, support) => ({
   approve: '<span class="task-review-verdict" data-verdict="approve">Approved</span>',
@@ -116,7 +118,10 @@ const reservesReadOnlyReply = (row, context) => context.readOnlyReview && Boolea
 
 /// The id an action line in a conversation lands on: a comment is linked as
 /// `#comment-<id>` (core/trackerActionLine.js), so the row has to answer to it.
-const commentHtml = (row, context) => `<li class="task-entry task-comment${row.mentionsUser ? " task-comment-mentioned" : ""}" id="comment-${esc(row.key)}" data-comment-id="${esc(row.key)}">
+const commentSecretsHtml = (row, context) => row.pending
+  ? pendingTaskSecretChips(row.secrets) : taskSecretChipsHtml(row.secrets, context.taskSecrets);
+const commentIdentityAttribute = row => row.pending ? " data-pending-task-comment" : "";
+const commentHtml = (row, context) => `<li class="task-entry task-comment${row.mentionsUser ? " task-comment-mentioned" : ""}" id="comment-${esc(row.key)}" data-comment-id="${esc(row.key)}"${commentIdentityAttribute(row)}>
     ${taskAvatarHtml(row.actor, context)}
     <div class="task-comment-card">
       <div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}><strong>${actorIdentityHtml(row.actor, context)}</strong>${whenHtml(row)}${!context.readOnlyReview && (row.anchor || row.opinion || row.replyTo) ? `<button class="task-comment-reply" type="button" data-review-reply="${esc(row.key)}" aria-label="Reply" title="Reply">${ICON_REPLY}</button>` : ""}</div>
@@ -125,6 +130,7 @@ const commentHtml = (row, context) => `<li class="task-entry task-comment${row.m
       ${commentReplyHtml(row, context)}
       <div class="task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ taskMarkdownHtml(row.body, context, false, taskMarkdownScope(context, "comment", row.key))}</div>
       ${attachmentListHtml(row.attachments, { className: "task-comment-attachments" }) || '<div class="thread-attachments task-comment-attachments" hidden></div>'}
+      ${commentSecretsHtml(row, context)}
       ${commentRepliesHtml(row, context)}
     </div>
   </li>`;
@@ -290,7 +296,9 @@ const commentBoxHtml = (draft, busy) => `${commentTrayHtml()}
 export const composerHtml = (draft, busy, hasFiles = false) => `<form class="task-composer" data-task-composer>
     <label class="sr-only" for="${COMMENT_INPUT_ID}">Comment on this task</label>
     ${commentBoxHtml(draft, busy)}
+    ${taskSecretFormStatusHtml}
     <div class="row task-composer-row">
+      <button class="btn mini" type="button" data-task-comment-discard hidden>Discard</button>
       <button class="btn primary" type="submit"${canComment(draft, busy, hasFiles) ? "" : " disabled"}>${commentSendLabel(busy)}</button>
     </div>
   </form>`;
@@ -380,13 +388,29 @@ export const taskPageFrame = (review) => review
   ? '<div class="task-page review-task-template"><div class="task-page-main"></div><aside class="task-rail" aria-label="About this task"></aside></div>' : TASK_PAGE_FRAME;
 export const REVIEW_COMMENTS_FRAME = '<aside class="task-review-comments" aria-label="Review comments"><h2>Comments</h2><div data-review-feedback-host></div><ul class="task-timeline"></ul><div data-review-task-composer></div></aside>';
 
+const TASK_BODY_PREVIEW = '<div data-task-body-preview></div>';
+const taskBodySection = (review, content) => review
+  ? `<details class="task-review-description"><summary>Description</summary>${content}</details>`
+  : `<section>${content}</section>`;
+const bodySecrets = (task, context) => ({
+  name: "secret-chips",
+  html: context.pendingBody
+    ? `<div role="status" data-pending-task-body>Saving body…${pendingTaskSecretChips(context.pendingBody.refs)}</div>`
+    : taskSecretChipsHtml(task.secrets, context.taskSecrets),
+});
+const taskBodyParts = (task, context) => [{ name: "description", html: taskBodyHtml(task, context) }, bodySecrets(task, context)];
+const bodyRegion = (review, parts = []) => ({
+  name: "body", html: taskBodySection(review, taskBodyEditorHtml + TASK_BODY_PREVIEW.replace("</div>",
+    parts.map(({ html }) => html).join("") + "</div>")),
+});
+
 function reviewPageParts(task, context) {
   const readOnlyReview = Boolean(task.legacy_review || (context.review && context.review.mode !== "pull_request"));
   const timeline = timelineParts(context.rows, { ...context, readOnlyReview });
   return {
     main: [
       { name: "review", html: '<section data-task-review></section>', key: "review" },
-      { name: "body", html: `<details class="task-review-description"><summary>Description</summary>${taskBodyHtml(task, context)}${taskAttachmentsHtml(task.attachments)}</details>` },
+      bodyRegion(true),
       { name: "timeline", key: "review-comments", html: REVIEW_COMMENTS_FRAME },
     ],
     rail: [
@@ -394,6 +418,10 @@ function reviewPageParts(task, context) {
       { name: "rail", html: taskRailDetailsHtml(task, context) },
       { name: "waiting", html: waitingOnRegion, key: "waiting" },
       { name: "state", html: stateControlHtml(task, context.busy) },
+    ],
+    body: [
+      ...taskBodyParts(task, context),
+      { name: "attachments", html: taskAttachmentsHtml(task.attachments) },
     ],
     comments: [{ name: "composer", html: composerHtml(context.draft, context.sending, context.hasFiles), key: "composer" }],
     timeline: timeline.rows,
@@ -411,7 +439,7 @@ export function taskPageParts(task, context) {
   return {
     main: [
       { name: "head", html: taskHeadHtml(task, context) },
-      { name: "body", html: taskBodyHtml(task, context) },
+      bodyRegion(false),
       { name: "attachments", html: taskAttachmentsHtml(task.attachments) },
       ...subtaskParts(context),
       { name: "review", html: '<section data-task-review hidden></section>', key: "review" },
@@ -428,6 +456,7 @@ export function taskPageParts(task, context) {
       { name: "waiting", html: waitingOnRegion, key: "waiting" },
       { name: "state", html: stateControlHtml(task, context.busy) },
     ],
+    body: taskBodyParts(task, context),
     timeline: timeline.rows,
   };
 }
@@ -436,13 +465,18 @@ export function taskPageParts(task, context) {
 export function taskPageHtml(task, context) {
   if (isReviewTask(task, context)) {
     const parts = reviewPageParts(task, context);
-    const main = parts.main.map((part) => part.name === "timeline" ? part.html.replace("</ul>", `${parts.timeline.map((row) => row.html).join("")}</ul>`).replace('<div data-review-task-composer></div>', `<div data-review-task-composer>${parts.comments[0].html}</div>`) : part.html).join("");
+    const main = parts.main.map((part) => {
+      if (part.name === "body") return bodyRegion(true, parts.body).html;
+      if (part.name !== "timeline") return part.html;
+      return part.html.replace("</ul>", `${parts.timeline.map((row) => row.html).join("")}</ul>`)
+        .replace('<div data-review-task-composer></div>', `<div data-review-task-composer>${parts.comments[0].html}</div>`);
+    }).join("");
     return `<div class="task-page review-task-template"><div class="task-page-main">${main}</div>${taskRailHtml(task, context)}</div>`;
   }
   return `<div class="task-page">
     <div class="task-page-main">
       ${taskHeadHtml(task, context)}
-      ${taskBodyHtml(task, context)}
+      ${bodyRegion(false, taskBodyParts(task, context)).html}
       ${taskAttachmentsHtml(task.attachments)}
       ${subtaskParts(context).map((part) => part.html).join("")}
       <section data-task-review hidden></section>

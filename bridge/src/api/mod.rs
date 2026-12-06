@@ -82,7 +82,10 @@ use std::collections::BTreeSet;
 /// 3.41.0 releases environment and project/task deletion in settings.
 /// 3.42.0 adds capability negotiation for the gated HTTP terminal WebSocket.
 /// 3.43.0 adds task placement: `later`, `parent_task_id` on tasks.create/update (#1217).
-pub const API_VERSION: &str = "3.43.0";
+/// 3.44.0 adds bounded relationship progress to task rows (#1309).
+/// 3.45.0 adds bounded task secret detail reads (#1286).
+/// 3.46.0 releases task secret attachments for device users and agents (#1290).
+pub const API_VERSION: &str = "3.46.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -111,7 +114,9 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
-    TASKS_SUBTASKS_CAPABILITY,      // Since 3.43.0: sub-task placement (#1217).
+    crate::mcp::TASK_SECRET_ATTACHMENTS, // Since 3.46.0: task secret attachment writes (#1290).
+    "tasks.relationshipProgress", // Since 3.44.0: sub-task, dependent and prerequisite progress (#1309).
+    TASKS_SUBTASKS_CAPABILITY,    // Since 3.43.0: sub-task placement (#1217).
     TASKS_LIST_SUBTASKS_CAPABILITY, // Since 3.43.0: sub-task selectors and counts (#1220).
     // Since 3.42.0: HTTP Opening also needs the WSS descriptor.
     "term.websocket",
@@ -297,6 +302,11 @@ pub enum ApiError {
         message: String,
         details: Option<Value>,
     },
+    /// The ordered body attachment set changed after the caller read it.
+    StaleSecretRefs {
+        message: String,
+        details: Option<Value>,
+    },
     /// A backend this verb needs is not available (isolation, harness).
     Unavailable {
         message: String,
@@ -317,6 +327,8 @@ pub enum ApiError {
         message: String,
         details: Option<Value>,
     },
+    /// A recognized feature that this bridge has not enabled.
+    UnsupportedFeature { message: &'static str },
     /// The WSS terminal snapshot exceeds the supported grid or message size.
     SnapshotTooLarge,
     /// No WSS snapshot slot was available during the admission window.
@@ -330,7 +342,7 @@ pub enum ApiError {
 
 impl ApiError {
     /// Every code, as a fixture may cite it.
-    pub const CODES: [&'static str; 15] = [
+    pub const CODES: [&'static str; 17] = [
         "unknown_method",
         "invalid_params",
         "not_found",
@@ -340,9 +352,11 @@ impl ApiError {
         "conflict",
         "stale_version",
         "stale_body",
+        "stale_secret_refs",
         "unavailable",
         "busy",
         "unsupported_version",
+        "unsupported_feature",
         "snapshot_too_large",
         "snapshot_busy",
         "internal",
@@ -418,6 +432,13 @@ impl ApiError {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn task_secret_writes_unsupported() -> Self {
+        Self::UnsupportedFeature {
+            message: "Task secret writes are not supported",
+        }
+    }
+
     pub fn internal(message: impl Into<String>) -> ApiError {
         ApiError::Internal {
             message: message.into(),
@@ -437,9 +458,11 @@ impl ApiError {
             ApiError::Conflict { .. } => "conflict",
             ApiError::StaleVersion { .. } => "stale_version",
             ApiError::StaleBody { .. } => "stale_body",
+            ApiError::StaleSecretRefs { .. } => "stale_secret_refs",
             ApiError::Unavailable { .. } | ApiError::RetryableUnavailable { .. } => "unavailable",
             ApiError::Busy { .. } => "busy",
             ApiError::UnsupportedVersion { .. } => "unsupported_version",
+            ApiError::UnsupportedFeature { .. } => "unsupported_feature",
             ApiError::SnapshotTooLarge => "snapshot_too_large",
             ApiError::SnapshotBusy => "snapshot_busy",
             ApiError::Internal { .. } => "internal",
@@ -456,6 +479,7 @@ impl ApiError {
 
     fn parts(&self) -> (&str, Option<&Value>) {
         match self {
+            ApiError::UnsupportedFeature { message } => (message, None),
             ApiError::SnapshotTooLarge => ("This screen is too large to display", None),
             ApiError::SnapshotBusy => ("Terminal snapshot is busy", None),
             ApiError::UnknownMethod { message, details }
@@ -467,6 +491,7 @@ impl ApiError {
             | ApiError::Conflict { message, details }
             | ApiError::StaleVersion { message, details }
             | ApiError::StaleBody { message, details }
+            | ApiError::StaleSecretRefs { message, details }
             | ApiError::Unavailable { message, details }
             | ApiError::RetryableUnavailable { message, details }
             | ApiError::Busy { message, details }
@@ -604,6 +629,11 @@ fn secret_refusal(message: &str) -> Option<ApiError> {
             details: None,
         },
         "secret_invalid" => ApiError::invalid_params(message),
+        "stale_secret_refs" => ApiError::StaleSecretRefs {
+            message: "The task's secret attachments changed. Refresh the task before editing it."
+                .into(),
+            details: None,
+        },
         "secret_conflict" => ApiError::conflict(message, None),
         "secret_limit" => ApiError::busy(message),
         "secret_unavailable"
@@ -698,9 +728,14 @@ mod tests {
                 message: "m".into(),
                 details: None,
             },
+            ApiError::StaleSecretRefs {
+                message: "m".into(),
+                details: None,
+            },
             ApiError::unavailable("m"),
             ApiError::busy("m"),
             ApiError::unsupported_version("m"),
+            ApiError::task_secret_writes_unsupported(),
             ApiError::SnapshotTooLarge,
             ApiError::SnapshotBusy,
             ApiError::internal("m"),

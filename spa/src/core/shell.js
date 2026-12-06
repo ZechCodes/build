@@ -31,6 +31,7 @@ import { surfaceContext } from "./surfaceContext.js";
 import { canAnswer, onDeviceStateChanged, whenGreeted } from "./deviceContexts.js";
 import { deviceKey } from "./deviceKey.js";
 import { hashFromRoute } from "./router.js";
+import { isProjectSettings } from "./projectSettingsRoute.js";
 import { notifyError } from "./notify.js";
 import { readCached, subscribeCache } from "./localCache.js";
 
@@ -175,13 +176,13 @@ export function taskShellLayoutReady() {
  */
 export function standShell(route) {
   const fromNotification = takeNotificationOpen();
-  const reopensAgent = linkReopensAgent(route, fromNotification);
   const parts = shellPartsForRoute(route, { fromNotification });
   // The rail and the console page what they show out of the records, so they
   // stand beside a surface whether or not its machine can answer, exactly as
   // the surface does (core/surfaceContext.js). Only a machine nothing here has
   // ever held stands the reader nowhere; the page names it (core/deviceNotice.js).
   const { context, key } = shellStanding(route, parts);
+  const reopensAgent = reopenAgentOnStand(route, fromNotification, context, key);
   const secretIntent = parts && takeEnvironmentSecretNavigation(parts.rail);
   if (secretIntent) parts.rail.secretEnvironmentIntent = secretIntent.environmentId;
   const kept = !secretIntent && keepLinkedPin(parts, context, key);
@@ -206,6 +207,13 @@ export function standShell(route) {
 }
 
 const sameStanding = (context, key) => Boolean(key && live?.key === key && live.context === context);
+
+function reopenAgentOnStand(route, fromNotification, context, key) {
+  // An unqualified settings URL inside this project keeps its conversation.
+  // Back to the linked agent then has no reason to rebuild the composer.
+  if (isProjectSettings(route) && !route.agent && !fromNotification && sameStanding(context, key)) return false;
+  return linkReopensAgent(route, fromNotification);
+}
 
 function shellStanding(route, parts) {
   const context = parts ? surfaceContext(route) : null;

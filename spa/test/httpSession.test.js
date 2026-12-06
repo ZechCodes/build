@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { openHttpSession } from "../src/core/httpSession.js";
+import resources from "../../fixtures/api/http/resource-manifest.json";
+import currentGreeting from "../../fixtures/api/v1/session.hello.json";
+import readOnlyVerbs from "../../fixtures/api/verbs-3.45.json";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
+import { selectAdapter } from "../src/core/bridgeApi/index.js";
 
 const manifest = { version: 1, operations: [
   { method: "ping", operationId: "ping", verb: "GET", path: "/v1/health", pathParams: [], queryParams: [], body: "remaining" },
@@ -54,6 +58,48 @@ describe("HTTP session adapter and fences", () => {
       expect(endpoint.subscribe).not.toHaveBeenCalled();
       expect(endpoint.close).toHaveBeenCalled();
     }
+  });
+
+  it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
+    const readId = "tasks_secretDetail";
+    const baseline = resources.operations.filter((operation) => operation.operationId !== readId);
+    expect(baseline).toHaveLength(172);
+    const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
+    const readGreeting = { ...greeting, api_version: readOnlyVerbs.api_version, capabilities: readOnlyVerbs.capabilities };
+    const legacyGreeting = { ...readGreeting, api_version: "3.44.0", capabilities: readGreeting.capabilities.filter(name => name !== "tasks.secretDetail") };
+    expect(readGreeting.capabilities).toContain("tasks.secretDetail");
+    expect(readGreeting.capabilities).not.toContain("tasks.secretAttachments");
+    for (const [operations, transport, offered] of [
+      [resources.operations, legacyTransport, legacyGreeting],
+      [resources.operations, legacyTransport, readGreeting],
+      [baseline, resources.transport, readGreeting],
+      [resources.operations, resources.transport, readGreeting],
+    ]) {
+      const { endpoint } = make({
+        open: vi.fn().mockResolvedValue({ ...opening, transport, greeting: offered }),
+        request: vi.fn(async (_opening, { operationId }) => ({
+          ok: true, result: operationId === "session_hello" ? offered : {}, bridge_epoch: "epoch",
+        })),
+      });
+      const session = await openHttpSession({ endpoint, routes: createHttpRoutes({ ...resources, operations }) });
+      session.allowRefresh();
+      const received = await session.rawCall("session.hello");
+      expect(received.capabilities).toEqual(offered.capabilities);
+      await expect(session.rawCall("tasks.get", { task_id: "task" })).resolves.toEqual({});
+      if (operations === resources.operations && transport === resources.transport) {
+        await expect(session.rawCall("tasks.secretDetail", { task_id: "task", limit: 2 })).resolves.toEqual({});
+        expect(endpoint.request.mock.lastCall[1]).toMatchObject({
+          operationId: readId, method: "POST", path: "/v1/tasks/task/secret-detail-queries", body: { limit: 2 },
+        });
+      } else {
+        await expect(session.rawCall("tasks.secretDetail", { task_id: "task" })).rejects.toMatchObject({ code: "unsupported" });
+      }
+      session.close();
+    }
+    const transport = { ...resources.transport, operation_ids: resources.transport.operation_ids.filter((id) => id !== "tasks_get") };
+    const { endpoint } = make({ open: vi.fn().mockResolvedValue({ ...opening, transport, greeting: readGreeting }) });
+    await expect(openHttpSession({ endpoint, routes: createHttpRoutes(resources) })).rejects.toMatchObject({ code: "unsupported" });
+    expect(endpoint.subscribe).not.toHaveBeenCalled();
   });
 
   it("exposes lazy terminal access and fences it when the trusted epoch changes", async () => {
@@ -200,3 +246,53 @@ function terminalOpening(protocol) {
     transport: { ...opening.transport, terminal_websocket: { version: 1, protocol } },
   };
 }
+
+it.each([
+  [false, true, false], [true, false, false], [true, true, true],
+])("gates task secrets on HTTP opening route %s and current greeting %s", async (mounted, supported, expected) => {
+  const readRoute = { method: "tasks.secretDetail", operationId: "tasks_secretDetail", verb: "POST",
+    path: "/v1/tasks/{task_id}/secret-detail-queries", pathParams: ["task_id"], queryParams: [], body: "remaining" };
+  const { endpoint } = make({ open: vi.fn().mockResolvedValue({
+    ...opening, transport: { ...opening.transport, operation_ids: [...opening.transport.operation_ids,
+      ...(mounted ? [readRoute.operationId] : [])] },
+  }) });
+  const routes = createHttpRoutes({ ...manifest, operations: [...manifest.operations, ...(mounted ? [readRoute] : [])] });
+  const session = await openHttpSession({ endpoint, routes });
+  const offered = supported ? currentGreeting.result : {
+    ...currentGreeting.result, api_version: readOnlyVerbs.api_version, capabilities: readOnlyVerbs.capabilities,
+  };
+  const adapter = session.installAdapter(selectAdapter(offered));
+  expect(adapter.capabilities.tasks.secretAttachments).toBe(expected);
+  session.close();
+});
+
+it.each([
+  [[], false],
+  [["secrets_inventory"], false],
+  [["secrets_edit"], false],
+  [["secrets_inventory", "secrets_edit"], true],
+])("requires both mounted HTTP management operations %j", async (mounted, expected) => {
+  const inventory = { method: "secrets.inventory", operationId: "secrets_inventory", verb: "POST",
+    path: "/v1/secret-inventory-queries", pathParams: [], queryParams: [], body: "remaining" };
+  const edit = { method: "secrets.edit", operationId: "secrets_edit", verb: "POST",
+    path: "/v1/secrets/{secret_id}/edits", pathParams: ["secret_id"], queryParams: [], body: "remaining" };
+  const routes = createHttpRoutes({ ...manifest, operations: [...manifest.operations, inventory, edit] });
+  const { endpoint } = make({ open: vi.fn().mockResolvedValue({
+    ...opening, transport: { ...opening.transport, operation_ids: [...opening.transport.operation_ids, ...mounted] },
+  }) });
+  const session = await openHttpSession({ endpoint, routes });
+  const offered = { ...currentGreeting.result,
+    capabilities: [...currentGreeting.result.capabilities, "secrets.management", inventory.method, edit.method] };
+  const adapter = session.installAdapter(selectAdapter(offered));
+  session.allowRefresh();
+  expect(adapter.capabilities.secrets.management).toBe(expected);
+  const read = session.call(inventory.method, { mode: "project", project_id: "project" });
+  if (expected) {
+    await expect(read).resolves.toEqual({});
+    expect(endpoint.request.mock.calls[0][1]).toMatchObject({ path: inventory.path, operationId: inventory.operationId });
+  } else {
+    await expect(read).rejects.toMatchObject({ code: "unsupported_feature" });
+    expect(endpoint.request).not.toHaveBeenCalled();
+  }
+  session.close();
+});

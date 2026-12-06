@@ -17,6 +17,7 @@ mod aggregates;
 mod attachments;
 mod bounded_detail;
 mod bounded_pages;
+mod secret_detail;
 pub(crate) mod sync_scopes;
 #[cfg(test)]
 mod sync_tests;
@@ -25,6 +26,7 @@ mod closure_context;
 mod comment_addressee;
 mod comments;
 mod completion_authority;
+mod create;
 pub(in crate::app) use completion_authority::{
     PendingTaskCompletionAuthority, TaskCompletionAuthority,
 };
@@ -58,6 +60,10 @@ mod refs;
 mod reminder;
 mod reviews;
 mod said;
+mod secret_comment;
+mod secret_create;
+mod secret_receipts;
+mod secret_update;
 mod selections;
 mod subtask_notices;
 mod summaries;
@@ -78,10 +84,8 @@ pub(in crate::app) use inbox::unread_since_mark;
 pub(in crate::app) use views::columns_json;
 
 use crate::app::{require_str, AppState};
-use crate::store::Store;
-use crate::tracker::{
-    Actor, Task, TaskComment, TaskEvent, TaskEventKind, TaskState, MAX_BODY_BYTES,
-};
+use crate::store::{Store, TaskSecretRequest};
+use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind, TaskState};
 use serde_json::{json, Value};
 
 /// What a verb is about to write: the record as it now stands, and everything
@@ -205,70 +209,6 @@ impl AppState {
 
     // ------------------------------------------------------------ writes ---
 
-    /// `tasks.create` — file one, mint its number, say it was created, and
-    /// hand it over when it was filed with an assignee.
-    ///
-    /// Filing and assigning are one call because they are one thought: most
-    /// tasks an agent files are for somebody, and making the client do two
-    /// round trips would leave a task assigned to nobody in between for every
-    /// failure of the second. The assignment is the WHOLE of `tasks.assign` —
-    /// the same delivery, the same events, the same deferral when it cuts a
-    /// checkout — so there is one answer to what assigning means.
-    pub(crate) fn tasks_create(&mut self, params: &Value) -> Result<Value, String> {
-        let project_id = require_str(params, "project_id")?;
-        let project_path = self.tracker_project_path(&project_id)?;
-        let actor = Actor::User;
-        let now = crate::store::now_rfc3339();
-        let mut draft = edits::drafted_task(params, &project_path, actor.clone(), &now)?;
-        // Before the write, like the assignee below it: a file this bridge
-        // cannot resolve must refuse the whole call rather than leave a filed
-        // task whose reason for being filed is missing from it.
-        draft.attachments = self.parse_task_attachments(params)?;
-        // The user filed it, so the user watches it. Nobody has to ask.
-        draft.watched = true;
-        // Read BEFORE the task is written: an assignee this bridge cannot make
-        // sense of must refuse the whole call rather than leave a filed task
-        // nobody asked for.
-        let target = match params.get("assignee") {
-            None | Some(Value::Null) => None,
-            Some(assignee) => Some(AssignTarget::parse(Some(assignee))?),
-        };
-        if let Some(target) = &target {
-            self.validate_task_delivery_target(&project_id, target)?;
-        }
-        let note = crate::app::optional_nonempty_string(params, "note")?.map(str::to_string);
-        let waiting_on = waiting_on_api::waiting_ids(params)?;
-        self.validate_task_waiting_ids(&project_path, &waiting_on)?;
-        let placement = crate::tracker::Placement::from_params(params)?;
-        let created = TaskEvent::new(
-            &draft.id,
-            actor.clone(),
-            TaskEventKind::Created,
-            json!({ "title": draft.title }),
-            &now,
-        );
-        let (draft, events) = self.placed_draft(draft, created, &placement, &now)?;
-        let publication = self
-            .tracker_store()?
-            .create_tracker_task_waiting_on_observed(draft, &events, &waiting_on)
-            .stored()?;
-        self.note_observed_tasks_changed(&project_id, &publication);
-        let Some(target) = target else {
-            return Ok(json!({
-                "task": self.observed_task_json(&project_id, &publication.current),
-                "dispatch": Value::Null,
-            }));
-        };
-        self.assign_task_to(
-            &project_id,
-            publication.current.task,
-            target,
-            handoff::Handoff::noted(note),
-            actor,
-            None,
-        )
-    }
-
     /// `tasks.update` — title, body, labels, priority, status, state.
     ///
     /// Only the fields present are applied, and each one that actually changes
@@ -285,19 +225,43 @@ impl AppState {
     ) -> Result<Value, String> {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
+        let write = self.prepare_task_update(task, params, now, |id| {
+            self.tracker_store()?.load_tracker_task(id).stored()
+        })?;
+        self.commit_task_write(&project_id, write, now)
+    }
+
+    fn prepare_task_update(
+        &self,
+        task: Task,
+        params: &Value,
+        now: &str,
+        load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,
+    ) -> Result<TaskWrite, String> {
         edits::check_body_precondition(&task.body, params)?;
         let mut write = TaskWrite::by(Actor::User, task);
         edits::apply_update(&mut write, params, &Actor::User, now)?;
         let placement = crate::tracker::Placement::from_params(params)?;
-        self.apply_placement(&mut write, &placement, now)?;
-        self.commit_task_write(&project_id, write, now)
+        Self::apply_placement_with(&mut write, &placement, now, load_parent)?;
+        Ok(write)
     }
 
     /// `tasks.comment` — say something, with typed references fenced twice.
     pub(crate) fn tasks_comment(&mut self, params: &Value) -> Result<Value, String> {
+        if crate::execution::dispatch::has_task_secret_write_fields(params) {
+            return Err("unauthorized".into());
+        }
+        self.write_user_comment(params, None)
+    }
+
+    fn write_user_comment(
+        &mut self,
+        params: &Value,
+        secret_request: Option<TaskSecretRequest>,
+    ) -> Result<Value, String> {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
-        let body = edits::required_text(params, "body", MAX_BODY_BYTES)?;
+        let body = edits::comment_body(params, secret_request.is_some())?;
         let refs = refs::fenced_refs(params, &task, &self.task_checkout_ids(&task))?;
         let attachments = self.parse_task_attachments(params)?;
         let metadata = comments::CommentMetadata::from_params(self, &task.id, params)?;
@@ -325,22 +289,11 @@ impl AppState {
                 expected_review_version: metadata.expected_review_version,
                 check,
                 post: None,
+                secret_request,
             });
         }
-        let mut write = TaskWrite::by(Actor::User, task);
-        write.expected_review_version = metadata.expected_review_version;
-        write.comments.push(comment.clone());
-        // Saying something on a task is caring about it, so the user watches
-        // it from here on. Folded into this write rather than done after it:
-        // one change to the record, one push, one notice.
-        if write.task.set_watched(true) {
-            write.event(&Actor::User, TaskEventKind::Watched, json!({}), &now);
-        }
-        let answered = self.commit_task_write(&project_id, write, &now)?;
-        Ok(json!({
-            "task": answered["task"],
-            "comment": serde_json::to_value(&comment).map_err(|error| error.to_string())?,
-        }))
+        let write = comments::comment_write(task, comment, metadata.expected_review_version, &now);
+        self.commit_comment_write(&project_id, write, &now, secret_request.as_ref())
     }
 
     /// What the retired `tasks.link` did (#207), for the tests that link a
@@ -400,11 +353,37 @@ impl AppState {
         mut write: TaskWrite,
         now: &str,
     ) -> Result<Value, String> {
-        write.task.updated_at = now.to_string();
+        self.prepare_task_write(&mut write, now)?;
+        let (observation, additional) = self
+            .tracker_store()?
+            .save_review_task_activity_observed(
+                &write.task,
+                &write.comments,
+                &write.events,
+                &write.actor,
+                write.expected_review_version,
+                now,
+            )
+            .stored()?;
+        Ok(self.finish_task_write(project_id, write, observation, additional))
+    }
+
+    fn prepare_task_write(&self, write: &mut TaskWrite, now: &str) -> Result<(), String> {
         let mut timeline = self
             .tracker_store()?
             .load_tracker_timeline(&write.task.id)
             .stored()?;
+        Self::prepare_task_activity(write, &mut timeline, now);
+        self.capture_task_identities(&mut write.task, &timeline);
+        Ok(())
+    }
+
+    fn prepare_task_activity(
+        write: &mut TaskWrite,
+        timeline: &mut Vec<crate::tracker::TimelineEntry>,
+        now: &str,
+    ) {
+        write.task.updated_at = now.to_string();
         timeline.extend(
             write
                 .comments
@@ -421,26 +400,23 @@ impl AppState {
                 .collect::<Vec<_>>(),
         );
         if write.content_changed {
-            let session = inbox::task_activity_session(&write.task, &timeline);
+            let session = inbox::task_activity_session(&write.task, timeline);
             write.task.activity_session =
                 crate::session_summary::message_millis(now).map(|ts| session.updated(ts));
         }
-        self.capture_task_identities(&mut write.task, &timeline);
-        let (observation, additional) = self
-            .tracker_store()?
-            .save_review_task_activity_observed(
-                &write.task,
-                &write.comments,
-                &write.events,
-                &write.actor,
-                write.expected_review_version,
-                now,
-            )
-            .stored()?;
+    }
+
+    fn finish_task_write(
+        &mut self,
+        project_id: &str,
+        mut write: TaskWrite,
+        observation: crate::store::TrackerTaskPublication,
+        additional: Vec<TaskEvent>,
+    ) -> Value {
         write.task = observation.current.task.clone();
         write.events.extend(additional);
         self.publish_observed_task_write(project_id, &write, &observation);
-        Ok(json!({ "task": self.observed_task_json(project_id, &observation.current) }))
+        json!({ "task": self.observed_task_json(project_id, &observation.current) })
     }
 
     pub(in crate::app) fn observed_task_json(
@@ -615,21 +591,29 @@ impl AppState {
     /// A parent is one task of the same project, never the task itself and
     /// never a link that closes a loop: a cycle makes "the tasks under this
     /// one" a question with no answer.
-    fn link_parent(&mut self, write: &mut TaskWrite, parent_id: &str) -> Result<bool, String> {
+    fn link_parent(
+        write: &mut TaskWrite,
+        parent_id: &str,
+        load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,
+    ) -> Result<bool, String> {
         if parent_id == write.task.id {
             return Err("a task cannot be its own parent".to_string());
         }
         if write.task.links.parent_task_id.as_deref() == Some(parent_id) {
             return Ok(false);
         }
-        self.refuse_parent_cycle(&write.task, parent_id)?;
+        Self::refuse_parent_cycle(&write.task, parent_id, load_parent)?;
         write.task.links.parent_task_id = Some(parent_id.to_string());
         Ok(true)
     }
 
     /// Walk up from the proposed parent: reaching this task would close a
     /// loop. Bounded by the chain it walks, which a refusal keeps acyclic.
-    fn refuse_parent_cycle(&mut self, task: &Task, parent_id: &str) -> Result<(), String> {
+    fn refuse_parent_cycle(
+        task: &Task,
+        parent_id: &str,
+        mut load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,
+    ) -> Result<(), String> {
         let mut at = Some(parent_id.to_string());
         let mut seen = 0usize;
         while let Some(id) = at {
@@ -638,7 +622,7 @@ impl AppState {
                     "task {parent_id} is already below this one — a parent link cannot close a loop"
                 ));
             }
-            let Some(next) = self.tracker_store()?.load_tracker_task(&id).stored()? else {
+            let Some(next) = load_parent(&id)? else {
                 return Err(format!("unknown parent_task_id: {parent_id}"));
             };
             if next.project_path != task.project_path {

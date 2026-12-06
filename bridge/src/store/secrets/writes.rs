@@ -1,6 +1,8 @@
-use super::{attach_in, records, retirement};
+use super::retirement::ProjectTaskRetirement;
+use super::{attach, attach_in, change::SecretChange, records, retirement};
 use crate::secrets::{
-    GrantScope, Result, SecretError, SecretRecord, MAX_RETAINED_BLOBS, MAX_STAGED_PER_CREATOR,
+    GrantScope, Result, SecretContext, SecretError, SecretRecord, SecretStage, MAX_RETAINED_BLOBS,
+    MAX_STAGED_PER_CREATOR,
 };
 use crate::store::StoreWriter;
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
@@ -11,18 +13,21 @@ impl StoreWriter {
     pub fn secrets_stage_preflight(&self, record: &SecretRecord) -> Result<()> {
         validate_stage(record)?;
         let connection = self.connection();
-        check_conflict(&connection, record)?;
-        check_quota(&connection, record)
+        check_conflict(
+            &connection,
+            &record.context,
+            &record.upload_request_id,
+            "browser",
+        )?;
+        check_quota(&connection, &record.context, "browser")
     }
 
     pub fn secrets_stage(&self, record: &SecretRecord) -> Result<()> {
-        validate_stage(record)?;
-        durable(self, |tx| {
-            check_conflict(tx, record)?;
-            check_quota(tx, record)?;
-            insert(tx, record)?;
-            super::append_metadata_in(tx, record, "created", record.created_at)
-        })
+        self.stage_thread(record, None, false)
+    }
+
+    pub(crate) fn secrets_stage_published(&self, record: &SecretRecord) -> Result<()> {
+        self.stage_thread(record, None, true)
     }
 
     /// Recheck committed target authority in the very transaction that publishes
@@ -33,16 +38,32 @@ impl StoreWriter {
         record: &SecretRecord,
         scope: &crate::api::v1::secrets::SecretScope,
     ) -> Result<()> {
+        self.stage_thread(record, Some(scope), true)
+    }
+
+    fn stage_thread(
+        &self,
+        record: &SecretRecord,
+        scope: Option<&crate::api::v1::secrets::SecretScope>,
+        publish: bool,
+    ) -> Result<()> {
         validate_stage(record)?;
-        durable(self, |tx| {
-            super::metadata::authorize(tx, scope)?;
-            super::membership::authorize_active_project(tx, &scope.project_id)?;
-            super::membership::authorize_grant(tx, &scope.project_id, &record.context.grant)?;
-            check_conflict(tx, record)?;
-            check_quota(tx, record)?;
+        let change = durable(self, |tx| {
+            if let Some(scope) = scope {
+                super::metadata::authorize(tx, scope)?;
+                super::membership::authorize_active_project(tx, &scope.project_id)?;
+                super::membership::authorize_grant(tx, &scope.project_id, &record.context.grant)?;
+            }
+            check_conflict(tx, &record.context, &record.upload_request_id, "browser")?;
+            check_quota(tx, &record.context, "browser")?;
             insert(tx, record)?;
-            super::append_metadata_in(tx, record, "created", record.created_at)
-        })
+            super::append_metadata_in(tx, record, "created", record.created_at)?;
+            publish
+                .then(|| SecretChange::capture(tx, &record.context.id))
+                .transpose()
+        })?;
+        self.publish_secret_changes(change.as_slice());
+        Ok(())
     }
 
     pub(crate) fn secrets_authorize_upload(
@@ -69,11 +90,8 @@ impl StoreWriter {
         now: i64,
     ) -> Result<Vec<SecretRecord>> {
         durable(self, |tx| {
-            let already: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM secret_bindings WHERE operation_id=?1)",
-                [operation_id],
-                |row| row.get(0),
-            )?;
+            let already =
+                attach::existing_claim(tx, attach::ClaimKey::thread(operation_id))?.is_some();
             let records = attach_in(tx, ids, operation_id, now)?;
             if !already {
                 for record in &records {
@@ -94,14 +112,6 @@ impl StoreWriter {
         tombstone(self, id, now, "expired")
     }
 
-    pub fn secrets_mark_deleted(&self, id: &str) -> Result<()> {
-        crate::secrets::validate_id(id)?;
-        durable(self, |tx| {
-            tx.execute("UPDATE secret_records SET blob_present=0,revision=revision+1 WHERE id=?1 AND blob_present=1", [id])?;
-            Ok(())
-        })
-    }
-
     /// FULL commit also flushes earlier lifecycle tombstones before unlink.
     pub fn secret_clock_observe(&self, now: i64) -> Result<bool> {
         if now < 0 {
@@ -116,8 +126,27 @@ impl StoreWriter {
 
     /// Retire project grants before committing removal of its external config.
     pub fn secrets_retire_project(&self, project_id: &str) -> Result<()> {
-        let retired = durable(self, |tx| retirement::retire_project_in(tx, project_id))?;
-        self.notify_secret_records(&retired);
+        self.retire_project_secrets(project_id, ProjectTaskRetirement::All)
+    }
+
+    pub(crate) fn secrets_retire_project_before_deletion(
+        &self,
+        project_id: &str,
+        task_retirement: ProjectTaskRetirement,
+    ) -> Result<()> {
+        self.retire_project_secrets(project_id, task_retirement)
+    }
+
+    fn retire_project_secrets(
+        &self,
+        project_id: &str,
+        task_retirement: ProjectTaskRetirement,
+    ) -> Result<()> {
+        let (threads, tasks) = durable(self, |tx| {
+            retirement::retire_project_in(tx, project_id, task_retirement)
+        })?;
+        self.publish_secret_changes(&threads);
+        self.finish_task_secret_retirements(&tasks);
         Ok(())
     }
 
@@ -125,7 +154,7 @@ impl StoreWriter {
         let retired = durable(self, |tx| {
             retirement::retire_environment_in(tx, environment_id)
         })?;
-        self.notify_secret_records(&retired);
+        self.publish_secret_changes(&retired);
         Ok(())
     }
 
@@ -143,7 +172,16 @@ fn tombstone(
     if now < 0 {
         return Err(SecretError::Invalid);
     }
-    durable(writer, |tx| tombstone_in(tx, id, now, reason))
+    let (record, change) = durable(writer, |tx| {
+        let before = records::required(tx, id)?;
+        if before.revoked_at.is_some() {
+            return Ok((before, None));
+        }
+        let change = SecretChange::capture(tx, id)?.retired()?;
+        Ok((tombstone_in(tx, id, now, reason)?, Some(change)))
+    })?;
+    writer.publish_secret_changes(change.as_slice());
+    Ok(record)
 }
 
 pub(super) fn tombstone_in(
@@ -181,11 +219,16 @@ pub(super) fn durable<T>(
 }
 
 fn validate_stage(record: &SecretRecord) -> Result<()> {
+    validate_new_record(record)?;
+    if !valid_digest(&record.upload_digest) {
+        return Err(SecretError::Invalid);
+    }
+    Ok(())
+}
+
+pub(super) fn validate_new_record<S: SecretStage, D>(record: &SecretRecord<S, D>) -> Result<()> {
     record.context.validate()?;
-    let canonical_request = uuid::Uuid::parse_str(&record.upload_request_id)
-        .map_err(|_| SecretError::Invalid)?
-        .hyphenated()
-        .to_string();
+    crate::secrets::validate_uuid(&record.upload_request_id)?;
     let clean = record.created_at >= 0
         && record.revision == 1
         && record.attached_at.is_none()
@@ -194,20 +237,34 @@ fn validate_stage(record: &SecretRecord) -> Result<()> {
         && record.revocation_reason.is_none()
         && record.message_operation_id.is_none()
         && record.blob_present;
-    let valid_digest = record.upload_digest.len() == 64
-        && record
-            .upload_digest
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit());
-    if !clean || !valid_digest || canonical_request != record.upload_request_id {
+    if !clean {
         return Err(SecretError::Invalid);
     }
     Ok(())
 }
 
-fn check_conflict(connection: &Connection, record: &SecretRecord) -> Result<()> {
-    let context = &record.context;
-    let conflict: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM secret_records WHERE id=?1 OR (device_id=?2 AND creator=?3 AND upload_request_id=?4))",params![context.id,context.device_id,context.creator,record.upload_request_id],|row|row.get(0))?;
+pub(super) fn valid_digest(digest: &str) -> bool {
+    digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub(super) fn check_conflict<S>(
+    connection: &Connection,
+    context: &SecretContext<S>,
+    request_id: &str,
+    origin: &str,
+) -> Result<()> {
+    let conflict: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM secret_records WHERE id=?1 OR
+         (device_id=?2 AND origin=?3 AND creator=?4 AND upload_request_id=?5))",
+        params![
+            context.id,
+            context.device_id,
+            origin,
+            context.creator,
+            request_id
+        ],
+        |row| row.get(0),
+    )?;
     if conflict {
         return Err(SecretError::Conflict);
     }
@@ -233,19 +290,18 @@ pub(super) fn with_staging_quotas_for_test(staged: usize, retained: usize, run: 
     run();
 }
 
-fn check_quota(tx: &Connection, record: &SecretRecord) -> Result<()> {
-    let context = &record.context;
-    let retained: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM secret_records WHERE device_id=?1 AND blob_present=1",
-        [&context.device_id],
-        |row| row.get(0),
-    )?;
-    let staged: i64 = tx.query_row("SELECT COUNT(*) FROM secret_records WHERE device_id=?1 AND creator=?2 AND blob_present=1 AND attached_at IS NULL AND revoked_at IS NULL",params![context.device_id,context.creator],|row|row.get(0))?;
+pub(super) fn check_quota<S>(
+    tx: &Connection,
+    context: &SecretContext<S>,
+    origin: &str,
+) -> Result<()> {
+    let staged: i64 = tx.query_row("SELECT COUNT(*) FROM secret_records WHERE device_id=?1 AND creator=?2 AND origin=?3 AND blob_present=1 AND attached_at IS NULL AND revoked_at IS NULL",params![context.device_id,context.creator,origin],|row|row.get(0))?;
     let quotas = (MAX_STAGED_PER_CREATOR, MAX_RETAINED_BLOBS);
     #[cfg(test)]
     let quotas = STAGING_QUOTAS_FOR_TEST.get().unwrap_or(quotas);
     let (staged_limit, retained_limit) = quotas;
-    if retained >= retained_limit as i64 || staged >= staged_limit as i64 {
+    super::blobs::check_retained(tx, &context.device_id, Some(&context.id), retained_limit)?;
+    if staged >= staged_limit as i64 {
         return Err(SecretError::Limit);
     }
     Ok(())

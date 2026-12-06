@@ -21,12 +21,12 @@ pub(super) fn caller() -> SecretCaller {
 fn secret_capabilities_rotate_independently_and_revoke_with_the_session() {
     let mut registry = SessionRegistry::new();
     let authority = registry.secret_authority();
-    registry.install_secret_token("old-secret".into(), caller());
+    registry.install_secret_token("old-secret".into(), None, caller());
     assert!(authority.authenticate("agent-a", "old-secret").is_some());
     assert!(authority.authenticate("agent-a", "mcp-token").is_none());
     let mut next = caller();
     next.session_incarnation = "next-incarnation".into();
-    registry.install_secret_token("new-secret".into(), next);
+    registry.install_secret_token("new-secret".into(), None, next);
     assert!(authority.authenticate("agent-a", "old-secret").is_none());
     assert!(authority.authenticate("agent-a", "new-secret").is_some());
     registry.revoke_mcp_token("agent-a");
@@ -36,7 +36,7 @@ fn secret_capabilities_rotate_independently_and_revoke_with_the_session() {
 #[test]
 fn secret_capabilities_check_exact_agent_and_token_bytes() {
     let mut registry = SessionRegistry::new();
-    registry.install_secret_token("synthetic-token".into(), caller());
+    registry.install_secret_token("synthetic-token".into(), None, caller());
     let authority = registry.secret_authority();
     for supplied in ["", "synthetic-toke", "synthetic-tokeN", "synthetic-token\0"] {
         assert!(authority.authenticate("agent-a", supplied).is_none());

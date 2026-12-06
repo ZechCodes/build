@@ -1,4 +1,4 @@
-//! Same seed and writers in each comparison; only task-list competition varies.
+//! Same seed and writers in each comparison, with optional heavy read bursts.
 use super::*;
 
 #[derive(Default)]
@@ -15,6 +15,8 @@ pub(super) async fn measure(load: Load) {
             &owners[1].0,
             &tasks[AGENTS],
             &tasks[AGENTS + 1],
+            &owners[AGENTS].0,
+            &owners[AGENTS].1,
         ))
     });
     // Drain untimed startup activity; every subsequent request is measured.
@@ -28,8 +30,11 @@ pub(super) async fn measure(load: Load) {
     } else {
         0
     };
-    let list_streams = if load.task_lists() { AGENTS } else { 0 };
-    let start = Arc::new(tokio::sync::Barrier::new(AGENTS + extra + list_streams + 1));
+    let background = background_load(load, &fixture);
+    let background_streams = background.iter().map(|(_, count)| count).sum::<usize>();
+    let start = Arc::new(tokio::sync::Barrier::new(
+        AGENTS + extra + background_streams + 1,
+    ));
     let mut calls = if load.busy() {
         writers(&busy, &plane, &start, &completed)
     } else {
@@ -48,9 +53,12 @@ pub(super) async fn measure(load: Load) {
             offset: i,
             load,
         };
-        calls.push(tokio::spawn(reader.run(false)));
-        if load.task_lists() {
-            let lister = Reader {
+        calls.push(tokio::spawn(reader.run(None)));
+    }
+    let wave = Arc::new(tokio::sync::Barrier::new(background_streams.max(1)));
+    for (action, streams) in &background {
+        for (_, agent) in busy.owners.iter().take(*streams) {
+            let reader = Reader {
                 state: busy.state.clone(),
                 plane: plane.clone(),
                 fixture: fixture.clone(),
@@ -62,18 +70,24 @@ pub(super) async fn measure(load: Load) {
                 offset: 0,
                 load,
             };
-            calls.push(tokio::spawn(lister.run(true)));
+            calls.push(tokio::spawn(
+                reader.run(Some((action.clone(), wave.clone()))),
+            ));
         }
     }
     start.wait().await;
     let failures = join_calls(calls).await;
     let measurements = wait_for_fixture_idle(&busy).await;
     println!(
-        "TASK741_MCP_READS {}",
+        "{REPORT_PREFIX}{}",
         json!({
             "load":load.name(),"conversations":CONVERSATIONS,"worktrees":WORKTREES,
+            "project_coordinators":1,
             "initial_tasks":TASKS,"simulated_running_agents":AGENTS,"rounds":ROUNDS,
-            "six_read_streams":AGENTS,"list_task_streams":list_streams,
+            "mixed_read_streams":AGENTS,"history_items_per_conversation":HISTORY_ITEMS,
+            "task_page_rows":20,"background_streams":background.iter()
+                .map(|(action, count)| (action.tool_name().to_owned(), json!(count)))
+                .collect::<serde_json::Map<String, Value>>(),
             "reads_during_task_lists":counts(&overlap.reads_during_task_lists),
             "reads_before_writers_finished":counts(&overlap.reads_before_writers_finished),
             "completed_writer_calls":completed.load(Ordering::Relaxed),
@@ -90,7 +104,20 @@ pub(super) async fn measure(load: Load) {
         &overlap,
         &measurements,
     );
-    assert_measurements(&measurements, load.task_lists());
+    assert_measurements(&measurements, load, &background);
+}
+
+pub(super) fn background_load(load: Load, fixture: &Fixture) -> Vec<(BridgeAction, usize)> {
+    match load {
+        Load::Readers | Load::Busy => Vec::new(),
+        Load::BusyWithTaskLists => vec![(fixture.task_list(), AGENTS)],
+        Load::BusyWithSaturatedSql => vec![
+            (fixture.task_list(), AGENTS),
+            (fixture.get_task(), 3),
+            (fixture.read_conversation(), 3),
+            (fixture.get_review(), 3),
+        ],
+    }
 }
 
 async fn join_calls(calls: Vec<tokio::task::JoinHandle<()>>) -> Vec<String> {
@@ -106,7 +133,12 @@ async fn join_calls(calls: Vec<tokio::task::JoinHandle<()>>) -> Vec<String> {
 fn assert_load(load: Load, completed: usize, overlap: &Overlap, measurements: &Value) {
     if load.busy() {
         assert_eq!(completed, AGENTS * ROUNDS * CONTROL_TOOLS.len());
-        for (method, expected) in expected_request_samples() {
+        // The mixed cohort checks the combined count for the control script's
+        // get_task probes alongside its own detail reads.
+        for (method, expected) in expected_request_samples()
+            .into_iter()
+            .filter(|(method, _)| method != "mcp.control:get_task")
+        {
             assert_eq!(
                 measurements[&method]["client.total"]["count"], expected,
                 "{method}"
@@ -117,7 +149,7 @@ fn assert_load(load: Load, completed: usize, overlap: &Overlap, measurements: &V
                 .reads_before_writers_finished
                 .iter()
                 .all(|count| count.load(Ordering::Relaxed) > 0),
-            "all six reads overlap active writers"
+            "all mixed reads overlap active writers"
         );
     }
     if load.task_lists() {
@@ -126,7 +158,7 @@ fn assert_load(load: Load, completed: usize, overlap: &Overlap, measurements: &V
                 .reads_during_task_lists
                 .iter()
                 .all(|count| count.load(Ordering::Relaxed) > 0),
-            "all six reads overlap task-list requests"
+            "all mixed reads overlap task-list requests"
         );
     }
 }
@@ -145,7 +177,7 @@ struct Reader {
 }
 
 impl Reader {
-    async fn run(self, task_lists: bool) {
+    async fn run(self, background: Option<(BridgeAction, Arc<tokio::sync::Barrier>)>) {
         let (client, daemon) = tokio::net::UnixStream::pair().unwrap();
         let server = tokio::spawn(handle_done_stream(
             self.state.clone(),
@@ -154,17 +186,23 @@ impl Reader {
         ));
         let mut client = tokio::io::BufReader::new(client);
         self.start.wait().await;
-        self.wait_for_load(task_lists).await;
+        self.wait_for_load(background.is_some()).await;
         for _ in 0..ROUNDS {
-            for action in self.actions(task_lists) {
-                self.before_send(&action, task_lists);
+            if let Some((_, wave)) = &background {
+                tokio::time::timeout(REQUEST_PATIENCE, wave.wait())
+                    .await
+                    .expect("all background streams reached the next wave");
+            }
+            for action in self.actions(background.as_ref().map(|(action, _)| action)) {
+                let is_list = action.tool_name() == "list_tasks";
+                self.before_send(&action, background.is_some());
                 let requested = Instant::now();
                 let response = reply(&mut client, self.fixture.frame(&self.agent, &action)).await;
                 self.samples.record_client_total(
                     &format!("mcp.control:{}", action.tool_name()),
                     requested.elapsed(),
                 );
-                if task_lists {
+                if is_list {
                     self.overlap.task_lists.fetch_sub(1, Ordering::SeqCst);
                 }
                 self.fixture.assert_reply(&action, &response);
@@ -174,16 +212,16 @@ impl Reader {
         server.await.unwrap();
     }
 
-    fn actions(&self, task_lists: bool) -> Vec<BridgeAction> {
-        if task_lists {
-            return vec![self.fixture.task_list()];
+    fn actions(&self, background: Option<&BridgeAction>) -> Vec<BridgeAction> {
+        if let Some(action) = background {
+            return vec![action.clone()];
         }
         let mut actions = self.fixture.cases();
         actions.rotate_left(self.offset % TOOLS.len());
-        actions
+        actions.into()
     }
 
-    async fn wait_for_load(&self, task_lists: bool) {
+    async fn wait_for_load(&self, background: bool) {
         if !self.load.busy() {
             return;
         }
@@ -194,7 +232,7 @@ impl Reader {
                     completed < AGENTS * ROUNDS * CONTROL_TOOLS.len(),
                     "read first wave must start while writers remain active"
                 );
-                let lists_ready = task_lists
+                let lists_ready = background
                     || !self.load.task_lists()
                     || self.overlap.task_lists.load(Ordering::SeqCst) > 0;
                 if completed > 0 && lists_ready {
@@ -207,9 +245,11 @@ impl Reader {
         .expect("busy writer/task-list first wave starts");
     }
 
-    fn before_send(&self, action: &BridgeAction, task_lists: bool) {
-        if task_lists {
+    fn before_send(&self, action: &BridgeAction, background: bool) {
+        if action.tool_name() == "list_tasks" {
             self.overlap.task_lists.fetch_add(1, Ordering::SeqCst);
+        }
+        if background {
             return;
         }
         let index = TOOLS

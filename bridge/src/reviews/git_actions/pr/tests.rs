@@ -43,10 +43,8 @@ fn feature(repository: &Path) -> ReviewDirectory {
 
 #[cfg(unix)]
 fn install_hook(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    hooks::write_hook(path, &format!("#!/bin/sh\n{body}\n")).unwrap();
 }
 
 #[test]
@@ -92,10 +90,11 @@ fn expected_merge_honors_a_relative_configured_hooks_path() {
         panic!("{result:?}");
     };
     assert!(error.contains("37") || error.contains("hook"), "{error}");
-    assert_eq!(
-        fs::read_to_string(repository.join(".git/user-hook-policy")).unwrap(),
-        "honored"
-    );
+    let policy =
+        fs::read_to_string(repository.join(".git/user-hook-policy")).unwrap_or_else(|missing| {
+            panic!("relative hook did not write its marker ({missing})\nGit reported {error}")
+        });
+    assert_eq!(policy, "honored");
     assert_eq!(oid(&repository, "main"), before);
 }
 

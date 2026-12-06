@@ -2,6 +2,9 @@
 use crate::git_process::{git_failure, run_git_unattended};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Output;
 use std::time::Duration;
@@ -38,8 +41,19 @@ fn configured_overrides(
             "build-review-configured-hook-{}",
             uuid::Uuid::new_v4()
         ));
-        super::write_hook(&shim, &script(&command, environment, shell.as_deref())?)?;
-        overrides.push((key, super::quote_path(&shim)?));
+        let contents = script(&command, environment, shell.as_deref())?;
+        let dispatch = format!("/bin/sh {}", super::quote_path(&shim)?);
+        // The shell reads the shim even while a pre-exec child holds a writer.
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(shim)
+            .map_err(|error| error.to_string())?;
+        file.write_all(contents.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|error| error.to_string())?;
+        overrides.push((key, dispatch));
     }
     Ok(overrides)
 }

@@ -1,7 +1,7 @@
 // App shell: shared state, the hash router wiring, and render dispatch.
 
 import { $ } from "./dom.js";
-import { routeFromHash, hashFromRoute, takePushOpenMark, withDeviceOrResolve } from "./core/router.js";
+import { routeFromHash, hashFromRoute, routeHashAlreadyStands, takePushOpenMark, withDeviceOrResolve } from "./core/router.js";
 import { renderInbox } from "./views/inbox.js";
 import { renderBranch } from "./views/branchView.js";
 import { renderWorkspace } from "./views/workspaceView.js";
@@ -24,6 +24,12 @@ import { resetNavigationVisits } from "./core/navigationVisits.js";
 import { routeChanged } from "./core/cacheSync.js";
 import { canAnswer, contextFor, deviceContextIdentity, onDeviceStateChanged, resetDeviceContexts } from "./core/deviceContexts.js";
 import { notifyNavigationCommitted } from "./core/navigationLifetime.js";
+import { isProjectSettings } from "./core/projectSettingsRoute.js";
+import { routeProjectKey } from "./core/deviceKey.js";
+import {
+  focusProjectSettingsHeading, focusProjectSettingsSection, restoreProjectSettingsTrigger,
+  leaveProjectSettings, projectSettingsOrigin, projectSettingsReturn, sameProjectSettings, writeProjectSettingsHistory,
+} from "./core/projectSettingsHistory.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
 export { App } from "./appState.js";
 import { forgetHomeFollow, forgetRendezvousSockets, forgetSecurityStops } from "./connection.js";
@@ -69,8 +75,10 @@ export function resetApplication() {
   void resetWriteOperationRuntime().then(() => wipePendingOperations()).catch(() => {});
   resetUiWriters();
   resetNavigationVisits();
+  if (isProjectSettings(mountedRoute)) unmountView();
   trackBridgeUpdateDevices([]);
   settingsReturnRoute = { name: "inbox" };
+  deletedProjects.clear();
   modalDispose?.();
   modalDispose = null;
   mountedRoute = null;
@@ -151,10 +159,17 @@ function standOn(route) {
   return hashFromRoute(route);
 }
 
-function applyRoute(route, { newEntry = false, automaticReviewOpening = false } = {}) {
+function applyRoute(route, { newEntry = false, automaticReviewOpening = false, trigger } = {}) {
+  route = survivingRoute(route);
   App.routeLeaveGuard = null;
   notifyNavigationCommitted();
+  const previous = App.route;
+  rememberSettingsBackground(previous, route);
   const hash = standOn(route);
+  if (isProjectSettings(route)) {
+    acceptProjectSettings(previous, route, hash, trigger);
+    return;
+  }
   // Promotion from a workspace task to its default review keeps the current
   // entry a plain visit. A copied URL carries only the saved review target.
   if (automaticReviewOpening) {
@@ -176,6 +191,24 @@ function applyRoute(route, { newEntry = false, automaticReviewOpening = false } 
   }
 }
 
+function rememberSettingsBackground(previous, next) {
+  // A page can change faces and sources without remounting. Save where it is
+  // now so a returned settings panel closes onto the last selected place.
+  if (mountedRoute && isSettingsRoute(next) && !isSettingsRoute(previous)) settingsReturnRoute = previous;
+}
+
+function acceptProjectSettings(previous, route, hash, trigger) {
+  const backgroundHash = isSettingsRoute(previous) ? hashFromRoute(settingsReturnRoute) : undefined;
+  writeProjectSettingsHistory(previous, route, hash, { trigger, backgroundHash });
+  acceptedHash = null;
+  const standing = App.route;
+  queueMicrotask(() => {
+    if (App.gated || App.route !== standing) return;
+    render();
+    focusProjectSettingsHeading();
+  });
+}
+
 /** Selection checks run synchronously at the commit boundary, after any leave
  * decision and attempt arbitration, before the route or history can change. */
 function commitRoute(route, options) {
@@ -194,6 +227,19 @@ export function go(route, options) {
   });
 }
 
+// A deleted project may still be named by a Back or Forward entry, including
+// the page underneath an Account or Device settings panel.
+const deletedProjects = new Set();
+const survivingRoute = route => deletedProjects.has(routeProjectKey(route)) ? { name: "inbox" } : route;
+
+export function returnAfterProjectDeletion(route) {
+  deletedProjects.add(routeProjectKey(route));
+  if (survivingRoute(App.route) === App.route) return;
+  const origin = routeFromHash(projectSettingsOrigin());
+  if (survivingRoute(origin) === origin && leaveProjectSettings()) return;
+  return go({ name: "inbox" });
+}
+
 /**
  * Record where the reader is standing, without re-rendering.
  *
@@ -203,10 +249,11 @@ export function go(route, options) {
  * it again around the same tab, refetching everything it already holds and
  * losing the reader's place in it.
  */
-export function markRoute(route, { automaticReviewOpening = false } = {}) {
+export function markRoute(route, { automaticReviewOpening = false, preserveHash = false } = {}) {
   const hash = standOn(route);
   const taskReviewOpening = automaticReviewOpening ? hash : undefined;
-  if (location.hash === hash && history.state?.taskReviewOpening === taskReviewOpening) return;
+  if (history.state?.taskReviewOpening === taskReviewOpening
+    && (preserveHash ? routeHashAlreadyStands(location.hash, hash) : location.hash === hash)) return;
   history.replaceState(taskReviewOpening ? { taskReviewOpening } : null, "", hash);
 }
 
@@ -224,7 +271,14 @@ function readRoute() {
     askToOpenLinkedAgent();
     history.replaceState(null, "", hash);
   }
-  const route = routeFromHash(hash);
+  const requested = routeFromHash(hash);
+  const route = survivingRoute(requested);
+  if (route !== requested) history.replaceState(null, "", hashFromRoute(route));
+  const settings = route.name === "resolve" ? route.route : route;
+  if (isProjectSettings(settings) && settings.section) {
+    const canonical = hashFromRoute(settings);
+    if (canonical !== hash) history.replaceState(history.state, "", canonical);
+  }
   if (route.term) markConsoleTerminal(route.term);
   return route;
 }
@@ -268,9 +322,23 @@ export function initRouter() {
     }
     notifyNavigationCommitted();
     App.viewingContext.clear();
+    const previous = App.route;
     App.route = readRoute();
-    if (!App.gated) render();
+    if (!App.gated) void renderHashChange(previous);
   });
+}
+
+async function renderHashChange(previous) {
+  const route = App.route;
+  if (!isProjectSettings(previous)) return render();
+  const hash = location.hash;
+  await render();
+  if (location.hash !== hash) return;
+  if (sameProjectSettings(previous, route)) {
+    if (route.section) focusProjectSettingsHeading();
+    else focusProjectSettingsSection(previous.section);
+  }
+  else if (!isProjectSettings(route) && !isSettingsRoute(route)) restoreProjectSettingsTrigger();
 }
 
 function followRouteLink(event) {
@@ -280,7 +348,8 @@ function followRouteLink(event) {
   const hash = routeLinkHash(link);
   if (!hash) return;
   event.preventDefault();
-  void go(routeFromHash(hash));
+  const route = routeFromHash(hash);
+  void go(isProjectSettings(route.route) ? route.route : route, { trigger: link });
 }
 
 function routeLinkHash(link) {
@@ -397,14 +466,17 @@ function sameRoute(a, b) {
  * somewhere real, and the frame behind the scrim is never bare.
  */
 function openSettingsOver() {
-  if (!mountedRoute) {
+  if (modalDispose) return; // already open — the modal owns which section shows
+  const returned = projectSettingsReturn();
+  const background = returned?.backgroundHash ? routeFromHash(returned.backgroundHash) : settingsReturnRoute;
+  const surviving = survivingRoute(background);
+  if (!mountedRoute || surviving !== background || (returned?.backgroundHash && !sameRoute(mountedRoute, surviving))) {
     const opened = App.route;
-    App.route = settingsReturnRoute;
+    App.route = surviving;
     renderPage();
     App.route = opened;
   }
-  if (modalDispose) return; // already open — the modal owns which section shows
-  modalDispose = renderSettingsModal(settingsReturnRoute);
+  modalDispose = renderSettingsModal(settingsReturnRoute, { returnTriggerId: returned?.id });
 }
 
 /** Shut the modal, and say whether there was one. */
@@ -468,7 +540,7 @@ export function render() {
   // Unless its machine was retired while the modal was open (#171): the page
   // under it stands over a context the registry has let go of.
   if (closeSettings() && routeIsStanding()) return;
-  renderPage();
+  return renderPage();
 }
 
 function renderPage() {
@@ -487,9 +559,14 @@ function renderPage() {
   $("#root").className = "";
   mountedRoute = { ...App.route };
   mountedIdentity = deviceContextIdentity(App.route.deviceId);
-  (VIEWS[App.route.name] || renderInbox)();
+  const route = App.route;
+  const standing = mountedRoute;
+  const mounted = (VIEWS[route.name] || renderInbox)({
+    isCurrent: () => mountedRoute === standing && (App.route === route || isSettingsRoute(App.route)),
+  });
   disposeFocus = mountFocusMemory($("#root"), hashFromRoute(App.route), {
     deviceId: App.route.deviceId || "",
     entityId: App.route.workspaceId || App.route.branchId || App.route.projectId || App.route.id || "",
   });
+  return mounted;
 }

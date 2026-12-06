@@ -2,6 +2,11 @@
 
 use super::*;
 use crate::reviews::model::ReviewBranchBinding;
+use crate::store::task_secret_receipts::{ObservedTaskActivity, TaskSecretMutation};
+use crate::store::{
+    ReadTransaction, TaskSecretAcceptance, TaskSecretRequest, TrackerTaskPublication,
+};
+use crate::thread::MessageSecret;
 use crate::tracker::TaskState;
 
 impl Store {
@@ -79,20 +84,66 @@ impl Store {
         expected_review_version: Option<u64>,
         now: &str,
     ) -> Result<(crate::store::TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
-        self.in_waiting_on_transaction(|tx| {
+        self.save_review_task_activity_with_receipt(
+            None,
+            |_| {
+                Ok(ObservedTaskActivity {
+                    task: std::borrow::Cow::Borrowed(task),
+                    comments: comments.into(),
+                    events: events.into(),
+                    actor,
+                    expected_review_version,
+                    now,
+                })
+            },
+            |_, _, _| unreachable!("ordinary task activity has no bindings"),
+        )
+        .map(TaskSecretMutation::into_ordinary)
+    }
+
+    /// Body and review preconditions belong in prepare, after receipt lookup.
+    pub(crate) fn save_review_task_activity_with_receipt<'a>(
+        &self,
+        request: Option<&TaskSecretRequest>,
+        prepare: impl FnOnce(&ReadTransaction<'_>) -> Result<ObservedTaskActivity<'a>, StoreError>,
+        bind: impl FnOnce(
+            &Transaction<'_>,
+            &Task,
+            Option<&TaskComment>,
+        ) -> Result<Vec<MessageSecret>, StoreError>,
+    ) -> Result<TaskSecretMutation<(TrackerTaskPublication, Vec<TaskEvent>)>, StoreError> {
+        self.observe_task_mutation(request, |tx| {
+            let write = prepare(&ReadTransaction::new(tx))?;
+            let comment = match request {
+                Some(request) => {
+                    request.check_write_target(&write.task)?;
+                    request.activity_comment(&write.comments)?
+                }
+                None => None,
+            };
             let (task, additional) = save_activity_in_tx(
                 tx,
-                task,
-                comments,
-                events,
-                actor,
-                expected_review_version,
-                now,
+                &write.task,
+                &write.comments,
+                &write.events,
+                write.actor,
+                write.expected_review_version,
+                write.now,
             )?;
             let task = require_task(tx, &task.id)?;
+            let acceptance = if request.is_some() {
+                Some(TaskSecretAcceptance {
+                    task_id: task.id.clone(),
+                    task_number: task.number,
+                    comment_id: comment.map(|comment| comment.id.clone()),
+                    secrets: bind(tx, &task, comment)?,
+                })
+            } else {
+                None
+            };
             let observation =
                 crate::store::ReadTransaction::new(tx).tracker_task_publication(task, &[])?;
-            Ok((observation, additional))
+            Ok(((observation, additional), acceptance))
         })
     }
 

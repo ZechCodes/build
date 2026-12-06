@@ -33,7 +33,6 @@ pub fn cancel(
     hooks: &dyn OpeningHooks,
 ) -> Result<ReviewOpening, String> {
     let _lock = journal::lock(request)?;
-    hooks.check_workspace(&request.workspace)?;
     let mut opening = store
         .load_review_opening(&request.project_path, &request.request_id)
         .map_err(|error| error.to_string())?
@@ -42,13 +41,14 @@ pub fn cancel(
         return Ok(opening);
     }
     if opening.state == ReviewOpeningState::Published {
-        return Err("published reviews cannot be unwound; close the review instead".into());
+        return Err("conflict: use close_review to close a published review".into());
     }
     validate_opening_workspace(request, &opening)?;
-    let cleanup = unwind(request, hooks, &opening);
-    if let Err(error) = cleanup {
-        record_failure(store, &mut opening, &error);
-        return Err(error);
+    if !opening.bindings.is_empty() {
+        if let Err(error) = unwind(request, hooks, &opening) {
+            record_failure(store, &mut opening, &error);
+            return Err(error);
+        }
     }
     opening.state = ReviewOpeningState::Cancelled;
     opening.error = None;

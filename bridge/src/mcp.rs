@@ -16,6 +16,8 @@ use serde_json::{json, Value};
 
 use crate::renamed_ids::current_id;
 
+const TITLE_GUIDANCE: &str = "Keep the title short and glanceable, aiming for roughly 3–7 words. Lead with the overall idea; add brief context only where necessary. Put details in the body. For example, replace \"Project settings as a full settings view with secrets management (project + agent secrets), per-agent secrets view, editable secrets\" with \"Project Settings Refactor w/ Secrets Editor\".";
+
 /// The shared note every body a person reads ends with (#229): how to link a
 /// Build thing in it. The shapes are spa/src/core/markdownRefs.js's; the
 /// full note with an example of each is templates/notes/link_markup.md.
@@ -41,12 +43,16 @@ mod client;
 mod compaction;
 mod model_tools;
 mod reviews;
+pub(crate) mod task_secret;
 mod waiting_on;
 
 pub use client::request_daemon;
 
 /// The protocol version this server advertises when a client omits one.
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
+
+pub(crate) const TASK_SECRET_ATTACHMENTS: &str = "tasks.secretAttachments";
+pub(crate) const TASK_SECRET_MCP_UNAVAILABLE: &str = "MCP task secret attachments are unavailable";
 
 /// The agent's claim about how its turn ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +149,10 @@ pub struct Handled {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BridgeAction {
+    #[cfg(test)]
+    TaskSecretProbe {
+        topic: String,
+    },
     PostThreadMessage {
         /// Whether the agent keeps working after this post (a progress note)
         /// rather than handing the turn back. See the tool description.
@@ -422,6 +432,9 @@ pub enum BridgeAction {
         track: Option<bool>,
         notify_user: Option<bool>,
     },
+    TrackerCreateTaskWithSecrets(task_secret::Write),
+    TrackerCommentTaskWithSecrets(task_secret::Write),
+    TrackerAttachTaskSecrets(task_secret::Attach),
     /// Say something on one, with typed references fenced by what it is about.
     TrackerCommentTask {
         task_id: String,
@@ -534,6 +547,10 @@ pub enum BridgeAction {
     TrackerOpenReview {
         params: crate::api::v1::reviews::ReviewOpenParams,
     },
+    /// Unwind an unpublished PR opening from its saved request.
+    TrackerCancelReviewOpening {
+        params: crate::api::v1::reviews::ReviewCancelOpeningParams,
+    },
     /// Publish the selected bound PR branches with explicit head leases.
     TrackerPushReview {
         params: crate::api::v1::reviews::ReviewPushParams,
@@ -589,6 +606,8 @@ impl BridgeAction {
             BridgeAction::SetTopic { .. } => "set_topic",
             BridgeAction::SetName { .. } => "set_name",
             BridgeAction::SetWorkspaceName { .. } => "set_workspace_name",
+            #[cfg(test)]
+            BridgeAction::TaskSecretProbe { .. } => "task_secret_probe",
             BridgeAction::CompactSelf { .. } => "compact_self",
             BridgeAction::CompactAgent { .. } => "compact_agent",
             BridgeAction::SetAgentModel { .. } => "set_agent_model",
@@ -621,9 +640,12 @@ impl BridgeAction {
             BridgeAction::TrackerListTasks { .. } => "list_tasks",
             BridgeAction::TrackerGetTask { .. } => "get_task",
             BridgeAction::TrackerReadComment { .. } => "read_comment",
-            BridgeAction::TrackerCreateTask { .. } => "create_task",
-            BridgeAction::TrackerCommentTask { .. } => "comment_task",
+            BridgeAction::TrackerCreateTask { .. }
+            | BridgeAction::TrackerCreateTaskWithSecrets(_) => "create_task",
+            BridgeAction::TrackerCommentTask { .. }
+            | BridgeAction::TrackerCommentTaskWithSecrets(_) => "comment_task",
             BridgeAction::TrackerReviewCommentTask { .. } => "comment_task",
+            BridgeAction::TrackerAttachTaskSecrets(_) => task_secret::ATTACH_TOOL,
             BridgeAction::TrackerAssignTask { .. } => "assign_task",
             BridgeAction::TrackerMoveTask { .. } => "move_task",
             BridgeAction::TrackerLabelTask { .. } => "label_task",
@@ -639,6 +661,7 @@ impl BridgeAction {
             BridgeAction::TrackerGetReview { .. } => "get_review",
             BridgeAction::TrackerReadReview { .. } => "read_review",
             BridgeAction::TrackerOpenReview { .. } => "open_review",
+            BridgeAction::TrackerCancelReviewOpening { .. } => "cancel_review_opening",
             BridgeAction::TrackerPushReview { .. } => "push_review",
             BridgeAction::TrackerUpdateReviewBase { .. } => "update_review_base",
             BridgeAction::TrackerMergeReview { .. } => "merge_review",
@@ -660,6 +683,8 @@ impl BridgeAction {
     pub fn surfaces(&self) -> &'static [McpSurface] {
         match self {
             BridgeAction::SetWorkspaceName { .. } => &[McpSurface::Coding],
+            #[cfg(test)]
+            BridgeAction::TaskSecretProbe { .. } => &[McpSurface::Coding, McpSurface::Project],
             BridgeAction::PostThreadMessage { .. }
             | BridgeAction::SearchConversation { .. }
             | BridgeAction::SetTopic { .. }
@@ -711,6 +736,9 @@ impl BridgeAction {
             | BridgeAction::TrackerReadComment { .. }
             | BridgeAction::TrackerCreateTask { .. }
             | BridgeAction::TrackerCommentTask { .. }
+            | BridgeAction::TrackerCreateTaskWithSecrets(_)
+            | BridgeAction::TrackerCommentTaskWithSecrets(_)
+            | BridgeAction::TrackerAttachTaskSecrets(_)
             | BridgeAction::TrackerReviewCommentTask { .. }
             | BridgeAction::TrackerAssignTask { .. }
             | BridgeAction::TrackerMoveTask { .. }
@@ -723,6 +751,7 @@ impl BridgeAction {
             | BridgeAction::TrackerGetReview { .. }
             | BridgeAction::TrackerReadReview { .. }
             | BridgeAction::TrackerOpenReview { .. }
+            | BridgeAction::TrackerCancelReviewOpening { .. }
             | BridgeAction::TrackerPushReview { .. }
             | BridgeAction::TrackerUpdateReviewBase { .. }
             | BridgeAction::TrackerMergeReview { .. }
@@ -732,6 +761,21 @@ impl BridgeAction {
             | BridgeAction::TrackerRetryReviewDelivery { .. } => {
                 &[McpSurface::Coding, McpSurface::Project]
             }
+        }
+    }
+
+    /// Only typed task-secret mutations use the live capability gate.
+    pub(crate) fn requires_task_secret_attachments(&self) -> bool {
+        match self {
+            Self::TrackerCreateTaskWithSecrets(_)
+            | Self::TrackerCommentTaskWithSecrets(_)
+            | Self::TrackerAttachTaskSecrets(_) => true,
+            Self::TrackerWithWaitingOn { wrapped, .. } => {
+                wrapped.requires_task_secret_attachments()
+            }
+            #[cfg(test)]
+            Self::TaskSecretProbe { .. } => true,
+            _ => false,
         }
     }
 
@@ -769,6 +813,10 @@ pub enum McpSurface {
 }
 
 impl McpSurface {
+    pub(crate) fn supports_task_secret_attachments(self) -> bool {
+        matches!(self, Self::Coding | Self::Project)
+    }
+
     /// The surface an owner id names. The id itself carries the answer — a
     /// router session's id is prefixed, and so is a project agent's — so the
     /// surface can never disagree with the session it was resolved for.
@@ -1192,7 +1240,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "get_task",
-                "description": "One task and its whole timeline: every comment and everything that has happened to it, oldest first. Read this before you act on a task somebody handed you — the body says what is wanted and the timeline says what has already been tried.",
+                "description": "One task and its whole timeline: every comment and everything that has happened to it, oldest first. Read this before you act on a task somebody handed you — the body says what is wanted and the timeline says what has already been tried. Attached secrets are listed as metadata. Read an eligible value privately with buildctl --env <channel> secrets get --id <secret_id>.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id },
@@ -1201,7 +1249,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "read_comment",
-                "description": "One comment on one task, by the id a notice gave you. A notice is one line and carries no comment text on purpose — this is how you read the words when you decide you care, and not reading it costs nothing. Use get_task instead when you want the whole timeline rather than the one comment.",
+                "description": "One comment on one task, by the id a notice gave you. A notice is one line and carries no comment text on purpose — this is how you read the words when you decide you care, and not reading it costs nothing. Use get_task instead when you want the whole timeline rather than the one comment. Attached secrets are listed as metadata. Read an eligible value privately with buildctl --env <channel> secrets get --id <secret_id>.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1216,7 +1264,7 @@ impl DoneServer {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "title": { "type": "string", "description": "One line saying what is wanted, in the user's terms." },
+                        "title": { "type": "string", "description": TITLE_GUIDANCE },
                         "body": { "type": "string", "description": concat!("Markdown. What you know: what happens, where you saw it, what you think is behind it.", reference_shapes_note!()) },
                         "status": status,
                         "labels": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
@@ -1258,7 +1306,7 @@ impl DoneServer {
                             "commit": {"type": "string", "description": "Full commit OID in this saved directory revision’s base..head range."}
                         }, "required": ["snapshot_id", "directory_id", "path", "side", "line"]},
                         "reply_to": {"type": "string", "description": "Comment ID on this task to reply to."},
-                        "opinion": {"type": "object", "description": "Opinion on one saved snapshot. The assigned reviewer and user decide; other agents are advisory. Only a deciding reviewer may reject, with a nonempty body explaining why.", "properties": {
+                        "opinion": {"type": "object", "description": "Opinion on one saved snapshot. Only the review task's assignee and the user decide on the current revision, and other agents' opinions are advisory. Use assign_task to become the deciding reviewer. Only a deciding reviewer may reject, with a nonempty body explaining why.", "properties": {
                             "snapshot_id": {"type": "string"}, "verdict": {"type": "string", "enum": ["approve", "request_changes", "reject"]}
                         }, "required": ["snapshot_id", "verdict"]},
                         "track": track,
@@ -1290,7 +1338,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "assign_task",
-                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own.",
+                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1569,11 +1617,23 @@ impl DoneServer {
     /// from the id the session was opened with, so the list a harness is given
     /// and the calls the socket accepts can never be two different answers.
     fn tools(&self) -> Value {
-        match self.surface {
+        self.tools_for_session(false)
+    }
+
+    fn tools_for_session(&self, task_secret_attachments: bool) -> Value {
+        let mut tools = match self.surface {
             McpSurface::Coding => Self::coding_tools(),
             McpSurface::Router => Self::router_tools(),
             McpSurface::Project => Self::project_tools(),
+        };
+        if task_secret_attachments && self.surface.supports_task_secret_attachments() {
+            task_secret::extend_tools(&mut tools);
+            tools
+                .as_array_mut()
+                .expect("tools are an array")
+                .push(task_secret::attach_tool());
         }
+        tools
     }
 
     /// The project agent's message schema: a status and a sentence. No phase —
@@ -1850,6 +1910,18 @@ impl DoneServer {
 
     /// Handle one newline-delimited JSON-RPC message.
     pub fn handle_message(&self, line: &str) -> Handled {
+        self.handle_message_with_discovery(line, || false)
+    }
+
+    fn task_secret_attachments_available(&self, discover: impl FnOnce() -> bool) -> bool {
+        self.surface.supports_task_secret_attachments() && discover()
+    }
+
+    fn handle_message_with_discovery(
+        &self,
+        line: &str,
+        discover: impl FnOnce() -> bool,
+    ) -> Handled {
         let msg: Value = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(_) => {
@@ -1890,11 +1962,16 @@ impl DoneServer {
                     ..Handled::default()
                 }
             }
-            "tools/list" => Handled {
-                reply: Some(result(id, json!({ "tools": self.tools() }))),
-                report: None,
-                ..Handled::default()
-            },
+            "tools/list" => {
+                let available = self.task_secret_attachments_available(discover);
+                Handled {
+                    reply: Some(result(
+                        id,
+                        json!({ "tools": self.tools_for_session(available) }),
+                    )),
+                    ..Handled::default()
+                }
+            }
             "tools/call" => self.handle_tools_call(id, msg.get("params")),
             _ => Handled {
                 reply: Some(error(id, -32601, "method not found")),
@@ -1909,6 +1986,21 @@ impl DoneServer {
             .and_then(|p| p.get("name"))
             .and_then(Value::as_str)
             .unwrap_or("");
+        #[cfg(test)]
+        if name == "task_secret_probe" {
+            return acted(
+                id,
+                BridgeAction::TaskSecretProbe {
+                    topic: "Protected probe call".into(),
+                },
+            );
+        }
+        if name == task_secret::ATTACH_TOOL
+            || (matches!(name, "create_task" | "comment_task")
+                && legacy_task_secret_refusal(params.and_then(|p| p.get("arguments"))).is_some())
+        {
+            return task_secret::handle_call(id, self.surface, name, params);
+        }
         match self.surface {
             McpSurface::Router => self.handle_router_tools_call(id, name, params),
             McpSurface::Project => Self::handle_project_tools_call(id, name, params),
@@ -2195,20 +2287,81 @@ impl DoneServer {
     pub fn run_stdio(
         &self,
         input: impl BufRead,
+        output: impl Write,
+        on_report: impl FnMut(DoneReport),
+        on_action: impl FnMut(BridgeAction) -> Result<Value, String>,
+    ) -> std::io::Result<()> {
+        self.run_stdio_with_discovery(input, output, on_report, on_action, || false)
+    }
+
+    /// Serve a launched session, negotiating against its daemon socket when
+    /// listing tools and immediately before forwarding any protected action.
+    pub fn run_stdio_with_daemon(
+        &self,
+        input: impl BufRead,
+        output: impl Write,
+        on_report: impl FnMut(DoneReport),
+        socket: Option<&str>,
+        session_token: Option<&str>,
+    ) -> std::io::Result<()> {
+        self.run_stdio_with_discovery(
+            input,
+            output,
+            on_report,
+            |action| {
+                let path = socket.ok_or("Build daemon socket is not configured")?;
+                let request = json!({
+                    "task_id": self.owner_id,
+                    "session_token": session_token,
+                    "request": action,
+                });
+                request_daemon(path, &request.to_string())
+            },
+            || {
+                socket.zip(session_token).is_some_and(|(path, token)| {
+                    client::discovers_task_secret_attachments(
+                        path,
+                        &self.owner_id,
+                        token,
+                        self.surface,
+                    )
+                })
+            },
+        )
+    }
+
+    fn forward_action(
+        &self,
+        action: BridgeAction,
+        forward: impl FnOnce(BridgeAction) -> Result<Value, String>,
+        discover: impl FnOnce() -> bool,
+    ) -> Result<Value, String> {
+        if action.requires_task_secret_attachments()
+            && !self.task_secret_attachments_available(discover)
+        {
+            return Err(TASK_SECRET_MCP_UNAVAILABLE.into());
+        }
+        forward(action)
+    }
+
+    fn run_stdio_with_discovery(
+        &self,
+        input: impl BufRead,
         mut output: impl Write,
         mut on_report: impl FnMut(DoneReport),
         mut on_action: impl FnMut(BridgeAction) -> Result<Value, String>,
+        mut discover: impl FnMut() -> bool,
     ) -> std::io::Result<()> {
         for line in input.lines() {
             let line = line?;
             if line.trim().is_empty() {
                 continue;
             }
-            let handled = self.handle_message(&line);
+            let handled = self.handle_message_with_discovery(&line, &mut discover);
             let mut action_succeeded = true;
             let mut posted_message_id = None;
             if let (Some(id), Some(action)) = (handled.action_id, handled.action) {
-                let reply = match on_action(action) {
+                let reply = match self.forward_action(action, &mut on_action, &mut discover) {
                     Ok(value) => {
                         posted_message_id = value
                             .get("message_id")
@@ -2329,9 +2482,25 @@ fn refused(id: Value, message: impl Into<String>) -> Handled {
     }
 }
 
+// Reject secret fields before either ingress decodes a legacy action as a
+// text-only mutation.
+pub(crate) fn legacy_task_secret_refusal(fields: Option<&Value>) -> Option<&'static str> {
+    fields
+        .is_some_and(crate::execution::dispatch::has_task_secret_write_fields)
+        .then_some(TASK_SECRET_MCP_UNAVAILABLE)
+}
+
 fn comment_task_action(params: Option<&Value>) -> Result<BridgeAction, String> {
     let task_id = current_id(&required_argument(params, "task_id")?);
     let body = required_argument(params, "body")?;
+    comment_task_with_body(params, task_id, body)
+}
+
+fn comment_task_with_body(
+    params: Option<&Value>,
+    task_id: String,
+    body: String,
+) -> Result<BridgeAction, String> {
     let refs = task_refs(params)?;
     let attachments = value_list_argument(params, "attachments");
     let track = optional_flag(params, "track");
@@ -3578,7 +3747,7 @@ mod tests {
     /// The task tracker and review inventory shared between the two
     /// working surfaces — and for the same reason: both agents are bound to a
     /// project, and a project has one board.
-    const TASK_TOOLS: [&str; 25] = [
+    const TASK_TOOLS: [&str; 26] = [
         "list_tasks",
         "get_task",
         "read_comment",
@@ -3597,6 +3766,7 @@ mod tests {
         "get_review",
         "read_review",
         "open_review",
+        "cancel_review_opening",
         "push_review",
         "merge_review",
         "close_review",
@@ -3605,6 +3775,305 @@ mod tests {
         "refresh_review",
         "update_review_base",
     ];
+
+    #[test]
+    fn task_secret_mcp_attach_contract() {
+        let name = "attach_task_secrets";
+        for server in [server(), project()] {
+            let legacy = server.tools_for_session(false);
+            let capable = server.tools_for_session(true);
+            let legacy = legacy.as_array().unwrap();
+            let capable = capable.as_array().unwrap();
+            assert_eq!(capable.len(), legacy.len() + 1);
+            let task_tools = &capable[capable.len() - 27..];
+            for (tool, expected) in task_tools.iter().zip(TASK_TOOLS) {
+                assert_eq!(tool["name"], expected);
+            }
+            let tool = &task_tools[26];
+            assert_eq!(tool["name"], name);
+            assert_attach_tool_schema(tool);
+        }
+        let router = router();
+        assert_eq!(
+            router.tools_for_session(true),
+            router.tools_for_session(false)
+        );
+        assert!(!router.tools_for_session(true).to_string().contains(name));
+    }
+
+    fn assert_attach_tool_schema(tool: &Value) {
+        let description = tool["description"].as_str().unwrap();
+        for text in ["secrets stage-task", "target body", "preserves", "order"] {
+            assert!(description.contains(text), "{description}");
+        }
+        let schema = &tool["inputSchema"];
+        let props = schema["properties"].as_object().unwrap();
+        assert_eq!(
+            schema["required"],
+            json!([
+                "task_id",
+                "secret_ids",
+                "expected_secret_ids",
+                "draft_id",
+                "operation_id"
+            ])
+        );
+        assert_eq!(props.len(), 5);
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(props["secret_ids"]["minItems"], 1);
+        assert_eq!(props["secret_ids"]["maxItems"], 10);
+        assert_eq!(props["expected_secret_ids"]["minItems"], 0);
+        assert_eq!(props["expected_secret_ids"]["maxItems"], 10);
+        for key in ["secret_ids", "expected_secret_ids"] {
+            assert_eq!(props[key]["uniqueItems"], true);
+        }
+        for key in ["draft_id", "operation_id"] {
+            assert_eq!(props[key]["format"], "uuid");
+        }
+    }
+
+    #[test]
+    fn task_secret_mcp_attach_action_and_parser() {
+        let args = json!({
+            "task_id": "task-fixture",
+            "secret_ids": ["sec_00000000-0000-0000-0000-000000000001"],
+            "expected_secret_ids": ["sec_00000000-0000-0000-0000-000000000004"],
+            "draft_id": "00000000-0000-0000-0000-000000000002",
+            "operation_id": "00000000-0000-0000-0000-000000000003",
+        });
+        let call = |arguments: &Value| {
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":"attach_task_secrets","arguments":arguments}})
+            .to_string()
+        };
+        for server in [server(), project()] {
+            let action = server.handle_message(&call(&args)).action.unwrap();
+            assert_eq!(action.tool_name(), "attach_task_secrets");
+            assert_eq!(
+                action.surfaces(),
+                &[McpSurface::Coding, McpSurface::Project]
+            );
+            assert!(action.requires_task_secret_attachments());
+            let wire = serde_json::to_value(&action).unwrap();
+            assert_eq!(wire["action"], "tracker_attach_task_secrets");
+            assert_eq!(
+                serde_json::from_value::<BridgeAction>(wire).unwrap(),
+                action
+            );
+        }
+        assert!(router().handle_message(&call(&args)).action.is_none());
+
+        for key in args.as_object().unwrap().keys() {
+            let mut invalid = args.clone();
+            invalid.as_object_mut().unwrap().remove(key);
+            assert!(
+                project().handle_message(&call(&invalid)).action.is_none(),
+                "{key}"
+            );
+        }
+        for (key, value) in [
+            ("secret_ids", json!([])),
+            ("secret_ids", json!(["noncanonical"])),
+            ("expected_secret_ids", json!(["noncanonical"])),
+            (
+                "expected_secret_ids",
+                json!([
+                    args["expected_secret_ids"][0],
+                    args["expected_secret_ids"][0]
+                ]),
+            ),
+            ("draft_id", json!("noncanonical")),
+            ("body", json!("replacement")),
+            ("expected_body_hash", json!("forged")),
+            ("remove_secret_ids", json!([])),
+            ("revoke", json!(true)),
+            ("actor", json!({"kind":"user"})),
+            ("project_id", json!("forged-project")),
+            ("value", json!("synthetic input")),
+        ] {
+            let mut invalid = args.clone();
+            invalid[key] = value;
+            assert!(
+                project().handle_message(&call(&invalid)).action.is_none(),
+                "{key}"
+            );
+        }
+        let mut empty_body_refs = args;
+        empty_body_refs["expected_secret_ids"] = json!([]);
+        assert!(project()
+            .handle_message(&call(&empty_body_refs))
+            .action
+            .is_some());
+    }
+
+    #[test]
+    fn task_secret_mcp_create_comment_contract() {
+        let router = router();
+        assert_eq!(
+            router.tools_for_session(false),
+            router.tools_for_session(true)
+        );
+
+        for server in [server(), project()] {
+            let legacy = server.tools_for_session(false);
+            let capable = server.tools_for_session(true);
+            let names = |tools: &Value| {
+                tools
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|tool| tool["name"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>()
+            };
+            let mut all_names = names(&legacy);
+            all_names.push("attach_task_secrets".into());
+            assert_eq!(names(&capable), all_names);
+            for (name, target, required) in [
+                ("create_task", "new_body", json!(["title"])),
+                ("comment_task", "comment", json!(["task_id"])),
+            ] {
+                assert_task_secret_mcp_tool_contract(&legacy, &capable, name, target, required);
+            }
+        }
+    }
+
+    fn assert_task_secret_mcp_tool_contract(
+        legacy: &Value,
+        capable: &Value,
+        name: &str,
+        target: &str,
+        required: Value,
+    ) {
+        let find = |tools: &Value| {
+            tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap()
+                .clone()
+        };
+        assert!(find(legacy)["inputSchema"]["properties"]["secret_ids"].is_null());
+        let tool = find(capable);
+        let schema = &tool["inputSchema"];
+        let properties = &schema["properties"];
+        assert_eq!(schema["required"], required);
+        assert_eq!(
+            schema["then"]["required"],
+            json!(["secret_ids", "draft_id", "operation_id"])
+        );
+        if name == "comment_task" {
+            assert_eq!(schema["else"]["required"], json!(["body"]));
+        }
+        assert_eq!(properties["secret_ids"]["minItems"], 1);
+        assert_eq!(properties["secret_ids"]["maxItems"], 10);
+        assert_eq!(properties["draft_id"]["format"], "uuid");
+        assert_eq!(properties["operation_id"]["format"], "uuid");
+        let description = tool["description"].as_str().unwrap();
+        assert!(description.contains("secrets stage-task"));
+        assert!(description.contains(target));
+    }
+
+    #[test]
+    fn task_secret_mcp_refuses_malformed_references_as_invalid() {
+        for (server, name, target) in [
+            (server(), "create_task", ("title", "Fixture")),
+            (project(), "comment_task", ("task_id", "task-fixture")),
+        ] {
+            let mut valid = json!({
+                "secret_ids": ["sec_00000000-0000-0000-0000-000000000001"],
+                "draft_id": "00000000-0000-0000-0000-000000000002",
+                "operation_id": "00000000-0000-0000-0000-000000000003",
+            });
+            valid[target.0] = json!(target.1);
+            for (field, value) in [
+                ("secret_ids", json!("fixture")),
+                ("secret_ids", json!(["noncanonical"])),
+                ("draft_id", json!(null)),
+                ("draft_id", json!("noncanonical")),
+                ("operation_id", json!(null)),
+                ("operation_id", json!("noncanonical")),
+            ] {
+                let mut arguments = valid.clone();
+                arguments[field] = value;
+                let request = json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": name, "arguments": arguments},
+                });
+                let handled = server.handle_message(&request.to_string());
+                assert!(handled.action.is_none());
+                let reply = parse(&handled.reply.unwrap());
+                assert_eq!(reply["result"]["isError"], true);
+                assert_eq!(
+                    reply["result"]["content"][0]["text"], "invalid MCP task secret arguments",
+                    "{name} with malformed {field}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn task_secret_mcp_actions_pin_names_surfaces_and_strict_arguments() {
+        let args = json!({
+            "secret_ids":["sec_00000000-0000-0000-0000-000000000001"],
+            "draft_id":"00000000-0000-0000-0000-000000000002",
+            "operation_id":"00000000-0000-0000-0000-000000000003",
+        });
+        for (name, key, wire_name) in [
+            ("create_task", "title", "tracker_create_task_with_secrets"),
+            (
+                "comment_task",
+                "task_id",
+                "tracker_comment_task_with_secrets",
+            ),
+        ] {
+            let mut arguments = args.clone();
+            arguments[key] = json!("fixture");
+            let request = |arguments: &Value| {
+                json!({
+                    "jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":name,"arguments":arguments},
+                })
+                .to_string()
+            };
+            let call = request(&arguments);
+            for server in [server(), project()] {
+                let action = server.handle_message(&call).action.unwrap();
+                assert_eq!(action.tool_name(), name);
+                assert_eq!(
+                    action.surfaces(),
+                    &[McpSurface::Coding, McpSurface::Project]
+                );
+                assert!(action.requires_task_secret_attachments());
+                let wire = serde_json::to_value(&action).unwrap();
+                assert_eq!(wire["action"], wire_name);
+                assert_eq!(
+                    serde_json::from_value::<BridgeAction>(wire).unwrap(),
+                    action
+                );
+            }
+            assert!(router().handle_message(&call).action.is_none());
+            for field in ["project_id", "actor", "sealed_payload", "value"] {
+                let mut invalid = arguments.clone();
+                invalid[field] = json!("synthetic input");
+                assert!(project()
+                    .handle_message(&request(&invalid))
+                    .action
+                    .is_none());
+            }
+            for ids in [
+                json!([]),
+                json!(["noncanonical"]),
+                json!([args["secret_ids"][0], args["secret_ids"][0]]),
+            ] {
+                arguments["secret_ids"] = ids;
+                assert!(project()
+                    .handle_message(&request(&arguments))
+                    .action
+                    .is_none());
+            }
+        }
+    }
 
     /// Every body a person reads says how to link a Build thing in it (#229):
     /// an agent writing a message, a comment or a task sees the shapes where
@@ -3675,6 +4144,32 @@ mod tests {
                 ),
                 "{description}"
             );
+        }
+    }
+
+    #[test]
+    fn task_and_review_titles_ask_for_glanceable_wording() {
+        let guidance = "Keep the title short and glanceable, aiming for roughly 3–7 words. Lead with the overall idea; add brief context only where necessary. Put details in the body. For example, replace \"Project settings as a full settings view with secrets management (project + agent secrets), per-agent secrets view, editable secrets\" with \"Project Settings Refactor w/ Secrets Editor\".";
+        for owner in ["agent-01H", "project-01H"] {
+            let tools = DoneServer::for_owner(owner).tools();
+            for (name, expected) in [
+                ("create_task", guidance.to_string()),
+                (
+                    "open_review",
+                    format!("{guidance} One nonempty line, at most 200 UTF-8 bytes."),
+                ),
+            ] {
+                let tool = tools
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|tool| tool["name"] == name)
+                    .unwrap();
+                assert_eq!(
+                    tool["inputSchema"]["properties"]["title"]["description"], expected,
+                    "{owner}: {name}"
+                );
+            }
         }
     }
 
@@ -3961,7 +4456,20 @@ mod tests {
                 (
                     "assign_task",
                     text(&tool("assign_task")["description"]),
-                    &["Assigning a sub-task to an agent does not put it in front of the user."],
+                    &[
+                        "Assigning a sub-task to an agent does not put it in front of the user.",
+                        "The assignee of a review task becomes its deciding reviewer.",
+                    ],
+                ),
+                (
+                    "comment_task.opinion",
+                    text(&tool("comment_task")["inputSchema"]["properties"]["opinion"]["description"]),
+                    &[
+                        "Opinion on one saved snapshot.",
+                        "Only the review task's assignee and the user decide",
+                        "other agents' opinions are advisory",
+                        "Use assign_task to become the deciding reviewer",
+                    ],
                 ),
                 (
                     "assign_task.notify_user",
@@ -3976,7 +4484,19 @@ mod tests {
                 (
                     "open_review",
                     text(&tool("open_review")["description"]),
-                    &["Pass for_task_id naming the open, non-review task this work is for: the review becomes its sub-task, not a separate top-level task."],
+                    &[
+                        "Pass for_task_id naming the open, non-review task this work is for: the review becomes its sub-task, not a separate top-level task.",
+                        "Use the optional reviewer parameter to assign the user or an agent in this project as the deciding reviewer.",
+                    ],
+                ),
+                (
+                    "merge_review",
+                    text(&tool("merge_review")["description"]),
+                    &[
+                        "Agent calls require the current review status to be Approved.",
+                        "Only the review task's assignee and the user decide",
+                        "other agents' opinions are advisory",
+                    ],
                 ),
             ];
             for (name, description, rules) in &expectations {

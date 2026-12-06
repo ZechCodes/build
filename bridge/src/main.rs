@@ -96,6 +96,13 @@ fn run_main_runtime(work: impl std::future::Future<Output = ()>) {
 }
 
 async fn dispatch() {
+    if std::env::args().nth(1).as_deref() == Some("--vault-format") {
+        println!(
+            "build-bridge vault-format {}",
+            build_bridge::secrets::vault::format_floor::SUPPORTED_FORMAT
+        );
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("install-runtime-launcher") {
         let result = std::env::current_exe()
             .and_then(|binary| build_bridge::runtime_launcher::install_sibling(&binary));
@@ -624,6 +631,7 @@ fn start_http_service(
     };
     let state_path = runtime.tasks_dir.join("http-endpoint.json");
     let issuer = &runtime.config.api_url;
+    transport.begin_rtc_policy_check();
     transport.restore_hosted_history(&state_path, mode, &stored, issuer);
     transport.log_initial_check();
     let services = hosted::Services {
@@ -698,6 +706,7 @@ async fn await_daemon_stop(
     signals: &mut ShutdownSignals,
     relay_socket: &mut tokio::task::JoinHandle<()>,
     http_service: &mut Option<HttpService>,
+    transport: &LocalTransport,
 ) {
     loop {
         tokio::select! {
@@ -707,6 +716,7 @@ async fn await_daemon_stop(
             _ = &mut *relay_socket => return,
             http = observe_http_service(http_service) => {
                 http_service.take();
+                transport.finish_initial_rtc_policy_check();
                 match http {
                     Some(Ok(Ok(()))) => eprintln!("HTTP supervisor stopped unexpectedly; daemon continues"),
                     Some(Ok(Err(error))) => eprintln!("HTTP is off: supervisor failed: {error}; daemon continues"),
@@ -917,7 +927,13 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     spawn_resume_after_restart(app.clone(), runtime.tasks_dir.clone(), reachable.clone());
 
     let mut going_down = shutdown_signals();
-    await_daemon_stop(&mut going_down, &mut relay_socket, &mut http_service).await;
+    await_daemon_stop(
+        &mut going_down,
+        &mut relay_socket,
+        &mut http_service,
+        &local_transport,
+    )
+    .await;
     stop_http_service(http_service.take()).await;
     // The one exit the daemon has, whichever way the loop ended: record who was
     // working before the harnesses go with the process. Rolling the binary
@@ -965,7 +981,7 @@ async fn relay_forever(
     identity: DeviceIdentity,
     intake: Arc<FrameIntake>,
     reachable: Reachability,
-    mut permission: tokio::sync::watch::Receiver<bool>,
+    mut permission: tokio::sync::watch::Receiver<hosted::RtcPermission>,
 ) {
     let mut backoff = relay::redial_backoff();
     loop {
@@ -1550,7 +1566,7 @@ fn mcp_stdio(dev_config: Option<&BridgeConfig>) {
     let server = build_bridge::mcp::DoneServer::launched(&owner_id, declared.as_deref());
     let stdin = std::io::stdin().lock();
     let stdout = std::io::stdout().lock();
-    let _ = server.run_stdio(
+    let _ = server.run_stdio_with_daemon(
         stdin,
         stdout,
         |report| {
@@ -1571,18 +1587,8 @@ fn mcp_stdio(dev_config: Option<&BridgeConfig>) {
                 None => eprintln!("[mcp] done: {line}"),
             }
         },
-        |action| {
-            let Some(path) = &socket else {
-                return Err("Build daemon socket is not configured".to_string());
-            };
-            let line = serde_json::json!({
-                "task_id": owner_id,
-                "session_token": session_token,
-                "request": action
-            })
-            .to_string();
-            build_bridge::mcp::request_daemon(path, &line)
-        },
+        socket.as_deref(),
+        session_token.as_deref(),
     );
 }
 
@@ -1691,6 +1697,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn http_failure_does_not_stop_the_daemon_or_its_other_services() {
+        let transport = super::LocalTransport::new();
         let (stop, _) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async {
             Err::<(), _>(
@@ -1711,7 +1718,7 @@ mod tests {
         assert!(
             tokio::time::timeout(
                 std::time::Duration::from_millis(50),
-                super::await_daemon_stop(&mut signals, &mut relay, &mut service),
+                super::await_daemon_stop(&mut signals, &mut relay, &mut service, &transport),
             )
             .await
             .is_err(),
@@ -1725,10 +1732,43 @@ mod tests {
         relay_stop.send(()).unwrap();
         tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            super::await_daemon_stop(&mut signals, &mut relay, &mut service),
+            super::await_daemon_stop(&mut signals, &mut relay, &mut service, &transport),
         )
         .await
         .expect("relay termination still ends the daemon");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn http_supervisor_panic_releases_initial_rtc_gate() {
+        let transport = super::LocalTransport::new();
+        transport.begin_rtc_policy_check();
+        let mut permission = transport.rtc_permission();
+        let (stop, _) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(async {
+            panic!("HTTP supervisor died before the first claim");
+        });
+        let mut service = Some((stop, task));
+        let mut relay = tokio::spawn(std::future::pending::<()>());
+        let mut signals = super::ShutdownSignals {
+            term: None,
+            interrupt: None,
+        };
+        let deadline = std::time::Duration::from_secs(1);
+
+        assert!(tokio::time::timeout(
+            deadline,
+            super::await_daemon_stop(&mut signals, &mut relay, &mut service, &transport),
+        )
+        .await
+        .is_err());
+        assert!(service.is_none());
+        tokio::time::timeout(
+            deadline,
+            super::hosted::allowed_rtc_dial(&mut permission, std::future::ready(())),
+        )
+        .await
+        .expect("relay may dial after the HTTP supervisor dies before any policy arrives");
+        relay.abort();
     }
 
     #[tokio::test]

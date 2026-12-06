@@ -15,15 +15,15 @@ impl Clock for TestClock {
     }
 }
 
-struct Fixture {
-    _dir: tempfile::TempDir,
-    store: Store,
-    service: SecretService,
+pub(super) struct Fixture {
+    pub(super) _dir: tempfile::TempDir,
+    pub(super) store: Store,
+    pub(super) service: SecretService,
     clock: Arc<TestClock>,
-    caller: SecretCaller,
+    pub(super) caller: SecretCaller,
 }
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("tasks")).unwrap();
         let agent = Agent::new(
@@ -75,7 +75,46 @@ impl Fixture {
             caller,
         }
     }
-    fn add_member(&self, id: &str, owner: &str, project: &str, coordinator: bool) -> SecretCaller {
+    pub(super) fn set_time(&self, wall: i64, monotonic: u64) {
+        self.clock.0.store(wall, Ordering::SeqCst);
+        self.clock.1.store(monotonic, Ordering::SeqCst);
+    }
+
+    pub(super) fn restart(self, wall: i64) -> Self {
+        let Self {
+            _dir,
+            store,
+            service,
+            caller,
+            ..
+        } = self;
+        drop(service);
+        drop(store);
+        let store = Store::new(_dir.path().join("tasks")).unwrap();
+        let clock = Arc::new(TestClock(AtomicI64::new(wall), AtomicU64::new(0)));
+        let service = SecretService::open_with_clock(
+            _dir.path(),
+            &caller.device_id,
+            store.writer(),
+            clock.clone(),
+        )
+        .unwrap();
+        Self {
+            _dir,
+            store,
+            service,
+            clock,
+            caller,
+        }
+    }
+
+    pub(super) fn add_member(
+        &self,
+        id: &str,
+        owner: &str,
+        project: &str,
+        coordinator: bool,
+    ) -> SecretCaller {
         crate::store::secrets::seed_current_project_for_test(&self.store, project);
         let mut agent = Agent::new(id, owner, ModelChoice::default(), 2, "2026-11-04T00:00:00Z");
         if coordinator {
@@ -110,12 +149,22 @@ impl Fixture {
             session_incarnation: format!("synthetic-session-{id}"),
         }
     }
-    fn secret(&self, grant: GrantScope, ttl: Option<i64>) -> SecretRecord {
+    pub(super) fn secret(&self, grant: GrantScope, ttl: Option<i64>) -> SecretRecord {
+        self.secret_named(grant, ttl, "SYNTHETIC_TOKEN", "synthetic-user")
+    }
+
+    pub(super) fn secret_named(
+        &self,
+        grant: GrantScope,
+        ttl: Option<i64>,
+        name: &str,
+        creator: &str,
+    ) -> SecretRecord {
         let context = SecretContext {
             id: format!("sec_{}", uuid::Uuid::new_v4()),
             device_id: self.caller.device_id.clone(),
-            creator: "synthetic-user".into(),
-            name: "SYNTHETIC_TOKEN".into(),
+            creator: creator.into(),
+            name: name.into(),
             ttl_seconds: ttl,
             grant,
             stage: StageContext {
@@ -149,7 +198,7 @@ impl Fixture {
             generation: self.caller.generation.clone(),
         }
     }
-    fn release(&self, id: &str) -> Result<SecretValue> {
+    pub(super) fn release(&self, id: &str) -> Result<SecretValue> {
         self.service
             .release(&self.caller, id, "synthetic-request", || true)
     }
@@ -815,7 +864,7 @@ fn schema_24_upgrade_adds_audit_without_changing_existing_metadata_or_value() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "27");
+    assert_eq!(version, crate::store::SCHEMA_VERSION.to_string());
 }
 
 #[test]
@@ -1042,9 +1091,14 @@ fn release_invalidations_require_a_committed_revision_change() {
     let record = f.secret(f.agent_grant(), Some(10));
     let changes = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = changes.clone();
-    f.service.set_change_observer(Arc::new(move |record| {
-        observed.lock().unwrap().push(record.revision);
-    }));
+    f.store
+        .writer()
+        .set_secret_change_observer(Arc::new(move |changes| {
+            observed
+                .lock()
+                .unwrap()
+                .extend(changes.iter().map(|change| change.revision));
+        }));
 
     f.release(&record.context.id).unwrap();
     f.release(&record.context.id).unwrap();
@@ -1161,22 +1215,31 @@ fn lifecycle_metadata_survives_denial_group_cap_and_retention_without_entering_d
             "synthetic-user",
             &crate::api::v1::secrets::AuditParams {
                 scope: crate::api::v1::secrets::SecretScope {
+                    task_attachments: false,
+                    task_stage: None,
                     environment_id: None,
                     project_id: f.caller.project_id.clone(),
                     stage: Some(expired.context.stage.clone()),
                 },
                 secret_id: expired.context.id.clone(),
-                after: 0,
+                after: Default::default(),
                 limit: 100,
             },
         )
         .unwrap();
     assert_eq!(page.events.len(), 3);
-    assert!(page
-        .events
-        .iter()
-        .all(|event| event.attempt_count == 1 && event.last_occurred_at == event.occurred_at));
+    assert!(page.events.iter().all(|event| matches!(
+        event,
+        crate::api::v1::secrets::AuditEvent::Legacy(event)
+            if event.attempt_count == 1 && event.last_occurred_at == event.occurred_at
+    )));
 }
 
 #[path = "environment_tests.rs"]
 mod environments;
+
+#[path = "task_grant_release_tests.rs"]
+mod task_grant_release_tests;
+
+#[path = "effective_inventory_tests.rs"]
+mod effective_inventory_tests;

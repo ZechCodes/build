@@ -213,8 +213,12 @@ list. The existing parent link row still renders.
 
 ### 3.3 Progress
 
-1. Card and task page show `required_done of required` and a bar, when
-   `required > 0`. Review children show as a stage chip, not in the count.
+1. Board cards, Dashboard rows and task details show `done/total` and up to
+   50 dashes, with a single `+N` mark for additional tasks. The rows show
+   required direct sub-tasks, dependents and prerequisites in that order
+   when present. The bridge sends exact counts and at most 50 states per row.
+   Grey dashes fill unavailable states.
+   Review stages and attention still have their own callouts.
 2. **The parent's column stays manual.** When a write takes the last open
    required child to Done, Build sends the parent's **assignee** (only, and
    only if it is an agent other than the actor) one notice:

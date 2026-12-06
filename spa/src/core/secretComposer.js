@@ -65,9 +65,22 @@ function scopePickerHtml(scope, environmentAvailable) {
 `;
 }
 
-function secretModalBodyHtml({ scope = "agent", ttl = "none", busy = false, environmentAvailable = false }) {
+const threadModalCopy = {
+  intro: "The value is sealed to this device and is not included in the message.",
+  expiry: "The expiry starts when the message is sent.",
+  scopeHtml: scopePickerHtml,
+};
+
+const taskModalCopy = {
+  intro: "The value is sealed to this device and kept out of the task text.",
+  expiry: "The expiry starts when the secret is attached to the task.",
+  scopeHtml: () => '<p class="sub"><strong>Project</strong> · Available to current agents in this project.</p>',
+};
+
+function secretModalBodyHtml({ scope = "agent", ttl = "none", busy = false, environmentAvailable = false, mode }) {
+  const copy = mode === "task" ? taskModalCopy : threadModalCopy;
   return `<h3 id="secret-modal-title">Attach a secret</h3>
-    <p class="sub secret-modal-intro">The value is sealed to this device and is not included in the message.</p>
+    <p class="sub secret-modal-intro">${copy.intro}</p>
     <label class="secret-field-label" for="secret-key">Name</label>
     <input id="secret-key" name="secret-key" type="text" maxlength="64" placeholder="TEST_TOKEN" ${fieldTraits("identifier")} />
     <label class="secret-field-label" for="secret-value">Value</label>
@@ -75,7 +88,7 @@ function secretModalBodyHtml({ scope = "agent", ttl = "none", busy = false, envi
       <input id="secret-value" name="secret-value" type="password" ${fieldTraits("identifier")} />
       <button type="button" class="iconbtn secret-reveal" data-secret-reveal aria-label="Show secret" aria-pressed="false">${ICON_EYE}</button>
     </div>
-    ${scopePickerHtml(scope, environmentAvailable)}
+    ${copy.scopeHtml(scope, environmentAvailable)}
     <label class="secret-field-label" for="secret-ttl">Expiry</label>
     <select id="secret-ttl" name="secret-ttl">
       <option value="none"${selected(ttl, "none")}>No expiry</option>
@@ -85,7 +98,7 @@ function secretModalBodyHtml({ scope = "agent", ttl = "none", busy = false, envi
       <option value="custom"${selected(ttl, "custom")}>Custom</option>
     </select>
     <input id="secret-custom-ttl" name="secret-custom-ttl" type="number" min="60" max="2592000" step="1" placeholder="Seconds" ${fieldTraits("identifier")} ${ttl === "custom" ? "" : "hidden"} />
-    <p class="sub secret-ttl-note">The expiry starts when the message is sent.</p>
+    <p class="sub secret-ttl-note">${copy.expiry}</p>
     <div class="warn secret-modal-error" data-secret-error aria-live="polite" hidden></div>
     <div class="row secret-modal-actions">
       <button type="button" class="btn" data-secret-cancel${busy ? " disabled" : ""}>Cancel</button>
@@ -99,11 +112,11 @@ export function secretModalHtml(state = {}) {
 
 const nameError = "Use 1–64 letters, numbers, _, . or -; start with a letter or _.";
 
-function modalSubmission(body, value, ttlField, customTtlField, clearValue) {
+function modalSubmission(body, value, ttlField, customTtlField, clearValue, mode) {
   const name = body.querySelector("#secret-key").value.trim();
   if (!validSecretName(name)) throw new Error(nameError);
   if (!value) throw new Error("Enter a secret value.");
-  const scope = body.querySelector('[name="secret-scope"]:checked')?.value || "agent";
+  const scope = mode === "task" ? "project" : body.querySelector('[name="secret-scope"]:checked')?.value || "agent";
   return {
     name,
     value,
@@ -114,7 +127,7 @@ function modalSubmission(body, value, ttlField, customTtlField, clearValue) {
 }
 
 /** Open the only surface that handles a live secret value. */
-export function openSecretModal({ stage, onChange = () => {}, host = document.body, environmentAvailable = false, scope = "agent" } = {}) {
+export function openSecretModal({ stage, onChange = () => {}, host = document.body, environmentAvailable = false, scope = "agent", mode } = {}) {
   if (typeof stage !== "function") throw new Error("Secret modal requires a stage action");
   let busy = false;
   let dismissed = false;
@@ -136,7 +149,7 @@ export function openSecretModal({ stage, onChange = () => {}, host = document.bo
     wipeValue();
   };
   modal = openModal({
-    dialogHtml: secretModalHtml({ environmentAvailable, scope: scope === "environment" && !environmentAvailable ? "agent" : scope }),
+    dialogHtml: secretModalHtml({ mode, environmentAvailable, scope: scope === "environment" && !environmentAvailable ? "agent" : scope }),
     scrimId: "secret-scrim",
     host,
     initialFocus: "#secret-key",
@@ -163,12 +176,12 @@ export function openSecretModal({ stage, onChange = () => {}, host = document.bo
     cancelButton.disabled = next;
     submitButton.textContent = next ? "Attaching…" : "Attach secret";
   };
-  const close = () => {
-    if (busy) return null;
+  const dispose = () => {
     wipeValue();
     dismissed = true;
     return modal.close();
   };
+  const close = () => busy ? null : dispose();
 
   ttlField.onchange = () => {
     customTtlField.hidden = ttlField.value !== "custom";
@@ -192,7 +205,8 @@ export function openSecretModal({ stage, onChange = () => {}, host = document.bo
     setError("");
     let input;
     try {
-      input = modalSubmission(body, value, ttlField, customTtlField, wipeValue);
+      input = modalSubmission(body, value, ttlField, customTtlField, wipeValue, mode);
+      value = "";
     } catch (error) {
       value = "";
       setError(error.message);
@@ -223,7 +237,7 @@ export function openSecretModal({ stage, onChange = () => {}, host = document.bo
     event.preventDefault();
     void submit();
   };
-  return { body, close, submit };
+  return { body, close, submit, dispose };
 }
 
 /** Bind one conversation's metadata-only draft service to composer chrome. */

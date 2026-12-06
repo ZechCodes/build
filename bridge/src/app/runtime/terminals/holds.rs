@@ -1,5 +1,5 @@
 //! Pending shells retain only their own checkout identity across process open.
-use super::create_scope::Selector;
+use super::scope_resolution::{ScopeUse, Selector};
 use crate::app::AppState;
 
 impl AppState {
@@ -15,7 +15,7 @@ impl AppState {
         if self.session_registry.pending_shell_for_workspace(id) {
             return true;
         }
-        let Ok(scope) = Selector::Workspace(id.to_owned()).capture(self) else {
+        let Ok(scope) = Selector::Workspace(id.to_owned()).capture(self, ScopeUse::Create) else {
             return false;
         };
         let Some(raw) = scope.known_root() else {

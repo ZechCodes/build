@@ -606,3 +606,437 @@ fn secrets_daemon_open_requires_loaded_config_only_for_existing_old_store() {
         }
     }
 }
+
+#[test]
+fn vault_floor_blocks_database_only_restore_before_serving_the_old_id() {
+    let root = tempfile::tempdir().unwrap();
+    let source = protected_app(root.path());
+    let old = attached_synthetic_secret(&source);
+    let backup = root.path().join("pre-edit.db");
+    source
+        .attached_store_for_test()
+        .unwrap()
+        .backup_to(&backup)
+        .unwrap();
+    let vault = root.path().join("secrets");
+    let old_blob = vault.join(&old.context.id);
+    let ciphertext = std::fs::read(&old_blob).unwrap();
+    let orphan = vault.join("sec_00000000-0000-4000-8000-000000000132");
+    std::fs::write(&orphan, b"synthetic sweep witness").unwrap();
+    commit_fixture_edit(&source.secret_service().unwrap(), |tx| {
+        Ok(tx.execute(
+            "UPDATE secret_records SET revoked_at=attached_at, revocation_reason='revoked',
+                 revision=revision+1 WHERE id=?1",
+            [&old.context.id],
+        )?)
+    })
+    .unwrap();
+    assert!(vault.join("format-floor").is_file());
+    assert!(source
+        .secret_service()
+        .unwrap()
+        .read(&old.context.id)
+        .is_err());
+    drop(source);
+
+    std::fs::rename(backup, root.path().join("tasks/build.db")).unwrap();
+    let restored = protected_app(root.path());
+    assert!(
+        restored.secret_service().is_none(),
+        "pre-edit metadata must not reopen the edited vault"
+    );
+    let store = restored.attached_store_for_test().unwrap();
+    let error = SecretService::open(root.path(), "synthetic-device", store.writer())
+        .err()
+        .expect("the stale database must be refused by vault admission");
+    let supported = crate::secrets::vault::format_floor::SUPPORTED_FORMAT;
+    assert_eq!(
+        error.to_string(),
+        format!("vault format floor admission refused (supported format {supported}). Use a matching task database and a compatible bridge.")
+    );
+    assert_eq!(std::fs::read(old_blob).unwrap(), ciphertext);
+    assert_eq!(std::fs::read(orphan).unwrap(), b"synthetic sweep witness");
+}
+
+#[test]
+fn vault_floor_schema_30_upgrades_through_allocations_31_and_first_edit_32() {
+    let root = tempfile::tempdir().unwrap();
+    let legacy = protected_app(root.path());
+    let original = attached_synthetic_secret(&legacy);
+    let id = &original.context.id;
+    legacy
+        .attached_store_for_test()
+        .unwrap()
+        .writer_for_test()
+        .execute_batch(
+            "DROP TRIGGER secret_blob_track_insert;
+             DROP TRIGGER secret_blob_track_rotation;
+             DROP TABLE secret_blob_allocations;
+             UPDATE meta SET value='30' WHERE key='schema_version';",
+        )
+        .unwrap();
+    drop(legacy);
+
+    let migrated = protected_app(root.path());
+    assert_eq!(vault_floor_schema_and_allocations(&migrated, id), (31, 1));
+    assert!(!root.path().join("secrets/format-floor").exists());
+    revise_fixture(&migrated.secret_service().unwrap(), id).unwrap();
+    assert_eq!(vault_floor_schema_and_allocations(&migrated, id), (32, 1));
+    assert!(root.path().join("secrets/format-floor").is_file());
+    drop(migrated);
+
+    let reopened = protected_app(root.path());
+    assert_eq!(vault_floor_schema_and_allocations(&reopened, id), (32, 1));
+    assert_eq!(
+        reopened
+            .secret_service()
+            .unwrap()
+            .read(id)
+            .unwrap()
+            .as_bytes(),
+        b"synthetic-recovery-value-only"
+    );
+}
+
+fn vault_floor_schema_and_allocations(app: &AppState, id: &str) -> (i64, i64) {
+    app.attached_store_for_test()
+        .unwrap()
+        .writer_for_test()
+        .query_row(
+            "SELECT CAST(value AS INTEGER),
+                (SELECT COUNT(*) FROM secret_blob_allocations WHERE physical_id=?1)
+         FROM meta WHERE key='schema_version'",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn vault_floor_current_database_reopens_and_an_earlier_edit_generation_does_not() {
+    let root = tempfile::tempdir().unwrap();
+    let source = protected_app(root.path());
+    let record = attached_synthetic_secret(&source);
+    let service = source.secret_service().unwrap();
+    let backup = root.path().join("first-edit.db");
+    revise_fixture(&service, &record.context.id).unwrap();
+    source
+        .attached_store_for_test()
+        .unwrap()
+        .backup_to(&backup)
+        .unwrap();
+    revise_fixture(&service, &record.context.id).unwrap();
+    drop(service);
+    drop(source);
+
+    let reopened = protected_app(root.path());
+    assert!(reopened
+        .secret_service()
+        .unwrap()
+        .read(&record.context.id)
+        .is_ok());
+    drop(reopened);
+
+    std::fs::rename(backup, root.path().join("tasks/build.db")).unwrap();
+    let restored = protected_app(root.path());
+    assert!(restored.secret_service().is_none());
+}
+
+fn revise_fixture(service: &SecretService, id: &str) -> Result<usize, crate::store::StoreError> {
+    commit_fixture_edit(service, |tx| {
+        Ok(tx.execute(
+            "UPDATE secret_records SET revision=revision+1 WHERE id=?1",
+            [id],
+        )?)
+    })
+}
+
+fn commit_fixture_edit<T>(
+    service: &SecretService,
+    edit: impl FnOnce(&rusqlite::Transaction<'_>) -> crate::secrets::Result<T>,
+) -> Result<T, crate::store::StoreError> {
+    service
+        .commit_edit(edit, |_| true, || Ok(()))
+        .map_err(crate::store::secrets::store_error)
+}
+
+#[test]
+fn vault_floor_edit_is_refused_during_probation_without_changing_schema_or_revision() {
+    let root = tempfile::tempdir().unwrap();
+    let source = protected_app(root.path());
+    let record = attached_synthetic_secret(&source);
+    let service = source.secret_service().unwrap();
+    let active_path = root.path().join("updates/active.json");
+    std::fs::create_dir(active_path.parent().unwrap()).unwrap();
+    std::fs::write(&active_path, b"synthetic active update fixture").unwrap();
+
+    assert!(revise_fixture(&service, &record.context.id)
+        .unwrap_err()
+        .to_string()
+        .contains("during a bridge update"));
+    assert!(!root.path().join("secrets/format-floor").exists());
+    let store = source.attached_store_for_test().unwrap();
+    let (schema, revision): (String, i64) = store
+        .writer_for_test()
+        .query_row(
+            "SELECT meta.value, secret_records.revision FROM meta, secret_records
+         WHERE meta.key='schema_version' AND secret_records.id=?1",
+            [&record.context.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(schema, "31");
+    assert_eq!(revision, record.revision);
+
+    std::fs::remove_file(active_path).unwrap();
+    assert_eq!(revise_fixture(&service, &record.context.id).unwrap(), 1);
+}
+
+#[test]
+fn vault_floor_versioned_edit_requires_a_reader_that_honors_physical_versions() {
+    use crate::secrets::vault::format_floor::SUPPORTED_FORMAT;
+    let root = tempfile::tempdir().unwrap();
+    let source = protected_app(root.path());
+    let record = attached_synthetic_secret(&source);
+    let physical = "sec_00000000-0000-4000-8000-000000000132";
+    let result = commit_fixture_edit(&source.secret_service().unwrap(), |tx| {
+        Ok(tx.execute(
+            "UPDATE secret_records SET active_blob_id=?1, revision=revision+1 WHERE id=?2",
+            [physical, record.context.id.as_str()],
+        )?)
+    });
+
+    let store = source.attached_store_for_test().unwrap();
+    let selected: Option<String> = store
+        .writer_for_test()
+        .query_row(
+            "SELECT active_blob_id FROM secret_records WHERE id=?1",
+            [&record.context.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let capable = SUPPORTED_FORMAT >= 2;
+    assert_eq!(result.is_ok(), capable, "{result:?}");
+    assert_eq!(selected.as_deref(), capable.then_some(physical));
+    let marker = std::fs::read_to_string(root.path().join("secrets/format-floor")).ok();
+    assert_eq!(
+        marker
+            .as_deref()
+            .and_then(|contents| contents.lines().next()),
+        capable.then_some("2")
+    );
+}
+
+#[test]
+fn vault_floor_recovers_after_failed_sql_commit_following_floor_fsync() {
+    let root = tempfile::tempdir().unwrap();
+    let app = protected_app(root.path());
+    let record = attached_synthetic_secret(&app);
+    let service = app.secret_service().unwrap();
+    let store = app.attached_store_for_test().unwrap();
+    store
+        .writer_for_test()
+        .execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TEMP TABLE edit_parent(id INTEGER PRIMARY KEY);
+             CREATE TEMP TABLE edit_child(parent INTEGER REFERENCES edit_parent(id)
+                 DEFERRABLE INITIALLY DEFERRED);",
+        )
+        .unwrap();
+    let marker = root.path().join("secrets/format-floor");
+    let physical = "sec_00000000-0000-4000-8000-000000000133";
+    let result = commit_fixture_edit(&service, |tx| {
+        tx.execute(
+            "UPDATE secret_records SET active_blob_id=?1, revision=revision+1 WHERE id=?2",
+            [physical, &record.context.id],
+        )?;
+        tx.execute("INSERT INTO edit_child VALUES(1)", [])?;
+        Ok(())
+    });
+    assert!(result.unwrap_err().to_string().contains("FOREIGN KEY"));
+    let (revision, selected): (i64, Option<String>) = store
+        .writer_for_test()
+        .query_row(
+            "SELECT revision, active_blob_id FROM secret_records WHERE id=?1",
+            [&record.context.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((revision, selected), (record.revision, None));
+    assert!(
+        !marker.exists(),
+        "a rolled-back first rotation must restore the prior floor"
+    );
+    assert_eq!(revise_fixture(&service, &record.context.id).unwrap(), 1);
+    drop(store);
+    drop(service);
+    drop(app);
+    let reopened = protected_app(root.path());
+    assert!(reopened
+        .secret_service()
+        .unwrap()
+        .read(&record.context.id)
+        .is_ok());
+}
+
+#[test]
+fn vault_floor_startup_refuses_a_newer_format_even_with_matching_metadata() {
+    use crate::secrets::vault::format_floor::SUPPORTED_FORMAT;
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let source = protected_app(root.path());
+    let record = attached_synthetic_secret(&source);
+    let vault = root.path().join("secrets");
+    let marker = vault.join("format-floor");
+    let floor = format!(
+        "{}\n00000000-0000-4000-8000-000000000132\n",
+        SUPPORTED_FORMAT + 1
+    );
+    std::fs::write(&marker, &floor).unwrap();
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let store = source.attached_store_for_test().unwrap();
+    store.set_schema_version(crate::store::SECRET_VAULT_EDIT_SCHEMA_VERSION);
+    store
+        .writer_for_test()
+        .execute(
+            "INSERT INTO meta VALUES('secret_vault_format_floor',?1)",
+            [&floor],
+        )
+        .unwrap();
+    let blob = vault.join(&record.context.id);
+    let ciphertext = std::fs::read(&blob).unwrap();
+    drop(store);
+    drop(source);
+
+    let restored = protected_app(root.path());
+    assert!(restored.secret_service().is_none());
+    assert_eq!(std::fs::read(blob).unwrap(), ciphertext);
+}
+
+#[test]
+fn vault_floor_metadata_restore_without_a_vault_can_recover_a_fresh_key() {
+    let root = tempfile::tempdir().unwrap();
+    let source_path = root.path().join("original");
+    std::fs::create_dir(&source_path).unwrap();
+    let source = protected_app(&source_path);
+    let record = attached_synthetic_secret(&source);
+    revise_fixture(&source.secret_service().unwrap(), &record.context.id).unwrap();
+    let restored_path = root.path().join("restored");
+    source
+        .attached_store_for_test()
+        .unwrap()
+        .backup_to(&restored_path.join("tasks/build.db"))
+        .unwrap();
+
+    let restored = protected_app(&restored_path);
+    let new_id = assert_secrets_key_loss_recovery(&restored, &record.context.id);
+    assert!(restored_path.join("secrets/format-floor").is_file());
+    drop(restored);
+    let reopened = protected_app(&restored_path);
+    assert!(reopened.secret_service().unwrap().read(&new_id).is_ok());
+}
+
+#[test]
+fn secret_reset_routes_to_the_retired_generation_and_its_project_only_after_commit() {
+    use crate::changes::{Kind, Scope, SubscriptionSpec};
+    use crate::secrets::{GrantScope, SecretContext, SecretRecord, StageContext};
+
+    let root = tempfile::tempdir().unwrap();
+    let state = protected_app(root.path());
+    let store = state.store.as_ref().unwrap();
+    let bus = &state.changes;
+    let stage = StageContext {
+        owner_id: "reset-owner".into(),
+        conversation_id: "reset-conversation".into(),
+        generation: "retired-generation".into(),
+        draft_id: None,
+    };
+    let record = SecretRecord {
+        context: SecretContext {
+            id: format!("sec_{}", uuid::Uuid::new_v4()),
+            device_id: "synthetic-device".into(),
+            creator: "device_user".into(),
+            name: "SYNTHETIC_RESET".into(),
+            ttl_seconds: None,
+            grant: GrantScope::Agent {
+                agent_id: "reset-agent".into(),
+                conversation_id: stage.conversation_id.clone(),
+                generation: stage.generation.clone(),
+            },
+            stage,
+        },
+        created_at: 1_800_000_000,
+        attached_at: None,
+        expires_at: None,
+        revoked_at: None,
+        revocation_reason: None,
+        revision: 1,
+        message_operation_id: None,
+        upload_request_id: uuid::Uuid::new_v4().to_string(),
+        upload_digest: "ab".repeat(32),
+        blob_present: true,
+    };
+    store.writer_for_test().execute_batch(
+        "INSERT INTO device_project_ids VALUES ('reset-path','reset-project');
+         INSERT INTO device_owner_projects(owner_id,project_path) VALUES ('reset-owner','reset-path');",
+    ).unwrap();
+    store.writer().secrets_stage(&record).unwrap();
+    let (mut owner, owner_key) = subscribe_to_secret_changes(bus, "reset-owner");
+    let (mut project, project_key) = subscribe_to_secret_changes(bus, "reset-project");
+    let (mut other, _) = subscribe_to_secret_changes(bus, "other-project");
+    let reset = || {
+        store.reset_conversation(
+            "reset-conversation",
+            &[],
+            &Default::default(),
+            &Default::default(),
+        )
+    };
+
+    store
+        .writer_for_test()
+        .execute_batch(
+            "CREATE TRIGGER refuse_reset_audit BEFORE INSERT ON secret_audit
+         WHEN NEW.outcome='revoked' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;",
+        )
+        .unwrap();
+    assert!(reset().is_err());
+    assert_eq!(bus.flush(), 0);
+
+    store
+        .writer_for_test()
+        .execute_batch("DROP TRIGGER refuse_reset_audit")
+        .unwrap();
+    reset().unwrap();
+    assert_eq!(bus.flush(), 2);
+    let hint = crate::carrier::SessionSender::decrypt_push(&owner_key, &owner.try_recv().unwrap());
+    assert_eq!(hint["generation"], "retired-generation");
+    assert_eq!(hint["secret_ids"], json!([record.context.id]));
+    let hint =
+        crate::carrier::SessionSender::decrypt_push(&project_key, &project.try_recv().unwrap());
+    assert_eq!(hint["scope"], "project");
+    assert_eq!(hint["truncated"], true);
+    assert_eq!(hint["secret_ids"], json!([]));
+    assert!(other.try_recv().is_err());
+
+    fn subscribe_to_secret_changes(
+        bus: &crate::changes::ChangeBus,
+        entity: &str,
+    ) -> (
+        tokio::sync::mpsc::UnboundedReceiver<crate::carrier::OutboundEnvelope>,
+        String,
+    ) {
+        let (sender, rx, key) = crate::carrier::SessionSender::observable(entity);
+        bus.subscribe(
+            &sender,
+            SubscriptionSpec {
+                id: "secrets".into(),
+                scope: Scope::Entity(entity.into()),
+                kinds: [Kind::SecretsChanged].into_iter().collect(),
+                mode: Default::default(),
+                priority: Default::default(),
+            },
+        );
+        (rx, key)
+    }
+}

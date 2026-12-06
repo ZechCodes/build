@@ -73,8 +73,8 @@ def test_fresh_migrated_dispatcher_bootstraps(fresh_hosted_dev, capsys):
         for route in ('/healthz', '/readyz', '/auth/login'):
             assert client.get(route, follow_redirects=False).status_code == 200
         response = client.get('/app/', follow_redirects=False)
-        assert response.status_code in (200, 302, 303)
-        assert not response.headers.get('location', '').startswith('/setup')
+        assert response.status_code == 302
+        assert response.headers['location'] == '/auth/login?next=/app/'
         for route in ('/setup', '/setup/welcome'):
             assert client.get(route, follow_redirects=False).status_code == 404
     with pytest.raises(RuntimeError, match='fresh'):
@@ -97,6 +97,65 @@ def test_output_collision_never_bootstraps(fresh_hosted_dev):
     assert target.read_text() == 'keep'
 
 
+@pytest.mark.parametrize('mode', [0o720, 0o702, 0o750, 0o1700, 0o2700], ids=oct)
+def test_bootstrap_requires_owner_only_invite_directory(fresh_hosted_dev, mode):
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    parent = directory / 'invites'
+    parent.mkdir(mode=0o700)
+    parent.chmod(mode)
+    assert stat.S_IMODE(parent.stat().st_mode) == mode
+    output = parent / 'invite.txt'
+
+    with pytest.raises(RuntimeError, match='private parent directory'):
+        asyncio.run(bootstrap(url, output))
+    assert not output.exists()
+
+    parent.chmod(0o700)
+    asyncio.run(bootstrap(url, output))
+    asyncio.run(check_bootstrapped(url))
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+
+
+def test_bootstrap_rejects_symlinked_invite_directory(fresh_hosted_dev):
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    parent = directory / 'invites'
+    parent.mkdir(mode=0o700)
+    link = directory / 'link'
+    link.symlink_to(parent, target_is_directory=True)
+
+    with pytest.raises(RuntimeError, match='private parent directory'):
+        asyncio.run(bootstrap(url, link / 'invite.txt'))
+    assert not list(parent.iterdir())
+    asyncio.run(bootstrap(url, parent / 'invite.txt'))
+    asyncio.run(check_bootstrapped(url))
+
+
+def test_failed_issuance_cleans_reservation_in_renamed_directory(fresh_hosted_dev, monkeypatch):
+    from buildapp.dev_bootstrap import bootstrap
+
+    url, directory = fresh_hosted_dev
+    parent = directory / 'invites'
+    parent.mkdir(mode=0o700)
+    moved = directory / 'moved'
+    output = parent / 'invite.txt'
+
+    async def replace_directory_then_fail(*_args):
+        parent.rename(moved)
+        parent.mkdir(mode=0o700)
+        output.write_text('keep')
+        raise RuntimeError('simulated invite issuance failure')
+
+    monkeypatch.setattr('buildapp.dev_bootstrap.issue_open_invite', replace_directory_then_fail)
+    with pytest.raises(RuntimeError, match='simulated invite issuance failure'):
+        asyncio.run(bootstrap(url, output))
+    assert not (moved / output.name).exists()
+    assert output.read_text() == 'keep'
+
+
 def test_cli_refuses_prod(fresh_hosted_dev):
     _, directory = fresh_hosted_dev
     (directory / 'app.yaml').write_text((ROOT / 'skriftapp/app.yaml').read_text())
@@ -115,6 +174,97 @@ def test_dev_migration_job_checks_bootstrap():
     assert container['command'] == ['python', '-m', 'buildapp.dev_bootstrap', 'migrate-check']
 
 
+def test_failed_invite_commit_allows_retry_at_same_path(fresh_hosted_dev, monkeypatch):
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    output = directory / 'invite.txt'
+
+    async def fail_commit(session):
+        await session.flush()
+        raise RuntimeError('simulated invite commit failure')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, 'commit', fail_commit)
+        with pytest.raises(RuntimeError, match='simulated invite commit failure'):
+            asyncio.run(bootstrap(url, output))
+    with pytest.raises(RuntimeError, match='bootstrap'):
+        asyncio.run(check_bootstrapped(url))
+    assert not output.exists()
+
+    asyncio.run(bootstrap(url, output))
+    asyncio.run(check_bootstrapped(url))
+
+
+def test_cancelled_invite_issuance_allows_retry_at_same_path(fresh_hosted_dev, monkeypatch):
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    output = directory / 'invite.txt'
+
+    async def cancel_during_issuance():
+        started = asyncio.Event()
+
+        async def wait_for_cancellation(*_args):
+            started.set()
+            await asyncio.Future()
+
+        with monkeypatch.context() as patch:
+            patch.setattr('buildapp.dev_bootstrap.issue_open_invite', wait_for_cancellation)
+            task = asyncio.create_task(bootstrap(url, output))
+            await asyncio.wait_for(started.wait(), timeout=5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        with pytest.raises(RuntimeError, match='bootstrap'):
+            await check_bootstrapped(url)
+        assert not output.exists()
+        await bootstrap(url, output)
+        await check_bootstrapped(url)
+
+    asyncio.run(cancel_during_issuance())
+
+
+def test_failed_invite_file_open_allows_retry_at_same_path(fresh_hosted_dev, monkeypatch):
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    output = directory / 'invite.txt'
+
+    def fail_fdopen(*_args, **_kwargs):
+        raise OSError('simulated fdopen failure')
+
+    with monkeypatch.context() as patch:
+        patch.setattr('buildapp.dev_bootstrap.os.fdopen', fail_fdopen)
+        with pytest.raises(OSError, match='simulated fdopen failure'):
+            asyncio.run(bootstrap(url, output))
+    assert not output.exists()
+    asyncio.run(bootstrap(url, output))
+    asyncio.run(check_bootstrapped(url))
+
+
+def test_failed_invite_issuance_preserves_replacement_file(fresh_hosted_dev, monkeypatch):
+    from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
+
+    url, directory = fresh_hosted_dev
+    output = directory / 'invite.txt'
+    replacement = directory / 'replacement.txt'
+    replacement.write_text('keep')
+
+    async def replace_output_then_fail(*_args):
+        replacement.replace(output)
+        raise RuntimeError('simulated invite issuance failure')
+
+    monkeypatch.setattr('buildapp.dev_bootstrap.issue_open_invite', replace_output_then_fail)
+    with pytest.raises(RuntimeError, match='simulated invite issuance failure'):
+        asyncio.run(bootstrap(url, output))
+    with pytest.raises(RuntimeError, match='bootstrap'):
+        asyncio.run(check_bootstrapped(url))
+    assert output.read_text() == 'keep'
+
+
 def test_failed_invite_write_keeps_setup_closed(fresh_hosted_dev, monkeypatch):
     from buildapp.dev_bootstrap import bootstrap, check_bootstrapped
     url, directory = fresh_hosted_dev
@@ -123,8 +273,10 @@ def test_failed_invite_write_keeps_setup_closed(fresh_hosted_dev, monkeypatch):
         raise OSError('simulated disk failure')
 
     monkeypatch.setattr('buildapp.dev_bootstrap.os.fsync', fail_sync)
+    output = directory / 'invite.txt'
     with pytest.raises(OSError):
-        asyncio.run(bootstrap(url, directory / 'invite.txt'))
+        asyncio.run(bootstrap(url, output))
+    assert output.stat().st_size > 0
     with pytest.raises(RuntimeError, match='bootstrap'):
         asyncio.run(check_bootstrapped(url))
     with pytest.raises(RuntimeError, match='fresh'):

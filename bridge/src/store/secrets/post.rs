@@ -1,27 +1,30 @@
 //! Atomic user-owned claims; immutable encrypted upload contexts are preserved.
-use super::{attach_in, records};
+use super::{
+    attach_in,
+    eligibility::{self, OverrideScope, ReadTime},
+    records,
+};
+use crate::secrets::clock::{ClockState, SecretReadClock};
 use crate::secrets::{
     GrantScope, Result, SecretError, SecretPostBinding, SecretRecord, STAGED_LIFETIME_SECONDS,
 };
 use crate::store::StoreWriter;
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 use std::collections::HashSet;
 
 impl StoreWriter {
-    pub(crate) fn secret_release_scope_allows(
-        &self,
-        caller: &crate::secrets::SecretCaller,
-        record: &SecretRecord,
-    ) -> Result<bool> {
-        final_scope_allows(&self.connection(), caller, record)
-    }
-
     pub fn secrets_post_preflight(&self, binding: &SecretPostBinding) -> Result<Vec<SecretRecord>> {
-        preflight(&self.connection(), binding)
+        SecretReadClock::with(Some(&self.secret_clock), |clock| {
+            preflight(&self.connection(), binding, clock)
+        })
     }
 }
 
-fn preflight(connection: &Connection, binding: &SecretPostBinding) -> Result<Vec<SecretRecord>> {
+fn preflight(
+    connection: &Connection,
+    binding: &SecretPostBinding,
+    clock: Option<&ClockState>,
+) -> Result<Vec<SecretRecord>> {
     if binding.ids.is_empty()
         || binding.ids.len() > 10
         || binding.ids.iter().collect::<HashSet<_>>().len() != binding.ids.len()
@@ -33,12 +36,7 @@ fn preflight(connection: &Connection, binding: &SecretPostBinding) -> Result<Vec
     for id in &binding.ids {
         let mut record = records::required(connection, id)?;
         validate_context(&record, binding)?;
-        super::membership::authorize_grant(connection, &binding.project_id, &record.context.grant)?;
-        if matches!(record.context.grant, GrantScope::Environment { .. })
-            && super::membership::overridden(connection, &binding.project_id, &record)?
-        {
-            return Err(SecretError::Unavailable);
-        }
+        authorize_grant(connection, binding, &record, clock)?;
         if !names.insert(record.context.name.clone()) {
             return Err(SecretError::Invalid);
         }
@@ -65,6 +63,29 @@ fn preflight(connection: &Connection, binding: &SecretPostBinding) -> Result<Vec
         result.push(record);
     }
     Ok(result)
+}
+
+fn authorize_grant(
+    connection: &Connection,
+    binding: &SecretPostBinding,
+    record: &SecretRecord,
+    clock: Option<&ClockState>,
+) -> Result<()> {
+    super::membership::authorize_grant(connection, &binding.project_id, &record.context.grant)?;
+    if matches!(record.context.grant, GrantScope::Environment { .. }) {
+        let time = ReadTime::inspect(connection, clock, binding.attached_at)?;
+        let shadow = eligibility::overrides(
+            connection,
+            &binding.device_id,
+            OverrideScope::Project(&binding.project_id),
+            Some(&record.context.name),
+            &time,
+        )?;
+        if !shadow.is_empty() {
+            return Err(SecretError::Unavailable);
+        }
+    }
+    Ok(())
 }
 
 fn validate_context(record: &SecretRecord, binding: &SecretPostBinding) -> Result<()> {
@@ -108,55 +129,25 @@ pub fn attach_post_in(
     binding: &SecretPostBinding,
     operation: &str,
 ) -> Result<Vec<SecretRecord>> {
-    let existing: Option<String> = tx
-        .query_row(
-            "SELECT secret_ids FROM secret_bindings WHERE operation_id=?1",
-            [operation],
-            |row| row.get(0),
-        )
-        .optional()?;
+    attach_post_with_clock_in(tx, binding, operation, None)
+}
+
+pub(crate) fn attach_post_with_clock_in(
+    tx: &Transaction<'_>,
+    binding: &SecretPostBinding,
+    operation: &str,
+    clock: Option<&ClockState>,
+) -> Result<Vec<SecretRecord>> {
+    let existing = super::attach::existing_claim(tx, super::attach::ClaimKey::thread(operation))?;
     if existing.is_some() {
         // attach_in validates the exact set; a replay never restarts TTL.
         return attach_in(tx, &binding.ids, operation, binding.attached_at);
     }
-    preflight(tx, binding)?;
+    preflight(tx, binding, clock)?;
     let records = attach_in(tx, &binding.ids, operation, binding.attached_at)?;
     for record in &records {
         tx.execute("INSERT INTO secret_final_bindings(secret_id,operation_id,project_id,owner_id,agent_id,conversation_id,generation,environment_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",params![record.context.id,operation,binding.project_id,binding.owner_id,binding.agent_id,binding.conversation_id,binding.generation,super::membership::grant_environment(&record.context.grant)])?;
         super::append_metadata_in(tx, record, "attached", binding.attached_at)?;
     }
     Ok(records)
-}
-
-pub(super) fn final_scope_allows(
-    connection: &Connection,
-    caller: &crate::secrets::SecretCaller,
-    record: &SecretRecord,
-) -> Result<bool> {
-    if let GrantScope::Environment { environment_id } = &record.context.grant {
-        return Ok(caller.device_id == record.context.device_id
-            && super::membership::environment_allows(
-                connection,
-                &caller.project_id,
-                environment_id,
-            )?
-            && !super::membership::overridden(connection, &caller.project_id, record)?);
-    }
-    if record.context.stage.draft_id.is_none()
-        || matches!(record.context.grant, GrantScope::Project { .. })
-    {
-        return Ok(super::scope_allows(caller, record));
-    }
-    if caller.device_id != record.context.device_id {
-        return Ok(false);
-    }
-    let binding: Option<(String,String,String,String)> = connection.query_row("SELECT project_id,agent_id,conversation_id,generation FROM secret_final_bindings WHERE secret_id=?1",[&record.context.id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?;
-    Ok(
-        binding.is_some_and(|(project, agent, conversation, generation)| {
-            project == caller.project_id
-                && agent == caller.agent_id
-                && conversation == caller.conversation_id
-                && generation == caller.generation
-        }),
-    )
 }

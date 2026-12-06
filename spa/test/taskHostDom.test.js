@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
 
 /** The one bridge this file's device answers through: a test that hands over
  *  a new `call` is that bridge answering differently, not another machine. */
@@ -35,6 +36,8 @@ const taskPayload = {
 
 let App;
 let renderTask;
+let unmountView;
+let stopShell;
 let resetDeviceContexts;
 let theirCall;
 
@@ -44,8 +47,9 @@ beforeEach(async () => {
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = bodyHtml;
   location.hash = "#/device/dev-2/project/p1/plan/task-1";
-  ({ App } = await import("../src/app.js"));
+  ({ App, unmountView } = await import("../src/app.js"));
   ({ renderTask } = await import("../src/views/taskView.js"));
+  ({ stopShell } = await import("../src/core/shell.js"));
   const contexts = await import("../src/core/deviceContexts.js");
   resetDeviceContexts = contexts.resetDeviceContexts;
   App.devices = [
@@ -69,13 +73,13 @@ beforeEach(async () => {
   App.route = { name: "task", deviceId: "dev-2", projectId: "p1", id: "task-1" };
 });
 
-afterEach(() => {
-  if (App.poll) clearInterval(App.poll);
-  App.poll = null;
-  if (App.viewDispose) App.viewDispose();
-  App.viewDispose = null;
+function disposeTaskHost() {
+  unmountView();
+  stopShell();
   resetDeviceContexts();
-});
+}
+
+afterEach(disposeTaskHost);
 
 describe("a task on another device", () => {
   const reached = (call, method) => call.mock.calls.some(([name]) => name === method);
@@ -157,5 +161,38 @@ describe("a task on a device this client has not opened", () => {
     expect(document.getElementById("tabbody")).toBeTruthy();
     expect(lateCall.mock.calls.some(([method]) => method === "task.get")).toBe(true);
     expect(bridge.call.mock.calls.some(([method]) => method === "task.get")).toBe(false);
+  });
+
+  it("does not paint a terminal roster that arrives after host teardown", async () => {
+    const { adoptDeviceSession } = await import("../src/core/deviceContexts.js");
+    const cache = await import("../src/core/localCache.js");
+    const readCached = cache.readCached;
+    const started = Promise.withResolvers();
+    const roster = Promise.withResolvers();
+    const read = vi.spyOn(cache, "readCached").mockImplementation((address) => {
+      if (address.deviceId === "dev-3" && address.entityId === "task-1" && address.kind === "terminals") {
+        started.resolve();
+        return roster.promise;
+      }
+      return readCached(address);
+    });
+    try {
+      App.devices = [...App.devices, { id: "dev-3", name: "Laptop", status: "online" }];
+      App.route = { name: "task", deviceId: "dev-3", projectId: "p1", id: "task-1" };
+      await renderTask();
+      adoptDeviceSession({ deviceId: "dev-3", call: theirCall, close: () => {}, peer: () => {}, onCarrier: () => {} });
+
+      await started.promise;
+      const host = document.getElementById("console-region");
+      await vi.waitFor(() => expect(host.querySelector(".console-head")).toBeTruthy());
+      disposeTaskHost();
+      roster.resolve({ value: { tabs: [{ term_id: "late-term" }] } });
+      await setImmediate();
+
+      expect(host.querySelector('[data-term="late-term"]')).toBeNull();
+    } finally {
+      roster.resolve();
+      read.mockRestore();
+    }
   });
 });

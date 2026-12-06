@@ -403,11 +403,18 @@ async fn terminal_harnesses_are_handed_their_golden_bytes() {
 async fn hand_over_every_scenario(provider: AgentProvider, harness: &str) {
     use crate::harness::{AgentSession, Turn};
     use crate::pty::PtySession;
+    use std::time::Duration;
 
-    for scenario in scenarios() {
+    for (index, scenario) in scenarios().into_iter().enumerate() {
         let directory = tempfile::tempdir().unwrap();
         let capture = directory.path().join("stdin.txt");
-        let spec = capture_spec(provider, directory.path(), &capture);
+        let mut spec = capture_spec(provider, directory.path(), &capture);
+        if index > 0 {
+            // The first scenario uses the provider's real pacing. The rest
+            // still exercise the same submit path and compare the exact bytes.
+            spec.settle = Duration::ZERO;
+            spec.submit_delay = spec.submit_delay.min(Duration::from_millis(1));
+        }
         let size = portable_pty::PtySize {
             rows: 24,
             cols: 80,
@@ -416,7 +423,7 @@ async fn hand_over_every_scenario(provider: AgentProvider, harness: &str) {
         };
         let session = PtySession::spawn(&spec, None, size).unwrap();
         // The child turns paste mode on once its tty is raw.
-        assert!(session.ready_within(std::time::Duration::from_secs(5)));
+        assert!(session.ready_within(Duration::from_secs(5)));
         session
             .send_turn(&Turn::new(scenario.prompt(provider)))
             .unwrap();

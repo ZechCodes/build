@@ -257,6 +257,10 @@ mod tests {
             "retry_review_delivery",
             r#"{"task_id":"task-1","comment_id":"comment-1"}"#,
         ),
+        (
+            "cancel_review_opening",
+            r#"{"workspace_id":"ws-1","request_id":"open-1"}"#,
+        ),
     ];
 
     fn call(surface: super::super::McpSurface, name: &str, args: Value) -> Handled {

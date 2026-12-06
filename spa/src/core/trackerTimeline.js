@@ -31,14 +31,18 @@ const keyOf = (entry, index) => String(entry.id || `${entry.type}-${index}`);
  *  under different keys. One reading, here. */
 const stampOf = (entry) => entry.created_at || entry.at || "";
 
+const pendingCommentFields = entry => entry.pending ? { pending: true } : {};
+
 const commentRow = (entry, base) => ({
   ...base,
   type: COMMENT,
+  ...pendingCommentFields(entry),
   actor: entry.author || null,
   body: String(entry.body || ""),
   mentionsUser: entry.mentions_user === true,
   refs: entry.refs || [],
   attachments: entry.attachments || [],
+  ...(Array.isArray(entry.secrets) ? { secrets: entry.secrets } : {}),
   anchor: entry.anchor || null,
   replyTo: entry.reply_to || null,
   opinion: entry.opinion || null,

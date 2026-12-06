@@ -43,7 +43,7 @@ const { resetApplication } = await import("../src/app.js");
 const { adoptDeviceSession, canAnswer, contextFor, resetDeviceContexts } = await import(
   "../src/core/deviceContexts.js"
 );
-const { resetChangeEvents } = await import("../src/core/changeEvents.js");
+const { dispatchChangeEvent, resetChangeEvents, subscriptionsSettledFor } = await import("../src/core/changeEvents.js");
 const { greetLiveBridge } = await import("../src/connection.js");
 const { createRailChatOwnership } = await import("../src/core/agentRail.js");
 const { secretsChangedOn } = await import("../src/core/secretMetadataEvents.js");
@@ -68,6 +68,19 @@ function bridgeAnswering(deviceId, greeting) {
     peer: vi.fn(),
     close: vi.fn(),
   };
+}
+
+const managementGreeting = {
+  ...secretsGreeting.result,
+  capabilities: [...secretsGreeting.result.capabilities, "secrets.management", "secrets.inventory", "secrets.edit"],
+};
+
+function mountManagementAccount() {
+  const account = Object.assign(document.createElement("meta"), {
+    name: "build-account-id", content: "11111111-1111-4111-8111-111111111111",
+  });
+  document.head.append(account);
+  return () => account.remove();
 }
 
 const greet = async (deviceId, greeting) => {
@@ -136,6 +149,126 @@ describe("what a greeting settles on the device it greeted", () => {
     });
     await Promise.resolve();
     expect(session.call).not.toHaveBeenCalledWith("secrets.list", expect.anything());
+  });
+
+  it("owns environment inventory coverage on the current device greeting", async () => {
+    const removeAccount = mountManagementAccount();
+    const coverage = { mode: "environment", environment_id: "env-management" };
+    const deviceId = "dev-management";
+    const session = bridgeAnswering(deviceId, managementGreeting);
+    session.call.mockImplementation(async method => {
+      if (method === "session.hello") return managementGreeting;
+      if (method === "secrets.inventory") return { secrets: [], coverage, basis: "basis", server_now: 100, next: null };
+      return {};
+    });
+    const context = adoptDeviceSession(session);
+    const cache = context.secretManagementCache;
+    const stop = cache.track(coverage);
+    try {
+      await greetLiveBridge(context);
+      await subscriptionsSettledFor(deviceId);
+      expect(session.call).toHaveBeenCalledWith("changes.subscribe", expect.objectContaining({
+        scope: { kind: "environment", id: coverage.environment_id }, kinds: ["secrets.changed"],
+      }));
+      await vi.waitFor(async () => expect(await cache.read(coverage)).toMatchObject({ coverage, secrets: [] }));
+      session.call.mockClear();
+      dispatchChangeEvent({ type: "secrets.changed", scope: "environment", environment_id: coverage.environment_id,
+        revision: 1, secret_ids: [], truncated: true }, deviceId);
+      await vi.waitFor(() => expect(session.call).toHaveBeenCalledWith(
+        "secrets.inventory", expect.objectContaining(coverage), expect.any(Object),
+      ));
+      const downgraded = bridgeAnswering(deviceId, secretsGreeting.result);
+      adoptDeviceSession(downgraded);
+      await greetLiveBridge(context);
+      await vi.waitFor(async () => expect(await cache.read(coverage)).toBeNull());
+      expect(downgraded.call).not.toHaveBeenCalledWith("secrets.inventory", expect.anything(), expect.anything());
+    } finally {
+      stop();
+      removeAccount();
+    }
+  });
+
+  it("subscribes workspace inventory to its owner and refreshes only the matching agent generation", async () => {
+    const removeAccount = mountManagementAccount();
+    const coverage = {
+      mode: "agent", project_id: "project-management", owner_id: "workspace-management",
+      agent_id: "agent-management", conversation_id: "conversation-management", generation: "current-generation",
+      include_environment: false, include_task_attachments: false,
+    };
+    const deviceId = "dev-workspace-management";
+    const session = bridgeAnswering(deviceId, managementGreeting);
+    session.call.mockImplementation(async method => {
+      if (method === "session.hello") return managementGreeting;
+      if (method === "secrets.inventory") return { secrets: [], coverage, basis: "basis", server_now: 100, next: null };
+      return {};
+    });
+    const context = adoptDeviceSession(session);
+    const cache = context.secretManagementCache;
+    const stop = cache.track(coverage);
+    const callsOf = method => session.call.mock.calls.filter(([called]) => called === method);
+    const hint = generation => dispatchChangeEvent({
+      type: "secrets.changed", scope: "agent", entity_id: coverage.owner_id,
+      conversation_id: coverage.conversation_id, generation, thread_id: generation,
+      revision: 2, secret_ids: ["sec_synthetic"],
+    }, deviceId);
+    try {
+      await greetLiveBridge(context);
+      await subscriptionsSettledFor(deviceId);
+      const subscribed = callsOf("changes.subscribe").map(([, spec]) => spec)
+        .filter(spec => spec.kinds.includes("secrets.changed")).map(spec => spec.scope.id);
+      expect(subscribed).toEqual([coverage.project_id, coverage.owner_id]);
+
+      await vi.waitFor(async () => expect(await cache.read(coverage)).toMatchObject({ coverage, secrets: [] }));
+      session.call.mockClear();
+      hint("old-generation");
+      await cache.read(coverage);
+      expect(callsOf("secrets.inventory")).toHaveLength(0);
+      hint(coverage.generation);
+      await vi.waitFor(() => expect(callsOf("secrets.inventory")).toHaveLength(1));
+      expect(callsOf("secrets.inventory")[0][1]).toMatchObject(coverage);
+    } finally {
+      stop();
+      removeAccount();
+    }
+  });
+
+  it.each([
+    { name: "initial connection", reconnect: false, supported: true },
+    { name: "reconnecting to a capable bridge", reconnect: true, supported: true },
+    { name: "reconnecting to a bridge without management support", reconnect: true, supported: false },
+  ])("waits for the current management greeting when $name", async ({ reconnect, supported }) => {
+    const removeAccount = mountManagementAccount();
+    try {
+      const deviceId = "dev-management-wait";
+      const prior = reconnect ? await greet(deviceId, managementGreeting) : null;
+      const hello = Promise.withResolvers();
+      const session = bridgeAnswering(deviceId, managementGreeting);
+      const coverage = { mode: "project", project_id: "project-management-wait" };
+      const inventory = { secrets: [] };
+      session.call.mockImplementation(async method => {
+        if (method === "session.hello") return hello.promise;
+        if (method === "secrets.inventory") return inventory;
+        return {};
+      });
+      const context = adoptDeviceSession(session);
+      const settled = vi.fn();
+      const request = context.rpc("secrets.inventory", coverage);
+      void request.then(settled, settled);
+      await Promise.resolve();
+      expect(settled).not.toHaveBeenCalled();
+
+      const greeting = greetLiveBridge(context);
+      expect(session.call).not.toHaveBeenCalledWith("secrets.inventory", expect.anything(), expect.anything());
+      expect(prior?.session.call.mock.calls.some(([method]) => method === "secrets.inventory") ?? false).toBe(false);
+      const outcome = supported ? expect(request).resolves.toBe(inventory)
+        : expect(request).rejects.toMatchObject({ code: "unsupported_feature" });
+      hello.resolve(supported ? managementGreeting : secretsGreeting.result);
+      await Promise.all([greeting, outcome]);
+      const inventoryCalls = session.call.mock.calls.filter(([method]) => method === "secrets.inventory");
+      expect(inventoryCalls).toHaveLength(supported ? 1 : 0);
+    } finally {
+      removeAccount();
+    }
   });
 
   it("refuses a secret-bearing send intact when the authoritative greeting lacks support", async () => {

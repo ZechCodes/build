@@ -1,7 +1,7 @@
 use super::{Result, SecretError, SecretRecord, STAGED_LIFETIME_SECONDS};
 use crate::store::StoreWriter;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// UTC is persisted; monotonic time only orders deadlines within this process.
@@ -10,7 +10,7 @@ pub trait Clock: Send + Sync {
     fn monotonic_seconds(&self) -> u64;
 }
 
-pub(super) struct SystemClock(Instant);
+pub(crate) struct SystemClock(Instant);
 impl Default for SystemClock {
     fn default() -> Self {
         Self(Instant::now())
@@ -29,20 +29,60 @@ impl Clock for SystemClock {
     }
 }
 
-pub(super) struct Observation {
+#[derive(Clone, Copy)]
+pub(crate) struct Observation {
     pub now: i64,
     pub effective_now: i64,
     pub monotonic: u64,
     pub rollback: bool,
 }
 
-struct Deadline {
+#[derive(Clone, Copy)]
+pub(super) struct Deadline {
     absolute: i64,
     attached_at: Option<i64>,
     monotonic: u64,
 }
 
-pub(super) struct ClockState {
+impl Deadline {
+    fn calibrated(&self, absolute: i64) -> u64 {
+        (i128::from(self.monotonic) + i128::from(absolute) - i128::from(self.absolute))
+            .clamp(0, i128::from(u64::MAX)) as u64
+    }
+
+    fn expired(&self, observation: &Observation) -> bool {
+        observation.effective_now >= self.absolute || observation.monotonic >= self.monotonic
+    }
+
+    pub(super) fn recheck(&mut self, prepared: Self, observation: &Observation) -> Result<()> {
+        self.monotonic = self.monotonic.min(prepared.monotonic);
+        if observation.monotonic >= self.monotonic {
+            return Err(SecretError::Expired);
+        }
+        Ok(())
+    }
+}
+
+/// Lets metadata callers use the vault's calibration without owning its service.
+#[derive(Default)]
+pub(crate) struct SecretReadClock(Mutex<Weak<Mutex<ClockState>>>);
+
+impl SecretReadClock {
+    pub(crate) fn register(&self, clock: &Arc<Mutex<ClockState>>) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Arc::downgrade(clock);
+    }
+
+    pub(crate) fn with<T>(source: Option<&Self>, read: impl FnOnce(Option<&ClockState>) -> T) -> T {
+        let clock =
+            source.and_then(|source| source.0.lock().unwrap_or_else(|p| p.into_inner()).upgrade());
+        let state = clock
+            .as_ref()
+            .map(|clock| clock.lock().unwrap_or_else(|p| p.into_inner()));
+        read(state.as_deref())
+    }
+}
+
+pub(crate) struct ClockState {
     clock: Arc<dyn Clock>,
     highwater: i64,
     deadlines: HashMap<String, Deadline>,
@@ -73,6 +113,24 @@ impl ClockState {
         })
     }
 
+    pub(super) fn clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
+    }
+
+    pub(super) fn edit_observation(&self, persisted_highwater: i64) -> Result<Observation> {
+        let now = self.clock.wall_seconds();
+        if now < 0 {
+            return Err(SecretError::Unavailable);
+        }
+        let highwater = self.highwater.max(persisted_highwater);
+        Ok(Observation {
+            now,
+            effective_now: now.max(highwater),
+            monotonic: self.clock.monotonic_seconds(),
+            rollback: now < highwater,
+        })
+    }
+
     pub fn wall_now(&self) -> i64 {
         self.clock.wall_seconds()
     }
@@ -91,39 +149,79 @@ impl ClockState {
         })
     }
 
-    pub fn expired(&mut self, record: &SecretRecord, observation: &Observation) -> bool {
-        let absolute = match record.attached_at {
-            None => Some(record.created_at.saturating_add(STAGED_LIFETIME_SECONDS)),
-            Some(_) => record.expires_at,
+    pub(crate) fn inspect(&self, highwater: i64) -> Observation {
+        let now = self.wall_now();
+        Observation {
+            now,
+            effective_now: now.max(highwater).max(self.highwater),
+            monotonic: self.clock.monotonic_seconds(),
+            rollback: now < highwater || now < self.highwater,
+        }
+    }
+
+    pub(crate) fn attached_expired(
+        &self,
+        id: &str,
+        attached_at: i64,
+        expires_at: i64,
+        observation: &Observation,
+    ) -> bool {
+        self.project_deadline(id, Some(attached_at), expires_at, observation)
+            .expired(observation)
+    }
+
+    fn project_deadline(
+        &self,
+        id: &str,
+        attached_at: Option<i64>,
+        absolute: i64,
+        observation: &Observation,
+    ) -> Deadline {
+        let remaining = absolute.saturating_sub(observation.effective_now).max(0) as u64;
+        let observed = observation.monotonic.saturating_add(remaining);
+        // Preserve calibration when an attachment commits outside this service.
+        let monotonic = self.deadlines.get(id).map_or(observed, |deadline| {
+            deadline.calibrated(absolute).min(observed)
+        });
+        Deadline {
+            absolute,
+            attached_at,
+            monotonic,
+        }
+    }
+
+    pub fn expired<S, D>(
+        &mut self,
+        record: &SecretRecord<S, D>,
+        observation: &Observation,
+    ) -> bool {
+        self.expired_at(
+            &record.context.id,
+            record.created_at,
+            record.attached_at,
+            record.expires_at,
+            observation,
+        )
+    }
+
+    pub(super) fn expired_at(
+        &mut self,
+        id: &str,
+        created_at: i64,
+        attached_at: Option<i64>,
+        expires_at: Option<i64>,
+        observation: &Observation,
+    ) -> bool {
+        let absolute = match attached_at {
+            None => Some(created_at.saturating_add(STAGED_LIFETIME_SECONDS)),
+            Some(_) => expires_at,
         };
         let Some(absolute) = absolute else {
             return false;
         };
-        let remaining = absolute.saturating_sub(observation.effective_now).max(0) as u64;
-        let observed = observation.monotonic.saturating_add(remaining);
-        let deadline = self
-            .deadlines
-            .entry(record.context.id.clone())
-            .or_insert(Deadline {
-                absolute,
-                attached_at: record.attached_at,
-                monotonic: observed,
-            });
-        if deadline.absolute != absolute || deadline.attached_at != record.attached_at {
-            // attach_in can change phase outside this service. Preserve the
-            // earlier clock calibration so a stalled wall clock cannot grant
-            // extra time before the first read observes the committed claim.
-            let calibrated = (i128::from(deadline.monotonic) + i128::from(absolute)
-                - i128::from(deadline.absolute))
-            .clamp(0, i128::from(u64::MAX)) as u64;
-            *deadline = Deadline {
-                absolute,
-                attached_at: record.attached_at,
-                monotonic: calibrated.min(observed),
-            };
-        }
-        deadline.monotonic = deadline.monotonic.min(observed);
-        observation.effective_now >= absolute || observation.monotonic >= deadline.monotonic
+        let deadline = self.project_deadline(id, attached_at, absolute, observation);
+        self.deadlines.insert(id.into(), deadline);
+        deadline.expired(observation)
     }
 
     pub fn attached(&mut self, record: &SecretRecord, observation: &Observation) {
@@ -140,6 +238,54 @@ impl ClockState {
             self.deadlines.remove(&record.context.id);
         }
         self.expired(record, observation);
+    }
+
+    /// Call after checking the source against this same observation. A kept
+    /// expiry carries the existing monotonic limit, even to a fresh public ID.
+    pub(super) fn edited_deadline(
+        &self,
+        source: &crate::store::secrets::BlobStatus,
+        target: &super::VersionContext,
+        observation: &Observation,
+    ) -> Result<Option<Deadline>> {
+        let keeps_deadline = source.expires_at == target.expires_at;
+        if !keeps_deadline && observation.rollback {
+            return Err(SecretError::ClockRollback);
+        }
+        let Some(absolute) = target.expires_at else {
+            return Ok(None);
+        };
+        let remaining = absolute - observation.effective_now;
+        if remaining <= 0 {
+            return Err(SecretError::Expired);
+        }
+        let observed = observation.monotonic.saturating_add(remaining as u64);
+        let monotonic = match source.expires_at {
+            Some(_) => self
+                .deadlines
+                .get(&source.id)
+                .ok_or(SecretError::Unavailable)?
+                .calibrated(absolute)
+                .min(observed),
+            None => observed,
+        };
+        if observation.monotonic >= monotonic {
+            return Err(SecretError::Expired);
+        }
+        Ok(Some(Deadline {
+            absolute,
+            attached_at: Some(target.attached_at),
+            monotonic,
+        }))
+    }
+
+    pub(super) fn install_deadline(&mut self, id: &str, deadline: Option<Deadline>) {
+        match deadline {
+            Some(deadline) => {
+                self.deadlines.insert(id.into(), deadline);
+            }
+            None => self.forget(id),
+        }
     }
 
     pub fn forget(&mut self, id: &str) {

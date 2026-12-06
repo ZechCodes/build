@@ -1,7 +1,7 @@
 //! A saturated SQL tool cannot consume the capacity of other read types.
 use super::*;
 use crate::app::mcp::{SqlReadProbe, SqlReadProbeEvent};
-use guardfree::held::{concurrent_group, Request};
+use guardfree::held::{concurrent_group, Request, READ_BUDGET};
 
 const PINNED_PER_SLOW_TYPE: usize = 2;
 const PINNED_TASK_PAGES: usize = 3;
@@ -27,6 +27,79 @@ async fn mcp_two_pinned_sql_types_leave_four_fast_sql_reads_with_capacity() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mcp_three_bounded_task_pages_leave_fast_reads_capacity_beside_two_slow_types() {
     isolated_reads(ReadLoad::TwoSlowTypesWithPages).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_four_heavy_sql_types_leave_fast_reads_capacity() {
+    four_heavy_types(None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "timing: fast socket replies with heavy SQL readers pinned; see timing.yml"]
+async fn mcp_fast_reads_meet_100ms_with_heavy_sql_pinned() {
+    four_heavy_types(Some(READ_BUDGET)).await;
+}
+
+async fn four_heavy_types(budget: Option<Duration>) {
+    let mut fixture = Fixture::new();
+    seed_task_pages(&fixture, ReadLoad::TwoSlowTypesWithPages);
+    history_reviews::history(&fixture);
+    let comment_id = history_reviews::comment(&fixture);
+    let mut reviews = history_reviews::review_actions(&fixture).into_iter();
+    let (_, router) = snapshot_reads::router(&fixture);
+    let mut fast = Vec::new();
+    for action in [
+        BridgeAction::TrackerReadComment { comment_id },
+        dependents(&fixture),
+        BridgeAction::ListWorkspaces,
+    ] {
+        let frame = fixture.frame(action);
+        let reply = fixture.reply(frame.clone()).await;
+        assert_eq!(reply["ok"], true, "{reply}");
+        fast.push(Request::new(frame, reply));
+    }
+
+    // Four list pages may use the idle budget. Across all six bulk classes,
+    // seven connections are borrowed before the light reads arrive.
+    let slow = [
+        (task_page(), 4),
+        (fixture.get(), 2),
+        (read_conversation(&fixture), 1),
+        (reviews.next().unwrap(), 0),
+        (search_conversation(), 0),
+        (reviews.next().unwrap(), 0),
+    ];
+    let (probe, mut pins) =
+        SqlReadProbe::new(slow.iter().map(|(action, _)| action.tool_name()).collect());
+    let other_plane = {
+        let app = fixture.state.lock().unwrap();
+        fixture.plane = ControlPlane::with_sql_probe(&app, probe.clone());
+        ControlPlane::with_sql_probe(&app, probe)
+    };
+    let mut readings = Vec::new();
+    for (action, pinned) in slow {
+        for index in 0..=pinned {
+            let tool = action.tool_name();
+            let event = if index < pinned {
+                SqlReadProbeEvent::Pinned(tool)
+            } else {
+                SqlReadProbeEvent::Waiting(tool)
+            };
+            let plane = if index == 0 {
+                &fixture.plane
+            } else {
+                &other_plane
+            };
+            readings.push(start(&fixture, plane.clone(), &router, action.clone()));
+            assert_eq!(
+                tokio::time::timeout(WATCHDOG, pins.next()).await.unwrap(),
+                event,
+                "{tool} admission must preserve the fast SQL reader"
+            );
+        }
+    }
+    concurrent_group(&fixture, fast, || drop(pins), budget).await;
+    assert_heavy_reads_finish(readings).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -103,7 +176,7 @@ async fn isolated_reads(load: ReadLoad) {
     let expected_review = history_reviews::legacy_review(&fixture, review.clone()).await;
     let (_, router) = snapshot_reads::router(&fixture);
     let slow = slow_actions(&fixture, load);
-    let fast = fast_requests(&fixture, &router, comment, review, expected_review).await;
+    let fast = fast_requests(&fixture, &router, comment, review, expected_review, load).await;
     verify_task_page(&fixture, load).await;
     let (probe, mut pins) =
         SqlReadProbe::new(slow.iter().map(|(action, _)| action.tool_name()).collect());
@@ -131,9 +204,11 @@ async fn isolated_reads(load: ReadLoad) {
             );
         }
     }
-    // All fast reads start together while AppState and both writer turns are
-    // held, with each decoded socket reply required within 100ms.
-    concurrent_group(&fixture, fast, || drop(pins)).await;
+    concurrent_group(&fixture, fast, || drop(pins), None).await;
+    assert_heavy_reads_finish(readings).await;
+}
+
+async fn assert_heavy_reads_finish(readings: Vec<tokio::task::JoinHandle<Value>>) {
     for reading in readings {
         let reply = tokio::time::timeout(WATCHDOG, reading)
             .await
@@ -180,19 +255,37 @@ fn task_page() -> BridgeAction {
 fn slow_actions(fixture: &Fixture, load: ReadLoad) -> Vec<(BridgeAction, usize)> {
     let mut actions = vec![(fixture.get(), PINNED_PER_SLOW_TYPE)];
     if !matches!(load, ReadLoad::OneSlowType) {
-        actions.push((
-            BridgeAction::ReadConversation {
-                entity_id: fixture.owner.clone(),
-                agent_id: Some(fixture.agent.clone()),
-                limit: 5,
-            },
-            PINNED_PER_SLOW_TYPE,
-        ));
+        actions.push((read_conversation(fixture), PINNED_PER_SLOW_TYPE));
     }
     if matches!(load, ReadLoad::TwoSlowTypesWithPages) {
         actions.push((task_page(), PINNED_TASK_PAGES));
     }
     actions
+}
+
+fn read_conversation(fixture: &Fixture) -> BridgeAction {
+    BridgeAction::ReadConversation {
+        entity_id: fixture.owner.clone(),
+        agent_id: Some(fixture.agent.clone()),
+        limit: 5,
+    }
+}
+
+fn search_conversation() -> BridgeAction {
+    BridgeAction::SearchConversation {
+        query: crate::thread::ConversationQuery {
+            text: Some("buried history witness".into()),
+            ..Default::default()
+        },
+    }
+}
+
+fn dependents(fixture: &Fixture) -> BridgeAction {
+    BridgeAction::TrackerTaskDependents {
+        task_id: fixture.task.clone(),
+        limit: Some(1),
+        cursor: None,
+    }
 }
 
 fn slow_arrivals(
@@ -238,24 +331,17 @@ async fn fast_requests(
     comment_id: String,
     review: BridgeAction,
     expected_review: Value,
+    load: ReadLoad,
 ) -> Vec<Request> {
     let mut requests = Vec::new();
-    for action in [
-        BridgeAction::TrackerTaskDependents {
-            task_id: fixture.task.clone(),
-            limit: Some(1),
-            cursor: None,
-        },
-        BridgeAction::SearchConversation {
-            query: crate::thread::ConversationQuery {
-                text: Some("buried history witness".into()),
-                ..Default::default()
-            },
-        },
-        review,
+    let light = [
+        dependents(fixture),
         BridgeAction::TrackerReadComment { comment_id },
         BridgeAction::ListWorkspaces,
-    ] {
+    ];
+    let spare_bulk = (!matches!(load, ReadLoad::TwoSlowTypesWithPages))
+        .then_some([search_conversation(), review]);
+    for action in light.into_iter().chain(spare_bulk.into_iter().flatten()) {
         let expected = if matches!(action, BridgeAction::TrackerReadReview { .. }) {
             expected_review.clone()
         } else {

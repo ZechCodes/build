@@ -1,7 +1,12 @@
 //! Caller-owned board inputs prepared in the transaction changing the graph.
 
 use super::*;
-use crate::store::{ReadTransaction, TrackerTaskPublication};
+use crate::store::task_secret_receipts::{ObservedTaskCreate, TaskSecretMutation};
+use crate::store::{
+    ReadTransaction, TaskSecretAcceptance, TaskSecretRequest, TrackerTaskPublication,
+};
+use crate::thread::MessageSecret;
+use rusqlite::Transaction;
 
 impl Store {
     pub(crate) fn create_tracker_task_waiting_on_observed(
@@ -10,9 +15,52 @@ impl Store {
         events: &[TaskEvent],
         waiting_on: &[String],
     ) -> Result<TrackerTaskPublication, StoreError> {
-        self.in_waiting_on_transaction(|tx| {
-            let task = create_task_in_tx(tx, draft, events, waiting_on)?;
-            ReadTransaction::new(tx).tracker_task_publication(task, &[])
+        self.create_tracker_task_waiting_on_with_receipt(
+            None,
+            |_| {
+                Ok(ObservedTaskCreate {
+                    draft,
+                    events: events.into(),
+                    waiting_on: waiting_on.into(),
+                })
+            },
+            |_, _| unreachable!("ordinary task creation has no bindings"),
+        )
+        .map(TaskSecretMutation::into_ordinary)
+    }
+
+    /// Prepare under the writer snapshot after receipt admission.
+    pub(crate) fn create_tracker_task_waiting_on_with_receipt<'a>(
+        &self,
+        request: Option<&TaskSecretRequest>,
+        prepare: impl FnOnce(&ReadTransaction<'_>) -> Result<ObservedTaskCreate<'a>, StoreError>,
+        bind: impl FnOnce(&Transaction<'_>, &Task) -> Result<Vec<MessageSecret>, StoreError>,
+    ) -> Result<TaskSecretMutation<TrackerTaskPublication>, StoreError> {
+        if let Some(request) = request {
+            request.require_create()?;
+        }
+        self.observe_task_mutation(request, |tx| {
+            let ObservedTaskCreate {
+                draft,
+                events,
+                waiting_on,
+            } = prepare(&ReadTransaction::new(tx))?;
+            if let Some(request) = request {
+                request.check_write_target(&draft)?;
+            }
+            let task = create_task_in_tx(tx, draft, &events, &waiting_on)?;
+            let acceptance = if request.is_some() {
+                Some(TaskSecretAcceptance {
+                    task_id: task.id.clone(),
+                    task_number: task.number,
+                    comment_id: None,
+                    secrets: bind(tx, &task)?,
+                })
+            } else {
+                None
+            };
+            let observed = ReadTransaction::new(tx).tracker_task_publication(task, &[])?;
+            Ok((observed, acceptance))
         })
     }
 

@@ -313,3 +313,232 @@ async fn terminal_creation_revalidates_prepared_legacy_source_identity() {
         "a rejected create installed stale source metadata: {stale_alias:?}"
     );
 }
+
+#[tokio::test]
+async fn terminal_scope_probe_allows_concurrent_list() {
+    exercise_stalled_probe("term.list");
+}
+
+#[tokio::test]
+async fn terminal_scope_probe_allows_concurrent_attach() {
+    exercise_stalled_probe("term.attach");
+}
+
+#[tokio::test]
+async fn terminal_scope_probe_allows_concurrent_close() {
+    exercise_stalled_probe("term.close");
+}
+
+enum ProbeEvent {
+    Probing,
+    Finished(Value),
+}
+
+fn exercise_stalled_probe(method: &'static str) {
+    let f = Fixture::new();
+    let project = &f.projects[0];
+    let shell = call(&f.handler, "term.create", json!({"project_id":project}));
+    assert_eq!(shell["ok"], true, "{shell}");
+    let term_id = shell["result"]["term_id"].clone();
+    let workspace = format!("legacy-{project}");
+    let unrelated = format!("legacy-{}", f.projects[1]);
+    let root = {
+        let mut app = f.state.lock().unwrap();
+        let root = app.projects.get(project).unwrap().repo_path.clone();
+        app.workspaces.remove_staged_adoption(&workspace);
+        app.workspaces.remove_staged_adoption(&unrelated);
+        app.publish_snapshot_projection();
+        assert!(app.workspaces.get(&workspace).is_none());
+        root
+    };
+    let (events, progress) = std::sync::mpsc::channel();
+    let (release, permit) = std::sync::mpsc::channel();
+    let started = events.clone();
+    let _probe = crate::test_support::off_lock::pause_terminal_probe(
+        root,
+        Box::new(move || {
+            started.send(ProbeEvent::Probing).unwrap();
+            permit.recv().unwrap();
+        }),
+    );
+    let handler = f.handler.clone();
+    let params = json!({"workspace_id":workspace,"term_id":term_id});
+    let stalled = std::thread::spawn(move || {
+        let _ = events.send(ProbeEvent::Finished(call(&handler, method, params)));
+    });
+    let first_event = progress
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the terminal request reached the probe or returned");
+    let (reply, overlap) = match first_event {
+        ProbeEvent::Probing => {
+            // Check admission without blocking on the regression, then run a
+            // second request that really needs the application mutex.
+            let lock_available = f.state.try_lock().is_ok();
+            let overlap =
+                lock_available.then(|| call(&f.handler, "term.attach", json!({"term_id":term_id})));
+            release.send(()).unwrap();
+            let ProbeEvent::Finished(reply) = progress.recv().unwrap() else {
+                panic!("the probe hook should run once");
+            };
+            (reply, overlap)
+        }
+        ProbeEvent::Finished(reply) => (reply, None),
+    };
+    stalled.join().unwrap();
+    if method != "term.close" || reply["ok"] != true {
+        f.close(&shell);
+    }
+    assert_eq!(reply["ok"], true, "{method}: {reply}");
+    assert_eq!(
+        overlap.expect("the concurrent attach must finish before probe release")["ok"],
+        true
+    );
+    let app = f.state.lock().unwrap();
+    if method == "term.list" {
+        // The writer-hold regression checks the selected alias after the
+        // post-reply job installs it.
+        assert_eq!(reply["result"]["terminals"][0]["term_id"], term_id);
+    } else {
+        assert!(app.workspaces.get(&workspace).is_some());
+    }
+    assert!(app.workspaces.get(&unrelated).is_none());
+}
+
+#[tokio::test]
+async fn terminal_scope_probe_revalidates_source_before_attach_and_close() {
+    let f = Fixture::new();
+    let project = &f.projects[0];
+    let shell = call(&f.handler, "term.create", json!({"project_id":project}));
+    assert_eq!(shell["ok"], true, "{shell}");
+    let term_id = shell["result"]["term_id"].clone();
+    let source = f
+        .state
+        .lock()
+        .unwrap()
+        .projects
+        .get(project)
+        .unwrap()
+        .sources[0]
+        .clone();
+    let moved = f._dir.path().join("new-source-home");
+    std::fs::create_dir(&moved).unwrap();
+
+    let replies = ["term.attach", "term.close"].map(|method| {
+        let (gate, held) = OffLockGate::new();
+        let _probe = crate::test_support::off_lock::pause_terminal_probe(
+            source.path.clone(),
+            Box::new(move || gate.arrive()),
+        );
+        let params = json!({
+            "term_id":term_id,
+            "project_id":project,
+            "source_id":source.id,
+            "source_path":source.path,
+        });
+        let handler = f.handler.clone();
+        let pending = std::thread::spawn(move || call(&handler, method, params));
+        held.wait_for_arrival();
+        let moved_while_probing = f.state.try_lock().is_ok_and(|mut app| {
+            app.projects.source_mut(project, &source.id).unwrap().path = moved.clone();
+            true
+        });
+        held.release();
+        let reply = pending.join().unwrap();
+        assert!(
+            moved_while_probing,
+            "source move could not enter during {method}"
+        );
+        f.state
+            .lock()
+            .unwrap()
+            .projects
+            .source_mut(project, &source.id)
+            .unwrap()
+            .path = source.path.clone();
+        reply
+    });
+
+    let still_open = call(&f.handler, "term.attach", json!({"term_id":term_id}));
+    if still_open["ok"] == true {
+        f.close(&shell);
+    }
+    assert_eq!(still_open["ok"], true, "{still_open}");
+    for reply in replies {
+        assert_eq!(reply["error_code"], "conflict", "{reply}");
+        assert_eq!(reply["error"], crate::app::MOVED_TERMINAL_SOURCE);
+    }
+}
+
+#[tokio::test]
+async fn terminal_scope_legacy_checkout_pair_keeps_attach_and_close_by_term_id() {
+    let f = Fixture::new();
+    let project = &f.projects[0];
+    let repo = f
+        .state
+        .lock()
+        .unwrap()
+        .projects
+        .get(project)
+        .unwrap()
+        .repo_path
+        .clone();
+    let [matching, other] = ["shell-checkout-external", "other-checkout"].map(|name| {
+        let path = add_external_worktree(&repo, f._dir.path(), name, name);
+        crate::worktree::external_worktree_id(&std::fs::canonicalize(path).unwrap())
+    });
+    let scanned = f
+        .state
+        .lock()
+        .unwrap()
+        .scan_external_worktrees_now(project)
+        .unwrap();
+    for id in [&matching, &other] {
+        assert!(
+            scanned.iter().any(|row| &row.id == id),
+            "missing fixture checkout {id}"
+        );
+    }
+
+    let stale = crate::worktree::external_worktree_id(&f._dir.path().join("removed-checkout"));
+    let replies = [
+        ("matching", matching.as_str()),
+        ("stale", stale.as_str()),
+        ("mismatched", other.as_str()),
+    ]
+    .map(|(case, worktree_id)| {
+        let shell = call(
+            &f.handler,
+            "term.create",
+            json!({"project_id": project, "worktree_id": matching}),
+        );
+        assert_eq!(shell["ok"], true, "{shell}");
+        let term_id = shell["result"]["term_id"].as_str().unwrap();
+        let params = json!({
+            "term_id": term_id,
+            "project_id": project,
+            "worktree_id": worktree_id,
+        });
+        let attached = call(&f.handler, "term.attach", params.clone());
+        let closed = call(&f.handler, "term.close", params);
+        if closed["ok"] == true {
+            assert!(
+                f.state.lock().unwrap().tab_key_of_wire_id(term_id).is_err(),
+                "{case}"
+            );
+        } else {
+            f.close(&shell);
+        }
+        if attached["ok"] == true {
+            assert_eq!(attached["result"]["term_id"], term_id, "{case}");
+        }
+        (case, attached, closed)
+    });
+    assert!(
+        replies
+            .iter()
+            .all(|(_, attach, close)| attach["ok"] == true && close["ok"] == true),
+        "legacy checkout pairs must allow attach and close by term_id: {replies:#?}"
+    );
+}
+
+mod legacy_adoption;

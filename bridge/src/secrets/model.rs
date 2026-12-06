@@ -1,5 +1,5 @@
 use super::{Result, SecretError};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::fmt;
 
 pub const MAX_VALUE_BYTES: usize = 16 * 1024;
@@ -33,22 +33,72 @@ pub struct StageContext {
     pub draft_id: Option<String>,
 }
 
+/// The tagged task shape is separate from the original untagged thread shape.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TaskStageContext {
+    Task(TaskStageTarget),
+}
+
+/// New tasks have no task ID. Edits and comments require one.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "target", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TaskStageTarget {
+    NewBody {
+        project_id: String,
+        draft_id: String,
+    },
+    Body {
+        project_id: String,
+        draft_id: String,
+        task_id: String,
+    },
+    Comment {
+        project_id: String,
+        draft_id: String,
+        task_id: String,
+    },
+}
+
+impl TaskStageContext {
+    pub(crate) fn project_id(&self) -> &str {
+        let Self::Task(target) = self;
+        match target {
+            TaskStageTarget::NewBody { project_id, .. }
+            | TaskStageTarget::Body { project_id, .. }
+            | TaskStageTarget::Comment { project_id, .. } => project_id,
+        }
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::StageContext {}
+    impl Sealed for super::TaskStageContext {}
+}
+
+/// Only the built-in stage codecs can supply authenticated upload and vault context.
+pub trait SecretStage: sealed::Sealed + Clone + Eq + Serialize + DeserializeOwned {
+    fn validate(&self, grant: &GrantScope) -> Result<()>;
+}
+
 /// Immutable context authenticated by every vault blob. Metadata only.
+/// The default keeps existing thread admission and persistence thread-typed.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SecretContext {
+pub struct SecretContext<S = StageContext> {
     pub id: String,
     pub device_id: String,
     pub creator: String,
     pub name: String,
     pub ttl_seconds: Option<i64>,
     pub grant: GrantScope,
-    pub stage: StageContext,
+    pub stage: S,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SecretRecord {
-    pub context: SecretContext,
+pub struct SecretRecord<S = StageContext, D = String> {
+    pub context: SecretContext<S>,
     pub created_at: i64,
     pub attached_at: Option<i64>,
     pub expires_at: Option<i64>,
@@ -57,8 +107,8 @@ pub struct SecretRecord {
     pub revision: i64,
     pub message_operation_id: Option<String>,
     pub upload_request_id: String,
-    /// Digest of the sealed upload bytes, never of the plaintext.
-    pub upload_digest: String,
+    /// Digest of the sealed upload bytes. Private task stages carry no digest.
+    pub upload_digest: D,
     pub blob_present: bool,
 }
 
@@ -72,7 +122,7 @@ impl fmt::Debug for StageContext {
     }
 }
 
-impl fmt::Debug for SecretContext {
+impl<S> fmt::Debug for SecretContext<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SecretContext")
@@ -81,7 +131,7 @@ impl fmt::Debug for SecretContext {
     }
 }
 
-impl fmt::Debug for SecretRecord {
+impl<S, D> fmt::Debug for SecretRecord<S, D> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SecretRecord")
@@ -117,33 +167,26 @@ impl Drop for SecretValue {
 
 pub fn validate_id(id: &str) -> Result<()> {
     let raw = id.strip_prefix("sec_").ok_or(SecretError::Invalid)?;
-    let uuid = uuid::Uuid::parse_str(raw).map_err(|_| SecretError::Invalid)?;
-    if uuid.hyphenated().to_string() != raw {
+    validate_uuid(raw)
+}
+
+pub(crate) fn validate_uuid(value: &str) -> Result<()> {
+    let uuid = uuid::Uuid::parse_str(value).map_err(|_| SecretError::Invalid)?;
+    if uuid.hyphenated().to_string() != value {
         return Err(SecretError::Invalid);
     }
     Ok(())
 }
 
-impl SecretContext {
-    pub fn validate(&self) -> Result<()> {
-        validate_id(&self.id)?;
-        for text in [
-            &self.device_id,
-            &self.creator,
-            &self.name,
-            &self.stage.owner_id,
-            &self.stage.conversation_id,
-            &self.stage.generation,
-        ] {
+impl SecretStage for StageContext {
+    fn validate(&self, grant: &GrantScope) -> Result<()> {
+        for text in [&self.owner_id, &self.conversation_id, &self.generation] {
             validate_text(text)?;
         }
-        if let Some(draft) = &self.stage.draft_id {
+        if let Some(draft) = &self.draft_id {
             validate_text(draft)?;
         }
-        if self.ttl_seconds.is_some_and(|ttl| ttl <= 0) {
-            return Err(SecretError::Invalid);
-        }
-        match &self.grant {
+        match grant {
             GrantScope::Agent {
                 agent_id,
                 conversation_id,
@@ -160,7 +203,51 @@ impl SecretContext {
     }
 }
 
-fn validate_text(text: &str) -> Result<()> {
+impl SecretStage for TaskStageContext {
+    fn validate(&self, grant: &GrantScope) -> Result<()> {
+        let Self::Task(target) = self;
+        let (project, draft, task) = match target {
+            TaskStageTarget::NewBody {
+                project_id,
+                draft_id,
+            } => (project_id, draft_id, None),
+            TaskStageTarget::Body {
+                project_id,
+                draft_id,
+                task_id,
+            }
+            | TaskStageTarget::Comment {
+                project_id,
+                draft_id,
+                task_id,
+            } => (project_id, draft_id, Some(task_id)),
+        };
+        validate_text(project)?;
+        validate_uuid(draft)?;
+        if let Some(task) = task {
+            validate_text(task)?;
+        }
+        match grant {
+            GrantScope::Project { project_id } if project_id == project => Ok(()),
+            _ => Err(SecretError::Invalid),
+        }
+    }
+}
+
+impl<S: SecretStage> SecretContext<S> {
+    pub fn validate(&self) -> Result<()> {
+        validate_id(&self.id)?;
+        for text in [&self.device_id, &self.creator, &self.name] {
+            validate_text(text)?;
+        }
+        if self.ttl_seconds.is_some_and(|ttl| ttl <= 0) {
+            return Err(SecretError::Invalid);
+        }
+        self.stage.validate(&self.grant)
+    }
+}
+
+pub(crate) fn validate_text(text: &str) -> Result<()> {
     if text.is_empty() || text.len() > 128 || text.contains('\0') {
         return Err(SecretError::Invalid);
     }

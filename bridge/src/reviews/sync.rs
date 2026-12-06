@@ -16,7 +16,21 @@ use std::time::Duration;
 /// Dropping the daemon's handle stops admission of further reconciliation work.
 pub struct ReviewSyncHandle {
     stopped: Arc<AtomicBool>,
+    #[cfg(test)]
+    completed_turn: tokio::sync::watch::Receiver<()>,
 }
+
+#[cfg(test)]
+impl ReviewSyncHandle {
+    pub(crate) async fn wait_for_completed_turn(&mut self) {
+        self.completed_turn.mark_unchanged();
+        self.completed_turn
+            .changed()
+            .await
+            .expect("review sync worker stopped before completing a turn");
+    }
+}
+
 impl Drop for ReviewSyncHandle {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
@@ -24,15 +38,6 @@ impl Drop for ReviewSyncHandle {
 }
 
 pub(crate) type SyncAdmission = Arc<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
-
-#[cfg(test)]
-pub(crate) fn spawn(
-    store: Store,
-    alive: Arc<dyn Fn() -> bool + Send + Sync>,
-    invalidate: Arc<dyn Fn(SyncResult) + Send + Sync>,
-) -> ReviewSyncHandle {
-    spawn_admitted(store, alive, invalidate, Arc::new(|_| Some(Box::new(()))))
-}
 
 pub(crate) fn spawn_admitted(
     store: Store,
@@ -42,6 +47,8 @@ pub(crate) fn spawn_admitted(
 ) -> ReviewSyncHandle {
     let stopped = Arc::new(AtomicBool::new(false));
     let stop = stopped.clone();
+    #[cfg(test)]
+    let (turn_finished, completed_turn) = tokio::sync::watch::channel(());
     tokio::spawn(async move {
         let mut worker = worker::Worker::new_admitted(store, invalidate, admission);
         let mut interval = tokio::time::interval(Duration::from_millis(100));
@@ -58,7 +65,11 @@ pub(crate) fn spawn_admitted(
             })
             .await;
             match result {
-                Ok(returned) => worker = returned,
+                Ok(returned) => {
+                    worker = returned;
+                    #[cfg(test)]
+                    turn_finished.send_replace(());
+                }
                 Err(error) => {
                     eprintln!("review sync: worker failed: {error}");
                     break;
@@ -66,7 +77,11 @@ pub(crate) fn spawn_admitted(
             }
         }
     });
-    ReviewSyncHandle { stopped }
+    ReviewSyncHandle {
+        stopped,
+        #[cfg(test)]
+        completed_turn,
+    }
 }
 
 #[cfg(test)]

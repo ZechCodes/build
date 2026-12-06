@@ -124,3 +124,68 @@ descriptors validate before snapshot publication; malformed later pages and
 filtered ID/request lookups reject without changing the retained metadata.
 `secretMetadataCache.test.js` reproduces all five cases before the fix and passes
 afterward. The expiry qualification remains unchanged; the score is 100/100.
+
+### Task secret staging evidence (#1287)
+
+**Slice score: 100/100 (5/5 staging controls).** The task read and submit
+checks use fixtures. Integrated task binding and historical chip controls are
+qualified in the later slices.
+
+| Control | Evidence |
+| --- | --- |
+| Project-only scope, masked input, and wipe on close and submit | `secretComposer.test.js` and `secretComposerLayout.test.js` exercise the task modal without a conversation rail, including a forged environment preselection. |
+| Complete cached support and current dispatch authority | `taskSecretSupport.test.js` checks every required capability, the metadata event, cached offline paint, and refusal after a downgrade or scope change. Body, prerequisites, and placement checks still apply. `httpSession.test.js` requires the mounted read operation and a complete greeting on HTTPS. |
+| Paired-device sealing and metadata-only persistence | `taskSecretSealedUpload.test.js` opens a production-sealed synthetic upload for each target against the exact paired key and context. `taskSecretDrafts.test.js` spies on the RPC boundary, IndexedDB, Web Storage and BroadcastChannel, and injects both markers to verify the leak assertions fail. `taskSecretSupport.test.js` verifies that even a greeting that advertises generic write acknowledgments cannot send uploads through that adapter. |
+| Recovery and isolation (100/100) | `taskSecretDrafts.test.js` changes the account, device, project, task, form and draft during sealing and verifies zero dispatch. It recovers an accepted stage after reload by exact request and stage. A complete empty lookup on a later greeting frees the name and slot for explicit restaging with a new request ID and performs no upload. An empty lookup on the upload’s own greeting keeps the reservation, including when the create is still queued. Incomplete or mismatched pages keep the pending row. The suite also replays a pending staged revocation by operation ID. |
+| Separate project metadata coverage | `taskSecretMetadataCache.test.js` checks account isolation, a project hint renewing both cache modes, preservation on a legacy response, and refusal to publish data from a superseded greeting. |
+
+### Cache-rendered task secrets (#1289)
+
+**Slice score: 100/100 (5/5 read and action controls).** The tests use the
+scoped DTOs and cached support from #1286 and #1287 with synthetic grants.
+Composer submission evidence belongs to #1288. Integrated acceptance and
+the cross-ingress leak sweep belong to #1290.
+
+| Control | Evidence |
+| --- | --- |
+| Historical body and comment coverage | `taskTimelinePages.test.js` verifies negotiated head, older and anchor selectors, exact comment coverage, legacy omission, and field-by-field reference projection. `scopedTaskBody.test.js` verifies body supplementation without overwriting journal text and ref retention through downgrade. `trackerTaskSecrets.test.js` hydrates two uncovered historical windows and retries the missed anchor on a fresh greeting. |
+| Cache-only rendering and exact join | `trackerTaskSecrets.test.js` mounts offline without an agent rail and paints body and anchored secret-only comment chips. Equal names at different IDs yield unknown status, and names and refusal text containing markup render as text. |
+| Optimistic revoke and exact recovery | `trackerTaskSecrets.test.js` holds the request, observes the durable pending operation and disabled control, and verifies refusal restores the newest cached state. Timeout and remount replay use the same operation ID. A refusal after navigation clears only its own pending attempt in the same account, including when an older attempt settles during replay. A confirmed terminal state survives stale metadata. |
+| Scoped, paged audit | `trackerTaskSecrets.test.js` appends bounded pages, preserves the cache on refusal, strips unknown fields, and fences publication when the project visit or account changes. |
+| Expiry and stale responses | `trackerTaskSecrets.test.js` observes cache-owned expiry offline. `taskSecretMetadataCache.test.js` exercises project hint isolation, a reconnect after a missed hint, and an old list arriving after revoke. `taskTimelinePages.test.js` holds detail through an account change and rejects it before publication. Separate mounted account-switch and project-leave tests fence both held audit and revoke replies. |
+
+### Task secret composer and recovery evidence (#1288)
+
+**Slice score: 100/100 (5/5 composer controls).** The SPA tests use synthetic
+grants and fixture bridge replies. #1290 owns qualification through the
+enabled bridge entry points.
+
+| Control | Evidence |
+| --- | --- |
+| Immediate metadata-only pending writes | `taskSecretComposers.test.js` holds create, edit and comment replies and checks cache-rendered pending rows and chips. The task mutation carries references and UUIDs, and the password field is cleared and masked on submit. `taskSecretDrafts.test.js` checks IndexedDB, Web Storage, BroadcastChannel and RPC arguments for value and sealed markers, including a contaminated control. |
+| Scoped acceptance and refusal | `taskSecretComposers.test.js` replaces temporary IDs with the accepted task and comment IDs, rolls back each refused form, and holds a reply across an account switch. An older body acceptance preserves newer cached text and timeline entries. |
+| Conflict-safe body and set changes | `taskSecretComposers.test.js` checks the original UTF-8 hash, ordered old IDs, attachment-only removal confirmation, and rebasing a changed set with identical text. `trackerTaskChecklistDom.test.js` covers bridge changes while typing and checks normalized placeholder bytes. |
+| Exact replay and downgrade | `taskSecretComposers.test.js` remounts an uncertain create and comment, compares the complete original RPC payload including its UUID, and checks recovery after a fresh greeting and across a downgrade. An offline submission stays pending until a capable greeting. `taskSecretSupport.test.js` checks actual dispatch and both transport capability gates. |
+| Mixed files, secret-only comments and discard | `taskSecretComposers.test.js` keeps an ordinary file on a secret-bearing create, sends an empty-body comment carrying a secret, and revokes the staged secret on explicit discard after refusal. `taskSecretDrafts.test.js` keeps early empty stage lookups from releasing a queued upload and verifies exact staged revocation recovery. |
+
+## Wire 3.46 release qualification (#1290)
+
+**Scoped score 100/100.** Qualified implementation commit `b74436e1f5d37404becdc1e3ec91841c2078e38c`.
+
+The four companion checklists also qualified at 100/100. The intentional
+private get stdout boundary still applies. The branch uses isolated test
+state and synthetic markers. Live deployment and the serial merge gate are
+separate from this qualification.
+
+| Control | Focused evidence |
+| --- | --- |
+| One release across carriers and agent ingress | `task_secret_release_accepts_authenticated_http_stage_and_create`, `task_secret_release_accepts_task_writes_on_encrypted_web_rtc`, and `task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke`. The initial greeting and public HTTP acceptance tests failed on the closed base as expected. The final `task_secret` filter passed 80 tests, exit 0, including old HTTP/WebRTC admission, MCP downgrade and protected action refusal. Private socket admission and capacity passed 22 tests in `private_agent_stage`, exit 0. |
+| Atomic lifecycle and scoped release | The integrated agent fixture observes one filing, one comment, three acceptances and three bindings, then reads, releases and revokes the three grants. The `task_secret_receipts` target passed 1 tests and the `task_grant_` filter passed 18. Both exited 0. |
+| Incidental bridge artifacts | `task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke` sweeps MCP calls and replies, scoped sync, the worker notice, decrypted pushes, SQLite and WAL, and the project's Git objects. The Git fixture commits the files filed with the secret-bearing task and comment, then stages a contaminated copy in the same repository and confirms the object sweep detects it. The DB/WAL scan includes receipts, sync rows and delivery records and has its own contaminated control. `task_secret_release_accepts_authenticated_http_stage_and_create` and `task_secret_release_accepts_task_writes_on_encrypted_web_rtc` check raw and sealed markers across carrier replies, DB and WAL. The focused web-push comment check passed 1 test, exit 0. |
+| Cache, storage and downgrade | `taskSecretDrafts.test.js`, `taskSecretComposers.test.js`, `taskSecretMetadataCache.test.js`, `taskSecretSupport.test.js` and `trackerTaskSecrets.test.js` verify cache-first rendering, exact replay, cross-tab metadata and downgrade refusal. The focused Vitest runs passed 327 and 83 tests, exit 0. Chromium `secretComposerLayout.test.js` passed 3 tests including adding and removing both markers in CacheStorage, exit 0. |
+| Slice 9 contract pins | `api_contract` (80), `http_resource_manifest` (6), `httpManifest.test.js`, `taskMutationFence.test.js`, and SPA and desktop opening compatibility passed, exit 0. The generator verified 173 routes and current OpenAPI. The resource TSV and manifest match the dev baseline. The packaged desktop bytes match the generated manifest, SHA-256 `d7559397ea11269248becadcdf6d08f5d73a098786fea39e3a9e304bb5414b83`. HTTP source coverage passed 24 tests and desktop HTTP passed 23, both exit 0. |
+
+Clippy (`--lib`, warnings denied), the changed-file Rust format check,
+bridge and SPA complexity ratchets, SPA lint and Semgrep passed. Semgrep
+reported zero findings. The branch's Git range is scanned with Gitleaks
+before push.

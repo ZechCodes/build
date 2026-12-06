@@ -151,3 +151,89 @@ and explicit environment selectors retain audit/revoke authority.
 Historical migration fixtures supply their synthetic authoritative config; the
 partial-migration regression asserts the injected malformed-JSON SQLite error.
 Task #1095 records the widened complete `store::` and `app::tests` results.
+
+## Private stage authority (#1291, slice A1)
+
+**Scoped score 100/100.** These controls cover private stage and metadata-only
+status authorization.
+
+| Control | Passing evidence |
+|---|---|
+| Stage and release credentials authorize their own purposes. | `private_agent_stage_rejects_release_token_claimed_actor_and_foreign_target_before_ready` rejects a release token, forged selectors and a foreign task. `private_agent_stage_child_can_stage_and_cannot_use_token_for_release_or_mcp` stages using the inherited capability and proves it fails the get and MCP authentication paths. |
+| Only current eligible launches get the separate capability. | `private_agent_stage_launch_requires_an_eligible_current_issuer_and_policy` checks Router and the closed policy. The replay and rotation test verifies a new incarnation can reconcile the same generation and the old capability fails. |
+| Commit checks the current session and registered destination. | The rotation, saved-generation, committed-membership and target tests change authority after `ready` and assert zero private records. The service revalidates both the launch snapshot and SQL agent/project facts inside the FULL writer. |
+| Closed rollout leaves the private stage ingress unavailable. | `private_agent_stage_shipping_socket_refuses_stage_and_status_before_value` sends both operations to the daemon listener and checks the fixed refusal. |
+
+## Task-origin project release (#1285, slice 8)
+
+Slice qualification is **100/100**. The public task-write gate stays closed through
+this slice. Synthetic fixtures exercise the current private release service with
+committed body and comment bindings.
+
+| Control | Evidence |
+| --- | --- |
+| Current project authority (25/25) | `task_grant_release_app_minted_workspace_worker_keeps_access_after_reassignment` and `task_grant_release_archive_restore_and_close_reopen_keep_deadline` exercise app-minted worker and coordinator authority. Workflow changes preserve the original grant and deadline. Archive denies release and restore permits a still-eligible grant. |
+| Scope before status (25/25) | `task_grant_release_only_current_project_members_with_durable_audit` denies stale sessions and durably removed members. `task_grant_release_foreign_selectors_share_fixed_denial_and_audit` verifies the fixed unavailable error and audit target for sibling and unknown selectors. `task_grant_retirement_sweeps_browser_stage_and_attached_private_grant` verifies that an unbound upload cannot release. |
+| Final writer audit and expiry (25/25) | `task_grant_release_only_current_project_members_with_durable_audit` injects an audit insert failure and verifies release fails. `task_grant_release_rechecks_expiry_at_final_audit` advances the clock after decryption and verifies the committed expiry denies the candidate. |
+| Retirement ordering and value boundary (25/25) | `task_grant_release_drops_decrypted_candidate_when_revoke_or_delete_commits_first` exercises both races between decryption and final audit. `release_and_revoke_have_one_linearization_order` covers release winning the audit transaction. The `secret_cli` integration target pins exact stdout and fixed errors. [Runtime CLI checklist](Secret%20Runtime%20CLI%20Security%20Checklist.md) |
+
+The authenticated HTTP and encrypted WebRTC refusal tests verify that the
+dispatch gate returns the fixed error with the original request ID before an
+attachment, audit fact, blob or task mutation can land. The release route
+continues to use the private launch capability and the existing CLI value
+boundary.
+
+Run `cargo test --lib -- task_grant_ task_secret_guard release_tests failed_audit_sends_only_fixed_error` and `cargo test --test secret_cli` from `bridge/`.
+
+
+## Agent task attachment identity (#1293, slice A3)
+
+**Scoped score 100/100.** All three listed identity and audit regressions passed
+in the focused `task_secret` run.
+
+The authenticated MCP session resolves the current private stage principal.
+Create and comment check the stage creator, generation and target inside the
+same tracker transaction as the attacher audit. The audit records the agent
+and session incarnation that attached the stage. Attachments leave the
+existing private release authorization in force.
+
+- `task_secret_mcp_create_comment_replay_uses_original_ids_and_authentic_audit`
+  checks agent, generation and incarnation attribution on both writers and
+  rolls back the audit when receipt insertion fails.
+- `task_secret_mcp_receipts_isolate_coordinator_and_worker_and_refuse_foreign_drafts`
+  verifies separate receipt namespaces and denies a same-project agent's stage
+  and a mismatched draft.
+- `task_secret_mcp_deferred_comment_rechecks_mcp_rotation_and_saved_generation`
+  refuses an anchored write after session replacement or a saved generation
+  change during Git validation.
+
+## Agent body append and user retirement (#1294, slice A4)
+
+**Scoped score 100/100.** All cited regressions passed in the 78-test
+`task_secret` run. The fixtures use private synthetic stages and seed the
+existing ordered refs directly in the store.
+
+| Control | Targeted evidence |
+|---|---|
+| Only the current caller's eligible stage for the exact project, task and draft can bind. The authenticated agent, generation and incarnation are recorded on the attachment audit fact. | `task_secret_mcp_attach_refuses_stale_refs_foreign_tasks_and_forged_actions_atomically` and `task_secret_mcp_attach_grant_can_only_be_revoked_by_device_user`. |
+| The device user can revoke an agent attachment or remove its body chip. Both actions retire the Project grant and remove its vault blob. The revocation audit identifies the device user and preserves the original attacher. MCP exposes append-only authority and rejects an agent's raw revoke request. | `task_secret_mcp_attach_grant_can_only_be_revoked_by_device_user` and `task_secret_mcp_attach_action_and_parser`. |
+
+## Wire 3.46 release qualification (#1290)
+
+**Scoped score 100/100.** Qualified implementation commit `b74436e1f5d37404becdc1e3ec91841c2078e38c`.
+
+- `task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke`
+  creates, appends and comments over authenticated MCP. It reads the frozen
+  IDs via scoped tools, releases over the private socket, revokes as the
+  device user and observes fixed denial on later private reads.
+  `task_secret` passed 80 tests, exit 0.
+- `task_grant_release_only_current_project_members_with_durable_audit`,
+  `task_grant_release_foreign_selectors_share_fixed_denial_and_audit` and
+  `task_grant_release_drops_decrypted_candidate_when_revoke_or_delete_commits_first`
+  passed in `task_grant_` (18 passed, exit 0). The group also exercised
+  restart, workspace reassignment, archive/restore and project retirement.
+- `task_secret_mcp_attach_grant_can_only_be_revoked_by_device_user`
+  passed in `task_secret`. It pins both the authenticated agent's original
+  attachment and the separate device-user revoke audit fact. Purpose-bound
+  stage and release credentials passed `private_agent_stage`
+  (22 passed, exit 0).

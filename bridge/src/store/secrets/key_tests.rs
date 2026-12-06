@@ -88,14 +88,46 @@ fn failed_retirement_rolls_back_tombstones_and_expected_key_identity_together() 
 #[test]
 fn existing_schema_24_gets_reason_column_and_key_state_without_losing_metadata() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path()).unwrap();
     let rec = record("synthetic-user", agent_grant());
-    store.writer().secrets_stage(&rec).unwrap();
-    drop(store);
     let connection = rusqlite::Connection::open(dir.path().join("build.db")).unwrap();
-    connection.execute_batch("ALTER TABLE secret_records DROP COLUMN revocation_reason; DROP TABLE secret_vault_state").unwrap();
+    connection
+        .execute_batch(include_str!(
+            "../../../tests/fixtures/secrets-schema-26.sql"
+        ))
+        .unwrap();
+    connection
+        .execute_batch(
+            "ALTER TABLE secret_records DROP COLUMN revocation_reason;
+         DROP TABLE secret_vault_state;
+         CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+         INSERT INTO meta VALUES ('schema_version','24');",
+        )
+        .unwrap();
+    let context = &rec.context;
+    connection
+        .execute(
+            "INSERT INTO secret_records (
+            id,device_id,creator,name,ttl_seconds,grant_scope,grant_agent_id,grant_conversation_id,
+            grant_generation,stage_owner_id,stage_conversation_id,stage_generation,created_at,
+            revision,upload_request_id,upload_digest,blob_present
+         ) VALUES (?1,?2,?3,?4,?5,'agent','synthetic-agent',?6,?7,?8,?6,?7,?9,1,?10,?11,1)",
+            rusqlite::params![
+                context.id,
+                context.device_id,
+                context.creator,
+                context.name,
+                context.ttl_seconds,
+                context.stage.conversation_id,
+                context.stage.generation,
+                context.stage.owner_id,
+                rec.created_at,
+                rec.upload_request_id,
+                rec.upload_digest
+            ],
+        )
+        .unwrap();
     drop(connection);
-    let store = Store::new(dir.path()).unwrap();
+    let store = Store::new_with_secret_config(dir.path(), &serde_json::json!({})).unwrap();
     assert_eq!(
         store.writer().secret_record(&rec.context.id).unwrap(),
         Some(rec)

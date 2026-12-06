@@ -102,6 +102,8 @@ mod subtask_events;
 pub mod sync;
 mod task_observation;
 mod task_rename;
+pub(crate) mod task_secret_receipts;
+pub use task_secret_receipts::{TaskSecretAcceptance, TaskSecretMethod, TaskSecretRequest};
 mod task_summaries;
 mod tracker;
 pub(crate) use task_observation::{TrackerTaskObservation, TrackerTaskPublication};
@@ -158,6 +160,16 @@ pub enum StoreError {
     MutationNotYetAvailable,
     #[error("busy: mutation command quota exceeded")]
     MutationBusy,
+    #[error("secret_invalid")]
+    TaskSecretInvalid,
+    #[error("secret_unavailable")]
+    TaskSecretUnavailable,
+    #[error("unauthorized")]
+    TaskSecretUnauthorized,
+    #[error("stale_secret_refs")]
+    StaleTaskSecretRefs,
+    #[error("{0}")]
+    TaskEditRejected(String),
     #[error("invalid waiting-on dependency: {0}")]
     WaitingOnInvalid(String),
     #[error("conflict: unresolved waiting-on dependencies")]
@@ -254,6 +266,7 @@ pub enum StoreError {
     ReviewWorkspaceBusy {
         workspace_id: String,
         task_id: String,
+        request_id: Option<String>,
     },
     #[error("review request {request_id} was already used with different arguments")]
     ReviewRequestConflict { request_id: String },
@@ -299,11 +312,16 @@ pub enum StoreError {
 /// 22 adds the separate scoped sync journal and retained stream floors.
 /// 24 adds device-local secret metadata, attachment bindings and clock high-water.
 /// 27 adds environment secret grants and config-owned membership projections.
-pub const SCHEMA_VERSION: i64 = 27;
+/// 28 adds the receipt for secret-bearing tracker mutations.
+/// 30 adds secret edit metadata, receipts and audit.
+/// 31 accounts for immutable physical vault versions and their cleanup.
+pub const SCHEMA_VERSION: i64 = 31;
+/// Published by the first vault edit, after syncing the format floor.
+pub(crate) const SECRET_VAULT_EDIT_SCHEMA_VERSION: i64 = 32;
 
 /// The database file, inside the store directory beside the docs it does not
 /// hold.
-const DB_FILE: &str = "build.db";
+pub(crate) const DB_FILE: &str = "build.db";
 
 /// The bridge's record store: one SQLite database for entity state and
 /// conversations, plus the directories holding the things that have to be
@@ -372,10 +390,10 @@ impl Store {
         secret_config: Option<&serde_json::Value>,
     ) -> Result<(), StoreError> {
         if let Some(found) = stored {
-            if found > SCHEMA_VERSION {
+            if found > SECRET_VAULT_EDIT_SCHEMA_VERSION {
                 return Err(StoreError::SchemaTooNew {
                     found,
-                    supported: SCHEMA_VERSION,
+                    supported: SECRET_VAULT_EDIT_SCHEMA_VERSION,
                 });
             }
         }
@@ -438,10 +456,17 @@ impl Store {
         // Schema 26 already has all non-secret structures. Run the complete
         // 27 transaction before any startup DDL or persistent pragma so a
         // failed upgrade leaves even the database file bytes unchanged.
-        let secrets_upgraded = stored == Some(26);
-        if secrets_upgraded {
-            secrets::initialize_store(&conn, secret_config)?;
-        }
+        let secrets_initialized = match stored {
+            Some(26) => {
+                secrets::initialize_store(&conn, secret_config)?;
+                true
+            }
+            Some(version @ 27..=30) => {
+                secrets::upgrade_edit_schema(&conn, version, secret_config)?;
+                true
+            }
+            _ => false,
+        };
         // WAL is what makes an append cheap: the reader keeps reading while the
         // writer commits, and a commit appends to the log instead of rewriting
         // the page it touched. `synchronous = NORMAL` under WAL fsyncs at
@@ -494,12 +519,16 @@ impl Store {
         if stored.unwrap_or(0) < 6 {
             migrate_agents_to_v6(&mut conn)?;
         }
-        if !secrets_upgraded {
+        if !secrets_initialized {
             secrets::initialize_store(&conn, secret_config)?;
+        }
+        if stored.is_none_or(|found| found < 27) {
+            secrets::upgrade_edit_schema(&conn, 27, None)?;
         }
         tracker::initialize_list_key(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;
         sync::initialize(&mut conn, &dir.join(DB_FILE), restored)?;
+        secrets::inventory::projection::initialize(&mut conn)?;
         maintenance::configure_incremental_vacuum(&conn)?;
         if summaries_initialized {
             task_summaries::mark_complete(&mut conn)?;
@@ -511,6 +540,7 @@ impl Store {
             &dir.join(DB_FILE),
             writer.connection.clone(),
             writer.secret_read_retries.clone(),
+            writer.secret_clock.clone(),
         )?;
         Ok(Store {
             dir,

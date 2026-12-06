@@ -72,6 +72,15 @@ it("normalizes entities independently from query membership and reads only cache
   expect(membership).not.toHaveProperty("tasks");
 });
 
+it("clears relationship progress omitted by a fresh summary page", async () => {
+  const progress = { dependents: { done: 0, total: 1, states: [{ status: "open" }] } };
+  await land(await open(), page([row("task-1", { progress })]));
+  expect((await summaries.readSummaryQuery(scope, query)).tasks[0].progress).toEqual(progress);
+
+  await land(await open(query, 2), page([row("task-1")]));
+  expect((await summaries.readSummaryQuery(scope, query)).tasks[0]).not.toHaveProperty("progress");
+});
+
 it("accepts empty continuation, deduplicates rows, and advances only the matching cursor", async () => {
   const first = await open();
   await land(first, page([row("task-2")], { next_cursor: "a" }));

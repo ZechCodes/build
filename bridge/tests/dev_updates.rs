@@ -6,6 +6,24 @@ use build_bridge::update::{
 use std::sync::Arc;
 use std::time::Duration;
 
+#[test]
+fn vault_floor_probe_reports_support_without_device_state() {
+    use build_bridge::secrets::vault::format_floor::SUPPORTED_FORMAT;
+    let home = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_build-bridge"))
+        .env_clear()
+        .env("HOME", home.path())
+        .arg("--vault-format")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        format!("build-bridge vault-format {SUPPORTED_FORMAT}\n").as_bytes()
+    );
+    assert_eq!(home.path().read_dir().unwrap().count(), 0);
+}
+
 struct NoCalls;
 #[async_trait]
 impl UpdateBackend for NoCalls {

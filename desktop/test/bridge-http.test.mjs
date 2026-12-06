@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { createBridgeHttp } from "../src/bridge-http.mjs";
 
 const mint = (overrides) => ({
@@ -67,7 +68,7 @@ function harness(t, options = {}) {
     getAuth: () => auth,
     isOwnerCurrent: (o) => o.alive,
     send: (o, event) => output.push({ o, event }),
-    manifest: {
+    manifest: options.manifest ?? {
       version: 1,
       operations: [
         {
@@ -279,6 +280,51 @@ test("authenticated opening must advertise compatible complete manifest and expl
     await assert.rejects(h.bridge.open(h.owner, handle, "1"), {
       code: "incompatible_transport",
     });
+  }
+});
+
+test("desktop opens legacy, read-only and released task detail inventories", async (t) => {
+  const current = JSON.parse(readFileSync(new URL("../src/bridge-http-resources.json", import.meta.url)));
+  const greeting = JSON.parse(readFileSync(new URL("../../fixtures/api/v1/session.hello.json", import.meta.url))).result;
+  const readOnly = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.45.json", import.meta.url)));
+  const operationId = "tasks_secretDetail";
+  const baseline = current.operations.filter((operation) => operation.operationId !== operationId);
+  const legacyIds = baseline.map((operation) => operation.operationId);
+  const readGreeting = { ...greeting, api_version: readOnly.api_version, capabilities: readOnly.capabilities };
+  const legacyGreeting = { ...readGreeting, api_version: "3.44.0", capabilities: readOnly.capabilities.filter(name => name !== "tasks.secretDetail") };
+  for (const [operations, operation_ids, offered] of [
+    [current.operations, legacyIds, legacyGreeting],
+    [current.operations, current.transport.operation_ids, readGreeting],
+    [current.operations, legacyIds, greeting],
+    [baseline, current.transport.operation_ids, greeting],
+    [current.operations, current.transport.operation_ids, greeting],
+  ]) {
+    const h = harness(t, {
+      manifest: { ...current, operations },
+      fetch: async (url) => {
+        if (url.endsWith("/v1/sessions")) return json({
+          ...opening(), greeting: { ...offered, bridge_epoch: "epoch" },
+          transport: { ...current.transport, operation_ids },
+        }, 201);
+        if (url.includes("/v1/tasks/")) return json({ ok: true, result: {} });
+      },
+    });
+    const { handle } = await h.bridge.discover(h.owner, "https://bridge.test");
+    await h.bridge.open(h.owner, handle, ">=3 <4");
+    await h.bridge.request(h.owner, handle, "tasks_get", { task_id: "task" });
+    if (operations === current.operations && operation_ids === current.transport.operation_ids) {
+      await h.bridge.request(h.owner, handle, operationId, { task_id: "task", limit: 2 });
+      const { url, opts } = h.requests.at(-1);
+      assert.ok(url.endsWith("/v1/tasks/task/secret-detail-queries"));
+      assert.equal(opts.method, "POST");
+      assert.deepEqual(JSON.parse(opts.body), { limit: 2 });
+    } else {
+      const calls = h.requests.length;
+      await assert.rejects(h.bridge.request(h.owner, handle, operationId, { task_id: "task" }), {
+        code: "unsupported_operation",
+      });
+      assert.equal(h.requests.length, calls);
+    }
   }
 });
 

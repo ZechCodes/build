@@ -1,11 +1,12 @@
 //! Commit anchors resolve immutable Git inputs under the app lock, validate
 //! off-lock, then write against the task and review metadata that exist now.
-use super::{AnchorCommitCheck, CommentMetadata};
+use super::{comment_write, AnchorCommitCheck, CommentMetadata};
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::tracker::tools::DeferredCommentPost;
 use crate::app::tracker::{refs, TaskWrite};
 use crate::app::{AppState, DeferredGit, DeferredWork};
-use crate::tracker::{Actor, TaskComment, TaskEventKind};
+use crate::store::TaskSecretRequest;
+use crate::tracker::TaskComment;
 use serde_json::{json, Value};
 
 pub(in crate::app::tracker) struct DeferredCommentWrite {
@@ -15,6 +16,7 @@ pub(in crate::app::tracker) struct DeferredCommentWrite {
     pub expected_review_version: Option<u64>,
     pub check: AnchorCommitCheck,
     pub post: Option<DeferredCommentPost>,
+    pub secret_request: Option<TaskSecretRequest>,
 }
 
 impl DeferredGitWork for DeferredCommentWrite {
@@ -29,6 +31,25 @@ impl DeferredGitWork for DeferredCommentWrite {
         if let Some(post) = &self.post {
             app.validate_deferred_comment_caller(post, &self.comment.task_id)?;
         }
+        if let Some(request) = &self.secret_request {
+            app.recheck_task_secret_caller(request)?;
+            if let Some(reply) = app.replay_secret_comment(request)? {
+                return Ok(reply);
+            }
+        }
+        let now = crate::store::now_rfc3339();
+        let write = self.revalidate_write(app, &now)?;
+        let answer =
+            app.commit_comment_write(&self.project_id, write, &now, self.secret_request.as_ref())?;
+        match &self.post {
+            Some(post) => app.finish_deferred_comment_post(post, answer),
+            None => Ok(answer),
+        }
+    }
+}
+
+impl DeferredCommentWrite {
+    fn revalidate_write(&self, app: &mut AppState, now: &str) -> Result<TaskWrite, String> {
         let (project_id, task) = app.tracker_task(&self.comment.task_id)?;
         if project_id != self.project_id {
             return Err(format!("unknown task_id: {}", self.comment.task_id));
@@ -39,25 +60,16 @@ impl DeferredGitWork for DeferredCommentWrite {
             &task,
             &app.task_checkout_ids(&task),
         )?;
-        let now = crate::store::now_rfc3339();
         let mut comment = self.comment.clone();
-        comment.created_at = now.clone();
-        let mut write = TaskWrite::by(comment.author.clone(), task);
-        write.expected_review_version = self.expected_review_version;
-        write.comments.push(comment.clone());
-        if comment.author == Actor::User && write.task.set_watched(true) {
-            write.event(&Actor::User, TaskEventKind::Watched, json!({}), &now);
-        }
-        let saved = app.commit_task_write(&project_id, write, &now)?;
-        let answer = json!({"task":saved["task"], "comment":comment});
-        match &self.post {
-            Some(post) => app.finish_deferred_comment_post(post, answer),
-            None => Ok(answer),
-        }
+        comment.created_at = now.into();
+        Ok(comment_write(
+            task,
+            comment,
+            self.expected_review_version,
+            now,
+        ))
     }
-}
 
-impl DeferredCommentWrite {
     fn revalidate_metadata(&self, app: &AppState) -> Result<(), String> {
         let metadata = CommentMetadata::from_params(
             app,

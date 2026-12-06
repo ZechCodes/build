@@ -147,6 +147,11 @@ impl McpAuthoritySnapshot {
         }
     }
 
+    /// Identity of the authenticated token installation, without retaining its bytes.
+    pub(in crate::app) fn token_identity(&self, agent: &str) -> Option<std::sync::Weak<str>> {
+        Some(Arc::downgrade(&self.0.capabilities.get(agent)?.secret))
+    }
+
     pub(in crate::app) fn is_resetting(&self, conversation: &str) -> bool {
         self.0.resetting.contains(conversation)
     }

@@ -15,6 +15,12 @@ impl AppState {
         if let BridgeAction::TrackerOpenReview { params } = action {
             return Some(self.scoped_review_open(entity_id, agent_id, params));
         }
+        if let BridgeAction::TrackerCancelReviewOpening { params } = action {
+            return Some(
+                self.review_workspace_scope(entity_id, &params.workspace_id)
+                    .and_then(|()| self.review_cancel_opening(params, agent_id)),
+            );
+        }
         let task_id = review_task_id(action)?;
         Some(self.scoped_review_action(entity_id, agent_id, task_id, action))
     }
@@ -25,20 +31,22 @@ impl AppState {
         agent_id: &str,
         params: &crate::api::v1::reviews::ReviewOpenParams,
     ) -> Result<Value, String> {
-        let caller_project = self
-            .projects
-            .project_id_of(entity_id)
-            .ok_or_else(|| format!("unknown workspace_id: {}", params.workspace_id))?;
-        self.workspaces
-            .get(&params.workspace_id)
-            .filter(|workspace| workspace.project_id == caller_project)
-            .ok_or_else(|| format!("unknown workspace_id: {}", params.workspace_id))?;
+        self.review_workspace_scope(entity_id, &params.workspace_id)?;
         self.review_open(
             params.clone(),
             Actor::Agent {
                 agent_id: agent_id.to_string(),
             },
         )
+    }
+
+    fn review_workspace_scope(&self, entity_id: &str, workspace_id: &str) -> Result<(), String> {
+        let caller_project = self.projects.project_id_of(entity_id);
+        self.workspaces
+            .get(workspace_id)
+            .filter(|workspace| Some(workspace.project_id.as_str()) == caller_project)
+            .map(|_| ())
+            .ok_or_else(|| format!("unknown workspace_id: {workspace_id}"))
     }
 
     fn scoped_review_action(

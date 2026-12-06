@@ -167,6 +167,7 @@
      step (see below), which is why this is a token and not a raw --line2. */
   --row-hover:var(--line2);
   --inbox-hover-ink:var(--ink); --inbox-hover-weight:12%;
+  --progress-blue:#186dc8;
   --accent:#006d43; --accent-fill:#51ffb4; --accent-soft:#ddffed; --accent-ink:#062719;
   --user-bubble:#d7f7e4; --user-bubble-ink:#113e2b;
   --user-bubble-link:#075a39; --user-bubble-muted:#365c4b;
@@ -213,6 +214,7 @@
   --inbox-hover-weight:70%;
   /* Electric mint is a clear affordance against the dark ground. --green stays
      slightly quieter so merged and passed states do not compete with actions. */
+  --progress-blue:#58a6ff;
   --accent:#51ffb4; --accent-fill:#51ffb4; --accent-soft:#123b29; --accent-ink:#062719;
   --user-bubble:#174e36; --user-bubble-ink:#e8fff2;
   --user-bubble-link:#7cffc2; --user-bubble-muted:#bde8d0;

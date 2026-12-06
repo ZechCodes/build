@@ -55,13 +55,20 @@ HOSTED_CLAIM_ERRORS = {
 logger = logging.getLogger(__name__)
 
 
-async def hosted_claim_request(operation, device_id, request, db, issuer, success_status):
+def claim_response(result, status_code):
+    payload, rtc_allowed = result
+    reply = response(payload, status_code)
+    reply.headers["X-Build-RTC-Allowed"] = "true" if rtc_allowed else "false"
+    return reply
+
+
+async def hosted_claim_request(operation, device_id, request, db, issuer, success_status, respond=response):
     status = 503
     try:
         body = await fields(request, ("proof",))
         payload = await operation(db, device_id, body["proof"], issuer, utc_now())
         await db.commit()
-        return response(payload, success_status)
+        return respond(payload, success_status)
     except HTTPException as error:
         if error.status_code in HOSTED_CLAIM_ERRORS:
             status = error.status_code
@@ -110,6 +117,7 @@ class BridgeHttpController(Controller):
     ) -> Response:
         return await hosted_claim_request(
             hosted_tunnel_claim.claim_assignment, device_id, request, db_session, public_base_url, 200,
+            respond=claim_response,
         )
 
     @post("/api/devices/{device_id:uuid}/http-endpoint/challenge")

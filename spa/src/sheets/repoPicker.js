@@ -15,17 +15,23 @@
 // the first remote input of the sheet, once.
 
 import "../styles/repoPicker.css";
+import { retainMarkup } from "../core/retainedMarkup.js";
 import { esc } from "../core/text.js";
 import { ICON_LOCK } from "../core/icons.js";
 import { heldGithubRepos, rankRepos, watchGithubRepos } from "../core/githubRepos.js";
 
 let serial = 0;
 
-const optionHtml = (listId) => (repo, index) => `<li role="option" id="${listId}-${index}" class="repo-picker-option" aria-selected="false">
+const optionHtml = (listId, active) => (repo, index) => `<li role="option" id="${listId}-${index}"
+  data-patch-key="${esc(repo.name_with_owner)}" class="repo-picker-option" aria-selected="${index === active}">
   <span class="repo-picker-title"><span class="repo-picker-name">${esc(repo.name_with_owner)}</span>${repo.private ? `<span class="repo-picker-lock" role="img" aria-label="Private">${ICON_LOCK}</span>` : ""}</span>
   ${repo.description ? `<span class="repo-picker-desc">${esc(repo.description)}</span>` : ""}</li>`;
 
 /** The repositories to search, or null when the field stays a plain one. */
+function setAttribute(element, name, value) {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+}
+
 const searchable = (record) => (Array.isArray(record?.repos) && record.repos.length ? record.repos : null);
 
 /** Whether another picker in the same sheet already says the refusal. */
@@ -50,6 +56,11 @@ export function attachRepoPicker(input, deviceId) {
   const note = Object.assign(input.ownerDocument.createElement("div"), { className: "repo-picker-note", hidden: true });
   input.after(list, note);
   const state = { open: false, active: -1, matches: [], picking: false };
+  const renderOptions = retainMarkup(list, update => {
+    const scrollTop = list.scrollTop;
+    update();
+    if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;
+  });
 
   // The list floats over the fields under the input rather than pushing them
   // down. It is fixed to the viewport, not absolute in the sheet, so the
@@ -109,40 +120,47 @@ export function attachRepoPicker(input, deviceId) {
   const plain = () => {
     for (const name of ["role", "aria-autocomplete", "aria-expanded", "aria-controls", "aria-activedescendant"]) input.removeAttribute(name);
     state.matches = [];
-    list.replaceChildren();
-    list.hidden = true;
+    renderOptions("");
+    if (!list.hidden) list.hidden = true;
     stopFollowing();
   };
   const combobox = () => {
-    input.setAttribute("role", "combobox");
-    input.setAttribute("aria-autocomplete", "list");
-    input.setAttribute("aria-controls", listId);
+    setAttribute(input, "role", "combobox");
+    setAttribute(input, "aria-autocomplete", "list");
+    setAttribute(input, "aria-controls", listId);
   };
   const paintNote = (record) => {
     const sentence = !searchable(record) && record?.refusal ? record.refusal : "";
-    note.textContent = sentence;
-    note.hidden = !sentence || saidElsewhere(note);
+    if (note.textContent !== sentence) note.textContent = sentence;
+    const hidden = !sentence || saidElsewhere(note);
+    if (note.hidden !== hidden) note.hidden = hidden;
   };
-  const paintList = (repos) => {
-    state.matches = state.open ? rankRepos(input.value, repos) : [];
-    if (state.active >= state.matches.length) state.active = -1;
-    list.innerHTML = state.matches.map(optionHtml(listId)).join("");
-    list.hidden = !state.matches.length;
-    shown();
-    input.setAttribute("aria-expanded", String(!list.hidden));
+  const markActive = (scrollToActive) => {
     const active = list.children[state.active];
-    active?.setAttribute("aria-selected", "true");
-    if (active) input.setAttribute("aria-activedescendant", active.id);
+    if (active) setAttribute(input, "aria-activedescendant", active.id);
     else input.removeAttribute("aria-activedescendant");
-    active?.scrollIntoView?.({ block: "nearest" });
+    if (scrollToActive) active?.scrollIntoView?.({ block: "nearest" });
   };
-  const paint = () => {
+
+  const paintList = (repos, fromCache) => {
+    const highlighted = state.matches[state.active]?.name_with_owner;
+    state.matches = state.open ? rankRepos(input.value, repos) : [];
+    if (fromCache) state.active = state.matches.findIndex(repo => repo.name_with_owner === highlighted);
+    if (state.active >= state.matches.length) state.active = -1;
+    const updated = renderOptions(state.matches.map(optionHtml(listId, state.active)).join(""));
+    const hidden = !state.matches.length;
+    if (list.hidden !== hidden) list.hidden = hidden;
+    if (updated) shown();
+    setAttribute(input, "aria-expanded", String(!list.hidden));
+    markActive(!fromCache);
+  };
+  const paint = (fromCache = false) => {
     const record = heldGithubRepos(deviceId);
     paintNote(record);
     const repos = searchable(record);
     if (!repos) return plain();
     combobox();
-    paintList(repos);
+    paintList(repos, fromCache);
   };
 
   const openAt = (active) => { state.open = true; state.active = active; paint(); };
@@ -175,14 +193,16 @@ export function attachRepoPicker(input, deviceId) {
   };
   const KEYS = { ArrowDown: () => move(1), ArrowUp: () => move(-1), Enter: choose, Escape: dismiss };
 
-  input.addEventListener("input", () => { if (!state.picking) openAt(-1); });
-  input.addEventListener("focus", () => openAt(-1));
-  input.addEventListener("blur", close);
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  input.addEventListener("input", () => { if (!state.picking) openAt(-1); }, options);
+  input.addEventListener("focus", () => openAt(-1), options);
+  input.addEventListener("blur", close, options);
   input.addEventListener("keydown", (event) => {
     if (!KEYS[event.key]?.()) return;
     event.preventDefault();
     event.stopPropagation();
-  });
+  }, options);
   // Pressing a row must not blur the input first: that would close the list
   // under the click.
   list.addEventListener("mousedown", (event) => event.preventDefault());
@@ -201,11 +221,16 @@ export function attachRepoPicker(input, deviceId) {
     disposed = true;
     stopFollowing();
     stop();
+    listeners.abort();
+    if (input.isConnected) plain();
+    list.remove();
+    note.remove();
+    delete input.dataset.repoPicker;
     live.delete(dispose);
     pickers.delete(input);
   }
   stop = watchGithubRepos(deviceId, () => {
-    if (input.isConnected) paint();
+    if (input.isConnected) paint(true);
     else dispose();
   });
   dispose.within = (root) => {
@@ -215,6 +240,10 @@ export function attachRepoPicker(input, deviceId) {
   pickers.set(input, dispose);
   paint();
   return dispose;
+}
+
+export function detachRepoPicker(input) {
+  pickers.get(input)?.();
 }
 
 /** Every attached picker's disposer, and which input it serves. */

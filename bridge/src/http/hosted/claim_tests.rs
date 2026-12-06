@@ -5,6 +5,20 @@ use serde_json::Value;
 const FIXTURE: &str = include_str!("../../../../planning/v2/fixtures/hosted-tunnel-claim.json");
 
 #[test]
+fn rtc_permission_header_distinguishes_legacy_and_rejects_ambiguity() {
+    let mut headers = HeaderMap::new();
+    assert_eq!(rtc_permission_header(&headers), Ok(None));
+    headers.insert("x-build-rtc-allowed", "false".parse().unwrap());
+    assert_eq!(rtc_permission_header(&headers), Ok(Some(false)));
+    headers.append("x-build-rtc-allowed", "true".parse().unwrap());
+    assert_eq!(rtc_permission_header(&headers), Err(ClaimFailure::Refused));
+    headers.insert("x-build-rtc-allowed", "true".parse().unwrap());
+    assert_eq!(rtc_permission_header(&headers), Ok(Some(true)));
+    headers.insert("x-build-rtc-allowed", "unknown".parse().unwrap());
+    assert_eq!(rtc_permission_header(&headers), Err(ClaimFailure::Refused));
+}
+
+#[test]
 fn hosted_claim_proofs_match_issuer_fixture() {
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
     let mut identity = crate::identity::generate("hosted test");

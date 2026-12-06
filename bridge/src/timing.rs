@@ -59,6 +59,7 @@ const INTERNAL_METHODS: &[&str] = &[
     "agent.settle_wake",
     "agent.usage_limit_wake",
     "bridge.resume",
+    "device.registry_adoption",
     "workspace.reclaim_sweep",
     "tasks.delivery_service",
     "update.admission_reopened",

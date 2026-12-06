@@ -42,7 +42,7 @@ fn context_debug_redacts_names_and_nested_metadata() {
 
 #[test]
 fn nested_record_debug_redacts_names_and_arbitrary_record_metadata() {
-    let record = SecretRecord {
+    let record: SecretRecord = SecretRecord {
         context: context(),
         created_at: 1000,
         attached_at: None,

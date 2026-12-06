@@ -6,6 +6,14 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## Unreleased
+
+### Added
+
+- Wire 3.46.0 releases Project secret attachments on task bodies and comments.
+  Device users can stage, attach, inspect and revoke from the task UI. Current
+  project agents can stage with stdin and bind by reference over MCP.
+
 ## Desktop [0.1.4] - Unreleased
 
 ### Fixed

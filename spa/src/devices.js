@@ -48,14 +48,14 @@ let latestDeviceRead = Promise.resolve([]);
  * announcement clears it: the only announced missing record is an eviction or
  * account reset, and keeping the old account's devices then would be wrong.
  */
-function takeUpCachedDevices({ clearMissing = false, offline = false } = {}) {
+export function readCachedDevices({ clearMissing = false } = {}) {
   const generation = ++deviceReadGeneration;
   const epoch = App.accountEpoch;
   const accountId = writeAccountId();
   const read = readCachedMany(deviceListAddresses).then(async ([record, policyRecord]) => {
     if (generation !== deviceReadGeneration || epoch !== App.accountEpoch || accountId !== writeAccountId()) return App.devices;
     if (!record && !clearMissing) return App.devices;
-    const devices = applyDeviceListing(record, policyRecord?.value, accountId, offline);
+    const devices = applyDeviceListing(record, policyRecord?.value, accountId);
     pairingsLandedIn(devices);
     trackBridgeUpdateDevices(devices);
     paintBridgeUpdateMark();
@@ -70,12 +70,11 @@ function takeUpCachedDevices({ clearMissing = false, offline = false } = {}) {
   return read;
 }
 
-function applyDeviceListing(record, policy, accountId, offline) {
+function applyDeviceListing(record, policy, accountId) {
   const owned = !policy || policy.accountId === accountId;
   const cached = owned ? record?.value : null;
-  const rows = Array.isArray(cached) ? cached : [];
   App.deviceTransportPolicy = owned ? policy ?? null : null;
-  App.devices = offline ? rows.map((device) => ({ ...device, status: "offline" })) : rows;
+  App.devices = Array.isArray(cached) ? cached : [];
   return App.devices;
 }
 
@@ -83,11 +82,8 @@ function applyDeviceListing(record, policy, accountId, offline) {
 // Cache writes announce synchronously after commit, so a writer can wait for
 // the exact reread its own write started without applying its payload directly.
 subscribeCache(DEVICES_ADDRESS, () => {
-  latestDeviceRead = takeUpCachedDevices({ clearMissing: true });
+  void readCachedDevices({ clearMissing: true });
 });
-
-/** Read the account list for a mounting surface, without making a network ask. */
-export const readCachedDevices = ({ offline = false } = {}) => takeUpCachedDevices({ offline, clearMissing: offline });
 
 /** Hear the canonical list after a cache readback has applied it. */
 export function onDevicesChanged(listener) {

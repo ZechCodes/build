@@ -26,6 +26,7 @@ mod readonly;
 mod reviews;
 mod support;
 mod task_rename;
+mod task_secret_receipts;
 mod task_summaries;
 mod tracker;
 mod waiting_on;

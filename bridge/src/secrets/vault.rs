@@ -1,6 +1,9 @@
 //! Encrypted files behind a pinned private directory descriptor. Plaintext is
 //! never passed to the filesystem; all leaf names are generated identifiers.
-use super::{validate_id, Result, SecretContext, SecretError, SecretValue, MAX_VALUE_BYTES};
+use super::{
+    validate_id, Result, SecretContext, SecretError, SecretStage, SecretValue, SelectedVersion,
+    MAX_VALUE_BYTES,
+};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use dryoc::types::{Bytes, MutBytes, NewByteArray, StackByteArray};
@@ -11,11 +14,15 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 
+pub mod format_floor;
+
 const KEY_NAME: &str = "vault.key";
-const MAGIC: &[u8] = b"BUILDSEC\x01";
+const MAGIC_BYTES: usize = 9;
+const MAGIC: &[u8; MAGIC_BYTES] = b"BUILDSEC\x01";
+const VERSION_MAGIC: &[u8; MAGIC_BYTES] = b"BUILDSEC\x02";
 const KEY_ID_BYTES: usize = 16;
 const NONCE_BYTES: usize = 12;
-const HEADER_BYTES: usize = MAGIC.len() + KEY_ID_BYTES + NONCE_BYTES;
+const HEADER_BYTES: usize = MAGIC_BYTES + KEY_ID_BYTES + NONCE_BYTES;
 const TAG_BYTES: usize = 16;
 const MAX_FILE_BYTES: usize = HEADER_BYTES + TAG_BYTES + MAX_VALUE_BYTES;
 const READ_FLAGS: OFlags = OFlags::RDONLY
@@ -107,7 +114,7 @@ impl Vault {
     where
         F: FnOnce(&File) -> std::io::Result<()>,
     {
-        publish_with_sync(&self.directory, KEY_NAME, self.key.as_slice(), true, sync)
+        publish_with_sync(&self.directory, KEY_NAME, self.key.as_slice(), sync)
     }
 
     pub(super) fn sync_key_publication(&self) -> Result<()> {
@@ -128,14 +135,65 @@ impl Vault {
         }
     }
 
-    pub fn write(&self, context: &SecretContext, value: &SecretValue) -> Result<()> {
+    pub fn write<S: SecretStage>(
+        &self,
+        context: &SecretContext<S>,
+        value: &SecretValue,
+    ) -> Result<()> {
         context.validate()?;
+        self.write_blob(
+            &context.id,
+            value,
+            MAGIC,
+            |header| authenticated_context(context, header),
+            File::sync_all,
+        )
+    }
+
+    pub fn read<S: SecretStage>(&self, context: &SecretContext<S>) -> Result<SecretValue> {
+        context.validate()?;
+        self.read_blob(&context.id, MAGIC, |header| {
+            authenticated_context(context, header)
+        })
+    }
+
+    pub(super) fn write_version_with_sync(
+        &self,
+        version: &SelectedVersion,
+        value: &SecretValue,
+        sync: impl Fn(&File) -> std::io::Result<()>,
+    ) -> Result<()> {
+        validate_version(version)?;
+        self.write_blob(
+            &version.physical_id,
+            value,
+            VERSION_MAGIC,
+            |header| version_aad(version, header),
+            sync,
+        )
+    }
+
+    pub(super) fn read_version(&self, version: &SelectedVersion) -> Result<SecretValue> {
+        validate_version(version)?;
+        self.read_blob(&version.physical_id, VERSION_MAGIC, |header| {
+            version_aad(version, header)
+        })
+    }
+
+    fn write_blob(
+        &self,
+        id: &str,
+        value: &SecretValue,
+        magic: &[u8; MAGIC_BYTES],
+        aad: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+        sync: impl Fn(&File) -> std::io::Result<()>,
+    ) -> Result<()> {
         self.validate_key()?;
-        validate_existing_blob(&self.directory, &context.id)?;
+        validate_existing_blob(&self.directory, id)?;
         let cipher = self.cipher()?;
         let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-        let mut encrypted = self.header(nonce.as_slice());
-        let aad = authenticated_context(context, &encrypted)?;
+        let mut encrypted = self.header(magic, nonce.as_slice());
+        let aad = aad(&encrypted)?;
         let body = cipher
             .encrypt(
                 &nonce,
@@ -146,13 +204,17 @@ impl Vault {
             )
             .map_err(|_| SecretError::Unavailable)?;
         encrypted.extend_from_slice(&body);
-        publish(&self.directory, &context.id, &encrypted, false)
+        write_new_blob(&self.directory, id, &encrypted, sync)
     }
 
-    pub fn read(&self, context: &SecretContext) -> Result<SecretValue> {
-        context.validate()?;
+    fn read_blob(
+        &self,
+        id: &str,
+        magic: &[u8; MAGIC_BYTES],
+        aad: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<SecretValue> {
         self.validate_key()?;
-        let file = private_file(&self.directory, &context.id)?;
+        let file = private_file(&self.directory, id)?;
         let size = io(fs::fstat(&file))?.st_size;
         if size < (HEADER_BYTES + TAG_BYTES) as i64 || size > MAX_FILE_BYTES as i64 {
             return Err(SecretError::Unavailable);
@@ -162,9 +224,9 @@ impl Vault {
         let mut encrypted = Vec::with_capacity(size as usize);
         file.take((MAX_FILE_BYTES + 1) as u64)
             .read_to_end(&mut encrypted)?;
-        self.validate_header(&encrypted)?;
+        self.validate_header(magic, &encrypted)?;
         let nonce = Nonce::from_slice(&encrypted[HEADER_BYTES - NONCE_BYTES..HEADER_BYTES]);
-        let aad = authenticated_context(context, &encrypted[..HEADER_BYTES])?;
+        let aad = aad(&encrypted[..HEADER_BYTES])?;
         let plaintext = self
             .cipher()?
             .decrypt(
@@ -189,8 +251,9 @@ impl Vault {
         validate_cleanup_name(name)?;
         validate_private(&self.directory, FileType::Directory, 0o700)?;
         match fs::unlinkat(&self.directory, name, AtFlags::empty()) {
-            Ok(()) => self.directory.sync_all().map_err(SecretError::Io),
-            Err(rustix::io::Errno::NOENT) => Ok(()),
+            Ok(()) | Err(rustix::io::Errno::NOENT) => {
+                self.directory.sync_all().map_err(SecretError::Io)
+            }
             Err(error) => Err(SecretError::Io(error.into())),
         }
     }
@@ -205,27 +268,27 @@ impl Vault {
         Aes256Gcm::new_from_slice(self.key.as_slice()).map_err(|_| SecretError::Unavailable)
     }
 
-    fn header(&self, nonce: &[u8]) -> Vec<u8> {
+    fn header(&self, magic: &[u8; MAGIC_BYTES], nonce: &[u8]) -> Vec<u8> {
         let mut header = Vec::with_capacity(HEADER_BYTES);
-        header.extend_from_slice(MAGIC);
+        header.extend_from_slice(magic);
         header.extend_from_slice(&self.key_id);
         header.extend_from_slice(nonce);
         header
     }
 
-    fn validate_header(&self, bytes: &[u8]) -> Result<()> {
+    fn validate_header(&self, magic: &[u8; MAGIC_BYTES], bytes: &[u8]) -> Result<()> {
         if bytes.len() < HEADER_BYTES + TAG_BYTES || bytes.len() > MAX_FILE_BYTES {
             return Err(SecretError::Unavailable);
         }
-        if !bytes.starts_with(MAGIC)
-            || bytes[MAGIC.len()..MAGIC.len() + KEY_ID_BYTES] != self.key_id
+        if !bytes.starts_with(magic)
+            || bytes[MAGIC_BYTES..MAGIC_BYTES + KEY_ID_BYTES] != self.key_id
         {
             return Err(SecretError::Unavailable);
         }
         Ok(())
     }
 
-    fn validate_key(&self) -> Result<()> {
+    pub(super) fn validate_key(&self) -> Result<()> {
         validate_private(&self.directory, FileType::Directory, 0o700)?;
         // A live handle also fails closed if its key disappears or changes.
         // Never replace a key simply because the cached key is still usable.
@@ -246,7 +309,7 @@ fn open_state_root(state_root: &Path) -> Result<OwnedFd> {
 
 fn create_key(directory: &File) -> Result<StackByteArray<32>> {
     let key = StackByteArray::<32>::gen();
-    publish(directory, KEY_NAME, key.as_slice(), true)?;
+    publish(directory, KEY_NAME, key.as_slice())?;
     Ok(key)
 }
 
@@ -365,31 +428,74 @@ fn validate_existing_blob(directory: &File, name: &str) -> Result<()> {
     }
 }
 
-fn authenticated_context(context: &SecretContext, header: &[u8]) -> Result<Vec<u8>> {
+fn authenticated_context<S: SecretStage>(
+    context: &SecretContext<S>,
+    header: &[u8],
+) -> Result<Vec<u8>> {
     let mut aad = b"build.device.secret.vault.v1\0".to_vec();
     aad.extend_from_slice(header);
     aad.extend(serde_json::to_vec(context).map_err(|_| SecretError::Invalid)?);
     Ok(aad)
 }
 
-/// `bytes` contains only ciphertext (or the dedicated randomly generated key),
-/// never a user's plaintext value. Temporary files stay in the private dir.
-fn publish(directory: &File, name: &str, bytes: &[u8], key: bool) -> Result<()> {
-    publish_with_sync(directory, name, bytes, key, File::sync_all)
+fn validate_version(version: &SelectedVersion) -> Result<()> {
+    version.context.validate()?;
+    validate_id(&version.physical_id)?;
+    if version.context.id == version.physical_id || version.material_version.is_none_or(|v| v < 1) {
+        return Err(SecretError::Invalid);
+    }
+    Ok(())
 }
 
-fn publish_with_sync<F>(
+fn version_aad(version: &SelectedVersion, header: &[u8]) -> Result<Vec<u8>> {
+    let mut aad = b"build.device.secret.vault.v2\0".to_vec();
+    aad.extend_from_slice(header);
+    let context = (
+        &version.physical_id,
+        version.material_version,
+        &version.context,
+    );
+    aad.extend(serde_json::to_vec(&context).map_err(|_| SecretError::Invalid)?);
+    Ok(aad)
+}
+
+/// The final name is exclusive and remains unreachable until SQLite selects
+/// it. Keeping partial writes at the reserved name lets recovery account for
+/// every allocation, even if the write or either fsync fails.
+fn write_new_blob(
     directory: &File,
-    name: &str,
+    id: &str,
     bytes: &[u8],
-    key: bool,
-    sync: F,
-) -> Result<()>
+    sync: impl Fn(&File) -> std::io::Result<()>,
+) -> Result<()> {
+    let descriptor = match fs::openat(
+        directory,
+        id,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_bits_truncate(0o600),
+    ) {
+        Err(rustix::io::Errno::EXIST) => return Err(SecretError::Conflict),
+        result => io(result)?,
+    };
+    let mut file = File::from(descriptor);
+    validate_private(&file, FileType::RegularFile, 0o600)?;
+    file.write_all(bytes)?;
+    sync(&file)?;
+    sync(directory)?;
+    Ok(())
+}
+
+/// `bytes` contains only ciphertext (or the dedicated randomly generated key),
+/// never a user's plaintext value. Temporary files stay in the private dir.
+fn publish(directory: &File, name: &str, bytes: &[u8]) -> Result<()> {
+    publish_with_sync(directory, name, bytes, File::sync_all)
+}
+
+fn publish_with_sync<F>(directory: &File, name: &str, bytes: &[u8], sync: F) -> Result<()>
 where
     F: FnOnce(&File) -> std::io::Result<()>,
 {
-    let prefix = if key { ".vault-key-" } else { ".sec-tmp-" };
-    let temporary = format!("{prefix}{}", uuid::Uuid::new_v4());
+    let temporary = format!(".vault-key-{}", uuid::Uuid::new_v4());
     let descriptor = io(fs::openat(
         directory,
         temporary.as_str(),
@@ -441,7 +547,7 @@ where
     Ok(())
 }
 
-fn validate_cleanup_name(name: &str) -> Result<()> {
+pub(crate) fn validate_cleanup_name(name: &str) -> Result<()> {
     if validate_id(name).is_ok() {
         return Ok(());
     }

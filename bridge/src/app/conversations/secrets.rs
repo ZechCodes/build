@@ -132,7 +132,8 @@ impl AppState {
             }
             records.push(record);
         }
-        self.changes.note_secret_records(&records);
+        self.changes
+            .note_secret_records(&binding.project_id, &records);
     }
 
     pub(super) fn secret_environment(&self) -> Option<SecretEnvironment> {

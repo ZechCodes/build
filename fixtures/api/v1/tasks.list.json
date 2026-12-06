@@ -574,9 +574,26 @@
               "mode": "pull_request"
             },
             "dependencies": {
-              "blocked": false,
-              "waiting_on_count": 0,
-              "blocks_count": 0
+              "blocked": true,
+              "waiting_on_count": 2,
+              "blocks_count": 3
+            },
+            "progress": {
+              "subtasks": {
+                "done": 1,
+                "total": 3,
+                "states": [{ "status": "done" }, { "status": "in_progress" }, { "status": "open" }]
+              },
+              "dependents": {
+                "done": 1,
+                "total": 3,
+                "states": [{ "status": "done" }, { "status": "open", "blocked": "this" }, { "status": "open", "blocked": "other" }]
+              },
+              "blockers": {
+                "done": 1,
+                "total": 2,
+                "states": [{ "status": "done" }, { "status": "in_progress" }]
+              }
             },
             "read_through": "tc-01K5ZQ9A1B2C3D4E5F6G7H8J9K",
             "unread_agent_comments": 1,

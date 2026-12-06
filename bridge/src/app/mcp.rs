@@ -1,5 +1,6 @@
 #[cfg(unix)]
 mod read_lane;
+mod task_secret_capability;
 #[cfg(all(test, unix))]
 pub(in crate::app) use read_lane::probe::{SqlReadProbe, SqlReadProbeEvent};
 
@@ -7,7 +8,7 @@ use crate::app::{
     apply_thread_action, off_the_workers, AppState, DeferredJob, DeferredNext, DeliveryRunner,
     SessionRegistry,
 };
-use crate::mcp::{BridgeAction, DoneReport};
+use crate::mcp::{BridgeAction, DoneReport, TASK_SECRET_MCP_UNAVAILABLE};
 use crate::store::now_rfc3339;
 use crate::timing::{FrameClock, FrameTimer, WaitTimer};
 use serde_json::{json, Value};
@@ -86,6 +87,8 @@ pub(in crate::app) fn probe_guarded_mcp_executables(
 pub(in crate::app) struct ControlPlane {
     clock: Arc<FrameClock>,
     turns: Arc<tokio::sync::Semaphore>,
+    #[cfg(test)]
+    legacy_task_secret_admission: bool,
     #[cfg(unix)]
     reads: Arc<read_lane::service::McpReadService>,
     #[cfg(test)]
@@ -103,12 +106,23 @@ impl ControlPlane {
         plane
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn legacy_task_secret_peer(app: &AppState) -> Arc<Self> {
+        let mut plane = Self::new(app);
+        Arc::get_mut(&mut plane)
+            .unwrap()
+            .legacy_task_secret_admission = true;
+        plane
+    }
+
     pub(in crate::app) fn new(app: &AppState) -> Arc<ControlPlane> {
         Arc::new(ControlPlane {
             clock: Arc::clone(&app.frame_clock),
             #[cfg(unix)]
             reads: read_lane::service::McpReadService::capture(app),
             turns: Arc::new(tokio::sync::Semaphore::new(CONTROL_FRAMES_AT_THE_LOCK)),
+            #[cfg(test)]
+            legacy_task_secret_admission: false,
             #[cfg(test)]
             at_the_lock: Default::default(),
             #[cfg(test)]
@@ -385,6 +399,18 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
         },
         None => None,
     };
+    if frame.get("discover").is_some() {
+        let app = timer.lock(state);
+        let result = task_secret_capability::discover(&app, frame);
+        #[cfg(test)]
+        let result = result.map(|mut reply| {
+            if turn.plane.legacy_task_secret_admission {
+                reply["capabilities"] = json!([]);
+            }
+            reply
+        });
+        return Some(mcp_action_response(result));
+    }
     let addressed = {
         let app = timer.lock(state);
         authenticated_mcp_owner(frame, &app.session_registry)
@@ -419,6 +445,9 @@ pub(in crate::app) async fn handle_router_mcp_frame(
         Ok(action) => action,
         Err(error) => return Some(mcp_action_response(Err(error))),
     };
+    if action.requires_task_secret_attachments() {
+        return Some(mcp_action_response(Err(TASK_SECRET_MCP_UNAVAILABLE.into())));
+    }
     let (answered, deferred) = timer.lock(state).router_deferring(capture_id, action);
     let result = match deferred {
         Some(deferred) => apply_off_the_socket(state, timer, turn, deferred).await,
@@ -465,10 +494,10 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
     };
     let (answered, deferred) = {
         let mut app = timer.lock(state);
-        if let Err(error) = generation.guard(&app) {
-            return Some(mcp_action_response(Err(error)));
+        match app.authorized_agent_action(frame, generation, action, &turn.plane) {
+            Ok(dispatched) => dispatched,
+            Err(error) => return Some(mcp_action_response(Err(error))),
         }
-        app.agent_action_deferring(&generation.entity_id, &generation.agent_id, action)
     };
     let result = match deferred {
         Some(deferred) => apply_off_the_socket(state, timer, turn, deferred).await,
@@ -482,8 +511,27 @@ fn parse_action_request(frame: &Value) -> Result<BridgeAction, String> {
     // Serde errors can echo untrusted action names and field contents. Return
     // one fixed refusal after session authentication, including for actions
     // introduced by an adapter newer than this daemon.
-    serde_json::from_value(frame.get("request").cloned().unwrap_or(Value::Null))
-        .map_err(|_| "invalid MCP action request".to_string())
+    let request = &frame["request"];
+    check_legacy_task_secret_action(request)?;
+    serde_json::from_value(request.clone()).map_err(|_| "invalid MCP action request".to_string())
+}
+
+fn check_legacy_task_secret_action(mut request: &Value) -> Result<(), String> {
+    while request["action"] == "tracker_with_waiting_on" {
+        if let Some(error) = crate::mcp::legacy_task_secret_refusal(Some(request)) {
+            return Err(error.into());
+        }
+        request = &request["wrapped"];
+    }
+    if matches!(
+        request["action"].as_str(),
+        Some("tracker_create_task" | "tracker_comment_task" | "tracker_review_comment_task")
+    ) {
+        if let Some(error) = crate::mcp::legacy_task_secret_refusal(Some(request)) {
+            return Err(error.into());
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::app) fn mcp_action_response(result: Result<Value, String>) -> Value {
@@ -504,6 +552,8 @@ pub(in crate::app) fn mcp_action_response(result: Result<Value, String>) -> Valu
         },
     }
 }
+
+type AgentActionReply = (Result<Value, String>, Option<DeferredJob>);
 
 impl AppState {
     pub(in crate::app) fn mcp_conversation_generation(
@@ -632,20 +682,62 @@ impl AppState {
         self.on_agent_mcp_action(entity_id, &agent_id, action)
     }
 
+    pub(in crate::app) fn authorized_agent_action(
+        &mut self,
+        frame: &Value,
+        generation: &McpConversationGeneration,
+        action: BridgeAction,
+        _plane: &ControlPlane,
+    ) -> Result<AgentActionReply, String> {
+        #[cfg(test)]
+        if _plane.legacy_task_secret_admission && action.requires_task_secret_attachments() {
+            return Err(crate::mcp::TASK_SECRET_MCP_UNAVAILABLE.into());
+        }
+        let session = task_secret_capability::guard_action(self, frame, generation, &action)?;
+        let (action, secret) = task_secret_capability::prepare_write(self, frame, action, session)?;
+        Ok(self.agent_action_with_secret_deferring(
+            &generation.entity_id,
+            &generation.agent_id,
+            action,
+            secret,
+        ))
+    }
+
     /// One agent's tool, without draining: the coding and project surfaces'
     /// twin of [`AppState::router_deferring`]. A project agent's write tool can
     /// hand back git the way a verb does — cutting a workspace is the same
     /// `workspace.create` the browser calls — and the socket is the one place
     /// that can run it with the guard released.
+    #[cfg(test)]
     pub(in crate::app) fn agent_action_deferring(
         &mut self,
         entity_id: &str,
         agent_id: &str,
         action: BridgeAction,
-    ) -> (Result<Value, String>, Option<DeferredJob>) {
+    ) -> AgentActionReply {
+        self.agent_action_with_secret_deferring(entity_id, agent_id, action, None)
+    }
+
+    fn agent_action_with_secret_deferring(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        action: BridgeAction,
+        secret: Option<crate::store::TaskSecretRequest>,
+    ) -> AgentActionReply {
         let queued_before = self.delivery_queue.checkpoint();
         self.device_lifecycle_holds += 1;
-        let answered = self.on_agent_mcp_action(entity_id, agent_id, action);
+        #[cfg(test)]
+        let action = match action {
+            BridgeAction::TaskSecretProbe { topic } => BridgeAction::SetTopic { topic },
+            action => action,
+        };
+        let answered = match secret {
+            Some(request) => self
+                .task_surface_action(entity_id, agent_id, &action, Some(request))
+                .unwrap_or_else(|| Err("invalid MCP action request".into())),
+            None => self.on_agent_mcp_action(entity_id, agent_id, action),
+        };
         self.device_lifecycle_holds -= 1;
         if answered.is_err() {
             self.drop_turns_queued_since(queued_before);
@@ -891,7 +983,7 @@ impl AppState {
         if let Some(answered) = self.review_surface_action(entity_id, agent_id, &action) {
             return answered;
         }
-        if let Some(answered) = self.task_surface_action(entity_id, agent_id, &action) {
+        if let Some(answered) = self.task_surface_action(entity_id, agent_id, &action, None) {
             return answered;
         }
         if let Some(answered) = self.project_scoped_action(entity_id, agent_id, &action) {

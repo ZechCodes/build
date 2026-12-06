@@ -44,6 +44,51 @@ fn read(f: &Fixture, caller: &SecretCaller, id: &str) -> Result<SecretValue> {
     f.service.release(caller, id, "synthetic-request", || true)
 }
 #[test]
+fn effective_inventory_matches_private_get_for_project_and_sibling() {
+    use crate::store::secrets::inventory::InventoryQuery;
+
+    let (f, sibling) = setup();
+    let shared = f.secret(grant(), None);
+    let local = f.secret(
+        GrantScope::Project {
+            project_id: f.caller.project_id.clone(),
+        },
+        None,
+    );
+    for (caller, expected) in [
+        (&f.caller, &local.context.id),
+        (&sibling, &shared.context.id),
+    ] {
+        let request = serde_json::from_value::<InventoryQuery>(json!({
+            "mode": "agent",
+            "project_id": caller.project_id,
+            "owner_id": caller.owner_id,
+            "agent_id": caller.agent_id,
+            "conversation_id": caller.conversation_id,
+            "generation": caller.generation,
+            "include_environment": true,
+            "include_task_attachments": true,
+        }));
+        assert!(
+            request.is_ok(),
+            "inventory must accept the strict agent query"
+        );
+        let page = f.service.inventory_page(&request.unwrap(), None).unwrap();
+        assert_eq!(
+            page.secrets
+                .iter()
+                .map(|row| &row.secret_id)
+                .collect::<Vec<_>>(),
+            [expected],
+        );
+        assert_eq!(page.secrets[0].status, "available");
+        for id in [&local.context.id, &shared.context.id] {
+            assert_eq!(read(&f, caller, id).is_ok(), id == expected);
+        }
+    }
+}
+
+#[test]
 fn environment_scoped_secret_readable_across_projects() {
     let (f, sibling) = setup();
     let secret = f.secret(grant(), None);
@@ -204,7 +249,7 @@ mod audit {
         let params = AuditParams {
             scope: query(&sibling.project_id).scope,
             secret_id: secret.context.id,
-            after: 0,
+            after: Default::default(),
             limit: 100,
         };
         assert!(matches!(
@@ -439,7 +484,7 @@ fn project_revoke_and_audit_cannot_reach_an_environment_grant() {
     let mut audit = AuditParams {
         scope: scope.clone(),
         secret_id: shared.context.id.clone(),
-        after: 0,
+        after: Default::default(),
         limit: 100,
     };
     assert!(matches!(
@@ -530,7 +575,7 @@ fn legacy_secret_scopes_ignore_registry_and_membership_fences() {
     let audit = AuditParams {
         scope: old.scope.clone(),
         secret_id: local.context.id.clone(),
-        after: 0,
+        after: Default::default(),
         limit: 100,
     };
     assert!(f
@@ -602,7 +647,7 @@ fn archived_project_keeps_metadata_and_safety_revoke_but_not_release() {
     let audit = AuditParams {
         scope: q.scope.clone(),
         secret_id: local.context.id.clone(),
-        after: 0,
+        after: Default::default(),
         limit: 100,
     };
     assert!(f

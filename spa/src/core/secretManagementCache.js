@@ -229,13 +229,19 @@ export function createSecretManagementCache({
     };
   }
 
+  // Consumers choosing between coverages can wake on changes before reading a snapshot.
+  function watch(scope, listener) {
+    const stops = [subscribeCache(addressOf(scope), listener), subscribeCache(supportAddress, listener)];
+    return () => stops.forEach(stop => stop());
+  }
+
   function subscribe(scope, listener, options) {
     let listening = true;
     const publish = () => void read(scope, options).then(snapshot => {
       if (listening && current()) listener(snapshot);
     }).catch(() => {});
-    const stops = [subscribeCache(addressOf(scope), publish), subscribeCache(supportAddress, publish)];
-    return () => { listening = false; stops.forEach(stop => stop()); };
+    const stop = watch(scope, publish);
+    return () => { listening = false; stop(); };
   }
 
   function retireTracking(entry) {
@@ -259,7 +265,7 @@ export function createSecretManagementCache({
     for (const entry of tracked.values()) if (matchesHint[hint.scope](entry.scope, hint)) schedule(entry);
   });
   return Object.freeze({
-    read, refresh, acknowledge, track, subscribe, invalidate, rememberGreeting, readSupport: publishedSupport,
+    read, refresh, acknowledge, track, subscribe, watch, invalidate, rememberGreeting, readSupport: publishedSupport,
     refreshTracked() { for (const entry of tracked.values()) schedule(entry); },
     dispose() {
       disposed = true;

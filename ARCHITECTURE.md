@@ -1769,6 +1769,15 @@ Both outcomes emit a scoped metadata hint only when their transaction has
 committed a revision change. The HTTP and WebRTC edit facades are available
 through test registration.
 
+A scope move uses the same FULL writer to retire the original grant and
+activate one fresh ID with encrypted material bound to its new recipient.
+The receipt and two scoped audit facts commit with the cutover. Receipt
+replay rechecks destination authority before returning the successor. Task
+bindings keep the original terminal ID. An explicit chip removal uses the
+existing body hash and ordered reference preconditions and leaves the
+successor active. The writer captures the old and new audiences before
+commit and enqueues both invalidations after commit.
+
 Keeping the absolute expiry carries its process monotonic deadline through a
 same-ID edit or to a successor's new ID. Changing it uses the earlier of the
 observed and calibrated deadlines. Clock rollback refuses expiry changes.

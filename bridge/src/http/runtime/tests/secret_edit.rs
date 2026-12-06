@@ -1,5 +1,6 @@
 mod admission;
 mod atomic;
+mod rescope;
 
 use super::*;
 use crate::execution::session::{DeliveryError, Opening, ReplySink, VerifiedCaller};
@@ -128,6 +129,7 @@ impl EditWriter for Witness {
         Ok(EditReply::Accepted {
             revision: source.current.revision + 1,
             expires_at,
+            successor: None,
         })
     }
 

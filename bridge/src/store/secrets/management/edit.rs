@@ -1,4 +1,5 @@
 //! Exact source, archive and recipient predicates shared across both edit phases.
+pub(crate) mod move_grant;
 pub(crate) mod settlement;
 
 use super::super::{membership, records};

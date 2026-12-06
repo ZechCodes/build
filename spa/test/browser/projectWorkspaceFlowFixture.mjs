@@ -35,13 +35,19 @@ export async function mountProjectFlow(page, basePath, options = {}) {
     <div id="view-body"><nav id="dir-rail" aria-label="Project views"></nav><main id="root"></main>
     <aside id="agent-rail" aria-label="Agents"></aside></div><div id="console-region"></div></div></div>`,
   { basePath, styles: "#shell{--inbox-space:0px;height:100vh} #toolbar{padding:12px 20px} .project-terminal-screen{padding:16px;white-space:pre-wrap;font-size:13px}" });
-  await loadChatOverviewModules(page, basePath, projectFlowModules);
+  await loadChatOverviewModules(page, basePath, { ...projectFlowModules, ...options.modules });
   await page.evaluate(seedFlow, { supported: true, greeting: true, theme: "dark", ...options });
   await page.locator('[data-agent="project-pin"]').waitFor();
   await page.locator('[data-directory="code"]').waitFor();
 }
 
-async function seedFlow({ supported, greeting, theme }) {
+async function seedFlow({ supported, greeting, theme, accountId }) {
+  if (accountId) {
+    const identity = document.createElement("meta");
+    identity.name = "build-account-id";
+    identity.content = accountId;
+    document.head.append(identity);
+  }
   const { app, cache, feed, contexts, events, directory, scope, project, workspace, shell, merge,
     changesSupport, terminalSupport, filesSupport, roster, terminalRpc } = window.__layoutModules;
   document.documentElement.dataset.theme = theme;

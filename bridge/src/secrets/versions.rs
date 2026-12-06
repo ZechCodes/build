@@ -199,7 +199,7 @@ impl PreparedSecretVersion {
     pub fn publish<T>(self, commit: impl FnOnce(&Transaction<'_>, &str) -> Result<T>) -> Result<T> {
         self.publish_checked(
             |_, _| Ok(PublishGate::Proceed(())),
-            |tx, (), physical| commit(tx, physical),
+            |tx, (), prepared| commit(tx, &prepared.physical_id),
             || Ok(()),
         )
     }
@@ -207,7 +207,7 @@ impl PreparedSecretVersion {
     pub(super) fn publish_checked<T, E>(
         self,
         gate: impl FnOnce(&Transaction<'_>, &mut ClockState) -> Result<PublishGate<T, E>>,
-        commit: impl FnOnce(&Transaction<'_>, E, &str) -> Result<T>,
+        commit: impl FnOnce(&Transaction<'_>, E, &SelectedVersion) -> Result<T>,
         authorize: impl FnOnce() -> Result<()>,
     ) -> Result<T> {
         let vault = self.service.vault()?;
@@ -221,7 +221,7 @@ impl PreparedSecretVersion {
                     &self.version,
                     &self.source,
                     |tx| self.recheck_expiry(tx, &mut state, &mut deadline),
-                    |tx, physical| commit(tx, evidence, physical),
+                    |tx, prepared| commit(tx, evidence, prepared),
                 ),
             },
             |publication| matches!(publication, VersionPublication::Published(_)),

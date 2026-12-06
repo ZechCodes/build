@@ -278,6 +278,10 @@ it("claims the same pending operation across tabs before adapter entry and aband
       return { status: "abandoned", revision: 2 };
     }
     if (params.secret_id === "other") throw new Error("lost other reply");
+    if (params.expected_revision === 2) {
+      expect(params.operation_id).not.toBe(originalId);
+      throw new Error("lost next edit reply");
+    }
     originalId = params.operation_id;
     expect((await second.cache.read(project)).pending.held.operation_id).toBe(originalId);
     entered.resolve();
@@ -301,10 +305,14 @@ it("claims the same pending operation across tabs before adapter entry and aband
   const read = await second.cache.read(project);
   expect(Object.keys(read.pending)).toEqual(["other"]);
   expect(read.secrets[0]).toEqual({ ...left, revision: 2 });
+  expect(await reloaded.cache.applyEdit(project, read.secrets[0], editIntents)).toBe("pending");
+  const next = (await reloaded.cache.read(project)).pending.held.operation_id;
+  expect(next).not.toBe(originalId);
   original.resolve();
   await applying;
   expect((await first.cache.read(project)).secrets).toEqual(rows);
-  expect(Object.keys((await first.cache.read(project)).pending)).toEqual(["other"]);
+  expect(Object.keys((await first.cache.read(project)).pending).sort()).toEqual(["held", "other"]);
+  expect((await second.cache.read(project)).pending.held.operation_id).toBe(next);
 });
 
 it("recovers one accepted edit after commit and reply loss while a newer claim survives stale replies", async () => {
@@ -484,4 +492,26 @@ it("discards a sealed replacement if the greeting or key changes while sealing",
   resolve("discarded-test-envelope");
   expect(await downgrade).toBe("changed");
   expect(wire).toHaveBeenCalledTimes(1);
+});
+
+it("replaces a value in place while keeping the exact deadline and rejects a no-op", async () => {
+  const held = row("held", { expires_at: now() + 300 });
+  const call = vi.fn(async (method, params) => {
+    if (method === "secrets.inventory") return page(params, [held]);
+    expect(params).toMatchObject({ value_mode: "replace", expiry: { mode: "keep" },
+      destination: { mode: "keep" }, sealed_payload: "synthetic-replacement-envelope" });
+    return { status: "accepted", revision: 2, expires_at: held.expires_at };
+  });
+  const { cache } = await setup(call, {
+    deviceTransportPublicKey: () => "synthetic-paired-key", sealEdit: async () => "synthetic-replacement-envelope",
+  });
+  await cache.refresh(project);
+  const unchanged = { ...editIntents, expiry: { mode: "keep" } };
+  expect(await cache.applyEdit(project, held, unchanged)).toBe("invalid");
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(await cache.applyEdit(project, held, { ...unchanged, valueMode: "replace" },
+    { takeValue: () => "synthetic-replacement-input" })).toBe("accepted");
+  const snapshot = await cache.read(project);
+  expect(snapshot.secrets).toEqual([{ ...held, revision: 2 }]);
+  expect(snapshot.pending).toEqual({});
 });

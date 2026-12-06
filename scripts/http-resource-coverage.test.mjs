@@ -493,9 +493,9 @@ const sourceFingerprintParts = {
   "core/secretManagementSupport.js": ["eac2ffbc", "c7c50c15", "5d491126", "baf5bed3", "b10deb00", "d72ccd6c", "d231f7f4", "02e1ee07"],
   // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
   "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
-  "core/secretEditOperations.js": ["6fb2d9a7", "d8895e32", "a9517218", "14a9154d", "0dc6391e", "177384bf", "401a15f7", "2ee5517e"],
+  "core/secretEditOperations.js": ["32a6faa4", "28ab07db", "b49ea861", "05c57a26", "c0852127", "3d42d9dd", "1f282152", "3df41d7f"],
   "core/secretInventoryPanel.js": ["cea2ac91", "36efb38f", "0e58e302", "9eac7f09", "905fdf39", "929e2e1c", "562eb024", "d1bfb9a0"],
-  "core/secretManagementCache.js": ["69448001", "6b9ec95f", "8f583fb5", "da39e3b1", "9829b098", "7f7503c6", "7a185598", "3ce80c68"],
+  "core/secretManagementCache.js": ["d59b92b1", "24ecdf86", "14a58cd6", "e3d6b8e3", "335a5554", "3a292f05", "39d64ac1", "592c3f51"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],

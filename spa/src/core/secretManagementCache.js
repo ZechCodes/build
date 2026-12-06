@@ -155,16 +155,17 @@ export function createSecretManagementCache({
     const owns = ownsView(address, callerActive);
     if (!supportsManagementCoverage(await publishedSupport(), scope) || !owns()) return null;
     await expiry.watch(address);
-    const observed = await readCachedMany([supportAddress, address, pendingAddress]);
-    const [support, record] = observed;
-    if (!owns() || !record?.value || !supportsManagementCoverage(support?.value, scope)) return null;
-    const pending = observed[2]?.value || [];
-    if (!pending.length) return render(address, record.value, scope, pending);
-    const changed = await reconcileInventoryEdits(namespace, address, owns);
-    if (!changed) return owns() ? render(address, record.value, scope, pending) : null;
-    const [latestSupport, latest, claims] = await readCachedMany([supportAddress, address, pendingAddress]);
-    return owns() && latest?.value && supportsManagementCoverage(latestSupport?.value, scope)
-      ? render(address, latest.value, scope, claims?.value || []) : null;
+    const addresses = [supportAddress, address, pendingAddress];
+    let observed = await readCachedMany(addresses);
+    if (observed[2]?.value?.length && await reconcileInventoryEdits(namespace, address, owns)) {
+      observed = await readCachedMany(addresses);
+    }
+    return owns() ? renderObserved(address, scope, observed) : null;
+  }
+
+  function renderObserved(address, scope, [support, record, pending]) {
+    if (!record?.value || !supportsManagementCoverage(support?.value, scope)) return null;
+    return render(address, record.value, scope, pending?.value || []);
   }
 
   async function acknowledge(raw, { active: callerActive = () => true } = {}) {

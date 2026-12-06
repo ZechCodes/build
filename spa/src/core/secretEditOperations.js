@@ -7,21 +7,38 @@ const method = "secrets.edit";
 const definitive = new Set(["conflict", "invalid_params", "invalid_scope", "project_archived",
   "unauthorized", "forbidden", "unsupported_feature", "unknown_method"]);
 
+function targetFor(source, destination = {}) {
+  if (destination.mode === "keep") return null;
+  if (destination.mode !== "set") return undefined;
+  const target = editSelectorOf(destination.grant);
+  if (!target || target.scope === "task_attachments" || sameEditSource(source, target)) return undefined;
+  if (source.scope === "task_attachments" && target.scope === "project" && target.project_id === source.project_id) return undefined;
+  return target;
+}
+
+function expiryFor(row, { mode, expires_at } = {}) {
+  if (mode === "keep") return { mode };
+  if (mode === "none") return { mode: row.expires_at === null ? "keep" : mode };
+  if (mode !== "set" || !Number.isSafeInteger(expires_at) || expires_at <= 0) return null;
+  return expires_at === row.expires_at ? { mode: "keep" } : { mode, expires_at };
+}
+
 function normalizedIntents({ valueMode, expiry, destination }, row, source) {
-  const target = destination?.mode === "set" ? editSelectorOf(destination.grant) : null;
-  const sameGrant = sameEditSource(source, target)
-    || source.scope === "task_attachments" && target?.scope === "project" && target.project_id === source.project_id;
-  if (destination?.mode === "set" && (!target || sameGrant || target.scope === "task_attachments")) return null;
-  const deadline = expiry?.expires_at;
-  const changesExpiry = { set: Number.isSafeInteger(deadline) && deadline > 0 && deadline !== row.expires_at,
-    none: row.expires_at !== null };
-  const expiryMode = changesExpiry[expiry?.mode] === true ? expiry.mode : "keep";
-  if (valueMode !== "keep" && valueMode !== "replace") return null;
-  if (valueMode === "keep" && expiryMode === "keep" && !target) return null;
+  const target = targetFor(source, destination);
+  const deadline = expiryFor(row, expiry);
+  if (target === undefined || !deadline || !["keep", "replace"].includes(valueMode)) return null;
+  if (valueMode === "keep" && deadline.mode === "keep" && !target) return null;
   return {
     value_mode: valueMode,
     destination: target ? { mode: "set", grant: target } : { mode: "keep" },
-    expiry: expiryMode === "set" ? { mode: "set", expires_at: deadline } : { mode: expiryMode },
+    expiry: deadline,
+  };
+}
+
+function pendingClaim(scope, row, source, change) {
+  return {
+    operation_id: crypto.randomUUID(), secret_id: row.secret_id, expected_revision: row.revision,
+    source, coverage: inventoryScopeOf(scope), target: change.destination.grant ?? null,
   };
 }
 
@@ -47,6 +64,13 @@ export function createSecretEditOperations({
   deviceId, greeting, call, current, deviceTransportPublicKey, seal = sealSecretEdit,
   claimEdit, readClaim, settleEdit, refreshSource,
 }) {
+  async function rejected(error, params, claim, owns) {
+    if (!owns() || error?.uncertain !== false || !definitive.has(error.code)) return "pending";
+    if (params.mode === "edit_receipt") return "pending";
+    if (await settleEdit(claim, {}, owns)) refreshSource(claim);
+    return "refused";
+  }
+
   async function send(params, row, claim, owns) {
     const assertCurrent = () => {
       if (!owns()) throw new Error("Secret edit scope changed");
@@ -55,10 +79,7 @@ export function createSecretEditOperations({
     try {
       reply = await call("secrets.edit", params, { assertCurrent });
     } catch (error) {
-      if (!owns() || error?.uncertain !== false || !definitive.has(error.code)) return "pending";
-      if (params.mode === "edit_receipt") return "pending";
-      if (await settleEdit(claim, {}, owns)) refreshSource(claim);
-      return "refused";
+      return rejected(error, params, claim, owns);
     }
     const settlement = editSettlement(row, claim, reply);
     if (!settlement || !owns()) return "pending";
@@ -71,10 +92,7 @@ export function createSecretEditOperations({
     const source = editSourceOf(row);
     const change = source && normalizedIntents(intents, row, source);
     if (!change) return "invalid";
-    const claim = {
-      operation_id: crypto.randomUUID(), secret_id: row.secret_id, expected_revision: row.revision,
-      source, coverage: inventoryScopeOf(scope), target: change.destination.grant ?? null,
-    };
+    const claim = pendingClaim(scope, row, source, change);
     const { mode: _mode, ...identity } = receiptParams(claim);
     const context = { ...identity, device_id: deviceId, actor: "device_user", ...change };
     const opening = requestAuthority(greeting, context, () => current() && active());

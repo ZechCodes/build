@@ -4,6 +4,7 @@ import { fieldTraits } from "./fieldTraits.js";
 import { ICON_EYE, ICON_EYE_OFF } from "./icons.js";
 import { modalDialogHtml, openModal } from "./modal.js";
 import { secretTtlSeconds } from "./secretComposer.js";
+import { supportsManagementCoverage } from "./secretManagementSupport.js";
 import { esc } from "./text.js";
 import "../styles/secretEditDialog.css";
 
@@ -168,17 +169,20 @@ export function openSecretEditDialog({ row, overlay, active, apply, watchAudienc
     by("[data-secret-edit-cancel]").textContent = confirmation ? "Back" : "Cancel";
   }
 
+  function canEditLatest(latest, archived) {
+    return !archived && latest?.status === "available" && sameEditSource(source, editSourceOf(latest))
+      && supportsManagementCoverage(support, { mode: row.source.kind, include_task_attachments: row.source.kind === "task" });
+  }
+
   function checkSnapshot({ latest, cachedSupport, pendingEdit, serverNow, archived }) {
     support = cachedSupport;
     if (Number.isFinite(serverNow)) clock = { serverNow, received: performance.now() };
-    if (archived || !latest || !sameEditSource(source, editSourceOf(latest)) || latest.status !== "available"
-      || !support?.management || row.grant === "environment" && !support.environment
-      || row.source.kind === "task" && !support.taskAttachments) { close(); return; }
+    if (!canEditLatest(latest, archived)) { close(); return; }
     conflict = latest.revision !== row.revision;
-    pending = pendingEdit;
     if (conflict) warning(messages.changed);
-    else if (pending) warning("Edit pending in another tab.");
-    else if (!busy) warning("");
+    else if (pendingEdit && !busy) warning("Edit pending in another tab.");
+    else if (pending && !busy) warning("");
+    pending = pendingEdit;
     updateOptions();
     updateForm();
   }
@@ -211,6 +215,10 @@ export function openSecretEditDialog({ row, overlay, active, apply, watchAudienc
     if (grant && !confirmation) { confirm(intents); return; }
     const owns = () => !closed && active() && (!grant || targets().some(target => sameEditSource(grant, target.grant)));
     if (!owns()) { warning("The selected audience changed. Choose it again."); return; }
+    await dispatch(intents, owns);
+  }
+
+  async function dispatch(intents, owns) {
     busy = true;
     warning("");
     updateForm();

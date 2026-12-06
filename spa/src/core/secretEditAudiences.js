@@ -40,26 +40,36 @@ async function projectAgentChoices(deviceId, project, workspaces) {
     agentChoices(project, ownerOf(row), cached[index]?.value?.agents || row.agents || [])));
 }
 
+function currentGeneration(saved = {}, canonical = {}) {
+  const generation = saved.thread_id || canonical.thread_id;
+  if (saved.retired_thread_ids?.includes(generation)) return null;
+  if (canonical.thread_id && canonical.thread_id !== generation) return null;
+  return generation;
+}
+
 function agentAudience({ agent, ownerId, project, canonical }, saved) {
-  const generation = saved?.thread_id || canonical?.thread_id;
-  if (saved?.retired_thread_ids?.includes(generation)) return null;
-  if (canonical?.thread_id && canonical.thread_id !== generation) return null;
+  const generation = currentGeneration(saved, canonical);
   const grant = editSelectorOf({ scope: "agent", project_id: projectIdOf(project), owner_id: ownerId,
     agent_id: agent.id, conversation_id: conversationOf(agent), generation });
   return grant && { grant, label: `Agent · ${agent.name || agent.id} (${nameOf(project)})` };
 }
 
+function environmentAudience(row, project, environments, environmentName) {
+  const environmentId = row.source.environment_id || project?.environment_id;
+  const environment = environments.find(candidate => candidate.environment_id === environmentId);
+  const label = environment?.name || environmentName?.() || project?.environment_name;
+  return audience("environment", environmentId, label);
+}
+
 async function readAudiences(deviceId, row, project, environmentName) {
-  const [projects, workspaces, environments] = await readCachedMany(
-    ["projects", "workspaces", "environments"].map(kind => address(deviceId, kind)));
-  const candidates = scopedProjects(row.source, projects?.value || [], project);
+  const addresses = ["projects", "workspaces", "environments"].map(kind => address(deviceId, kind));
+  const [projects = [], workspaces = [], environments = []] = (await readCachedMany(addresses)).map(record => record?.value);
+  const candidates = scopedProjects(row.source, projects, project);
   const active = candidates.filter(candidate => !projectIsArchived(candidate));
-  const grouped = await Promise.all(active.map(candidate => projectAgentChoices(deviceId, candidate, workspaces?.value || [])));
+  const grouped = await Promise.all(active.map(candidate => projectAgentChoices(deviceId, candidate, workspaces)));
   const agents = grouped.flat();
   const threads = await readCachedMany(agents.map(({ agent, ownerId }) => address(deviceId, "thread", ownerId, conversationOf(agent))));
-  const environmentId = row.source.environment_id || candidates[0]?.environment_id;
-  const environment = environments?.value?.find(candidate => candidate.environment_id === environmentId);
-  const scopes = [audience("environment", environmentId, environment?.name || environmentName?.() || candidates[0]?.environment_name),
+  const scopes = [environmentAudience(row, candidates[0], environments, environmentName),
     ...active.map(candidate => audience("project", projectIdOf(candidate), nameOf(candidate)))];
   return [...scopes, ...agents.map((agent, index) => agentAudience(agent, threads[index]?.value))].filter(Boolean);
 }

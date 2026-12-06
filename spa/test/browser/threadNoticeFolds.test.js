@@ -77,6 +77,7 @@ async function seedThread(history = 0) {
     restart: () => append(taskAction(26, "moved", { to: "in_review" })),
     pair: () => append(post(23), post(24)),
     mixed: () => append(post(23), moved(24)),
+    fullAfterPost: () => append(post(23), ...Array.from({ length: 5 }, (_, index) => moved(24 + index))),
     catchUp: () => append(post(23), moved(24), post(25), post(26), moved(27)),
     shortPost: () => append(post(23)),
     longPost: () => append(tall(23)),
@@ -101,7 +102,7 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     await captureLayout(page, "notice-folds-390.png");
 
     const head = timeline.locator(".thread-activity-group-head");
-    const preview = timeline.locator(".thread-activity-run-preview > [data-sequence]");
+    const preview = timeline.locator(".thread-activity-run-preview > [data-sequence]:not([data-exiting])");
     const full = timeline.locator(".thread-activity-group-list > [data-sequence]");
     const sequences = (rows) => rows.evaluateAll((nodes) => nodes.map((row) => Number(row.dataset.sequence)));
 
@@ -137,11 +138,11 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 
-async function measureArrivals(page, firstArrival, lateArrival, { join = 70, prelude = null, trackRows = false } = {}) {
+async function measureArrivals(page, firstArrival, lateArrival, { join = 70, prelude = null, preludeTime = 45, trackRows = false, trackPreviews = false } = {}) {
   if (process.env.BUILD_LAYOUT_SCREENSHOTS && !trackRows) {
     await page.exposeFunction("captureNoticeFrame", (phase) => captureLayout(page, `${lateArrival || firstArrival}-${phase}.png`));
   }
-  return page.evaluate(async ({ firstArrival, lateArrival, join, prelude, trackRows }) => {
+  return page.evaluate(async ({ firstArrival, lateArrival, join, prelude, preludeTime, trackRows, trackPreviews }) => {
     const { MOTION_DURATION_MS: duration, MOTION_EASING: easing } = window.__layoutModules.motion;
     const scroller = document.querySelector("#rail-body");
     const run = scroller.querySelector(".thread-activity-run");
@@ -185,7 +186,10 @@ async function measureArrivals(page, firstArrival, lateArrival, { join = 70, pre
         if (style.opacity === "0" || style.visibility === "hidden") return null;
         const box = node.getBoundingClientRect();
         if (style.clipPath !== "none") top = Math.max(top, box.top + clipTop(node, box));
-        if (style.overflowY === "clip" || style.overflowY === "hidden") bottom = Math.min(bottom, box.bottom);
+        if (style.overflowY === "clip" || style.overflowY === "hidden") {
+          top = Math.max(top, box.top);
+          bottom = Math.min(bottom, box.bottom);
+        }
       }
       return bottom - top > 0.5 ? { top, bottom } : null;
     }
@@ -202,8 +206,24 @@ async function measureArrivals(page, firstArrival, lateArrival, { join = 70, pre
       return Object.fromEntries(entries.flatMap(([key, row]) => {
         const visible = visibleBounds(row, viewport);
         if (!visible) return [];
-        return [[key, { label: row.textContent.trim().slice(0, 70), y: row.getBoundingClientRect().top }]];
+        return [[key, {
+          label: row.textContent.trim().slice(0, 70), y: row.getBoundingClientRect().top,
+          opacity: Number(getComputedStyle(row).opacity),
+        }]];
       }));
+    }
+
+    function previewOverlap() {
+      const viewport = scroller.getBoundingClientRect();
+      let overlap = 0;
+      for (const slot of scroller.querySelectorAll(".thread-activity-run-preview")) {
+        const rows = [...slot.children].map((row) => visibleBounds(row, viewport)).filter(Boolean);
+        rows.sort((a, b) => a.top - b.top);
+        for (let index = 1; index < rows.length; index += 1) {
+          overlap = Math.max(overlap, Math.min(rows[index - 1].bottom, rows[index].bottom) - rows[index].top);
+        }
+      }
+      return overlap;
     }
 
     function sample() {
@@ -222,6 +242,7 @@ async function measureArrivals(page, firstArrival, lateArrival, { join = 70, pre
         overlap: Math.max(0, ...overlaps),
         bottomGap: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
         visible: trackRows ? visibleRows() : null,
+        previewOverlap: trackPreviews ? previewOverlap() : null,
       };
     }
 
@@ -240,7 +261,7 @@ async function measureArrivals(page, firstArrival, lateArrival, { join = 70, pre
     }
 
     const preludeAnimations = prelude ? await arrival(prelude) : [];
-    if (prelude) await step(preludeAnimations, [45]);
+    if (prelude) await step(preludeAnimations, [preludeTime]);
     const start = sample();
     const initial = await arrival(firstArrival, preludeAnimations);
     const times = Array.from({ length: 11 }, (_, index) => duration * index / 10);
@@ -253,7 +274,7 @@ async function measureArrivals(page, firstArrival, lateArrival, { join = 70, pre
     active.forEach(({ animation }) => { if (animation.playState !== "idle") animation.finish(); });
     await nextPaint();
     return { start, before, after, settled: sample() };
-  }, { firstArrival, lateArrival, join, prelude, trackRows });
+  }, { firstArrival, lateArrival, join, prelude, preludeTime, trackRows, trackPreviews });
 }
 
 function expectNoOverlap(frames) {
@@ -285,6 +306,48 @@ function expectVisibleRowsSteady(before, after) {
   });
   expect(jumps).toEqual([]);
 }
+
+function expectPreviewsDisjoint(frames) {
+  const overlaps = frames.map(({ previewOverlap }) => previewOverlap);
+  expect(Math.max(...overlaps), `overlap within previews across frames: ${overlaps.join(", ")}`).toBeLessThan(0.5);
+}
+
+it("slides the oldest row out and the newest row in without overlap on a full preview", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountNoticeThread(page, basePath, 16);
+    await page.locator(".thread-activity-run-preview > article").first().waitFor();
+    const { start, before } = await measureArrivals(page, "grow fold", null, { trackRows: true, trackPreviews: true });
+    expectPreviewsDisjoint(before);
+    expectVisibleRowsSteady(start, before[0]);
+    const oldest = Object.keys(start.visible).find((key) => key.endsWith("/33"));
+    expect(oldest).toBeDefined();
+    expect(before[1].visible[oldest].y).toBeLessThan(start.visible[oldest].y);
+    expect(before.at(-1).visible[oldest]).toBeUndefined();
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
+
+const fullPreviewJoins = [false, true].flatMap((revealing) => ["grow fold", "post"].flatMap((late) =>
+  [20, 30, 50, 100].map((join) => ({ revealing, late, join })),
+));
+
+it.each(fullPreviewJoins)("continues a full preview slide with $late at $join ms (revealing=$revealing)", async ({ revealing, late, join }) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountNoticeThread(page, basePath, 16);
+    await page.locator(".thread-activity-run-preview > article").first().waitFor();
+    const { start, before, after, settled } = await measureArrivals(page, "grow fold", late, {
+      join, prelude: revealing ? "fullAfterPost" : null, preludeTime: 65, trackRows: true, trackPreviews: true,
+    });
+    const prior = before.at(-1);
+    expectVisibleRowsSteady(prior, after[0]);
+    const previewRows = Object.entries(prior.visible).filter(([key]) => key.includes("/"));
+    expect(previewRows.length).toBeGreaterThan(0);
+    for (const [key, row] of previewRows) {
+      expect(after[0].visible[key].opacity, row.label).toBeCloseTo(row.opacity, 2);
+    }
+    expectPreviewsDisjoint([start, ...before, ...after, settled]);
+    expectNoOverlap([start, ...before, ...after, settled]);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
 
 it.each(joins)("keeps visible rows steady for $first then $late at $join ms on a 390px screen", async ({ first, late, join }) => {
   await withLayoutPage(async ({ page, basePath }) => {

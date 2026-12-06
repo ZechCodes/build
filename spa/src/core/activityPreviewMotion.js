@@ -1,6 +1,6 @@
 import { MOTION_DURATION_MS, MOTION_EASING, prefersReducedMotion } from "./motion.js";
 import { readerIsMoving } from "./paintKeepingPlace.js";
-import { patchList } from "./patchList.js";
+import { measurePreviewRows, paintPreviewRows, previewRowsAreSliding } from "./activityPreviewRows.js";
 
 const states = new WeakMap();
 const closingPreviews = new WeakMap();
@@ -39,21 +39,8 @@ function resizePreview(preview, state, before, height, motion) {
   observer?.observe(preview);
 }
 
-function animatePreviewRows(preview, offsets) {
-  return [...preview.children].flatMap((row) => {
-    const previous = offsets.get(row);
-    if (previous === undefined) return [row.animate([{ opacity: 0 }, { opacity: 1 }], timing)];
-    const moved = previous - row.offsetTop;
-    return moved ? [row.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], timing)] : [];
-  });
-}
-
 function keyInitialRows(preview, rows) {
   [...preview.children].forEach((row, index) => row.setAttribute("data-key", rows[index].key));
-}
-
-function paintRows(preview, rows) {
-  patchList(preview, rows, { keyOf: (row) => row.key, render: (row) => row.html });
 }
 
 function previewFrame(preview, wasPainted) {
@@ -62,18 +49,14 @@ function previewFrame(preview, wasPainted) {
 }
 
 function measurePreview(preview, previous) {
+  const before = previewFrame(preview, previous);
   return {
-    before: previewFrame(preview, previous),
-    offsets: new Map([...preview.children].map((row) => [row, row.offsetTop])),
+    before,
+    paintedRows: before.opacity > 0 ? measurePreviewRows(preview) : null,
   };
 }
 
-function cancelPreviewMoves(previous) {
-  previous?.resize?.animation.cancel();
-  previous?.rowMoves.forEach((animation) => animation.cancel());
-}
-
-function animatePreviewChange(preview, state, { before, offsets }, motion) {
+function animatePreviewChange(preview, state, before, motion) {
   const height = state.hasRows ? preview.getBoundingClientRect().height : 0;
   if (!state.hasRows) [...preview.children].forEach((row) => { row.inert = true; });
   if (Math.abs(parseFloat(before.height) - height) > 0.5) {
@@ -81,7 +64,6 @@ function animatePreviewChange(preview, state, { before, offsets }, motion) {
   } else if (!state.hasRows) {
     preview.replaceChildren();
   }
-  if (state.hasRows && before.opacity > 0) state.rowMoves.push(...animatePreviewRows(preview, offsets));
 }
 
 function previewCanAnimate(preview, previous, opened, motion) {
@@ -92,12 +74,20 @@ function previewCanAnimate(preview, previous, opened, motion) {
 function fadeHeadLabel(preview, state) {
   const selector = state.hasRows ? ".thread-activity-label" : ".thread-activity-preview";
   const label = preview.parentElement.querySelector(`.thread-activity-group-head ${selector}`);
-  state.rowMoves.push(label.animate([{ opacity: 0 }, { opacity: Number(getComputedStyle(label).opacity) }], timing));
+  state.label = label.animate([{ opacity: 0 }, { opacity: Number(getComputedStyle(label).opacity) }], timing);
 }
 
-function previewMatches(previous, signature, opened, motion) {
+function previewMatches(preview, previous, signature, opened, motion) {
   return previous?.signature === signature && previous.opened === opened
-    && (motion || (!previous.resize && !previous.rowMoves.length));
+    && (motion || (!previous.resize && !previous.label && !previewRowsAreSliding(preview)));
+}
+
+function updatePreview(preview, rows, state, previous, measured, motion) {
+  if (!previous) keyInitialRows(preview, rows);
+  else paintPreviewRows(preview, state.hasRows || !measured ? rows : null, measured?.paintedRows);
+  if (!measured) return;
+  animatePreviewChange(preview, state, measured.before, motion);
+  if (previous && previous.hasRows !== state.hasRows) fadeHeadLabel(preview, state);
 }
 
 /** Keep the closing rows in the reconciler's preview slot until their
@@ -105,19 +95,15 @@ function previewMatches(previous, signature, opened, motion) {
 export function paintActivityPreview(preview, rows, opened, motion) {
   const previous = states.get(preview);
   const signature = rows.map((row) => row.html).join("");
-  if (previewMatches(previous, signature, opened, motion)) return;
+  if (previewMatches(preview, previous, signature, opened, motion)) return;
 
   const measured = previewCanAnimate(preview, previous, opened, motion) ? measurePreview(preview, previous) : null;
-  const state = { hasRows: rows.length > 0, opened, signature, resize: null, rowMoves: [] };
+  const state = { hasRows: rows.length > 0, opened, signature, resize: null, label: null };
   states.set(preview, state);
-  cancelPreviewMoves(previous);
+  previous?.resize?.animation.cancel();
+  previous?.label?.cancel();
 
-  if (!previous) keyInitialRows(preview, rows);
-  else if (state.hasRows || !measured) paintRows(preview, rows);
-  if (measured) {
-    animatePreviewChange(preview, state, measured, motion);
-    if (previous && previous.hasRows !== state.hasRows) fadeHeadLabel(preview, state);
-  }
+  updatePreview(preview, rows, state, previous, measured, motion);
 }
 
 // While height is animated, scroll anchoring would otherwise shift the

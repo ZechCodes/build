@@ -635,6 +635,10 @@ impl AgentSession for AdkSession {
         })
     }
 
+    fn may_report_after_exit(&self) -> bool {
+        true
+    }
+
     /// Test-only: age the quiet clock — see the PTY's counterpart. The windows
     /// it feeds are minutes long, and a suite that waited them out in real time
     /// would be unrunnable.

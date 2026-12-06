@@ -130,6 +130,9 @@ impl AgentSession for PolicySession {
     fn activity(&self) -> Option<broadcast::Receiver<ActivityReport>> {
         self.inner.activity()
     }
+    fn may_report_after_exit(&self) -> bool {
+        self.inner.may_report_after_exit()
+    }
     fn surfaces(&self) -> Option<AgentSurfaces> {
         self.inner.surfaces()
     }

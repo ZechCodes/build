@@ -9,7 +9,6 @@ use std::time::Instant;
 use serde_json::Value;
 
 use crate::harness::{AgentSession, AgentStatus, SessionOutput};
-use crate::models::AgentProvider;
 use crate::reaper::Retirement;
 use crate::screen::{ScreenHandle, ScreenIdentity, TerminalHandle};
 use crate::thread::SessionInstance;
@@ -963,18 +962,7 @@ impl SessionRegistry {
         let tab = self.tabs.get(key)?;
         let status = tab.session.status();
         if let AgentStatus::Ended { code } = status {
-            // Claude can report a refused turn at stdout EOF. Let the
-            // activity pump handle that report before the crash fallback.
-            if tab.live
-                && tab.session_instance.is_some()
-                && matches!(
-                    tab.role,
-                    TabRole::Agent {
-                        provider: AgentProvider::ClaudeAdk,
-                        ..
-                    }
-                )
-            {
+            if tab.live && tab.session_instance.is_some() && tab.session.may_report_after_exit() {
                 return Some(IdleObservation::Active);
             }
             return Some(IdleObservation::Idle {

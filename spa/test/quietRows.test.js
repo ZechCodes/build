@@ -69,7 +69,7 @@ describe("the class every quiet row carries", () => {
   const KINDS = [
     { name: "a notice about a task", items: [notice(41)], selector: ".thread-task-line.thread-notice" },
     { name: "an action line", items: [action(42)], selector: ".thread-task-line.thread-action" },
-    { name: "a folded run of tool calls", items: [toolCall(43)], selector: ".thread-activity-group" },
+    { name: "a folded run of tool calls", items: [toolCall(43)], selector: ".thread-activity-run" },
     { name: "a tool call", items: [toolCall(44), toolCall(45)], selector: ".thread-activity" },
   ];
 
@@ -115,7 +115,7 @@ function rules() {
  *  SUBJECT is one of these is a rule about a quiet row's box. */
 const ROW_CLASSES = [
   "thread-task-line", "thread-task-notice", "thread-task-action",
-  "thread-activity", "thread-activity-head", "thread-activity-group", "thread-activity-group-head",
+  "thread-activity", "thread-activity-head", "thread-activity-run", "thread-activity-group", "thread-activity-group-head",
 ];
 
 /** The classes the last compound of `selector` names — what the rule is about,

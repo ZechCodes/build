@@ -12,6 +12,8 @@
 
 import { EVENT_META } from "./threadEvents.js";
 
+export const ACTIVITY_PREVIEW_ROWS = 5;
+
 /// The first line of a summary, which is what a row's head shows.
 ///
 /// A row that says only "Agent called a tool" is a row nobody can scan; what
@@ -85,7 +87,7 @@ export function runDigestToFetch(digests, runKey, heldItems = [], runThrough = 0
 
 /// Sequence gaps can be update counters, so completeness follows the census,
 /// not adjacency. Duplicate copies and non-activity rows prove nothing.
-function heldRunComplete(digest, items) {
+export function heldRunComplete(digest, items) {
   if (!Number.isFinite(digest.rows) || digest.rows <= 0) return false;
   const sequences = new Set(items
     .filter((item) => item.type === "event" && EVENT_META[item.data?.event]?.activity)
@@ -95,13 +97,13 @@ function heldRunComplete(digest, items) {
     && sequences.size >= digest.rows;
 }
 
-const sequenceOf = (activity) => (Number.isFinite(activity.sequence) ? activity.sequence : null);
+const sequenceOf = (activity) => (Number.isFinite(activity.sequence) ? activity.sequence : NaN);
 
 /// The span of the conversation a run in hand covers, or nothing for a run
 /// rendered without sequences (the tests, and the initial-message row): with no
 /// sequences there is nothing a digest could be matched against.
 function heldSpan(activities) {
-  const sequences = activities.map(sequenceOf).filter((sequence) => sequence !== null);
+  const sequences = activities.map(sequenceOf).filter(Number.isFinite);
   if (!sequences.length) return null;
   return { oldest: Math.min(...sequences), newest: Math.max(...sequences) };
 }
@@ -115,15 +117,6 @@ function digestsOver(digests, span) {
     (digest) => digest.from_sequence <= span.newest && digest.through_sequence >= span.oldest,
   );
 }
-
-const newestCovered = (covering) =>
-  covering.reduce((newest, digest) => Math.max(newest, digest.through_sequence ?? -Infinity), -Infinity);
-
-const arrivedAfterTheDigest = (rows, coveredThrough) =>
-  rows.filter((row) => {
-    const sequence = sequenceOf(row);
-    return sequence === null || sequence > coveredThrough;
-  });
 
 /// How many rows a digest counted. A bridge from before the rows census sends
 /// only the calls, and that number is the nearest it has to the truth.
@@ -176,10 +169,9 @@ function headOf(call, latest) {
 /// line, mark, time and glyph.
 ///
 /// The count is every row of the run — calls, thoughts, narration, background
-/// tasks — summed over every digest the run reaches, plus the rows held newer
-/// than the newest of them. A row's rows are the ones it STANDS for: a call
-/// that spawned a subagent folds that subagent's rows under it, so one row a
-/// reader can see may be four the run holds.
+/// tasks — summed over every digest the run reaches, plus the held rows
+/// outside those digests. A call that spawned a subagent also stands for
+/// its child's rows.
 ///
 /// A run no digest reaches — one written entirely after the page, or a
 /// conversation shipped whole — counts the rows in hand. The line is the newest
@@ -190,7 +182,7 @@ export function activityRunSummary(digests, runEntries) {
   const rows = activities.flatMap((activity) => activity.rows || []);
   const covering = digestsOver(digests || [], heldSpan([...activities, ...rows]));
   const counted = covering.reduce((total, digest) => total + rowsCountedBy(digest), 0);
-  const count = counted + arrivedAfterTheDigest(rows, newestCovered(covering)).length;
+  const count = counted + rows.filter((row) => !digestCovering(covering, sequenceOf(row))).length;
   const call = newestCall(newestHeldCall(toolCalls), digestLastCall(covering));
   return { count, ...headOf(call, activities.at(-1)) };
 }

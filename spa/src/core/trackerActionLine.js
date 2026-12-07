@@ -76,6 +76,10 @@ function actionParts(action, reading) {
     ...(ACTION_DETAILS[word]?.(action, reading) ?? [])];
 }
 
+const actionPartsText = (parts) => parts.map(({ text }) => text).filter(Boolean).join(" ");
+
+export const taskActionLineText = (action, reading) => actionPartsText(actionParts(action, reading));
+
 const partHtml = ({ kind, text, hover }) =>
   `<span class="thread-task-${kind}"${hover ? ` title="${esc(hover)}"` : ""}>${esc(text)}</span>`;
 
@@ -95,7 +99,7 @@ export function taskActionLineHtml(action, { place = null, agentLabels = {}, pro
   // opens. Hover carries the full line and title, where length costs nothing.
   const parts = actionParts(action, { agentLabels, projectName });
   const said = parts.map(partHtml).join(" ");
-  const lineText = parts.map(({ text }) => text).filter(Boolean).join(" ");
+  const lineText = actionPartsText(parts);
   // A creation already names the task title in its line.
   const title = actionWord(action.action) === "created" ? "" : action.title;
   const hover = ` title="${esc([lineText, title].filter(Boolean).join(" — "))}"`;

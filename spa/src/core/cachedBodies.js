@@ -143,7 +143,7 @@ export function createCachedBodies({
   /** Fill from the local cache every key that has never been looked up there,
    *  and answer the ones it could. A key looked up once is never looked up
    *  again: the record is this session's own write after that. */
-  async function hydrate(keys) {
+  async function hydrate(keys, notify = true) {
     const fresh = keys.filter((key) => !consulted.has(key));
     fresh.forEach(watch);
     const stored = await Promise.all(fresh.map(storedRecord));
@@ -153,7 +153,7 @@ export function createCachedBodies({
       consulted.add(key);
       if (!takeRecord(key, stored[index])) return;
       filled.push(key);
-      onChange(key);
+      if (notify) onChange(key);
     });
     return filled;
   }
@@ -336,6 +336,7 @@ export function createCachedBodies({
     read: (key) => held.get(String(key)),
     has: (key) => held.has(String(key)),
     ensure,
+    hydrate,
     forget,
     more,
     dispose: () => {

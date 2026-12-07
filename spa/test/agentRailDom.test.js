@@ -4560,9 +4560,11 @@ describe("the count on a folded run of activity", () => {
     });
   };
 
+  const mountCountedRun = () => mount({}, () => waitForRailPaint(() => expect(foldCount()).toBe("1000")));
+
   it("shows what the bridge counted rather than the rows the page shipped", async () => {
     conversationOf(bigRun());
-    await mount();
+    await mountCountedRun();
 
     expect(foldCount()).toBe("1000");
     expect(railBody().querySelector(".thread-activity-preview").textContent).toBe("Bash(cargo test)");
@@ -4570,7 +4572,7 @@ describe("the count on a folded run of activity", () => {
 
   it("keeps the count through the repaints a poll and a feed snapshot make", async () => {
     conversationOf(bigRun());
-    await mount();
+    await mountCountedRun();
 
     await pushFeed({ items: [], projects: [] });
     expect(foldCount()).toBe("1000");
@@ -4578,7 +4580,7 @@ describe("the count on a folded run of activity", () => {
 
   it("takes in the digest of the run an older page reaches back to", async () => {
     conversationOf(bigRun());
-    await mount();
+    await mountCountedRun();
 
     railBody().dispatchEvent(new Event("scroll"));
     await flush();
@@ -6682,6 +6684,10 @@ describe("a run of activity in the rail", () => {
   const runHead = () => railHost().querySelector(".thread-activity-group-head");
   const runBox = () => railHost().querySelector("details.thread-activity-group");
   const runRows = () => [...railHost().querySelectorAll(".thread-activity-group-list > .thread-activity")];
+  const mountSparseTail = async () => {
+    await mount({}, () => waitForRailPaint(() => expect(runHead()).not.toBeNull()));
+    await vi.waitFor(() => expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]));
+  };
 
   const answering = (activityPage) => {
     bridge.call.mockImplementation(async (method, params) => {
@@ -6751,13 +6757,13 @@ describe("a run of activity in the rail", () => {
       { from_sequence: 2, through_sequence: 100, rows: 99, tool_calls: 99 },
     ]);
     payload.run.thread.thread_last_sequence = 101;
-    answering({ items: Array.from({ length: 99 }, (_, index) => toolCall(index + 2, `Read ${index + 2}.js`)), has_more: false });
-    await mount();
+    answering({ items: [], has_more: false });
+    await mountSparseTail();
     runHead().click();
     expect(runBox().querySelector(".throbber")).toBeNull();
     await flush();
     expect(runRows().map((row) => row.dataset.sequence)).toEqual(["2", "100"]);
-    expect(callsTo("thread.activity")).toEqual([]);
+    expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]);
     const address = { deviceId: "dev-1", entityId: "run-3", kind: "thread", sub: "ag-1" };
     const cached = (await readCached(address)).value;
     await writeCached(address, { ...cached, deliveredSequence: 102, items: [
@@ -6766,7 +6772,7 @@ describe("a run of activity in the rail", () => {
     ] });
     await vi.waitFor(() => expect(runBox().querySelector('[data-sequence="100"] .thread-activity-outcome').dataset.outcome).toBe("ok"));
     await vi.waitFor(() => expect(runBox().textContent).toContain("Tool finished"));
-    expect(callsTo("thread.activity")).toEqual([]);
+    expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]);
   });
 
   it("offers an inline retry when opening a newest-only run fails", async () => {
@@ -6795,14 +6801,14 @@ describe("a run of activity in the rail", () => {
     payload = conversation([said(1, "Start"), toolCall(51, "Read newest.js")], [
       { from_sequence: 10, through_sequence: 51, rows: 40, tool_calls: 40 },
     ]);
-    await mount();
+    await mountSparseTail();
     runHead().click();
     await flush();
     expect(runRows().map((row) => row.dataset.sequence)).toEqual(["51"]);
     await pushRailThreadItems("run-3", "ag-1", [toolCall(52, "Read live.js")]);
     await flush();
     expect(runRows().map((row) => row.dataset.sequence)).toEqual(["51", "52"]);
-    expect(callsTo("thread.activity")).toEqual([]);
+    expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]);
     expect(runBox().querySelector(".throbber")).toBeNull();
   });
 
@@ -6911,18 +6917,18 @@ describe("a run of activity in the rail", () => {
   // The tail run is the one still being written, and a record is kept until the
   // entity is evicted — so freezing a live run into one would hide every call it
   // grew afterwards. The window is where the tail's rows land instead.
-  it("never asks for the run that reaches the end of the conversation", async () => {
+  it("bounds reads for the run at the end of the conversation to its preview", async () => {
     payload = conversation([said(1, "Have a look."), toolCall(50, "Read y.js"), toolCall(51, "Read z.js")], [
       { from_sequence: 10, through_sequence: 51, tool_calls: 40, rows: 40, last_tool_call: null },
     ]);
     answering({ items: [toolCall(10, "Read a.js")], oldest_sequence: 10, has_more: false });
-    await mount();
+    await mountSparseTail();
 
     runHead().click();
     await flush();
 
-    expect(callsTo("thread.activity")).toEqual([]);
-    expect(runRows().map((row) => row.dataset.sequence)).toEqual(["50", "51"]);
+    expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]);
+    expect(runRows().map((row) => row.dataset.sequence)).toEqual(["10", "50", "51"]);
   });
 
   // The digest that says how far a run reaches is cut on a PAGED answer, and no
@@ -6930,12 +6936,12 @@ describe("a run of activity in the rail", () => {
   // moves on every delta. So one tool call landing on the live tail run leaves
   // the digest behind the end of the conversation, and the digest alone would
   // then call a run that is still being written historical.
-  it("never asks for a tail run one delta has grown past its digest", async () => {
+  it("bounds reads for a tail run that has grown past its digest", async () => {
     payload = conversation([said(1, "Have a look."), toolCall(50, "Read y.js"), toolCall(51, "Read z.js")], [
       { from_sequence: 10, through_sequence: 51, tool_calls: 40, rows: 40, last_tool_call: null },
     ]);
     answering({ items: [toolCall(10, "Read a.js")], oldest_sequence: 10, has_more: false });
-    await mount();
+    await mountSparseTail();
 
     await pushRailThreadItems("run-3", "ag-1", [toolCall(52, "Read q.js")]);
     await flush();
@@ -6943,11 +6949,11 @@ describe("a run of activity in the rail", () => {
     runHead().click();
     await flush();
 
-    expect(callsTo("thread.activity")).toEqual([]);
+    expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]);
     expect(
       await readCached({ deviceId: "dev-1", entityId: "run-3", kind: ACTIVITY_RECORD_KIND, sub: "ag-1:10" }),
     ).toBeUndefined();
-    expect(runRows().map((row) => row.dataset.sequence)).toEqual(["50", "51", "52"]);
+    expect(runRows().map((row) => row.dataset.sequence)).toEqual(["10", "50", "51", "52"]);
   });
 
   // What to fetch is decided over the digests the TIMELINE was painted from,
@@ -7669,7 +7675,7 @@ describe("a deep link to a call another run reaches across", () => {
     await pressSurface();
 
     expect(notifyError).not.toHaveBeenCalled();
-    expect(railHost().querySelector('.thread-items > [data-key="1"][open] [data-sequence="100"]')).not.toBeNull();
+    expect(railHost().querySelector('.thread-items > [data-key="1"] > details[open] [data-sequence="100"]')).not.toBeNull();
   });
 
   it("opens the run that owns a call, not an older drawn run whose span covers it", async () => {
@@ -7679,8 +7685,8 @@ describe("a deep link to a call another run reaches across", () => {
     await pressSurface();
 
     expect(notifyError).not.toHaveBeenCalled();
-    expect(railHost().querySelector('.thread-items > [data-key="90"][open] [data-sequence="110"]')).not.toBeNull();
-    expect(railHost().querySelector('.thread-items > [data-key="1"]').open).toBe(false);
+    expect(railHost().querySelector('.thread-items > [data-key="90"] > details[open] [data-sequence="110"]')).not.toBeNull();
+    expect(railHost().querySelector('.thread-items > [data-key="1"] > details').open).toBe(false);
   });
 
   it("opens no run for a call the window never held, whatever drawn run's span covers it", async () => {
@@ -7689,7 +7695,7 @@ describe("a deep link to a call another run reaches across", () => {
 
     await pressSurface();
 
-    expect(railHost().querySelector('.thread-items > [data-key="90"]').open).toBe(false);
+    expect(railHost().querySelector('.thread-items > [data-key="90"] > details').open).toBe(false);
     expect(notifyError).toHaveBeenCalledWith("That call is not in the loaded conversation", expect.any(String));
   });
 });
@@ -7796,7 +7802,7 @@ describe("review158 independent ownership cases", () => {
     await press();
     // Reaching the owner reads the conversation's cache record: wait for the
     // opened run to hold the call, not a count of turns.
-    await waitForRailPaint(() => expect(railHost().querySelector('[data-key="1"][open] [data-sequence="120"]')).not.toBeNull());
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-key="1"] > details[open] [data-sequence="120"]')).not.toBeNull());
     expect(notifyError).not.toHaveBeenCalled();
   });
 
@@ -7805,7 +7811,7 @@ describe("review158 independent ownership cases", () => {
     await mount();
     await press();
     expect(notifyError).not.toHaveBeenCalled();
-    expect(railHost().querySelector('[data-key="1"][open] [data-sequence="2"]')).not.toBeNull();
+    expect(railHost().querySelector('[data-key="1"] > details[open] [data-sequence="2"]')).not.toBeNull();
   });
 
   it("reveals a hidden cut run then fetches its omitted prefix", async () => {
@@ -7817,7 +7823,7 @@ describe("review158 independent ownership cases", () => {
     await press();
     // Opening this run reads another cache record after the bridge replies.
     // Wait for that observable result, rather than a fixed number of turns.
-    await waitForRailPaint(() => expect(railHost().querySelector('[data-key="50"][open] [data-sequence="12"]')).not.toBeNull());
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-key="50"] > details[open] [data-sequence="12"]')).not.toBeNull());
     expect(notifyError).not.toHaveBeenCalled();
   });
 });

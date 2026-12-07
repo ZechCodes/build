@@ -367,7 +367,7 @@ const sourceFingerprintParts = {
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   "connection.js": ["068018c3", "40fafa4d", "1f83f266", "21ea4c26", "0a1cf34e", "e9810441", "c43e5b6f", "773d2ff9"],
-  "core/activityRuns.js": ["2bd80d81", "ad2ddde9", "da2fc194", "95b7b7ba", "4d0a86f4", "29a52906", "009b6fc5", "5221d710"],
+  "core/activityRuns.js": ["e6eff878", "6b26ec27", "447afe28", "5599af30", "3ccc8cc9", "e3c83fb8", "07def5b8", "b0851981"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
   "core/agentModes.js": ["5764f59d", "200944fd", "e1fb485f", "a1b58c05", "633b7f0f", "f9b7cbcd", "4e62b9db", "31bcb3a8"],
@@ -377,7 +377,7 @@ const sourceFingerprintParts = {
   // #1111: consume the settings secret intent after the initial stand; RPC dispatch unchanged.
   // #1111: skip environment-secret observation without a metadata service; RPC dispatch unchanged.
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
-  "core/agentRail.js": ["6d9f0d45", "3141d8b9", "46eb0c66", "0fb940c3", "ee67eaa3", "a9f299f8", "8b8d5c31", "057a40ab"],
+  "core/agentRail.js": ["25f5eac5", "64a64326", "37ab0baa", "c2e718e7", "c9d23a88", "f2b27e63", "0b6351ec", "00ef1c96"],
   "core/agentRailContext.js": ["e175542d", "376171c6", "e04b61df", "847af2cf", "a3a2c56e", "8fbeb913", "9593b4cb", "50809f5c"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],

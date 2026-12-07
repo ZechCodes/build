@@ -77,7 +77,9 @@ function paintConversation({ longSlug, longWorkspace }) {
   const place = { projectId: "proj-1", deviceId: "device-1", projectName: "Build" };
   // A poll that resolved the same conversation paints it again from scratch.
   window.__repaintConversation = () =>
-    paintThreadEntries(scroller, timelineEntries(items, "Claude", "narrow-chat", [], { place }), { place });
+    paintThreadEntries(scroller, timelineEntries(items, "Claude", "narrow-chat", [], {
+      place, openRuns: new Set(["3", "9", "11"]),
+    }), { place });
   window.__repaintConversation();
 }
 

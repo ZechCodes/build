@@ -137,8 +137,9 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
   const port = server.httpServer.address().port;
   const basePath = server.config.base;
   async function withPage(check, { width = 1180, height = 840, deviceScaleFactor = 1, hasTouch = false, ignoreHTTPSErrors = false } = {}) {
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor, hasTouch, ignoreHTTPSErrors });
-    if (bundle) bundleEntries.set(page, bundle.entries);
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor, hasTouch, ignoreHTTPSErrors });
+    const page = await context.newPage();
+    if (bundle) bundleEntries.set(context, bundle.entries);
     try {
       // Serve real Vite-transformed modules through the driver, without an HTTP
       // proxy or retained APIResponse bodies. Host network notifications can
@@ -221,10 +222,11 @@ export async function captureLayout(page, name) {
 /** Load production ES modules in the browser itself. Vitest rewrites dynamic
  * import expressions in test callbacks, so page.evaluate must read these from
  * window rather than importing within its serialized callback. */
-export async function loadBrowserModules(page, modules, basePath = "/app/static/", { timeoutMs = 15_000 } = {}) {
+export async function loadBrowserModules(target, modules, basePath = "/app/static/", { timeoutMs = 15_000 } = {}) {
+  const page = target.page?.() ?? target;
   const names = Object.keys(modules);
   const paths = Object.values(modules);
-  const entries = bundleEntries.get(page);
+  const entries = bundleEntries.get(page.context());
   const entry = entries?.get(JSON.stringify(paths));
   if (entries && !entry) throw new Error(`Layout fixture has no bundle entry for ${paths.join(", ")}`);
   const imports = entry
@@ -242,16 +244,16 @@ export async function loadBrowserModules(page, modules, basePath = "/app/static/
   page.on("response", badResponse);
   try {
     // A preceding load must not satisfy readiness for this module set.
-    await page.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
-    await page.addScriptTag({ type: "module", content: `
+    await target.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
+    await target.addScriptTag({ type: "module", content: `
       ${imports}
         .then((loaded) => { window.__layoutModules = Object.fromEntries(${JSON.stringify(names)}.map((name, index) => [name, loaded[index]])); })
         .catch((error) => { window.__layoutModuleError = String(error); });
     ` });
     // A full renderer graph needs its own bound, independent of field/action
     // timeouts when several browser suites compile modules on the same host.
-    await page.waitForFunction(() => window.__layoutModules || window.__layoutModuleError, null, { timeout: timeoutMs });
-    const error = await page.evaluate(() => window.__layoutModuleError);
+    await target.waitForFunction(() => window.__layoutModules || window.__layoutModuleError, null, { timeout: timeoutMs });
+    const error = await target.evaluate(() => window.__layoutModuleError);
     if (error) throw new Error(`${error}; network: ${(await Promise.all(failures)).join(" | ") || "no failed requests"}`);
   } finally {
     page.off("requestfailed", requestFailed);

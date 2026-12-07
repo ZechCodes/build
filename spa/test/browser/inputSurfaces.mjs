@@ -26,6 +26,7 @@ export const INPUT_SOURCES = {
   "core/inbox.js": "reroute",
   "core/projectChangesDrafts.js": "saved source draft",
   "core/scopedCompactionEditor.js": "device settings / project settings / workspace settings",
+  "core/secretEditDialog.js": "secret edit",
   "core/taskBodyEditor.js": "task body and comment",
   "core/taskComposer.js": "task composer",
   "core/taskReviewFeedback.js": "review feedback",
@@ -88,6 +89,7 @@ export const INPUT_RADIO_SOURCES = {
 };
 
 export const INPUT_SURFACES = [
+  { name: "secret edit", selectSurface: "secret edit", selectors: ["#secret-edit-value", "#secret-edit-seconds"] },
   { name: "device settings", selectSurface: "device settings", selectors: ['input[name="model"]', "#workspaceidlehours", "#device-bridge-url"] },
   { name: "task controls", selectSurface: "task controls", selectors: ["#task-labels", "[data-waiting-search]", "#task-subtask-title", "#assign-workspace", "#capture-branch", "#capture-answer", "#create-work-input"] },
   { name: "new environment", selectSurface: "new environment", selectors: ["#create-environment-label", "#create-folder-value-0", "#create-folder-label-0", "#create-folder-branch-0", "#create-folder-label-1", "#create-folder-branch-1"] },
@@ -284,6 +286,10 @@ async function mountExtraSurface(page, basePath, name, theme) {
 
 async function openInputVariant(page, name) {
   const variants = {
+    "secret edit": async () => {
+      await page.selectOption("#secret-edit-value-mode", "replace");
+      await page.selectOption("#secret-edit-expiry", "custom");
+    },
     "workspace folder": () => page.selectOption("#wsdiradd", "path"),
     "workspace remote": () => page.selectOption("#wsdiradd", "remote"),
     "project remote": () => page.locator("#psaddremote").click(),

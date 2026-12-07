@@ -74,7 +74,7 @@ function isSameGrant(left, right) {
     && left.source.project_id === right.source.project_id && left.source.environment_id === right.source.environment_id;
 }
 
-const actionControl = "button[data-secret-audit], button[data-secret-audit-more], button[data-secret-revoke], button[data-secret-copy], button[data-secret-edit]";
+const actionControl = "button[data-secret-audit], button[data-secret-audit-more], button[data-secret-revoke], button[data-secret-copy], button[data-secret-edit], button[data-secret-edit-recover]";
 
 /** The inventory owns metadata and keyed rows. An editor can be mounted by
  * its caller in the supplied overlay with the exact management row and trigger. */
@@ -91,7 +91,51 @@ export function mountSecretInventory(host, {
   const revokeAttempts = new Map();
   const rows = () => state?.snapshot?.secrets || [];
   const rowFor = id => rows().find(row => row.secret_id === id);
+  const heldEdit = id => Object.hasOwn(state?.snapshot?.pending || {}, id) && state.snapshot.pending[id];
   const visibleEdit = () => Boolean(onEdit && !archived());
+  const savedCoverage = () => ({ ...state.coverage, ...state.snapshot?.coverage });
+  let editor, editing, recovering;
+
+  function reconcileEditor() {
+    editor?.checkSnapshot?.({ latest: rowFor(editing), cachedSupport: state.support,
+      pendingEdit: heldEdit(editing), serverNow: state.snapshot?.serverNow, archived: archived() });
+  }
+
+  function openEditor(row, trigger) {
+    if (!visibleEdit() || row.status !== "available" || heldEdit(row.secret_id)) return;
+    editor?.close?.();
+    const coverage = savedCoverage();
+    editing = row.secret_id;
+    editor = onEdit({
+      row, overlay, trigger, active, agentName, coverage,
+      onClose() {
+        editor = null;
+        if (!active()) return;
+        const focus = trigger.isConnected ? trigger
+          : [...host.querySelectorAll("[data-secret-audit]")].find(button => button.dataset.secretAudit === row.secret_id);
+        focus?.focus({ preventScroll: true });
+      },
+    });
+    reconcileEditor();
+  }
+
+  async function recoverEdit(row) {
+    if (recovering || !heldEdit(row.secret_id)) return;
+    recovering = row.secret_id;
+    paint();
+    try {
+      const outcome = await cache.recoverEdit(savedCoverage(), row, { active });
+      if (outcome === "accepted") notice = "Edit saved.";
+      if (outcome === "abandoned") notice = "The previous edit was abandoned. You can edit again.";
+      if (outcome === "outcome_unavailable") notice = "The earlier outcome is unavailable. Refreshing the grant.";
+      if (outcome === "pending" || outcome === "unavailable") warning = "The edit is still pending. Check again to recover the result.";
+    } catch {
+      warning = "The edit is still pending. Check again to recover the result.";
+    } finally {
+      recovering = null;
+      paint();
+    }
+  }
 
   const restoreActionFocus = (trigger, id) => {
     const fallback = [...host.querySelectorAll("[data-secret-audit]")].find(button => button.dataset.secretAudit === id);
@@ -101,10 +145,11 @@ export function mountSecretInventory(host, {
 
   function paint() {
     if (!active() || !state) return;
+    reconcileEditor();
     if (scope.mode === "environment" && !state.coverage) { retain(""); return; }
     const focused = host.ownerDocument.activeElement;
     const focusedRow = focused?.closest("[data-secret-row]");
-    const options = { ...filters, deviceId: context.deviceId, agentName, canEdit: visibleEdit(), revoking, audit: audit.view(rows()) };
+    const options = { ...filters, deviceId: context.deviceId, agentName, canEdit: visibleEdit(), pending: state.snapshot?.pending, recovering, revoking, audit: audit.view(rows()) };
     retain(`<section class="secret-inventory" aria-label="Secret inventory">${controls()}
       ${accessNotice(state, scope)}${state.coverage ? inventoryRowsHtml(state.snapshot, options) : ""}
       <div role="status">${esc(notice)}</div><div role="alert" class="adderr">${esc(warning)}</div>
@@ -176,7 +221,8 @@ export function mountSecretInventory(host, {
       notice = copied ? "Secret ID copied." : "The secret ID could not be copied.";
       paint();
     },
-    edit: (row, trigger) => { if (visibleEdit() && row.status === "available") onEdit({ row, trigger, overlay }); },
+    edit: openEditor,
+    "edit-recover": recoverEdit,
   };
 
   function click(event) {
@@ -208,6 +254,7 @@ export function mountSecretInventory(host, {
     repaint: paint,
     dispose() {
       lifetime.abort();
+      editor?.close?.();
       stop();
       audit.clear();
     },

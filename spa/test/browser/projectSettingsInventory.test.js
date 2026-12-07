@@ -38,9 +38,9 @@ const shared = cachedRow("sec_shared", "SHARED_CONFIG", {
 });
 const filler = Array.from({ length: 10 }, (_, index) => cachedRow(`sec_filler_${index}`, `CONFIG_${index}`));
 
-async function openInventory(page, basePath, secrets) {
+async function openInventory(page, basePath, secrets, archived = true) {
   await mountProjectFlow(page, basePath, { greeting: false, accountId: namespace.accountId, modules: inventoryModules });
-  await page.evaluate(async ({ namespace, projectScope, environmentScope, secrets, shared }) => {
+  await page.evaluate(async ({ namespace, projectScope, environmentScope, secrets, shared, archived }) => {
     const { app, cache, inventory } = window.__layoutModules;
     const { deviceId, accountId } = namespace;
     const inventoryAddress = scope => inventory.managementInventoryAddress(deviceId, accountId, scope);
@@ -50,7 +50,7 @@ async function openInventory(page, basePath, secrets) {
     await cache.writeCached(inventory.inventoryAddress(namespace, "secret-management-support"), {
       management: true, environment: true, taskAttachments: true,
     });
-    const project = { ...window.__flowDevices[deviceId].record, environment_id: "env", archived_at: "2026-11-30" };
+    const project = { ...window.__flowDevices[deviceId].record, environment_id: "env", archived_at: archived ? "2026-11-30" : null };
     await cache.writeCached({ deviceId, entityId: "p", kind: "project-settings" }, project);
     await cache.writeCached({ deviceId, entityId: "", kind: "environments" },
       [{ environment_id: "env", name: "Build environment", home_path: "/fixture/code" }]);
@@ -61,7 +61,7 @@ async function openInventory(page, basePath, secrets) {
     app.App.gated = false;
     app.initRouter();
     app.render();
-  }, { namespace, projectScope, environmentScope, secrets, shared });
+  }, { namespace, projectScope, environmentScope, secrets, shared, archived });
 }
 
 async function greetForActions(page, entries) {
@@ -75,9 +75,10 @@ async function greetForActions(page, entries) {
           ...greeting.capabilities, "secrets.attachments", "secrets.sealedUpload", "secrets.metadataEvents",
           "secrets.create", "secrets.list", "secrets.revoke", "secrets.audit", "secrets.management",
           "secrets.inventory", "secrets.edit", "secrets.environmentScope", "tasks.secretAttachments", "tasks.secretDetail",
-        ] };
+        ].filter(feature => !window.omitEditCapability || feature !== "secrets.edit") };
       }
       if (method === "project.list" || method === "secrets.inventory") return new Promise(() => {});
+      if (method === "secrets.edit" && window.inventoryEdit) return window.inventoryEdit(params);
       if (method === "secrets.revoke") {
         window.inventoryCalls.push({ deviceId, method, params });
         const entry = entries.find(row => row.secret_id === params.secret_id);
@@ -316,5 +317,182 @@ it("keeps the environment sheet open across a cache write missing the environmen
     });
     await expect.poll(() => name.inputValue({ timeout: 1000 })).toBe("Updated environment");
     expect(await name.isVisible()).toBe(true);
+  });
+}, 30_000);
+
+it("keeps the revealed edit input and selection outside the retained inventory and wipes it on navigation", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openInventory(page, basePath, [agentGrant, userGrant], false);
+    await greetForActions(page, []);
+    const edit = row(page, agentGrant.secret_id).getByRole("button", { name: "Edit", exact: true });
+    await expect.poll(() => edit.count()).toBe(1);
+    await edit.click();
+    const dialog = page.locator("[data-settings-overlay]").getByRole("dialog");
+    await dialog.getByLabel("Value", { exact: true }).selectOption("replace");
+    const input = dialog.getByLabel("New value", { exact: true });
+    await input.fill("synthetic-edit-input");
+    await dialog.getByRole("button", { name: "Show new value" }).click();
+    await input.evaluate(node => {
+      node.setSelectionRange(1, 6, "backward");
+      window.editInput = node;
+    });
+    await page.evaluate(({ scope, rows }) => window.writeInventory(scope, rows), {
+      scope: projectScope, rows: [agentGrant, { ...userGrant, name: "AAA_REORDERED" }],
+    });
+    await page.getByText("AAA_REORDERED").waitFor();
+    expect(await input.evaluate(node => ({
+      held: node === window.editInput, focused: node === document.activeElement,
+      outside: !node.closest("[data-settings-frame]"), type: node.type, value: node.value,
+      selection: [node.selectionStart, node.selectionEnd, node.selectionDirection],
+    }))).toEqual({ held: true, focused: true, outside: true, type: "text", value: "synthetic-edit-input",
+      selection: [1, 6, "backward"] });
+    await page.evaluate(() => { window.location.hash = "#/device/flow-device/project/p/settings/general"; });
+    await dialog.waitFor({ state: "detached" });
+    expect(await page.evaluate(() => [window.editInput.value, window.editInput.type])).toEqual(["", "password"]);
+  });
+}, 30_000);
+
+it("confirms a task grant move and wipes a replacement when management support is downgraded", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openInventory(page, basePath, [agentGrant], false);
+    await greetForActions(page, []);
+    await page.evaluate(() => {
+      window.inventoryEdit = async params => {
+        window.savedEdit = params;
+        return { status: "accepted", revision: 2, expires_at: null,
+          successor: { secret_id: "sec_00000000-0000-4000-8000-000000000129", revision: 1, expires_at: null } };
+      };
+    });
+    const edit = row(page, agentGrant.secret_id).getByRole("button", { name: "Edit", exact: true });
+    const dialog = page.locator("[data-settings-overlay]").getByRole("dialog");
+    await edit.click();
+    await dialog.getByLabel("Audience").selectOption({ label: "Environment · Build environment" });
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await dialog.getByText("Confirm audience change").waitFor();
+    await dialog.getByText(/Environment · Build environment gains access/).waitFor();
+    await dialog.getByText(/The task keeps the revoked attachment/).waitFor();
+    expect(await page.evaluate(() => window.savedEdit)).toBeUndefined();
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await dialog.getByLabel("Value", { exact: true }).selectOption("replace");
+    const input = dialog.getByLabel("New value", { exact: true });
+    await input.fill("synthetic-downgrade-edit-input");
+    await dialog.getByRole("button", { name: "Show new value" }).click();
+    await input.evaluate(node => { window.downgradeInput = node; });
+    await page.evaluate(async () => { window.omitEditCapability = true; await window.__flowGreet(); });
+    await dialog.waitFor({ state: "detached" });
+    expect(await page.evaluate(() => [window.downgradeInput.value, window.downgradeInput.type, window.savedEdit]))
+      .toEqual(["", "password", undefined]);
+
+    await page.evaluate(async () => { window.omitEditCapability = false; await window.__flowGreet(); });
+    await edit.click();
+    await dialog.getByLabel("Audience").selectOption({ label: "Environment · Build environment" });
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await dialog.getByRole("button", { name: "Confirm move" }).click();
+    await row(page, agentGrant.secret_id).getByText("Revoked", { exact: true }).waitFor();
+    expect(await page.evaluate(() => window.savedEdit)).toEqual({
+      mode: "apply", device_id: namespace.deviceId, actor: "device_user", source: { scope: "task_attachments", project_id: "p" },
+      secret_id: agentGrant.secret_id, operation_id: expect.any(String), expected_revision: 1,
+      value_mode: "keep", expiry: { mode: "keep" }, destination: { mode: "set", grant: { scope: "environment", environment_id: "env" } },
+    });
+  });
+}, 30_000);
+
+it("blocks a duplicate submit in another browser tab and recovers the reloaded marker through archive", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const available = { ...userGrant, expires_at: 1800007200 };
+    await openInventory(page, basePath, [available], false);
+    await greetForActions(page, []);
+    const other = await page.context().newPage();
+    await other.goto(new URL(`${basePath}src/styles.css`, page.url()).href);
+    await openInventory(other, basePath, [available], false);
+    await greetForActions(other, []);
+    const grant = tab => row(tab, available.secret_id);
+    const dialog = tab => tab.locator("[data-settings-overlay]").getByRole("dialog");
+    await Promise.all([page, other].map(tab => grant(tab).getByRole("button", { name: "Edit", exact: true }).click()));
+    await Promise.all([page, other].map(tab => dialog(tab).getByLabel("Expiry", { exact: true }).selectOption("none")));
+    await page.evaluate(() => {
+      window.inventoryEdit = params => {
+        window.beginEdit = params;
+        return new Promise((_resolve, reject) => { window.loseEdit = reject; });
+      };
+    });
+    await dialog(page).getByRole("button", { name: "Save changes" }).click();
+    await page.waitForFunction(() => window.beginEdit);
+    await expect.poll(() => dialog(other).getByRole("button", { name: "Save changes" }).isDisabled()).toBe(true);
+    await page.evaluate(() => window.loseEdit(Object.assign(new Error("synthetic reply loss"), { uncertain: true })));
+    await dialog(page).waitFor({ state: "detached" });
+
+    await other.reload();
+    await openInventory(other, basePath, [available], true);
+    await greetForActions(other, []);
+    await grant(other).getByText("Edit pending", { exact: true }).waitFor();
+    expect(await grant(other).getByRole("button", { name: "Edit", exact: true }).count()).toBe(0);
+    await other.evaluate(() => {
+      window.inventoryEdit = async params => {
+        window.recoveredEdit = params;
+        return { status: "abandoned", revision: 2 };
+      };
+    });
+    await grant(other).getByRole("button", { name: "Check edit result" }).click();
+    await grant(other).getByText("Edit pending", { exact: true }).waitFor({ state: "detached" });
+    const application = await page.evaluate(() => window.beginEdit);
+    expect(await other.evaluate(() => window.recoveredEdit)).toEqual({
+      mode: "edit_receipt", source: application.source, secret_id: available.secret_id,
+      operation_id: application.operation_id, expected_revision: 1,
+    });
+    await expect.poll(() => grant(page).getByText("Edit pending", { exact: true }).count()).toBe(0);
+    await other.close();
+  });
+}, 50_000);
+
+it.each(["WebRTC", "HTTP"])("keeps the refusal alert after the pending snapshot settles on %s", async transport => {
+  await session.withPage(async ({ page, basePath }) => {
+    const available = { ...userGrant, expires_at: 1800007200 };
+    await openInventory(page, basePath, [available], false);
+    await greetForActions(page, []);
+    await page.evaluate(transport => {
+      window.inventoryEdit = () => new Promise((_resolve, reject) => {
+        window.refuseEdit = () => reject(Object.assign(new Error("secret_conflict"), {
+          bridgeRefusal: true, error_code: "conflict", retryable: false, details: {},
+          ...(transport === "HTTP" ? { uncertain: false } : {}),
+        }));
+      });
+    }, transport);
+    const grant = row(page, available.secret_id);
+    const edit = page.locator("[data-settings-overlay]").getByRole("dialog");
+    await grant.getByRole("button", { name: "Edit", exact: true }).click();
+    await edit.getByLabel("Expiry", { exact: true }).selectOption("none");
+    await edit.getByRole("button", { name: "Save changes" }).click();
+    await grant.getByText("Edit pending", { exact: true }).waitFor({ state: "attached" });
+    await page.evaluate(() => window.refuseEdit());
+    await expect.poll(() => grant.getByText("Edit pending", { exact: true }).count()).toBe(0);
+    await expect.poll(() => edit.getByRole("button", { name: "Save changes" }).isEnabled()).toBe(true);
+    expect(await edit.getByRole("alert").textContent()).toBe("The device refused the edit. Check the current grant and try again.");
+  });
+}, 30_000);
+
+it.each(["cancel", "navigate"])("settles an accepted edit after the editor is closed by %s", async action => {
+  await session.withPage(async ({ page, basePath }) => {
+    const available = { ...userGrant, expires_at: 1800007200 };
+    await openInventory(page, basePath, [available], false);
+    await greetForActions(page, []);
+    await page.evaluate(() => {
+      window.inventoryEdit = () => new Promise(resolve => {
+        window.acceptEdit = () => resolve({ status: "accepted", revision: 2, expires_at: null });
+      });
+    });
+    const grant = row(page, available.secret_id);
+    const edit = page.locator("[data-settings-overlay]").getByRole("dialog");
+    await grant.getByRole("button", { name: "Edit", exact: true }).click();
+    await edit.getByLabel("Expiry", { exact: true }).selectOption("none");
+    await edit.getByRole("button", { name: "Save changes" }).click();
+    await page.waitForFunction(() => window.acceptEdit);
+    if (action === "cancel") await edit.getByRole("button", { name: "Cancel" }).click();
+    else await page.evaluate(() => { window.location.hash = "#/device/flow-device/project/p/settings/general"; });
+    await edit.waitFor({ state: "detached" });
+    await page.evaluate(() => window.acceptEdit());
+    if (action === "navigate") await page.evaluate(() => { window.location.hash = "#/device/flow-device/project/p/settings/secrets"; });
+    await expect.poll(() => grant.getByText("No expiry", { exact: true }).count()).toBe(1);
+    expect(await grant.getByText("Edit pending", { exact: true }).count()).toBe(0);
   });
 }, 30_000);

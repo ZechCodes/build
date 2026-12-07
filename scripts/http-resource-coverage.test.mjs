@@ -307,6 +307,16 @@ const metadataUses = {
 // Staged consumers remain real methods. Exclude only an audited occurrence
 // until its bridge wire/HTTP owner lands; mapped methods must retire the entry.
 const stagedConsumerExclusions = {
+  "core/secretEditOperations.js": [
+    {
+      use: ["secrets.edit","const method = [\"secrets.edit\"] ; const definitive","62a2920a1a6f8f2ce0cf3a0d3aed388ffd7fb5fa36e6d1008e821b5604c924f0"],
+      reason: "#1336 checks the exact management capability before the edit or receipt call. #1338 owns the public HTTP resource.",
+    },
+    {
+      use: ["secrets.edit","await call ( [\"secrets.edit\"] , params ,","1275bd888cb28762f6a95453d7b2ff1d2c4416dadd0bdee4e8e61e00841d8c92"],
+      reason: "#1336 routes negotiated apply and writer-backed receipt recovery through the same consumer. #1338 owns the public HTTP resource.",
+    },
+  ],
   "core/secretManagementCache.js": [{
     use: ["secrets.inventory","await call ( [\"secrets.inventory\"] , query ,","4059e810ba8d9b276b7eb8b00783cd1bbd4dcb593807e437e3c248bc962f66f9"],
     reason: "#1333 reads this only with negotiated management support. The settings wire-registration card owns the public HTTP resource.",
@@ -346,7 +356,7 @@ const sourceFingerprintParts = {
   "core/archivedProjectView.js": ["3752fb0a", "1bd74b83", "477027f9", "0caa3694", "75e564ba", "74d7a7f2", "668502e2", "c6f97911"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
-  "sheets/environmentSettings.js": ["25fc9e6b", "ca5b611b", "f8616784", "7d1cd1b4", "9aba49b1", "60c1f218", "d45f1d13", "38e08f70"],
+  "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
   "sheets/projectGeneral.js": ["5671150f", "5f75094d", "5a588139", "b8302eac", "293c778e", "c1dae8ec", "a2f3fdd0", "ec2d0d40"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
@@ -411,7 +421,7 @@ const sourceFingerprintParts = {
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["e0315950", "7d2a3968", "e50d5ebd", "761d0bf9", "fc203959", "26fb005f", "b2cab5d1", "90223ebd"],
+  "core/deviceContexts.js": ["c5c7b4d2", "cd8036d7", "1ce1a2c7", "841d7a2f", "6d7a752a", "c3ef7d49", "cdb7d4b6", "ca7c9025"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
   "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
@@ -430,7 +440,7 @@ const sourceFingerprintParts = {
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
-  "core/httpSession.js": ["91b0047d", "ab581eab", "aca12264", "8564dc81", "5763394b", "8c4d0018", "46cc6855", "6b2a45c2"],
+  "core/httpSession.js": ["fd8533fd", "918c5f2a", "3a0a64e3", "3e90ec5a", "0e0c8f3d", "ae1f30e2", "5b48acbd", "ac8fe4ef"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   "core/inboxCaptures.js": ["48a7f5fb", "b2132a83", "5901fb31", "4fb0c5ae", "97005297", "2d0b9db6", "be2c3e6d", "1271b663"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
@@ -483,8 +493,9 @@ const sourceFingerprintParts = {
   "core/secretManagementSupport.js": ["eac2ffbc", "c7c50c15", "5d491126", "baf5bed3", "b10deb00", "d72ccd6c", "d231f7f4", "02e1ee07"],
   // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
   "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
-  "core/secretInventoryPanel.js": ["c52cf9a4", "5926cdc0", "cd55c675", "5edecb4e", "7491c327", "5a530709", "9a54c329", "5fa1e2b6"],
-  "core/secretManagementCache.js": ["258e8a9a", "3c5752b3", "f2b966e4", "4cf8c900", "60c86d42", "33bd153c", "5d353e6d", "41ce90d5"],
+  "core/secretEditOperations.js": ["0b0393f5", "e9af2a37", "4eb92888", "3627b612", "baf930c5", "2d97cad4", "1a5ecca4", "970f50e7"],
+  "core/secretInventoryPanel.js": ["1fda66b0", "c063acc2", "eff66152", "70e0b641", "9d9ecb38", "79cf55b7", "25f77965", "b539ff06"],
+  "core/secretManagementCache.js": ["ead41caa", "f1cea7f8", "be3283d1", "c91b856f", "de8e08ac", "7dbcf25a", "57095f9a", "258a5652"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],

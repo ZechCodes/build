@@ -1,6 +1,6 @@
-export const MOTION_DURATION_MS = 180;
-export const MOTION_BEAT_MS = 40;
-export const MOTION_EASING = "cubic-bezier(0.2, 0, 0, 1)";
+import { MOTION_DURATION_MS, MOTION_BEAT_MS, MOTION_EASING, prefersReducedMotion } from "./motionSettings.js";
+
+export { MOTION_DURATION_MS, MOTION_BEAT_MS, MOTION_EASING, prefersReducedMotion };
 
 const REVEAL = "reveal";
 const HIDE = "hide";
@@ -15,13 +15,6 @@ const rowResizeAnimations = new WeakMap();
 let queue = Promise.resolve();
 let moving = 0;
 const waitingForStillness = [];
-
-export function prefersReducedMotion() {
-  const match = globalThis.matchMedia;
-  if (typeof match !== "function") return false;
-  const query = match("(prefers-reduced-motion: reduce)");
-  return !!(query && query.matches);
-}
 
 export function motionSettled() {
   if (moving === 0) return Promise.resolve();

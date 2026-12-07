@@ -1,4 +1,4 @@
-import { MOTION_DURATION_MS, MOTION_EASING, prefersReducedMotion } from "./motion.js";
+import { MOTION_DURATION_MS, MOTION_EASING, prefersReducedMotion } from "./motionSettings.js";
 import { readerIsMoving } from "./paintKeepingPlace.js";
 import { measurePreviewRows, paintPreviewRows, previewRowsAreSliding } from "./activityPreviewRows.js";
 

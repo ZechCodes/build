@@ -1,4 +1,4 @@
-import { MOTION_DURATION_MS, MOTION_EASING } from "./motion.js";
+import { MOTION_DURATION_MS, MOTION_EASING } from "./motionSettings.js";
 import { patchList } from "./patchList.js";
 
 const slides = new WeakMap();

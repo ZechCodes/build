@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { markdownHtml } from "../src/core/markdown.js";
 
@@ -122,31 +123,42 @@ describe("overviewHtml workspace summary", () => {
   const entry = (id, state) => ({ agent: { id, name: id, watched: true,
     unread_count: state.unread_count, unread_reason: state.unread_reason }, state: { ...state, id },
     source: { slot: "current" }, workspaceId: "ws-1", section: "workspace", sectionName: "Workspace one" });
-  const summary = (rows) => overviewHtml(rows, { showProjectAgents: false, scope: { kind: "project" },
-    workspaces: [{ workspaceId: "ws-1", name: "Workspace one" }], tasks: [] })
-    .split('aria-label="Workspace one"')[1].split("</div>")[0];
+  const summary = (rows) => {
+    const template = document.createElement("template");
+    template.innerHTML = overviewHtml(rows, { showProjectAgents: false, scope: { kind: "project" },
+      workspaces: [{ workspaceId: "ws-1", name: "Workspace one" }], tasks: [] });
+    return template.content.querySelector('[aria-label="Workspace one"] .rail-overview-sum');
+  };
 
   it("pulses while an agent works, even when that agent also has an unread message", () => {
-    const rows = overviewRows([entry("busy", { working: true, unread_count: 1, unread_reason: "agent_message" })], [{ items: [] }]);
+    const rows = overviewRows([entry("busy", { working: true, turn_open: true, unread_count: 1, unread_reason: "agent_message" })], [{ items: [] }]);
     expect(rows[0].state).toBe("working");
-    expect(summary(rows)).toContain('class="rail-overview-live" title="1 working" role="img" aria-label="1 working"');
-    expect(summary(rows)).toContain('title="1 unread">1<');
-    expect(summary(rows)).not.toContain("rail-overview-idle");
+    const heading = summary(rows);
+    const dot = heading.querySelector('.rail-overview-live[role="img"]');
+    expect(dot.getAttribute("data-work-mode")).toBe("own");
+    expect(dot.title).toBe("1 working");
+    expect(dot.getAttribute("aria-label")).toBe("1 working");
+    expect(heading.querySelector('[title="1 unread"]').textContent).toBe("1");
+    expect(heading.querySelector(".rail-overview-idle")).toBeNull();
   });
 
   // #192: the dot is a fixed slot, so it is drawn idle when nothing works and
   // the pill and the + hold their columns from heading to heading.
   it("draws the working dot idle, and says so, for a quiet workspace", () => {
     const rows = overviewRows([entry("quiet", { unread_count: 1, unread_reason: "agent_message" })], [{ items: [] }]);
-    expect(summary(rows)).not.toContain("rail-overview-live");
-    expect(summary(rows)).toContain('class="rail-overview-idle" title="Nothing working" role="img" aria-label="Nothing working"');
-    expect(summary(rows)).toContain('title="1 unread">1<');
-    expect(summary(rows).indexOf('title="1 unread"')).toBeLessThan(summary(rows).indexOf("rail-overview-idle"));
+    const heading = summary(rows);
+    expect(heading.querySelector(".rail-overview-live")).toBeNull();
+    const dot = heading.querySelector('.rail-overview-idle[role="img"]');
+    expect(dot.getAttribute("data-work-mode")).toBe("");
+    expect(dot.title).toBe("Nothing working");
+    expect(dot.getAttribute("aria-label")).toBe("Nothing working");
+    const unread = heading.querySelector('[title="1 unread"]');
+    expect(unread.textContent).toBe("1");
+    expect(dot.previousElementSibling).toBe(unread);
   });
 
   it("puts the idle dot after the No agents word on an empty workspace", () => {
-    const html = summary(overviewRows([], []));
-    expect(html.indexOf("rail-overview-none")).toBeLessThan(html.indexOf("rail-overview-idle"));
-    expect(html).toContain("rail-overview-idle");
+    const heading = summary(overviewRows([], []));
+    expect(heading.querySelector(".rail-overview-none + .rail-overview-idle")).not.toBeNull();
   });
 });

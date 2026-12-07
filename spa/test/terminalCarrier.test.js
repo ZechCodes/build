@@ -8,6 +8,8 @@
 
 import { transportEpoch } from "./transportEpoch.js";
 import { describe, it, expect, vi } from "vitest";
+import { bindCarrier, DC_BUFFERED_HIGH, openCarrier } from "../src/core/carrier.js";
+import { attachUserTerminal } from "../src/terminal/userAttachment.js";
 import { TerminalSocket } from "../src/terminal/session.js";
 
 const fakeTransport = {
@@ -71,6 +73,35 @@ function fakeCarrier({ deafTo = [], sendFails = null } = {}) {
   return carrier;
 }
 
+class TerminalDataChannel extends EventTarget {
+  readyState = "open";
+  bufferedAmount = 0;
+  sent = [];
+
+  send(text) {
+    const request = JSON.parse(text).payload;
+    this.sent.push(request);
+    const result = { snapshot: "", cursor: 7, term_id: request.params.term_id };
+    queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", {
+      data: JSON.stringify({ frame_type: "data", payload: { id: request.id, ok: true, result } }),
+    })));
+  }
+
+  close() {
+    this.readyState = "closed";
+    this.dispatchEvent(new Event("close"));
+  }
+}
+
+function boundTerminalChannel() {
+  const channel = new TerminalDataChannel();
+  const carrier = bindCarrier(openCarrier({ channel }), {
+    encode: (payload, frame_type) => ({ payload, frame_type }),
+    decode: frame => frame,
+  });
+  return { channel, carrier };
+}
+
 /** A socket on one session, with the statuses its panes were shown. */
 function standing(session = terminalSession("sess-1")) {
   const socket = new TerminalSocket({ transport: fakeTransport });
@@ -109,6 +140,43 @@ describe("a terminal socket on the wire it was handed", () => {
     expect(carrier.calls("term.input")).toHaveLength(0);
     expect(statuses).toEqual(["connecting", "connected", "disconnected", "connected"]);
     socket.close();
+  });
+
+  it.each([
+    { event: "the channel closes", replaceSession: false },
+    { event: "the terminal session is replaced", replaceSession: true },
+  ])("recovers a terminal attach held before handoff when $event", async ({ replaceSession }) => {
+    const { socket } = standing();
+    const old = boundTerminalChannel();
+    const next = boundTerminalChannel();
+    const readBackpressure = vi.fn(() => DC_BUFFERED_HIGH + 1);
+    Object.defineProperty(old.channel, "bufferedAmount", { get: readBackpressure });
+    old.carrier.onClose(() => socket.peer(null));
+    const onRegistered = vi.fn();
+
+    try {
+      await socket.peer(old.carrier);
+      const attach = attachUserTerminal(socket, "term-1", { project_id: "p" }, { onRegistered });
+      attach.catch(() => {});
+      await vi.waitFor(() => expect(readBackpressure).toHaveBeenCalled());
+      expect(old.channel.sent).toEqual([]);
+
+      if (replaceSession) await socket.adoptTerminalSession(terminalSession("sess-2"));
+      else old.channel.close();
+      await tick();
+      await socket.peer(next.carrier);
+
+      await expect(attach).resolves.toMatchObject({ cursor: 7, term_id: "term-1" });
+      expect(onRegistered).toHaveBeenCalledTimes(2);
+      expect(next.channel.sent).toEqual([
+        { method: "term.attach", id: expect.any(String), params: { term_id: "term-1", project_id: "p", cols: 80, rows: 24 } },
+      ]);
+      expect(old.channel.sent).toEqual([]);
+    } finally {
+      socket.close();
+      old.channel.close();
+      next.channel.close();
+    }
   });
 
   it("applies the wire's pushes to the screen they name", async () => {

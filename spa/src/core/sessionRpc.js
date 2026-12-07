@@ -117,11 +117,23 @@ function deliveryError(reason, uncertain = true) {
   return error;
 }
 
+function unsentDeliveryError(reason) {
+  if (!(reason instanceof Error)) return deliveryError(reason, false);
+  // Preserve the error class and fields without mutating the shared reason
+  // or invoking a subclass constructor with unknown arguments.
+  const copy = reason instanceof DOMException ? new DOMException(reason.message, reason.name) : new Error();
+  Object.setPrototypeOf(copy, Object.getPrototypeOf(reason));
+  return Object.defineProperties(copy, {
+    ...Object.getOwnPropertyDescriptors(reason),
+    uncertain: { value: false, writable: true, configurable: true, enumerable: true },
+  });
+}
+
 function requestDeliveryError(error, handoffAttempted) {
   // Once handoff begins, a close cannot prove whether the device received the frame.
   if (handoffAttempted) return deliveryError(error);
   // Keep structured errors from the caller's scope guard intact.
-  return error?.uncertain === undefined ? deliveryError(error, false) : error;
+  return error?.uncertain === undefined ? unsentDeliveryError(error) : error;
 }
 
 const sqlDeliveryError = (reason) => Object.assign(deliveryError(reason), { retryable: true });

@@ -575,6 +575,30 @@ describe("createSessionRpc", () => {
     arrive(null);
   });
 
+  it("keeps the unsent error class and isolates delivery outcomes from one shared failure", async () => {
+    class Disconnected extends Error {}
+    const failure = Object.freeze(new Disconnected("synthetic connection loss"));
+    const carrier = fakeCarrier();
+    const rpc = rpcOn(carrier);
+    const sent = rpc.call("project.list").catch(error => error);
+    const queued = new Promise(() => {});
+    const unsent = rpc.call("project.list", {}, { carrier: queued }).catch(error => error);
+    try {
+      await tick();
+      expect(carrier.sent).toHaveLength(1);
+      rpc.fail(failure);
+
+      const [sentError, unsentError] = await Promise.all([sent, unsent]);
+      expect(sentError).toMatchObject({ message: failure.message, uncertain: true });
+      expect(unsentError).toBeInstanceOf(Disconnected);
+      expect(unsentError).toMatchObject({ message: failure.message, uncertain: false });
+      expect(unsentError).not.toBe(failure);
+      expect(failure).not.toHaveProperty("uncertain");
+    } finally {
+      rpc.close();
+    }
+  });
+
   it("does not send later when a carrier arrives after the call was failed", async () => {
     let arrive;
     const onItsWay = new Promise((resolve) => (arrive = resolve));

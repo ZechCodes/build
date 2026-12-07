@@ -505,7 +505,7 @@ const sourceFingerprintParts = {
   "core/taskSecretRevocation.js": ["86589835", "2a043f37", "e1800035", "f40e5bc5", "31ec25b3", "07a5d84c", "b65c9721", "82dc7c15"],
   "core/taskSecretDrafts.js": ["fdb15aeb", "6a7f24ea", "a508a16c", "098616f8", "1b8c813f", "75b2177a", "e5d23048", "683df4c0"],
   "core/session.js": ["3d180500", "f13f38ec", "64d5d01d", "ec44e3c7", "ef80b3cc", "85470f82", "ad7080e1", "69c47137"],
-  "core/sessionRpc.js": ["f028c0b6", "eaad4969", "f57b6655", "b461151d", "01ac5dc4", "b5d954ec", "254892ee", "46ba6650"],
+  "core/sessionRpc.js": ["3e86e111", "4152dc84", "330ded5e", "60644005", "3dc3fad9", "10f83c23", "25f09fd3", "91ca7672"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
   "core/shell.js": ["2ec9410e", "9fbc86f5", "6b3c3858", "02214262", "dbb3005f", "ad89285d", "d98c0deb", "b33c33b3"],

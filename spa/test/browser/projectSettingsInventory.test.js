@@ -5,6 +5,7 @@ import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
 
 const inventoryModules = {
+  api: "src/core/bridgeApi/index.js",
   inventory: "src/core/secretInventoryRecords.js",
   projectSettingsPage: "src/views/projectSettingsPage.js",
   environmentSettings: "src/sheets/environmentSettings.js",
@@ -78,7 +79,10 @@ async function greetForActions(page, entries) {
         ].filter(feature => !window.omitEditCapability || feature !== "secrets.edit") };
       }
       if (method === "project.list" || method === "secrets.inventory") return new Promise(() => {});
-      if (method === "secrets.edit" && window.inventoryEdit) return window.inventoryEdit(params);
+      if (method === "secrets.edit" && window.inventoryEdit) {
+        try { return await window.inventoryEdit(params); }
+        catch (error) { throw window.__layoutModules.api.normalizeError(error); }
+      }
       if (method === "secrets.revoke") {
         window.inventoryCalls.push({ deviceId, method, params });
         const entry = entries.find(row => row.secret_id === params.secret_id);
@@ -493,6 +497,26 @@ it.each(["cancel", "navigate"])("settles an accepted edit after the editor is cl
     await page.evaluate(() => window.acceptEdit());
     if (action === "navigate") await page.evaluate(() => { window.location.hash = "#/device/flow-device/project/p/settings/secrets"; });
     await expect.poll(() => grant.getByText("No expiry", { exact: true }).count()).toBe(1);
+    expect(await grant.getByText("Edit pending", { exact: true }).count()).toBe(0);
+  });
+}, 30_000);
+
+it("shows the unavailable alert when a claimed edit was never sent", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const available = { ...userGrant, expires_at: 1800007200 };
+    await openInventory(page, basePath, [available], false);
+    await greetForActions(page, []);
+    await page.evaluate(() => {
+      window.inventoryEdit = async () => {
+        throw Object.assign(new Error("synthetic pre-send failure"), { error_code: "unsupported", uncertain: false });
+      };
+    });
+    const dialog = page.locator("[data-settings-overlay]").getByRole("dialog");
+    const grant = row(page, available.secret_id);
+    await grant.getByRole("button", { name: "Edit", exact: true }).click();
+    await dialog.getByLabel("Expiry", { exact: true }).selectOption("none");
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await expect.poll(() => dialog.getByRole("alert").textContent()).toBe("The device cannot accept this edit right now.");
     expect(await grant.getByText("Edit pending", { exact: true }).count()).toBe(0);
   });
 }, 30_000);

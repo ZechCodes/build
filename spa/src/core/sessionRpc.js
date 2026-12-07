@@ -108,18 +108,23 @@ function refusalError(payload) {
   return error;
 }
 
-/** A carrier disappearing after send was invoked cannot tell us whether the
- * device accepted the request. Give each affected call its own error: calls
- * that were still waiting for a carrier can fail definitely beside them. */
-function uncertainDeliveryError(reason) {
+// One carrier failure can reject multiple calls with different delivery outcomes.
+function deliveryError(reason, uncertain = true) {
   const error = new Error((reason && reason.message) || String(reason));
   if (reason && reason.name) error.name = reason.name;
   if (reason && typeof reason === "object") Object.assign(error, reason);
-  error.uncertain = true;
+  error.uncertain = uncertain;
   return error;
 }
 
-const sqlDeliveryError = (reason) => Object.assign(uncertainDeliveryError(reason), { retryable: true });
+function requestDeliveryError(error, handoffAttempted) {
+  // Once handoff begins, a close cannot prove whether the device received the frame.
+  if (handoffAttempted) return deliveryError(error);
+  // Keep structured errors from the caller's scope guard intact.
+  return error?.uncertain === undefined ? deliveryError(error, false) : error;
+}
+
+const sqlDeliveryError = (reason) => Object.assign(deliveryError(reason), { retryable: true });
 
 function watchCancellation(signal, cancel) {
   if (!signal) return () => {};
@@ -253,7 +258,7 @@ export function createSessionRpc({
       for (const [id, waiting] of pending) {
         if (waiting.sendingCarrier !== held) continue;
         pending.delete(id);
-        waiting.reject(uncertainDeliveryError(error));
+        waiting.reject(deliveryError(error));
       }
     });
   };
@@ -277,7 +282,7 @@ export function createSessionRpc({
   const fail = (error) => {
     resetSqlReads(error);
     for (const waiting of pending.values()) {
-      waiting.reject(waiting.handoffAttempted ? uncertainDeliveryError(error) : error);
+      waiting.reject(requestDeliveryError(error, waiting.handoffAttempted));
     }
     pending.clear();
   };
@@ -410,7 +415,7 @@ export function createSessionRpc({
         };
         if (sending.sendFrame) {
           await sending.sendFrame(payload, { signal, assertCurrent: ensureCurrent, onHandoff: handoff }).catch((error) => {
-            throw waiting.handoffAttempted ? uncertainDeliveryError(error) : error;
+            throw requestDeliveryError(error, waiting.handoffAttempted);
           });
           return;
         }

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { useLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
@@ -45,6 +45,8 @@ async function openFixture(page, basePath, { hash = projectRoute, snapshots = []
     project.record.environment_id = "env";
     window.writeProjects = patch => write("", "projects", [{ ...project.record, ...patch }]);
     await window.writeProjects();
+    await write("p", "project-settings", project.record);
+    await write("", "environments", [{ environment_id: "env", name: "Build environment" }]);
     window.writeProjectRoster = agents => write(pin.owner_id, "project-agents", { ...project.roster, agents });
     const items = Array.from({ length: 25 }, (_, index) => ({ type: "message", data: {
       sequence: index + 1, role: "agent", body: `Cached transcript message ${index + 1}`, created_at: "2026-10-12T18:00:00Z",
@@ -86,6 +88,7 @@ async function greetWithHeldInventory(page) {
           "secrets.inventory", "secrets.edit", "secrets.environmentScope", "tasks.secretAttachments", "tasks.secretDetail",
         ] };
       }
+      if (method === "secrets.edit" && window.editGrant) return window.editGrant(params);
       if (method === "project.list") return new Promise(() => {});
       if (method === "secrets.inventory") {
         return new Promise(resolve => window.grantPulls.push({ params, resolve }));
@@ -751,4 +754,141 @@ it("restores an explicitly linked Settings rail state on Back and Forward before
     await leaveSettings(page);
     await expectRailFace(page, workerFace);
   }, { width: 1400, height: 800 });
+}, 30_000);
+
+const workspaceRoute = `${workspacePath}?agent=child-agent`;
+const settingsRoute = "#/device/flow-device/project/p/settings/secrets";
+const descendantEdit = locator => locator.getByRole("button", { name: "Edit", exact: true });
+const successorId = "sec_00000000-0000-4000-8000-000000001337";
+
+async function holdEdit(page) {
+  await page.evaluate(() => {
+    window.editGrant = params => {
+      window.editRequest = params;
+      return new Promise((resolve, reject) => { window.finishEdit = { resolve, reject }; });
+    };
+  });
+}
+
+async function rememberChat(page) {
+  const composer = page.locator("#rail-footer textarea");
+  await composer.fill("Draft survives the grant move");
+  await page.getByText("Cached transcript message 25", { exact: true }).waitFor();
+  await composer.evaluate(input => {
+    const thread = document.querySelector("#rail-body");
+    thread.scrollTop = 125;
+    input.setSelectionRange(2, 7, "backward");
+    window.liveChat = { input, thread, top: thread.scrollTop };
+  });
+  return composer;
+}
+
+const railEdits = [
+  {
+    rail: "project", width: 1280, hash: projectRoute, recipient: pin, grant: taskGrant,
+    source: { scope: "task_attachments", project_id: "p" }, successorVisible: true,
+  },
+  {
+    rail: "workspace", width: 390, hash: workspaceRoute, recipient: workspaceAgent, grant: childGrant,
+    source: { scope: "agent", project_id: "p", ...workspaceAgent }, successorVisible: false,
+  },
+];
+
+it.each(railEdits)("edits the keyed $rail rail grant and keeps the chat through settlement and Back", async ({
+  rail, width, hash, recipient, grant, source, successorVisible,
+}) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash, snapshots: [[scope(recipient), [grant, envGrant]]] });
+    await greetWithHeldInventory(page);
+    await holdEdit(page);
+    const composer = await rememberChat(page);
+    await trigger(page).click();
+    const keyedRow = byId(page, grant.secret_id);
+    await keyedRow.waitFor();
+    const edit = descendantEdit(keyedRow);
+    await expect.poll(() => edit.count()).toBe(1);
+    await edit.click();
+
+    const dialog = panel(page).locator("[data-chat-secret-grants-overlay]").getByRole("dialog");
+    await dialog.waitFor();
+    expect(await dialog.evaluate(node => !node.closest("[data-chat-secret-grants-list]"))).toBe(true);
+    await dialog.getByLabel("Audience").selectOption({ label: "Agent · Build coordinator (Build)" });
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await dialog.getByText("Confirm audience change").waitFor();
+    await captureLayout(page, `chat-grant-move-${rail}-${width}.png`);
+    await dialog.getByRole("button", { name: "Confirm move" }).click();
+    await page.waitForFunction(() => window.editRequest);
+    await keyedRow.getByText("Edit pending", { exact: true }).waitFor({ state: "attached" });
+    expect(await keyedRow.getByRole("button", { name: "Check edit result" }).count()).toBe(1);
+    expect(await page.evaluate(() => window.editRequest)).toMatchObject({
+      mode: "apply", source, secret_id: grant.secret_id, expected_revision: 1,
+      destination: { mode: "set", grant: { scope: "agent", project_id: "p", ...pin } },
+    });
+
+    await page.evaluate(secret_id => window.finishEdit.resolve({
+      status: "accepted", revision: 2, expires_at: null, successor: { secret_id, revision: 1, expires_at: null },
+    }), successorId);
+    await dialog.waitFor({ state: "detached" });
+    await keyedRow.waitFor({ state: "detached" });
+    await byId(page, envGrant.secret_id).waitFor();
+    expect(await byId(page, successorId).count()).toBe(Number(successorVisible));
+
+    await page.goBack();
+    await trigger(page).waitFor();
+    expect(await page.evaluate(() => location.hash)).toBe(hash);
+    expect(await composer.evaluate(input => {
+      const { input: original, thread, top } = window.liveChat;
+      return {
+        same: input === original && thread === document.querySelector("#rail-body"),
+        value: input.value, selection: [input.selectionStart, input.selectionEnd, input.selectionDirection],
+        sameScroll: top > 0 && thread.scrollTop === top,
+      };
+    })).toEqual({ same: true, value: "Draft survives the grant move", selection: [2, 7, "backward"], sameScroll: true });
+    await trigger(page).click();
+    await byId(page, envGrant.secret_id).waitFor();
+    expect(await keyedRow.count()).toBe(0);
+    expect(await byId(page, successorId).count()).toBe(Number(successorVisible));
+  }, { width, height: width === 390 ? 844 : 800 });
+}, 30_000);
+
+it("recovers an edit left pending in project settings from the chat grant row", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const grant = { ...taskGrant, expires_at: 1800007200 };
+    await openFixture(page, basePath, { snapshots: [
+      [scope(pin), [grant]], [{ mode: "project", project_id: "p", include_task_attachments: true }, [grant]],
+    ] });
+    await greetWithHeldInventory(page);
+    await holdEdit(page);
+    await page.evaluate(hash => { location.hash = hash; }, settingsRoute);
+    const settingsRow = page.locator("#root [data-secret-row]").filter({ hasText: grant.name });
+    await descendantEdit(settingsRow).click();
+    const dialog = page.locator("[data-settings-overlay]").getByRole("dialog");
+    await dialog.getByLabel("Expiry", { exact: true }).selectOption("none");
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await page.waitForFunction(() => window.editRequest);
+    const original = await page.evaluate(() => window.editRequest);
+    await page.evaluate(() => window.finishEdit.reject(Object.assign(new Error("synthetic reply loss"), { uncertain: true })));
+    await dialog.waitFor({ state: "detached" });
+    await settingsRow.getByText("Edit pending").waitFor();
+
+    await page.evaluate(hash => { location.hash = hash; }, `${projectRoute}&agentView=secrets`);
+    const grantRow = byId(page, grant.secret_id);
+    await grantRow.getByText("Edit pending").waitFor();
+    expect(await descendantEdit(grantRow).count()).toBe(0);
+    await page.evaluate(() => {
+      window.editGrant = async params => {
+        window.recovery = params;
+        return { status: "accepted", revision: 2, expires_at: null };
+      };
+    });
+    await grantRow.getByRole("button", { name: "Check edit result" }).click();
+    await grantRow.getByText("Edit pending").waitFor({ state: "detached" });
+    await panel(page).getByText("Edit saved.", { exact: true }).waitFor();
+    expect(await page.evaluate(() => window.recovery)).toEqual({
+      mode: "edit_receipt", source: { scope: "task_attachments", project_id: "p" },
+      secret_id: grant.secret_id, operation_id: original.operation_id, expected_revision: 1,
+    });
+    expect(await page.evaluate(async coverage => (await window.readInventory(coverage)).secrets[0], scope(pin)))
+      .toMatchObject({ secret_id: grant.secret_id, revision: 2, expires_at: null });
+  }, { width: 1280, height: 800 });
 }, 30_000);

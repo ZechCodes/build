@@ -377,7 +377,7 @@ const sourceFingerprintParts = {
   // #1111: consume the settings secret intent after the initial stand; RPC dispatch unchanged.
   // #1111: skip environment-secret observation without a metadata service; RPC dispatch unchanged.
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
-  "core/agentRail.js": ["938da890", "09cb19a3", "c3838b9f", "04605164", "4bc95481", "948e17e2", "e78cf815", "afd789fa"],
+  "core/agentRail.js": ["14a1ec32", "7f049868", "c391ecd4", "ae0ba3ea", "a793ea9b", "b4e8d309", "71d37480", "d57aa841"],
   "core/agentRailContext.js": ["e175542d", "376171c6", "e04b61df", "847af2cf", "a3a2c56e", "8fbeb913", "9593b4cb", "50809f5c"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["546cf5aa", "3a478c63", "4a0f02f5", "4eafcae5", "53a5ffd3", "3ad4f563", "c075aa93", "dcbbef9d"],
@@ -493,9 +493,9 @@ const sourceFingerprintParts = {
   "core/secretManagementSupport.js": ["eac2ffbc", "c7c50c15", "5d491126", "baf5bed3", "b10deb00", "d72ccd6c", "d231f7f4", "02e1ee07"],
   // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
   "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
-  "core/secretEditOperations.js": ["0b0393f5", "e9af2a37", "4eb92888", "3627b612", "baf930c5", "2d97cad4", "1a5ecca4", "970f50e7"],
+  "core/secretEditOperations.js": ["083fb733", "4e8df36a", "58e54f4a", "2c440703", "219e8534", "16a1fff0", "3148300e", "d46d019e"],
   "core/secretInventoryPanel.js": ["1fda66b0", "c063acc2", "eff66152", "70e0b641", "9d9ecb38", "79cf55b7", "25f77965", "b539ff06"],
-  "core/secretManagementCache.js": ["ead41caa", "f1cea7f8", "be3283d1", "c91b856f", "de8e08ac", "7dbcf25a", "57095f9a", "258a5652"],
+  "core/secretManagementCache.js": ["d59b92b1", "24ecdf86", "14a58cd6", "e3d6b8e3", "335a5554", "3a292f05", "39d64ac1", "592c3f51"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],
@@ -505,10 +505,10 @@ const sourceFingerprintParts = {
   "core/taskSecretRevocation.js": ["86589835", "2a043f37", "e1800035", "f40e5bc5", "31ec25b3", "07a5d84c", "b65c9721", "82dc7c15"],
   "core/taskSecretDrafts.js": ["fdb15aeb", "6a7f24ea", "a508a16c", "098616f8", "1b8c813f", "75b2177a", "e5d23048", "683df4c0"],
   "core/session.js": ["3d180500", "f13f38ec", "64d5d01d", "ec44e3c7", "ef80b3cc", "85470f82", "ad7080e1", "69c47137"],
-  "core/sessionRpc.js": ["30466422", "6546ae96", "1ca5abaa", "f478042d", "5762850a", "160eca35", "02ef36d9", "6d72298c"],
+  "core/sessionRpc.js": ["f028c0b6", "eaad4969", "f57b6655", "b461151d", "01ac5dc4", "b5d954ec", "254892ee", "46ba6650"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
-  "core/shell.js": ["cd4936da", "a131bed7", "d4339338", "ffbccdbc", "3ee5eb57", "7ddf8b87", "f3cae6c8", "e0b1adb3"],
+  "core/shell.js": ["2ec9410e", "9fbc86f5", "6b3c3858", "02214262", "dbb3005f", "ad89285d", "d98c0deb", "b33c33b3"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   "core/sqlReadCredits.js": ["59e77539", "8ffdcb77", "d9613d84", "8912206c", "ae692d89", "4ac33e1d", "1344f4fd", "564a74b5"],

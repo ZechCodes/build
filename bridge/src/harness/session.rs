@@ -160,6 +160,10 @@ pub struct TurnContext {
 pub struct SessionStatusSnapshot {
     pub status: AgentStatus,
     pub changed_at: String,
+    /// Native carriers observe parent turns separately from session activity.
+    pub turn_open: Option<bool>,
+    /// The start of the continuous working interval for those carriers.
+    pub working_since: Option<String>,
     pub last_worked_at: Option<String>,
     /// Cumulative limit conclusions in this session. Identical refusals still
     /// count as separate events after a retry.
@@ -196,6 +200,8 @@ impl SessionStatusSnapshot {
         Self {
             status,
             changed_at,
+            turn_open: None,
+            working_since: None,
             last_worked_at,
             usage_limit_count: 0,
             successful_response_count: 0,
@@ -220,15 +226,22 @@ impl SessionStatusSnapshot {
                 status,
                 changed_at,
                 last_worked_at,
-                usage_limit_count: self.usage_limit_count,
-                successful_response_count: self.successful_response_count,
-                successful_turn_count: self.successful_turn_count,
-                ended_turn_count: self.ended_turn_count,
-                context: self.context,
-                context_reset_count: self.context_reset_count,
-                usage_limit: self.usage_limit.clone(),
+                ..self.clone()
             }
         })
+    }
+
+    /// Wake observers when the parent turn changes, even across two Working
+    /// states. Keep the timer anchored across that boundary and later receipts.
+    pub(crate) fn observe_turn(&mut self, status: AgentStatus, turn_open: bool) -> bool {
+        let next = self.transition(status);
+        let changed = next.is_some() || self.turn_open != Some(turn_open);
+        if let Some(next) = next {
+            *self = next;
+            self.working_since = (status == AgentStatus::Working).then(|| self.changed_at.clone());
+        }
+        self.turn_open = Some(turn_open);
+        changed
     }
 
     /// Record that this session is idle because its harness has no usage left.
@@ -239,16 +252,10 @@ impl SessionStatusSnapshot {
     /// agent's success.
     pub fn limited(&self, limit: crate::harness::usage_limit::UsageLimited) -> Self {
         Self {
-            status: self.status,
             changed_at: status_time(),
-            last_worked_at: self.last_worked_at.clone(),
             usage_limit_count: self.usage_limit_count.saturating_add(1),
-            successful_response_count: self.successful_response_count,
-            successful_turn_count: self.successful_turn_count,
-            ended_turn_count: self.ended_turn_count,
-            context: self.context,
-            context_reset_count: self.context_reset_count,
             usage_limit: Some(limit),
+            ..self.clone()
         }
     }
 
@@ -265,16 +272,10 @@ impl SessionStatusSnapshot {
     /// `Working`, which reports active work without proving a model answered.
     pub fn successful_response(&self) -> Self {
         Self {
-            status: self.status,
             changed_at: status_time(),
-            last_worked_at: self.last_worked_at.clone(),
-            usage_limit_count: self.usage_limit_count,
             successful_response_count: self.successful_response_count.saturating_add(1),
-            successful_turn_count: self.successful_turn_count,
-            ended_turn_count: self.ended_turn_count,
-            context: self.context,
-            context_reset_count: self.context_reset_count,
             usage_limit: None,
+            ..self.clone()
         }
     }
 }
@@ -392,6 +393,13 @@ pub trait AgentSession: Send + Sync {
 
     /// What the agent is doing right now.
     fn status(&self) -> AgentStatus;
+
+    /// Read aggregate status and the parent turn together. Terminal carriers
+    /// without a separate parent-turn signal use their existing work estimate.
+    fn work_state(&self) -> (AgentStatus, bool) {
+        let status = self.status();
+        (status, status == AgentStatus::Working)
+    }
 
     /// The durable failure episode this live session still owns. Startup
     /// recovery must not abandon its pending or in-flight continuation.

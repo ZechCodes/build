@@ -1,8 +1,7 @@
 use super::activity::{spawn_shell_tail_poller, ActivitySlot};
 use super::protocol::{
-    publish_completed_turn, publish_status, publish_status_with_turn_end,
-    publish_successful_response, publish_usage_limit, ProtocolState, RecordedCall,
-    BUILD_MCP_TOOL_PREFIX, SURFACE_TASK_SUBTYPES,
+    publish_completed_turn, publish_status, publish_successful_response, publish_usage_limit,
+    ProtocolState, RecordedCall, BUILD_MCP_TOOL_PREFIX, SURFACE_TASK_SUBTYPES,
 };
 use super::translation::{
     bounded_activity_text, ended_summary, result_error_text, spoken, task_description,
@@ -107,11 +106,11 @@ impl ProtocolReader {
 
     fn publish_live_status(&self, turn_ended: bool) {
         let state = self.state.lock().unwrap();
-        publish_status_with_turn_end(&self.status_updates, state.live_status(), turn_ended);
+        state.publish_live_status(&self.status_updates, turn_ended);
     }
 
     pub(super) fn publish_status(&self, status: AgentStatus) {
-        publish_status(&self.status_updates, status);
+        publish_status(&self.status_updates, status, false, false);
     }
 
     pub(super) fn end_stream(&mut self) {
@@ -416,7 +415,7 @@ impl ProtocolReader {
                 // them.
                 state.closed = true;
             }
-            publish_status(&self.status_updates, state.live_status());
+            state.publish_live_status(&self.status_updates, false);
             mismatch
         };
         if let Some(reason) = &mismatch {
@@ -462,7 +461,7 @@ impl ProtocolReader {
                 }
             }
             state.tasks = listed.into_iter().collect();
-            publish_status(&self.status_updates, state.live_status());
+            state.publish_live_status(&self.status_updates, false);
             minted
         };
         self.mint_task_updates(minted);
@@ -483,7 +482,7 @@ impl ProtocolReader {
                 Some(_) => Vec::new(),
                 None => vec![format!("{description} — started")],
             };
-            publish_status(&self.status_updates, state.live_status());
+            state.publish_live_status(&self.status_updates, false);
             minted
         };
         self.mint_task_updates(minted);
@@ -521,7 +520,7 @@ impl ProtocolReader {
                     None => Vec::new(),
                 }
             };
-            publish_status(&self.status_updates, state.live_status());
+            state.publish_live_status(&self.status_updates, false);
             minted
         };
         self.mint_task_updates(minted);
@@ -571,7 +570,7 @@ impl ProtocolReader {
                     minted.push(ended_summary(status, description, event));
                 }
             }
-            publish_status(&self.status_updates, state.live_status());
+            state.publish_live_status(&self.status_updates, false);
             minted
         };
         self.mint_task_updates(minted);
@@ -810,7 +809,7 @@ impl ProtocolReader {
             return;
         }
         state.open_turn();
-        publish_status(&self.status_updates, state.live_status());
+        state.publish_live_status(&self.status_updates, false);
     }
 
     /// The context one top-level request held: everything it sent, fresh or

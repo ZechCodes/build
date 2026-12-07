@@ -94,6 +94,9 @@ impl AgentSession for PolicySession {
     fn status(&self) -> AgentStatus {
         self.inner.status()
     }
+    fn work_state(&self) -> (AgentStatus, bool) {
+        self.inner.work_state()
+    }
     fn provider_recovery_episode(&self) -> Option<String> {
         self.inner.provider_recovery_episode()
     }

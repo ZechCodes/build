@@ -602,10 +602,8 @@ impl SessionCore {
             #[cfg(test)]
             self.state_changed.notify_all();
             if let Some(status) = state.live_status() {
-                let previous = self.status.borrow().clone();
-                if let Some(next) = previous.transition(status) {
-                    self.status.send_replace(next);
-                }
+                self.status
+                    .send_if_modified(|snapshot| snapshot.observe_turn(status, state.turn_open()));
             }
             (
                 require_version,
@@ -1155,10 +1153,8 @@ impl SessionCore {
         };
         *published = Some(outcome);
         self.log("terminal_settled", fields);
-        let previous = self.status.borrow().clone();
-        if let Some(next) = previous.transition(ended) {
-            self.status.send_replace(next);
-        }
+        self.status
+            .send_if_modified(|snapshot| snapshot.observe_turn(ended, false));
         self.close_activity();
     }
 
@@ -1405,17 +1401,25 @@ impl AgentSession for CodexAppServerSession {
     }
 
     fn status(&self) -> AgentStatus {
+        self.work_state().0
+    }
+
+    fn work_state(&self) -> (AgentStatus, bool) {
         if let Some(outcome) = self.core.published.lock().unwrap().as_ref() {
-            return AgentStatus::Ended {
-                code: outcome.exit_code,
-            };
+            return (
+                AgentStatus::Ended {
+                    code: outcome.exit_code,
+                },
+                false,
+            );
         }
-        self.core
-            .state
-            .lock()
-            .unwrap()
-            .live_status()
-            .unwrap_or(STATUS_WHILE_TERMINAL_SOURCES_SETTLE)
+        let state = self.core.state.lock().unwrap();
+        (
+            state
+                .live_status()
+                .unwrap_or(STATUS_WHILE_TERMINAL_SOURCES_SETTLE),
+            state.turn_open(),
+        )
     }
 
     fn status_changed(&self) -> Option<watch::Receiver<SessionStatusSnapshot>> {

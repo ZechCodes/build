@@ -1,6 +1,7 @@
 import { elapsedClock, runningClock } from "./agentRailModel.js";
 import { buildAgentChatKind } from "./agentLineageModel.js";
 import { shortModelNameOr } from "./agentChoice.js";
+import { agentWorkLabel } from "./agentRunning.js";
 
 export const WORKFLOW_ENTRY_KIND = "workflows";
 export const AGENT_ENTRY_KIND = "subagents";
@@ -334,6 +335,13 @@ const startedAtMs = (entry) => (Number.isFinite(entry.started_at) ? entry.starte
 const chatKindOf = (entry, hereEntityId) => buildAgentChatKind({ kind: entry.kind, workspaceId: entry.workspace_id })
   || (entry.entity_id && entry.entity_id === hereEntityId ? "here" : null);
 
+function buildAgentWork(entry) {
+  const stateMark = BUILD_AGENT_STATE_MARKS[entry.state] || null;
+  if (!companionIsRunning(entry)) return { workMode: "", stateMark };
+  const workMode = entry.work_mode || "own";
+  return { workMode, stateMark: { mark: RUNNING_MARK, label: agentWorkLabel(workMode) } };
+}
+
 /** The Build agents this agent made, as the Agents viewer's second group
  *  draws them: running first, and each carrying where its chat is, for the
  *  press that opens it — or no page at all, for a row nothing opens. */
@@ -344,7 +352,7 @@ export function buildAgentRows(surfaces, { nowMs = 0, hereEntityId = null, model
     return {
       id: entry.id || null,
       state: entry.state || "",
-      stateMark: BUILD_AGENT_STATE_MARKS[entry.state] || null,
+      ...buildAgentWork(entry),
       subject: entry.name || entry.id || "",
       ...modelNamesOf(entry, modelLabel),
       kind: entry.kind || "",

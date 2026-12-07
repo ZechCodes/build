@@ -9,6 +9,7 @@ import { projectAgentsAddress, projectAgentsSupportAddress, readProjectAgents } 
 import { readCachedMany, subscribeCache } from "./localCache.js";
 import { threadCacheAddress } from "./conversationCache.js";
 import { AGENT_STARTING, agentIsRunning, isFailedReason, providerLabel, railEntity } from "./agentRailModel.js";
+import { agentWorkLabel, agentWorkMode } from "./agentRunning.js";
 import { agentDisplayName } from "./agentName.js";
 import { firstLine } from "./activityDigest.js";
 import { EVENT_META } from "./threadEvents.js";
@@ -82,8 +83,12 @@ const failedRun = (agent) => (conversationUnreadCount(agent) > 0 && isFailedReas
 const waitingOnReader = (agent) => (conversationUnreadCount(agent) > 0
   ? { state: OVERVIEW_STATES.waiting, word: WAITING_WORD[agent.unread_reason] || "Unread",
     detail: unreadReasonText(agent.unread_reason, "agent") || `${agent.unread_count} unread` } : null);
-const workingNow = (agent) => (agentIsRunning(agent)
-  ? { state: OVERVIEW_STATES.working, word: "Working", detail: agent.working ? "Working now" : agentsRunningText(agent) } : null);
+function workingNow(agent) {
+  const mode = agentWorkMode(agent);
+  if (!mode) return null;
+  if (mode === "background") return { state: OVERVIEW_STATES.working, word: "Background", detail: agentWorkLabel(mode) };
+  return { state: OVERVIEW_STATES.working, word: "Working", detail: agent.working ? "Working now" : agentsRunningText(agent) };
+}
 const startingUp = (agent) => (agent.state === AGENT_STARTING
   ? { state: OVERVIEW_STATES.starting, word: "Starting", detail: "Starting a session" } : null);
 const IDLE = Object.freeze({ state: OVERVIEW_STATES.idle, word: "Idle", detail: "" });
@@ -138,6 +143,7 @@ export function overviewRows(entries, threads) {
       snippet: overviewSnippet(state, threads[index]),
       lastAgentMessageAt: agentMessageTime(threads[index]),
       working: agentIsRunning(state),
+      workMode: agentWorkMode(state),
       unread: conversationUnreadCount(state) > 0,
       unreadCount: conversationUnreadCount(state),
       state: standing.state,
@@ -172,7 +178,7 @@ const watchHtml = (row) => (isUnwatched(row)
 
 const rowHtml = (row) => {
   const classes = ["rail-overview-row", isUnwatched(row) ? "rail-overview-row-unwatched" : ""].filter(Boolean).join(" ");
-  return `<button type="button" class="${classes}" data-state="${esc(row.state)}" data-overview-agent="${esc(row.id)}" data-overview-source="${esc(row.source)}" data-overview-workspace="${esc(row.workspaceId)}">
+  return `<button type="button" class="${classes}" data-state="${esc(row.state)}" data-work-mode="${esc(row.workMode || "")}" data-overview-agent="${esc(row.id)}" data-overview-source="${esc(row.source)}" data-overview-workspace="${esc(row.workspaceId)}">
     <span class="rail-overview-dot" aria-hidden="true"></span>
     <span class="rail-overview-who"><span class="rail-overview-name">${esc(row.name)}</span>${agentModelBadgeHtml({ model: row.modelId || row.model, effort: row.effort }, { className: "rail-overview-model" })}</span>
     <span class="rail-overview-state" title="${esc(row.stateDetail)}">${esc(row.stateWord)}</span>${watchHtml(row)}
@@ -256,9 +262,11 @@ const taskHtml = (tasks) => {
 /** The working dot, always drawn (#192): the pulse in the accent while any
  *  agent works, and the same dot muted and still when nothing does, so the
  *  slot holds its column and a reader can tell "nothing" from "not shown". */
-const workingDotHtml = (working) => {
+const workingDotHtml = (working, backgroundOnly) => {
   const [className, word] = working ? ["rail-overview-live", `${working} working`] : ["rail-overview-idle", "Nothing working"];
-  return `<span class="${className}" title="${word}" role="img" aria-label="${word}"></span>`;
+  const mode = backgroundOnly ? "background" : working ? "own" : "";
+  const label = backgroundOnly ? agentWorkLabel(mode) : word;
+  return `<span class="${className}" data-work-mode="${mode}" title="${label}" role="img" aria-label="${label}"></span>`;
 };
 
 /** What a workspace's heading says at a glance, in three fixed slots: the
@@ -274,7 +282,7 @@ const summaryHtml = (section) => {
   if (failed) parts.push(`<span class="rail-overview-need is-error" title="${failed} failed">!</span>`);
   if (unread) parts.push(`<span class="rail-overview-need" title="${unread} unread">${unread}</span>`);
   if (section.section === "workspace" && !section.rows.length) parts.push('<span class="rail-overview-none">No agents</span>');
-  parts.push(workingDotHtml(working));
+  parts.push(workingDotHtml(working, working > 0 && section.rows.every((row) => !row.working || row.workMode === "background")));
   return parts.join("");
 };
 

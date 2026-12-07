@@ -1,6 +1,6 @@
 import { isProjectSettings } from "./projectSettingsRoute.js";
 import { watchSecretEnvironment } from "./secretEnvironmentContext.js";
-import { agentIsRunning } from "./agentRunning.js";
+import { agentIsRunning, agentWorkLabel } from "./agentRunning.js";
 // The agent rail: the conversation surface for whatever the view area is
 // standing in.
 //
@@ -81,6 +81,7 @@ import {
   removeRecord,
 } from "./optimistic.js";
 import { EXITING_ATTRIBUTE, patchList, rekeyEntry } from "./patchList.js";
+import { patchInnerHtml } from "./domPatch.js";
 import { syncProjectAgents } from "./projectAgentsCache.js";
 import { mountUsageLimitBanner } from "./usageLimits.js";
 import { createTimelineSlice } from "./timelineSlice.js";
@@ -582,7 +583,9 @@ const bubbleClasses = (bubble) => {
 // Keep the tooltip while announcing every unread badge in the accessible name,
 // which an aria-label would otherwise override.
 const bubbleAccessibleName = (bubble) =>
-  bubble.unread ? `${bubble.title}, ${bubble.unread} unread` : bubble.title;
+  [bubble.title, bubble.type === "project" || bubble.title === "Project agent"
+    ? bubble.tooltip?.workMode && agentWorkLabel(bubble.tooltip.workMode) : "",
+    bubble.unread ? `${bubble.unread} unread` : ""].filter(Boolean).join(", ");
 
 export function bubbleHtml(bubble) {
   // The line between the project's agent and this work item's own. It says
@@ -598,10 +601,11 @@ export function bubbleHtml(bubble) {
     aria-expanded="${Boolean(bubble.expanded)}" aria-controls="rail-panel">${ICON_CHAT_OVERVIEW}</button>`;
   const pattern = bubble.pattern ? ` data-pattern="${esc(String(bubble.pattern))}"` : "";
   const tooltipFacts = bubble.tooltip || { name: bubble.title, work: "", provider: "", model: "", status: "idle" };
+  const workMode = tooltipFacts.workMode || "";
   const tooltip = bubble.type === "add" ? ` title="${esc(bubble.title)}"`
     : ` data-rail-tooltip="${esc(JSON.stringify(tooltipFacts))}"`;
   return `<button type="button" class="${bubbleClasses(bubble)}" data-bubble="${esc(bubble.type)}"
-    data-agent="${esc(bubble.id)}"${pattern}${tooltip}
+    data-agent="${esc(bubble.id)}" data-work-mode="${esc(workMode)}"${pattern}${tooltip}
     aria-label="${esc(bubbleAccessibleName(bubble))}" aria-expanded="${Boolean(bubble.expanded)}"
     aria-controls="rail-panel">${bubbleFaceHtml(bubble)}</button>`;
 }
@@ -632,9 +636,14 @@ function paintStatusLead(lead, status) {
     lead.dataset.shape = shape;
     lead.className = railStatusLeadClass(shape);
     lead.innerHTML = railStatusLeadHtml(shape);
+    if (status.working) lead.setAttribute("role", "img");
+    else lead.removeAttribute("role");
   }
   if (shape === QUIET_SHAPE) hide(lead, { axis: "width" });
   else reveal(lead, { axis: "width" });
+  setData(lead, "workMode", status.workMode || "");
+  if (status.working) setAttr(lead, "aria-label", `${agentWorkLabel(status.workMode)} · ${status.working}`);
+  else lead.removeAttribute("aria-label");
   const text = lead.querySelector(STATUS_TEXT_SELECTOR);
   const words = status.working || status.starting || "";
   if (text && text.textContent !== words) text.textContent = words;
@@ -2190,7 +2199,7 @@ function mountRailOnContext(host, context, swap) {
     if (!list) return;
     const markup = overviewHtml(read.rows, { showProjectAgents: !!projectId, scope: overviewScope,
       workspaces: read.workspaces, tasks: read.tasks || [] });
-    if (list.innerHTML !== markup) list.innerHTML = markup;
+    patchInnerHtml(list, markup);
     list.onclick = (event) => {
       const add = overviewAddFor(event.target);
       if (add) { openOverviewAdd(add.dataset.overviewAdd); return; }

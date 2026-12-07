@@ -18,7 +18,11 @@ function runtimeAgents(held, incoming) {
   const byId = new Map((incoming || []).map((agent) => [agent.id, agent]));
   return held.map((agent) => {
     const next = byId.get(agent.id);
-    return next && sameGeneration(agent, next) ? pick(agent, next, agentFields) : agent;
+    if (!next || !sameGeneration(agent, next)) return agent;
+    const runtime = pick(agent, next, agentFields);
+    // A complete working observation from an older bridge uses the legacy color.
+    if (Object.hasOwn(next, "working") && !Object.hasOwn(next, "turn_open")) delete runtime.turn_open;
+    return runtime;
   });
 }
 

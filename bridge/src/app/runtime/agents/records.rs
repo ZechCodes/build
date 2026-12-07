@@ -887,8 +887,13 @@ impl AppState {
         agent_id: &str,
         snapshot: &crate::harness::SessionStatusSnapshot,
     ) -> bool {
-        let working_since =
-            matches!(snapshot.status, AgentStatus::Working).then(|| snapshot.changed_at.clone());
+        let working_since = matches!(snapshot.status, AgentStatus::Working).then(|| {
+            snapshot
+                .working_since
+                .as_ref()
+                .unwrap_or(&snapshot.changed_at)
+                .clone()
+        });
         self.record_agent_working_since(owner, agent_id, working_since);
         let working = self.entity_agents_working(owner);
         self.board.attention_mut().observe_status(

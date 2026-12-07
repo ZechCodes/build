@@ -131,6 +131,27 @@ impl AgentSurfaces {
             && self.checklist_provenance.is_none()
     }
 
+    /// Once the session ends, only reported completions belong in execution
+    /// history. The last running observations have no known outcome.
+    pub(crate) fn retain_finished_execution(&mut self) {
+        let finished =
+            |state: Option<&str>| matches!(state, Some(execution::DONE | execution::FAILED));
+        self.shells.retain(|shell| finished(shell.state.as_deref()));
+        self.subagents
+            .retain(|agent| finished(agent.state.as_deref()));
+        self.workflows
+            .retain(|workflow| finished(workflow.state.as_deref()));
+        for phase in self
+            .workflows
+            .iter_mut()
+            .flat_map(|workflow| &mut workflow.phases)
+        {
+            phase
+                .agents
+                .retain(|agent| finished(agent.state.as_deref()));
+        }
+    }
+
     pub fn wire_value(&self, call_sequence_of: &dyn Fn(&str) -> Option<u64>) -> Value {
         let mut written =
             serde_json::to_value(self).expect("a surfaces snapshot serializes to an object");

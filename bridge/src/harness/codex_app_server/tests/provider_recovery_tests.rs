@@ -500,7 +500,9 @@ fn revision_621_live_backoff_is_checkpointed_and_explicit_roll_keeps_it_pending(
         checkpoint.operation_id.as_deref(),
         Some("live-failed-operation")
     );
-    assert_eq!(session.status(), AgentStatus::Working);
+    assert_eq!(session.work_state(), (AgentStatus::Working, true));
+    let status = session.status_changed().unwrap().borrow().clone();
+    assert_eq!(status.turn_open, Some(true));
     session.end();
     wait_for(|| matches!(session.status(), AgentStatus::Ended { .. }));
     assert_eq!(episode(root.path()), checkpoint);

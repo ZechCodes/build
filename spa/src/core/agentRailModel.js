@@ -22,7 +22,7 @@ import { unreadReasonText } from "./inbox.js";
 import { providerLabel } from "./modelPicker.js";
 import { humanAge } from "./text.js";
 import { isStartupEvent, startupEventTitle } from "./threadEvents.js";
-import { agentIsRunning } from "./agentRunning.js";
+import { agentIsRunning, agentWorkLabel, agentWorkMode, agentWorkTime } from "./agentRunning.js";
 import { conversationIsWatched, conversationUnreadCount, rosterUnreadCount } from "./conversationUnread.js";
 
 // One naming table for the whole client (core/modelPicker.js): the new-agent
@@ -126,11 +126,6 @@ export const agentIsUp = (agent) => agentSessionIsLive(agent) || (!!agent && age
  *  agent's own loop alone, since that is the only turn it could stop. */
 export { agentIsRunning } from "./agentRunning.js";
 
-/** When an agent started running: its own turn, else the earliest running
- *  agent in its panel. */
-const runningTime = (agent) => (agent && agent.working_time)
-  || (agent && agent.agents_since ? { since: agent.agents_since } : null);
-
 export function agentCanInterrupt(agent) {
   return !!(agent && agent.working) && agent.can_interrupt === true;
 }
@@ -166,7 +161,7 @@ function bubbleNews(agent, heading) {
   if (agent && unreadIsNews(agent)) {
     return unreadReasonText(agent.unread_reason, "agent") || `${agent.unread_count} unread`;
   }
-  if (agentIsRunning(agent)) return "working";
+  if (agentIsRunning(agent)) return agentWorkLabel(agentWorkMode(agent)).toLowerCase();
   // A bubble whose agent has not named its work already opens on "Starting":
   // appending the session's own "starting…" behind it says the word twice and
   // tells the hover nothing the first one did not.
@@ -194,7 +189,7 @@ export function bubbleTip(agent) {
 /** All tooltip facts come from the roster already in hand. The clock is
  * formatted when shown so a cached working_since keeps advancing locally. */
 const agentTooltipStatus = (agent) => {
-  if (agent.working) return "working";
+  if (agentIsRunning(agent)) return "working";
   return agent.state === AGENT_STARTING ? "starting" : "idle";
 };
 
@@ -216,7 +211,8 @@ const agentBubbleTooltip = (agent, purpose = "") => {
     provider: providerLabel(details.provider),
     model: tooltipModel(details, badge),
     status: agentTooltipStatus(details),
-    workingTime: details.working ? details.working_time || null : null,
+    workMode: agentWorkMode(details),
+    workingTime: agentWorkTime(details),
     watch: agentIsWatched(agent) ? "" : "Not watching",
     descendants: descendantTooltipStatus(details),
     news: bubbleNews(agent, agentHeading(agent)),
@@ -570,9 +566,10 @@ export function railWorkStatus(row, nowMs = Date.now(), conversationItems = [], 
   // A branch/task row may still carry the old entity aggregate. It is not an
   // agent timer: parallel agents have independent turns, so only the selected
   // agent's durable field may drive this clock.
-  const working = workingSeconds(runningTime(agent), nowMs);
+  const working = workingSeconds(agentWorkTime(agent), nowMs);
   return {
     working: working === null ? "" : runningClock(working),
+    ...(working === null ? {} : { workMode: agentWorkMode(agent) }),
     starting: working === null ? startupText(startupStatusLine(conversationItems, agentLabel), nowMs) : "",
     git: gitStatusCells(row && row.stat),
   };

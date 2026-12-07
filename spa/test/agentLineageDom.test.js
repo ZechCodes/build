@@ -196,3 +196,78 @@ describe("where its Build agents live", () => {
     await vi.waitFor(() => expect(reader.buildAgentsFor("boss")[0]).toMatchObject({ kind: "workspace", workspace_id: "ws-a" }));
   });
 });
+
+describe("the running clock from cached agent rows", () => {
+  it("uses the new working interval when the cache missed the idle row", async () => {
+    const { railWorkStatus } = await import("../src/core/agentRailModel.js");
+    const now = Date.parse("2026-12-06T22:00:00Z");
+    const clock = (agent) => railWorkStatus(null, now, [], "Agent", reader.decorate(agent)).working;
+    const withSince = (seconds) => ({
+      id: "worker", state: "live", working: true, turn_open: true,
+      working_time: { since: new Date(now - seconds * 1000).toISOString() },
+    });
+    const old = withSince(7200);
+    const next = withSince(5);
+    await putRow("run-a", { kind: "workspace", agents: [old] });
+    await mount();
+    expect(clock(old)).toBe("2:00");
+
+    const before = changes;
+    await putRow("run-a", { kind: "workspace", agents: [next] });
+    await vi.waitFor(() => expect(changes).toBeGreaterThan(before));
+    expect(clock(next)).toBe("0:05");
+  });
+
+  it("keeps the clock when a parent wakes while its Build child runs", async () => {
+    const { railWorkStatus } = await import("../src/core/agentRailModel.js");
+    const now = Date.parse("2026-12-06T22:00:00Z");
+    const workingTime = (seconds) => ({ since: new Date(now - seconds * 1000).toISOString() });
+    const parent = { id: "parent", state: "live", working: true, turn_open: true, working_time: workingTime(158) };
+    const child = { id: "child", created_by: parent.id, working: true, working_time: workingTime(50) };
+    const putParent = (agent) => putRow("run-parent", { kind: "workspace", agents: [agent] });
+    await putParent(parent);
+    await putRow("run-child", { kind: "workspace", agents: [child] });
+    await mount();
+    const status = (agent) => railWorkStatus(null, now, [], "Agent", reader.decorate(agent));
+    const observe = async (agent) => {
+      const before = changes;
+      await putParent(agent);
+      await vi.waitFor(() => expect(changes).toBeGreaterThan(before));
+      return status(agent);
+    };
+    expect(status(parent)).toMatchObject({ working: "2:38", workMode: "own" });
+    const background = { ...parent, working: false, turn_open: false, working_time: null };
+    expect(await observe(background)).toMatchObject({ working: "2:38", workMode: "background" });
+
+    const awake = { ...parent, working_time: workingTime(5) };
+    expect(await observe(awake)).toMatchObject({ working: "2:38", workMode: "own" });
+    await putParent({ ...awake, unread_count: 1 });
+    expect(status({ ...awake, unread_count: 1 })).toMatchObject({ working: "2:38", workMode: "own" });
+    expect(await observe({ ...awake, working_time: workingTime(2) })).toMatchObject({ working: "0:02", workMode: "own" });
+  });
+
+  it("ignores retained shell and workflow activity when the agent ends", async () => {
+    const { railBubbles, railWorkStatus } = await import("../src/core/agentRailModel.js");
+    const now = Date.parse("2026-12-06T22:00:00Z");
+    const agent = {
+      id: "worker", created_by: "boss", state: "live", working: false, turn_open: false,
+      surfaces: {
+        shells: [{ state: "running", started_at: now - 5000 }],
+        workflows: [{ state: "running" }],
+      },
+    };
+    const bubbleOf = (row) => railBubbles({ agents: [reader.decorate(row)] })[0];
+    await putRow("run-a", { kind: "workspace", agents: [agent] });
+    await mount();
+    expect(bubbleOf(agent)).toMatchObject({ working: true, tooltip: { workMode: "background" } });
+    expect(reader.buildAgentsFor("boss")[0].state).toBe("running");
+
+    const ended = { ...agent, state: "ended" };
+    const before = changes;
+    await putRow("run-a", { kind: "workspace", agents: [ended] });
+    expect(bubbleOf(ended)).toMatchObject({ working: false, tooltip: { status: "idle", workMode: "" } });
+    expect(railWorkStatus(null, now, [], "Agent", reader.decorate(ended)).working).toBe("");
+    await vi.waitFor(() => expect(changes).toBeGreaterThan(before));
+    expect(reader.buildAgentsFor("boss")[0].state).toBe("idle");
+  });
+});

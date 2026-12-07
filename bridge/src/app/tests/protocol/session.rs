@@ -358,6 +358,10 @@ async fn the_idle_sweep_spares_an_agent_holding_a_background_task_and_no_other()
         json!({ "run_id": "run-background" }),
     );
     assert_eq!(got["result"]["state"], "building", "{got:?}");
+    let agent = &got["result"]["agents"][0];
+    assert_eq!(agent["working"], true, "{agent:?}");
+    assert_eq!(agent["turn_open"], false, "{agent:?}");
+    assert!(agent["working_time"]["since"].is_string(), "{agent:?}");
 
     let posted = call(
         &handler,

@@ -237,8 +237,12 @@ it.each([
       window.__settingsRail = document.querySelector(".rail-strip");
     });
     const cog = page.getByRole("button", { name: "Project settings", exact: true });
-    if (width < 760) await cog.tap();
-    else {
+    if (width < 760) {
+      // The task link explicitly selects the worker, so close its chat card
+      // before tapping the project controls underneath it.
+      await page.locator('[data-agent="project-sibling"][aria-expanded="true"]').tap();
+      await cog.tap();
+    } else {
       await cog.focus();
       await page.keyboard.press("Enter");
     }

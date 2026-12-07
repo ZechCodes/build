@@ -3,6 +3,7 @@ import { projectIsArchived } from "../core/archivedProjectModel.js";
 import { subscribeCache } from "../core/localCache.js";
 import { PROJECT_AGENTS_KIND, readProjectAgents } from "../core/projectAgentsCache.js";
 import { conversationRoute } from "../core/router.js";
+import { secretInventoryEditor } from "../core/secretEditDialog.js";
 import { mountSecretInventory } from "../core/secretInventoryPanel.js";
 import { esc } from "../core/text.js";
 
@@ -11,7 +12,8 @@ export function mountProjectSettingsInventory(host, {
 }) {
   let roster, requestedOwner, generation = 0;
   const inventory = mountSecretInventory(host, {
-    context, scope: { mode: "project", project_id: projectId }, current, retain, overlay, onEdit,
+    context, scope: { mode: "project", project_id: projectId }, current, retain, overlay,
+    onEdit: onEdit ?? secretInventoryEditor(context, { project }),
     archived: () => projectIsArchived(project()),
     agentName: id => roster?.agents.find(agent => agent.id === id)?.name || id,
     controls: () => projectControls(project(), environments()),

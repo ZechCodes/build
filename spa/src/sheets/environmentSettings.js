@@ -1,6 +1,7 @@
 import { confirmAction } from "../core/confirm.js";
 import { deleteFromSettings } from "../core/settingsDeletion.js";
 import { knownDeviceContext } from "../core/deviceContexts.js";
+import { secretInventoryEditor } from "../core/secretEditDialog.js";
 import { mountSecretInventory } from "../core/secretInventoryPanel.js";
 import { createEnvironmentSettingsSecrets } from "../core/environmentSettingsSecrets.js";
 import { readSourceSupport, SOURCE_EDIT_SUPPORT_KIND } from "../core/sourceEditSupport.js";
@@ -66,7 +67,8 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDi
   function mountInventory(host) {
     return mountSecretInventory(host, {
       context, scope: { mode: "environment", environment_id: environmentId },
-      overlay, current, onEdit, retain: retainSettingsMarkup(host), onCoverage: secrets.useManagement,
+      overlay, current, retain: retainSettingsMarkup(host), onCoverage: secrets.useManagement,
+      onEdit: onEdit ?? secretInventoryEditor(context, { environmentName: () => painted?.name }),
       controls: () => '<h4>Secrets</h4><p class="sub">Shared with projects in this environment.</p>',
     });
   }

@@ -341,25 +341,30 @@ impl CodexSessionState {
             return Ok(Vec::new());
         }
         ensure_optional_id(&self.thread_id, &notification.thread_id, "error thread")?;
-        let message = notification.error.safe_message();
-        if notification.will_retry {
-            Ok(vec![operational_report(message)])
-        } else {
+        let message = notification.error.failure_summary();
+        // A sign-in failure's guidance belongs on the failure card.
+        let mut effects: Vec<_> = notification
+            .error
+            .sign_in_failure_summary()
+            .is_none()
+            .then(|| operational_report(message.clone()))
+            .into_iter()
+            .collect();
+        if !notification.will_retry {
             let mut completion = TurnCompletion::observed(
                 notification.turn_id.clone(),
                 "failed".into(),
-                Some(message.clone()),
+                Some(message),
             );
             completion.details = Some(notification.error);
-            let mut effects = vec![operational_report(message)];
             effects.extend(self.complete_turn(completion, now, limits)?);
             if self.failed_notification_turns.len() == REMEMBERED_TURNS {
                 self.failed_notification_turns.pop_front();
             }
             self.failed_notification_turns
                 .push_back(notification.turn_id);
-            Ok(effects)
         }
+        Ok(effects)
     }
 
     fn fail_session(&mut self, reason: String) -> Result<Vec<SessionEffect>, StateError> {
@@ -1336,7 +1341,7 @@ impl CodexSessionState {
         let Some(failure) = self.pending_failure.take() else {
             return Vec::new();
         };
-        let message = failure.error.safe_message();
+        let message = failure.error.failure_summary();
         self.reported_error = Some(message.clone());
         if !self.retry_taken && failure.error.is_transient() {
             self.retry_taken = true;
@@ -1478,6 +1483,15 @@ impl CodexSessionState {
         }
     }
 
+    pub(super) fn turn_open(&self) -> bool {
+        match &self.phase {
+            Phase::Waiting => self.recovery.is_some(),
+            Phase::StartingTurn { .. } => true,
+            Phase::Working(working) => working.completion.is_none(),
+            _ => false,
+        }
+    }
+
     pub fn can_interrupt(&self) -> bool {
         self.recovery.is_some()
             || matches!(
@@ -1517,7 +1531,7 @@ impl CodexSessionState {
                     failure.turn_id
                 ),
                 operation_id: failure.operation_id.clone(),
-                summary: failure.error.safe_message(),
+                summary: failure.error.failure_summary(),
                 retry_at: failure.retry_at,
             })
     }

@@ -122,7 +122,7 @@ pub(super) struct ProtocolState {
     /// The interrupt Build is waiting on, if any. At most one: asking twice to
     /// stop the same turn is one ask.
     pub(super) pending_interrupt: Option<PendingInterrupt>,
-    /// The last error the child REPORTED, from a result line that carried one.
+    /// The latest reported failure available as the session's epitaph.
     pub(super) reported_error: Option<String>,
     /// Failure attribution is captured at the input delimiter, before a newer
     /// dispatch can replace the app's current operation.
@@ -222,6 +222,14 @@ impl ProtocolState {
         }
     }
 
+    pub(super) fn publish_live_status(
+        &self,
+        updates: &watch::Sender<SessionStatusSnapshot>,
+        turn_ended: bool,
+    ) {
+        publish_status(updates, self.live_status(), self.turn_open, turn_ended);
+    }
+
     /// Whether the child announced it can stop a turn. Asked apart from
     /// [`AgentSession::can_interrupt`] because the two questions differ: this
     /// one decides whether Build may write a `control_request` at all, and the
@@ -262,21 +270,14 @@ fn ignores_launch_effort(choice: &ModelChoice) -> bool {
         })
 }
 
-pub(super) fn publish_status(updates: &watch::Sender<SessionStatusSnapshot>, status: AgentStatus) {
-    publish_status_with_turn_end(updates, status, false);
-}
-
-pub(super) fn publish_status_with_turn_end(
+pub(super) fn publish_status(
     updates: &watch::Sender<SessionStatusSnapshot>,
     status: AgentStatus,
+    turn_open: bool,
     turn_ended: bool,
 ) {
     updates.send_if_modified(|snapshot| {
-        let next = snapshot.transition(status);
-        let changed = next.is_some();
-        if let Some(next) = next {
-            *snapshot = next;
-        }
+        let changed = snapshot.observe_turn(status, turn_open);
         if turn_ended {
             snapshot.ended_turn_count = snapshot.ended_turn_count.saturating_add(1);
         }

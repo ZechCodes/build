@@ -303,7 +303,7 @@ const openBuildAgentTitle = (row) => (row.workspaceName
  *  whose chat has no page to open on (#221) is drawn as a plain row that says
  *  why, never as a button that does nothing. */
 export function buildAgentRowHtml(row) {
-  const head = `<span class="${ROW_HEAD_CLASS}">
+  const head = `<span class="${ROW_HEAD_CLASS}" data-work-mode="${esc(row.workMode || "")}">
       ${stateMarkHtml(row.stateMark)}
       ${clippedTextHtml(row.subject, { className: ROW_LABEL_CLASS, pressable: false })}
       ${headModelHtml(row)}

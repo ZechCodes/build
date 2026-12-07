@@ -307,6 +307,16 @@ const metadataUses = {
 // Staged consumers remain real methods. Exclude only an audited occurrence
 // until its bridge wire/HTTP owner lands; mapped methods must retire the entry.
 const stagedConsumerExclusions = {
+  "core/secretEditOperations.js": [
+    {
+      use: ["secrets.edit","const method = [\"secrets.edit\"] ; const definitive","62a2920a1a6f8f2ce0cf3a0d3aed388ffd7fb5fa36e6d1008e821b5604c924f0"],
+      reason: "#1336 checks the exact management capability before the edit or receipt call. #1338 owns the public HTTP resource.",
+    },
+    {
+      use: ["secrets.edit","await call ( [\"secrets.edit\"] , params ,","1275bd888cb28762f6a95453d7b2ff1d2c4416dadd0bdee4e8e61e00841d8c92"],
+      reason: "#1336 routes negotiated apply and writer-backed receipt recovery through the same consumer. #1338 owns the public HTTP resource.",
+    },
+  ],
   "core/secretManagementCache.js": [{
     use: ["secrets.inventory","await call ( [\"secrets.inventory\"] , query ,","4059e810ba8d9b276b7eb8b00783cd1bbd4dcb593807e437e3c248bc962f66f9"],
     reason: "#1333 reads this only with negotiated management support. The settings wire-registration card owns the public HTTP resource.",
@@ -346,13 +356,13 @@ const sourceFingerprintParts = {
   "core/archivedProjectView.js": ["3752fb0a", "1bd74b83", "477027f9", "0caa3694", "75e564ba", "74d7a7f2", "668502e2", "c6f97911"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
-  "sheets/environmentSettings.js": ["25fc9e6b", "ca5b611b", "f8616784", "7d1cd1b4", "9aba49b1", "60c1f218", "d45f1d13", "38e08f70"],
+  "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
   "sheets/projectGeneral.js": ["5671150f", "5f75094d", "5a588139", "b8302eac", "293c778e", "c1dae8ec", "a2f3fdd0", "ec2d0d40"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
-  "app.js": ["8bb09c3f", "b70aeadc", "7ad5af21", "87dd239a", "966dbfca", "d4353eb9", "78efaecf", "c40ba4fb"],
+  "app.js": ["f2db6569", "d27e77b2", "153c82b8", "6d2a43ed", "9aa88d22", "e979eac1", "2ca3830b", "3309b088"],
   "appState.js": ["7133f08b", "ca8bfbc3", "d77d2960", "e6ce182d", "ecb4a898", "6dbd0056", "dfd70020", "b077675b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
@@ -367,10 +377,10 @@ const sourceFingerprintParts = {
   // #1111: consume the settings secret intent after the initial stand; RPC dispatch unchanged.
   // #1111: skip environment-secret observation without a metadata service; RPC dispatch unchanged.
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
-  "core/agentRail.js": ["8c97eb0d", "e033cd3a", "7a0f07cd", "b3eecf1a", "9ec47eb2", "2e51ab54", "1dc9085f", "881c148e"],
+  "core/agentRail.js": ["25f5eac5", "64a64326", "37ab0baa", "c2e718e7", "c9d23a88", "f2b27e63", "0b6351ec", "00ef1c96"],
   "core/agentRailContext.js": ["e175542d", "376171c6", "e04b61df", "847af2cf", "a3a2c56e", "8fbeb913", "9593b4cb", "50809f5c"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
-  "core/agentSurfacesModel.js": ["546cf5aa", "3a478c63", "4a0f02f5", "4eafcae5", "53a5ffd3", "3ad4f563", "c075aa93", "dcbbef9d"],
+  "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],
   "core/bridgeApi/v1/compactionParams.js": ["506db6e2", "f8148bc4", "925e889b", "61c6fe15", "d8cf74e2", "ef7e468f", "b610115f", "7132ce5b"],
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.
   // #1224: sub-task support record and top-level board; no new resources.
@@ -411,7 +421,7 @@ const sourceFingerprintParts = {
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["e0315950", "7d2a3968", "e50d5ebd", "761d0bf9", "fc203959", "26fb005f", "b2cab5d1", "90223ebd"],
+  "core/deviceContexts.js": ["c5c7b4d2", "cd8036d7", "1ce1a2c7", "841d7a2f", "6d7a752a", "c3ef7d49", "cdb7d4b6", "ca7c9025"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
   "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
@@ -430,7 +440,7 @@ const sourceFingerprintParts = {
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
-  "core/httpSession.js": ["91b0047d", "ab581eab", "aca12264", "8564dc81", "5763394b", "8c4d0018", "46cc6855", "6b2a45c2"],
+  "core/httpSession.js": ["fd8533fd", "918c5f2a", "3a0a64e3", "3e90ec5a", "0e0c8f3d", "ae1f30e2", "5b48acbd", "ac8fe4ef"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   "core/inboxCaptures.js": ["48a7f5fb", "b2132a83", "5901fb31", "4fb0c5ae", "97005297", "2d0b9db6", "be2c3e6d", "1271b663"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
@@ -483,8 +493,9 @@ const sourceFingerprintParts = {
   "core/secretManagementSupport.js": ["eac2ffbc", "c7c50c15", "5d491126", "baf5bed3", "b10deb00", "d72ccd6c", "d231f7f4", "02e1ee07"],
   // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
   "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
-  "core/secretInventoryPanel.js": ["6d79c3bb", "17bd4168", "a129e05e", "d4217258", "4d85d89b", "448a23d6", "e1f4b8cf", "679f5de0"],
-  "core/secretManagementCache.js": ["258e8a9a", "3c5752b3", "f2b966e4", "4cf8c900", "60c86d42", "33bd153c", "5d353e6d", "41ce90d5"],
+  "core/secretEditOperations.js": ["0b0393f5", "e9af2a37", "4eb92888", "3627b612", "baf930c5", "2d97cad4", "1a5ecca4", "970f50e7"],
+  "core/secretInventoryPanel.js": ["1fda66b0", "c063acc2", "eff66152", "70e0b641", "9d9ecb38", "79cf55b7", "25f77965", "b539ff06"],
+  "core/secretManagementCache.js": ["ead41caa", "f1cea7f8", "be3283d1", "c91b856f", "de8e08ac", "7dbcf25a", "57095f9a", "258a5652"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],
@@ -497,7 +508,7 @@ const sourceFingerprintParts = {
   "core/sessionRpc.js": ["30466422", "6546ae96", "1ca5abaa", "f478042d", "5762850a", "160eca35", "02ef36d9", "6d72298c"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
-  "core/shell.js": ["6950f9ff", "47bb1d3c", "04a04602", "823b46ef", "c3f30664", "47331c43", "aa5e5b69", "442e1592"],
+  "core/shell.js": ["cd4936da", "a131bed7", "d4339338", "ffbccdbc", "3ee5eb57", "7ddf8b87", "f3cae6c8", "e0b1adb3"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   "core/sqlReadCredits.js": ["59e77539", "8ffdcb77", "d9613d84", "8912206c", "ae692d89", "4ac33e1d", "1344f4fd", "564a74b5"],
@@ -600,7 +611,7 @@ const sourceFingerprintParts = {
   "views/projectLifecycle.js": ["6aad9a2e", "b91ddbdc", "834aa41d", "a7cff992", "a892f4d1", "aa41ea32", "36c9c727", "272ac78f"],
   // #1316 shares the scoped source dispatch with the routed settings section.
   "views/projectSettingsSources.js": ["8dac63f1", "842f750a", "da0c62f7", "4c0efbfe", "78e8bea5", "6f8d967c", "65ceb15c", "6607c0a3"],
-  "views/projectView.js": ["05d70887", "e5032337", "85ae7932", "ed9f5a7b", "c8ad1447", "89077216", "290ba156", "b299aba4"],
+  "views/projectView.js": ["dd100f23", "fcccfede", "5ccb57bc", "d7369871", "348926ba", "1d37dd95", "4e27874b", "9060c89f"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   "views/taskView.js": ["4b923ba1", "b951cd49", "cf886160", "2afd333d", "dd7b61bc", "40dbcdfb", "19494b00", "6f15dd58"],
   "views/workspaceView.js": ["c231dfe4", "25b9827f", "76205401", "d45022da", "20df0c39", "527894af", "d602f675", "5d5d8401"],

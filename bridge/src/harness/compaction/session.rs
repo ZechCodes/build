@@ -94,6 +94,9 @@ impl AgentSession for PolicySession {
     fn status(&self) -> AgentStatus {
         self.inner.status()
     }
+    fn work_state(&self) -> (AgentStatus, bool) {
+        self.inner.work_state()
+    }
     fn provider_recovery_episode(&self) -> Option<String> {
         self.inner.provider_recovery_episode()
     }
@@ -129,6 +132,9 @@ impl AgentSession for PolicySession {
     }
     fn activity(&self) -> Option<broadcast::Receiver<ActivityReport>> {
         self.inner.activity()
+    }
+    fn may_report_after_exit(&self) -> bool {
+        self.inner.may_report_after_exit()
     }
     fn surfaces(&self) -> Option<AgentSurfaces> {
         self.inner.surfaces()

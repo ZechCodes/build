@@ -2,9 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { openHttpSession } from "../src/core/httpSession.js";
 import resources from "../../fixtures/api/http/resource-manifest.json";
 import currentGreeting from "../../fixtures/api/v1/session.hello.json";
-import readOnlyVerbs from "../../fixtures/api/verbs-3.45.json";
+import previousWire from "../../fixtures/api/verbs-3.46.json";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
 import { selectAdapter } from "../src/core/bridgeApi/index.js";
+
+const readOnlyGreeting = {
+  api_version: "3.45.0",
+  capabilities: previousWire.capabilities.filter((name) => name !== "tasks.secretAttachments"),
+};
 
 const manifest = { version: 1, operations: [
   { method: "ping", operationId: "ping", verb: "GET", path: "/v1/health", pathParams: [], queryParams: [], body: "remaining" },
@@ -65,7 +70,7 @@ describe("HTTP session adapter and fences", () => {
     const baseline = resources.operations.filter((operation) => operation.operationId !== readId);
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
-    const readGreeting = { ...greeting, api_version: readOnlyVerbs.api_version, capabilities: readOnlyVerbs.capabilities };
+    const readGreeting = { ...greeting, ...readOnlyGreeting };
     const legacyGreeting = { ...readGreeting, api_version: "3.44.0", capabilities: readGreeting.capabilities.filter(name => name !== "tasks.secretDetail") };
     expect(readGreeting.capabilities).toContain("tasks.secretDetail");
     expect(readGreeting.capabilities).not.toContain("tasks.secretAttachments");
@@ -259,7 +264,7 @@ it.each([
   const routes = createHttpRoutes({ ...manifest, operations: [...manifest.operations, ...(mounted ? [readRoute] : [])] });
   const session = await openHttpSession({ endpoint, routes });
   const offered = supported ? currentGreeting.result : {
-    ...currentGreeting.result, api_version: readOnlyVerbs.api_version, capabilities: readOnlyVerbs.capabilities,
+    ...currentGreeting.result, ...readOnlyGreeting,
   };
   const adapter = session.installAdapter(selectAdapter(offered));
   expect(adapter.capabilities.tasks.secretAttachments).toBe(expected);
@@ -294,5 +299,25 @@ it.each([
     await expect(read).rejects.toMatchObject({ code: "unsupported_feature" });
     expect(endpoint.request).not.toHaveBeenCalled();
   }
+  session.close();
+});
+
+it("checks the sent HTTP reply independently of the dispatch guard", async () => {
+  const entered = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const { endpoint } = make({ request: vi.fn(() => { entered.resolve(); return response.promise; }) });
+  const session = await open(endpoint);
+  session.allowRefresh();
+  let editorOpen = true;
+  const assertReplyCurrent = vi.fn();
+  const request = session.rawCall("tasks.update", { task_id: "task" }, {
+    assertCurrent() { if (!editorOpen) throw new Error("editor closed"); },
+    assertReplyCurrent,
+  });
+  await entered.promise;
+  editorOpen = false;
+  response.resolve({ ok: true, result: { stored: true }, bridge_epoch: "epoch" });
+  await expect(request).resolves.toEqual({ stored: true });
+  expect(assertReplyCurrent).toHaveBeenCalledOnce();
   session.close();
 });

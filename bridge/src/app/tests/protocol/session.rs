@@ -53,6 +53,228 @@ fn background_rows(state: &Arc<Mutex<AppState>>, run_id: &str) -> Vec<String> {
         .collect()
 }
 
+#[tokio::test]
+async fn sign_in_failure_when_claude_exits_before_result_reaches_the_conversation_once() {
+    use crate::harness::adk::fake::INIT;
+    use crate::thread::{MessageOutcome, ThreadEventKind, ThreadItem};
+
+    let (dir, repo) = init_repo();
+    let (state, handler) = shared_state_and_handler(&repo, dir.path());
+    let run_id = "run-sign-in-failure";
+    let root = insert_run_without_agent(&state, &repo, dir.path().join("side"), run_id);
+    let key = derived_agent_key(&root, run_id);
+    let assistant = json!({
+        "type": "assistant", "error": "authentication_failed",
+        "message": {"content": [{"type": "text", "text": "Failed to authenticate: sk-ant-fixture-only"}]},
+    });
+    let spec = HarnessSpec::new("sh").arg("-c").arg(format!(
+        "IFS= read -r turn\nprintf '%s\\n' '{INIT}' '{assistant}'\nprintf '%s\\n' 'provider stderr fixture' >&2\nexit 23"
+    ));
+    run_on_a_headless_provider(&state, &repo, run_id, spec);
+    let started = call(&handler, "agent.start", json!({"id": run_id}));
+    assert_eq!(started["ok"], true, "{started}");
+    wait_for_agent_tab(&state, &key).await;
+
+    let swept_before_pump = {
+        // Keep the pump out until the sweep can observe the process exit.
+        let mut app = state.lock().unwrap();
+        assert_eq!(app.runs[run_id].run.state, RunState::Building);
+        let session = &app.session_registry.test_tab(&key).unwrap().session;
+        session.send_turn(&Turn::new("start work")).unwrap();
+        assert!(session.exited_within(Duration::from_secs(5)));
+        app.mark_idle_tasks(Duration::from_secs(300))
+    };
+    wait_for(Duration::from_secs(5), || {
+        let app = state.lock().unwrap();
+        (!app.session_registry.test_tab(&key)?.live).then_some(())
+    })
+    .await
+    .expect("the activity pump closes the dead Claude session");
+
+    let mut app = state.lock().unwrap();
+    let swept_after_pump = app.mark_idle_tasks(Duration::from_secs(300));
+    let thread = primary_thread(&app.runs[run_id].agents);
+    let failures: Vec<_> = thread
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ThreadItem::Message(message) if message.outcome == Some(MessageOutcome::Failed) => {
+                Some(message.body.as_str())
+            }
+            ThreadItem::Event(event) if event.event == ThreadEventKind::RunFailed => {
+                event.summary.as_deref()
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(failures, [
+        "Claude Code could not sign in on the computer running this agent. If you use an API key or token, replace it there. Otherwise, run `claude auth login` in a terminal on that computer. Then send your message again."
+    ]);
+    assert!(swept_before_pump.is_empty() && swept_after_pump.is_empty());
+    let serialized = serde_json::to_string(&thread.items).unwrap();
+    assert!(!serialized.contains("sk-ant-fixture-only"));
+    assert!(!serialized.contains("provider stderr fixture"));
+}
+
+const HELD_STDOUT_RUN: &str = "run-claude-held-stdout";
+const DESCENDANT_OUTPUT: &str = "output from the process holding stdout";
+
+async fn claude_exits_with_inherited_stdout(
+    error: Option<&str>,
+) -> (tempfile::TempDir, Arc<Mutex<AppState>>, TabKey) {
+    use crate::harness::adk::fake::INIT;
+
+    let (dir, repo) = init_repo();
+    let (state, handler) = shared_state_and_handler(&repo, dir.path());
+    let root = insert_run_without_agent(&state, &repo, dir.path().join("side"), HELD_STDOUT_RUN);
+    let key = derived_agent_key(&root, HELD_STDOUT_RUN);
+    let hold = dir.path().join("hold-stdout");
+    std::fs::write(&hold, "").unwrap();
+    let assistant = json!({
+        "type": "assistant",
+        "message": {"content": [{"type": "text", "text": DESCENDANT_OUTPUT}]},
+    });
+    let spec = HarnessSpec::new("sh")
+        .arg("-c")
+        .arg(format!(
+            r#"
+            IFS= read -r turn
+            printf '%s\n' '{INIT}'
+            if [ -n "$3" ]; then printf '%s\n' "$3"; fi
+            (
+                while [ -e "$1" ]; do sleep 0.05; done
+                if (printf '%s\n' '{assistant}'); then result=written; else result=closed; fi
+                exec 1>&-
+                printf '%s' "$result" > "$2"
+            ) < /dev/null &
+            exit 23
+            "#
+        ))
+        .arg("held-stdout")
+        .arg(hold.to_string_lossy())
+        .arg(dir.path().join("descendant-result").to_string_lossy())
+        .arg(error.unwrap_or_default());
+    run_on_a_headless_provider(&state, &repo, HELD_STDOUT_RUN, spec);
+    let started = call(&handler, "agent.start", json!({"id": HELD_STDOUT_RUN}));
+    assert_eq!(started["ok"], true, "{started}");
+    wait_for_agent_tab(&state, &key).await;
+    let session = Arc::clone(
+        &state
+            .lock()
+            .unwrap()
+            .session_registry
+            .test_tab(&key)
+            .unwrap()
+            .session,
+    );
+    session.send_turn(&Turn::new("start work")).unwrap();
+    wait_for(Duration::from_secs(15), || {
+        matches!(session.status(), AgentStatus::Ended { code: Some(23) }).then_some(())
+    })
+    .await
+    .expect("Claude exits while the descendant still owns stdout");
+    (dir, state, key)
+}
+
+async fn wait_for_claude_activity_to_end(state: &Arc<Mutex<AppState>>, key: &TabKey) {
+    wait_for(Duration::from_secs(20), || {
+        let app = state.lock().unwrap();
+        (!app.session_registry.test_tab(key)?.live).then_some(())
+    })
+    .await
+    .expect("Claude's activity ends while the descendant still holds stdout");
+}
+
+async fn release_claude_descendant(dir: &Path) -> String {
+    std::fs::remove_file(dir.join("hold-stdout")).unwrap();
+    wait_for(Duration::from_secs(15), || {
+        let result = std::fs::read_to_string(dir.join("descendant-result")).ok()?;
+        (!result.is_empty()).then_some(result)
+    })
+    .await
+    .expect("the descendant writes its result after closing stdout")
+}
+
+fn claude_failure_cards(thread: &crate::thread::Thread) -> Vec<&str> {
+    use crate::thread::{MessageOutcome, ThreadEventKind, ThreadItem};
+
+    thread
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ThreadItem::Message(message) if message.outcome == Some(MessageOutcome::Failed) => {
+                Some(message.body.as_str())
+            }
+            ThreadItem::Event(event) if event.event == ThreadEventKind::RunFailed => {
+                event.summary.as_deref()
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn claude_inherited_stdout_crash_posts_one_card_even_after_late_close() {
+    let (dir, state, key) = claude_exits_with_inherited_stdout(None).await;
+    assert_held_stdout_failure(&dir, &state, &key, "Agent exited unexpectedly with code 23").await;
+}
+
+#[tokio::test]
+async fn claude_inherited_stdout_auth_failure_posts_one_card_even_after_late_close() {
+    let refusal = r#"{"type":"assistant","error":"authentication_failed","message":{"content":[{"type":"text","text":"Failed to authenticate: sk-ant-fixture-only"}]}}"#;
+    let (dir, state, key) = claude_exits_with_inherited_stdout(Some(refusal)).await;
+    assert_held_stdout_failure(
+        &dir,
+        &state,
+        &key,
+        "Claude Code could not sign in on the computer running this agent. If you use an API key or token, replace it there. Otherwise, run `claude auth login` in a terminal on that computer. Then send your message again.",
+    )
+    .await;
+}
+
+async fn assert_held_stdout_failure(
+    dir: &tempfile::TempDir,
+    state: &Arc<Mutex<AppState>>,
+    key: &TabKey,
+    expected: &str,
+) {
+    wait_for_claude_activity_to_end(state, key).await;
+    assert!(!dir.path().join("descendant-result").exists());
+    assert_one_held_stdout_failure(state, key, expected);
+
+    assert_eq!(release_claude_descendant(dir.path()).await, "closed");
+    assert_one_held_stdout_failure(state, key, expected);
+}
+
+fn assert_one_held_stdout_failure(state: &Arc<Mutex<AppState>>, key: &TabKey, expected: &str) {
+    let mut app = state.lock().unwrap();
+    app.mark_idle_tasks(Duration::from_secs(300));
+    let run = &app.runs[HELD_STDOUT_RUN];
+    assert_ne!(run.run.state, RunState::Building);
+    assert!(!app.session_registry.test_tab(key).unwrap().live);
+    let thread = primary_thread(&run.agents);
+    assert_eq!(claude_failure_cards(thread), [expected]);
+    let serialized = serde_json::to_string(&thread.items).unwrap();
+    assert!(!serialized.contains(DESCENDANT_OUTPUT));
+    assert!(!serialized.contains("sk-ant-fixture-only"));
+}
+
+#[tokio::test]
+async fn claude_inherited_stdout_processes_output_while_draining() {
+    let (dir, state, key) = claude_exits_with_inherited_stdout(None).await;
+    assert_eq!(release_claude_descendant(dir.path()).await, "written");
+    wait_for_claude_activity_to_end(&state, &key).await;
+    let app = state.lock().unwrap();
+    assert!(
+        activity_of(primary_thread(&app.runs[HELD_STDOUT_RUN].agents))
+            .iter()
+            .any(
+                |(kind, summary)| *kind == crate::thread::ThreadEventKind::Narration
+                    && summary == DESCENDANT_OUTPUT
+            )
+    );
+}
+
 /// Age an agent's tab past the sweep's threshold on BOTH clocks the sweep
 /// reads — how long since the child said anything, and how long since Build
 /// handed it a turn — so the only thing left that can spare it is what its
@@ -136,6 +358,10 @@ async fn the_idle_sweep_spares_an_agent_holding_a_background_task_and_no_other()
         json!({ "run_id": "run-background" }),
     );
     assert_eq!(got["result"]["state"], "building", "{got:?}");
+    let agent = &got["result"]["agents"][0];
+    assert_eq!(agent["working"], true, "{agent:?}");
+    assert_eq!(agent["turn_open"], false, "{agent:?}");
+    assert!(agent["working_time"]["since"].is_string(), "{agent:?}");
 
     let posted = call(
         &handler,

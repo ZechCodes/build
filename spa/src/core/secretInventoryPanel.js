@@ -7,19 +7,31 @@ import { canRevokeInventoryRow, inventoryRowMatches, inventoryRowsHtml } from ".
 import { supportsManagementCoverage } from "./secretManagementSupport.js";
 import { esc } from "./text.js";
 
-async function readInventorySnapshot(cache, scope, coverage, active) {
-  if (!coverage) return null;
-  const snapshot = await cache.read(coverage, { active });
-  return snapshot || (coverage.include_task_attachments ? cache.read(scope, { active }) : null);
+function inventoryCoverages(scope) {
+  if (scope.mode === "environment") return [scope];
+  const { environmentId, ...base } = scope;
+  const task = { ...base, include_task_attachments: true };
+  return environmentId
+    ? [base, task, { ...task, include_environment: true, environmentId }]
+    : [base, task];
+}
+
+async function readInventorySnapshot(cache, coverages, active) {
+  for (const coverage of coverages.toReversed()) {
+    const snapshot = await cache.read(coverage, { active });
+    if (snapshot || !active()) return snapshot;
+  }
+  return null;
 }
 
 function watchInventory(cache, scope, active, publish) {
-  const scopes = scope.mode === "project" ? [scope, { ...scope, include_task_attachments: true }] : [scope];
+  const scopes = inventoryCoverages(scope);
   let generation = 0, tracked, untrack;
   async function read(request) {
     const support = await cache?.readSupport();
-    const coverage = scopes.findLast(candidate => supportsManagementCoverage(support, candidate));
-    const snapshot = await readInventorySnapshot(cache, scope, coverage, active);
+    const supported = scopes.filter(candidate => supportsManagementCoverage(support, candidate));
+    const coverage = supported.at(-1);
+    const snapshot = await readInventorySnapshot(cache, supported, active);
     if (!active() || request !== generation) return;
     publish({ support, coverage, snapshot });
     if (coverage !== tracked) {
@@ -41,10 +53,20 @@ function watchInventory(cache, scope, active, publish) {
 function accessNotice(state, scope) {
   if (!state.coverage) return state.support
     ? '<p class="dim">Update this device to manage secrets here.</p>' : '<p class="dim">No saved list yet.</p>';
+  if (scope.mode === "agent") return effectiveCoverageNotice(state, scope);
   if (scope.mode !== "project") return "";
   if (!state.coverage.include_task_attachments) return '<p class="dim">Update this device to include task attachments.</p>';
   return state.snapshot?.coverage.include_task_attachments === false
     ? '<p class="dim">This saved list covers project and agent grants only.</p>' : "";
+}
+
+function effectiveCoverageNotice({ coverage, snapshot }, scope) {
+  const saved = snapshot?.coverage || coverage;
+  const omissions = [];
+  if (scope.environmentId && !saved.include_environment) omissions.push("environment grants");
+  if (!saved.include_task_attachments) omissions.push("task attachments");
+  if (!omissions.length) return "";
+  return `<p class="dim">This list excludes ${omissions.join(" and ")}.</p>`;
 }
 
 function isSameGrant(left, right) {
@@ -52,13 +74,13 @@ function isSameGrant(left, right) {
     && left.source.project_id === right.source.project_id && left.source.environment_id === right.source.environment_id;
 }
 
-const actionControl = "button[data-secret-audit], button[data-secret-audit-more], button[data-secret-revoke], button[data-secret-copy], button[data-secret-edit]";
+const actionControl = "button[data-secret-audit], button[data-secret-audit-more], button[data-secret-revoke], button[data-secret-copy], button[data-secret-edit], button[data-secret-edit-recover]";
 
 /** The inventory owns metadata and keyed rows. An editor can be mounted by
  * its caller in the supplied overlay with the exact management row and trigger. */
 export function mountSecretInventory(host, {
   context, scope, retain, current, overlay, archived = () => false, agentName = id => id,
-  onEdit, onCoverage, controls = () => "",
+  onEdit, onCoverage, controls = () => "", focusFallback = () => host.querySelector("[data-secret-scope-filter]"),
 }) {
   const cache = context.secretManagementCache;
   const lifetime = new AbortController();
@@ -69,19 +91,70 @@ export function mountSecretInventory(host, {
   const revokeAttempts = new Map();
   const rows = () => state?.snapshot?.secrets || [];
   const rowFor = id => rows().find(row => row.secret_id === id);
+  const heldEdit = id => Object.hasOwn(state?.snapshot?.pending || {}, id) && state.snapshot.pending[id];
   const visibleEdit = () => Boolean(onEdit && !archived());
+  const savedCoverage = () => ({ ...state.coverage, ...state.snapshot?.coverage });
+  let editor, editing, recovering;
+
+  function reconcileEditor() {
+    editor?.checkSnapshot?.({ latest: rowFor(editing), cachedSupport: state.support,
+      pendingEdit: heldEdit(editing), serverNow: state.snapshot?.serverNow, archived: archived() });
+  }
+
+  function openEditor(row, trigger) {
+    if (!visibleEdit() || row.status !== "available" || heldEdit(row.secret_id)) return;
+    editor?.close?.();
+    const coverage = savedCoverage();
+    editing = row.secret_id;
+    editor = onEdit({
+      row, overlay, trigger, active, agentName, coverage,
+      onClose() {
+        editor = null;
+        if (!active()) return;
+        const focus = trigger.isConnected ? trigger
+          : [...host.querySelectorAll("[data-secret-audit]")].find(button => button.dataset.secretAudit === row.secret_id);
+        focus?.focus({ preventScroll: true });
+      },
+    });
+    reconcileEditor();
+  }
+
+  async function recoverEdit(row) {
+    if (recovering || !heldEdit(row.secret_id)) return;
+    recovering = row.secret_id;
+    paint();
+    try {
+      const outcome = await cache.recoverEdit(savedCoverage(), row, { active });
+      if (outcome === "accepted") notice = "Edit saved.";
+      if (outcome === "abandoned") notice = "The previous edit was abandoned. You can edit again.";
+      if (outcome === "outcome_unavailable") notice = "The earlier outcome is unavailable. Refreshing the grant.";
+      if (outcome === "pending" || outcome === "unavailable") warning = "The edit is still pending. Check again to recover the result.";
+    } catch {
+      warning = "The edit is still pending. Check again to recover the result.";
+    } finally {
+      recovering = null;
+      paint();
+    }
+  }
+
+  const restoreActionFocus = (trigger, id) => {
+    const fallback = [...host.querySelectorAll("[data-secret-audit]")].find(button => button.dataset.secretAudit === id);
+    const next = trigger.isConnected ? trigger : fallback || focusFallback();
+    next?.focus({ preventScroll: true });
+  };
 
   function paint() {
     if (!active() || !state) return;
+    reconcileEditor();
     if (scope.mode === "environment" && !state.coverage) { retain(""); return; }
     const focused = host.ownerDocument.activeElement;
     const focusedRow = focused?.closest("[data-secret-row]");
-    const options = { ...filters, deviceId: context.deviceId, agentName, canEdit: visibleEdit(), revoking, audit: audit.view(rows()) };
+    const options = { ...filters, deviceId: context.deviceId, agentName, canEdit: visibleEdit(), pending: state.snapshot?.pending, recovering, revoking, audit: audit.view(rows()) };
     retain(`<section class="secret-inventory" aria-label="Secret inventory">${controls()}
       ${accessNotice(state, scope)}${state.coverage ? inventoryRowsHtml(state.snapshot, options) : ""}
       <div role="status">${esc(notice)}</div><div role="alert" class="adderr">${esc(warning)}</div>
     </section>`);
-    if (focusedRow && !focused.isConnected) restoreActionFocus(host, focused, focusedRow.dataset.patchKey);
+    if (focusedRow && !focused.isConnected) restoreActionFocus(focused, focusedRow.dataset.patchKey);
   }
 
   const audit = createSecretInventoryAudit({
@@ -110,7 +183,7 @@ export function mountSecretInventory(host, {
         ? "Revoke this grant for every project in the environment." : "Remove access to this grant immediately.";
       const confirmed = await confirmAction({ title: `Revoke ${row.name}?`, intro, confirmLabel: "Revoke", danger: true },
         { host: overlay, signal: lifetime.signal });
-      if (active()) restoreActionFocus(host, trigger, row.secret_id);
+      if (active()) restoreActionFocus(trigger, row.secret_id);
       if (!confirmed) return;
       await sendRevoke(row);
     } catch {
@@ -148,7 +221,8 @@ export function mountSecretInventory(host, {
       notice = copied ? "Secret ID copied." : "The secret ID could not be copied.";
       paint();
     },
-    edit: (row, trigger) => { if (visibleEdit() && row.status === "available") onEdit({ row, trigger, overlay }); },
+    edit: openEditor,
+    "edit-recover": recoverEdit,
   };
 
   function click(event) {
@@ -180,14 +254,9 @@ export function mountSecretInventory(host, {
     repaint: paint,
     dispose() {
       lifetime.abort();
+      editor?.close?.();
       stop();
       audit.clear();
     },
   };
-}
-
-function restoreActionFocus(host, trigger, id) {
-  const fallback = [...host.querySelectorAll("[data-secret-audit]")].find(button => button.dataset.secretAudit === id);
-  const next = trigger.isConnected ? trigger : fallback || host.querySelector("[data-secret-scope-filter]");
-  next?.focus({ preventScroll: true });
 }

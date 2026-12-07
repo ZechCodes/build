@@ -83,3 +83,61 @@ fn list_and_detail_digests_carry_the_same_surface_process_identity() {
         );
     }
 }
+
+#[test]
+fn retained_agent_digest_only_shows_finished_execution_history() {
+    use crate::harness::surfaces::{AgentSurfaces, SurfaceAgent, SurfaceShell, SurfaceWorkflow};
+
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let run_id = adopted_run(&mut state, &repo, dir.path(), "feature-retained-surfaces");
+    let agent_id = primary_agent_id(&state, &run_id);
+    let root = state.entity_agent_root(&run_id).expect("the run checkout");
+    let key = TabKey::agent(&root, &agent_id);
+    let surfaces = AgentSurfaces {
+        shells: vec![
+            SurfaceShell {
+                id: "active-shell".into(),
+                state: Some("running".into()),
+                ..Default::default()
+            },
+            SurfaceShell {
+                id: "done-shell".into(),
+                state: Some("done".into()),
+                ..Default::default()
+            },
+        ],
+        subagents: vec![SurfaceAgent {
+            id: "active-subagent".into(),
+            state: Some("running".into()),
+            ..Default::default()
+        }],
+        workflows: vec![SurfaceWorkflow {
+            id: "active-workflow".into(),
+            state: Some("running".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let tab = dictated_agent_tab(
+        &root,
+        &run_id,
+        &agent_id,
+        DictatedSession::reporting(AgentStatus::Working).showing_surfaces(surfaces),
+    );
+    state.session_registry.test_insert_tab(key.clone(), tab);
+
+    let live = agent_digest(&state, &run_id);
+    assert_eq!(live["surfaces"]["shells"][0]["id"], "active-shell");
+    state.session_registry.test_tab_mut(&key).unwrap().live = false;
+    let held = agent_digest(&state, &run_id);
+    assert_eq!(held["working"], false);
+    assert_eq!(held["surfaces"]["shells"].as_array().unwrap().len(), 1);
+    assert_eq!(held["surfaces"]["shells"][0]["id"], "done-shell");
+    assert!(held["surfaces"].get("workflows").is_none());
+    assert!(held["surfaces"].get("subagents").is_none());
+    assert_eq!(
+        held["surface_session_generation"],
+        live["surface_session_generation"]
+    );
+}

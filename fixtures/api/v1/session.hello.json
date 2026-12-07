@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.46.0",
+    "api_version": "3.47.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -20,6 +20,7 @@
       "agents.createdBy",
       "agents.names",
       "agents.projectWorkers",
+      "agents.turnOpen",
       "archived.list",
       "board.conversationSessions",
       "board.list",
@@ -445,6 +446,12 @@
     "since": "3.46.0",
     "capabilities": [
       "tasks.secretAttachments"
+    ]
+  },
+  "agent_turn_open": {
+    "since": "3.47.0",
+    "capabilities": [
+      "agents.turnOpen"
     ]
   }
 }

@@ -108,6 +108,7 @@
                           "unread_count": 0,
                           "read_through_sequence": 0,
                           "working": false,
+                          "turn_open": false,
                           "choice_revision": 0,
                           "has_terminal": true,
                           "compact_at_tokens": 200000,
@@ -15462,7 +15463,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.46.0",
+                        "api_version": "3.47.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -15479,6 +15480,7 @@
                           "agents.createdBy",
                           "agents.names",
                           "agents.projectWorkers",
+                          "agents.turnOpen",
                           "archived.list",
                           "board.conversationSessions",
                           "board.list",

@@ -4667,7 +4667,7 @@ describe("the pinned status line above the composer", () => {
   });
 
   it("pulses and clocks the turn while the branch is working", async () => {
-    payload = branchRow({ agents: [agent({ working_time: { since: new Date(Date.now() - 750000).toISOString(), seconds: 750 } })] });
+    payload = branchRow({ agents: [agent({ working: true, working_time: { since: new Date(Date.now() - 750000).toISOString(), seconds: 750 } })] });
     await pushFeed({
       items: [{
         kind: "branch", project_id: "p1", branch: "build/login", deviceId: "dev-1",
@@ -4746,7 +4746,7 @@ describe("the pinned status line above the composer", () => {
     });
     payload = branchRow({
       ...payload,
-      agents: [agent({ ...payload.agents[0], working_time: { since: new Date(Date.now() - 5000).toISOString(), seconds: 5 } })],
+      agents: [agent({ ...payload.agents[0], working: true, working_time: { since: new Date(Date.now() - 5000).toISOString(), seconds: 5 } })],
     });
     await pushRow();
     expect(railStatus().textContent).toContain("Working 0:05");
@@ -4774,7 +4774,7 @@ describe("the pinned status line above the composer", () => {
     // this test fakes Date too — the others read `since` off the real clock at
     // mount and never advance timers far enough to notice the difference.
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
-    payload = branchRow({ agents: [agent({ working_time: { since: new Date(Date.now() - 5000).toISOString(), seconds: 5 } })] });
+    payload = branchRow({ agents: [agent({ working: true, working_time: { since: new Date(Date.now() - 5000).toISOString(), seconds: 5 } })] });
     await pushFeed({
       items: [{
         kind: "branch", project_id: "p1", branch: "build/login", deviceId: "dev-1",
@@ -6484,7 +6484,7 @@ describe("the one status row", () => {
   const aTurnInFlight = () =>
     (payload = branchRow({
       ...payload,
-      agents: [agent({ ...payload.agents?.[0], working_time: { since: new Date(Date.now() - 85000).toISOString(), seconds: 85 } })],
+      agents: [agent({ ...payload.agents?.[0], working: true, working_time: { since: new Date(Date.now() - 85000).toISOString(), seconds: 85 } })],
     }), pushFeed({
       items: [{
         kind: "branch", project_id: "p1", branch: "build/login", deviceId: "dev-1",
@@ -6550,7 +6550,8 @@ describe("the one status row", () => {
   });
 
   it("wears the working colour on the status clock and grey on a row clock, holding its digits still", () => {
-    expect(shellCss.match(/\.rail-status-working \{ --clock-ink:var\(--accent\); \}/)).not.toBe(null);
+    expect(shellCss).toContain('[data-work-mode="background"] { --working-ink:var(--amber); }');
+    expect(shellCss).toContain('--clock-ink:var(--working-ink)');
     const rowClockRule = shellCss.match(/\n\.surface-row-clock \{[^}]*\}/);
     expect(rowClockRule[0]).toContain("--clock-ink:var(--dim)");
     expect(rowClockRule[0]).toContain("font-variant-numeric:tabular-nums");
@@ -6576,6 +6577,7 @@ describe("the one status row", () => {
     expect(railStatusLead().textContent).toContain("1:25");
 
     payload = branchRow({ agents: [agent({ surfaces: {} })] });
+    payload.agents[0].working = true;
     payload.agents[0].working_time = { since: new Date(Date.now() - 85000).toISOString(), seconds: 85 };
     await pushRow();
     await motionSettled();

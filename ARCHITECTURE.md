@@ -1087,7 +1087,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.46.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.47.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.47.0 advertises `agents.turnOpen`. The digest's optional `turn_open` tells
+  whether the agent's parent turn is open, independently of background work
+  and interrupt support. Terminal carriers retain their existing work estimate.
+  The SPA reads only the cached digest. A missing field keeps the legacy green
+  working indicator, while explicit false on an active agent uses `--amber`.
   3.46.0 advertises `tasks.secretAttachments` for Project grants on task
   bodies and comments. HTTP and WebRTC accept the task-specific upload,
   mutation and metadata variants from live device-user openings. Coding and
@@ -3788,6 +3793,9 @@ a parent turn. Both starts share interrupt and steering semantics; an
 interrupted result hands the open turn to any queued steering message. The
 reader publishes `Working` before success or activity updates, so the registry
 starts the working clock and the idle sweep protects the resumed turn.
+After the process exits, ADK drains its pipes for up to five seconds. The
+stdout reader reports a pending sign-in failure before closing activity.
+The idle sweep waits for that closure before recording a crash.
 
 Agent harnesses and the user's terminals are placed through
 `bridge/src/priority.rs` as a `ChildKind` (`Agent` or `Terminal`). That covers

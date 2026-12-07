@@ -136,32 +136,40 @@ async fn background_review_sync_publishes_committed_workspace_review_summary() {
     let task = pr["task"]["id"].as_str().unwrap().to_owned();
     let store = state.store.as_ref().unwrap().clone();
     let shared = state.shared();
-    let view = shared.lock().unwrap().read_view.clone();
-    let sync = AppState::spawn_review_sync(Arc::clone(&shared))
+    let (before_publish, gate) = OffLockGate::new();
+    let view = {
+        let mut app = shared.lock().unwrap();
+        app.off_lock_review_observation_gate = Some(before_publish);
+        app.read_view.clone()
+    };
+    let published_version = || {
+        view.load().get("workspace.get", &workspace_id).unwrap()["active_review"]["version"]
+            .as_u64()
+            .unwrap()
+    };
+    let mut sync = AppState::spawn_review_sync(Arc::clone(&shared))
         .await
         .unwrap();
-    let publication = tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            if view.load().get("workspace.get", &workspace_id).unwrap()["active_review"]["version"]
-                .as_u64()
-                .unwrap()
-                > 1
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    let gate = tokio::task::spawn_blocking(move || {
+        gate.wait_for_arrival();
+        gate
     })
-    .await;
-    drop(sync);
-    assert!(
-        store.load_review(&task).unwrap().unwrap().version > 1,
-        "background reconciliation must commit before checking publication"
-    );
-    assert!(
-        publication.is_ok(),
-        "background commit left the published workspace review stale"
-    );
+    .await
+    .unwrap();
+    let committed_version = store.load_review(&task).unwrap().unwrap().version;
+    assert_eq!(committed_version, 2);
+    assert_eq!(published_version(), 1);
+
+    // The worker has committed the review and is still holding publication.
+    // Advance past the former polling deadline before letting it finish.
+    tokio::time::pause();
+    let turn = sync.wait_for_completed_turn();
+    tokio::pin!(turn);
+    assert!(futures_util::poll!(turn.as_mut()).is_pending());
+    tokio::time::advance(Duration::from_secs(4)).await;
+    drop(gate);
+    turn.await;
+    assert_eq!(published_version(), committed_version);
 }
 
 #[test]

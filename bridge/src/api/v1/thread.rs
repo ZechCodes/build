@@ -623,6 +623,10 @@ pub struct AgentDigest {
     pub unread_reason: Option<String>,
     pub read_through_sequence: u64,
     pub working: bool,
+    /// Whether the agent has an open parent turn, independent of background work.
+    /// Older bridges leave the field absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_open: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_time: Option<WorkingTime>,
     pub choice_revision: u64,

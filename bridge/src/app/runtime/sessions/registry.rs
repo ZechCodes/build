@@ -220,6 +220,7 @@ pub(in crate::app) struct AgentDigestFacts {
         Option<crate::harness::compaction::AppliedCompactionPolicy>,
     pub live: bool,
     pub working: bool,
+    pub turn_open: bool,
     pub has_terminal: bool,
     pub can_interrupt: bool,
     pub surface_session_generation: Option<String>,
@@ -919,17 +920,21 @@ impl SessionRegistry {
     ) -> Option<AgentDigestFacts> {
         let tab = self.tabs.get(key)?;
         tab.role.agent()?;
-        let live = tab.session_is_live();
-        let working = tab.live && matches!(tab.session.status(), AgentStatus::Working);
-        let surfaces = include_surfaces
-            .then(|| {
-                tab.session.surfaces().map(|snapshot| {
-                    snapshot.wire_value(&|call_id| {
+        let (status, turn_open) = tab.session.work_state();
+        let live = tab.live && !matches!(status, AgentStatus::Ended { .. });
+        let working = live && matches!(status, AgentStatus::Working);
+        let surfaces =
+            include_surfaces
+                .then(|| {
+                    let mut snapshot = tab.session.surfaces()?;
+                    if !live {
+                        snapshot.retain_finished_execution();
+                    }
+                    Some(snapshot.wire_value(&|call_id| {
                         tab.call_sequences.get(call_id).map(|row| row.sequence)
-                    })
+                    }))
                 })
-            })
-            .flatten();
+                .flatten();
         Some(AgentDigestFacts {
             compaction: tab.session.compaction_policy().cloned(),
             admitted_between_turn_compaction: tab
@@ -942,6 +947,7 @@ impl SessionRegistry {
                 .cloned(),
             live,
             working,
+            turn_open: working && turn_open,
             has_terminal: tab.session.terminal().is_some(),
             can_interrupt: tab.session.can_interrupt(),
             surface_session_generation: tab

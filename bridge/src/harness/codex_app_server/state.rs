@@ -1483,6 +1483,15 @@ impl CodexSessionState {
         }
     }
 
+    pub(super) fn turn_open(&self) -> bool {
+        match &self.phase {
+            Phase::Waiting => self.recovery.is_some(),
+            Phase::StartingTurn { .. } => true,
+            Phase::Working(working) => working.completion.is_none(),
+            _ => false,
+        }
+    }
+
     pub fn can_interrupt(&self) -> bool {
         self.recovery.is_some()
             || matches!(

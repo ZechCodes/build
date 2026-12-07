@@ -149,12 +149,12 @@ describe("who an agent is", () => {
     expect(projectPin([worker], "missing-pin")).toBeUndefined();
     const noOwnStamp = railBubbles({ agents: [agent({ working: true, working_time: null,
       agents_since: "2026-10-17T12:00:00Z" })], selectedId: "ag-1" })[0];
-    expect(noOwnStamp.tooltip.workingTime).toBeNull();
+    expect(noOwnStamp.tooltip.workingTime).toEqual({ since: "2026-10-17T12:00:00Z" });
     const described = railBubbles({ agents: [agent({ topic: "", title: "Please fix the rail" })], selectedId: "ag-1" })[0];
     expect(described.tooltip.work).toBe("Please fix the rail");
     const unwatched = railBubbles({ agents: [agent({ watched: false, agents_running: 2 })],
       selectedId: "ag-1" })[0];
-    expect(unwatched.tooltip).toMatchObject({ status: "idle", watch: "Not watching", descendants: "2 agents working" });
+    expect(unwatched.tooltip).toMatchObject({ status: "working", watch: "Not watching", descendants: "2 agents working" });
     const ghost = railBubbles({ agents: [], kind: "workspace", chatCapable: false })[0];
     expect(ghost.tooltip.description).toBe("No agent conversation is attached to this workspace");
   });
@@ -749,7 +749,7 @@ describe("the pinned status line above the composer", () => {
 
   it("reads the timer from the selected agent and git facts from the row", () => {
     const row = { working_time: { since: ago(750), seconds: 750 }, stat: { insertions: 42, deletions: 7, ahead: 2, behind: 0 } };
-    const status = railWorkStatus(row, NOW, [], "Agent", agent({ working_time: { since: ago(750), seconds: 750 } }));
+    const status = railWorkStatus(row, NOW, [], "Agent", agent({ working: true, working_time: { since: ago(750), seconds: 750 } }));
     expect(status.working).toBe("12:30");
     expect(status.starting).toBe("");
     expect(status.git).toEqual(gitStatusCells({ insertions: 42, deletions: 7, ahead: 2, behind: 0 }));
@@ -759,8 +759,8 @@ describe("the pinned status line above the composer", () => {
 
   it("never borrows the entity aggregate for an agent", () => {
     const row = { working_time: { since: ago(750), seconds: 750 } };
-    expect(railWorkStatus(row, NOW, [], "Agent", agent({ working_time: null })).working).toBe("");
-    expect(railWorkStatus(row, NOW, [], "Agent", agent({ working_time: { seconds: 5 } })).working).toBe("0:05");
+    expect(railWorkStatus(row, NOW, [], "Agent", agent({ working: true, working_time: null })).working).toBe("");
+    expect(railWorkStatus(row, NOW, [], "Agent", agent({ working: true, working_time: { seconds: 5 } })).working).toBe("0:05");
   });
 
   it("names the lead's shape, the working clock winning over the startup line", () => {
@@ -797,8 +797,9 @@ describe("the startup line the status slot borrows from the conversation", () =>
       starting: "Agent session started · 2m ago",
       git: [],
     });
-    expect(railWorkStatus({}, NOW, items, "Agent", agent({ working_time: { since: ago(5), seconds: 5 } }))).toEqual({
+    expect(railWorkStatus({}, NOW, items, "Agent", agent({ working: true, working_time: { since: ago(5), seconds: 5 } }))).toEqual({
       working: "0:05",
+      workMode: "own",
       starting: "",
       git: [],
     });

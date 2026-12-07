@@ -16,12 +16,29 @@ import { subscribeCache } from "./localCache.js";
 import { ROW_RECORD_KIND } from "./cachedRows.js";
 import { createFeedCacheReader } from "./feedCacheReader.js";
 import { AGENT_LINEAGE_SUPPORT_KIND } from "./agentLineageSupport.js";
+import { agentIsRunning, agentWorkTime } from "./agentRunning.js";
 import { agentLineage, buildAgentEntries, lineageMembers, lineagePrint, withRollup } from "./agentLineageModel.js";
 
 /** The cache writes a read answers to: a row, the workspace and project lists
  *  that say whose run a row is (#226), or what a greeting said about whether
  *  the bridge names makers. */
 const REREAD_KINDS = new Set([ROW_RECORD_KIND, "workspaces", "projects", AGENT_LINEAGE_SUPPORT_KIND, PROJECT_AGENTS_KIND, PROJECT_AGENTS_SUPPORT_KIND]);
+
+function clockWithoutReport(agent, held) {
+  const background = !agent.working || agent.turn_open === false;
+  const since = (background && held?.since) || agentWorkTime(agent)?.since;
+  return since ? { since, background } : null;
+}
+
+function clockInterval(agent, held) {
+  const reported = agent.working && agent.working_time?.since;
+  if (!reported) return clockWithoutReport(agent, held);
+
+  // The first stamp after background-only work belongs to the visible clock.
+  // Once recorded, a different stamp identifies a new interval.
+  const continues = held?.background || reported === held?.reported;
+  return { since: continues ? held.since : reported, reported };
+}
 
 /**
  * Mount the reader. `onChanged` is called when a read lands whose answers
@@ -60,7 +77,23 @@ export function mountAgentLineage({ deviceId, projectId, onChanged } = {}) {
     if (print === state.print) return;
     state.print = print;
     state.lineage = agentLineage(members, { namesMakers });
+    for (const id of clocks.keys()) {
+      if (!state.lineage.rollup(id).running) clocks.delete(id);
+    }
     onChanged?.();
+  }
+
+  const clocks = new Map();
+  function decorate(agent) {
+    const decorated = withRollup(agent, state.lineage);
+    if (!decorated) return decorated;
+    const interval = agentIsRunning(decorated) && clockInterval(decorated, clocks.get(agent.id));
+    if (!interval) {
+      clocks.delete(agent.id);
+      return decorated;
+    }
+    clocks.set(agent.id, interval);
+    return { ...decorated, running_time: { since: interval.since } };
   }
 
   let unsubscribe = null;
@@ -78,9 +111,9 @@ export function mountAgentLineage({ deviceId, projectId, onChanged } = {}) {
     },
     /** The Build agents this agent made, as Agents-surface entries, or none
      *  at all — which keeps the pill away from an agent that made nothing. */
-    buildAgentsFor: (agentId) => buildAgentEntries(state.lineage, agentId),
+    buildAgentsFor: (agentId) => buildAgentEntries(state.lineage, agentId, decorate),
     /** The agent with how many agents in its panel run laid beside it. */
-    decorate: (agent) => withRollup(agent, state.lineage),
+    decorate,
     dispose() {
       state.disposed = true;
       if (unsubscribe) unsubscribe();

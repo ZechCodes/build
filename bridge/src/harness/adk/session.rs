@@ -1,6 +1,6 @@
 use super::activity::ActivitySlot;
 use super::process_output::{ChildExit, ProcessOutput};
-use super::protocol::{publish_status, PendingInterrupt, ProtocolState, ACTIVITY_BACKLOG};
+use super::protocol::{PendingInterrupt, ProtocolState, ACTIVITY_BACKLOG};
 use super::reader::ProtocolReader;
 use crate::harness::surfaces::{AgentSurfaces, SurfaceRevision};
 use crate::harness::{
@@ -261,7 +261,7 @@ impl AdkSession {
                     if let Some(pending) = state.pending_interrupt.as_mut() {
                         pending.steered = true;
                     }
-                    publish_status(&self.status_updates, state.live_status());
+                    state.publish_live_status(&self.status_updates, false);
                     break Ok(());
                 }
                 Ok(_) => break Err(io::Error::from(io::ErrorKind::WriteZero).into()),
@@ -550,10 +550,15 @@ impl AgentSession for AdkSession {
     /// that reasons for forty minutes without emitting a token is `Working` the
     /// whole time, because the turn it was given has not been answered.
     fn status(&self) -> AgentStatus {
-        match self.exit.code() {
-            Some(code) => AgentStatus::Ended { code: Some(code) },
-            None => self.state.lock().unwrap().live_status(),
+        self.work_state().0
+    }
+
+    fn work_state(&self) -> (AgentStatus, bool) {
+        if let Some(code) = self.exit.code() {
+            return (AgentStatus::Ended { code: Some(code) }, false);
         }
+        let state = self.state.lock().unwrap();
+        (state.live_status(), state.turn_open)
     }
 
     fn status_changed(&self) -> Option<watch::Receiver<SessionStatusSnapshot>> {

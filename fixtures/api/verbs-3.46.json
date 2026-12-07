@@ -1,6 +1,6 @@
 {
-  "api_version": "3.45.0",
-  "commit": "e22876d9",
+  "api_version": "3.46.0",
+  "commit": "1d94ec8c",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -406,6 +406,7 @@
     "tasks.review.update",
     "tasks.review.verdictDelivery",
     "tasks.reviewComments",
+    "tasks.secretAttachments",
     "tasks.secretDetail",
     "tasks.subtasks",
     "tasks.timelinePaged",

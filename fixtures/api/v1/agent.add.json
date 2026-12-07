@@ -24,6 +24,7 @@
       "unread_count": 0,
       "read_through_sequence": 0,
       "working": false,
+      "turn_open": false,
       "choice_revision": 0,
       "has_terminal": true,
       "compact_at_tokens": 200000,
@@ -66,6 +67,13 @@
     ],
     "fields": [
       "agent.project_role"
+    ]
+  },
+  "turn_open": {
+    "since": "3.47.0",
+    "capability": "agents.turnOpen",
+    "fields": [
+      "agent.turn_open"
     ]
   },
   "errors": [

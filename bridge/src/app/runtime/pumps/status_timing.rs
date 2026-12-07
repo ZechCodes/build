@@ -71,6 +71,7 @@ impl MeasuredStatusPump {
             recorded_context_reset_count: 0,
             recorded_completed_success_count: 0,
             recorded_turn_end_count: 0,
+            recorded_turn_open: None,
             recorded_limit: super::super::usage_limits::UsageObservation::default(),
         })
     }

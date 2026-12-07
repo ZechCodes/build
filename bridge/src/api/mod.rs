@@ -85,7 +85,8 @@ use std::collections::BTreeSet;
 /// 3.44.0 adds bounded relationship progress to task rows (#1309).
 /// 3.45.0 adds bounded task secret detail reads (#1286).
 /// 3.46.0 releases task secret attachments for device users and agents (#1290).
-pub const API_VERSION: &str = "3.46.0";
+/// 3.47.0 reports the parent turn separately from background activity (#1418).
+pub const API_VERSION: &str = "3.47.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -135,6 +136,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "thread.retention",    // Since 3.25.0: inclusive generation-scoped history floors (#836).
     "bridge.epoch", // Since 3.24.0: authenticated process epochs and journal incarnation (#739).
     "unread.watchScoped", // Since 3.19.0: watched-only unread after the persisted watch baseline (#474).
+    "agents.turnOpen",    // Since 3.47.0: turn_open on agent digests (#1418).
     "agents.createdBy",   // Since 3.1.0: created_by on an agent's digest (#216).
     "agents.names",
     "agents.projectWorkers", // Since 3.21.0: project_role, pinned_agent_id, include_project_workers (#532).

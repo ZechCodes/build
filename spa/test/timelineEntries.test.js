@@ -4,8 +4,8 @@
 // One entry per top-level row — a message under its sequence, a folded run
 // under the sequence it starts at, a lifecycle event under its own — so the
 // keyed reconciler leaves a row nobody changed exactly where it is. A folded
-// run is a HEAD: what it stands for is drawn only when it is open, which is
-// what keeps a thousand-call run out of the document until somebody asks.
+// run keeps its children out of the document until it is opened. The tail
+// can show five rows below its head.
 
 import { describe, expect, it } from "vitest";
 import { activityRunDrawn, cutRunKeyAt, pressedActivityRunKey, revealThreadSequence, timelineEntries } from "../src/core/thread.js";
@@ -41,20 +41,40 @@ describe("the timeline's keyed rows", () => {
 
   it("names a run's key on the row itself, as the fold has always been named", () => {
     const built = build([toolCall(7, "Read a.js"), toolCall(8, "Read b.js")]);
-    const run = drawn(built).querySelector(".thread-activity-group");
+    const run = drawn(built).querySelector(".thread-activity-run");
 
     expect(run.dataset.activityRun).toBe("7");
     expect(run.dataset.activityThrough).toBe("8");
   });
 
-  it("draws a collapsed run as a head with nothing under it", () => {
-    const built = build([toolCall(7, "Read a.js"), toolCall(8, "Read b.js")]);
+  it("draws an older collapsed run as a head with nothing under it", () => {
+    const built = build([toolCall(7, "Read a.js"), toolCall(8, "Read b.js"), message(9, "Done")]);
     const timeline = drawn(built);
 
     expect(timeline.querySelector(".thread-activity-group-list")).toBe(null);
     expect(timeline.textContent).not.toContain("Read a.js");
     expect(timeline.querySelector(".thread-activity-count").textContent).toBe("2");
     expect(timeline.querySelector(".thread-activity-group").open).toBe(false);
+  });
+
+  it("keeps an unread action and an omitted digest span addressable inside a mixed run", () => {
+    const action = { type: "message", data: {
+      sequence: 70, role: "agent", task_action: { action: "moved", task_id: "task-1", number: 1 },
+    } };
+    const digests = [
+      { from_sequence: 5, through_sequence: 50, rows: 46 },
+      { from_sequence: 71, through_sequence: 80, rows: 10 },
+    ];
+    const built = build([toolCall(50, "First"), action, toolCall(80, "Second"), message(81, "Done")],
+      { digests, unreadFrom: 70 });
+    const timeline = drawn(built);
+    const run = timeline.querySelector("[data-activity-run]");
+    expect(keysOf(built)).toEqual(["unread", "50", "81"]);
+    expect(built.entryKeyOf(70)).toBe("50");
+    expect(cutRunKeyAt(timeline, 75)).toBe("50");
+    expect(run.dataset.activityFrom).toBe("5");
+    expect(run.dataset.activityThrough).toBe("80");
+    expect(run.querySelector(".thread-activity-count").textContent).toBe("57");
   });
 
   it("draws an open run's children from the window, live on every delta", () => {
@@ -69,6 +89,13 @@ describe("the timeline's keyed rows", () => {
 
     expect(grown.querySelectorAll(".thread-activity-group-list > .thread-activity")).toHaveLength(3);
     expect(grown.textContent).toContain("Read c.js");
+  });
+
+  it("keeps an opened fold open when paging prepends rows to it", () => {
+    const built = build([toolCall(5, "Earlier"), toolCall(6, "First previously held")], { openRuns: new Set(["6"]) });
+    const timeline = drawn(built);
+    expect(timeline.querySelector("details.thread-activity-group").open).toBe(true);
+    expect(timeline.querySelector(".thread-activity-run").dataset.activityOpenKeys).toBe("6");
   });
 
   it("draws an open run's fetched items, with anything newer than them beside", () => {

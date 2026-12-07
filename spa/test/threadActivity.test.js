@@ -403,9 +403,9 @@ describe("a run of activity between messages", () => {
     });
 
     expect(timeline().map((row) => row.className.split(" ")[0])).toEqual([
-      "thread-activity-group",
+      "thread-activity-run",
       "thread-message",
-      "thread-activity-group",
+      "thread-activity-run",
     ]);
     expect(groups().map((group) => group.querySelector(".thread-activity-count").textContent)).toEqual(["2", "1"]);
     expect(groups()[0].querySelector(".thread-activity-preview").textContent).toBe("Read bridge/src/app.rs");
@@ -541,10 +541,10 @@ describe("an open run", () => {
     expect(group.open).toBe(false);
   });
 
-  // A shut run holds nothing: the whole point of the fold is that a thousand
-  // calls nobody asked to see are a thousand rows the document never holds.
-  it("draws nothing under a run the reader has not opened", () => {
-    document.body.innerHTML = activity();
+  it("draws only the head of an older run the reader has not opened", () => {
+    document.body.innerHTML = threadHtml({
+      items: [...ACTIVITY_ITEMS, { type: "message", data: { role: "agent", body: "Done." } }],
+    });
 
     expect(document.querySelector(".thread-activity-group-list")).toBe(null);
     expect(document.querySelectorAll(".thread-activity")).toHaveLength(0);

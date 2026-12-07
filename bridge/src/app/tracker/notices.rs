@@ -362,6 +362,7 @@ fn notice_of(write: &TaskWrite, actor_name: Option<String>) -> Option<TaskNotice
         },
         action: action.to_string(),
         comment_id: None,
+        mentions_user: false,
         from: None,
         to: None,
         assignee: None,
@@ -431,6 +432,7 @@ fn notice_of(write: &TaskWrite, actor_name: Option<String>) -> Option<TaskNotice
     if let Some(comment) = write.comments.first() {
         return Some(TaskNotice {
             comment_id: Some(comment.id.clone()),
+            mentions_user: comment.mentions_user,
             ..plain("commented")
         });
     }
@@ -456,6 +458,7 @@ pub(in crate::app) fn notice_of_entry(entry: &crate::tracker::TimelineEntry) -> 
         },
         action: action.to_string(),
         comment_id: None,
+        mentions_user: false,
         from: None,
         to: None,
         assignee: None,
@@ -464,6 +467,7 @@ pub(in crate::app) fn notice_of_entry(entry: &crate::tracker::TimelineEntry) -> 
     match entry {
         crate::tracker::TimelineEntry::Comment(comment) => Some(TaskNotice {
             comment_id: Some(comment.id.clone()),
+            mentions_user: comment.mentions_user,
             ..plain("commented")
         }),
         crate::tracker::TimelineEntry::Event(event) => {
@@ -823,6 +827,19 @@ mod tests {
         let notice = notice_of(&write, None).unwrap();
         assert_eq!(notice.action, "commented");
         assert_eq!(notice.comment_id.as_deref(), Some("tc-1"));
+
+        let plain = serde_json::to_value(&notice).unwrap();
+        assert!(plain.get("mentions_user").is_none());
+        let legacy: TaskNotice = serde_json::from_value(plain.clone()).unwrap();
+        assert!(!legacy.mentions_user);
+        write.comments[0].mentions_user = true;
+        let mut mention = serde_json::to_value(notice_of(&write, None).unwrap()).unwrap();
+        assert_eq!(
+            mention.as_object_mut().unwrap().remove("mentions_user"),
+            Some(json!(true))
+        );
+        assert_eq!(mention, plain);
+        write.comments[0].mentions_user = false;
 
         let watching = body_of(&write, "Rail scroll");
         assert_eq!(

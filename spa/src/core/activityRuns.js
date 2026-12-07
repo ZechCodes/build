@@ -7,11 +7,11 @@
 // for again — a run older than the newest message never changes, which is what
 // makes it safe to keep until the entity is evicted.
 //
-// Two things live here, and they are the two a fold needs: which runs the
-// reader has open, and what each open one holds. The tail run is not fetched at
-// all — it is the one still being written, and the window is where its rows
-// land.
+// Open state and fetched activity live here. The live tail takes new rows
+// from the thread window. A bounded preview fetch can fill gaps left by lean
+// paging without fetching that whole live run.
 
+import { ACTIVITY_PREVIEW_ROWS } from "./activityDigest.js";
 import { createCachedBodies } from "./cachedBodies.js";
 import { mergeCachedRecordsTogether } from "./localCache.js";
 import { createThreadHistoryGuard, historyGenerationMatches, retainedActivityItems } from "./threadHistoryGuard.js";
@@ -62,6 +62,11 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
   // digest that opened it. The record is written under the start; the fold asks
   // with a key somewhere inside the span.
   const spans = new Map();
+  const previewKeys = new Set();
+  const loadingPreviews = new Set();
+  const attemptedPreviews = new Map();
+  const openingPreviews = new Map();
+  let disposed = false;
   // The runs being fetched right now. A reader pressing the same fold twice
   // while the first answer is still on its way is one ask, not two.
   const asking = new Set();
@@ -76,8 +81,8 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
 
   async function trimKnownBodies() {
     if (!threadAddress || !history.floor()) return;
-    for (const from of spans.keys()) {
-      await mergeCachedRecordsTogether([bodyAddress(from), threadAddress], (records) => {
+    for (const key of [...spans.keys(), ...previewKeys]) {
+      await mergeCachedRecordsTogether([bodyAddress(key), threadAddress], (records) => {
         const parent = records[1]?.value;
         const body = records[0]?.value;
         if (!body || !historyGenerationMatches(parent, threadId)) return [null, null];
@@ -88,15 +93,15 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
   }
 
 
-  const activityPage = (fromSequence, beforeSequence) =>
+  const activityPage = (fromSequence, throughSequence, beforeSequence, limit) =>
     call("thread.activity", {
       entity_id: entityId,
       ...threadGenerationParam(threadId),
       ...(agentId ? { agent_id: agentId } : {}),
       from_sequence: fromSequence,
-      through_sequence: spans.get(fromSequence),
+      through_sequence: throughSequence,
       ...(beforeSequence === null ? {} : { before_sequence: beforeSequence }),
-      limit: ACTIVITY_PAGE_LIMIT,
+      limit,
     });
 
   /// One run, whole: the newest page of its span, then the page above that, and
@@ -107,7 +112,7 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
     const items = [];
     let before = null;
     for (;;) {
-      const page = await activityPage(fromSequence, before);
+      const page = await activityPage(fromSequence, spans.get(fromSequence), before, ACTIVITY_PAGE_LIMIT);
       if (!history.acceptsPage(page)) throw new Error("Conversation changed while loading activity");
       await history.observe(page);
       const arrived = history.filter(page.items);
@@ -117,16 +122,45 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
     }
   }
 
+  const guard = deviceId && entityId && threadId ? { address: threadAddress, accepts: history.accepts } : null;
   const bodies = createCachedBodies({
-    guard: deviceId && entityId && threadId ? {
-      address: threadAddress,
-      accepts: history.accepts,
-    } : null,
+    guard,
     addressOf: bodyAddress,
     fetchMissing: (keys) => Promise.all(keys.map((key) => fetchRun(Number(key)))),
     valueOf: (run) => ({ key: run.fromSequence, value: { items: run.items } }),
     onChange,
   });
+
+  // Lean pages hold one event per bridge run. A bounded preview is keyed by
+  // both ends, so extending a live digest cannot reuse a stale preview.
+  const previewKey = (digest) => `preview:${digest.from_sequence}:${digest.through_sequence}`;
+  const previews = createCachedBodies({
+    guard,
+    addressOf: bodyAddress,
+    async fetchMissing(keys) {
+      return Promise.all(keys.map(async (key) => {
+        const [, from, through] = key.split(":");
+        const page = await activityPage(Number(from), Number(through), null, ACTIVITY_PREVIEW_ROWS);
+        if (!history.acceptsPage(page)) throw new Error("Conversation changed while loading activity");
+        await history.observe(page);
+        return { key, value: { items: history.filter(page.items) } };
+      }));
+    },
+    valueOf: (preview) => preview,
+    onChange,
+  });
+  const previewKeysOf = (digests) => digests
+    .filter((digest) => !bodies.has(String(digest.from_sequence))).map(previewKey);
+
+  async function hydrateOpeningPreview(keys) {
+    await history.ready;
+    try {
+      await previews.hydrate(keys, false);
+    } finally {
+      keys.forEach((key) => openingPreviews.set(key, true));
+      if (!disposed) onChange();
+    }
+  }
 
   /// Where the run a fold's key sits in starts, or nothing for a key no fetched
   /// run covers — a run the window holds whole, or one nobody has opened.
@@ -138,18 +172,51 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
     return null;
   };
 
+  const startsFor = (runKey, digestStarts) => digestStarts ?? [runStartAt(runKey)].filter(Number.isFinite);
+  const stateAt = (start) => {
+    const key = String(start);
+    if (bodies.has(key)) return null;
+    if (asking.has(key)) return { loading: true };
+    return failures.has(key) ? { error: failures.get(key) } : null;
+  };
+
   return {
-    stateOf(runKey) {
-      const fromSequence = runStartAt(runKey);
-      const key = String(fromSequence);
-      if (fromSequence === null || bodies.has(key)) return null;
-      if (asking.has(key)) return { loading: true };
-      return failures.has(key) ? { error: failures.get(key) } : null;
+    stateOf(runKey, digestStarts) {
+      const states = startsFor(runKey, digestStarts).map(stateAt);
+      return states.find((state) => state?.loading) || states.find(Boolean) || null;
     },
-    itemsOf(runKey) {
-      const fromSequence = runStartAt(runKey);
-      const items = (bodies.read(fromSequence) || {}).items;
-      return fromSequence === null || !items ? undefined : history.filter(items);
+    itemsOf(runKey, digestStarts) {
+      const records = startsFor(runKey, digestStarts).map((start) => bodies.read(String(start))).filter(Boolean);
+      return records.length ? history.filter(records.flatMap((record) => record.items)) : undefined;
+    },
+    readyStarts: () => [...spans.keys()].filter((start) => bodies.has(String(start))),
+    previewItems(digests) {
+      return history.filter(digests.flatMap((digest) => {
+        const full = bodies.read(String(digest.from_sequence));
+        return full?.items || previews.read(previewKey(digest))?.items || [];
+      }));
+    },
+    /** Hold a cached preview before an opening paint, without waiting for the wire. */
+    preparePreview(digests) {
+      const wanted = previewKeysOf(digests).filter((key) => openingPreviews.get(key) !== true);
+      const fresh = wanted.filter((key) => !openingPreviews.has(key));
+      fresh.forEach((key) => { openingPreviews.set(key, false); previewKeys.add(key); });
+      if (fresh.length) void hydrateOpeningPreview(fresh).catch(() => {});
+      return wanted.length > 0;
+    },
+    async loadPreview(digests, state) {
+      if (!entityId) return;
+      const keys = previewKeysOf(digests).filter((key) => !previews.has(key)
+        && !loadingPreviews.has(key) && (!attemptedPreviews.has(key) || attemptedPreviews.get(key) !== state));
+      if (!keys.length) return;
+      keys.forEach((key) => { previewKeys.add(key); loadingPreviews.add(key); attemptedPreviews.set(key, state); });
+      try {
+        await history.ready;
+        await Promise.allSettled(keys.map((key) => previews.ensure([key])));
+        await trimKnownBodies();
+      } finally {
+        keys.forEach((key) => loadingPreviews.delete(key));
+      }
     },
 
     /** Hold what the run this digest describes contains, and answer whether
@@ -179,9 +246,11 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
     isOpen: (key) => openRuns.has(String(key)),
 
     /** Flip a run's fold, and answer the side it landed on. */
-    toggle(key) {
+    toggle(key, previousKeys = []) {
       const runKey = String(key);
-      const opened = !openRuns.delete(runKey);
+      const opened = !openRuns.has(runKey) && !previousKeys.some((prior) => openRuns.has(prior));
+      openRuns.delete(runKey);
+      previousKeys.forEach((prior) => openRuns.delete(prior));
       if (opened) openRuns.add(runKey);
       if (folds) foldPaint = folds.write({ openKeys: [...openRuns] });
       else onChange();
@@ -190,6 +259,6 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
 
     openKeys: () => new Set(openRuns),
     whenFoldPainted: () => foldPaint,
-    dispose: () => { history.dispose(); folds?.dispose(); bodies.dispose(); },
+    dispose: () => { disposed = true; history.dispose(); folds?.dispose(); bodies.dispose(); previews.dispose(); },
   };
 }

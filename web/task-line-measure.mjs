@@ -111,7 +111,7 @@ async function measure(width, label) {
       // them all together rather than about the task lines alone. One
       // selector, the class the rows themselves are styled through, so a row
       // the product starts drawing is a row this measures without being told.
-      const lines = [...host.querySelectorAll(".thread-quiet-row")];
+      const lines = [...host.querySelectorAll(".thread-quiet-row:not(.thread-activity-run)")];
       const messages = [...host.querySelectorAll(".thread-message:not(.thread-quiet-row)")];
       const isRow = (el) => el.classList.contains("thread-quiet-row");
       const textLeft = (el) => Math.round(box(el.querySelector(".thread-body") || el).left - timeline.left);
@@ -126,6 +126,7 @@ async function measure(width, label) {
             kind: el.classList.contains("thread-task-line") ? "line" : "activity",
             text: el.textContent.replace(/\s+/g, " ").trim().slice(0, 40),
             left: Math.round(box(el).left - timeline.left),
+            indent: el.closest(".thread-activity-group-list") ? 17 : 0,
             height: Math.round(box(el).height),
             rows: Math.round(box(el).height / parseFloat(getComputedStyle(anchor).lineHeight)),
             // #49 took the title off the line so it would fit: whether it
@@ -184,8 +185,8 @@ async function measure(width, label) {
     record(found.lines.length > 0, `${label}: there are lines to measure — ${found.lines.length}`);
     record(found.lines.every((l) => l.rows === 1), `${label}: every line is ONE line — heights ${found.lines.map((l) => l.height).join(", ")}`);
     record(
-      found.lines.every((l) => l.left === found.messageTextLeft),
-      `${label}: no gutter — lines at ${[...new Set(found.lines.map((l) => l.left))].join("/")}, message text at ${found.messageTextLeft}`,
+      found.lines.every((l) => l.left === found.messageTextLeft + l.indent),
+      `${label}: lines align with their timeline or fold — lines at ${[...new Set(found.lines.map((l) => l.left))].join("/")}, message text at ${found.messageTextLeft}`,
     );
     record(found.gapsBetweenLines.every((g) => g <= TIGHT_MAX), `${label}: tight rhythm — gaps ${found.gapsBetweenLines.join(", ")}`);
     record(

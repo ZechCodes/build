@@ -289,7 +289,7 @@ describe("the markup a slice builds", () => {
     expect(reads.count).toBe(TIMELINE_SLICE_SIZE);
   });
 
-  it("draws a shut run as its head alone, and builds its rows when it opens", () => {
+  it("builds only the newest five rows of a closed tail and all its rows when opened", () => {
     const { reads, counting } = counted();
     const items = [said(1), ...Array.from({ length: 40 }, (_, index) => counting(call(index + 2), "links"))];
 
@@ -297,13 +297,13 @@ describe("the markup a slice builds", () => {
     const [, run] = shut.entries;
     expect(run.html).toContain("thread-activity-group-head");
     expect(run.html).not.toContain("thread-activity-group-list");
-    expect(reads.count).toBe(0);
+    expect(reads.count).toBe(5);
 
     const open = timelineEntries(items, "Claude Code", "th-1", [], {
       slice: createTimelineSlice().request(),
       openRuns: new Set(["2"]),
     });
     expect(open.entries[1].html).toContain("thread-activity-group-list");
-    expect(reads.count).toBe(40);
+    expect(reads.count).toBe(45);
   });
 });

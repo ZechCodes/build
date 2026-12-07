@@ -115,7 +115,9 @@ export const TASK_LINE_ITEMS = [
   ),
 ];
 
-const rendered = () => threadHtml({ id: "c-1", items: TASK_LINE_ITEMS }, { place, agentLabels, agentModels });
+const rendered = () => threadHtml({ id: "c-1", items: TASK_LINE_ITEMS }, {
+  place, agentLabels, agentModels, openRuns: new Set(["41"]),
+});
 
 // Lucide embeds its package version in the SVG license comment. A dependency
 // update can change that comment without changing the icon the browser draws.
@@ -196,7 +198,7 @@ describe("the markup the browser measurement is taken over", () => {
   it("holds an activity row between two task lines", () => {
     const host = document.createElement("div");
     host.innerHTML = rendered();
-    const kinds = [...host.querySelectorAll(".thread-task-line, .thread-activity, .thread-activity-group")]
+    const kinds = [...host.querySelectorAll(".thread-activity-group-list > .thread-quiet-row")]
       .map((one) => (one.classList.contains("thread-task-line") ? "line" : "activity"));
     expect(kinds).toContain("activity");
     // Surrounded, so a gap either side of it is measurable.

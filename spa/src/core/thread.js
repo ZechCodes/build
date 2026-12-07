@@ -5,12 +5,13 @@ import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
-import { RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
+import { KEYED_LIST_ATTRIBUTE, RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList } from "./patchList.js";
 import { followConversation, paintKeepingPlace } from "./paintKeepingPlace.js";
+import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
-import { activityRunSummary, digestCovering, firstLine, mergeActivityDigests } from "./activityDigest.js";
+import { ACTIVITY_PREVIEW_ROWS, activityRunSummary, digestCovering, firstLine, heldRunComplete, mergeActivityDigests } from "./activityDigest.js";
 import { EARLIER_ENTRY, sliceTimeline } from "./timelineSlice.js";
 import {
   autoGrow,
@@ -29,8 +30,8 @@ import { attachmentListHtml, isMediaAttachment } from "./attachmentTiles.js";
 import { setMotionRowHtml } from "./motion.js";
 import { setAttr } from "../dom.js";
 import { taskCardHtml } from "./trackerMessageCard.js";
-import { taskActionLineHtml } from "./trackerActionLine.js";
-import { isTaskNotice, taskNoticeLineHtml, taskNoticeOf } from "./trackerNotice.js";
+import { taskActionLineHtml, taskActionLineText } from "./trackerActionLine.js";
+import { isTaskNotice, noticeLineText, taskNoticeLineHtml, taskNoticeOf } from "./trackerNotice.js";
 import { isTransientTransportError } from "./transientRead.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { scrollWithin } from "./scrollWithin.js";
@@ -1374,13 +1375,15 @@ function activityMeat(event, meta, agentLabel) {
 const ACTIVITY_RUN_ATTRIBUTE = "data-activity-run";
 const ACTIVITY_RUN_FROM_ATTRIBUTE = "data-activity-from";
 const ACTIVITY_RUN_THROUGH_ATTRIBUTE = "data-activity-through";
+const ACTIVITY_RUN_DIGESTS_ATTRIBUTE = "data-activity-digests";
+const ACTIVITY_RUN_OPEN_KEYS_ATTRIBUTE = "data-activity-open-keys";
 
 /// The run a press landed on, or nothing at all: a folded run's head is the
 /// only thing in a timeline that opens one, and opening one is the pane's to
 /// do — it can mean fetching what the run holds.
 export function pressedActivityRunKey(target) {
   const head = target && target.closest ? target.closest(".thread-activity-group-head") : null;
-  const run = head && head.parentElement;
+  const run = head?.closest(`[${ACTIVITY_RUN_ATTRIBUTE}]`);
   return run && run.hasAttribute(ACTIVITY_RUN_ATTRIBUTE) ? run.getAttribute(ACTIVITY_RUN_ATTRIBUTE) : null;
 }
 
@@ -1404,11 +1407,12 @@ const runSpanAttribute = (run, name) => Number(run.getAttribute(name) ?? NaN);
 export function cutRunKeyAt(scroller, sequence) {
   const wanted = Number(sequence ?? NaN);
   if (!scroller || !Number.isFinite(wanted)) return null;
-  const run = [...scroller.querySelectorAll(`[${ACTIVITY_RUN_ATTRIBUTE}]`)].find(
-    (element) =>
-      runSpanAttribute(element, ACTIVITY_RUN_FROM_ATTRIBUTE) <= wanted &&
-      wanted < runSpanAttribute(element, ACTIVITY_RUN_ATTRIBUTE),
-  );
+  const run = [...scroller.querySelectorAll(`[${ACTIVITY_RUN_ATTRIBUTE}]`)].find((element) => {
+    const key = runSpanAttribute(element, ACTIVITY_RUN_ATTRIBUTE);
+    if (key === wanted) return false;
+    return (runSpanAttribute(element, ACTIVITY_RUN_FROM_ATTRIBUTE) <= wanted && wanted < key)
+      || runDigestSpans(element).some(([from, through]) => from <= wanted && wanted <= through);
+  });
   return run ? run.getAttribute(ACTIVITY_RUN_ATTRIBUTE) : null;
 }
 
@@ -1426,6 +1430,21 @@ export const activityRunDrawn = (scroller, runKey) =>
 export function activityRunThroughAt(scroller, runKey) {
   const run = scroller ? scroller.querySelector(`[${ACTIVITY_RUN_ATTRIBUTE}="${runKey}"]`) : null;
   return run ? runSpanAttribute(run, ACTIVITY_RUN_THROUGH_ATTRIBUTE) : 0;
+}
+
+const runDigestSpans = (run) => (run?.getAttribute(ACTIVITY_RUN_DIGESTS_ATTRIBUTE) || "")
+  .split(" ").filter(Boolean).map((span) => span.split(":").map(Number));
+
+/// A mixed run can cover several bridge runs, each paged independently.
+export function activityRunDigestsAt(scroller, runKey) {
+  const run = scroller?.querySelector(`[${ACTIVITY_RUN_ATTRIBUTE}="${runKey}"]`);
+  return runDigestSpans(run).map(([from]) => from);
+}
+
+/// A page prepended to the window can move a fold's first held row.
+export function activityRunOpenKeysAt(scroller, runKey) {
+  const run = scroller?.querySelector(`[${ACTIVITY_RUN_ATTRIBUTE}="${runKey}"]`);
+  return (run?.getAttribute(ACTIVITY_RUN_OPEN_KEYS_ATTRIBUTE) || "").split(" ").filter(Boolean);
 }
 
 /// How much of the conversation the reader has read, as a sequence.
@@ -1482,40 +1501,11 @@ function rowReachesSequence(row) {
   return runSpanAttribute(row, ACTIVITY_RUN_THROUGH_ATTRIBUTE) || 0;
 }
 
-/// A run of activity, collapsed to one line.
-///
-/// Everything between two things somebody SAID is one row here: how many tools
-/// the run called, and the last call's line, mark, time and glyph. The number is
-/// the bridge's own count of the whole run rather than a count of the rows in
-/// hand, so it says the same thing under a page that shipped a hundred of a
-/// thousand calls as under one that shipped them all. No label — the reader can
-/// see it is activity, and the label would spend the width of the line saying so
-/// — and no tone, because a run of work asks for nothing. For a live run the
-/// line is a ticker: each repaint shows the newest call and the count going up.
-///
-/// A run that called no tool at all keeps the old look: its latest row's words
-/// and glyph, and how many rows it holds. Which of the two readings a run gets,
-/// and where each printed value came from, is activityRunSummary's to resolve
-/// (core/activityDigest.js); this prints what it was handed.
-///
-/// `children` is the html of what the run stands for, and null while the run is
-/// shut — a shut run is a HEAD, and a thousand calls nobody has asked to see
-/// are a thousand rows the document never has to hold. Which runs are open is
-/// the pane's to say (core/activityRuns.js), because opening one can mean
-/// fetching it.
-///
-/// Keyed by the run's FIRST item, so a run that grows under a reader watching it
-/// keeps its identity — and with it, the scroll position inside the box they
-/// opened. It carries the whole span it stands for as well — the digest's, so
-/// the half a page cut away is inside it — which is how a reference from
-/// somewhere else in the app finds the run a call the window never held is cut
-/// into, without opening every one of them (`cutRunKeyAt`).
-///
-/// The fold is the render's to write: `RENDERED_FOLD_ATTRIBUTE` tells the patch
-/// so, and the pane cancels the press's own activation, so `open` says what the
-/// pane says and a shut run is one nothing is drawn inside.
-function activityRunHtml(span, summary, children) {
-  return `<details class="thread-activity-group thread-quiet-row" ${RENDERED_FOLD_ATTRIBUTE} ${ACTIVITY_RUN_ATTRIBUTE}="${esc(String(span.key))}" ${ACTIVITY_RUN_FROM_ATTRIBUTE}="${esc(String(span.from))}" ${ACTIVITY_RUN_THROUGH_ATTRIBUTE}="${esc(String(span.through))}"${children === null ? "" : " open"}>
+/// The native disclosure owns the full list. Its sibling preview stays
+/// visible while the newest run is closed, with independent task links.
+function activityRunHtml(span, summary, children, preview) {
+  return `<div class="thread-activity-run thread-quiet-row${preview ? " has-preview" : ""}" ${ACTIVITY_RUN_ATTRIBUTE}="${esc(String(span.key))}" ${ACTIVITY_RUN_FROM_ATTRIBUTE}="${esc(String(span.from))}" ${ACTIVITY_RUN_THROUGH_ATTRIBUTE}="${esc(String(span.through))}" ${ACTIVITY_RUN_DIGESTS_ATTRIBUTE}="${span.digestSpans}" ${ACTIVITY_RUN_OPEN_KEYS_ATTRIBUTE}="${esc(span.openKeys.join(" "))}">
+  <details class="thread-activity-group" ${RENDERED_FOLD_ATTRIBUTE}${children === null ? "" : " open"}>
     <summary class="thread-activity-head thread-activity-group-head">
       <span class="thread-event-icon" aria-hidden="true">${esc(summary.icon)}</span>
       <span class="thread-activity-label">Actions</span>
@@ -1523,9 +1513,11 @@ function activityRunHtml(span, summary, children) {
       <span class="thread-activity-preview">${esc(summary.meat)}</span>
       ${toolOutcomeHtml(summary.outcome)}
       ${timeHtml(summary.createdAt)}
-    </summary>
-    ${children === null ? "" : `<div class="thread-activity-group-list">${children}</div>`}
-  </details>`;
+    </summary>${children === null ? "" : `
+    <div class="thread-activity-group-list">${children}</div>`}
+  </details>
+  <div class="thread-activity-run-preview" ${KEYED_LIST_ATTRIBUTE}>${preview}</div>
+  </div>`;
 }
 
 /// The newest sequence a run stands for: its own rows, and the rows they fold.
@@ -1551,33 +1543,58 @@ function heldRunItems(run, fetched, view) {
 /// Fetched bodies fill gaps, but a result can still update an existing row.
 /// Merge raw copies by their update sequence before rebuilding child folds,
 /// so the newest copy paints whether it came from the window or the fetch.
-function runChildrenHtml(run, view) {
-  const fetched = view.runItemsOf(run[0].key);
-  if (!fetched || !fetched.length) return run.map((row) => row.html).join("");
+function mergeRunRows(run, fetched, view) {
+  if (!fetched?.length) return run;
   const items = mergeThreadItems(fetched, heldRunItems(run, fetched, view));
-  return timelineRowsOf(items, view.agentLabel, view.threadId, view)
-    .map((row) => row.html)
-    .join("");
+  return timelineRowsOf(items, view.agentLabel, view.threadId, view);
 }
 
-/// Where a run starts and where it reaches. The start is the digest's, because
-/// a page that cut the run shipped only its newest rows and the calls before
-/// them are still findable; the end is what the window holds, which for the
-/// live tail run is newer than any digest.
+const runRowsHtml = (rows) => rows.map((row) => row.html).join("");
+
+/// The first held row supplies the DOM key. A digest can reach behind that
+/// row, and the held rows can reach past a digest as new activity lands.
 function runSpan(run, digests) {
   const key = run[0].key;
-  const digest = digestCovering(digests, Number(key));
-  return { key, from: digest ? digest.from_sequence : key, through: runThroughSequence(run) };
+  const covered = new Set(run.filter((row) => row.item.type === "event")
+    .map((row) => digestCovering(digests, Number(row.key))).filter(Boolean));
+  const digestStarts = [...covered].map((digest) => digest.from_sequence);
+  const digestSpans = [...covered].map((digest) => `${digest.from_sequence}:${digest.through_sequence}`).join(" ");
+  const from = Math.min(Number(key), ...digestStarts);
+  return { key, from: Number.isFinite(from) ? from : key, through: runThroughSequence(run), digestStarts, digestSpans };
 }
 
-/// A run as one entry. A shut run is its head and nothing else: the rows it
-/// folds are built when it opens, not before (#158).
-function runEntry(run, digests, view) {
-  const key = run[0].key;
-  return withLazyHtml({ key }, () => {
-    const children = view.openRuns.has(key) ? runLoadStateHtml(key, view.runStateOf(key)) + runChildrenHtml(run, view) : null;
-    return activityRunHtml(runSpan(run, digests), activityRunSummary(digests, run), children);
+function previewDigestsOf(run, digests, sourceItems) {
+  const covered = new Set(run.slice(-ACTIVITY_PREVIEW_ROWS)
+    .filter((row) => row.item.type === "event")
+    .map((row) => digestCovering(digests, Number(row.key))).filter(Boolean));
+  return [...covered].filter((digest) => !heldRunComplete(digest, sourceItems));
+}
+
+function runEntry(run, digests, view, trailing) {
+  const span = runSpan(run, digests);
+  span.openKeys = run.map((row) => row.key).filter((key) => view.openRuns.has(key));
+  const open = span.openKeys.length > 0;
+  const previewDigests = trailing || open ? previewDigestsOf(run, digests, view.sourceItems) : [];
+  const agentSequences = run.filter((row) => isAgentMessage(row.item)).map((row) => Number(row.key));
+  let preview;
+  const previewRows = () => preview ??= trailing && !open ? runPreviewRows(run, previewDigests, view) : [];
+  const entry = withLazyHtml({ key: span.key, agentSequences, open, previewDigests: open ? [] : previewDigests }, () => {
+    const children = open ? openRunHtml(run, span, previewDigests, view) : null;
+    return activityRunHtml(span, activityRunSummary(digests, run), children, runRowsHtml(previewRows()));
   });
+  return Object.defineProperty(entry, "previewRows", { value: previewRows });
+}
+
+function openRunHtml(run, span, previewDigests, view) {
+  const state = view.runStateOf(span.key, span.digestStarts);
+  const fetched = mergeThreadItems(previewItems(view, previewDigests), view.runItemsOf(span.key, span.digestStarts) || []);
+  return runLoadStateHtml(span.key, state) + runRowsHtml(mergeRunRows(run, fetched, view));
+}
+
+const previewItems = (view, digests) => view.previewItemsOf?.(digests) || [];
+
+function runPreviewRows(run, digests, view) {
+  return mergeRunRows(run, previewItems(view, digests), view).slice(-ACTIVITY_PREVIEW_ROWS);
 }
 
 function runLoadStateHtml(key, state) {
@@ -1591,9 +1608,9 @@ function runLoadStateHtml(key, state) {
 function foldActivityRuns(rows, digests, view) {
   const entries = [];
   let run = [];
-  const closeRun = () => {
+  const closeRun = (trailing = false) => {
     if (!run.length) return;
-    entries.push(runEntry(run, digests, view));
+    entries.push(runEntry(run, digests, view, trailing));
     run = [];
   };
   for (const row of rows) {
@@ -1604,7 +1621,7 @@ function foldActivityRuns(rows, digests, view) {
     closeRun();
     entries.push(row);
   }
-  closeRun();
+  closeRun(true);
   return entries;
 }
 
@@ -1770,13 +1787,32 @@ const drawsNoRow = (message) =>
   // would be the same words a second time.
   || !!message.answers_options_of;
 
+const foldableTaskMessage = (message) =>
+  Boolean(message.task_action) || (isTaskNotice(message) && message.task_notice?.mentions_user !== true);
+
+function taskMessageActivity(message, { place, agentLabels }) {
+  const reading = { agentLabels, projectName: place?.projectName || "" };
+  const { sequence } = message;
+  return {
+    sequence,
+    meat: message.task_action
+      ? taskActionLineText(message.task_action, reading)
+      : noticeLineText(taskNoticeOf(message), reading),
+    createdAt: message.created_at,
+    rows: [{ sequence }],
+    toolCalls: [],
+  };
+}
+
 function messageRow(item, index, agentLabel, { threadId, spoken, threadState, place, agentLabels, agentModels, secretMetadata }) {
   const message = item.data || {};
   if (drawsNoRow(message)) return [];
   const offer = offerKey(threadId, message.id);
   const live = spoken && !threadState.isSending(offer);
   const context = { live, offer, threadState, place, agentLabels, agentModels, secretMetadata };
-  return [withLazyHtml({ key: rowKey(message, index), item }, () => messageHtml(message, agentLabel, context))];
+  const row = withLazyHtml({ key: rowKey(message, index), item }, () => messageHtml(message, agentLabel, context));
+  if (foldableTaskMessage(message)) row.activity = taskMessageActivity(message, context);
+  return [row];
 }
 
 /// Every top-level row a set of items draws, in order.
@@ -1841,7 +1877,7 @@ function entrySpansOf(topLevelItems) {
     if (message && drawsNoRow(data)) return;
     rows += 1;
     const sequence = Number(data.sequence ?? NaN);
-    const activity = !message && !!activityMetaOf(data);
+    const activity = message ? foldableTaskMessage(data) : Boolean(activityMetaOf(data));
     if (activity && run) {
       if (Number.isFinite(sequence)) run.through = sequence;
       return;
@@ -1908,6 +1944,7 @@ export function timelineEntries(
     openRuns,
     runItemsOf,
     runStateOf,
+    previewItemsOf,
     threadState = createThreadState(),
     unreadFrom,
     place = NOWHERE_IN_PARTICULAR,
@@ -1939,6 +1976,7 @@ export function timelineEntries(
     openRuns: openRuns || NO_RUNS_OPEN,
     runItemsOf: runItemsOf || noRunItems,
     runStateOf: runStateOf || noRunItems,
+    previewItemsOf,
   };
   const timeline = timelineOf(sourceItems, agentLabel, place);
   const { spans, rows } = entrySpansOf(timeline.topLevelItems);
@@ -1949,6 +1987,7 @@ export function timelineEntries(
   return {
     entries: [...earlierRow(slice, sliced, olderOnBridge), ...withUnreadLine(entries, unreadFrom, sourceItems)],
     userTicks: userMessageTicksOf(timeline.topLevelItems),
+    previewDigests: trailingPreviewDigests(entries),
     sliced: { hidden: sliced.hidden, floor: sliced.floor, anchors: sliced.anchors, tail: sliced.tail },
     entryKeyOf: entryKeyOfTimeline(timeline, spans),
     itemCount: rows,
@@ -1957,6 +1996,8 @@ export function timelineEntries(
     hiddenByLevel,
   };
 }
+
+const trailingPreviewDigests = (entries) => entries.at(-1)?.previewDigests || [];
 
 /// The entries of a timeline a paint draws: every one, unless a slice was
 /// asked for, and then down to the unread line wherever the slice would stop.
@@ -2001,7 +2042,9 @@ const UNREAD_LINE_ENTRY = {
 function withUnreadLine(entries, unreadFrom, items) {
   if (!Number.isFinite(unreadFrom)) return entries;
   const agentSequences = new Set(items.filter(isAgentMessage).map((item) => Number(item.data.sequence)));
-  const at = entries.findIndex((entry) => Number(entry.key) >= unreadFrom && agentSequences.has(Number(entry.key)));
+  const at = entries.findIndex((entry) => entry.agentSequences
+    ? entry.agentSequences.some((sequence) => sequence >= unreadFrom)
+    : Number(entry.key) >= unreadFrom && agentSequences.has(Number(entry.key)));
   if (at < 0) return entries;
   return [...entries.slice(0, at), UNREAD_LINE_ENTRY, ...entries.slice(at)];
 }
@@ -2219,10 +2262,7 @@ export function paintThreadEntries(container, built, options = {}) {
   const section = container.querySelector(".review-thread");
   patchInnerHtml(section.querySelector(".thread-title"), threadTitleHtml(built.itemCount, options.status));
   showEmptyThread(section, !built.itemCount);
-  patchList(section.querySelector(".thread-items"), timelineRows(built), {
-    keyOf: (row) => row.key,
-    render: (row) => row.html,
-  });
+  paintTimelineRows(section.querySelector(".thread-items"), timelineRows(built), options.activityMotion);
   const source = section.querySelector(".thread-user-nav-source");
   const ticks = built.userTicks.map(userMessageTickHtml).join("");
   if (paintedTicks.get(source) !== ticks) {
@@ -2232,6 +2272,16 @@ export function paintThreadEntries(container, built, options = {}) {
   }
   syncUserMessageTicks(container);
   return framed;
+}
+
+function paintTimelineRows(timeline, rows, motion) {
+  const painted = patchList(timeline, rows, { keyOf: (row) => row.key, render: (row) => row.html });
+  painted.forEach((element, index) => {
+    const row = rows[index];
+    if (!row.previewRows) return;
+    const preview = element.querySelector(".thread-activity-run-preview");
+    paintActivityPreview(preview, row.previewRows(), row.open, motion);
+  });
 }
 
 /// The parts of a rendered thread a repaint may overwrite. The composer is
@@ -2312,10 +2362,26 @@ export function writeThreadKeepingComposer(container, html) {
 /// Repaint a conversation without moving anything the reader is holding onto:
 /// their place in the timeline (core/paintKeepingPlace.js) and their place
 /// inside every open activity run (core/activityRunScroll.js).
-export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, fallbackToStart = false } = {}) {
-  paintKeepingPlace(scroller, () => paintRunsShowingLatest(scroller, paint), {
-    opening: (element) => opening ?? !element.querySelector(".review-thread"),
-    policy: followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, fallbackToStart }),
+export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, fallbackToStart = false, activityChanged = true } = {}) {
+  const opens = (element) => opening ?? !element.querySelector(".review-thread");
+  const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, fallbackToStart });
+  let motion;
+  paintKeepingPlace(scroller, () => paintRunsShowingLatest(scroller, () => paint(motion)), {
+    opening: opens,
+    policy: {
+      hold(element, isOpening) {
+        const held = policy.hold(element, isOpening);
+        if (!isOpening && !olderItemsPrepended) {
+          motion = createActivityPreviewMotion(element, held, activityChanged, () => policy.restore(element, held, true));
+        }
+        return held;
+      },
+      restore(element, held, changed) {
+        motion?.prepare();
+        policy.restore(element, held, changed);
+        motion?.holdScroll();
+      },
+    },
   });
 }
 

@@ -18,7 +18,7 @@ const RUN_LIST = ".thread-activity-group-list";
 
 const runKeyOf = (list) => list.closest(RUN).getAttribute("data-activity-run");
 
-const openRunLists = (scroller) => [...scroller.querySelectorAll(`${RUN} > ${RUN_LIST}`)];
+const openRunLists = (scroller) => [...scroller.querySelectorAll(`${RUN} ${RUN_LIST}`)];
 
 const atEnd = (list) => list.scrollHeight - list.clientHeight - list.scrollTop <= AT_END_SLACK_PX;
 

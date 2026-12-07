@@ -674,6 +674,21 @@
       "action": "moved"
     }
   },
+  "task_notice_mentions": {
+    "since": "3.46.0",
+    "fields": [
+      "items.*.data.task_notice.mentions_user"
+    ],
+    "notice": {
+      "actor": {
+        "kind": "agent",
+        "agent_id": "agent-7"
+      },
+      "action": "commented",
+      "comment_id": "tc-9",
+      "mentions_user": true
+    }
+  },
   "agent_message_attachments": {
     "since": "3.23.0",
     "tools": [

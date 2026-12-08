@@ -314,8 +314,8 @@ fn qualify(http: bool) {
         assert_eq!(source["origin"]["task_id"], flow.task);
         let (edited, sealed) = flow.rotate(&mut public, source).await;
         assert_eq!(
-            effective_ids(&mut public, &flow.former).await,
-            [flow.grant.clone()]
+            effective_ids(&mut public, &flow.former).await.as_slice(),
+            std::slice::from_ref(&flow.grant)
         );
         let moved = flow.move_to_recipient(&mut public, &edited).await;
         let successor = &moved["successor"];

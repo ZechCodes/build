@@ -3,10 +3,16 @@ use super::{Answer, Handler};
 use crate::api::ApiError;
 use crate::app::AppState;
 use crate::execution::CallContext;
-use crate::secrets::{GrantScope, SecretRecord, SecretStage, StageContext, TaskStageContext};
-use crate::store::secrets::inventory::{InventoryRow, InventorySource};
+use crate::secrets::{
+    EditReply, EditRequest, GrantScope, SecretRecord, SecretStage, StageContext, TaskStageContext,
+};
+use crate::store::secrets::inventory::{
+    InventoryPage, InventoryQuery, InventoryRow, InventorySource,
+};
 use crate::{v1_context_method, v1_methods};
 use serde::{Deserialize, Serialize};
+
+pub(crate) const MAX_INVENTORY_REQUEST_BYTES: usize = 8 * 1024;
 
 pub fn methods() -> &'static [(&'static str, Handler)] {
     v1_methods![
@@ -14,6 +20,13 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         v1_context_method!("secrets.list", list, ListParams, MetadataPage),
         v1_context_method!("secrets.revoke", revoke, RevokeRequest, RevokeReply),
         v1_context_method!("secrets.audit", audit, AuditRequest, AuditPage),
+        v1_context_method!(
+            "secrets.inventory",
+            inventory,
+            InventoryQuery,
+            InventoryPage
+        ),
+        v1_context_method!("secrets.edit", edit, EditRequest, EditReply),
     ]
 }
 
@@ -222,15 +235,34 @@ pub(crate) fn management_selector<'de>(scope: impl serde::Deserializer<'de>) -> 
     ManagementSelector::deserialize(scope).is_ok()
 }
 
-pub(crate) fn require_management() -> Result<(), ApiError> {
-    // The settings management rollout opens this guard with its capability.
-    const ENABLED: bool = false;
-    if ENABLED {
-        Ok(())
-    } else {
-        Err(ApiError::UnsupportedFeature {
-            message: "Secret management is not supported",
-        })
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ManagementRollout {
+    #[cfg(test)]
+    enabled_for_test: bool,
+}
+
+impl ManagementRollout {
+    #[cfg(test)]
+    pub(crate) fn enabled_for_test() -> Self {
+        Self {
+            enabled_for_test: true,
+        }
+    }
+
+    pub(crate) fn require(self) -> Result<(), ApiError> {
+        // Q opens this compiled guard together with capability advertisement.
+        const ENABLED: bool = false;
+        #[cfg(test)]
+        if self.enabled_for_test {
+            return Ok(());
+        }
+        if ENABLED {
+            Ok(())
+        } else {
+            Err(ApiError::UnsupportedFeature {
+                message: "Secret management is not supported",
+            })
+        }
     }
 }
 
@@ -432,7 +464,7 @@ fn revoke(
     match params {
         ScopedRequest::Legacy(params) => app.secret_revoke(Some(context), params),
         ScopedRequest::Management(params) => {
-            require_management()?;
+            app.require_secret_management()?;
             app.secret_management_revoke(context, params)
         }
     }
@@ -452,10 +484,28 @@ fn audit(
     match params {
         ScopedRequest::Legacy(params) => app.secret_audit(Some(context), params),
         ScopedRequest::Management(params) => {
-            require_management()?;
+            app.require_secret_management()?;
             app.secret_management_audit(context, params)
         }
     }
+}
+
+fn inventory(
+    app: &mut AppState,
+    context: &CallContext,
+    params: InventoryQuery,
+) -> Result<Answer<InventoryPage>, ApiError> {
+    app.require_secret_management()?;
+    app.secret_inventory(context, params)
+}
+
+fn edit(
+    app: &mut AppState,
+    context: &CallContext,
+    params: EditRequest,
+) -> Result<Answer<EditReply>, ApiError> {
+    app.require_secret_management()?;
+    app.secret_edit(context, params)
 }
 
 #[cfg(test)]

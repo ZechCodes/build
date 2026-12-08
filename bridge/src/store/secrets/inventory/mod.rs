@@ -18,7 +18,7 @@ pub use rows::{
     InventoryGrant, InventoryOrigin, InventoryRecipient, InventoryRow, InventorySource,
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InventoryQuery {
     Project {
@@ -60,7 +60,7 @@ pub enum InventoryQuery {
     },
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 pub struct InventoryCoverage {
     #[serde(flatten)]
     audience: InventoryAudience,
@@ -68,7 +68,7 @@ pub struct InventoryCoverage {
     secret_ids: Option<Vec<String>>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 enum InventoryAudience {
     Project {
@@ -87,7 +87,8 @@ enum InventoryAudience {
     },
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct InventoryPage {
     pub secrets: Vec<InventoryRow>,
     pub coverage: InventoryCoverage,

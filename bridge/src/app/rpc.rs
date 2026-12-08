@@ -518,13 +518,6 @@ fn routed(
     timer: &FrameTimer,
     admission: &RequestAdmission,
 ) -> Result<Value, ApiError> {
-    #[cfg(test)]
-    if method == crate::secrets::edit::METHOD {
-        let reply = super::secret_edit::dispatch(state, context, params, timer)?;
-        return serde_json::to_value(reply)
-            .map_err(|_| ApiError::unavailable("secret_unavailable"));
-    }
-
     // A verb whose git work must not run under the lock hands that work back
     // rather than doing it here; the drain below runs it with the mutex
     // released. See `AppState::deferred_work`.
@@ -741,7 +734,19 @@ impl AppState {
     /// this mutex with no handler behind it, and both must record against one
     /// set of since-boot counters.
     pub fn handler(state: Arc<Mutex<AppState>>) -> FrameHandler {
-        let (clock, peers, pool, reads, snapshots, observations, mutations, greeting, secret_reads) = {
+        let (
+            clock,
+            peers,
+            pool,
+            reads,
+            snapshots,
+            observations,
+            mutations,
+            greeting,
+            secret_reads,
+            inventory,
+            management,
+        ) = {
             let mut app = state.lock().unwrap();
             app.initialize_snapshot_projection();
             app.initialize_read_context();
@@ -755,6 +760,8 @@ impl AppState {
                 app.mutation_service(),
                 app.session_greeting(crate::bridge_epoch::current()),
                 app.secret_read_service(),
+                app.secret_inventory_reader(),
+                app.secret_management,
             )
         };
         super::creation::start(&state);
@@ -763,11 +770,14 @@ impl AppState {
         FrameHandler::with_reply_work(clock, move |sender, frame, timer, after_reply| {
             dispatch_frame(&state, &peers, sender, frame, timer, after_reply)
         })
+        .with_secret_management(management)
         .with_observation_reply_work(pool.clone(), move |frame, connection| {
             observations.prepare_reply(frame, connection)
         })
         .with_sql_reads(pool, move |sender, frame, _timer, connection| {
-            if matches!(
+            if frame.payload["method"] == "secrets.inventory" {
+                inventory.call(&sender, frame, connection)
+            } else if matches!(
                 frame.payload["method"].as_str(),
                 Some("secrets.list" | "secrets.audit")
             ) {

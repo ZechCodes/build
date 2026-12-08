@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.47.0",
+    "api_version": "3.48.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -155,7 +155,9 @@
       "secrets.attachments",
       "secrets.audit",
       "secrets.create",
+      "secrets.edit",
       "secrets.environmentScope",
+      "secrets.inventory",
       "secrets.list",
       "secrets.metadataEvents",
       "secrets.revoke",
@@ -452,6 +454,13 @@
     "since": "3.47.0",
     "capabilities": [
       "agents.turnOpen"
+    ]
+  },
+  "secret_management_registration": {
+    "since": "3.48.0",
+    "capabilities": [
+      "secrets.edit",
+      "secrets.inventory"
     ]
   }
 }

@@ -339,21 +339,38 @@ pub fn encrypt_frame(
     )
 }
 
+#[cfg(test)]
+pub(crate) fn encrypt_test_plaintext(
+    session_key: &str,
+    session_id: &str,
+    plaintext: &str,
+) -> Envelope {
+    secretbox_envelope(session_key, session_id, "device:dev-1", plaintext, None).unwrap()
+}
+
 /// Decrypt an outer envelope to its validated inner frame.
 pub fn decrypt_envelope(session_key_b64: &str, envelope: &Envelope) -> Result<Frame> {
+    let plaintext = decrypt_frame_bytes(session_key_b64, envelope)?;
+    decode_frame(&plaintext, &envelope.session_id)
+}
+
+pub(crate) fn decrypt_frame_bytes(session_key_b64: &str, envelope: &Envelope) -> Result<Vec<u8>> {
     if envelope.version != PROTOCOL_VERSION {
         return Err(TransportError::Protocol(format!(
             "unsupported envelope version: {}",
             envelope.version
         )));
     }
-    let plaintext = secretbox_open_envelope(session_key_b64, envelope)?;
-    let value: Value = serde_json::from_slice(&plaintext)
+    secretbox_open_envelope(session_key_b64, envelope)
+}
+
+pub(crate) fn decode_frame(plaintext: &[u8], session_id: &str) -> Result<Frame> {
+    let value: Value = serde_json::from_slice(plaintext)
         .map_err(|_| TransportError::Protocol("ciphertext was not valid JSON".into()))?;
     let frame: Frame = serde_json::from_value(value)
         .map_err(|e| TransportError::Protocol(format!("invalid frame: {e}")))?;
 
-    if frame.session_id != envelope.session_id {
+    if frame.session_id != session_id {
         return Err(TransportError::Protocol(
             "inner and outer session_id did not match".into(),
         ));

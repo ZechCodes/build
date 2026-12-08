@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 impl AppState {
     pub fn with_sealed_upload_opener(mut self, opener: Arc<SealedUploadOpener>) -> Self {
+        self.secret_edit = Some(Arc::new(crate::secrets::EditAdmission::new(opener.clone())));
         self.secret_upload_opener = Some(opener.clone());
         self.task_secret_upload_opener = Some(opener);
         self

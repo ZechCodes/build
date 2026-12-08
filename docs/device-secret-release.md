@@ -85,6 +85,12 @@ failures are coalesced. Maintenance drops detailed events older than
 90 days while retaining summaries (last release, count and status). It runs
 outside the global app lock.
 
+A same-scope edit advances the revision on the existing logical ID. A scope
+move retires that ID and activates a new one with its own release authority.
+Private release checks the committed selection and revision before recording
+the audit, so a reset or membership change still applies to the currently
+authorized recipient. See the [settings management wire](secret-wire.md#settings-management-registration-3480).
+
 ## Runtime command
 
 `buildctl --env dev secrets get --id sec_…` (or `--env prod` for that

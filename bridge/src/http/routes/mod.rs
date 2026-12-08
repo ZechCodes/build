@@ -121,15 +121,6 @@ pub(super) fn match_resource(
     path: &str,
     query: Option<&str>,
 ) -> Result<ResourceMatch, RouteError> {
-    match_operations(verb, path, query, &manifest().operations)
-}
-
-pub(super) fn match_operations(
-    verb: &str,
-    path: &str,
-    query: Option<&str>,
-    operations: impl IntoIterator<Item = &'static ResourceOperation>,
-) -> Result<ResourceMatch, RouteError> {
     if query.is_some_and(|query| !query.is_empty()) {
         return Err(RouteError::invalid(
             "query strings are unsupported; use a named JSON query resource",
@@ -139,7 +130,7 @@ pub(super) fn match_operations(
         return Err(RouteError::NotFound);
     }
     let mut allow = Vec::new();
-    for operation in operations {
+    for operation in &manifest().operations {
         let Some(selectors) = match_path(&operation.path, path)? else {
             continue;
         };

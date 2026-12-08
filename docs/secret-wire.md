@@ -107,6 +107,33 @@ and its thread-shaped facts. Task revoke uses the existing bounded receipts
 and project-scoped `secrets.changed` hint. The tombstone, audit fact and
 receipt commit together before unlink or hint publication.
 
+## Settings management registration (3.48.0)
+
+The greeting lists `secrets.inventory` and `secrets.edit`. Version 3.48 keeps
+the compiled management guard closed on HTTP and WebRTC. Feature admission
+requires a future greeting with `secrets.management` and the complete secret
+attachment capabilities, methods and event. Legacy openings retain their
+ordinary secret operations. HTTP openings also check for both optional
+operations before enabling management.
+
+- `secrets.inventory` (`POST /v1/secrets/inventory-queries`, 8 KiB request)
+  runs a metadata-only page query in the SQL read lane. Its `mode` selects
+  project, exact Agent recipient or environment coverage. Coverage and an
+  opaque query basis describe the returned page.
+- `secrets.edit` (`POST /v1/secrets/{secret_id}/edits`, 64 KiB request)
+  accepts `mode: "apply"` or `mode: "edit_receipt"`. Both run on the writer
+  with the authenticated device user, exact source, expected revision and
+  typed operation UUID. Recovery settles the operation even after the source
+  project is archived. Replies carry `accepted`, `abandoned` or
+  `outcome_unavailable`. A move retires the source and reveals the successor
+  only while the device user can still access it. The client refreshes the
+  source when a replay omits the successor.
+- Audit and safety revoke accept tagged inventory sources through their
+  existing resources. The `{kind: "agent", project_id}` selector can resolve
+  historical Agent grants in that project. A settings-move grant is selected
+  by its current typed source and ID. Audit cursors bind the exact source and
+  ID, and the public facts omit the other side of a move.
+
 ## Send and delivery
 
 `thread.post` accepts optional `secret_ids` (at most ten distinct IDs) and a

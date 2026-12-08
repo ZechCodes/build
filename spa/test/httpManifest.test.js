@@ -7,12 +7,12 @@ import { createHttpRoutes } from "../src/core/httpRoutes.js";
 describe("reviewed REST manifest consumption", () => {
   it("pins the coordinator-released bytes and exact operation IDs", () => {
     const bytes = readFileSync(new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url));
-    expect(createHash("sha256").update(bytes).digest("hex")).toBe("a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3");
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe("275984be96ea6f6dce01eeba632a10c386844e1a00781adbf98629717be18796");
     expect(createHttpRoutes(manifest).operationIds()).toEqual(manifest.transport.operation_ids);
     expect(createHttpRoutes(manifest).operationIds()).toContain("tasks_review_retryDelivery");
     expect(createHttpRoutes(manifest).operationIds()).toContain("tasks_secretDetail");
     // Terminal WSS mounts separately. Its descriptor does not add REST operation IDs.
-    expect(manifest.operations).toHaveLength(173);
+    expect(manifest.operations).toHaveLength(175);
     for (const operation of ["environment_delete", "project_rename", "environment_rename", "environment_add_source", "environment_remove_source", "environment_update_source", "environment_sync_source", "environment_set_isolation", "environment_create_project", "environment_create", "environment_discard_unused", "project_archive", "project_restore", "environment_list", "tasks_review_snapshot", "tasks_review_act", "tasks_review_complete", "sync_head", "sync_snapshot", "sync_changes", "secrets_create", "secrets_list", "secrets_revoke", "secrets_audit"]) {
       expect(createHttpRoutes(manifest).operationIds()).toContain(operation);
     }
@@ -41,6 +41,21 @@ describe("reviewed REST manifest consumption", () => {
     expect(manifest.operations.find(({ method }) => method === "secrets.list").path).toBe("/v1/secret-queries");
     expect(manifest.operations.find(({ method }) => method === "secrets.revoke").path).toBe("/v1/secrets/{secret_id}/revocations");
     expect(manifest.operations.find(({ method }) => method === "secrets.audit").path).toBe("/v1/secrets/{secret_id}/audit-queries");
+  });
+
+  it("mounts inventory queries and both edit modes with separate byte limits", () => {
+    const routes = createHttpRoutes(manifest);
+    const query = { mode: "project", project_id: "project" };
+    expect(routes.request("secrets.inventory", query)).toMatchObject({
+      operationId: "secrets_inventory", method: "POST", path: "/v1/secrets/inventory-queries",
+      body: query, requestMaxBytes: 8192,
+    });
+    for (const mode of ["apply", "edit_receipt"]) {
+      expect(routes.request("secrets.edit", { secret_id: "secret", mode })).toMatchObject({
+        operationId: "secrets_edit", method: "POST", path: "/v1/secrets/secret/edits",
+        body: { mode }, requestMaxBytes: 65536,
+      });
+    }
   });
 
   it("keeps terminal/signaling/QA exclusions out of the HTTP caller", () => {

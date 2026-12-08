@@ -306,22 +306,7 @@ const metadataUses = {
 
 // Staged consumers remain real methods. Exclude only an audited occurrence
 // until its bridge wire/HTTP owner lands; mapped methods must retire the entry.
-const stagedConsumerExclusions = {
-  "core/secretEditOperations.js": [
-    {
-      use: ["secrets.edit","const method = [\"secrets.edit\"] ; const definitive","62a2920a1a6f8f2ce0cf3a0d3aed388ffd7fb5fa36e6d1008e821b5604c924f0"],
-      reason: "#1336 checks the exact management capability before the edit or receipt call. #1338 owns the public HTTP resource.",
-    },
-    {
-      use: ["secrets.edit","await call ( [\"secrets.edit\"] , params ,","1275bd888cb28762f6a95453d7b2ff1d2c4416dadd0bdee4e8e61e00841d8c92"],
-      reason: "#1336 routes negotiated apply and writer-backed receipt recovery through the same consumer. #1338 owns the public HTTP resource.",
-    },
-  ],
-  "core/secretManagementCache.js": [{
-    use: ["secrets.inventory","await call ( [\"secrets.inventory\"] , query ,","4059e810ba8d9b276b7eb8b00783cd1bbd4dcb593807e437e3c248bc962f66f9"],
-    reason: "#1333 reads this only with negotiated management support. The settings wire-registration card owns the public HTTP resource.",
-  }],
-};
+const stagedConsumerExclusions = {};
 
 // Conservatively pin source containing method-shaped producers, recognized
 // RPC calls or audited metadata. This catches changed alias/assignment edges
@@ -511,7 +496,7 @@ const sourceFingerprintParts = {
   "core/shell.js": ["2ec9410e", "9fbc86f5", "6b3c3858", "02214262", "dbb3005f", "ad89285d", "d98c0deb", "b33c33b3"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
-  "core/sqlReadCredits.js": ["59e77539", "8ffdcb77", "d9613d84", "8912206c", "ae692d89", "4ac33e1d", "1344f4fd", "564a74b5"],
+  "core/sqlReadCredits.js": ["e2185cea", "a531a52e", "0140e3b3", "fcf15a0b", "7c897386", "86296341", "06211bfa", "22396627"],
   // #997 syncDiagnostics.js:14: the device label extends diagnostics only; RPC verb inventory is unchanged.
   "core/syncDiagnostics.js": ["699d4595", "41400002", "6be4a4de", "45c68a8d", "f59ab913", "b68f7991", "936cad7b", "48ee7871"],
   "core/syncLists.js": ["3ec5f6bd", "8a60e37e", "19067862", "25306c63", "c4dbbc54", "c219e6a7", "2348f7b5", "faab500b"],
@@ -1413,6 +1398,29 @@ test("secrets metadata routes are explicit and sealed uploads are bounded", asyn
   assert.ok(!manifest.operations.some(({ method }) => method === "secrets.get"), "Value release has no public HTTP route");
 });
 
+test("management POST resources pin the typed HTTP examples", async () => {
+  const manifest = JSON.parse(await readFile(new URL("fixtures/api/http/resource-manifest.json", root), "utf8"));
+  const openapi = JSON.parse(await readFile(new URL("fixtures/api/http/openapi.json", root), "utf8"));
+  for (const [method, variants] of [
+    ["secrets.inventory", ["agent", "environment"]],
+    ["secrets.edit", ["edit_receipt_abandoned", "edit_receipt_accepted", "edit_receipt_outcome_unavailable"]],
+    ["secrets.audit", ["historical_agent", "settings_move"]],
+    ["secrets.revoke", ["historical_agent", "settings_move"]],
+  ]) {
+    const operation = manifest.operations.find((entry) => entry.method === method);
+    assert.ok(operation, method);
+    assert.deepEqual(operation.contract.examples, variants);
+    const post = openapi.paths[operation.path].post;
+    const body = post.requestBody.content["application/json"];
+    for (const name of variants) {
+      const { value } = body.examples[name];
+      assert.ok(Object.keys(value).length, name);
+      assert.ok(operation.pathParams.every((key) => !Object.hasOwn(value, key)), name);
+      assert.equal(post.responses["200"].content["application/json"].examples[name].value.ok, true, name);
+    }
+  }
+});
+
 test("task secret detail is a named POST and legacy task detail stays path-only", async () => {
   const manifest = JSON.parse(await readFile(new URL("fixtures/api/http/resource-manifest.json", root), "utf8"));
   const operation = (id) => manifest.operations.find(({ operationId }) => operationId === id);
@@ -1431,7 +1439,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /173 explicit resource routes; generated artifacts current/);
+  assert.match(output, /175 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1458,5 +1466,5 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 173);
+  assert.equal(manifest.operations.length, 175);
 });

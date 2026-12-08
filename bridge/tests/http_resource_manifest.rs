@@ -101,7 +101,7 @@ fn retired_legacy_writes_keep_http_routes_for_structured_refusals() {
             "missing compatibility route {method}"
         );
     }
-    assert_eq!(manifest["operations"].as_array().unwrap().len(), 173);
+    assert_eq!(manifest["operations"].as_array().unwrap().len(), 175);
 }
 
 #[test]
@@ -196,4 +196,34 @@ fn task_secret_detail_has_a_named_post_resource() {
         openapi["paths"][path]["post"]["operationId"],
         "tasks_secretDetail"
     );
+}
+
+#[test]
+fn secret_management_resources_are_post_with_distinct_caps() {
+    let manifest = json(root().join("fixtures/api/http/resource-manifest.json"));
+    let operations = manifest["operations"].as_array().unwrap();
+    for (method, id, path, max_bytes) in [
+        (
+            "secrets.inventory",
+            "secrets_inventory",
+            "/v1/secrets/inventory-queries",
+            8192,
+        ),
+        (
+            "secrets.edit",
+            "secrets_edit",
+            "/v1/secrets/{secret_id}/edits",
+            65536,
+        ),
+    ] {
+        let operation = operations
+            .iter()
+            .find(|operation| operation["method"] == method)
+            .unwrap_or_else(|| panic!("missing {method}"));
+        assert_eq!(operation["operationId"], id);
+        assert_eq!(operation["verb"], "POST");
+        assert_eq!(operation["path"], path);
+        assert_eq!(operation["requestMaxBytes"], max_bytes);
+        assert_eq!(operation["requires_events"], false);
+    }
 }

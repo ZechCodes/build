@@ -1,49 +1,56 @@
-use super::AppState;
+//! Typed RPC admission for edit apply and receipt recovery.
+use super::{AppState, DeferredWork};
+use crate::api::v1::{answer, Answer};
 use crate::api::ApiError;
 use crate::execution::CallContext;
 use crate::secrets::edit::{EditReply, EditRequest};
-use crate::secrets::{EditAdmission, SecretError};
-use crate::timing::FrameTimer;
-use std::sync::{Arc, Mutex};
+use crate::secrets::SecretError;
 
 impl AppState {
-    pub(crate) fn register_test_secret_edit(&mut self, registration: EditAdmission) {
-        self.test_secret_edit = Some(Arc::new(registration));
+    #[cfg(test)]
+    pub(crate) fn register_test_secret_edit(
+        &mut self,
+        registration: crate::secrets::EditAdmission,
+    ) {
+        self.secret_edit = Some(std::sync::Arc::new(registration));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn enable_secret_management_for_test(&mut self) {
+        self.secret_management = crate::api::v1::secrets::ManagementRollout::enabled_for_test();
+    }
+
+    pub(crate) fn require_secret_management(&self) -> Result<(), ApiError> {
+        self.secret_management.require()
+    }
+
+    pub(crate) fn secret_edit(
+        &mut self,
+        caller: &CallContext,
+        request: EditRequest,
+    ) -> Result<Answer<EditReply>, ApiError> {
+        let unavailable = || ApiError::unavailable("secret_unavailable");
+        let admission = self.secret_edit.clone().ok_or_else(unavailable)?;
+        let service = self.secret_service().ok_or_else(unavailable)?;
+        if !caller.is_verified_device(service.device_id()) {
+            return Err(ApiError::unavailable("unauthorized"));
+        }
+        let caller = caller.clone();
+        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+            let reply = service
+                .admit_edit(&caller, request, &admission)
+                .map_err(edit_refusal)?;
+            serde_json::to_value(reply).map_err(|_| "secret_unavailable".into())
+        })));
+        answer(Ok(serde_json::Value::Null))
     }
 }
 
-pub(super) fn dispatch(
-    state: &Arc<Mutex<AppState>>,
-    caller: &CallContext,
-    params: &serde_json::Value,
-    timer: &FrameTimer,
-) -> Result<EditReply, ApiError> {
-    let (service, registration) = {
-        let app = timer.lock(state);
-        let registration = app
-            .test_secret_edit
-            .clone()
-            .ok_or_else(|| ApiError::unknown_method(crate::secrets::edit::METHOD))?;
-        if app.project_deletion_in_progress {
-            return Err(ApiError::unavailable("secret_unavailable"));
-        }
-        let service = app
-            .secret_service()
-            .ok_or_else(|| ApiError::unavailable("secret_unavailable"))?;
-        (service, registration)
-    };
-    let request = EditRequest::decode(params)?;
-    service
-        .admit_edit(caller, request, &registration)
-        .map_err(edit_error)
-}
-
-fn edit_error(error: SecretError) -> ApiError {
+fn edit_refusal(error: SecretError) -> String {
     match error {
-        SecretError::EditAbandoned => ApiError::conflict("edit_abandoned", None),
         SecretError::Database(_) | SecretError::Io(_) | SecretError::VaultFormatFloor => {
-            ApiError::unavailable("secret_unavailable")
+            "secret_unavailable".into()
         }
-        _ => ApiError::classify(error.to_string()),
+        _ => error.to_string(),
     }
 }

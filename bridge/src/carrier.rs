@@ -7,7 +7,7 @@
 //! above it learns which wire is carrying.
 //!
 //! **The seam** (strict P2P transport spec, rule 7). A session is minted by a
-//! `session_init` arriving on some carrier, and `FrameIntake::open` answers
+//! `session_init` arriving on some carrier, and `FrameIntake` answers
 //! it on that same carrier: the rendezvous is whichever wire asked, and no
 //! caller hands the accept anywhere else. That is what a future direct-network
 //! mode (LAN, Tailscale) plugs into — a bridge-local listener becomes a second
@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Value};
+use serde_json::{json, value::RawValue, Value};
 use tokio::sync::mpsc;
 
 use crate::api::ApiError;
@@ -201,6 +201,8 @@ pub enum CarrierError {
     UnknownSession(String),
     #[error("session {0} is already open under a different key")]
     KeyMismatch(String),
+    #[error("session opening does not match the authenticated relay identity")]
+    OpeningAuthorityMismatch,
     #[error("transport error: {0}")]
     Transport(#[from] transport::TransportError),
 }
@@ -359,6 +361,8 @@ impl CarrierHandle {
 struct OpenSession {
     key: String,
     generation: u64,
+    /// Fixed to the local device by the authenticated rendezvous that minted this opening.
+    verified_device: Option<Arc<str>>,
     carriers: HashMap<CarrierId, CarrierBinding>,
     /// Cleared when this opening ends, under the registry lock, and read by
     /// every sender built for it: a frame admitted before the end and run
@@ -389,6 +393,22 @@ impl CarrierBinding {
 }
 
 impl OpenSession {
+    fn sender(
+        &self,
+        session_id: &str,
+        carrier: &CarrierHandle,
+        binding: &CarrierBinding,
+    ) -> SessionSender {
+        SessionSender::keyed(
+            session_id,
+            self.key.clone(),
+            carrier.out.clone(),
+            self.still_open.clone(),
+        )
+        .with_verified_relay_device(self.verified_device.clone())
+        .on_carrier(carrier, binding)
+    }
+
     /// Whether a DataChannel is among the wires carrying this session.
     fn rides_a_channel(&self) -> bool {
         self.carriers
@@ -454,15 +474,7 @@ impl SessionRegistry {
         if !open.still_open.is(&opening.opening()) || binding.kind != CarrierKind::Channel {
             return None;
         }
-        Some(
-            SessionSender::keyed(
-                opening.session_id(),
-                open.key.clone(),
-                carrier.out.clone(),
-                open.still_open.clone(),
-            )
-            .on_carrier(carrier, binding),
-        )
+        Some(open.sender(opening.session_id(), carrier, binding))
     }
 
     fn with_ledger(ledger: Arc<dyn TransportLedger>) -> Self {
@@ -495,11 +507,12 @@ impl SessionRegistry {
     /// rides the re-attaching carrier from that moment, so the carrier it was
     /// riding before may drop without ending it. A known session presented
     /// under a different key is refused; the frame is dropped.
-    fn open(
+    fn open_with_device(
         &self,
         session_id: &str,
         session_key: String,
         carrier: &CarrierHandle,
+        verified_device: Option<&str>,
     ) -> Result<(), CarrierError> {
         let mut sessions = self.sessions.lock().unwrap();
         if carrier.released.load(Ordering::SeqCst) {
@@ -508,6 +521,9 @@ impl SessionRegistry {
         match sessions.get_mut(session_id) {
             Some(open) if open.key != session_key => {
                 Err(CarrierError::KeyMismatch(session_id.to_string()))
+            }
+            Some(open) if open.verified_device.as_deref() != verified_device => {
+                Err(CarrierError::OpeningAuthorityMismatch)
             }
             Some(open) => {
                 open.carriers
@@ -521,6 +537,7 @@ impl SessionRegistry {
                     OpenSession {
                         key: session_key,
                         generation: self.minted.fetch_add(1, Ordering::Relaxed) + 1,
+                        verified_device: verified_device.map(Arc::from),
                         carriers: HashMap::from([(carrier.id, CarrierBinding::new(carrier.kind))]),
                         still_open: Opening::new(),
                     },
@@ -529,6 +546,16 @@ impl SessionRegistry {
                 Ok(())
             }
         }
+    }
+
+    #[cfg(test)]
+    fn open(
+        &self,
+        session_id: &str,
+        key: String,
+        carrier: &CarrierHandle,
+    ) -> Result<(), CarrierError> {
+        self.open_with_device(session_id, key, carrier, None)
     }
 
     /// Take one envelope off a carrier: decrypt it with the session's key and
@@ -546,7 +573,7 @@ impl SessionRegistry {
         &self,
         envelope: &Envelope,
         carrier: &CarrierHandle,
-    ) -> Result<(Frame, SessionSender), CarrierError> {
+    ) -> Result<(Frame, SessionSender, bool), CarrierError> {
         let mut sessions = self.sessions.lock().unwrap();
         if carrier.released.load(Ordering::SeqCst) {
             return Err(CarrierError::UnknownSession(envelope.session_id.clone()));
@@ -554,26 +581,22 @@ impl SessionRegistry {
         let open = sessions
             .get_mut(&envelope.session_id)
             .ok_or_else(|| CarrierError::UnknownSession(envelope.session_id.clone()))?;
-        let frame = transport::decrypt_envelope(&open.key, envelope)?;
+        let plaintext = transport::decrypt_frame_bytes(&open.key, envelope)?;
+        let frame = transport::decode_frame(&plaintext, &envelope.session_id)?;
+        let oversized =
+            carrier.kind == CarrierKind::Channel && exceeds_parameter_budget(&frame, &plaintext);
         if !open.carriers.contains_key(&carrier.id) {
             crate::rtc::diagnostic(
                 &envelope.session_id,
                 &format!("carrier_bound kind={:?}", carrier.kind),
             );
         }
-        let binding = open
-            .carriers
+        open.carriers
             .entry(carrier.id)
             .or_insert_with(|| CarrierBinding::new(carrier.kind));
-        let mut sender = SessionSender::keyed(
-            &envelope.session_id,
-            open.key.clone(),
-            carrier.out.clone(),
-            open.still_open.clone(),
-        )
-        .on_carrier(carrier, binding);
+        let mut sender = open.sender(&envelope.session_id, carrier, &open.carriers[&carrier.id]);
         sender.set_request_order(crate::execution::session::next_request_order());
-        Ok((frame, sender))
+        Ok((frame, sender, oversized))
     }
 
     fn release_session(&self, session_id: &str, carrier: &CarrierHandle) -> Vec<SessionEnd> {
@@ -644,6 +667,31 @@ impl SessionRegistry {
             .get(&end.session_id)
             .is_some_and(|open| open.generation > end.generation)
     }
+}
+
+fn exceeds_parameter_budget(frame: &Frame, plaintext: &[u8]) -> bool {
+    let cap = match frame.payload["method"].as_str() {
+        Some("secrets.inventory") => crate::api::v1::secrets::MAX_INVENTORY_REQUEST_BYTES,
+        Some("secrets.edit") => crate::secrets::upload::MAX_EDIT_REQUEST_BYTES,
+        _ => return false,
+    };
+    frame.frame_type == transport::DATA_FRAME_TYPE
+        && plaintext.len() > cap
+        && raw_parameter_size(plaintext).is_none_or(|bytes| bytes > cap)
+}
+
+// Measure the original JSON value, including padding inside `params`. The
+// separate DataChannel reassembly cap covers framing and unrelated fields.
+fn raw_parameter_size(plaintext: &[u8]) -> Option<usize> {
+    #[derive(serde::Deserialize)]
+    struct RawFrame<'a> {
+        #[serde(borrow)]
+        payload: &'a RawValue,
+    }
+    let frame: RawFrame<'_> = serde_json::from_slice(plaintext).ok()?;
+    // JSON objects use the same last-key semantics as the frame's Value decoder.
+    let request: HashMap<String, &RawValue> = serde_json::from_str(frame.payload.get()).ok()?;
+    Some(request.get("params")?.get().len())
 }
 
 /// "One envelope arrived on some carrier" — admit it, honour a `close` frame,
@@ -782,25 +830,51 @@ impl FrameIntake {
         self.dispatcher.folded_reads_waiting()
     }
 
-    /// A client opened a session on this carrier: unwrap its `session_init`
-    /// with the device's transport key, register the session key it carried,
-    /// and answer — **on that same carrier** — with the encrypted
-    /// `session_accept` that proves the device holds it. The wrapped key comes
-    /// in and only the proof goes out, so no carrier ever names key material.
-    ///
-    /// The accept goes out through the carrier rather than back to the caller
-    /// (rule 7): a rendezvous is whatever wire an init arrived on, so a
-    /// channel-borne init in a future direct mode is answered with no
-    /// relay-specific control path in the process.
+    /// Open an unverified session for tests that drive the carrier directly.
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn open(
         &self,
         session_id: &str,
         init: &SessionInit,
         carrier: &CarrierHandle,
     ) -> Result<(), CarrierError> {
+        self.open_with_device(session_id, init, carrier, None)
+    }
+
+    /// Only the trusted relay may supply a device identity. Its authenticated
+    /// socket only forwards session openings from owners of that device.
+    pub(crate) fn open_verified_relay(
+        &self,
+        session_id: &str,
+        init: &SessionInit,
+        carrier: &CarrierHandle,
+        device_id: &str,
+    ) -> Result<(), CarrierError> {
+        if init.session_id != session_id
+            || init.device_id != device_id
+            || carrier.kind != CarrierKind::Relay
+        {
+            return Err(CarrierError::OpeningAuthorityMismatch);
+        }
+        self.open_with_device(session_id, init, carrier, Some(device_id))
+    }
+
+    /// Unwrap the session key and answer on the same carrier. The carrier can
+    /// deliver `session_accept` without holding any plaintext key material.
+    fn open_with_device(
+        &self,
+        session_id: &str,
+        init: &SessionInit,
+        carrier: &CarrierHandle,
+        verified_device: Option<&str>,
+    ) -> Result<(), CarrierError> {
         let opened = transport::open_session_init(&self.transport.private_key_b64, init)?;
-        self.registry
-            .open(session_id, opened.session_key_b64.clone(), carrier)?;
+        self.registry.open_with_device(
+            session_id,
+            opened.session_key_b64.clone(),
+            carrier,
+            verified_device,
+        )?;
         let envelope = transport::build_session_accept(
             &opened.session_key_b64,
             session_id,
@@ -826,14 +900,14 @@ impl FrameIntake {
         carrier: &CarrierHandle,
     ) -> Result<(), CarrierError> {
         let arrived = WaitTimer::start();
-        let (frame, sender) = self.registry.admit(&envelope, carrier)?;
+        let (frame, sender, oversized) = self.registry.admit(&envelope, carrier)?;
         #[cfg(test)]
         {
             let clock = &self.dispatcher.handler().clock;
             clock.mark_request(&frame, "intake", arrived.started_at());
             clock.mark_request(&frame, "decrypted", std::time::Instant::now());
         }
-        if let Err(error) = crate::api::v1::validate_write_metadata(&frame.payload) {
+        if let Err(error) = validate_incoming_request(&frame, oversized) {
             sender.push(error.into_reply(frame.payload.get("id").cloned().unwrap_or(Value::Null)));
             return Ok(());
         }
@@ -1076,6 +1150,13 @@ impl FrameIntake {
     }
 }
 
+fn validate_incoming_request(frame: &Frame, oversized: bool) -> Result<(), ApiError> {
+    if oversized {
+        return Err(ApiError::invalid_params("secret_invalid"));
+    }
+    crate::api::v1::validate_write_metadata(&frame.payload)
+}
+
 /// One wire's admitter: its queue, and the task that drains it, which lives
 /// exactly as long as the wire does (`FrameIntake::close_carrier`).
 struct Admitter {
@@ -1186,7 +1267,7 @@ mod registry_tests {
         registry
             .open("hint-session", key.clone(), &first_carrier)
             .unwrap();
-        let (_, first_sender) = registry
+        let (_, first_sender, _) = registry
             .admit(
                 &client_envelope(&key, "hint-session", "data"),
                 &first_carrier,
@@ -1201,7 +1282,7 @@ mod registry_tests {
         registry
             .open("hint-session", key.clone(), &second_carrier)
             .unwrap();
-        let (_, reattached) = registry
+        let (_, reattached, _) = registry
             .admit(
                 &client_envelope(&key, "hint-session", "data"),
                 &second_carrier,
@@ -1218,7 +1299,7 @@ mod registry_tests {
         registry
             .open("hint-session", next_key.clone(), &second_carrier)
             .unwrap();
-        let (_, replacement) = registry
+        let (_, replacement, _) = registry
             .admit(
                 &client_envelope(&next_key, "hint-session", "data"),
                 &second_carrier,
@@ -1329,7 +1410,7 @@ mod registry_tests {
             .open("s-1", key.clone(), &carrier)
             .expect("a fresh session opens");
 
-        let (frame, sender) = registry
+        let (frame, sender, _) = registry
             .admit(&client_envelope(&key, "s-1", "data"), &carrier)
             .expect("a frame for a known session is admitted");
         assert_eq!(frame.payload["method"], "board.list");
@@ -1593,7 +1674,7 @@ mod registry_tests {
         let key = transport::generate_session_key();
         registry.open("s-1", key.clone(), &carrier).unwrap();
 
-        let (_frame, sender) = registry
+        let (_frame, sender, _) = registry
             .admit(&client_envelope(&key, "s-1", "data"), &carrier)
             .unwrap();
         assert!(sender.push(json!({ "id": 1, "ok": true })));
@@ -1612,7 +1693,7 @@ mod registry_tests {
         let (channel, mut received) = CarrierHandle::open_channel();
         let key = transport::generate_session_key();
         registry.open("s-1", key.clone(), &relay).unwrap();
-        let (_, signaling) = registry
+        let (_, signaling, _) = registry
             .admit(&client_envelope(&key, "s-1", "data"), &relay)
             .unwrap();
         assert!(
@@ -1964,7 +2045,7 @@ mod intake_tests {
         intake
             .open("s-1", &session_init("s-1", &key), &carrier)
             .unwrap();
-        let (attach, sender) = intake
+        let (attach, sender, _) = intake
             .registry
             .admit(
                 &client_request(

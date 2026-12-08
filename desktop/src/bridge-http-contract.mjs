@@ -197,6 +197,8 @@ export function buildRoute(manifest, operationId, params) {
   };
 }
 
+const optionalOperations = new Set(["tasks_secretDetail", "secrets_inventory", "secrets_edit"]);
+
 export function compatibleTransport(manifest, transport) {
   if (
     manifest?.version !== 1 ||
@@ -208,7 +210,7 @@ export function compatibleTransport(manifest, transport) {
     fail("incompatible_transport");
   const supported = new Set(transport.operation_ids);
   if (manifest.operations.some(({ operationId }) =>
-    operationId !== "tasks_secretDetail" && !supported.has(operationId)))
+    !optionalOperations.has(operationId) && !supported.has(operationId)))
     fail("incompatible_transport");
 }
 

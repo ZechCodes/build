@@ -15,7 +15,7 @@ import { networkOptions } from "../src/bridge-http-network.mjs";
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 const expectedHash =
-  "a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3";
+  "275984be96ea6f6dce01eeba632a10c386844e1a00781adbf98629717be18796";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -30,28 +30,21 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
       new URL("../src/bridge-http-resources.provenance.json", import.meta.url),
     ),
   );
-  assert.equal(
-    provenance.predecessor.sourceCommit,
-    "87317b8a0f5f7fc582d57581312d2e64dc98a74b",
-  );
-  assert.equal(
-    provenance.predecessor.sha256,
-    "d7559397ea11269248becadcdf6d08f5d73a098786fea39e3a9e304bb5414b83",
-  );
-  assert.equal(provenance.sourceTask, 1325);
-  assert.equal(
-    provenance.sourceCommit,
-    "04d827bff0ec01ccdcc630ebf37043451069bf0c",
-  );
+  assert.deepEqual(provenance.predecessor, {
+    sourceTask: 1325,
+    sourceCommit: "04d827bff0ec01ccdcc630ebf37043451069bf0c",
+    sha256: "a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3",
+  });
+  assert.equal(provenance.sourceTask, 1338);
+  assert.equal(provenance.sourceCommit, "35194a634b6bed222ef230ee39d6c11f5a03e851");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
-  assert.equal(provenance.predecessor.sourceTask, 1286);
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 173 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 175 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 173);
+  assert.equal(m.operations.length, 175);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -106,15 +99,27 @@ test("all 173 generated operations preserve method, path, body, event and byte-l
 test("legacy and read-only task secret openings keep baseline operations mandatory", () => {
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
-  const legacyIds = current.transport.operation_ids.filter((id) => id !== "tasks_secretDetail");
+  const optionalSecretOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit"];
+  const legacyIds = current.transport.operation_ids.filter((id) => !optionalSecretOperations.includes(id));
   assert.equal(legacyIds.length, 172);
   const legacyTransport = { ...current.transport, operation_ids: legacyIds };
-  const legacy = { ...current, operations: current.operations.filter((op) => op.operationId !== "tasks_secretDetail") };
+  const legacy = { ...current, operations: current.operations.filter((op) => !optionalSecretOperations.includes(op.operationId)) };
   assert.doesNotThrow(() => compatibleTransport(current, legacyTransport));
   assert.doesNotThrow(() => compatibleTransport(legacy, current.transport));
   assert.throws(() => compatibleTransport(current, {
     ...current.transport, operation_ids: current.transport.operation_ids.filter((id) => id !== "tasks_get"),
   }), { code: "incompatible_transport" });
+});
+
+test("management operations are optional when admitting desktop transport", () => {
+  const current = manifest();
+  const management = ["secrets_inventory", "secrets_edit"];
+  for (const id of management)
+    assert.ok(current.transport.operation_ids.includes(id), id);
+  for (const absent of [management, ["secrets_inventory"], ["secrets_edit"]]) {
+    const operation_ids = current.transport.operation_ids.filter((id) => !absent.includes(id));
+    assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
+  }
 });
 
 test("reviewed upload exceptions and stream requirements remain exact", () => {

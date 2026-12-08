@@ -2,13 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { openHttpSession } from "../src/core/httpSession.js";
 import resources from "../../fixtures/api/http/resource-manifest.json";
 import currentGreeting from "../../fixtures/api/v1/session.hello.json";
-import previousWire from "../../fixtures/api/verbs-3.46.json";
+import previousWire from "../../fixtures/api/verbs-3.47.json";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
 import { selectAdapter } from "../src/core/bridgeApi/index.js";
 
+const inventoryOperation = "secrets_inventory";
+const editOperation = "secrets_edit";
+const managementOperations = [inventoryOperation, editOperation];
+
 const readOnlyGreeting = {
   api_version: "3.45.0",
-  capabilities: previousWire.capabilities.filter((name) => name !== "tasks.secretAttachments"),
+  capabilities: previousWire.capabilities.filter((name) => !["tasks.secretAttachments", "agents.turnOpen"].includes(name)),
 };
 
 const manifest = { version: 1, operations: [
@@ -67,7 +71,8 @@ describe("HTTP session adapter and fences", () => {
 
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
-    const baseline = resources.operations.filter((operation) => operation.operationId !== readId);
+    const baseline = resources.operations.filter(({ operationId }) =>
+      ![readId, ...managementOperations].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };
@@ -272,31 +277,37 @@ it.each([
 });
 
 it.each([
-  [[], false],
-  [["secrets_inventory"], false],
-  [["secrets_edit"], false],
-  [["secrets_inventory", "secrets_edit"], true],
-])("requires both mounted HTTP management operations %j", async (mounted, expected) => {
-  const inventory = { method: "secrets.inventory", operationId: "secrets_inventory", verb: "POST",
-    path: "/v1/secret-inventory-queries", pathParams: [], queryParams: [], body: "remaining" };
-  const edit = { method: "secrets.edit", operationId: "secrets_edit", verb: "POST",
-    path: "/v1/secrets/{secret_id}/edits", pathParams: ["secret_id"], queryParams: [], body: "remaining" };
-  const routes = createHttpRoutes({ ...manifest, operations: [...manifest.operations, inventory, edit] });
+  [managementOperations, false, true],
+  [[inventoryOperation], true, false],
+  [[editOperation], true, false],
+  [[], true, false],
+  [managementOperations, true, true],
+])("negotiates management with operations %j and feature flag %s", async (mounted, feature, complete) => {
+  const baseline = resources.transport.operation_ids.filter(id => !managementOperations.includes(id));
+  const offered = { ...currentGreeting.result, bridge_epoch: "epoch", capabilities: [
+    ...currentGreeting.result.capabilities, ...(feature ? ["secrets.management"] : []),
+  ] };
   const { endpoint } = make({ open: vi.fn().mockResolvedValue({
-    ...opening, transport: { ...opening.transport, operation_ids: [...opening.transport.operation_ids, ...mounted] },
+    ...opening, greeting: offered,
+    transport: { ...resources.transport, operation_ids: [...baseline, ...mounted] },
   }) });
-  const session = await openHttpSession({ endpoint, routes });
-  const offered = { ...currentGreeting.result,
-    capabilities: [...currentGreeting.result.capabilities, "secrets.management", inventory.method, edit.method] };
+  const session = await openHttpSession({ endpoint, routes: createHttpRoutes(resources) });
   const adapter = session.installAdapter(selectAdapter(offered));
   session.allowRefresh();
+  const expected = feature && complete;
   expect(adapter.capabilities.secrets.management).toBe(expected);
-  const read = session.call(inventory.method, { mode: "project", project_id: "project" });
+  await expect(session.call("tasks.get", { task_id: "task" })).resolves.toEqual({});
+  endpoint.request.mockClear();
+
+  const inventory = () => session.call("secrets.inventory", { mode: "project", project_id: "project" });
+  const receipt = () => session.call("secrets.edit", { secret_id: "secret", mode: "edit_receipt" });
   if (expected) {
-    await expect(read).resolves.toEqual({});
-    expect(endpoint.request.mock.calls[0][1]).toMatchObject({ path: inventory.path, operationId: inventory.operationId });
+    await expect(inventory()).resolves.toEqual({});
+    await expect(receipt()).resolves.toEqual({});
+    expect(endpoint.request.mock.calls.map(([, route]) => route.operationId)).toEqual(managementOperations);
   } else {
-    await expect(read).rejects.toMatchObject({ code: "unsupported_feature" });
+    await expect(inventory()).rejects.toMatchObject({ code: "unsupported_feature" });
+    await expect(receipt()).rejects.toMatchObject({ code: "unsupported_feature" });
     expect(endpoint.request).not.toHaveBeenCalled();
   }
   session.close();

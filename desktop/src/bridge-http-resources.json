@@ -113,6 +113,8 @@
       "run_request_changes",
       "secrets_audit",
       "secrets_create",
+      "secrets_edit",
+      "secrets_inventory",
       "secrets_list",
       "secrets_revoke",
       "session_hello",
@@ -2048,7 +2050,12 @@
       "contract": {
         "source": "bridge/src/api/v1/secrets.rs",
         "params": "AuditRequest",
-        "result": "AuditPage"
+        "result": "AuditPage",
+        "fixture": "fixtures/api/v1/secrets.audit.json",
+        "examples": [
+          "historical_agent",
+          "settings_move"
+        ]
       }
     },
     {
@@ -2067,6 +2074,55 @@
         "source": "bridge/src/api/v1/secrets.rs",
         "params": "CreateParams",
         "result": "SecretMetadata"
+      }
+    },
+    {
+      "method": "secrets.edit",
+      "operationId": "secrets_edit",
+      "verb": "POST",
+      "path": "/v1/secrets/{secret_id}/edits",
+      "pathParams": [
+        "secret_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 65536,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/secrets.rs",
+        "params": "EditRequest",
+        "result": "EditReply",
+        "fixture": "fixtures/api/v1/secrets.edit.json",
+        "examples": [
+          "edit_receipt_abandoned",
+          "edit_receipt_accepted",
+          "edit_receipt_outcome_unavailable"
+        ]
+      }
+    },
+    {
+      "method": "secrets.inventory",
+      "operationId": "secrets_inventory",
+      "verb": "POST",
+      "path": "/v1/secrets/inventory-queries",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 8192,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/secrets.rs",
+        "params": "InventoryQuery",
+        "result": "InventoryPage",
+        "fixture": "fixtures/api/v1/secrets.inventory.json",
+        "examples": [
+          "agent",
+          "environment"
+        ]
       }
     },
     {
@@ -2104,7 +2160,12 @@
       "contract": {
         "source": "bridge/src/api/v1/secrets.rs",
         "params": "RevokeRequest",
-        "result": "RevokeReply"
+        "result": "RevokeReply",
+        "fixture": "fixtures/api/v1/secrets.revoke.json",
+        "examples": [
+          "historical_agent",
+          "settings_move"
+        ]
       }
     },
     {

@@ -43,10 +43,15 @@ test("all refs resolve and all shared fixtures remain unchanged transport exampl
     const fixture = read(contract.fixture);
     assert.deepEqual(spec.responses["200"].content["application/json"].examples.wire.value.result, fixture.result);
     if (op.verb === "GET") continue;
-    const expected = {...fixture.params};
-    for (const name of op.pathParams) delete expected[name];
-    assert.deepEqual(spec.requestBody.content["application/json"].example, expected);
-    assert.equal(spec.requestBody.content["application/json"].schema["x-build-schema-complete"], false);
+    const body = spec.requestBody.content["application/json"];
+    const expected = (params) => Object.fromEntries(Object.entries(params).filter(([key]) => !op.pathParams.includes(key)));
+    assert.deepEqual(body.examples?.wire.value ?? body.example, expected(fixture.params));
+    assert.equal(body.schema["x-build-schema-complete"], false);
+    for (const name of contract.examples || []) {
+      const example = fixture.examples.find((entry) => entry.name === name);
+      assert.deepEqual(body.examples[name].value, expected(example.params));
+      assert.deepEqual(spec.responses["200"].content["application/json"].examples[name].value.result, example.result);
+    }
   }
   assert.match(manifest.schemaLimitation, /incomplete/);
   assert.match(manifest.schemaLimitation, /lexically inventoried.*not derived by Rust semantic analysis/);

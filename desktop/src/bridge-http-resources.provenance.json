@@ -1,12 +1,12 @@
 {
-  "sourceTask": 1325,
-  "sourceCommit": "04d827bff0ec01ccdcc630ebf37043451069bf0c",
+  "sourceTask": 1338,
+  "sourceCommit": "35194a634b6bed222ef230ee39d6c11f5a03e851",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3",
+  "sha256": "275984be96ea6f6dce01eeba632a10c386844e1a00781adbf98629717be18796",
   "predecessor": {
-    "sourceTask": 1286,
-    "sourceCommit": "87317b8a0f5f7fc582d57581312d2e64dc98a74b",
-    "sha256": "d7559397ea11269248becadcdf6d08f5d73a098786fea39e3a9e304bb5414b83"
+    "sourceTask": 1325,
+    "sourceCommit": "04d827bff0ec01ccdcc630ebf37043451069bf0c",
+    "sha256": "a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3"
   },
-  "scope": "#1325 packages the 173-operation manifest with the management audit and revoke contract declarations."
+  "scope": "#1338 packages the 175-operation manifest with the optional settings inventory and edit resources."
 }

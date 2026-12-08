@@ -286,16 +286,17 @@ test("authenticated opening must advertise compatible complete manifest and expl
 test("desktop opens legacy, read-only and released task detail inventories", async (t) => {
   const current = JSON.parse(readFileSync(new URL("../src/bridge-http-resources.json", import.meta.url)));
   const greeting = JSON.parse(readFileSync(new URL("../../fixtures/api/v1/session.hello.json", import.meta.url))).result;
-  const release = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.46.json", import.meta.url)));
-  assert.equal(release.api_version, "3.46.0");
+  const release = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.47.json", import.meta.url)));
+  assert.equal(release.api_version, "3.47.0");
   assert.ok(release.capabilities.includes("tasks.secretDetail"));
   assert.ok(release.capabilities.includes("tasks.secretAttachments"));
   const operationId = "tasks_secretDetail";
-  const baseline = current.operations.filter((operation) => operation.operationId !== operationId);
+  const optionalSecretOperations = [operationId, "secrets_inventory", "secrets_edit"];
+  const baseline = current.operations.filter((operation) => !optionalSecretOperations.includes(operation.operationId));
   const legacyIds = baseline.map((operation) => operation.operationId);
   const releasedGreeting = { ...greeting, api_version: release.api_version, capabilities: release.capabilities };
   const readGreeting = { ...releasedGreeting, api_version: "3.45.0",
-    capabilities: release.capabilities.filter((name) => name !== "tasks.secretAttachments") };
+    capabilities: release.capabilities.filter((name) => !["tasks.secretAttachments", "agents.turnOpen"].includes(name)) };
   const legacyGreeting = { ...readGreeting, api_version: "3.44.0",
     capabilities: readGreeting.capabilities.filter((name) => name !== "tasks.secretDetail") };
   for (const [operations, operation_ids, offered] of [

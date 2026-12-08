@@ -17,6 +17,7 @@ pub(crate) enum Effect {
 pub const SQL_READ_METHODS: &[&str] = &[
     "secrets.list",
     "secrets.audit",
+    "secrets.inventory",
     "sync.head",
     "sync.snapshot",
     "sync.changes",
@@ -126,6 +127,7 @@ const WRITE_METHODS: &[&str] = &[
     "environment.create_project",
     "project.discard_unused",
     "secrets.create",
+    "secrets.edit",
     "secrets.revoke",
     "agent.add",
     "agent.attach",
@@ -288,6 +290,15 @@ pub(crate) fn is_sql_read(payload: &Value) -> bool {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn secret_management_inventory_is_sql_read_and_edit_requires_writer() {
+        assert_eq!(effect("secrets.inventory"), Some(Effect::SqlRead));
+        assert_eq!(requires_write_scope("secrets.inventory"), Some(false));
+        assert_eq!(effect("secrets.edit"), Some(Effect::Write));
+        assert_eq!(requires_write_scope("secrets.edit"), Some(true));
+        assert!(!crate::api::writes::ACK_CONFIRM_METHODS.contains(&"secrets.edit"));
+    }
 
     #[test]
     fn every_registered_legacy_and_qa_entry_has_one_effect() {

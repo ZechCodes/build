@@ -434,3 +434,39 @@ async fn webrtc_enabled_management_refuses_pre_greeting_apply() {
     assert_eq!(f.edit_witness.0.load(Ordering::SeqCst), 0);
     assert_eq!(f.persisted_revision(), f.revision);
 }
+
+#[tokio::test]
+async fn webrtc_enabled_management_refuses_pre_greeting_receipt_recovery() {
+    let mut f = ManagedChannel::new(true).await;
+    let receipt = f.edit_receipt();
+    let (accepted, reply) = f.channel.call("secrets.edit", receipt.clone()).await;
+    assert!(!accepted, "receipt recovery was admitted before greeting");
+    assert_eq!(reply["error_code"], "unsupported_feature");
+    assert_eq!(f.persisted_edit_count(), 0);
+    assert_eq!(f.persisted_revision(), f.revision);
+
+    f.greet().await;
+    let (accepted, reply) = f.channel.call("secrets.edit", receipt).await;
+    assert!(accepted, "receipt recovery was refused after greeting");
+    assert_eq!(reply["result"]["status"], "abandoned");
+    assert_eq!(f.persisted_edit_count(), 1);
+}
+
+#[tokio::test]
+async fn webrtc_enabled_management_refuses_pre_greeting_tagged_revoke() {
+    let mut f = ManagedChannel::new(true).await;
+    let revoke = json!({
+        "scope":{"kind":"project","project_id":PROJECT},
+        "secret_id":SECRET,"operation_id":OPERATION
+    });
+    let (accepted, reply) = f.channel.call("secrets.revoke", revoke.clone()).await;
+    assert!(!accepted, "tagged revoke was admitted before greeting");
+    assert_eq!(reply["error_code"], "unsupported_feature");
+    assert_eq!(f.persisted_revision(), f.revision);
+
+    f.greet().await;
+    let (accepted, reply) = f.channel.call("secrets.revoke", revoke).await;
+    assert!(accepted, "tagged revoke was refused after greeting");
+    assert_eq!(reply["result"]["secret"]["status"], "revoked");
+    assert!(f.persisted_revision() > f.revision);
+}

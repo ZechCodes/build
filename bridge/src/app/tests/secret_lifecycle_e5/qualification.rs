@@ -1,23 +1,35 @@
 //! The public management routes and private release socket share one live store.
 use super::*;
-use crate::app::tests::conversations::secret_posts::{assert_git_excludes, assert_tree_excludes};
+use crate::app::tests::conversations::secret_posts::{
+    assert_git_excludes, assert_tree_excludes, incidental_artifact_with_marker,
+};
 use crate::carrier::FrameIntake;
 use crate::changes::{Kind, Scope, SubscriptionSpec};
 use crate::http::runtime::HttpQualification;
 use crate::rtc::secret_management_tests::Channel;
 use crate::transport;
+use std::process::Command;
 
-enum Public {
+const MARKERS_PATH: &str = "BUILD_SECRET_QUALIFICATION_MARKERS_PATH";
+
+enum Carrier {
     Http(HttpQualification),
     WebRtc(Channel),
 }
 
+struct Public {
+    carrier: Carrier,
+    replies: Vec<Value>,
+}
+
 impl Public {
     async fn call(&mut self, method: &str, params: Value) -> Value {
-        match self {
-            Self::Http(client) => client.call(method, params).await,
-            Self::WebRtc(client) => client.call(method, params).await.1,
-        }
+        let reply = match &mut self.carrier {
+            Carrier::Http(client) => client.call(method, params).await,
+            Carrier::WebRtc(client) => client.call(method, params).await.1,
+        };
+        self.replies.push(reply.clone());
+        reply
     }
 
     async fn result(&mut self, method: &str, params: Value) -> Value {
@@ -66,9 +78,9 @@ impl Flow {
 
     async fn open(&self, http: bool) -> (Public, Value) {
         let handler = AppState::handler(self.fixture.app.clone());
-        if http {
+        let (carrier, greeting) = if http {
             let (http, greeting) = HttpQualification::open(handler, DEVICE).await;
-            (Public::Http(http), greeting)
+            (Carrier::Http(http), greeting)
         } else {
             handler.start_read_workers().unwrap();
             let intake = FrameIntake::new(handler, transport::generate_transport_keypair());
@@ -79,8 +91,15 @@ impl Flow {
                     json!({"client":{"name":"spa","api_range":">=3.24.0 <4.0.0"}}),
                 )
                 .await;
-            (Public::WebRtc(rtc), greeting["result"].clone())
-        }
+            (Carrier::WebRtc(rtc), greeting["result"].clone())
+        };
+        (
+            Public {
+                carrier,
+                replies: Vec::new(),
+            },
+            greeting,
+        )
     }
 
     async fn project_inventory(&self, public: &mut Public) -> Value {
@@ -150,7 +169,7 @@ impl Flow {
         moved
     }
 
-    async fn audit_and_revoke(&self, public: &mut Public, successor: &Value) -> [Value; 3] {
+    async fn audit_and_revoke(&self, public: &mut Public, successor: &Value) {
         let source = json!({"kind":"task", "project_id":self.fixture.project});
         let before = public
             .result(
@@ -179,7 +198,6 @@ impl Flow {
             .await;
         assert_eq!(revoked["secret"]["status"], "revoked");
         self.recipient.denied(new_id, "secret_revoked");
-        [before, after, revoked]
     }
 }
 
@@ -220,44 +238,66 @@ fn assert_management_greeting(greeting: &Value) {
     }
 }
 
-fn assert_no_markers(data: &[u8], markers: &[&[u8]]) {
-    for marker in markers {
+fn assert_no_markers(sink: &str, data: &[u8], [plaintext, sealed_fragment]: [&str; 2]) {
+    for (kind, marker) in [
+        ("plaintext", plaintext),
+        ("sealed fragment", sealed_fragment),
+    ] {
         assert!(
-            !contains(data, marker),
-            "synthetic marker of {} bytes escaped",
-            marker.len()
+            !data
+                .windows(marker.len())
+                .any(|part| part == marker.as_bytes()),
+            "{sink} contained the synthetic {kind}"
         );
     }
 }
 
-fn contains(data: &[u8], marker: &[u8]) -> bool {
-    data.windows(marker.len()).any(|part| part == marker)
-}
-
-fn assert_clean(flow: &Flow, sealed: &str, replies: Value) {
-    let markers = [flow.value.as_bytes(), sealed.as_bytes()];
-    let json = serde_json::to_vec(&replies).unwrap();
-    for marker in markers {
-        let contaminated = [json.as_slice(), marker].concat();
-        assert!(contains(&contaminated, marker), "contamination control");
-    }
-    assert_no_markers(&json, &markers);
+fn assert_clean(fixture: &Fixture, markers: [&str; 2], replies_and_hints: Value) {
+    let json = serde_json::to_vec(&replies_and_hints).unwrap();
+    assert_no_markers("public replies and change hints", &json, markers);
     // Read before stopping the fixture so the WAL is still available.
-    let state = flow.fixture.root.path();
+    let state = fixture.root.path();
     assert!(state.join("store/build.db-wal").is_file());
-    let repo = flow
-        .fixture
+    let repo = fixture
         .app
         .lock()
         .unwrap()
-        .project(&flow.fixture.project)
+        .project(&fixture.project)
         .unwrap()
         .repo_path
         .clone();
-    for marker in markers {
+    for marker in markers.map(str::as_bytes) {
         assert_tree_excludes(state, marker);
-        assert_tree_excludes(flow.fixture.repo.path(), marker);
+        assert_tree_excludes(fixture.repo.path(), marker);
         assert_git_excludes(&repo, marker);
+    }
+}
+
+fn assert_sqlite_contamination_detected(
+    fixture: &Fixture,
+    plaintext: &str,
+    sealed: &str,
+    sealed_marker: &[u8],
+) {
+    let store = fixture.store();
+    let writer = store.writer_for_test();
+    writer
+        .execute_batch("CREATE TABLE qualification_leak_control (body TEXT NOT NULL)")
+        .unwrap();
+    let state = fixture.root.path().join("store");
+    for (kind, value, marker) in [
+        ("plaintext", plaintext, plaintext.as_bytes()),
+        ("sealed envelope", sealed, sealed_marker),
+    ] {
+        writer
+            .execute(
+                "INSERT INTO qualification_leak_control VALUES (?1)",
+                [value],
+            )
+            .unwrap();
+        let artifact = incidental_artifact_with_marker(&state, marker)
+            .unwrap_or_else(|| panic!("the SQLite sweep missed the injected {kind}"));
+        assert!(artifact.ends_with("build.db") || artifact.ends_with("build.db-wal"));
     }
 }
 
@@ -294,7 +334,7 @@ fn inventory_row<'a>(page: &'a Value, id: &Value) -> &'a Value {
         .expect("the project inventory contains the logical grant")
 }
 
-fn qualify(http: bool) {
+fn qualify(http: bool) -> [String; 2] {
     let flow = Flow::new();
     let pushes = watch_secret_hints(&flow.fixture);
     flow.fixture.runtime.block_on(async {
@@ -334,22 +374,63 @@ fn qualify(http: bool) {
             activated["recipient"]["agent_id"],
             flow.recipient.caller.agent_id
         );
-        let audit = flow.audit_and_revoke(&mut public, activated).await;
+        flow.audit_and_revoke(&mut public, activated).await;
         assert!(effective_ids(&mut public, &flow.recipient).await.is_empty());
-        assert_clean(
-            &flow,
+        // A full envelope spans SQLite overflow pages. A short run of its
+        // base64 bytes can still be found in the raw store or WAL.
+        let middle = sealed.len() / 2;
+        let sealed_fragment = &sealed[middle..middle + 48];
+        let markers = [flow.value.as_str(), sealed_fragment];
+        assert_clean(&flow.fixture, markers, json!([public.replies, pushes()]));
+        assert_sqlite_contamination_detected(
+            &flow.fixture,
+            &flow.value,
             &sealed,
-            json!([legacy, page, edited, moved, after_move, audit, pushes()]),
+            sealed_fragment.as_bytes(),
         );
-    });
+        markers.map(str::to_owned)
+    })
+}
+
+fn qualify_with_log_capture(http: bool, name: &str) {
+    if let Some(markers_path) = std::env::var_os(MARKERS_PATH) {
+        let markers = qualify(http);
+        std::fs::write(markers_path, serde_json::to_vec(&markers).unwrap()).unwrap();
+        return;
+    }
+
+    // Re-run this one test in a child to capture bridge process output without
+    // redirecting descriptors for other tests. Keep markers out of that output.
+    let capture = tempfile::tempdir().unwrap();
+    let markers_path = capture.path().join("markers.json");
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let test_name = format!("{module}::{name}");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &test_name, "--nocapture"])
+        .env(MARKERS_PATH, &markers_path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{name} child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let markers: [String; 2] =
+        serde_json::from_slice(&std::fs::read(markers_path).unwrap()).unwrap();
+    let markers = markers.each_ref().map(String::as_str);
+    assert_no_markers("bridge stdout", &output.stdout, markers);
+    assert_no_markers("bridge stderr", &output.stderr, markers);
 }
 
 #[test]
 fn shipping_management_http_task_grant_to_private_agent() {
-    qualify(true);
+    qualify_with_log_capture(true, "shipping_management_http_task_grant_to_private_agent");
 }
 
 #[test]
 fn shipping_management_webrtc_task_grant_to_private_agent() {
-    qualify(false);
+    qualify_with_log_capture(
+        false,
+        "shipping_management_webrtc_task_grant_to_private_agent",
+    );
 }

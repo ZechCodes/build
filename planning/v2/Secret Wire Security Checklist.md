@@ -383,3 +383,15 @@ changed-source ESLint, Semgrep and Gitleaks checks passed.
   tests, exit 0. The 3.45 inventory comes from dev at `e22876d9`. The
   [integrated release evidence](Secrets%20Security%20Checklist.md#wire-346-release-qualification-1290)
   records the route and cache pins.
+
+## Wire 3.49 release qualification (#1339)
+
+Qualified implementation commit `f2dd3e76df0ba3a557e4d00a1ea49c347524b17a`.
+
+Controls 1–10 carry forward to the management release. The shipping
+greetings advertise the scoped flag, and the 3.48 predecessor withholds it
+while listing both registered methods. Both public carriers exercise sealed
+apply, receipt recovery, a scope move and metadata-only audit and revoke.
+The closed and ungreeted cases refuse protected work.
+
+[Commands, exits and negative controls](<Secrets Security Checklist.md#wire-349-release-qualification-1339>).

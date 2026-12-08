@@ -237,3 +237,14 @@ existing ordered refs directly in the store.
   attachment and the separate device-user revoke audit fact. Purpose-bound
   stage and release credentials passed `private_agent_stage`
   (22 passed, exit 0).
+
+## Wire 3.49 release qualification (#1339)
+
+Qualified implementation commit `f2dd3e76df0ba3a557e4d00a1ea49c347524b17a`.
+
+Controls 1–10 carry forward to the management release. A live issued session
+reads the replacement after its durable edit, loses the retired ID after a
+move and only the destination can get the successor. The final-audit and
+blocked-output cases exercise both writer orderings.
+
+[Commands, exits and negative controls](<Secrets Security Checklist.md#wire-349-release-qualification-1339>).

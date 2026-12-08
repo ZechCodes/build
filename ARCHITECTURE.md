@@ -6680,6 +6680,12 @@ HTTP cache.
   which `thread.post` deduplicates. Project and exact agent-generation metadata
   scopes are tracked for every rail, including task/branch rails that learn
   their project from the cached work item after mounting.
+- Project and agent grant panels paint the last admitted inventory from the
+  management cache. The per-device `secret-management-support` record comes
+  from the greeting. The live adapter checks `secrets.management`, the
+  complete secret capabilities and event, and both HTTP operation IDs before
+  dispatch. Coverage also checks the task and environment capabilities.
+  Replacing the opening can retire pending authority and close the editor.
 - Wire 3.37.0's `environments` enables list and project creation support.
   `environmentSupport.js` remembers the latest greeting in per-device
   `environment-support` for rendering; dispatch still requires the current

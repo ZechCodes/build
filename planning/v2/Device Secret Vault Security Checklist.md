@@ -244,3 +244,15 @@ and `cargo test --lib environment_secret_deletion`.
   passed in `task_secret` (80 passed, exit 0).
   `task_grant_retirement_failed_unlink_remains_denied_and_retries_on_restart`
   passed in `task_grant_` (18 passed, exit 0).
+
+## Wire 3.49 release qualification (#1339)
+
+Qualified implementation commit `f2dd3e76df0ba3a557e4d00a1ea49c347524b17a`.
+
+Controls 1–10 were rechecked for the management release. The vault and
+writer runs cover authenticated physical selections, failed file and
+directory fsync, prior-schema migration, quota and unlink recovery, and
+database-only rollback refusal. The synthetic ENOSPC and EIO results leave
+the old selection readable.
+
+[Commands, exits and negative controls](<Secrets Security Checklist.md#wire-349-release-qualification-1339>).

@@ -301,3 +301,15 @@ buildctl Ruff run reports a baseline C901 finding in the test fixture
   `private_agent_stage` passed 22 tests, `secret_launch` passed
   9, and the legacy `secret_cli` target passed
   9. All exited 0.
+
+## Wire 3.49 release qualification (#1339)
+
+Qualified implementation commit `f2dd3e76df0ba3a557e4d00a1ea49c347524b17a`.
+
+Controls 1–4 and 10 were rechecked against the private Unix socket while
+rotating and moving a grant. Exact stdout, fixed refusal stderr and bounded
+stage and release work remain covered by the synthetic CLI and lifecycle
+runs. The existing provider and launcher evidence in controls 5–9 is
+retained.
+
+[Commands, exits and negative controls](<Secrets Security Checklist.md#wire-349-release-qualification-1339>).

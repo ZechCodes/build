@@ -152,6 +152,8 @@ The routes, grouping, fresh physical blob versions, paging, dialog placement and
 | 10 | Cache-owner and version/order fences survive delayed acknowledgments, old/missing pages, malformed data, equal-revision expiry, membership/epoch/account change and reconnect. Invalidation is postcommit and carries only allowed fields to old/new audiences. Real Chromium desktop/phone: cached first paint with RPC held, same nodes/focus/caret/IME/dirty fields/scroll on pushes, keyboard return, stale editor refusal, no secret in ordinary settings drafts. | S1–S4, R3, U1–U5 |
 | 10 | Version/capability/manifest/desktop/HTTP and old/new carrier matrix, semantic effects, task/write fences, read bounds and publish routing pinned. Reviewed diffs of generated files, focused bridge/transport/SPA/browser gates, format/lint, complexity, Semgrep, pre-push Gitleaks and diff checks; serial gate supplies repository-wide evidence. Record trust limitations and exact scoped scores before release. | W, Q |
 
+[Wire 3.49 qualification results and frozen commands](<Secrets Security Checklist.md#wire-349-release-qualification-1339>).
+
 **Existing checklist crosswalk.** Control numbers below refer to the named files in this directory. Builders own the changed evidence, and Q verifies each owner has supplied it.
 
 | Checklist | Specific controls and retained evidence |

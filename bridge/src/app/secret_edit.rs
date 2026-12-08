@@ -5,7 +5,6 @@ use crate::api::ApiError;
 use crate::execution::CallContext;
 use crate::secrets::edit::{EditReply, EditRequest};
 use crate::secrets::SecretError;
-use std::sync::Arc;
 
 impl AppState {
     #[cfg(test)]
@@ -13,7 +12,7 @@ impl AppState {
         &mut self,
         registration: crate::secrets::EditAdmission,
     ) {
-        self.secret_edit = Some(Arc::new(registration));
+        self.secret_edit = Some(std::sync::Arc::new(registration));
     }
 
     #[cfg(test)]

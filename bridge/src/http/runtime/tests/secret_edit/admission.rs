@@ -290,28 +290,23 @@ async fn secret_edit_paused_opening_leaves_fast_reads_and_source_changes_free() 
 }
 
 #[tokio::test]
-async fn secret_edit_test_registration_is_excluded_from_public_catalogues() {
-    let fixture = Fixture::new().await;
-    let normal = runtime_with(
-        fixture.execution.clone(),
-        Arc::new(WitnessVerifier {
-            calls: Arc::new(AtomicUsize::new(0)),
-            authority: Some(authority()),
-        }),
-    );
-    let router = normal.router();
-    let session = open_edit_session(&router).await;
-    let response = edit_request(&router, &session, Body::from("{}")).await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(
-        Invocation::decode(METHOD, &fixture.receipt())
-            .unwrap_err()
-            .code(),
-        "unknown_method"
-    );
-    assert!(!crate::api::v1::methods()
-        .iter()
-        .any(|(method, _)| *method == METHOD));
+async fn secret_edit_is_registered_without_rollout_capability_on_http_opening() {
+    let fixture = Fixture::with_management(false).await;
+    let opened = fixture
+        .router
+        .clone()
+        .oneshot(open_request(Body::from(r#"{"api_range":">=3 <4"}"#)))
+        .await
+        .unwrap();
+    let (status, reply) = reply_body(opened).await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    let greeting = &reply["greeting"];
+    assert_eq!(greeting["api_version"], "3.48.0");
+    let capabilities = greeting["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&json!(METHOD)));
+    assert!(capabilities.contains(&json!("secrets.inventory")));
+    assert!(!capabilities.contains(&json!("secrets.management")));
+    assert!(Invocation::decode(METHOD, &fixture.receipt()).is_ok());
     fixture.assert_no_delivery();
 }
 

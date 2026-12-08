@@ -46,6 +46,11 @@ impl CallContext {
         self.verified_device.as_deref() == Some(device)
     }
 
+    pub(crate) fn with_verified_relay_device(mut self, device: Option<Arc<str>>) -> Self {
+        self.verified_device = device;
+        self
+    }
+
     pub(crate) fn bridge_epoch(&self) -> &str {
         &self.bridge_epoch
     }

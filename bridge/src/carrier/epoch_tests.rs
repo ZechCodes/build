@@ -50,8 +50,8 @@ fn sessions_and_replacement_carriers_share_the_process_epoch() {
         transport::DATA_FRAME_TYPE,
         json!({"id": 1, "method": "rtc.ice", "params": {}}),
     );
-    let (_, relay_sender) = registry.admit(&frame, &relay).unwrap();
-    let (_, channel_sender) = registry.admit(&frame, &channel).unwrap();
+    let (_, relay_sender, _) = registry.admit(&frame, &relay).unwrap();
+    let (_, channel_sender, _) = registry.admit(&frame, &channel).unwrap();
     assert_eq!(relay_sender.bridge_epoch(), first.bridge_epoch());
     assert_eq!(channel_sender.bridge_epoch(), first.bridge_epoch());
 }
@@ -92,7 +92,7 @@ fn scoped_pushes_stop_at_the_original_carrier_and_opening() {
         transport::DATA_FRAME_TYPE,
         json!({"id": 1, "method": "rtc.ice", "params": {}}),
     );
-    let (_, sender) = registry.admit(&request, &carrier).unwrap();
+    let (_, sender, _) = registry.admit(&request, &carrier).unwrap();
     let (other, _other_wire) = CarrierHandle::open();
     registry.open("released", key.clone(), &other).unwrap();
     registry.release_carrier(&carrier);

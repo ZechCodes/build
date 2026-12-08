@@ -17,8 +17,7 @@ use super::{
 };
 use crate::transport::{self, Envelope, Frame, FrameFields, OuterFields, SessionInit};
 
-/// The device a test's browser is talking to. Nothing checks it — the session
-/// key proves who holds what — so one value serves every test.
+/// The synthetic device identity shared by the browser and relay fixtures.
 pub const DEVICE_ID: &str = "dev-1";
 
 /// What a browser sends to open a session: its fresh session key, wrapped to
@@ -129,8 +128,7 @@ impl ChannelWire {
         ChannelWire { carrier, outbound }
     }
 
-    /// A session opened over this wire, as a `session_init` arriving on a
-    /// channel is.
+    /// A test session opened over this wire without relay owner authority.
     pub fn open_session(
         &self,
         intake: &FrameIntake,

@@ -327,7 +327,13 @@ pub async fn run_with_connector(
     let (control_tx, control_rx) = mpsc::unbounded_channel::<Message>();
     let (carrier, envelopes_rx) = CarrierHandle::open();
     let writer = spawn_writer(sink, control_rx, envelopes_rx);
-    let mut connection = RelayConnection::new(control_tx.clone(), &intake, carrier, reachable);
+    let mut connection = RelayConnection::new(
+        control_tx.clone(),
+        &intake,
+        carrier,
+        reachable,
+        &identity.device_id,
+    );
 
     // Handlers run in the intake, not on this task: below, the loop only reads
     // and hands over. Handing over can still block — the intake's queues are
@@ -422,6 +428,7 @@ struct RelayConnection<'a> {
     control_tx: mpsc::UnboundedSender<Message>,
     intake: &'a FrameIntake,
     carrier: CarrierHandle,
+    device_id: &'a str,
     heartbeat: Option<tokio::task::JoinHandle<()>>,
     /// The device's own pings and their pongs, shared with the heartbeat task.
     heartbeats: Arc<HeartbeatWatch>,
@@ -443,11 +450,13 @@ impl<'a> RelayConnection<'a> {
         intake: &'a FrameIntake,
         carrier: CarrierHandle,
         reachable: &Reachability,
+        device_id: &'a str,
     ) -> Self {
         RelayConnection {
             control_tx,
             intake,
             carrier,
+            device_id,
             heartbeat: None,
             heartbeats: HeartbeatWatch::new(),
             deadline: silence_deadline(DEFAULT_HEARTBEAT_INTERVAL_S),
@@ -518,7 +527,11 @@ impl<'a> RelayConnection<'a> {
         )
         .map_err(|e| RelayError::Protocol(format!("bad session_init: {e}")))?;
 
-        self.intake.open(&session_id, &init, &self.carrier)?;
+        // The relay forwards an init on this signed device connection only
+        // after matching the browser's account to the device owner. Presence
+        // and heartbeat notification timing does not grant that authority.
+        self.intake
+            .open_verified_relay(&session_id, &init, &self.carrier, self.device_id)?;
         Ok(())
     }
 
@@ -548,6 +561,47 @@ impl Drop for RelayConnection<'_> {
         self.intake.close_carrier(&self.carrier);
         if let Some(task) = self.heartbeat.take() {
             task.abort();
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    pub(crate) struct RelayWire<'a> {
+        connection: RelayConnection<'a>,
+        outbound: mpsc::UnboundedReceiver<OutboundEnvelope>,
+    }
+
+    impl<'a> RelayWire<'a> {
+        pub(crate) fn new(intake: &'a FrameIntake) -> Self {
+            let (control, _controls) = mpsc::unbounded_channel();
+            let (carrier, outbound) = CarrierHandle::open();
+            Self {
+                connection: RelayConnection::new(
+                    control,
+                    intake,
+                    carrier,
+                    &Reachability::unreachable(),
+                    crate::carrier::testing::DEVICE_ID,
+                ),
+                outbound,
+            }
+        }
+
+        pub(crate) fn authenticate(&mut self) {
+            self.connection.authenticated(&json!({}));
+        }
+
+        pub(crate) fn open(&mut self, session_id: &str, init: &SessionInit) -> bool {
+            self.connection
+                .open_session(&json!({"session_id":session_id,"session_init":init}))
+                .is_ok()
+                && matches!(
+                    self.outbound.try_recv(),
+                    Ok(OutboundEnvelope::SessionAccept { .. })
+                )
         }
     }
 }

@@ -31,6 +31,7 @@ import { surfaceContext } from "./surfaceContext.js";
 import { canAnswer, onDeviceStateChanged, whenGreeted } from "./deviceContexts.js";
 import { deviceKey } from "./deviceKey.js";
 import { hashFromRoute, hasChatPlace, routeFromHash, sameChatHost } from "./router.js";
+import { secretInventoryEditor } from "./secretEditDialog.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
 import { notifyError } from "./notify.js";
 import { readCached, subscribeCache } from "./localCache.js";
@@ -190,9 +191,10 @@ export function standShell(route) {
     stoodAt = hashFromRoute(route);
     return live.selection;
   }
+  const reveal = !returningWithOverview(route);
   collapseChatOnNavigation(route);
   if (sameStanding(context, key)) {
-    reconcileStandingRail(parts, context, reopensAgent || secretIntent);
+    reconcileStandingRail(parts, context, reopensAgent || secretIntent, reveal);
     return live.selection;
   }
   teardown();
@@ -223,11 +225,17 @@ function keepCurrentChat(route, parts, context, key, { fromNotification, secretI
   return !fromNotification && sameStanding(context, key) && keepChatSubview(route, parts.rail);
 }
 
-function reconcileStandingRail(parts, context, reopen) {
+function returningWithOverview(route) {
+  if (route.agentView !== "overview" || isProjectSettings(route) || !stoodAt) return false;
+  const previous = routeFromHash(stoodAt);
+  return isProjectSettings(previous) && previous.agentView === "overview";
+}
+
+function reconcileStandingRail(parts, context, reopen, reveal) {
   // An explicit link can name another agent on the same host. Other
   // navigations dismiss a grant view with the rest of the chat panel.
   const linked = parts.rail.agentView || parts.rail.addingAgent;
-  if (reopen || (linked && !live.rail?.setAgentView?.(parts.rail))) standRail(parts, context);
+  if (reopen || (linked && !live.rail?.setAgentView?.(parts.rail, { reveal }))) standRail(parts, context);
   else if (!linked) live.rail?.setAgentView?.();
 }
 
@@ -457,6 +465,7 @@ function mountRail(descriptor, context) {
     chatRepository: context.chatRepository,
     secretMetadataCache: context.secretMetadataCache,
     secretManagementCache: context.secretManagementCache,
+    onSecretEdit: secretInventoryEditor(context),
     selection: live.selection,
     // One-shot, set right before navigating to a branch just cut from the
     // toolbar's create form. Read here because the rail is mounted here now,

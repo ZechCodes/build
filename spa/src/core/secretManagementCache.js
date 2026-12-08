@@ -1,4 +1,3 @@
-import { normalizeError } from "./bridgeApi/index.js";
 import { mergeCachedAtomically, readCached, readCachedMany, subscribeCache } from "./localCache.js";
 import { claimsInInventory, editSourceOf, matchingEditRow, sameEditSource } from "./secretEditMetadata.js";
 import { createSecretEditOperations } from "./secretEditOperations.js";
@@ -87,15 +86,9 @@ function entriesByRevision(raw) {
 /** Per-device/account management cache. Tracks read authority separately from
  * cached support. The caller owns navigation and exact roster authority. */
 export function createSecretManagementCache({
-  deviceId, accountId, call: request, greeting, active = () => true, watchCoverage = () => () => {},
+  deviceId, accountId, call, greeting, active = () => true, watchCoverage = () => () => {},
   deviceTransportPublicKey = () => null, sealEdit,
 }) {
-  // Both carriers can reject with raw refusal fields. Use the same normalized
-  // shape for inventory cursor recovery and edit settlement.
-  const call = async (...args) => {
-    try { return await request(...args); }
-    catch (error) { throw normalizeError(error); }
-  };
   const namespace = { deviceId, accountId };
   const supportAddress = inventoryAddress(namespace, "secret-management-support");
   const pendingAddress = pendingEditAddress(namespace);

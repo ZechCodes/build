@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { ApiError } from "../src/core/bridgeApi/index.js";
+import { ApiError, normalizeError } from "../src/core/bridgeApi/index.js";
 import { cachedAddresses, cachedEntityIds, readCached, subscribeCache, wipeCache } from "../src/core/localCache.js";
+import { createSessionRpc } from "../src/core/sessionRpc.js";
 import { secretsChangedOn } from "../src/core/secretMetadataEvents.js";
 import { createSecretManagementCache, managementInventoryAddress } from "../src/core/secretManagementCache.js";
 
@@ -42,7 +43,11 @@ afterEach(async () => {
 async function setup(call, { deviceId = "device", accountId = "account", ...edit } = {}) {
   let accepted;
   let active = true;
-  const cache = createSecretManagementCache({ accountId, deviceId, call, active: () => active, greeting: () => accepted, ...edit });
+  const adapterCall = async (...args) => {
+    try { return await call(...args); }
+    catch (error) { throw normalizeError(error); }
+  };
+  const cache = createSecretManagementCache({ accountId, deviceId, call: adapterCall, active: () => active, greeting: () => accepted, ...edit });
   caches.push(cache);
   const open = async (caps = capabilities, epoch = "epoch") => {
     const greeting = { epoch, capabilities: caps, current: () => accepted === greeting };
@@ -546,24 +551,53 @@ it("seals a replacement with the default transport codec before dispatch", async
 });
 
 it.each([
-  ["WebRTC conflict", () => carrierRefusal("WebRTC", "conflict")],
-  ["HTTP conflict", () => carrierRefusal("HTTP", "conflict")],
-  ["bridge busy", () => carrierRefusal("WebRTC", "busy")],
-  ["away before sending", () => new ApiError("unavailable")],
-  ["scope ended before sending", () => new ApiError("scope_ended")],
-  ["HTTP unsupported before sending", () => Object.assign(new Error("unsupported"), { error_code: "unsupported", uncertain: false })],
-  ["timeout during local admission", () => Object.assign(new Error("admission"), {
+  ["WebRTC conflict", "refused", () => carrierRefusal("WebRTC", "conflict")],
+  ["HTTP conflict", "refused", () => carrierRefusal("HTTP", "conflict")],
+  ["bridge busy", "refused", () => carrierRefusal("WebRTC", "busy")],
+  ["away before sending", "unavailable", () => new ApiError("unavailable")],
+  ["scope ended before sending", "unavailable", () => new ApiError("scope_ended")],
+  ["HTTP unsupported before sending", "unavailable", () => Object.assign(new Error("unsupported"), { error_code: "unsupported", uncertain: false })],
+  ["timeout during local admission", "unavailable", () => Object.assign(new Error("admission"), {
     timedOut: true, deadline: "admission", uncertain: false, retryable: true,
   })],
-])("settles a definitively unsent or refused apply after %s", async (_case, failure) => {
+])("settles a definitively unsent or refused apply after %s", async (_case, outcome, failure) => {
   const held = row("held", { expires_at: now() + 300 });
   const { cache } = await setup(async (method, params) => {
     if (method === "secrets.inventory") return page(params, [held]);
     throw await failure();
   });
   await cache.refresh(project);
-  expect(await cache.applyEdit(project, held, editIntents)).toBe("refused");
+  expect(await cache.applyEdit(project, held, editIntents)).toBe(outcome);
   expect((await cache.read(project)).pending).toEqual({});
+});
+
+it.each([
+  { scenario: "carrier closed before handoff", handedOff: false, sessionLost: false },
+  { scenario: "carrier closed after handoff", handedOff: true, sessionLost: false },
+  { scenario: "session reported loss before handoff", handedOff: false, sessionLost: true },
+])("settles WebRTC delivery when the $scenario", async ({ handedOff, sessionLost }) => {
+  const held = row("held", { expires_at: now() + 300 });
+  const session = createSessionRpc({ deviceId: "device" });
+  session.rideOn({
+    onFrame() {},
+    onClose() {},
+    async sendFrame(_payload, { onHandoff }) {
+      if (handedOff) onHandoff();
+      if (sessionLost) session.fail(new Error("your device went offline"));
+      throw new Error("the channel closed");
+    },
+  });
+  try {
+    const { cache } = await setup(async (method, params, options) => {
+      if (method === "secrets.inventory") return page(params, [held]);
+      return session.call(method, params, options);
+    });
+    await cache.refresh(project);
+    expect(await cache.applyEdit(project, held, editIntents)).toBe(handedOff ? "pending" : "unavailable");
+    expect(Object.keys((await cache.read(project)).pending)).toEqual(handedOff ? ["held"] : []);
+  } finally {
+    session.close();
+  }
 });
 
 it("clears an unavailable outcome, fences an older pull, and refreshes the source before enabling edits again", async () => {

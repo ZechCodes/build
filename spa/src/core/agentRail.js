@@ -928,8 +928,8 @@ export function mountAgentRail(host, context) {
         alongside: context.kind === "workspace" ? workItemContext(context, known) : null }, swap);
       return true;
     },
-    setAgentView(next) {
-      return live?.setAgentView(next);
+    setAgentView(next, options) {
+      return live?.setAgentView(next, options);
     },
     collapse() {
       live?.collapse();
@@ -4760,7 +4760,7 @@ function mountRailOnContext(host, context, swap) {
     overview.refresh();
   };
 
-  function applyLinkedChatView(next, selection) {
+  function applyLinkedChatView(next, reveal) {
     const hadGrants = grantsAgentId;
     context.agentView = next.agentView;
     grantsAgentId = linkedGrantsAgent(next);
@@ -4769,7 +4769,7 @@ function mountRailOnContext(host, context, swap) {
       return;
     }
     if (grantsAgentId) mode = "chat";
-    if (selection) showPanel();
+    if (reveal) showPanel();
     if (hadGrants || grantsAgentId) paint();
     else if (panelOut() && host.querySelector("#rail-panel")) syncChatSecretGrants();
   }
@@ -4777,10 +4777,10 @@ function mountRailOnContext(host, context, swap) {
   return {
     canRetarget,
     retarget,
-    setAgentView(next = {}) {
+    setAgentView(next = {}, { reveal = true } = {}) {
       const selection = linkedChatSelection(next);
       if (!standing() || (selection && !isSelected(selection))) return false;
-      applyLinkedChatView(next, selection);
+      applyLinkedChatView(next, selection && reveal);
       return true;
     },
     /** Put the panel away without touching the docked/card preference — what a

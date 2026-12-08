@@ -353,3 +353,24 @@ it.each(modalOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, wi
       expect(await page.locator("[data-settings-frame]").count()).toBe(0);
     }, { width, height: 800, hasTouch: width < 760 });
   }, 30_000);
+
+it("keeps the dismissed agents overview closed when returning from settings at 900 px", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const caller = "#/device/flow-device/project/p/files?agent=project-pin";
+    await seedSettings(page, basePath, caller);
+    const coordinator = page.locator('[data-agent="project-pin"]');
+    await expect.poll(() => coordinator.getAttribute("aria-expanded")).toBe("true");
+    await page.getByRole("button", { name: "Project settings", exact: true }).click();
+    await page.getByRole("heading", { name: "General", level: 1 }).waitFor();
+    const overview = page.locator('[data-bubble="overview"]');
+    await overview.click();
+    await expect.poll(() => overview.getAttribute("aria-expanded")).toBe("true");
+    await overview.click();
+    await expect.poll(() => overview.getAttribute("aria-expanded")).toBe("false");
+    await page.locator("[data-settings-return]").click();
+    await page.waitForFunction(() => window.__layoutModules.app.App.route.tab === "files");
+    expect(await page.evaluate(() => window.__layoutModules.app.App.route.agentView)).toBe("overview");
+    await expect.poll(() => overview.getAttribute("aria-expanded")).toBe("false");
+    expect(await overview.evaluate(node => node.classList.contains("active"))).toBe(true);
+  }, { width: 900, height: 800 });
+}, 30_000);

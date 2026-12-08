@@ -87,7 +87,7 @@ export function createSecretEditOperations({
     const owns = unsent ? current : opening;
     if (!await settleEdit(claim, {}, owns)) return "pending";
     refreshSource(claim);
-    return "refused";
+    return unsent ? "unavailable" : "refused";
   }
 
   async function send(params, row, claim, opening, dispatchCurrent) {

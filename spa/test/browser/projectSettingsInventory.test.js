@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { browserSinkContains } from "./secretBrowserSinks.mjs";
 import { useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
@@ -520,3 +521,81 @@ it("shows the unavailable alert when a claimed edit was never sent", async () =>
     expect(await grant.getByText("Edit pending", { exact: true }).count()).toBe(0);
   });
 }, 30_000);
+
+it.each(["accepted", "refused", "uncertain", "cancelled"])(
+  "keeps replacement bytes out of browser state after an edit is %s", async outcome => {
+    await session.withPage(async ({ page, basePath }) => {
+      const sensitive = `synthetic-browser-edit-${crypto.randomUUID()}`;
+      const grant = { ...userGrant, secret_id: "sec_00000000-0000-4000-8000-000000000133" };
+      const diagnostics = [];
+      page.on("console", message => diagnostics.push(message.text()));
+      page.on("request", request => diagnostics.push(request.postData() ?? ""));
+      await openInventory(page, basePath, [grant], false);
+      await greetForActions(page, []);
+      await configureReplacement(page, outcome);
+      const dialog = page.locator("[data-settings-overlay]").getByRole("dialog");
+      await row(page, grant.secret_id).getByRole("button", { name: "Edit", exact: true }).click();
+      await dialog.getByLabel("Value", { exact: true }).selectOption("replace");
+      const field = dialog.getByLabel("New value", { exact: true });
+      await field.fill(sensitive);
+      await field.evaluate(node => { window.qualificationInput = node; });
+
+      if (outcome !== "cancelled") {
+        await dialog.getByRole("button", { name: "Save changes" }).click();
+        await page.waitForFunction(() => window.qualificationSealed);
+      }
+      if (outcome === "refused") await dialog.getByRole("alert").waitFor();
+      if (outcome === "cancelled" || outcome === "refused") {
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+      }
+      await dialog.waitFor({ state: "detached" });
+      expect(await page.evaluate(() => [window.qualificationInput.value, window.qualificationInput.type]))
+        .toEqual(["", "password"]);
+      const envelope = await page.evaluate(() => window.qualificationSealed);
+      if (outcome === "cancelled") expect(envelope).toBeUndefined();
+      else expect(envelope?.length).toBeGreaterThan(32_768);
+
+      const markers = [sensitive, envelope].filter(Boolean);
+      await assertBrowserMarkersAbsent(page, markers, diagnostics);
+      for (const marker of markers) await assertContaminationDetected(page, marker);
+      await page.reload();
+      await openInventory(page, basePath, [grant], false);
+      await assertBrowserMarkersAbsent(page, markers, diagnostics);
+    });
+  }, 30_000,
+);
+
+async function configureReplacement(page, outcome) {
+  await page.evaluate(result => {
+    // This is the synthetic X25519 base point used by secretEditCodec.test.js.
+    window.__layoutModules.app.App.devices.find(device => device.id === "flow-device")
+      .transport_public_key_b64 = "CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const post = BroadcastChannel.prototype.postMessage;
+    window.qualificationBroadcast = [];
+    BroadcastChannel.prototype.postMessage = function (message) {
+      window.qualificationBroadcast.push(message);
+      return post.call(this, message);
+    };
+    window.inventoryEdit = async params => {
+      window.qualificationSealed = params.sealed_payload;
+      if (result === "accepted") return { status: "accepted", revision: 2, expires_at: null };
+      throw Object.assign(new Error("synthetic qualification refusal"), result === "uncertain"
+        ? { uncertain: true }
+        : { bridgeRefusal: true, error_code: "conflict", uncertain: false });
+    };
+  }, outcome);
+}
+
+async function assertBrowserMarkersAbsent(page, markers, diagnostics) {
+  for (const marker of markers) {
+    expect(await browserSinkContains(page, marker)).toBe(false);
+    expect(diagnostics.some(entry => entry.includes(marker))).toBe(false);
+  }
+}
+
+async function assertContaminationDetected(page, marker) {
+  await page.evaluate(probe => sessionStorage.setItem("qualification-control", probe), marker);
+  expect(await browserSinkContains(page, marker)).toBe(true);
+  await page.evaluate(() => sessionStorage.removeItem("qualification-control"));
+  expect(await browserSinkContains(page, marker)).toBe(false);
+}

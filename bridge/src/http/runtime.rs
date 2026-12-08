@@ -326,7 +326,6 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
             accepting: Arc::new(AtomicBool::new(true)),
             buffers: Arc::new(super::limits::BufferBudget::default()),
             discovery: None,
-            #[cfg(test)]
             terminal_tickets: Some(Arc::default()),
             #[cfg(test)]
             output_observer: Arc::new(Mutex::new(None)),

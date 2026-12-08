@@ -66,18 +66,21 @@ describe("SQL reads share eight sender credits per opening", () => {
     expect(rpc.sqlReadCreditSnapshot()).toEqual({ queued: 0, admitted: 0, timedOutHeld: 0 });
   });
 
-  it("queues thread.revision behind eight SQL reads until a credit is released", async () => {
+  it.each([
+    ["thread.revision", { revision: 1 }],
+    ["secrets.inventory", { secrets: [] }],
+  ])("queues %s behind eight SQL reads until a credit is released", async (method, result) => {
     const { wire, ask } = setup();
     for (let n = 0; n < 8; n += 1) ask("tasks.get");
-    const revision = ask("thread.revision");
+    const read = ask(method);
     await flush();
     expect(wire.sent).toHaveLength(8);
     wire.deliver({ id: wire.sent[0].id, ok: true, result: {} });
     await flush();
     expect(wire.sent).toHaveLength(9);
-    expect(wire.sent[8].method).toBe("thread.revision");
-    wire.deliver({ id: wire.sent[8].id, ok: true, result: { revision: 1 } });
-    await expect(revision).resolves.toEqual({ revision: 1 });
+    expect(wire.sent[8].method).toBe(method);
+    wire.deliver({ id: wire.sent[8].id, ok: true, result });
+    await expect(read).resolves.toEqual(result);
   });
 
   it("queues writes.subscribe behind eight task reads until a SQL credit is released", async () => {

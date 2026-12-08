@@ -496,7 +496,7 @@ const sourceFingerprintParts = {
   "core/shell.js": ["2ec9410e", "9fbc86f5", "6b3c3858", "02214262", "dbb3005f", "ad89285d", "d98c0deb", "b33c33b3"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
-  "core/sqlReadCredits.js": ["59e77539", "8ffdcb77", "d9613d84", "8912206c", "ae692d89", "4ac33e1d", "1344f4fd", "564a74b5"],
+  "core/sqlReadCredits.js": ["e2185cea", "a531a52e", "0140e3b3", "fcf15a0b", "7c897386", "86296341", "06211bfa", "22396627"],
   // #997 syncDiagnostics.js:14: the device label extends diagnostics only; RPC verb inventory is unchanged.
   "core/syncDiagnostics.js": ["699d4595", "41400002", "6be4a4de", "45c68a8d", "f59ab913", "b68f7991", "936cad7b", "48ee7871"],
   "core/syncLists.js": ["3ec5f6bd", "8a60e37e", "19067862", "25306c63", "c4dbbc54", "c219e6a7", "2348f7b5", "faab500b"],

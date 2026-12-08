@@ -264,7 +264,11 @@ impl FrameHandler {
             Some("secrets.revoke") => secrets::management_selector(&payload["params"]["scope"]),
             _ => false,
         };
-        if mutation && self.greeting.is_some() && !sender.opening().has_greeted() {
+        if mutation
+            && self.secret_management.is_enabled()
+            && self.greeting.is_some()
+            && !sender.opening().has_greeted()
+        {
             return Err(ApiError::UnsupportedFeature {
                 message: "Open secret management through the current greeting",
             });

@@ -54,11 +54,14 @@ impl Fixture {
         .unwrap();
         let project = app.add_project(repo, "main".into());
         let opened = Arc::new(AtomicUsize::new(0));
-        let app = app
+        let mut app = app
             .with_secret_vault(&path, "synthetic-device")
             .unwrap()
             .with_sealed_upload_opener(release::opener())
             .with_secret_upload_opener(Arc::new(CountOpen(opened.clone())));
+        if legacy {
+            app.set_secret_management_for_test(false);
+        }
         let store = app.attached_store_for_test().unwrap();
         let key = store
             .writer_for_test()

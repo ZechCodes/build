@@ -189,3 +189,61 @@ Clippy (`--lib`, warnings denied), the changed-file Rust format check,
 bridge and SPA complexity ratchets, SPA lint and Semgrep passed. Semgrep
 reported zero findings. The branch's Git range is scanned with Gitleaks
 before push.
+
+## Wire 3.49 release qualification (#1339)
+
+**Scoped score 100/100.** Qualified implementation commit `f2dd3e76df0ba3a557e4d00a1ea49c347524b17a`
+from the 3.48.0 predecessor at `04460c39719ba1556347f327dfd67d75d5595952`.
+
+Run the Cargo commands from `bridge/` and Vitest from `spa/`. The Node and
+npm versions were 22.23.4 and 12.0.2. Every command below ran under
+`nice -n 10`.
+
+| Control | Focused command and exit | Negative control |
+| --- | --- | --- |
+| Device-user authorization | `cargo test --lib -- shipping_management_ rtc::secret_management_tests http::runtime::tests::secret_edit::admission http::runtime::tests::secret_edit::registration app::secret_reads::tests task_secret_guard` → 44 passed, exit 0. | A closed HTTP or WebRTC fixture reaches neither the protected SQL lane nor the edit opener. Before greeting, WebRTC refuses edit apply, receipt recovery and tagged revoke without an admission receipt. Inventory and tagged audit still require verified-device authority. Read-only, wrong-device, retired and internal callers are refused. |
+| Inventory and private release parity | `cargo test --lib -- effective_inventory store::secrets::inventory::tests management_audit task_metadata_` → 44 passed, exit 0. The shipping carrier tests compare task and agent IDs on the same store as the live private socket. | Cross-mode and sibling cursor swaps fail. Alias, expiry, archive, membership and task reassignment retain the exact eligibility rules. A former recipient cannot release the new ID and a task selector cannot audit it. |
+| Sealed input and byte bounds | `cargo test --lib -- edit_codec secret_edit_carriers_refuse_invalid_ secret_edit_http_cap_and_apply_ webrtc_edit_raw_params webrtc_inventory_raw_params` → 12 passed, exit 0. `node --test transport/js/test/secretsUpload.test.js` → 8 passed, exit 0. | Cross-domain and altered-context ciphertext, malformed padding, NUL, excessive sizes and exhausted permits are refused. The WebRTC inventory control admits 8,192 encoded bytes and refuses 8,193 without a receipt. |
+| Vault integrity and recovery | `cargo test --lib -- edit_migration v2a_ vault_floor_ secrets::vault_tests secrets_database_only_restore` → 38 passed, exit 0. | Swapped physical versions and unsafe leaves fail authentication. ENOSPC and directory EIO leave the prior pointer readable. Restore refuses a pre-edit database or incompatible binary at the vault floor. |
+| Final writer ordering | `cargo test --lib -- v3_ secret_edit_rescope e5_runtime_ secret_edit_atomic_competing_ release_and_revoke_have_one_` → 29 passed, exit 0. | The stale editor and stale decrypted candidate lose when the edit commits first. A release whose audit committed first completes through blocked output. A rolled-back clock cannot extend the retained deadline. |
+| Receipts and audit | `cargo test --lib -- secret_edit_atomic secret_edit_rescope_receipt task_grant_release task_secret_receipts` → 34 passed, exit 0. | Recovery that wins over a queued apply abandons its UUID. A delayed apply stays refused after restart and eviction. Injected audit and receipt failures leave no selected edit or hint. A changed request cannot replay the accepted receipt. |
+| Lifecycle and runtime CLI | `cargo test --lib -- secret_lifecycle_e5 task_secret_guard private_agent_stage secret_launch task_grant_retirement` → 68 passed, exit 0. `cargo test --test secret_cli -- --skip both_facades_share_the_runtime_contract` → 8 passed, exit 0. | Reset, recipient removal, archive, deletion and failed unlink fence subsequent gets. The private child writes exact authorized bytes. Revoked, malformed and stale reads write no value. |
+| Leak sweeps | `cargo test --lib -- shipping_management_ incidental_bridge_artifact task_secret_release_stdin_to_mcp_to_scoped` → 5 passed, exit 0. The Chromium command below covers actual edit sealing. `uv run --frozen --project skriftapp python -m pytest -q skriftapp/buildapp/test_web_push.py -k 'payload_carries_only or failure_never_logs or real_sender_never_logs'` → 6 passed, exit 0. | Adding the plaintext or sealed envelope to the inspected browser storage makes the clean-state assertion fail. On each carrier the bridge tests scan for the full synthetic plaintext marker and a 48-byte fragment from the middle of the sealed envelope. Sinks include public RPC replies (including refused edits and foreign audit refusals), decrypted change hints, captured bridge stdout and stderr, fixture files including SQLite and WAL, and decoded Git objects. Inserting the plaintext and the full envelope as separate rows in the live SQLite fixture makes the same detector find both markers. Legacy controls contaminate Git and push sinks. The issuer log control injects a synthetic failure and verifies credential redaction. Its command was `uv run --frozen --project skriftapp python -m pytest -q skriftapp/buildapp/test_hosted_tunnel_claim.py -k claim_http_cache_bounds_and_secret_redaction` → 1 passed, exit 0. |
+| Cache and UI continuity | `cargo test --lib -- changes::secrets_tests secret_edit_rescope_rolls_back` → 15 passed, exit 0. The Chromium and SPA cache commands below passed. | A rolled-back move emits no hint. Late pages, stale acknowledgments, replacement openings and downgrade cannot restore retired data or a secret input. Deliberate DOM replacement breaks the Chromium composition/node-identity assertions on both viewport sizes. |
+| Wire compatibility | `cargo test --lib -- api::effects::tests registered_fixture_parameters_use_the_existing_typed_registry` → 3 passed, exit 0. `cargo test --test api_contract --test http_resource_manifest --test complexity_ratchet` → 91 passed, exit 0. The SPA, desktop and manifest checks below passed. | A 3.48 greeting with both verbs and no flag leaves management disabled. Omission of an operation, flag or event leaves baseline operations usable. The SQL inventory read and edit writer remain outside the task mutation fence. |
+
+The Chromium run passed 106 tests, exit 0.
+
+```sh
+CHROMIUM_PATH=/usr/bin/chromium nice -n 10 npm exec -- vitest run test/browser/{projectSettingsInventory,chatEffectiveGrants,projectSettingsRoute,projectSettingsLayout,projectSettingsSources,projectSettingsAgents,settingsRedraw,secretComposerLayout}.test.js --maxWorkers=2
+```
+
+The SPA cache and codec run passed 121 tests, exit 0. The wire run passed
+591 tests, exit 0. The one conditional mounted-terminal case requires a
+separate localhost terminal fixture and was skipped. The greeting fixture
+consumers passed 74 tests, exit 0. The task comment records the exact
+commands and exit codes for those suites and the bridge-backed SPA probes.
+
+```sh
+nice -n 10 npm exec -- vitest run test/{secretManagementCache,secretMetadataCache,secretMetadataBinding,secretEditCodec,taskSecretDrafts,taskSecretSupport,taskSecretComposers,secretThreadChips,complexityRatchet}.test.js
+nice -n 10 node --test desktop/test/bridge-http-manifest.test.mjs desktop/test/bridge-http.test.mjs scripts/http-resource-coverage.test.mjs scripts/http-resource-contract.test.mjs
+nice -n 10 node scripts/http-resource-manifest.mjs --check
+cmp fixtures/api/http/resource-manifest.json desktop/src/bridge-http-resources.json
+```
+
+The desktop and generator tests passed 61 tests, exit 0. The generator
+and byte comparison exited 0. The SPA and desktop consume the same
+175-operation manifest with SHA-256
+`275984be96ea6f6dce01eeba632a10c386844e1a00781adbf98629717be18796`.
+The OpenAPI greeting example reflects 3.49.0. No SPA source fingerprint
+changed. `cargo clippy --all-targets -- -D warnings` and
+`cargo fmt --check` from `bridge/`, and `npm run lint` from `spa/`,
+each exited 0. The branch report records the scan exits.
+The serial merge gate supplies repository-wide tests.
+
+HTTP and WebRTC qualification uses the authenticated route and encrypted
+DataChannel decoder in process. Chromium uses synthetic greetings and
+responses. The private session uses a live Unix socket created inside the
+tests. The management facade and deployed services were outside the run.
+The authorized stdout consumer, the same OS user or administrator, and
+snapshots containing both ciphertext and keys remain trusted boundaries.

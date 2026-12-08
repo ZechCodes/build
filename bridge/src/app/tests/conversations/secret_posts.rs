@@ -240,7 +240,7 @@ fn git(root: &std::path::Path, args: &[&str]) -> Vec<u8> {
     output.stdout
 }
 
-fn assert_git_excludes(root: &std::path::Path, needle: &[u8]) {
+pub(in crate::app::tests) fn assert_git_excludes(root: &std::path::Path, needle: &[u8]) {
     for args in [
         &["log", "-p", "--all", "--no-ext-diff", "--binary"][..],
         &["cat-file", "--batch-all-objects", "--batch"][..],
@@ -270,21 +270,34 @@ fn assert_pushes_exclude(pushes: &[Value], needle: &[u8]) {
     }
 }
 
-fn assert_tree_excludes(root: &std::path::Path, needle: &[u8]) {
+pub(in crate::app::tests) fn assert_tree_excludes(root: &std::path::Path, needle: &[u8]) {
+    if let Some(path) = incidental_artifact_with_marker(root, needle) {
+        panic!(
+            "synthetic secret found in incidental artifact {}",
+            path.display()
+        );
+    }
+}
+
+pub(in crate::app::tests) fn incidental_artifact_with_marker(
+    root: &std::path::Path,
+    needle: &[u8],
+) -> Option<std::path::PathBuf> {
     for entry in std::fs::read_dir(root).unwrap() {
         let entry = entry.unwrap();
         let file_type = entry.file_type().unwrap();
         if file_type.is_dir() {
-            assert_tree_excludes(&entry.path(), needle);
+            if let Some(path) = incidental_artifact_with_marker(&entry.path(), needle) {
+                return Some(path);
+            }
         } else if file_type.is_file() {
             let bytes = std::fs::read(entry.path()).unwrap();
-            assert!(
-                !bytes.windows(needle.len()).any(|part| part == needle),
-                "synthetic secret found in incidental artifact {}",
-                entry.path().display()
-            );
+            if bytes.windows(needle.len()).any(|part| part == needle) {
+                return Some(entry.path());
+            }
         }
     }
+    None
 }
 
 #[test]

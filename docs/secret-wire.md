@@ -107,14 +107,19 @@ and its thread-shaped facts. Task revoke uses the existing bounded receipts
 and project-scoped `secrets.changed` hint. The tombstone, audit fact and
 receipt commit together before unlink or hint publication.
 
-## Settings management registration (3.48.0)
+## Settings management
 
-The greeting lists `secrets.inventory` and `secrets.edit`. Version 3.48 keeps
-the compiled management guard closed on HTTP and WebRTC. Feature admission
-requires a future greeting with `secrets.management` and the complete secret
-attachment capabilities, methods and event. Legacy openings retain their
-ordinary secret operations. HTTP openings also check for both optional
-operations before enabling management.
+Wire 3.49.0 advertises `secrets.management` and enables device-user management
+on HTTP and WebRTC. Wire 3.48.0 listed the method names with the rollout
+guard closed. Client admission requires the current feature flag, both
+management methods, and the complete secret attachment capabilities, methods
+and `secrets.changed` event. Environment targets require
+`secrets.environmentScope`. Task-origin coverage requires the task attachment
+capability and detail route. HTTP checks both optional operation IDs on the
+current opening. WebRTC applies edits, receipt recovery and tagged safety
+revocation only after `session.hello` on that opening. The authenticated
+device-user check still applies to every protected call. Legacy clients keep
+their ordinary secret operations.
 
 - `secrets.inventory` (`POST /v1/secrets/inventory-queries`, 8 KiB request)
   runs a metadata-only page query in the SQL read lane. Its `mode` selects

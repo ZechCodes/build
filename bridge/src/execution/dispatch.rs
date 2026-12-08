@@ -252,6 +252,30 @@ impl FrameHandler {
             .map_or(Value::Null, |greeting| greeting(epoch))
     }
 
+    /// WebRTC has an explicit hello after the cryptographic opening. HTTP
+    /// returns its greeting in the opening response before it accepts RPCs.
+    pub(crate) fn require_management_greeting(
+        &self,
+        sender: &SessionSender,
+        payload: &Value,
+    ) -> Result<(), ApiError> {
+        let mutation = match payload["method"].as_str() {
+            Some("secrets.edit") => true,
+            Some("secrets.revoke") => secrets::management_selector(&payload["params"]["scope"]),
+            _ => false,
+        };
+        if mutation
+            && self.secret_management.is_enabled()
+            && self.greeting.is_some()
+            && !sender.opening().has_greeted()
+        {
+            return Err(ApiError::UnsupportedFeature {
+                message: "Open secret management through the current greeting",
+            });
+        }
+        Ok(())
+    }
+
     /// Immutable reads execute synchronously at intake, before any capacity gate.
     pub(crate) fn with_snapshot_reads(
         mut self,

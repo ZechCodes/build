@@ -81,7 +81,7 @@ it("matches the bridge's supported task write methods and excludes every task re
   const methods = [...effects.matchAll(/"(tasks\.[^"]+)"/g)].map((match) => match[1]);
   for (const method of new Set(methods)) expect(fence.isTaskMutationMethod(method)).toBe(writes.includes(`"${method}"`));
   for (const method of ["entity.seen", "entity.dismiss", "entity.mute", "project.delete", "project.archive", "project.restore"]) expect(fence.isTaskMutationMethod(method)).toBe(true);
-  for (const method of ["environment.delete", "project.rename", "environment.rename", "environment.add_source", "environment.remove_source", "environment.update_source", "environment.sync_source", "environment.set_isolation", "environment.create", "environment.discard_unused", "environment.create_project", "project.discard_unused", "tasks.delete", "tasks.track", "tasks.dismiss", "tasks.unknown", "board.list", "thread.post", "secrets.create", "secrets.list", "secrets.revoke", "secrets.audit"]) expect(fence.isTaskMutationMethod(method)).toBe(false);
+  for (const method of ["environment.delete", "project.rename", "environment.rename", "environment.add_source", "environment.remove_source", "environment.update_source", "environment.sync_source", "environment.set_isolation", "environment.create", "environment.discard_unused", "environment.create_project", "project.discard_unused", "tasks.delete", "tasks.track", "tasks.dismiss", "tasks.unknown", "board.list", "thread.post", "secrets.create", "secrets.list", "secrets.revoke", "secrets.audit", "secrets.inventory", "secrets.edit"]) expect(fence.isTaskMutationMethod(method)).toBe(false);
   for (const method of ["sync.head", "sync.snapshot", "sync.changes"]) expect(fence.isTaskMutationMethod(method)).toBe(false);
 });
 
@@ -196,7 +196,7 @@ it("cannot publish support from a greeting replaced before its cache transaction
 });
 
 // Vault and conversation metadata cannot invalidate task projections.
-it.each(["secrets.create", "secrets.list", "secrets.revoke", "secrets.audit"])(
+it.each(["secrets.create", "secrets.list", "secrets.revoke", "secrets.audit", "secrets.inventory", "secrets.edit"])(
   "leaves task authority untouched for %s", async (method) => {
     const before = fence.taskMutationEpoch(deviceId), pending = deferred();
     expect(call(method, () => pending.promise)).toBe(pending.promise);

@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createBridgeEpoch } from "../src/core/bridgeEpoch.js";
 import epochGreeting from "../../fixtures/api/v1/writes/epoch-greeting.json";
 import secretsGreeting from "../../fixtures/api/v1/session.hello.json";
+import previousWire from "../../fixtures/api/verbs-3.48.json";
 
 vi.mock("../src/api.js", () => ({
   fetchGatewayToken: async () => "tok",
@@ -70,9 +71,9 @@ function bridgeAnswering(deviceId, greeting) {
   };
 }
 
-const managementGreeting = {
-  ...secretsGreeting.result,
-  capabilities: [...secretsGreeting.result.capabilities, "secrets.management", "secrets.inventory", "secrets.edit"],
+const managementGreeting = secretsGreeting.result;
+const preManagementGreeting = {
+  ...managementGreeting, api_version: previousWire.api_version, capabilities: previousWire.capabilities,
 };
 
 function mountManagementAccount() {
@@ -177,7 +178,7 @@ describe("what a greeting settles on the device it greeted", () => {
       await vi.waitFor(() => expect(session.call).toHaveBeenCalledWith(
         "secrets.inventory", expect.objectContaining(coverage), expect.any(Object),
       ));
-      const downgraded = bridgeAnswering(deviceId, secretsGreeting.result);
+      const downgraded = bridgeAnswering(deviceId, preManagementGreeting);
       adoptDeviceSession(downgraded);
       await greetLiveBridge(context);
       await vi.waitFor(async () => expect(await cache.read(coverage)).toBeNull());
@@ -262,7 +263,7 @@ describe("what a greeting settles on the device it greeted", () => {
       expect(prior?.session.call.mock.calls.some(([method]) => method === "secrets.inventory") ?? false).toBe(false);
       const outcome = supported ? expect(request).resolves.toBe(inventory)
         : expect(request).rejects.toMatchObject({ code: "unsupported_feature" });
-      hello.resolve(supported ? managementGreeting : secretsGreeting.result);
+      hello.resolve(supported ? managementGreeting : preManagementGreeting);
       await Promise.all([greeting, outcome]);
       const inventoryCalls = session.call.mock.calls.filter(([method]) => method === "secrets.inventory");
       expect(inventoryCalls).toHaveLength(supported ? 1 : 0);

@@ -376,7 +376,7 @@ fn add_comment(f: &Fixture, task: &str) -> String {
     reply["comment"]["id"].as_str().unwrap().to_owned()
 }
 
-fn task_grant(f: &Fixture, task_id: &str, comment_id: Option<&str>) -> String {
+pub(super) fn task_grant(f: &Fixture, task_id: &str, comment_id: Option<&str>) -> String {
     use crate::store::secrets::{TaskSecretCreator, TaskSecretOwner};
     f.service().seed_task_grant_with_ttl_for_test(
         &f.store(),

@@ -925,6 +925,14 @@ impl FrameIntake {
             self.registry.ledger.pinged(&envelope.session_id);
             return Ok(());
         }
+        if let Err(error) = self
+            .dispatcher
+            .handler()
+            .require_management_greeting(&sender, &frame.payload)
+        {
+            sender.push(error.into_reply(frame.payload["id"].clone()));
+            return Ok(());
+        }
         // The receipt goes out the moment the frame is admitted, before
         // anything decides how long answering will take.
         if let Some(receipt) = receipt_for(&frame) {

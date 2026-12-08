@@ -67,7 +67,7 @@ mod pair_diagnostics;
 mod policy;
 mod remote;
 #[cfg(test)]
-mod secret_management_tests;
+pub(crate) mod secret_management_tests;
 #[cfg(test)]
 mod superseded_tests;
 mod sweep;

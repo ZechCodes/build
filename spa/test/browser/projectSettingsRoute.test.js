@@ -374,3 +374,36 @@ it("keeps the dismissed agents overview closed when returning from settings at 9
     expect(await overview.evaluate(node => node.classList.contains("active"))).toBe(true);
   }, { width: 900, height: 800 });
 }, 30_000);
+
+it.each([1280, 390])("preserves a live Chromium composition through a settings refresh at %s px", async width => {
+  await session.withPage(async ({ page, basePath }) => {
+    await seedSettings(page, basePath, `${settings}/general`);
+    const input = page.getByLabel("Project name");
+    await input.fill("");
+    await input.evaluate(node => {
+      window.qualificationComposition = { node, ends: 0 };
+      node.addEventListener("compositionend", () => { window.qualificationComposition.ends += 1; });
+    });
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send("Input.imeSetComposition", { text: "編", selectionStart: 1, selectionEnd: 1 });
+      expect(await input.inputValue()).toBe("編");
+      await page.evaluate(address => window.__layoutModules.cache.writeCached(address, {
+        project_id: "p", name: "Renamed elsewhere", environment_id: "env",
+      }), address);
+      await page.getByText("The saved name changed while you were editing.").waitFor();
+      expect(await input.evaluate(node => ({
+        same: node === window.qualificationComposition.node,
+        focused: node === document.activeElement,
+        value: node.value,
+        ends: window.qualificationComposition.ends,
+      }))).toEqual({ same: true, focused: true, value: "編", ends: 0 });
+
+      await cdp.send("Input.insertText", { text: "編集" });
+      expect(await input.inputValue()).toBe("編集");
+      expect(await page.evaluate(() => window.qualificationComposition.ends)).toBe(1);
+    } finally {
+      await cdp.detach();
+    }
+  }, { width, height: 800 });
+}, 30_000);

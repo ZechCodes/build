@@ -2,33 +2,7 @@ import { expect, it } from "vitest";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { settled } from "./chatMenuSeed.mjs";
 
-async function browserSinkContains(page, needle) {
-  return page.evaluate(async (value) => {
-  const held = [document.documentElement.outerHTML, ...Object.values(localStorage), ...Object.values(sessionStorage)];
-  for (const name of await caches.keys()) {
-    const cache = await caches.open(name);
-    for (const request of await cache.keys()) held.push(await (await cache.match(request)).text());
-  }
-  for (const { name } of await indexedDB.databases()) {
-    const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open(name);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    for (const store of database.objectStoreNames) {
-      const transaction = database.transaction(store, "readonly");
-      held.push(JSON.stringify(await new Promise((resolve, reject) => {
-        const request = transaction.objectStore(store).getAll();
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      })));
-    }
-    database.close();
-  }
-  return held.some((entry) => String(entry).includes(value));
-  }, needle);
-}
-
+import { browserSinkContains } from "./secretBrowserSinks.mjs";
 
 async function mountSecretComposer(page, basePath) {
   await mountLayout(page, '<main id="secret-fixture"></main>', {

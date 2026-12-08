@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { openHttpSession } from "../src/core/httpSession.js";
 import resources from "../../fixtures/api/http/resource-manifest.json";
 import currentGreeting from "../../fixtures/api/v1/session.hello.json";
-import previousWire from "../../fixtures/api/verbs-3.47.json";
+import previousWire from "../../fixtures/api/verbs-3.48.json";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
 import { selectAdapter } from "../src/core/bridgeApi/index.js";
 
@@ -12,7 +12,7 @@ const managementOperations = [inventoryOperation, editOperation];
 
 const readOnlyGreeting = {
   api_version: "3.45.0",
-  capabilities: previousWire.capabilities.filter((name) => !["tasks.secretAttachments", "agents.turnOpen"].includes(name)),
+  capabilities: previousWire.capabilities.filter((name) => !["tasks.secretAttachments", "agents.turnOpen", "secrets.inventory", "secrets.edit"].includes(name)),
 };
 
 const manifest = { version: 1, operations: [
@@ -284,9 +284,9 @@ it.each([
   [managementOperations, true, true],
 ])("negotiates management with operations %j and feature flag %s", async (mounted, feature, complete) => {
   const baseline = resources.transport.operation_ids.filter(id => !managementOperations.includes(id));
-  const offered = { ...currentGreeting.result, bridge_epoch: "epoch", capabilities: [
-    ...currentGreeting.result.capabilities, ...(feature ? ["secrets.management"] : []),
-  ] };
+  const offered = { ...currentGreeting.result, bridge_epoch: "epoch", ...(feature ? {} : {
+    api_version: previousWire.api_version, capabilities: previousWire.capabilities,
+  }) };
   const { endpoint } = make({ open: vi.fn().mockResolvedValue({
     ...opening, greeting: offered,
     transport: { ...resources.transport, operation_ids: [...baseline, ...mounted] },

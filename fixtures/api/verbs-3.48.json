@@ -1,6 +1,6 @@
 {
-  "api_version": "3.47.0",
-  "commit": "818a15a3",
+  "api_version": "3.48.0",
+  "commit": "04460c39",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -97,6 +97,8 @@
     "run.request_changes",
     "secrets.audit",
     "secrets.create",
+    "secrets.edit",
+    "secrets.inventory",
     "secrets.list",
     "secrets.revoke",
     "session.hello",
@@ -322,7 +324,9 @@
     "secrets.attachments",
     "secrets.audit",
     "secrets.create",
+    "secrets.edit",
     "secrets.environmentScope",
+    "secrets.inventory",
     "secrets.list",
     "secrets.metadataEvents",
     "secrets.revoke",

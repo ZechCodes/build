@@ -141,7 +141,6 @@ impl Flow {
         let successor = &moved["successor"];
         let new_id = successor["secret_id"].as_str().unwrap();
         assert_ne!(new_id, self.grant);
-        assert_eq!(successor["origin"]["kind"], "scope_move");
         self.former.denied(&self.grant, "secret_revoked");
         assert!(
             self.former.get(new_id).is_err(),
@@ -286,11 +285,27 @@ fn watch_secret_hints(fixture: &Fixture) -> impl FnOnce() -> Vec<Value> {
     }
 }
 
+fn inventory_row<'a>(page: &'a Value, id: &Value) -> &'a Value {
+    page["secrets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["secret_id"] == *id)
+        .expect("the project inventory contains the logical grant")
+}
+
 fn qualify(http: bool) {
     let flow = Flow::new();
     let pushes = watch_secret_hints(&flow.fixture);
     flow.fixture.runtime.block_on(async {
         let (mut public, greeting) = flow.open(http).await;
+        let legacy = public
+            .result(
+                "secrets.list",
+                json!({"scope":{"project_id":flow.fixture.project}}),
+            )
+            .await;
+        assert_eq!(legacy["secrets"], json!([]));
         let page = flow.project_inventory(&mut public).await;
         assert_management_greeting(&greeting);
         let source = &page["secrets"][0];
@@ -309,12 +324,22 @@ fn qualify(http: bool) {
             effective_ids(&mut public, &flow.recipient).await,
             [successor["secret_id"].as_str().unwrap()]
         );
-        let audit = flow.audit_and_revoke(&mut public, successor).await;
+        let after_move = flow.project_inventory(&mut public).await;
+        let retired = inventory_row(&after_move, &json!(flow.grant));
+        assert_eq!(retired["status"], "revoked");
+        assert_eq!(retired["origin"]["task_id"], flow.task);
+        let activated = inventory_row(&after_move, &successor["secret_id"]);
+        assert_eq!(activated["origin"]["kind"], "scope_move");
+        assert_eq!(
+            activated["recipient"]["agent_id"],
+            flow.recipient.caller.agent_id
+        );
+        let audit = flow.audit_and_revoke(&mut public, activated).await;
         assert!(effective_ids(&mut public, &flow.recipient).await.is_empty());
         assert_clean(
             &flow,
             &sealed,
-            json!([page, edited, moved, audit, pushes()]),
+            json!([legacy, page, edited, moved, after_move, audit, pushes()]),
         );
     });
 }

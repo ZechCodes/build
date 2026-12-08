@@ -74,12 +74,21 @@ fn v2a_failed_file_or_directory_fsync_keeps_prior_pointer_and_recovers_reservati
         let context = store.writer().secret_version_context(id).unwrap();
         let result = service.prepare_version_with_sync((id, 2), context, 3, value(), |file| {
             if file.metadata()?.is_dir() == fail_directory {
-                Err(io::Error::other("synthetic fsync failure"))
+                let errno = if fail_directory {
+                    libc::EIO
+                } else {
+                    libc::ENOSPC
+                };
+                Err(io::Error::from_raw_os_error(errno))
             } else {
                 file.sync_all()
             }
         });
-        assert!(matches!(result, Err(SecretError::Io(_))));
+        assert!(matches!(
+            result,
+            Err(SecretError::Io(error)) if error.raw_os_error()
+                == Some(if fail_directory { libc::EIO } else { libc::ENOSPC })
+        ));
         assert!(store
             .writer()
             .secret_selected_version(id)

@@ -81,9 +81,9 @@ impl Channel {
         }
     }
 
-    async fn raw_edit(&mut self, params: &str) -> (bool, Value) {
+    async fn raw_call(&mut self, method: &str, params: &str) -> (bool, Value) {
         let frame = format!(
-            r#"{{"session_id":"{SESSION}","message_id":"fixture","frame_type":"data","sender":"client","created_at":"fixture","payload":{{"id":1,"method":"secrets.edit","params":{params}}}}}"#
+            r#"{{"session_id":"{SESSION}","message_id":"fixture","frame_type":"data","sender":"client","created_at":"fixture","payload":{{"id":1,"method":"{method}","params":{params}}}}}"#
         );
         let envelope = transport::encrypt_test_plaintext(&self.key, SESSION, &frame);
         self.send(envelope).await
@@ -128,9 +128,39 @@ async fn webrtc_edit_raw_params_budget_precedes_the_admission_receipt() {
             " ".repeat(bytes - r#"{"mode":"edit_receipt"}"#.len())
         )
     };
-    assert!(channel.raw_edit(&padded(MAX_EDIT_REQUEST_BYTES)).await.0);
-    let (accepted, reply) = channel.raw_edit(&padded(MAX_EDIT_REQUEST_BYTES + 1)).await;
+    assert!(
+        channel
+            .raw_call("secrets.edit", &padded(MAX_EDIT_REQUEST_BYTES))
+            .await
+            .0
+    );
+    let (accepted, reply) = channel
+        .raw_call("secrets.edit", &padded(MAX_EDIT_REQUEST_BYTES + 1))
+        .await;
     assert!(!accepted, "an oversized request was admitted: {reply}");
+    assert_eq!(reply["error_code"], "invalid_params", "{reply}");
+}
+
+#[tokio::test]
+async fn webrtc_inventory_raw_params_budget_precedes_the_admission_receipt() {
+    const INVENTORY_BUDGET: usize = 8_192;
+    let params = format!(r#"{{"mode":"project","project_id":"{PROJECT}"}}"#);
+    let (prefix, _) = params.split_at(params.len() - 1);
+    let padded = |bytes| format!("{prefix}{}}}", " ".repeat(bytes - params.len()));
+
+    let mut channel = Channel::open(observing_intake()).await;
+    let (accepted, reply) = channel
+        .raw_call("secrets.inventory", &padded(INVENTORY_BUDGET))
+        .await;
+    assert!(accepted, "the exact budget was refused: {reply}");
+
+    let (accepted, reply) = channel
+        .raw_call("secrets.inventory", &padded(INVENTORY_BUDGET + 1))
+        .await;
+    assert!(
+        !accepted,
+        "an oversized inventory request was admitted: {reply}"
+    );
     assert_eq!(reply["error_code"], "invalid_params", "{reply}");
 }
 

@@ -1,7 +1,7 @@
 //! Authenticated metadata reads use the shared bounded SQL executor.
 use super::{AppState, DeferredWork};
 use crate::api::v1::secrets::{
-    require_management, AuditPage, AuditParams, AuditRequest, ListParams, ManagementAuditParams,
+    AuditPage, AuditParams, AuditRequest, ListParams, ManagementAuditParams, ManagementRollout,
     MetadataPage, ScopedRequest,
 };
 use crate::api::v1::{answer, Answer};
@@ -17,6 +17,7 @@ use std::sync::Arc;
 pub(in crate::app) struct SecretReadService {
     device: Option<String>,
     admission: Option<Arc<crate::update::AdmissionGate>>,
+    management: ManagementRollout,
 }
 
 /// Prepared under application state, then invoked off-lock on the read lane or
@@ -33,19 +34,38 @@ impl SecretInventoryReader {
         query: &InventoryQuery,
         connection: Option<&mut ReadConnection>,
     ) -> Result<InventoryPage, ApiError> {
-        let context = CallContext::from_request(request);
-        let device = self.reads.authorize(&context)?;
-        if request.session().device_id() != device {
-            return Err(ApiError::unavailable("secret_unavailable"));
-        }
+        self.read_with_context(&CallContext::from_request(request), query, connection)
+    }
+
+    fn read_with_context(
+        &self,
+        context: &CallContext,
+        query: &InventoryQuery,
+        connection: Option<&mut ReadConnection>,
+    ) -> Result<InventoryPage, ApiError> {
+        self.reads.authorize_management(context)?;
         let _lease = self.reads.admit()?;
         let result = self
             .secrets
             .as_ref()
             .ok_or_else(|| ApiError::unavailable("secret_unavailable"))?
             .inventory_page(query, connection);
-        self.reads.authorize(&context)?;
+        self.reads.authorize_management(context)?;
         result.map_err(read_error)
+    }
+
+    pub(in crate::app) fn call(
+        &self,
+        context: &CallContext,
+        frame: Frame,
+        mut connection: Option<ReadConnection>,
+    ) -> Value {
+        let result = (|| {
+            self.reads.management.require()?;
+            let query = api::v1::parse_params(&frame.payload["params"])?;
+            to_value(self.read_with_context(context, &query, connection.as_mut())?)
+        })();
+        api::reply(frame.payload["id"].clone(), result)
     }
 }
 
@@ -62,7 +82,24 @@ impl AppState {
                 .secret_service()
                 .map(|service| service.device_id().to_owned()),
             admission: self.update_admission(),
+            management: self.secret_management,
         }
+    }
+    pub(crate) fn secret_inventory(
+        &mut self,
+        context: &CallContext,
+        query: InventoryQuery,
+    ) -> Result<Answer<InventoryPage>, ApiError> {
+        let reader = self.secret_inventory_reader();
+        reader.reads.authorize_management(context)?;
+        let context = context.clone();
+        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+            reader
+                .read_with_context(&context, &query, None)
+                .and_then(to_value)
+                .map_err(|error| error.message().to_owned())
+        })));
+        answer(Ok(Value::Null))
     }
     pub(crate) fn secret_list(
         &mut self,
@@ -217,7 +254,7 @@ impl SecretReadService {
         let params = api::v1::normalize_read_params(method, &payload["params"])?;
         let query = SecretQuery::parse(method, &params)?;
         if matches!(&query, SecretQuery::Audit(ScopedRequest::Management(_))) {
-            require_management()?;
+            self.management.require()?;
             authorize_management_device(sender, device)?;
         }
         let connection = connection.ok_or_else(|| ApiError::unavailable("secret_unavailable"))?;
@@ -294,6 +331,7 @@ mod tests {
         let reads = SecretReadService {
             device: Some("fixture-device".into()),
             admission: None,
+            management: ManagementRollout::default(),
         };
         let sessions = ClientSessions::new("fixture-epoch");
         let session = sessions
@@ -347,6 +385,7 @@ mod tests {
             reads: SecretReadService {
                 device: Some("fixture-device".into()),
                 admission: None,
+                management: ManagementRollout::default(),
             },
             secrets: Some(
                 SecretService::open(dir.path(), "fixture-device", store.writer()).unwrap(),
@@ -500,6 +539,7 @@ mod tests {
         let service = SecretReadService {
             device: Some("synthetic-device".into()),
             admission: None,
+            management: ManagementRollout::default(),
         };
         let sessions = ClientSessions::new("synthetic-epoch");
         let http = VerifiedCaller::verified_http(

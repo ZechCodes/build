@@ -1,10 +1,11 @@
 mod admission;
 mod atomic;
+mod registration;
 mod rescope;
 
 use super::*;
 use crate::execution::session::{DeliveryError, Opening, ReplySink, VerifiedCaller};
-use crate::secrets::edit::{EditReply, ReceiptIntent, METHOD};
+use crate::secrets::edit::{EditReply, ReceiptIntent};
 use crate::secrets::upload::{EditContext, EditExpiry};
 use crate::secrets::{
     EditAdmission, EditOpener, EditWriter, GrantScope, Replacement, SecretContext, SecretService,
@@ -17,6 +18,7 @@ use serde_json::Value;
 use std::sync::mpsc;
 use std::time::Duration;
 
+const METHOD: &str = "secrets.edit";
 const SECRET_ID: &str = "sec_44444444-4444-4444-8444-444444444444";
 
 async fn edit_request(router: &Router, session: &str, body: Body) -> Response {
@@ -35,14 +37,13 @@ async fn edit_request(router: &Router, session: &str, body: Body) -> Response {
 
 #[tokio::test]
 async fn secret_edit_http_rejects_recovery_with_replacement_fields() {
-    let mut runtime = runtime_with(
+    let runtime = runtime_with(
         execution(),
         Arc::new(WitnessVerifier {
             calls: Arc::new(AtomicUsize::new(0)),
             authority: Some(authority()),
         }),
     );
-    runtime.state.test_edit = true;
     let router = runtime.router();
     let opened = router
         .clone()
@@ -172,10 +173,16 @@ struct Fixture {
     rtc: SessionLease,
     http_live: Arc<AtomicBool>,
     revision: i64,
+    admitted: Arc<Mutex<Vec<Value>>>,
+    sql_reads: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_management(true).await
+    }
+
+    async fn with_management(enabled: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         let base = root.path();
         let harness =
@@ -194,13 +201,31 @@ impl Fixture {
         let service = app.secret_service().unwrap();
         let app = Arc::new(Mutex::new(app));
         let witness = Arc::new(Witness::default());
-        app.lock()
-            .unwrap()
-            .register_test_secret_edit(EditAdmission {
+        {
+            let mut app = app.lock().unwrap();
+            if enabled {
+                app.enable_secret_management_for_test();
+            }
+            app.register_test_secret_edit(EditAdmission {
                 opener: witness.clone(),
                 writer: Some(witness.clone()),
             });
+        }
         let handler = crate::app::AppState::handler(app.clone());
+        let admitted = Arc::new(Mutex::new(Vec::new()));
+        let observed = admitted.clone();
+        handler
+            .clock
+            .observe_requests(Arc::new(move |frame, phase, _| {
+                if phase == "dispatch_start" {
+                    observed.lock().unwrap().push(frame.payload["id"].clone());
+                }
+            }));
+        let sql_reads = Arc::new(Mutex::new(Vec::new()));
+        let observed = sql_reads.clone();
+        let handler = handler.observe_sql(move |frame, _, _| {
+            observed.lock().unwrap().push(frame.payload["id"].clone());
+        });
         // Startup reconciles the registry from configuration. Seed the committed
         // fixture after startup so that it is the authority seen by both calls.
         seed_project(&store, PROJECT);
@@ -209,14 +234,13 @@ impl Fixture {
         assert_fixture_source(&store, revision);
         let execution = ExecutionService::new(handler.clone());
         let http_live = Arc::new(AtomicBool::new(true));
-        let mut runtime = runtime_with(
+        let runtime = runtime_with(
             execution.clone(),
             Arc::new(WitnessVerifier {
                 calls: Arc::new(AtomicUsize::new(0)),
                 authority: Some(authority_with(http_live.clone(), Duration::from_secs(60))),
             }),
         );
-        runtime.state.test_edit = true;
         let router = runtime.router();
         let http_id = open_edit_session(&router).await;
         let rtc = execution
@@ -236,6 +260,8 @@ impl Fixture {
             rtc,
             http_live,
             revision,
+            admitted,
+            sql_reads,
         }
     }
 
@@ -284,7 +310,7 @@ impl Fixture {
     }
 
     async fn via_rtc(&self, params: &Value) -> Value {
-        let invocation = match Invocation::decode_test_edit(params) {
+        let invocation = match Invocation::decode(METHOD, params) {
             Ok(invocation) => invocation,
             Err(error) => return error.into_reply(json!("rtc-edit")),
         };

@@ -72,6 +72,11 @@ impl AppState {
         params: &Value,
     ) -> Result<(), ApiError> {
         self.guard_deleting_rpc(method, params)?;
+        if method == "secrets.edit" {
+            // A receipt settles an existing operation even after archive. A
+            // fresh apply still needs an active source; the writer rechecks it.
+            return self.guard_secret_edit_source(params);
+        }
         if !archive_guard_required(method) {
             return Ok(());
         }
@@ -91,6 +96,18 @@ impl AppState {
             self.guard_archived_task(task)?;
         }
         Ok(())
+    }
+
+    fn guard_secret_edit_source(&self, params: &Value) -> Result<(), ApiError> {
+        let Some(project) = params.pointer("/source/project_id").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        if params["mode"] == "edit_receipt" {
+            self.refuse_deleting_address(project)
+                .map_err(ApiError::classify)
+        } else {
+            self.refuse_archived_project(project)
+        }
     }
 
     fn guard_archived_entity_params(&self, params: &Value) -> Result<(), ApiError> {

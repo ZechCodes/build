@@ -154,7 +154,7 @@ async fn secret_edit_atomic_archive_allows_both_receipt_outcomes() {
         let withheld = if accepted_first {
             let (sink, unread_reply) = reply_sink();
             let request = f.execution.sessions().request(&f.rtc, sink, None).unwrap();
-            let invocation = Invocation::decode_test_edit(&f.apply()).unwrap();
+            let invocation = Invocation::decode(METHOD, &f.apply()).unwrap();
             let mut call = f.execution.submit(request, invocation).await.unwrap();
             call.reply().await.unwrap();
             drop(unread_reply);

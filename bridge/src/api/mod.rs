@@ -86,7 +86,8 @@ use std::collections::BTreeSet;
 /// 3.45.0 adds bounded task secret detail reads (#1286).
 /// 3.46.0 releases task secret attachments for device users and agents (#1290).
 /// 3.47.0 reports the parent turn separately from background activity (#1418).
-pub const API_VERSION: &str = "3.47.0";
+/// 3.48.0 registers secret management verbs ahead of feature rollout (#1338).
+pub const API_VERSION: &str = "3.48.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -636,7 +637,7 @@ fn secret_refusal(message: &str) -> Option<ApiError> {
                 .into(),
             details: None,
         },
-        "secret_conflict" => ApiError::conflict(message, None),
+        "secret_conflict" | "edit_abandoned" => ApiError::conflict(message, None),
         "secret_limit" => ApiError::busy(message),
         "secret_unavailable"
         | "secret_expired"

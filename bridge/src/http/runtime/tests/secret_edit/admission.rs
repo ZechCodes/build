@@ -130,7 +130,7 @@ async fn secret_edit_carriers_refuse_invalid_stale_and_foreign_inputs_before_ope
 }
 
 #[tokio::test]
-async fn secret_edit_caps_both_carriers_and_reserves_permit_before_opening() {
+async fn secret_edit_http_cap_and_apply_permit_precede_opening() {
     use crate::secrets::upload::MAX_EDIT_REQUEST_BYTES;
 
     let fixture = Fixture::new().await;
@@ -139,10 +139,6 @@ async fn secret_edit_caps_both_carriers_and_reserves_permit_before_opening() {
     let (status, http) = fixture.via_http(oversize.clone()).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(http["error_code"], "request_too_large");
-    assert_eq!(
-        fixture.via_rtc(&oversize).await["error_code"],
-        "invalid_params"
-    );
 
     // Raw HTTP padding is part of the route budget although JSON normalizes it away.
     let mut padded = fixture.receipt();
@@ -169,7 +165,7 @@ async fn secret_edit_rejects_retired_openings_and_internal_or_agent_ingress() {
     let params = fixture.apply();
     for label in ["device_user", "fixture-coding-agent"] {
         let caller = crate::execution::CallContext::detached(label);
-        let frame = Invocation::decode_test_edit(&params)
+        let frame = Invocation::decode(METHOD, &params)
             .unwrap()
             .into_frame(label, 1);
         let reply = fixture.handler.call(caller, frame);
@@ -203,7 +199,7 @@ fn call_with_session(fixture: &Fixture, session: &SessionLease, body: &Value) ->
         .request(session, sink, None)
         .unwrap();
     let caller = crate::execution::CallContext::from_request(&request);
-    let frame = Invocation::decode_test_edit(body)
+    let frame = Invocation::decode(METHOD, body)
         .unwrap()
         .into_frame(session.id(), 1);
     fixture.handler.call(caller, frame)

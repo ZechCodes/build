@@ -1,4 +1,4 @@
-//! Private edit request shapes shared by the test-registered carriers.
+//! Typed edit request and terminal reply shapes shared by both carriers.
 use crate::api::ApiError;
 use crate::secrets::upload::{
     EditContext, EditDestination, EditExpiry, EditSelector, EditValueMode, MAX_EDIT_REQUEST_BYTES,
@@ -8,18 +8,16 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-#[cfg(test)]
-pub(crate) const METHOD: &str = "secrets.edit";
 pub(crate) const DEVICE_USER: &str = "device_user";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum EditRequest {
     Apply(Box<ApplyRequest>),
     EditReceipt(ReceiptRequest),
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApplyRequest {
     device_id: String,
@@ -31,11 +29,15 @@ pub struct ApplyRequest {
     value_mode: EditValueMode,
     expiry: EditExpiry,
     destination: EditDestination,
-    #[serde(default, deserialize_with = "present_payload")]
+    #[serde(
+        default,
+        deserialize_with = "present_payload",
+        skip_serializing_if = "Option::is_none"
+    )]
     sealed_payload: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptRequest {
     source: EditSelector,
@@ -82,8 +84,8 @@ pub(crate) struct ReceiptIntent {
 }
 
 /// The writer can expose only a terminal outcome and authorized metadata.
-#[derive(Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EditReply {
     Accepted {
         revision: i64,
@@ -99,7 +101,8 @@ pub enum EditReply {
     },
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct EditSuccessor {
     pub(crate) secret_id: String,
     pub(crate) revision: i64,

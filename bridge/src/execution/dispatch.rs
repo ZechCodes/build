@@ -32,15 +32,18 @@ pub(crate) fn has_task_secret_write_fields(params: &Value) -> bool {
     .any(|field| params.get(field).is_some())
 }
 
-fn guard_management_request(method: &str, params: &Value) -> Result<(), ApiError> {
-    let scope = &params["scope"];
-    if matches!(method, "secrets.audit" | "secrets.revoke")
-        && scope.is_object()
-        && secrets::management_selector(scope)
-    {
-        secrets::require_management()?;
+fn guard_management_request(
+    rollout: secrets::ManagementRollout,
+    method: &str,
+    params: &Value,
+) -> Result<(), ApiError> {
+    match method {
+        "secrets.inventory" | "secrets.edit" => rollout.require(),
+        "secrets.audit" | "secrets.revoke" if secrets::management_selector(&params["scope"]) => {
+            rollout.require()
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// A frame's dispatcher and the clock shared by its queue and app-lock phases.
@@ -48,6 +51,7 @@ fn guard_management_request(method: &str, params: &Value) -> Result<(), ApiError
 pub struct FrameHandler {
     pub(crate) clock: Arc<FrameClock>,
     dispatch: Arc<Dispatch>,
+    secret_management: secrets::ManagementRollout,
     session_end: Arc<dyn Fn(&str) + Send + Sync>,
     snapshot: Option<Arc<dyn Fn(Frame) -> Value + Send + Sync>>,
     greeting: Option<Arc<GreetingRead>>,
@@ -165,6 +169,7 @@ impl FrameHandler {
         Self {
             clock,
             dispatch: Arc::new(dispatch),
+            secret_management: Default::default(),
             session_end: Arc::new(|_| {}),
             sql: None,
             observations: None,
@@ -181,6 +186,11 @@ impl FrameHandler {
             #[cfg(test)]
             sql_observer: None,
         }
+    }
+
+    pub(crate) fn with_secret_management(mut self, rollout: secrets::ManagementRollout) -> Self {
+        self.secret_management = rollout;
+        self
     }
 
     #[cfg(test)]
@@ -791,7 +801,11 @@ impl Dispatcher {
         if !sender.method_is_live(method) {
             return;
         }
-        if let Err(error) = guard_management_request(method, &frame.payload["params"]) {
+        if let Err(error) = guard_management_request(
+            self.handler.secret_management,
+            method,
+            &frame.payload["params"],
+        ) {
             sender.push_reply(error.into_reply(frame.payload["id"].clone()));
             return;
         }

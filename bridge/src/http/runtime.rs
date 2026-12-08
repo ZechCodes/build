@@ -1054,10 +1054,14 @@ fn error_body(code: &'static str) -> serde_json::Value {
 }
 
 #[cfg(test)]
+pub(crate) use tests::secret_qualification::HttpQualification;
+
+#[cfg(test)]
 mod tests {
     mod discovery;
     mod project_unread;
     mod secret_edit;
+    pub(super) mod secret_qualification;
     mod subscriptions;
     mod task_secret_guard;
 

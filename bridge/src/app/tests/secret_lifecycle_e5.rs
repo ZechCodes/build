@@ -23,9 +23,10 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 mod hooks;
+mod qualification;
 mod runtime;
 
-const DEVICE: &str = "synthetic-e5-device";
+const DEVICE: &str = crate::carrier::testing::DEVICE_ID;
 const ORIGINAL: &[u8] = b"synthetic e5 original";
 const EDITED: &[u8] = b" \tsynthetic e5 edited\n\x01end ";
 const WAIT: Duration = Duration::from_secs(8);

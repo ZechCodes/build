@@ -89,7 +89,7 @@ A same-scope edit advances the revision on the existing logical ID. A scope
 move retires that ID and activates a new one with its own release authority.
 Private release checks the committed selection and revision before recording
 the audit, so a reset or membership change still applies to the currently
-authorized recipient. See the [settings management wire](secret-wire.md#settings-management-registration-3480).
+authorized recipient. See the [settings management wire](secret-wire.md#settings-management), released in 3.49.0.
 
 ## Runtime command
 

@@ -108,7 +108,7 @@ ever pruned.
 A scope move commits the old ID's tombstone and a new ID's selection in the
 same transaction. A later retirement selects the current grant by its
 effective scope. The historical origin remains metadata for the authorized
-inventory and audit views. See the [settings management wire](secret-wire.md#settings-management-registration-3480).
+inventory and audit views. See the [settings management wire](secret-wire.md#settings-management), released in 3.49.0.
 
 Revoke commits a durable tombstone before attempting unlink. Startup and
 periodic cleanup run without the app lock and remove orphaned, revoked,

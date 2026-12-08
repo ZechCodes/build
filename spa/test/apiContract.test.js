@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.48.0");
+    expect(versions.current).toBe("3.49.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -45,16 +45,17 @@ describe("the v1 adapter against fixtures/api/v1", () => {
     expect(v1.parseResult("sync.snapshot", example.result)).toEqual(example.result);
   });
 
-  it("dates the management verbs while withholding management support", () => {
+  it("advertises management in 3.49 after registering the verbs in 3.48", () => {
     const greeting = methodFixtures.find(({ body }) => body.method === "session.hello").body;
-    expect(greeting.result.api_version).toBe("3.48.0");
+    expect(greeting.result.capabilities).toContain("secrets.management");
+    expect(greeting.result.api_version).toBe("3.49.0");
+    expect(greeting.secret_management).toEqual({ since: "3.49.0", capabilities: ["secrets.management"] });
     for (const method of ["secrets.inventory", "secrets.edit"]) {
       expect(greeting.result.capabilities).toContain(method);
       expect(greeting.result.ack_confirm_methods).not.toContain(method);
       expect(methodFixtures.find(({ body }) => body.method === method)?.body.since).toBe("3.48.0");
     }
-    expect(greeting.result.capabilities).not.toContain("secrets.management");
-    expect(v1.capabilitiesOf(greeting.result).secrets.management).toBe(false);
+    expect(v1.capabilitiesOf(greeting.result).secrets.management).toBe(true);
   });
 
   it("announces terminal WebSocket implementation support independently of the wire minor", () => {

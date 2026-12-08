@@ -16,8 +16,9 @@ impl AppState {
     }
 
     #[cfg(test)]
-    pub(crate) fn enable_secret_management_for_test(&mut self) {
-        self.secret_management = crate::api::v1::secrets::ManagementRollout::enabled_for_test();
+    pub(crate) fn set_secret_management_for_test(&mut self, enabled: bool) {
+        self.secret_management =
+            crate::api::v1::secrets::ManagementRollout::override_for_test(enabled);
     }
 
     pub(crate) fn require_secret_management(&self) -> Result<(), ApiError> {

@@ -87,7 +87,8 @@ use std::collections::BTreeSet;
 /// 3.46.0 releases task secret attachments for device users and agents (#1290).
 /// 3.47.0 reports the parent turn separately from background activity (#1418).
 /// 3.48.0 registers secret management verbs ahead of feature rollout (#1338).
-pub const API_VERSION: &str = "3.48.0";
+/// 3.49.0 releases project and agent secret management (#1339).
+pub const API_VERSION: &str = "3.49.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -116,6 +117,7 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    SECRETS_MANAGEMENT_CAPABILITY, // Since 3.49.0: settings inventory and edits (#1339).
     crate::mcp::TASK_SECRET_ATTACHMENTS, // Since 3.46.0: task secret attachment writes (#1290).
     "tasks.relationshipProgress", // Since 3.44.0: sub-task, dependent and prerequisite progress (#1309).
     TASKS_SUBTASKS_CAPABILITY,    // Since 3.43.0: sub-task placement (#1217).
@@ -224,6 +226,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "workspaces.reclaimBranches",
 ];
 
+pub(crate) const SECRETS_MANAGEMENT_CAPABILITY: &str = "secrets.management";
 /// Environment grants and their SPA consumer ship together in wire 3.40.0.
 pub const SECRETS_ENVIRONMENT_SCOPE_CAPABILITY: &str = "secrets.environmentScope";
 /// Since 3.43.0: `later` and `parent_task_id` on tasks.create/update (#1217).
@@ -241,7 +244,11 @@ pub const UNADVERTISED_CAPABILITIES: &[&str] = &[];
 pub fn capabilities(qa_agent: bool) -> Vec<&'static str> {
     let mut names: BTreeSet<&'static str> = v1::methods().iter().map(|(name, _)| *name).collect();
     names.extend(LEGACY_METHODS.iter().copied());
-    names.extend(FEATURE_CAPABILITIES.iter().copied());
+    names.extend(
+        FEATURE_CAPABILITIES.iter().copied().filter(|name| {
+            *name != SECRETS_MANAGEMENT_CAPABILITY || v1::secrets::MANAGEMENT_ENABLED
+        }),
+    );
     if qa_agent {
         names.extend(QA_METHODS.iter().copied());
     }

@@ -203,9 +203,7 @@ impl Fixture {
         let witness = Arc::new(Witness::default());
         {
             let mut app = app.lock().unwrap();
-            if enabled {
-                app.enable_secret_management_for_test();
-            }
+            app.set_secret_management_for_test(enabled);
             app.register_test_secret_edit(EditAdmission {
                 opener: witness.clone(),
                 writer: Some(witness.clone()),

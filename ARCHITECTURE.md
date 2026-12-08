@@ -1087,15 +1087,16 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.48.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.48.0 registers `secrets.inventory`, `secrets.edit` and the tagged
-  management selectors on `secrets.audit` and `secrets.revoke` (#1338).
-  Inventory uses the SQL read lane. Edit apply and receipt recovery use the
-  writer and carry their operation ID in the typed request. HTTP announces
-  `secrets_inventory` and `secrets_edit` as optional opening resources.
-  Both carriers refuse management work until #1339 opens the compiled
-  guard and advertises `secrets.management`. Legacy secret operations keep
-  their existing selectors. See [secret wire](docs/secret-wire.md#settings-management-registration-3480).
+  `3.49.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.49.0 enables `secrets.management` on HTTP and WebRTC (#1339).
+  3.48.0 registered `secrets.inventory`, `secrets.edit` and the tagged
+  management selectors on `secrets.audit` and `secrets.revoke` behind the
+  closed rollout guard (#1338). Inventory uses the SQL read lane. Edit apply
+  and receipt recovery use the writer with a typed operation ID. HTTP offers
+  `secrets_inventory` and `secrets_edit` as optional opening resources
+  and returns the greeting at open. WebRTC management mutations wait for
+  `session.hello` on the current opening. Legacy secret operations keep
+  their existing selectors. See [secret wire](docs/secret-wire.md#settings-management).
   3.47.0 advertises `agents.turnOpen`. The digest's optional `turn_open` tells
   whether the agent's parent turn is open, independently of background work
   and interrupt support. Terminal carriers retain their existing work estimate.

@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.48.0",
+    "api_version": "3.49.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -159,6 +159,7 @@
       "secrets.environmentScope",
       "secrets.inventory",
       "secrets.list",
+      "secrets.management",
       "secrets.metadataEvents",
       "secrets.revoke",
       "secrets.sealedUpload",
@@ -461,6 +462,12 @@
     "capabilities": [
       "secrets.edit",
       "secrets.inventory"
+    ]
+  },
+  "secret_management": {
+    "since": "3.49.0",
+    "capabilities": [
+      "secrets.management"
     ]
   }
 }

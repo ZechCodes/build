@@ -30,6 +30,7 @@ pub struct Opening(Arc<OpeningState>);
 struct OpeningState {
     is_open: AtomicBool,
     client_hint: OnceLock<uuid::Uuid>,
+    greeted: AtomicBool,
     ordinal: u64,
     diagnostic_key: std::collections::hash_map::RandomState,
     closed: Notify,
@@ -43,6 +44,7 @@ impl Opening {
         Self(Arc::new(OpeningState {
             is_open: AtomicBool::new(true),
             client_hint: OnceLock::new(),
+            greeted: AtomicBool::new(false),
             ordinal: OPENED.fetch_add(1, Ordering::Relaxed),
             diagnostic_key: std::collections::hash_map::RandomState::new(),
             closed: Notify::new(),
@@ -107,6 +109,12 @@ impl Opening {
     }
     pub(crate) fn client_hint(&self) -> Option<uuid::Uuid> {
         self.0.client_hint.get().copied()
+    }
+    pub(crate) fn mark_greeted(&self) {
+        self.0.greeted.store(true, Ordering::Release);
+    }
+    pub(crate) fn has_greeted(&self) -> bool {
+        self.0.greeted.load(Ordering::Acquire)
     }
     pub(crate) fn opened_after(&self, other: &Self) -> bool {
         self.0.ordinal > other.0.ordinal

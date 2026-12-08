@@ -235,28 +235,33 @@ pub(crate) fn management_selector<'de>(scope: impl serde::Deserializer<'de>) -> 
     ManagementSelector::deserialize(scope).is_ok()
 }
 
+// Use the same compiled switch for dispatch and the published capability.
+pub(crate) const MANAGEMENT_ENABLED: bool = true;
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ManagementRollout {
     #[cfg(test)]
-    enabled_for_test: bool,
+    override_for_test: Option<bool>,
 }
 
 impl ManagementRollout {
     #[cfg(test)]
-    pub(crate) fn enabled_for_test() -> Self {
+    pub(crate) fn override_for_test(enabled: bool) -> Self {
         Self {
-            enabled_for_test: true,
+            override_for_test: Some(enabled),
         }
     }
 
-    pub(crate) fn require(self) -> Result<(), ApiError> {
-        // Q opens this compiled guard together with capability advertisement.
-        const ENABLED: bool = false;
+    pub(crate) fn is_enabled(self) -> bool {
         #[cfg(test)]
-        if self.enabled_for_test {
-            return Ok(());
+        if let Some(enabled) = self.override_for_test {
+            return enabled;
         }
-        if ENABLED {
+        MANAGEMENT_ENABLED
+    }
+
+    pub(crate) fn require(self) -> Result<(), ApiError> {
+        if self.is_enabled() {
             Ok(())
         } else {
             Err(ApiError::UnsupportedFeature {

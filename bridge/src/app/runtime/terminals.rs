@@ -184,6 +184,7 @@ pub(in crate::app) fn session_hello(
         sender.session_id(),
         DeclaredClient::from_hello_params(params),
     );
+    sender.opening().mark_greeted();
     Ok(greeting)
 }
 
@@ -192,6 +193,14 @@ impl AppState {
     pub(crate) fn session_greeting(&self, bridge_epoch: &str) -> Value {
         let changes = self.changes();
         let capabilities = crate::api::capabilities(self.qa_agent);
+        #[cfg(test)]
+        let capabilities: Vec<_> = capabilities
+            .into_iter()
+            .filter(|name| {
+                *name != crate::api::SECRETS_MANAGEMENT_CAPABILITY
+                    || self.secret_management.is_enabled()
+            })
+            .collect();
         let advertised = |name: &&str| crate::changes::event_is_advertised(name, &capabilities);
         let events: Vec<_> = ANNOUNCED_EVENTS.into_iter().filter(advertised).collect();
         let kinds: Vec<_> = Kind::ALL

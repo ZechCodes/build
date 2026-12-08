@@ -240,7 +240,7 @@ fn git(root: &std::path::Path, args: &[&str]) -> Vec<u8> {
     output.stdout
 }
 
-fn assert_git_excludes(root: &std::path::Path, needle: &[u8]) {
+pub(in crate::app::tests) fn assert_git_excludes(root: &std::path::Path, needle: &[u8]) {
     for args in [
         &["log", "-p", "--all", "--no-ext-diff", "--binary"][..],
         &["cat-file", "--batch-all-objects", "--batch"][..],
@@ -270,7 +270,7 @@ fn assert_pushes_exclude(pushes: &[Value], needle: &[u8]) {
     }
 }
 
-fn assert_tree_excludes(root: &std::path::Path, needle: &[u8]) {
+pub(in crate::app::tests) fn assert_tree_excludes(root: &std::path::Path, needle: &[u8]) {
     for entry in std::fs::read_dir(root).unwrap() {
         let entry = entry.unwrap();
         let file_type = entry.file_type().unwrap();

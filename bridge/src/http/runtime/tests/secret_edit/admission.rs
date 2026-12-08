@@ -301,7 +301,7 @@ async fn secret_edit_is_registered_without_rollout_capability_on_http_opening() 
     let (status, reply) = reply_body(opened).await;
     assert_eq!(status, StatusCode::CREATED, "{reply}");
     let greeting = &reply["greeting"];
-    assert_eq!(greeting["api_version"], "3.48.0");
+    assert_eq!(greeting["api_version"], crate::api::API_VERSION);
     let capabilities = greeting["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!(METHOD)));
     assert!(capabilities.contains(&json!("secrets.inventory")));

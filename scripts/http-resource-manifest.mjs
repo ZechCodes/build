@@ -10,7 +10,7 @@ const read = (path) => readFileSync(resolve(root, path), "utf8");
 const json = (path) => JSON.parse(read(path));
 const bytes = (n) => 4 * Math.ceil(n / 3) + 65536;
 const overrides = new Map([
-  ["secrets.create", 65536], ["tasks.secretDetail", 8192],
+  ["secrets.create", 65536], ["secrets.edit", 65536], ["secrets.inventory", 8192], ["tasks.secretDetail", 8192],
   ["tasks.attach", bytes(5 * 1048576)], ["thread.attach", bytes(5 * 1048576)],
   ["fs.uploadChunk", bytes(4 * 1048576)], ["fs.write", bytes(1048576)],
 ]);
@@ -36,6 +36,17 @@ const legacySources = {
   "session.hello": "bridge/src/app/runtime/terminals.rs",
   "term.list": "bridge/src/app/runtime/terminals.rs",
 };
+const fixturePath = (method) => `fixtures/api/v1/${method}.json`;
+const fixtures = new Map();
+function routeFixture(method) {
+  if (!fixtures.has(method)) {
+    try { fixtures.set(method, json(fixturePath(method))); } catch (error) {
+      if (declarations.has(method)) throw error;
+      fixtures.set(method, undefined);
+    }
+  }
+  return fixtures.get(method);
+}
 const operations = read("bridge/src/http/routes/resources.tsv").split("\n")
   .filter((line) => line && !line.startsWith("#"))
   .map((line) => {
@@ -43,12 +54,14 @@ const operations = read("bridge/src/http/routes/resources.tsv").split("\n")
     if (!path || extra || !["GET", "POST", "PUT", "PATCH", "DELETE"].includes(verb)) throw new Error(`Invalid route: ${line}`);
     const contract = declarations.get(method) || { source: legacySources[method], params: "legacy normalized by execution::Invocation", result: "legacy wire result" };
     if (!contract.source) throw new Error(`No registry declaration for ${method}`);
+    const examples = routeFixture(method)?.http_examples;
     const pathParams = [...path.matchAll(/\{(\w+)\}/g)].map((match) => match[1]);
     return {
       method, operationId: method.replaceAll(".", "_"), verb, path, pathParams,
       queryParams: [], body: "remaining", scope: "existing typed method authorization and source selectors",
       requestMaxBytes: overrides.get(method) || 1048576, responseMaxBytes: 8388608,
-      requires_events: eventMethods.has(method), contract,
+      requires_events: eventMethods.has(method),
+      contract: examples ? { ...contract, fixture: fixturePath(method), examples } : contract,
     };
   }).sort((a, b) => a.method.localeCompare(b.method, "en"));
 for (const key of ["method", "operationId"]) {
@@ -84,28 +97,39 @@ function paramsExample(op, fixture) {
   for (const key of op.pathParams) delete params[key];
   return params;
 }
+function routeExamples(op, fixture) {
+  const wire = [["wire", fixture]];
+  const variants = (op.contract.examples || []).map((name) => {
+    const example = fixture.examples?.find((entry) => entry.name === name);
+    if (!example?.params || !example.result) throw new Error(`Missing typed HTTP example ${op.method}: ${name}`);
+    return [name, example];
+  });
+  const cases = [...wire, ...variants];
+  return {
+    request: variants.length
+      ? { examples: Object.fromEntries(cases.map(([name, entry]) => [name, { value: paramsExample(op, entry) }])) }
+      : { example: paramsExample(op, fixture) },
+    response: Object.fromEntries(cases.map(([name, entry]) => [name, { value: { id: "example", ok: true, result: entry.result } }])),
+  };
+}
 function routeSpec(op) {
-  const fixturePath = `fixtures/api/v1/${op.method}.json`;
-  let fixture;
-  try { fixture = json(fixturePath); } catch (error) {
-    if (declarations.has(op.method)) throw error;
-  }
+  const fixture = routeFixture(op.method);
+  const examples = fixture && routeExamples(op, fixture);
   const parameters = op.pathParams.map((name) => ({ name, in: "path", required: true, schema: {type: "string", minLength: 1}, description: "Existing opaque selector; encoded as exactly one path segment." }));
   for (const key of Object.keys(headers)) {
     parameters.push({$ref:`#/components/parameters/${key}${key === "subscription" && op.requires_events ? "Required" : ""}`});
   }
-  const examples = fixture ? { wire: {value: {id: "example", ok: true, result: fixture.result}} } : undefined;
-  const responses = { "200": {description: "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.", content:{"application/json":{schema:{$ref:"#/components/schemas/Reply"}, ...(examples ? {examples} : {})}}} };
+  const responses = { "200": {description: "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.", content:{"application/json":{schema:{$ref:"#/components/schemas/Reply"}, ...(examples ? {examples: examples.response} : {})}}} };
   for (const [status, description] of Object.entries({400:"Malformed request or invalid params",401:"Authentication failed",403:"Scope forbidden",404:"Resource not found",405:"Method not allowed",409:"Conflict, stale scope or stream_required/stream_replaced",413:"Request body exceeds this operation's byte cap",426:"Unsupported API version",429:"Adapter quota exceeded",500:"Internal failure",503:"Authority or execution unavailable"})) {
     responses[status] = {$ref:`#/components/responses/Http${status}`};
   }
   return {
     operationId: op.operationId, security: [{deviceBearer:[]}], parameters,
     description: `Maps only to ${op.method}. Remaining JSON fields retain their existing semantics. ${declarations.has(op.method) ? "Registered v1 parameters, including unknown fields, are validated by the existing typed registry." : "Legacy normalization preserves unknown fields and existing default/optional semantics; #908 owns the shared execution extraction and object-shape checks. Domain checks remain with the existing handler; full typed normalization is not claimed."} ${limitation}`,
-    "x-build-method": op.method, "x-build-contract": {...op.contract, ...(fixture ? {fixture: fixturePath} : {})},
+    "x-build-method": op.method, "x-build-contract": {...op.contract, ...(fixture ? {fixture: fixturePath(op.method)} : {})},
     "x-build-request-max-bytes":op.requestMaxBytes, "x-build-response-max-bytes":op.responseMaxBytes,
     "x-build-requires-events":op.requires_events,
-    ...(op.verb !== "GET" ? {requestBody:{required:true, content:{"application/json":{schema:{type:"object",additionalProperties:true,"x-build-schema-complete":false}, ...(fixture ? {example:paramsExample(op,fixture)} : {})}}}} : {}),
+    ...(op.verb !== "GET" ? {requestBody:{required:true, content:{"application/json":{schema:{type:"object",additionalProperties:true,"x-build-schema-complete":false}, ...examples?.request}}}} : {}),
     responses,
   };
 }

@@ -14843,7 +14843,11 @@
           "source": "bridge/src/api/v1/secrets.rs",
           "params": "AuditRequest",
           "result": "AuditPage",
-          "fixture": "fixtures/api/v1/secrets.audit.json"
+          "fixture": "fixtures/api/v1/secrets.audit.json",
+          "examples": [
+            "historical_agent",
+            "settings_move"
+          ]
         },
         "x-build-request-max-bytes": 1048576,
         "x-build-response-max-bytes": 8388608,
@@ -14857,18 +14861,42 @@
                 "additionalProperties": true,
                 "x-build-schema-complete": false
               },
-              "example": {
-                "scope": {
-                  "project_id": "project-synthetic",
-                  "stage": {
-                    "owner_id": "workspace-synthetic",
-                    "conversation_id": "agent-synthetic",
-                    "generation": "thread-synthetic",
-                    "draft_id": null
+              "examples": {
+                "wire": {
+                  "value": {
+                    "scope": {
+                      "project_id": "project-synthetic",
+                      "stage": {
+                        "owner_id": "workspace-synthetic",
+                        "conversation_id": "agent-synthetic",
+                        "generation": "thread-synthetic",
+                        "draft_id": null
+                      }
+                    },
+                    "after": 0,
+                    "limit": 100
                   }
                 },
-                "after": 0,
-                "limit": 100
+                "historical_agent": {
+                  "value": {
+                    "scope": {
+                      "kind": "agent",
+                      "project_id": "project-synthetic"
+                    },
+                    "after": null,
+                    "limit": 20
+                  }
+                },
+                "settings_move": {
+                  "value": {
+                    "scope": {
+                      "kind": "environment",
+                      "environment_id": "environment-synthetic"
+                    },
+                    "after": null,
+                    "limit": 20
+                  }
+                }
               }
             }
           }
@@ -14903,6 +14931,58 @@
                             "attempt_count": 1,
                             "last_occurred_at": 1800000000,
                             "outcome": "released"
+                          }
+                        ],
+                        "server_now": 1800000000,
+                        "next": null
+                      }
+                    }
+                  },
+                  "historical_agent": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "events": [
+                          {
+                            "sequence": 1,
+                            "secret_id": "sec_22222222-2222-4222-8222-222222222222",
+                            "actor_kind": "device_user",
+                            "actor_id": "device_user",
+                            "occurred_at": 1800000000,
+                            "attempt_count": 1,
+                            "last_occurred_at": 1800000000,
+                            "outcome": "secret_revoked"
+                          }
+                        ],
+                        "server_now": 1800000000,
+                        "next": null
+                      }
+                    }
+                  },
+                  "settings_move": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "events": [
+                          {
+                            "sequence": 1,
+                            "secret_id": "sec_eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                            "actor_kind": "device_user",
+                            "actor_id": "device_user",
+                            "occurred_at": 1800000000,
+                            "attempt_count": 1,
+                            "last_occurred_at": 1800000000,
+                            "outcome": "move_activated",
+                            "edit": {
+                              "previous_revision": null,
+                              "revision": 1,
+                              "value_changed": false,
+                              "expiry_changed": false,
+                              "previous_expires_at": null,
+                              "expires_at": null
+                            }
                           }
                         ],
                         "server_now": 1800000000,
@@ -15053,6 +15133,465 @@
                         "revoked_at": null,
                         "revision": 1,
                         "status": "staged"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/secrets/{secret_id}/edits": {
+      "post": {
+        "operationId": "secrets_edit",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "secret_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to secrets.edit. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "secrets.edit",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/secrets.rs",
+          "params": "EditRequest",
+          "result": "EditReply",
+          "fixture": "fixtures/api/v1/secrets.edit.json",
+          "examples": [
+            "edit_receipt_abandoned",
+            "edit_receipt_accepted",
+            "edit_receipt_outcome_unavailable"
+          ]
+        },
+        "x-build-request-max-bytes": 65536,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "examples": {
+                "wire": {
+                  "value": {
+                    "mode": "apply",
+                    "device_id": "device-synthetic",
+                    "actor": "device_user",
+                    "source": {
+                      "scope": "project",
+                      "project_id": "project-synthetic"
+                    },
+                    "expected_revision": 1,
+                    "operation_id": "33333333-3333-4333-8333-333333333333",
+                    "value_mode": "keep",
+                    "expiry": {
+                      "mode": "none"
+                    },
+                    "destination": {
+                      "mode": "keep"
+                    }
+                  }
+                },
+                "edit_receipt_abandoned": {
+                  "value": {
+                    "mode": "edit_receipt",
+                    "source": {
+                      "scope": "project",
+                      "project_id": "project-synthetic"
+                    },
+                    "expected_revision": 1,
+                    "operation_id": "33333333-3333-4333-8333-333333333333"
+                  }
+                },
+                "edit_receipt_accepted": {
+                  "value": {
+                    "mode": "edit_receipt",
+                    "source": {
+                      "scope": "project",
+                      "project_id": "project-synthetic"
+                    },
+                    "expected_revision": 1,
+                    "operation_id": "33333333-3333-4333-8333-333333333333"
+                  }
+                },
+                "edit_receipt_outcome_unavailable": {
+                  "value": {
+                    "mode": "edit_receipt",
+                    "source": {
+                      "scope": "project",
+                      "project_id": "project-synthetic"
+                    },
+                    "expected_revision": 1,
+                    "operation_id": "33333333-3333-4333-8333-333333333333"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "status": "accepted",
+                        "revision": 2,
+                        "expires_at": null
+                      }
+                    }
+                  },
+                  "edit_receipt_abandoned": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "status": "abandoned",
+                        "revision": 2
+                      }
+                    }
+                  },
+                  "edit_receipt_accepted": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "status": "accepted",
+                        "revision": 2,
+                        "expires_at": null,
+                        "successor": {
+                          "secret_id": "sec_eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                          "revision": 1,
+                          "expires_at": null
+                        }
+                      }
+                    }
+                  },
+                  "edit_receipt_outcome_unavailable": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "status": "outcome_unavailable",
+                        "revision": 3
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/secrets/inventory-queries": {
+      "post": {
+        "operationId": "secrets_inventory",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to secrets.inventory. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "secrets.inventory",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/secrets.rs",
+          "params": "InventoryQuery",
+          "result": "InventoryPage",
+          "fixture": "fixtures/api/v1/secrets.inventory.json",
+          "examples": [
+            "agent",
+            "environment"
+          ]
+        },
+        "x-build-request-max-bytes": 8192,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "examples": {
+                "wire": {
+                  "value": {
+                    "mode": "project",
+                    "project_id": "project-synthetic",
+                    "include_task_attachments": false
+                  }
+                },
+                "agent": {
+                  "value": {
+                    "mode": "agent",
+                    "project_id": "project-synthetic",
+                    "owner_id": "workspace-synthetic",
+                    "agent_id": "agent-synthetic",
+                    "conversation_id": "conversation-synthetic",
+                    "generation": "generation-synthetic",
+                    "include_task_attachments": false,
+                    "include_environment": false
+                  }
+                },
+                "environment": {
+                  "value": {
+                    "mode": "environment",
+                    "environment_id": "environment-synthetic"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "secrets": [
+                          {
+                            "secret_id": "sec_22222222-2222-4222-8222-222222222222",
+                            "name": "SYNTHETIC_LABEL",
+                            "grant": "project",
+                            "origin": {
+                              "kind": "thread",
+                              "conversation_id": "conversation-synthetic"
+                            },
+                            "expires_at": null,
+                            "status": "available",
+                            "revision": 1,
+                            "source": {
+                              "kind": "project",
+                              "project_id": "project-synthetic"
+                            }
+                          }
+                        ],
+                        "coverage": {
+                          "mode": "project",
+                          "project_id": "project-synthetic",
+                          "include_task_attachments": false
+                        },
+                        "basis": "synthetic-page-basis",
+                        "server_now": 1800000000,
+                        "next": null
+                      }
+                    }
+                  },
+                  "agent": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "secrets": [
+                          {
+                            "secret_id": "sec_22222222-2222-4222-8222-222222222222",
+                            "name": "SYNTHETIC_LABEL",
+                            "grant": "agent",
+                            "origin": {
+                              "kind": "thread",
+                              "conversation_id": "conversation-synthetic"
+                            },
+                            "expires_at": null,
+                            "status": "available",
+                            "revision": 1,
+                            "source": {
+                              "kind": "agent",
+                              "project_id": "project-synthetic"
+                            },
+                            "recipient": {
+                              "owner_id": "workspace-synthetic",
+                              "agent_id": "agent-synthetic",
+                              "conversation_id": "conversation-synthetic",
+                              "generation": "generation-synthetic"
+                            }
+                          }
+                        ],
+                        "coverage": {
+                          "mode": "agent",
+                          "project_id": "project-synthetic",
+                          "owner_id": "workspace-synthetic",
+                          "agent_id": "agent-synthetic",
+                          "conversation_id": "conversation-synthetic",
+                          "generation": "generation-synthetic",
+                          "include_task_attachments": false,
+                          "include_environment": false
+                        },
+                        "basis": "synthetic-page-basis",
+                        "server_now": 1800000000,
+                        "next": null
+                      }
+                    }
+                  },
+                  "environment": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "secrets": [
+                          {
+                            "secret_id": "sec_eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                            "name": "SYNTHETIC_LABEL",
+                            "grant": "environment",
+                            "origin": {
+                              "kind": "scope_move"
+                            },
+                            "expires_at": null,
+                            "status": "available",
+                            "revision": 1,
+                            "source": {
+                              "kind": "environment",
+                              "environment_id": "environment-synthetic"
+                            }
+                          }
+                        ],
+                        "coverage": {
+                          "mode": "environment",
+                          "environment_id": "environment-synthetic"
+                        },
+                        "basis": "synthetic-page-basis",
+                        "server_now": 1800000000,
+                        "next": null
                       }
                     }
                   }
@@ -15291,7 +15830,11 @@
           "source": "bridge/src/api/v1/secrets.rs",
           "params": "RevokeRequest",
           "result": "RevokeReply",
-          "fixture": "fixtures/api/v1/secrets.revoke.json"
+          "fixture": "fixtures/api/v1/secrets.revoke.json",
+          "examples": [
+            "historical_agent",
+            "settings_move"
+          ]
         },
         "x-build-request-max-bytes": 1048576,
         "x-build-response-max-bytes": 8388608,
@@ -15305,17 +15848,39 @@
                 "additionalProperties": true,
                 "x-build-schema-complete": false
               },
-              "example": {
-                "scope": {
-                  "project_id": "project-synthetic",
-                  "stage": {
-                    "owner_id": "workspace-synthetic",
-                    "conversation_id": "agent-synthetic",
-                    "generation": "thread-synthetic",
-                    "draft_id": null
+              "examples": {
+                "wire": {
+                  "value": {
+                    "scope": {
+                      "project_id": "project-synthetic",
+                      "stage": {
+                        "owner_id": "workspace-synthetic",
+                        "conversation_id": "agent-synthetic",
+                        "generation": "thread-synthetic",
+                        "draft_id": null
+                      }
+                    },
+                    "operation_id": "33333333-3333-4333-8333-333333333333"
                   }
                 },
-                "operation_id": "33333333-3333-4333-8333-333333333333"
+                "historical_agent": {
+                  "value": {
+                    "scope": {
+                      "kind": "agent",
+                      "project_id": "project-synthetic"
+                    },
+                    "operation_id": "33333333-3333-4333-8333-333333333333"
+                  }
+                },
+                "settings_move": {
+                  "value": {
+                    "scope": {
+                      "kind": "environment",
+                      "environment_id": "environment-synthetic"
+                    },
+                    "operation_id": "33333333-3333-4333-8333-333333333333"
+                  }
+                }
               }
             }
           }
@@ -15354,6 +15919,61 @@
                         "revoked_at": 1800000010,
                         "revision": 2,
                         "status": "revoked"
+                      }
+                    }
+                  },
+                  "historical_agent": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "secret": {
+                          "secret_id": "sec_22222222-2222-4222-8222-222222222222",
+                          "name": "SYNTHETIC_LABEL",
+                          "grant": "agent",
+                          "origin": {
+                            "kind": "thread",
+                            "conversation_id": "conversation-synthetic"
+                          },
+                          "expires_at": null,
+                          "status": "revoked",
+                          "revision": 2,
+                          "source": {
+                            "kind": "agent",
+                            "project_id": "project-synthetic"
+                          },
+                          "recipient": {
+                            "owner_id": "workspace-synthetic",
+                            "agent_id": "agent-synthetic",
+                            "conversation_id": "conversation-synthetic",
+                            "generation": "generation-synthetic"
+                          }
+                        },
+                        "revoked_at": 1800000000
+                      }
+                    }
+                  },
+                  "settings_move": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "secret": {
+                          "secret_id": "sec_eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                          "name": "SYNTHETIC_LABEL",
+                          "grant": "environment",
+                          "origin": {
+                            "kind": "scope_move"
+                          },
+                          "expires_at": null,
+                          "status": "revoked",
+                          "revision": 2,
+                          "source": {
+                            "kind": "environment",
+                            "environment_id": "environment-synthetic"
+                          }
+                        },
+                        "revoked_at": 1800000000
                       }
                     }
                   }
@@ -15463,7 +16083,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.47.0",
+                        "api_version": "3.48.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -15615,7 +16235,9 @@
                           "secrets.attachments",
                           "secrets.audit",
                           "secrets.create",
+                          "secrets.edit",
                           "secrets.environmentScope",
+                          "secrets.inventory",
                           "secrets.list",
                           "secrets.metadataEvents",
                           "secrets.revoke",

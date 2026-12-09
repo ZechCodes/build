@@ -10,6 +10,7 @@ import { columnName } from "./trackerModel.js";
 import { taskActivityGroup, taskHasReadiness, taskIsHeld, taskReadinessGroups, tasksByPriority } from "./trackerTaskReadiness.js";
 import { isFinished } from "./trackerAgentTasks.js";
 import { parentIdOf, subtaskProgress } from "./trackerSubtaskProgress.js";
+import { subtaskAsk } from "./taskSubtaskAskModel.js";
 import { taskUnreadCount } from "./taskUnread.js";
 import { markdownHtml } from "./markdown.js";
 import { splitDeviceKey } from "./deviceKey.js";
@@ -253,29 +254,30 @@ function bestOpenChild(children, attentionById) {
   return best;
 }
 
-function rollupRow(task, children, selectedIds, attentionById, unreadOf) {
+function rollupRow(task, children, { selectedIds, attentionById, unreadOf, detailById, askOptions }) {
   const selectedChildren = children.filter((child) => selectedIds.has(child.id));
-  const childAttention = selectedChildren.flatMap((child) => {
+  const unreadSources = [task, ...selectedChildren].map((source) => ({ task: source, total: unreadOf(source) }));
+  const childAttention = unreadSources.slice(1).flatMap(({ task: child, total }) => {
     const { reasons } = attentionById.get(child.id);
-    return reasons.length ? [{ task: child, labels: reasons.map(attentionReasonLabel) }] : [];
+    return reasons.length ? [{ ...subtaskAsk(child, reasons, detailById.get(child.id), askOptions), unread: total }] : [];
   });
   // A filter controls the activity used for placement. Cached, open work
   // outside it still keeps the parent visible when no selected child is open.
   const openChild = bestOpenChild(selectedChildren, attentionById) || bestOpenChild(children, attentionById);
-  const unreadSources = [task, ...selectedChildren].map((source) => ({ task: source, total: unreadOf(source) }));
   const unread = unreadSources.reduce((total, source) => total + source.total, 0);
   const laterRoot = task.later === true && !parentIdOf(task);
   return { task, childAttention, openChild, laterRoot, unread, unreadSources, progress: subtaskProgress(task) };
 }
 
-function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewSupport, subtaskSupport, projectTasks = [], unreadOf }) {
+function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewSupport, subtaskSupport, projectTasks = [], unreadOf, reading }) {
   const selected = tasks || [];
   const rollups = subtaskSupport?.listSubtasks === true ? dashboardRollups(selected, projectTasks) : null;
   const attentionTasks = rollups ? [...rollups].flatMap(([task, children]) => [task, ...children]) : selected;
   const { attentionById } = attentionGroups(attentionTasks, { feed, projectKey, detailById, askedOnly, reviewSupport });
   const readUnread = unreadOf || ((task) => taskUnreadCount(task, detailById.get(task.id)));
   const selectedIds = new Set(selected.map((task) => task.id));
-  const rows = rollups ? [...rollups].map(([task, children]) => rollupRow(task, children, selectedIds, attentionById, readUnread))
+  const rollupContext = { selectedIds, attentionById, unreadOf: readUnread, detailById, askOptions: { askedOnly, reviewSupport, reading } };
+  const rows = rollups ? [...rollups].map(([task, children]) => rollupRow(task, children, rollupContext))
     : selected.map((task) => ({ task }));
   return { rows, attentionById };
 }
@@ -358,21 +360,30 @@ export function dashboardSections(tasks, options = {}) {
     feed = null, projectKey = "", detailById = new Map(), nowMs = Date.now(),
     activityByAgent = new Map(), doneCutoffMs = null, sessionStartedMs = null, columns,
   } = options;
-  const { rows, attentionById } = dashboardRows(tasks, { ...options, feed, projectKey, detailById });
   const reading = {
     agentLabels: agentLabels(workspaceAgents(feed, projectKey)),
     projectName: projectName(feed, projectKey),
   };
+  const { rows, attentionById } = dashboardRows(tasks, { ...options, feed, projectKey, detailById, reading });
   const placement = activeAndBacklog(rows, attentionById, reading, activityReader(activityByAgent, projectKey), columns);
   const needsYou = rows.flatMap((row) => {
     const { reasons } = attentionById.get(row.task.id);
-    return reasons.length || row.childAttention?.length ? [{ ...row, reasons, reasonLabels: reasons.map(attentionReasonLabel) }] : [];
+    return reasons.length || row.childAttention?.length ? [needsYouRow(row, reasons)] : [];
   });
   const done = doneEntries(rows, { detailById, nowMs, doneCutoffMs });
   return {
     ...placement, needsYou,
     done, doneGroups: doneGroups(done, { nowMs, sessionStartedMs }),
   };
+}
+
+/** In Needs you, each visible link wears only its own task's unread. */
+function needsYouRow(row, reasons) {
+  const entry = { ...row, reasons, reasonLabels: reasons.map(attentionReasonLabel) };
+  if (!row.unreadSources) return entry;
+  const [parent] = row.unreadSources;
+  const children = row.childAttention.map(({ task, unread }) => ({ task, total: unread }));
+  return { ...entry, unread: parent.total, unreadSources: [parent, ...children] };
 }
 
 function doneEntries(rows, { detailById, nowMs, doneCutoffMs }) {

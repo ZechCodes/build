@@ -284,7 +284,10 @@ parent as a stage, because the PR flow already models it that way
    puts the sub-task in Needs you as today. Its inbox row carries the parent
    (`parent: {id, number, title}`) and draws "#1217 › #1220 …". The parent's
    card and page show "1 question for you" from `subtasks.asks_open`, linking
-   to the child.
+   to the child. On the Dashboard's Needs you tab and the parent page, each
+   child link shows its number, title and reason. A cached unread request
+   contributes its first line or author. Each Needs you link counts the
+   unread activity of the task it opens.
 4. A sub-task filed with `mention_user` also watches the top-level ancestor
    (rule 1), so the ask stays followed after the question is answered.
 
@@ -623,7 +626,12 @@ and `Tasks Spec.md` for what it lands.
     `asks_open` counts. It touches two S6 files: `trackerTaskRender.js` (the
     slot, as the first rail part of the task and review pages) and
     `trackerTaskPage.js` (one mount, `sync` per paint, `dispose`).
-  - The Dashboard's Needs you rows are unchanged.
+  - The Dashboard's Needs you child rows and the parent-page rows use
+    `taskSubtaskAskRender.js` (#1426). Child titles already come from the
+    cached list rows. Visible mentions use ordinary task-detail reads to
+    fill missing or older timelines, and the preview paints from the cache.
+    Unread activity appears on the corresponding task's link in Needs you.
+    Other Dashboard tabs keep the selected-family total.
 
 ### S8 — Bridge: one-time triage of open parentless tasks
 

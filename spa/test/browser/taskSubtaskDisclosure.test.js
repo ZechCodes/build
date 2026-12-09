@@ -15,6 +15,34 @@ const shot = async (locator, name) => {
   await locator.screenshot({ path: join(directory, name) });
 };
 
+it("keeps an ask title to one line in the Dashboard and task rail", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await mountLayout(page, '<main id="asks"></main>', {
+      basePath, styles: `@import url("${basePath}src/styles/tasks.css"); #asks { width:260px; }`,
+    });
+    await loadBrowserModules(page, { render: "src/core/taskSubtaskAskRender.js" }, basePath);
+    await page.evaluate(() => {
+      const { subtaskAskRowsHtml } = window.__layoutModules.render;
+      const rows = subtaskAskRowsHtml([{
+        task: { id: "client-plan", number: 172, title: "Review the Mac iMessage sync client plan and confirm the changes for rollout" },
+        labels: ["Mentioned you"], preview: "Can you approve the rollout order?", unread: 2,
+      }], () => "#client-plan");
+      document.querySelector("#asks").innerHTML =
+        `<div class="task-dashboard-row">${rows}</div><aside class="task-rail">${rows}</aside>`;
+    });
+    const links = page.locator("a[data-subtask-ask]");
+    expect(await links.count()).toBe(2);
+    const layout = await links.locator(".subtask-ask-title").evaluateAll((titles) => titles.map((title) => ({
+      clips: title.scrollWidth > title.clientWidth,
+      wraps: getComputedStyle(title).whiteSpace !== "nowrap",
+      ellipsis: getComputedStyle(title).textOverflow,
+    })));
+    expect(layout).toEqual(Array.from({ length: 2 }, () => ({ clips: true, wraps: false, ellipsis: "ellipsis" })));
+    await shot(page.locator("#asks"), "subtask-ask-title-overflow.png");
+  });
+}, 30_000);
+
 it("opens a parent's sub-tasks in place without moving focus or the other cards", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     const errors = [];

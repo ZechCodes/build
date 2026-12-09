@@ -440,7 +440,11 @@ export function mountTasksPane(host, options) {
       entries: dashboardEntries,
       paint(body, sections, context) {
         paintTaskDashboard(body, sections, context);
-        if (!body.closest("[hidden]")) rememberDashboardUnread(sections[context.dashboardTab]);
+        const visible = !body.closest("[hidden]");
+        if (visible) rememberDashboardUnread(sections[context.dashboardTab]);
+        const asks = visible && context.dashboardTab === DEFAULT_DASHBOARD_TAB
+          ? sections.needsYou.flatMap((row) => row.childAttention || []) : [];
+        details.setDetailDemand(asks.filter((ask) => ask.hasRequest).map((ask) => ask.task.id));
       },
     },
     [LIST_VIEW]: { paint: paintGroupedTaskRows, entries: groupedRows, wire: wireRow },
@@ -451,6 +455,7 @@ export function mountTasksPane(host, options) {
   const paint = () => {
     if (state.disposed) return;
     const shown = drawnView();
+    if (shown !== DASHBOARD_VIEW) details?.setDetailDemand([]);
     later.showing(shown === LATER_VIEW);
     chrome.update({
       view: shown,

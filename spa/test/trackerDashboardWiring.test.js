@@ -14,8 +14,8 @@ import { deviceModelsAddress } from "../src/core/settingsRecords.js";
 import { rememberSubtaskSupport } from "../src/core/taskSubtaskSupport.js";
 import manifest from "../../fixtures/api/http/resource-manifest.json";
 import { fakeSession } from "./deviceSessionFixture.js";
-import { tasksRecord, writeTasksRecord } from "../src/core/trackerCache.js";
-import { columns, task } from "./trackerWireFixture.js";
+import { tasksRecord, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
+import { columns, comment, task } from "./trackerWireFixture.js";
 import { called, holds, painted } from "./waits.js";
 
 let pane;
@@ -130,9 +130,10 @@ it("repaints from cached sub-task support, with parent unread, progress and a di
   expect(tab("needsYou").textContent.trim()).toBe("Needs you1");
   expect(tab("active").textContent.trim()).toBe("Active1");
   expect(tab("backlog").textContent.trim()).toBe("Backlog0");
-  expect(row().querySelector(".task-unread").textContent).toBe("3");
+  expect(row().querySelector(".task-dashboard-link .task-unread")).toBeNull();
   const askLink = [...row().querySelectorAll("a")].find((link) => link.getAttribute("href") === childHref);
-  expect(askLink.textContent).toContain("Sub-task #2 needs you");
+  expect(askLink.querySelector(".subtask-ask-title").textContent).toBe("Review the draft");
+  expect(askLink.querySelector(".task-unread").textContent).toBe("3 unread");
   expect(askLink.parentElement.closest("a")).toBeNull();
 
   tab("active").click();
@@ -148,6 +149,58 @@ it("repaints from cached sub-task support, with parent unread, progress and a di
 
   await rememberSubtaskSupport(deviceId, { tasks: {} });
   await awaitPaint(() => expect(tab("backlog").textContent.trim()).toBe("Backlog2"));
+});
+
+it("accounts for unread activity under a parent with 29 sub-tasks and three asks", async () => {
+  const deviceId = "asks-device";
+  const projectId = "asks-project";
+  const parent = task({ id: "parent", number: 31, title: "Rebuild Do",
+    watched: true, unread_count: 2, subtasks: { required: 29, required_done: 26, asks_open: 3 } });
+  const placement = { parent_task_id: parent.id };
+  const asking = [
+    task({ id: "sync", number: 186, title: "Confirm the Mac sync scope",
+      links: placement, assignee: { kind: "user" }, watched: true, unread_count: 1 }),
+    task({ id: "rollout", number: 178, title: "Choose the Cloudflare rollout",
+      links: placement, assignee: { kind: "user" }, watched: true, unread_count: 2 }),
+    task({ id: "plan", number: 172, title: "Review the client plan",
+      links: placement, assignee: { kind: "user" } }),
+  ];
+  const finished = Array.from({ length: 26 }, (_, index) => task({
+    id: `finished-${index}`, number: 32 + index, status: "done", links: placement,
+    watched: index === 0, unread_count: index === 0 ? 11 : 0,
+  }));
+  await writeTasksRecord(deviceId, projectId, tasksRecord([parent, ...asking, ...finished], columns()));
+  await rememberSubtaskSupport(deviceId, { tasks: { listSubtasks: true } });
+  pane = mountTasksPane(host, {
+    deviceId, projectId, projectKey: projectId, defaultView: "dashboard",
+    callRpc: () => new Promise(() => {}), catalog: () => ({}), feed: () => ({ items: [] }),
+  });
+  const row = () => host.querySelector('[data-task="parent"]');
+  const links = () => [...row()?.querySelectorAll("a[data-subtask-ask]") ?? []];
+  await awaitPaint(() => expect(row()?.querySelectorAll("a")).toHaveLength(4));
+  expect(row().querySelector(".task-progress-count").textContent).toBe("26/29");
+  expect(row().querySelector(".task-dashboard-link .task-unread").textContent).toBe("2 unread");
+  expect(links().map((link) => [
+    link.dataset.subtaskAsk,
+    link.querySelector(".subtask-ask-number").textContent,
+    link.querySelector(".subtask-ask-title").textContent,
+    link.querySelector(".task-unread")?.textContent ?? "",
+  ])).toEqual([
+    ["sync", "#186", "Confirm the Mac sync scope", "1 unread"],
+    ["rollout", "#178", "Choose the Cloudflare rollout", "2 unread"],
+    ["plan", "#172", "Review the client plan", ""],
+  ]);
+  expect(links().map((link) => link.querySelector(".subtask-ask-reason").textContent))
+    .toEqual(asking.map(() => "Assigned to you"));
+  expect(links().every((link) => !link.parentElement.closest("a") && link.href.includes(link.dataset.subtaskAsk))).toBe(true);
+
+  const mention = comment({ id: "tc-01K5Z3", task_id: "sync", author: { kind: "agent", agent_id: "worker" },
+    mentions_user: true, body: "Can you sign off on Message History?\nSee the full proposal below." });
+  const { rememberNeedsYouRule } = await import("../src/core/needsYouRule.js");
+  await rememberNeedsYouRule(deviceId, { tasks: { commentUserNotifies: true } });
+  await writeTaskRecord(deviceId, projectId, "sync", { task: asking[0], timeline: [mention] });
+  await awaitPaint(() => expect(links()[0]?.querySelector(".subtask-ask-reason")?.textContent)
+    .toBe("Mentioned you · Assigned to you · Can you sign off on Message History?"));
 });
 
 const offer = {

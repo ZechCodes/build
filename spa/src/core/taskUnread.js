@@ -58,8 +58,8 @@ export function taskUnreadDisplayCount(task, detail, { unknown = false, previous
 
 /** The bubble a task wears where tasks are listed, and nothing at all for
  *  none. The inbox's own badge, so an unread count reads the same anywhere. */
-export const unreadBubbleHtml = (count) =>
-  (count > 0 ? `<span class="badge inbox-unread task-unread" title="${count} unread">${count}</span>` : "");
+export const unreadBubbleHtml = (count, { showUnit = false } = {}) =>
+  (count > 0 ? `<span class="badge inbox-unread task-unread" title="${count} unread">${showUnit ? `${count} unread` : count}</span>` : "");
 
 /** One task's bubble: `unreadOf` is the count the listing surface keeps
  *  (the Tasks pane reads its cached timelines), the list's own otherwise. */

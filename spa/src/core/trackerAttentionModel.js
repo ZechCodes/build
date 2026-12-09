@@ -179,7 +179,7 @@ const hasUnreadAsk = (task, detail, inboxRow, askedOnly, reviewSupport) => (aske
   : hasUnreadInboxComment(task, detail, inboxRow));
 
 function hasUnreadTimelineAsk(task, detail, askedOnly, reviewSupport) {
-  const count = timelineNeedsCounters(detail)
+  const count = timelineNeedsCounters(detail) || (askedOnly && changedSince(task, detail))
     ? partialTimelineCount(task, detail, askedOnly ? "unread_mentions" : "unread_agent_comments") : null;
   return count !== null ? count > 0 : unreadAsks(task, detail, askedOnly, reviewSupport).length > 0;
 }

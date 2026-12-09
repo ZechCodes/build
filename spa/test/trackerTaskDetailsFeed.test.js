@@ -38,6 +38,21 @@ it("keeps cached task details while scoped summaries change without reading unop
   feed.dispose();
 });
 
+it("loads a displayed request's details when the rest of its list uses scoped summaries", async () => {
+  durable.lazy = true;
+  const request = fullTask("one", "2026-09-02T12:00:00Z");
+  const answer = taskRecord(request, [{ id: "tc-01A", type: "comment", body: "Can you check this?" }]);
+  const callRpc = vi.fn(async () => answer);
+  const feed = createTrackerTaskDetailsFeed({ deviceId: "dev", projectId: "project", callRpc });
+  await feed.updateTasks([request, fullTask("two", request.updated_at)]);
+  expect(callRpc).not.toHaveBeenCalled();
+
+  feed.setDetailDemand([request.id]);
+  await vi.waitFor(() => expect(feed.read().get(request.id)?.timeline).toEqual(answer.timeline));
+  expect(callRpc.mock.calls).toEqual([["tasks.get", { task_id: request.id }]]);
+  feed.dispose();
+});
+
 const task = (id, updated_at) => ({ id, updated_at });
 const fullTask = (id, updated_at) => ({ ...task(id, updated_at), project_id: "project", number: 1,
   title: "Saved task", state: "open", status: "ready", body: "Same body", attachments: [],

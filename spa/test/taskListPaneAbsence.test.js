@@ -29,7 +29,7 @@ vi.mock("../src/core/deviceReconnect.js", () => ({
 // This witness isolates the real list producer; task-detail work is unrelated
 // to whether an empty list reply has authority over query/catalogue membership.
 vi.mock("../src/core/trackerTaskDetailsFeed.js", () => ({
-  createTrackerTaskDetailsFeed: () => ({ read: () => new Map(), updateTasks: async () => {}, dispose() {} }),
+  createTrackerTaskDetailsFeed: () => ({ read: () => new Map(), updateTasks: async () => {}, setDetailDemand() {}, dispose() {} }),
 }));
 
 const scope = { deviceId: "pane-absence", projectId: "proj-1" }, params = { project_id: "proj-1" };

@@ -3,6 +3,7 @@
 
 import { KEYED_LIST_ATTRIBUTE, patchInnerHtml } from "./domPatch.js";
 import { patchList } from "./patchList.js";
+import { subtaskAskRowsHtml } from "./taskSubtaskAskRender.js";
 import { subtaskProgressHtml } from "./trackerSubtaskCardRender.js";
 import { taskWaitingHtml } from "./trackerTaskReadinessRender.js";
 import { esc } from "./text.js";
@@ -38,12 +39,6 @@ const secondaryText = {
  *  blocks are keyed by. */
 const GROUP_ATTRIBUTES = { backlog: "data-backlog-group", active: "data-active-group", done: "data-done-group" };
 
-function childAttentionHtml(asks, href) {
-  if (!asks?.length) return "";
-  return `<ul class="task-dashboard-asks">${asks.map(({ task, labels }) =>
-    `<li><a href="${esc(href(task))}">${esc([`Sub-task #${task.number} needs you`, ...labels].join(" · "))}</a></li>`).join("")}</ul>`;
-}
-
 function progressHtml(task, progress) {
   const content = subtaskProgressHtml(task, progress);
   return content ? `<div class="task-dashboard-progress task-card-subtasks">${content}</div>` : "";
@@ -53,7 +48,8 @@ function progressHtml(task, progress) {
  *  a watched task's unread bubble at the right (#104). */
 const dashboardRowHtml = (entry, context, section) => {
   const task = entry.task;
-  const unread = entry.unread === undefined ? taskBubbleHtml(task, context.unreadOf) : unreadBubbleHtml(entry.unread);
+  const unread = entry.unread === undefined ? taskBubbleHtml(task, context.unreadOf)
+    : unreadBubbleHtml(entry.unread, { showUnit: section === "needsYou" && entry.childAttention?.length > 0 });
   const detail = secondaryText[section](entry);
   return `<li class="task-dashboard-row" data-task="${esc(task.id)}">
     <a href="${esc(context.href(task))}" class="task-dashboard-link">
@@ -61,7 +57,7 @@ const dashboardRowHtml = (entry, context, section) => {
       <span class="task-dashboard-title">${esc(task.title)}</span>${unread}
       ${detail ? `<span class="task-dashboard-detail">${esc(detail)}</span>` : ""}${progressHtml(task, entry.progress)}
     </a>
-    ${section === "needsYou" ? childAttentionHtml(entry.childAttention, context.href) : ""}${taskWaitingHtml(task, context)}
+    ${section === "needsYou" ? subtaskAskRowsHtml(entry.childAttention, context.href) : ""}${taskWaitingHtml(task, context)}
   </li>`;
 };
 

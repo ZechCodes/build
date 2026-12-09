@@ -26,7 +26,7 @@ const MAX_READS = 4;
  * the background. Omit callRpc for a cache-only observer. Call `dispose()`
  * when the pane unmounts.
  */
-export function createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, onChange = () => {} }) {
+export function createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, detailOnDemandOnly = false, onChange = () => {} }) {
   const listed = new Map();
   const cached = new Map(); // id -> { at, value }
   const readEpoch = new Map();
@@ -39,6 +39,7 @@ export function createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, onC
   const normalReadDemand = new Set();
   const deferredReads = new Map(); // committed deferral -> captured read owner
   const deferredReadOrigins = new Map(); // queued recovery keeps its owner until dispatch
+  let detailDemand = new Set();
   const ordinaryScope = { deviceId, projectId };
   let signature = null;
   let generation = 0;
@@ -48,6 +49,7 @@ export function createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, onC
   let stopControl = () => {};
 
   const address = (id) => taskAddress(deviceId, projectId, id);
+  const allowsRead = (id) => detailDemand.has(id) || (!detailOnDemandOnly && !lazyViewReadsEnabled(deviceId));
   const nextEpoch = (id) => {
     const epoch = ++readSerial;
     readEpoch.set(id, epoch);
@@ -115,13 +117,13 @@ export function createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, onC
       await wakeScopedSync(deviceId, (scope) => scope.kind === "task" && scope.task_id === id);
       return;
     }
-    if (lazyViewReadsEnabled(deviceId)) return;
+    if (!allowsRead(id)) return;
     if (!acceptsQueuedRead(id)) return;
     const version = versionOf(taskForRead(id));
     const context = contextFor(deviceId), identity = deviceContextIdentity(deviceId), session = deviceSession(deviceId);
     const acceptsOwner = () => !disposed && contextFor(deviceId) === context && deviceContextIdentity(deviceId) === identity
       && deviceSession(deviceId) === session && (!context || context.active())
-      && !lazyViewReadsEnabled(deviceId) && !scopedSyncOwns(deviceId, taskSyncScope(id));
+      && allowsRead(id) && !scopedSyncOwns(deviceId, taskSyncScope(id));
     try {
       const [detailBasis, contentRead] = await Promise.all([
         captureTaskDetailRead(deviceId, projectId, id),
@@ -192,7 +194,7 @@ export function createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, onC
   });
 
   function queueIfBehind(id, detail) {
-    if (!callRpc || lazyViewReadsEnabled(deviceId)) return;
+    if (!callRpc || !allowsRead(id)) return;
     const task = listed.get(id);
     if (refreshRequested.has(id)) {
       pending.set(id, versionOf(taskForRead(id)));
@@ -232,6 +234,16 @@ export function createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, onC
     if (accept(id, row, epoch)) onChange();
   }
 
+  // An exposed preview is a detail reader even on a summary-only device.
+  // Use the same cache scan, queue bound and reply fences as other reads.
+  function setDetailDemand(ids) {
+    const previous = detailDemand;
+    detailDemand = new Set(ids);
+    for (const id of detailDemand) {
+      if (!previous.has(id)) void rereadOne(id);
+    }
+  }
+
   const unsubscribe = subscribeCache({ deviceId, entityId: String(projectId || ""), kind: TRACKER_TASK_KIND }, (changed) => {
     if (changed.sub && listed.has(changed.sub)) void rereadOne(changed.sub);
     else if (!changed.sub) void scan(); // project eviction may remove every detail
@@ -263,6 +275,10 @@ export function createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, onC
     if (disposed || controlOwner && sameControlLifetime(controlOwner, next)) return;
     stopControl(); controlSerial += 1; lastControlHint = null; controlOwner = next;
     stopControl = subscribeCache(taskWatchControlAddress({ deviceId, projectId }), () => void readWatchControl(next));
+    for (const id of detailDemand) {
+      attempted.delete(id);
+      void rereadOne(id);
+    }
   }
   bindWatchControl();
   const stopControlLifetime = typeof callRpc === "function" ? onDeviceStateChanged(bindWatchControl) : () => {};
@@ -311,6 +327,7 @@ export function createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, onC
 
   return {
     updateTasks,
+    setDetailDemand,
     refresh,
     read: () => new Map([...cached].map(([id, row]) => [id, row.value])),
     dispose: () => {

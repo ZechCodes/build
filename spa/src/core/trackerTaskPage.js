@@ -281,7 +281,9 @@ export function mountTaskPage(host, options) {
     files: [],
   };
   const referenceLookups = mountTaskReferenceLookups(host, { deviceId: state.deviceId, projectId: state.projectId });
-  const subtaskAsks = mountTaskSubtaskAsks(host, { deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId });
+  const subtaskAsks = mountTaskSubtaskAsks(host, {
+    deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId, callRpc: state.callRpc,
+  });
   let attemptedFullRefresh = null;
   let admittingRepairRead = null;
   let contentHeader = null;

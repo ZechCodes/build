@@ -60,13 +60,13 @@ export function mountTaskSubtaskAsks(host, { deviceId, projectId, taskId, callRp
   let painted = null;
   let slot = null;
   let disposed = false;
-  const details = createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, detailOnDemandOnly: true, onChange: paint });
+  let details = null;
 
   function paint() {
     const current = host.querySelector(SUBTASK_ASKS_SLOT);
     if (!current) return;
-    const cached = details.read();
-    const rows = asking.map((task) => askFromScopedRow(task, cached.get(task.id)));
+    const cached = details?.read();
+    const rows = asking.map((task) => askFromScopedRow(task, cached?.get(task.id)));
     const html = support.listSubtasks ? subtaskAsksHtml(words, rows, place) : "";
     if (current === slot && html === painted) return;
     slot = current;
@@ -75,13 +75,28 @@ export function mountTaskSubtaskAsks(host, { deviceId, projectId, taskId, callRp
     slot.hidden = !html;
   }
 
-  async function readAsking() {
-    const cached = await readCached(address);
-    if (disposed || !scope || !Array.isArray(cached?.value?.tasks)) return;
-    asking = childrenOf(cached.value.tasks, taskId);
+  function releaseDetails() {
+    details?.dispose();
+    details = null;
+  }
+
+  function updateDetails() {
+    if (!asking.length) {
+      releaseDetails();
+      return;
+    }
+    details ??= createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, detailOnDemandOnly: true, onChange: paint });
     const requests = asking.filter((task) => scopedReasons(task).includes(ATTENTION_REASONS.inbox)).map((task) => task.id);
     details.setDetailDemand(requests);
     void details.updateTasks(asking);
+  }
+
+  async function readAsking() {
+    const reading = scope;
+    const cached = await readCached(address);
+    if (disposed || reading !== scope || !Array.isArray(cached?.value?.tasks)) return;
+    asking = childrenOf(cached.value.tasks, taskId);
+    updateDetails();
     paint();
   }
 
@@ -98,8 +113,7 @@ export function mountTaskSubtaskAsks(host, { deviceId, projectId, taskId, callRp
       scope();
       scope = null;
       asking = [];
-      details.setDetailDemand([]);
-      void details.updateTasks(asking);
+      releaseDetails();
     }
   }
 
@@ -128,7 +142,7 @@ export function mountTaskSubtaskAsks(host, { deviceId, projectId, taskId, callRp
       supportWatcher();
       scope?.();
       scope = null;
-      details.dispose();
+      releaseDetails();
     },
   };
 }

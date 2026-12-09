@@ -22,7 +22,7 @@ import { taskUnreadKey } from "./trackerUnread.js";
 import { ageHtml, ageText, assigneeHtml, labelsHtml, numberHtml, stateMarkHtml } from "./trackerChips.js";
 import { composerPartIds } from "./composer.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
-import { ICON_PAPERCLIP, ICON_REPLY } from "./icons.js";
+import { ICON_REPLY } from "./icons.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { commentReplyIndex, commentReplyHtml, commentRepliesHtml } from "./taskCommentReplies.js";
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
@@ -267,7 +267,7 @@ const commentParts = composerPartIds(COMMENT_INPUT_ID);
 export const commentAttachHtml = () => `<div class="composer-bar">
       <div class="composer-actions">
         <input type="file" id="${commentParts.file}" class="composer-file" multiple hidden>
-        <button type="button" class="composer-attach" id="${commentParts.attach}" aria-label="Attach files" title="Attach files">${ICON_PAPERCLIP}</button>
+        <div class="composer-attach" id="${commentParts.attach}"></div>
       </div>
     </div>
     <div class="composer-dropmask" aria-hidden="true"><span>Drop to attach</span></div>`;

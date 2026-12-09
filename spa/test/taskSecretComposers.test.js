@@ -112,16 +112,15 @@ async function stage(target) {
   if (target === "new_body") {
     (await shown("[data-task-new]")).click();
     type(await shown("#task-new-summary"), "Secret filing");
-    (await shown("#task-new-bodyattach")).click();
+    (await shown("#task-new-bodyattach .caret")).click();
   } else if (target === "body") {
     (await shown("[data-task-body-edit]:not([hidden])")).click();
     (await shown("[data-task-body-secret]:not([hidden])")).click();
   } else {
-    (await shown("#task-commentattach")).click();
+    (await shown("#task-commentattach .caret")).click();
   }
   if (target !== "body") {
-    await vi.waitFor(() => expect([...document.querySelectorAll('[role="menuitem"]')].map(button => button.textContent).join(" ")).toContain("Secret"));
-    [...document.querySelectorAll('[role="menuitem"]')].find(button => button.textContent.includes("Secret")).click();
+    (await shown('.composer-attach .splitmenu:not([hidden]) [data-action="secret"]')).click();
   }
   await vi.waitFor(() => expect(document.querySelector("#secret-value")).toBeTruthy());
   const value = document.querySelector("#secret-value");

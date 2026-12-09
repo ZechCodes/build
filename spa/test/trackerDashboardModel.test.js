@@ -47,9 +47,19 @@ describe("Dashboard sub-task roll-up", () => {
       subtaskSupport: support, askedOnly: true,
       detailById: new Map([[ask.id, { task: { ...ask, read_through }, timeline: [comment] }]]),
     });
-    expect(after(null).needsYou[0]).toMatchObject({ task: parent, unread: 1 });
+    expect(after(null).needsYou[0]).toMatchObject({ task: parent, unread: 0, childAttention: [{ task: ask, unread: 1 }] });
     expect(after(comment.id).needsYou).toEqual([]);
     expect(after(comment.id).backlog[0].unread).toBe(0);
+  });
+
+  it("shows a newly listed mention before its older cached timeline is refreshed", () => {
+    const parent = task("parent");
+    const ask = child("ask", parent.id, { watched: true, unread_mentions: 1, updated_at: "2026-12-09T12:00:00Z" });
+    const old = { ...ask, unread_mentions: 0, updated_at: "2026-12-09T11:00:00Z" };
+    const sections = dashboardSections([parent, ask], {
+      subtaskSupport: support, askedOnly: true, detailById: new Map([[ask.id, { task: old, timeline: [] }]]),
+    });
+    expect(sections.needsYou[0].childAttention).toMatchObject([{ task: ask, labels: ["Mentioned you"], preview: "" }]);
   });
 
   it("uses cached agent activity and in-progress status as independent signs of child work", () => {
@@ -149,7 +159,7 @@ describe("Dashboard sub-task roll-up", () => {
     });
 
     expect(ids(sections.needsYou)).toEqual([later.id]);
-    expect(sections.needsYou[0].childAttention).toEqual([{ task: ask, labels: ["Assigned to you"] }]);
+    expect(sections.needsYou[0].childAttention).toMatchObject([{ task: ask, labels: ["Assigned to you"] }]);
     expect(sections.active).toEqual([]);
     expect(sections.backlog).toEqual([]);
     expect(sections.done).toEqual([]);

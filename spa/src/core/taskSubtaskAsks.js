@@ -13,10 +13,16 @@
 // fills the rail's `[data-task-subtask-asks]` slot and nothing else.
 
 import { readCached, subscribeCache } from "./localCache.js";
+import { patchInnerHtml } from "./domPatch.js";
 import { hashFromRoute } from "./router.js";
 import { projectSyncScope, registerScopedSync } from "./scopedSyncRegistry.js";
+import { subtaskAsk } from "./taskSubtaskAskModel.js";
+import { subtaskAskRowsHtml } from "./taskSubtaskAskRender.js";
+import { taskUnreadCount } from "./taskUnread.js";
 import { esc } from "./text.js";
+import { ATTENTION_REASONS, taskAttention } from "./trackerAttentionModel.js";
 import { tasksQueryAddress } from "./trackerCache.js";
+import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
 import { childrenOf, subtaskProgress } from "./trackerSubtaskProgress.js";
 import { readSubtaskSupport, subtaskSupportAddress } from "./taskSubtaskSupport.js";
 
@@ -26,47 +32,71 @@ export const SUBTASK_ASKS_SLOT = "[data-task-subtask-asks]";
 export const askingChildrenParams = (projectId, parentId) =>
   ({ project_id: projectId, parent_task_id: parentId, attention_rule: "asked" });
 
-const askLinkHtml = (child, place) => {
-  const route = { name: "trackerTask", projectId: place.projectId, deviceId: place.deviceId, taskId: child.id };
-  const label = child.number ? `#${child.number} ${child.title || "(untitled)"}` : child.title || "(untitled)";
-  return `<li class="task-link"><a href="${esc(hashFromRoute(route))}" data-subtask-ask="${esc(child.id)}">${esc(label)}</a></li>`;
-};
-
 /** The section's HTML, or "" when there is nothing to ask about. `asking` is
- *  the cached asking children, or null before that list is cached. */
+ *  projected from the scoped list and any cached timelines. */
 export function subtaskAsksHtml(words, asking, place) {
   if (!words) return "";
-  const links = asking?.length ? `<ul class="task-links">${asking.map((child) => askLinkHtml(child, place)).join("")}</ul>` : "";
+  const href = (child) => hashFromRoute({ name: "trackerTask", ...place, taskId: child.id });
+  const links = subtaskAskRowsHtml(asking, href);
   return `<section class="task-rail-section task-subtask-asks"><h2>${esc(words)}</h2>${links}</section>`;
 }
 
-export function mountTaskSubtaskAsks(host, { deviceId, projectId, taskId }) {
+// The rail's "asked" scope includes review-service asks as well as direct mentions.
+const scopedAttention = { askedOnly: true, reviewSupport: { verdictDelivery: true } };
+const scopedReasons = (task) => taskAttention(task, scopedAttention).reasons;
+
+function askFromScopedRow(task, detail) {
+  return { ...subtaskAsk(task, scopedReasons(task), detail, scopedAttention), unread: taskUnreadCount(task, detail) };
+}
+
+export function mountTaskSubtaskAsks(host, { deviceId, projectId, taskId, callRpc }) {
   const place = { deviceId, projectId };
   const params = askingChildrenParams(projectId, taskId);
   const address = tasksQueryAddress(deviceId, projectId, params);
   let support = { listSubtasks: false };
   let words = "";
-  let asking = null;
+  let asking = [];
   let scope = null;
   let painted = null;
   let slot = null;
   let disposed = false;
+  let details = null;
 
   function paint() {
     const current = host.querySelector(SUBTASK_ASKS_SLOT);
     if (!current) return;
-    const html = support.listSubtasks ? subtaskAsksHtml(words, asking, place) : "";
+    const cached = details?.read();
+    const rows = asking.map((task) => askFromScopedRow(task, cached?.get(task.id)));
+    const html = support.listSubtasks ? subtaskAsksHtml(words, rows, place) : "";
     if (current === slot && html === painted) return;
     slot = current;
     painted = html;
-    slot.innerHTML = html;
+    patchInnerHtml(slot, html);
     slot.hidden = !html;
   }
 
+  function releaseDetails() {
+    details?.dispose();
+    details = null;
+  }
+
+  function updateDetails() {
+    if (!asking.length) {
+      releaseDetails();
+      return;
+    }
+    details ??= createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc, detailOnDemandOnly: true, onChange: paint });
+    const requests = asking.filter((task) => scopedReasons(task).includes(ATTENTION_REASONS.inbox)).map((task) => task.id);
+    details.setDetailDemand(requests);
+    void details.updateTasks(asking);
+  }
+
   async function readAsking() {
+    const reading = scope;
     const cached = await readCached(address);
-    if (disposed || !scope || !Array.isArray(cached?.value?.tasks)) return;
+    if (disposed || reading !== scope || !Array.isArray(cached?.value?.tasks)) return;
     asking = childrenOf(cached.value.tasks, taskId);
+    updateDetails();
     paint();
   }
 
@@ -82,7 +112,8 @@ export function mountTaskSubtaskAsks(host, { deviceId, projectId, taskId }) {
     } else if (!wanted && scope) {
       scope();
       scope = null;
-      asking = null;
+      asking = [];
+      releaseDetails();
     }
   }
 
@@ -111,6 +142,7 @@ export function mountTaskSubtaskAsks(host, { deviceId, projectId, taskId }) {
       supportWatcher();
       scope?.();
       scope = null;
+      releaseDetails();
     },
   };
 }

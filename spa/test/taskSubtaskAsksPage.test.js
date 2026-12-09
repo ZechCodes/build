@@ -18,7 +18,8 @@ vi.mock("../src/core/deviceReconnect.js", () => ({
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
 const parent = task({ id: "p-1", number: 1217, title: "Sub-tasks", status: "in_progress",
   subtasks: { required: 2, required_done: 0, later_open: 0, reviews_open: 0, asks_open: 1 } });
-const asking = task({ id: "c-20", number: 1220, title: "Board shows asks", links: { parent_task_id: "p-1" } });
+const asking = task({ id: "c-20", number: 1220, title: "Board shows asks",
+  assignee: { kind: "user" }, links: { parent_task_id: "p-1" } });
 const params = { project_id: "proj-1", parent_task_id: "p-1", attention_rule: "asked" };
 
 let host, page;
@@ -57,7 +58,9 @@ it("links the asking sub-task from the parent's rail before any read answers", a
   expect(section.hidden).toBe(false);
   expect(section.querySelector("h2").textContent).toBe("1 question for you");
   const link = section.querySelector("[data-subtask-ask]");
-  expect(link.textContent).toBe("#1220 Board shows asks");
+  expect(link.querySelector(".subtask-ask-number").textContent).toBe("#1220");
+  expect(link.querySelector(".subtask-ask-title").textContent).toBe("Board shows asks");
+  expect(link.querySelector(".subtask-ask-reason").textContent).toBe("Assigned to you");
   expect(link.getAttribute("href")).toContain("c-20");
 });
 

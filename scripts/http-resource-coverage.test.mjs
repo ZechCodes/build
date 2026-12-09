@@ -535,9 +535,9 @@ const sourceFingerprintParts = {
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
-  "core/trackerTaskPage.js": ["fa4b784a", "8f411baa", "c4a1c859", "e95c5efa", "6282a278", "f5c2f8c7", "7edc8e49", "bca96c32"],
+  "core/trackerTaskPage.js": ["b12908fc", "67587881", "302766aa", "88b32449", "37eedb48", "9c71bdce", "63c92496", "7e941bb4"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
-  "core/trackerTasksPane.js": ["cfb3da13", "1049be53", "1d20d687", "c8f2d314", "710a9670", "ba23abbb", "b0541546", "ebf5f8e7"],
+  "core/trackerTasksPane.js": ["30752a33", "5a9bb200", "dfeeaed2", "ab4886c4", "eb530031", "1199a135", "f9f83b06", "ce979594"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/watchedTaskFollower.js": ["d08812f3", "b1c71fd1", "c45cc354", "8e0d2495", "ad2f20de", "f54548b0", "89d31f41", "17aa347f"],

@@ -5668,9 +5668,10 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   A parent appears in Done only when its own Done move is in the time window
   and every cached descendant is finished. A top-level Later task appears
   only in Needs you when it or a selected descendant needs the user. Needs
-  you links directly to each child that needs attention. Parent rows sum the
-  selected family's cached unread and show progress from the parent's
-  `subtasks` summary.
+  you links directly to each child that needs attention. Each link in Needs
+  you shows its own task's cached unread count. In the other Dashboard tabs,
+  parent rows sum the selected family's cached unread. Progress comes from
+  the parent's `subtasks` summary.
   A parent's Board card draws the same `subtasks` counts
   (`trackerSubtaskProgress.js` → `trackerSubtaskCardRender.js`): a progress bar
   with "N of M", "Done · K left for later", a review count, a "Sub-tasks done"
@@ -5746,7 +5747,13 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   `[data-task-subtask-asks]` rail slot in `trackerTaskRender.js`). The links
   come from a scoped sync of `{parent_task_id, attention_rule: "asked"}`,
   held only while `listSubtasks` is advertised and the parent has asks; until
-  that list is cached the section shows the count alone.
+  that list is cached the section shows the count alone. The rail and the
+  Dashboard's Needs you tab both render child numbers, titles and reasons
+  through `taskSubtaskAskRender.js`. List summaries carry the child titles
+  and attention facts. Cached child timelines supply a preview of the latest
+  unread ask when available. Visible mentions with missing or older details
+  use the existing bounded task-detail feed to refresh the cache, including
+  when project sync carries summary rows. Paints keep using the cache.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own
   database, `build-ui` (`spa/src/core/localUiStore.js`), versioned apart from

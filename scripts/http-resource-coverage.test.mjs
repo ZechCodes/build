@@ -506,7 +506,7 @@ const sourceFingerprintParts = {
   "core/taskAggregateReads.js": ["145d7d37", "d5b65ef2", "fca15f4d", "c61a586c", "f62233a0", "b8b309eb", "4a69f9d4", "8575b030"],
   "core/taskAttachmentBodies.js": ["7acfa90a", "4413c7df", "89207db8", "07fa4c16", "b21cc95f", "dc3bf412", "eb0c14de", "671d3006"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
-  "core/taskComposer.js": ["e2e036e8", "a99ec1b7", "881dd7df", "21353215", "2ed991b9", "2508f7d0", "704081f1", "bf44403f"],
+  "core/taskComposer.js": ["e05fbc50", "6cf2d9d0", "ac76b0a9", "97ad7e2c", "bcb6e67c", "37f62a1e", "71bd4d7f", "19e10d94"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskMutationFence.js": ["4a3b820d", "8a919550", "be40a635", "2d4ca4ef", "afb70e2b", "8f9651f4", "4740a91c", "391015d8"],

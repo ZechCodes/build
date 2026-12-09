@@ -36,7 +36,6 @@
 // and a pick-one-of-a-list cannot say it.
 
 import { esc, messageOf } from "./text.js";
-import { ICON_PAPERCLIP } from "./icons.js";
 import { composerPartIds, autoGrow, mountComposerAttachments } from "./composer.js";
 import { mountFilterMenu } from "./filterMenuControl.js";
 import { uiAddress, updateUiState, watchUiState } from "./localUiState.js";
@@ -173,7 +172,7 @@ const bodyBoxHtml = () => `<div class="composer-tray" id="${ids.tray}" hidden></
       <span class="hint task-compose-hint"></span>
       <div class="composer-actions">
         <input type="file" id="${ids.file}" class="composer-file" multiple hidden>
-        <button type="button" class="composer-attach" id="${ids.attach}" aria-label="Attach files" title="Attach files">${ICON_PAPERCLIP}</button>
+        <div class="composer-attach" id="${ids.attach}"></div>
       </div>
     </div>
     <div class="composer-dropmask" aria-hidden="true"><span>Drop to attach</span></div>

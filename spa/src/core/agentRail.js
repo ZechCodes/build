@@ -2432,13 +2432,15 @@ function mountRailOnContext(host, context, swap) {
   const conversationIsUnselected = () =>
     !visibleAgents().length && (!selectedId || isProvisionalKey(selectedId));
 
+  const conversationBodyIdentity = (threadId) => threadId ? `conversation:${threadId}` : "conversation";
+
   const panelBodyIdentity = () => {
     if (resettingConversation) return "reset";
     if (addingAgent()) return "new";
     // Every existing agent uses the same mounted conversation frame. Moving
     // between bubbles changes what the shared thread painter reconciles into
     // that frame; it is not a reason to tear the whole panel down first.
-    return `conversation${agentInFocus()?.thread_id ? `:${agentInFocus().thread_id}` : ""}`;
+    return conversationBodyIdentity(agentInFocus()?.thread_id);
   };
 
   const wantedPanelBody = () => `${shownPanelMode()}:${panelBodyIdentity()}`;
@@ -2474,8 +2476,11 @@ function mountRailOnContext(host, context, swap) {
   const adoptPanelBody = (controller = null) => {
     const panel = host.querySelector("#rail-panel");
     if (!panel) return;
+    // The controller already owns the created thread while the optimistic
+    // roster is still keyed by the provisional agent. Adopt the chat chrome
+    // under that thread's ID before the roster repaint.
     panel.dataset.body = controller
-      ? `${shownPanelMode()}:${panelBodyIdentity()}`
+      ? `chat:${conversationBodyIdentity(controller.identity.threadId)}`
       : wantedPanelBody();
     if (controller) panel.dataset.conversation = conversationKey(controller);
   };
@@ -4142,7 +4147,7 @@ function mountRailOnContext(host, context, swap) {
     const provisionalMessage = provisionalMessageEntry(provisionalMessageKey, submission.message, submission.operationId);
     selectKind("agent");
     openConversation(provisionalAgentId);
-    adoptPanelBody();
+    adoptPanelBody(controller);
     let messageDelivered = false;
 
     const creationCall = retry ? chatRepository.currentCall() : submission.call;

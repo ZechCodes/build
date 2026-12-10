@@ -107,12 +107,12 @@ const agent = (id, over = {}) => ({
   ...over,
 });
 
-const workspacePayload = () => ({
+const workspacePayload = (choice) => ({
   kind: "branch",
   workspace_id: WORKSPACE_ID,
   project_id: PROJECT_ID,
   entity_id: "run-workspace",
-  agents: [agent("wa-1")],
+  agents: [agent("wa-1", choice)],
   directories: [],
   thread: { items: conversation, sessions: [] },
 });
@@ -128,14 +128,14 @@ const projectPayload = () => ({
 
 /** The rail reads the disk and nothing else, so the board and both
  *  conversations go down the way the sync layer would leave them. */
-const writeBoard = async () => {
+const writeBoard = async (workspaceChoice) => {
   await writeRailBoard({
     projects: [{ project_id: PROJECT_ID, name: "build", entity_id: PROJECT_OWNER, run_id: PROJECT_OWNER }],
     workspaces: [{
       id: WORKSPACE_ID, project_id: PROJECT_ID, name: "login", status: "ready", entity_id: "run-workspace",
     }],
   }, { deviceId: DEVICE_ID });
-  await writeRailWorkItem(workspacePayload(), { deviceId: DEVICE_ID });
+  await writeRailWorkItem(workspacePayload(workspaceChoice), { deviceId: DEVICE_ID });
   await writeRailWorkItem(projectPayload(), { deviceId: DEVICE_ID });
 };
 
@@ -163,8 +163,8 @@ const rowKinds = () => ({
 
 let rail;
 
-const mountWorkspaceRail = async () => {
-  await writeBoard();
+const mountWorkspaceRail = async (workspaceChoice) => {
+  await writeBoard(workspaceChoice);
   rail = mountAgentRail(host(), {
     kind: "workspace",
     deviceId: DEVICE_ID,
@@ -645,12 +645,13 @@ describe("live conversation timestamps", () => {
   });
 
   it("restarts the clock when returning from a remembered terminal view", async () => {
-    await mountWorkspaceRail();
+    const terminal = { provider: "claude" };
+    await mountWorkspaceRail(terminal);
     panel().querySelector(".rail-tui").click();
     await flush();
     rail.dispose();
     rail = null;
-    await mountWorkspaceRail();
+    await mountWorkspaceRail(terminal);
     expect(panel().querySelector(".rail-tui").getAttribute("aria-pressed")).toBe("true");
 
     panel().querySelector(".rail-tui").click();

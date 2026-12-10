@@ -5313,6 +5313,12 @@ path, so reading every worker roster never delays finding the selected
 conversation. The rail's `railWorkItem.js` reads the same complete
 record on project hosts and filters it to the exact pin on a workspace host.
 
+A device journal can discover a newly created worker before its roster has
+runtime observations. When the cached digest omits `has_terminal`, the rail
+uses the known headless provider to keep chat visible. The open chat retains
+its body and composer as the provisional worker gains its thread ID, and its
+visible reader follows the created conversation for live updates.
+
 The inbox derives project activity from the same complete roster and cached
 lineage as chat, including workers absent from pinned-only board rows. Lineage
 deduplicates canonical conversations within their owner before building child

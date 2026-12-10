@@ -186,6 +186,8 @@ const agent = (over = {}) => {
   return { topic: TOPICS[row.id] || "", ...row };
 };
 
+const terminalAgent = (over = {}) => agent({ provider: "claude", ...over });
+
 const branchRow = (over = {}) => ({
   kind: "branch",
   project_id: "p1",
@@ -294,6 +296,11 @@ const mount = async (context = {}, ready = flush) => {
   await writeRailWorkItem(payload);
   rail = mountAgentRail(railHost(), railAddress(context));
   await ready();
+};
+
+const mountTerminalAgent = (context = {}) => {
+  payload = branchRow({ agents: [terminalAgent()] });
+  return mount(context);
 };
 
 const mountOverviewReady = async (context = {}) => {
@@ -529,7 +536,7 @@ describe("shared mounted chat reader (#704)", () => {
   });
 
   it("stops reading in TUI and resumes for the same chat", async () => {
-    await mount({ openAgentId: "ag-1", panelOpen: true });
+    await mountTerminalAgent({ openAgentId: "ag-1", panelOpen: true });
     const identity = selectedIdentity();
     const observed = observeReader(identity);
     expect(threadReaderIsHere(identity)).toBe(true);
@@ -3772,7 +3779,7 @@ describe("the conversation panel", () => {
   });
 
   it("carries the agent, the one way down to its screen, and a box to write in", async () => {
-    await mount();
+    await mountTerminalAgent();
     expect(headWho(panel())).toBe("Fix login redirect");
     const modes = [...panel().querySelectorAll(".rail-mode")];
     expect(modes).toHaveLength(1);
@@ -3790,7 +3797,7 @@ describe("the conversation panel", () => {
   });
 
   it("drops to the screen and comes back on the same button", async () => {
-    await mount();
+    await mountTerminalAgent();
     tuiToggle().click();
     await flush();
     expect(panel().querySelector("#railinput")).toBe(null);
@@ -3806,7 +3813,7 @@ describe("the conversation panel", () => {
   });
 
   it("keeps the terminal mounted when returning to the browser tab", async () => {
-    await mount();
+    await mountTerminalAgent();
     tuiToggle().click();
     await flush();
     const body = railHost().querySelector("#rail-body");
@@ -3820,7 +3827,7 @@ describe("the conversation panel", () => {
   });
 
   it("remembers the face per work item, reopening on the screen the reader left the branch on", async () => {
-    await mount();
+    await mountTerminalAgent();
     tuiToggle().click();
     await flush();
     rail.dispose();
@@ -3831,7 +3838,7 @@ describe("the conversation panel", () => {
   });
 
   it("swaps the same panel onto the agent's screen, addressed by that agent", async () => {
-    await mount();
+    await mountTerminalAgent();
     tuiToggle().click();
     await flush();
     expect(mountAgentTab).toHaveBeenCalled();
@@ -3840,7 +3847,7 @@ describe("the conversation panel", () => {
   });
 
   it("mounts the agent's screen for the rail's own device, so its pane can name the transport", async () => {
-    await mount();
+    await mountTerminalAgent();
     tuiToggle().click();
     await flush();
     expect(mountAgentTab.mock.calls[0][2].deviceId).toBe("dev-1");
@@ -3849,7 +3856,7 @@ describe("the conversation panel", () => {
   // The pane's offer is Resume, and resuming names no harness: the agent is
   // locked to the one it was created on, and its conversation is waiting there.
   it("resumes the agent the pane belongs to, on the harness it already has", async () => {
-    payload = branchRow({ agents: [agent({ state: "exited" })] });
+    payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
     tuiToggle().click();
     await flush();
@@ -3863,7 +3870,7 @@ describe("the conversation panel", () => {
   // say whether one came up. The bubble wears `starting` from the press until
   // the entity's own answer says the session is live.
   it("wears starting from the press until the entity says the session is live", async () => {
-    payload = branchRow({ agents: [agent({ state: "exited" })] });
+    payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
     tuiToggle().click();
     await flush();
@@ -3873,7 +3880,7 @@ describe("the conversation panel", () => {
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
     expect(bubbleTooltip(bubbles()[0]).status).toBe("starting");
 
-    payload = branchRow({ agents: [agent({ state: "live" })] });
+    payload = branchRow({ agents: [terminalAgent({ state: "live" })] });
     await pushRow();
 
     expect(bubbles()[0].classList.contains("starting")).toBe(false);
@@ -3883,7 +3890,7 @@ describe("the conversation panel", () => {
   // a session, so waiting on `live` alone left the ring on for the overlay's
   // whole 30 s grace and then dropped it silently, with the reason nowhere.
   it("takes the ring off and says why when the entity reports the start failed", async () => {
-    payload = branchRow({ agents: [agent({ state: "exited" })] });
+    payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
     tuiToggle().click();
     await flush();
@@ -3892,7 +3899,7 @@ describe("the conversation panel", () => {
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
 
     payload = branchRow({
-      agents: [agent({ state: "idle", start_error: "could not reach the agent: no such worktree" })],
+      agents: [terminalAgent({ state: "idle", start_error: "could not reach the agent: no such worktree" })],
     });
     await pushRow();
 
@@ -3907,7 +3914,7 @@ describe("the conversation panel", () => {
   // A start that names no agent is still a start: the entity names the agent it
   // opened on its next answer, and the rail reads it there.
   it("carries on when the start answers without naming the agent it opened", async () => {
-    payload = branchRow({ agents: [agent({ state: "exited" })] });
+    payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
     tuiToggle().click();
     await flush();
@@ -3928,7 +3935,7 @@ describe("the conversation panel", () => {
   });
 
   it("marks the agent starting the instant Resume is pressed, so a message behind it starts nothing twice", async () => {
-    payload = branchRow({ agents: [agent({ state: "exited" })] });
+    payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
     tuiToggle().click();
     await flush();
@@ -4018,7 +4025,7 @@ describe("the conversation panel", () => {
   // start the agent" over a session that is coming up is the same confusion the
   // other verbs were fixed for.
   it("leaves the bubble starting and says nothing when the start outlives the timer", async () => {
-    payload = branchRow({ agents: [agent({ state: "exited" })] });
+    payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
     tuiToggle().click();
     await flush();
@@ -4041,7 +4048,7 @@ describe("the conversation panel", () => {
   });
 
   it("puts the agent back where it was and says why when the start is refused", async () => {
-    payload = branchRow({ agents: [agent({ state: "exited" })] });
+    payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
     tuiToggle().click();
     await flush();
@@ -4071,7 +4078,7 @@ describe("the conversation panel", () => {
   // into — and the rail is where that shows: no TUI button, and no way to ask
   // for one.
   it("offers the terminal only to an agent whose session has one", async () => {
-    payload = branchRow({ agents: [agent({ has_terminal: false })] });
+    payload = branchRow({ agents: [terminalAgent({ has_terminal: false })] });
     await mount();
     expect(panel().querySelectorAll(".rail-mode")).toHaveLength(0);
     expect(panel().querySelector("#railinput")).toBeTruthy();
@@ -4080,8 +4087,8 @@ describe("the conversation panel", () => {
   // An older bridge does not mention the field at all, and silence is not a
   // refusal: every agent had a terminal before this question could be asked.
   it("keeps the terminal for a digest that never mentions one", async () => {
-    await mount();
-    expect(agent().has_terminal).toBe(undefined);
+    await mountTerminalAgent();
+    expect(terminalAgent().has_terminal).toBe(undefined);
     expect(panel().querySelectorAll(".rail-mode")).toHaveLength(1);
   });
 
@@ -4089,7 +4096,7 @@ describe("the conversation panel", () => {
   // terminal-less agent's bubble arrives with "tui" in hand. It must land on
   // the conversation anyway, and attach nothing.
   it("puts the panel back on the conversation when a terminal-less agent is opened", async () => {
-    payload = branchRow({ agents: [agent(), agent({ id: "ag-2", ordinal: 2, has_terminal: false })] });
+    payload = branchRow({ agents: [terminalAgent(), agent({ id: "ag-2", ordinal: 2, has_terminal: false })] });
     await mount();
     tuiToggle().click();
     await flush();
@@ -4115,12 +4122,12 @@ describe("the conversation panel", () => {
   // agent is replaced by one of another shape on the same bubble. The screen
   // has to go with it.
   it("takes the terminal away from a panel standing on one when the agent loses it", async () => {
-    await mount();
+    await mountTerminalAgent();
     tuiToggle().click();
     await flush();
     expect(panel().querySelector("#railinput")).toBe(null);
 
-    payload = branchRow({ agents: [agent({ has_terminal: false })] });
+    payload = branchRow({ agents: [terminalAgent({ has_terminal: false })] });
     await pushRow();
 
     expect(panel().querySelector(".rail-tui")).toBe(null);
@@ -4128,7 +4135,7 @@ describe("the conversation panel", () => {
   });
 
   it("leaves a live screen alone while the rail keeps polling", async () => {
-    await mount();
+    await mountTerminalAgent();
     tuiToggle().click();
     await flush();
     expect(mountAgentTab).toHaveBeenCalledTimes(1);

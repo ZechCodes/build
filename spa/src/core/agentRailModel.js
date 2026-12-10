@@ -56,13 +56,11 @@ export function railHeaderName(agent, projectPin = false) {
 
 /** Whether this agent has a terminal to drop into.
  *
- *  The terminal is a capability, not a guarantee: a harness that reports its own
- *  reasoning and tool calls is not opaque, so it offers no basement. An older
- *  bridge does not mention the field at all, and silence is not a refusal —
- *  every agent had a terminal before the question could be asked — so only an
- *  explicit `false` takes it away. */
+ *  A device journal row can name the provider before a runtime digest
+ *  arrives. Both headless providers lack a terminal, including in that
+ *  first cached roster. Older terminal digests may omit the field too. */
 export function agentHasTerminal(agent) {
-  return !agent || agent.has_terminal !== false;
+  return agent?.has_terminal ?? (agent?.provider !== "claude_adk" && agent?.provider !== "codex_app_server");
 }
 
 /** The state of an agent this client has asked for a session for and not been

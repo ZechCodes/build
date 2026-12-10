@@ -200,13 +200,17 @@ it("keeps the phone verdict menu open and mounted through pointer presses and a 
     expect(await opener.evaluate((node) => node === document.activeElement)).toBe(true);
 
     await opener.click();
+    await menu.waitFor();
+    await menu.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
     const row = await choice.boundingBox();
     const point = { x: row.x + row.width / 2, y: row.y + row.height / 2 };
+    const underPointer = () => choice.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), point);
+    await expect.poll(underPointer).toBe(true);
     await page.mouse.move(point.x, point.y);
     await page.mouse.down();
     try {
       expect(await opener.getAttribute("aria-expanded")).toBe("true");
-      expect(await choice.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), point)).toBe(true);
+      expect(await underPointer()).toBe(true);
     } finally {
       await page.mouse.up();
     }

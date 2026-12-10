@@ -134,10 +134,12 @@ describe("finding a run in the document", () => {
   const subagentCall = toolCall(9, "Read a.js", { parent_sequence: 7 });
 
   it("answers the run a press landed on, and nothing for a press beside one", () => {
-    const timeline = drawn(build([spawningCall, subagentCall]));
+    const timeline = drawn(build([spawningCall, subagentCall, message(10, "done"), toolCall(11, "Read b.js")]));
 
     expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-group-toggle"))).toBe("7");
-    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-preview"))).toBe(null);
+    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-group-head .thread-activity-preview"))).toBe("7");
+    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-group-head time"))).toBe("7");
+    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-run-preview .thread-activity-preview"))).toBe(null);
     expect(pressedActivityRunKey(timeline)).toBe(null);
     expect(pressedActivityRunKey(null)).toBe(null);
   });

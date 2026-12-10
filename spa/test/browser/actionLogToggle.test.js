@@ -7,7 +7,7 @@ const modules = {
 };
 const { withPage } = await useLayoutSession([], [Object.values(modules)]);
 
-async function seedActionLog(count) {
+async function seedActionLog({ count, earlierRun }) {
   const { app: { App }, cache: { writeCached }, feed: { startFeed }, rail: { mountAgentRail } } = window.__layoutModules;
   const deviceId = "action-device", entityId = "action-run", projectId = "action-project", agentId = "action-agent";
   const address = { deviceId, entityId, kind: "thread", sub: agentId };
@@ -26,6 +26,7 @@ async function seedActionLog(count) {
       action(30, "commented_on", { comment_id: "comment-30" }), action(31, "moved", { to: "in_review" }),
     ].slice(-count),
   ];
+  if (earlierRun) items[23] = action(24, "moved", { to: "in_progress" });
   const paint = () => writeCached(address, { items, deliveredSequence: items.at(-1).data.sequence });
   const agent = { id: agentId, ordinal: 1, topic: "Action log", provider: "codex_app_server", state: "idle", unread_count: 0 };
   App.devices = [{ id: deviceId, name: "Fixture computer" }];
@@ -85,15 +86,17 @@ function keptState() {
   };
 }
 
-async function mountActionLog(page, basePath, count) {
+async function mountActionLog(page, basePath, count, earlierRun = false) {
   page.setDefaultTimeout(5000);
   const shell = shellHtml(page.viewportSize().width === 390 ? "phone" : "desktop").replaceAll("chat-menu-groups", "Action log");
   await mountLayout(page, shell, { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(seedActionLog, count);
+  await page.evaluate(seedActionLog, { count, earlierRun });
 }
 
-it.each([{ width: 390, height: 844 }, { width: 1280, height: 844 }])("keeps the action log inline and stable at $width px", async (viewport) => {
+const viewports = [{ width: 390, height: 844 }, { width: 1280, height: 844 }];
+
+it.each(viewports)("keeps the action log inline and stable at $width px", async (viewport) => {
   await withPage(async ({ page, basePath }) => {
     await mountActionLog(page, basePath, 6);
 
@@ -115,7 +118,9 @@ it.each([{ width: 390, height: 844 }, { width: 1280, height: 844 }])("keeps the 
     await captureLayout(page, `action-log-${viewport.width}-collapsed.png`);
     await toggle.hover();
     expect(await toggle.evaluate((button) => getComputedStyle(button).textDecorationLine)).toBe("underline");
-    await toggle.click();
+    // A dispatched click has no pointer default to focus the button for us.
+    expect(await toggle.evaluate((button) => document.activeElement === button)).toBe(false);
+    await toggle.dispatchEvent("click");
     await full.first().waitFor();
     await page.mouse.move(0, 0);
     await captureLayout(page, `action-log-${viewport.width}-expanded.png`);
@@ -155,6 +160,58 @@ it.each([{ width: 390, height: 844 }, { width: 1280, height: 844 }])("keeps the 
     expect(await toggle.textContent()).toBe("See 7 recent actions");
     expect(await toggle.evaluate((button) => getComputedStyle(button).outlineStyle)).toBe("solid");
     expect(await page.evaluate(keptState)).toEqual(beforeCollapse);
+  }, viewport);
+}, 30_000);
+
+function measureHitTarget(head) {
+  const toggle = head.querySelector("button");
+  const { left, top, width, height } = head.getBoundingClientRect();
+  const hits = (x, y) => toggle.contains(document.elementFromPoint(x, y));
+  function coversMiddle(selector) {
+    const element = head.querySelector(selector);
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    return hits(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  }
+  let samples = 0;
+  let misses = 0;
+  for (let y = 0.5; y < height; y++) {
+    for (let x = 0.5; x < width; x++) {
+      samples++;
+      if (!hits(left + x, top + y)) misses++;
+    }
+  }
+  return { width, height, samples, misses, preview: coversMiddle(".thread-activity-preview"), timestamp: coversMiddle("time") };
+}
+
+async function clickCenter(page, locator) {
+  const { x, y, width, height } = await locator.boundingBox();
+  await page.mouse.click(x + width / 2, y + height / 2);
+}
+
+it.each(viewports)("makes the entire action disclosure row clickable at $width px", async (viewport) => {
+  await withPage(async ({ page, basePath }) => {
+    await mountActionLog(page, basePath, 6, true);
+    const head = page.locator('[data-activity-run="24"] .thread-activity-group-head');
+    const toggle = head.locator("button");
+    const minimumWidth = viewport.width === 390 ? 282 : 356;
+
+    async function expectFullTarget(preview) {
+      const target = await head.evaluate(measureHitTarget);
+      expect(target).toMatchObject({ misses: 0, preview, timestamp: true });
+      expect(target.width).toBeGreaterThanOrEqual(minimumWidth);
+      expect(target.height).toBeGreaterThanOrEqual(18);
+      expect(target.samples).toBeGreaterThanOrEqual(minimumWidth * 18);
+    }
+
+    await head.scrollIntoViewIfNeeded();
+    await expectFullTarget(true);
+    await clickCenter(page, head.locator(".thread-activity-preview"));
+    await head.getByRole("button", { name: "Show fewer actions", expanded: true }).waitFor();
+    await expectFullTarget(null);
+    await clickCenter(page, head.locator("time"));
+    await head.getByRole("button", { name: "See 1 recent action", expanded: false }).waitFor();
+    expect(await toggle.evaluate((button) => document.activeElement === button)).toBe(true);
   }, viewport);
 }, 30_000);
 

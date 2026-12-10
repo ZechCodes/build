@@ -178,6 +178,23 @@ it("retains the dialog and label caret while cached task metadata updates", asyn
   }, headerViewport(390));
 }, 30_000);
 
+it("keeps Task info scrolled when cached task metadata updates", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountTaskHeaderFixture(page, basePath);
+    await page.getByRole("button", { name: priorityName }).click();
+    const dialog = page.getByRole("dialog", { name: "Task info" });
+    await focusedField(page, "task-priority");
+    const before = await dialog.evaluate((node) => {
+      node.scrollTop = 120;
+      return node.scrollTop;
+    });
+    expect(before).toBe(120);
+    await overwriteCachedTask(page, { labels: ["reviewed", "task page", "mobile"] });
+    await dialog.getByRole("button", { name: "Remove label: reviewed" }).waitFor({ timeout: 3000 });
+    expect(await dialog.evaluate((node) => node.scrollTop)).toBe(before);
+  }, { width: 390, height: 570 });
+}, 30_000);
+
 it("keeps a focused status menu open when a repaint adjusts the task scroll position", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountTaskHeaderFixture(page, basePath);

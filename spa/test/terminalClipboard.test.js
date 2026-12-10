@@ -83,7 +83,6 @@ describe.each(["MacIntel", "Linux x86_64", "Win32"])("terminal paste on %s", (pl
 
 it("uses the shared copy fallback and restores terminal focus", async () => {
   const execCommand = vi.fn(() => true);
-  vi.stubGlobal("document", document);
   Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
   try {
     const { press, screen } = setup({ clipboard: null, selection: "selected" });
@@ -93,7 +92,6 @@ it("uses the shared copy fallback and restores terminal focus", async () => {
     expect(document.activeElement).toBe(screen);
   } finally {
     delete document.execCommand;
-    vi.unstubAllGlobals();
   }
 });
 
@@ -125,4 +123,20 @@ it.each([
   expect(press(key, modifiers)).toBe(false);
   expect(api.writeText).not.toHaveBeenCalled();
   expect(api.readText).not.toHaveBeenCalled();
+});
+
+it("ignores the character at a click without a drag selection", () => {
+  const { api, press, terminal } = setup();
+  terminal.getSelection = () => "x";
+  expect(press("c", { metaKey: true })).toBe(true);
+  expect(api.writeText).not.toHaveBeenCalled();
+});
+
+it("copies the canvas selection for a native Edit menu copy command", () => {
+  const { api, screen, terminal } = setup({ selection: "selected" });
+  const event = new Event("copy", { cancelable: true, bubbles: true });
+  screen.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(api.writeText).toHaveBeenCalledExactlyOnceWith("selected");
+  expect(terminal.clearSelection).not.toHaveBeenCalled();
 });

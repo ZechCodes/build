@@ -44,10 +44,10 @@ async function selectConsoleText(page) {
 }
 
 it.each([
-  ["Control+c", false],
-  ["Control+Shift+C", true],
-  ["Meta+c", true],
-])("copies the canvas selection with %s and keeps Ctrl+C available for interruption", async (copy, mouseTracking) => {
+  ["Control+c", false, false],
+  ["Control+Shift+C", true, true],
+  ["Meta+c", true, false],
+])("copies a canvas selection with %s, pastes it, then interrupts with Ctrl+C", async (copy, mouseTracking, shiftDrag) => {
   await session.withPage(async ({ page, basePath }) => {
     await mountConsole(page, basePath);
     if (mouseTracking) {
@@ -55,21 +55,24 @@ it.each([
         window.consoleTerminal.write("\x1b[?1000h\x1b[?1006h");
         return window.consoleTerminal.hasMouseTracking();
       })).toBe(true);
-      await page.keyboard.down("Shift");
     }
+    if (shiftDrag) await page.keyboard.down("Shift");
     await selectConsoleText(page);
-    if (mouseTracking) await page.keyboard.up("Shift");
+    if (shiftDrag) await page.keyboard.up("Shift");
     await page.keyboard.press(copy);
     await expect.poll(() => page.evaluate(async () => ({
       clipboard: await navigator.clipboard.readText(), input: window.terminalInput,
     }))).toEqual({ clipboard: text, input: [] });
+
+    await page.keyboard.press("Control+v");
+    await expect.poll(() => page.evaluate(() => window.terminalInput)).toEqual([text]);
 
     if (copy !== "Control+c") {
       await page.evaluate(() => window.consoleTerminal.clearSelection());
     }
     expect(await page.evaluate(() => window.consoleTerminal.hasSelection())).toBe(false);
     await page.keyboard.press("Control+c");
-    expect(await page.evaluate(() => window.terminalInput)).toEqual(["\x03"]);
+    expect(await page.evaluate(() => window.terminalInput)).toEqual([text, "\x03"]);
   });
 });
 
@@ -80,11 +83,14 @@ it("pastes each shortcut once and applies bracketed paste to the browser's paste
     await page.keyboard.press("Control+v");
     await expect.poll(() => page.evaluate(() => window.terminalInput)).toEqual(["one\ntwo"]);
 
-    // Exercise the canvas-click focus path as well as the initially focused host.
-    await page.locator("#console canvas").click();
+    // Exercise the emulator's hidden textarea as well as the terminal host.
+    await page.locator("#console textarea").focus();
     await page.evaluate(() => window.consoleTerminal.write("\x1b[?2004h"));
     await page.keyboard.press("Control+Shift+V");
-    await expect.poll(() => page.evaluate(() => window.terminalInput)).toEqual(["one\ntwo", bracketed("one\ntwo")]);
+    const expected = ["one\ntwo", bracketed("one\ntwo")];
+    await expect.poll(() => page.evaluate(() => window.terminalInput)).toEqual(expected);
+    await page.keyboard.press("Meta+v");
+    await expect.poll(() => page.evaluate(() => window.terminalInput)).toEqual([...expected, bracketed("one\ntwo")]);
   });
 });
 

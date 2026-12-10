@@ -215,6 +215,9 @@ The terminal is **not a peer tab**. It's an overlay/drawer summoned from anywher
 
 - **Desktop:** a keystroke (e.g., backtick, configurable) slides it up as a bottom drawer over the current tab, full xterm.js attached to the live PTY. Same key dismisses. Resizable, can pop to full screen.
 - **Mobile:** a persistent but quiet affordance (e.g., a small grip/handle at the bottom edge of the task view) swipes up into a full-screen terminal. Swipe down to dismiss.
+- Drag to select console text. Cmd+C and Ctrl+Shift+C copy it. Ctrl+C copies
+  and clears a selection, or interrupts the program when there is no selection.
+  Cmd+V, Ctrl+V and Ctrl+Shift+V paste into the console.
 - The terminal is *the log*: scrollback holds the session history. No separate activity log UI exists anywhere.
 - Attaching never interrupts the agent; it's a window into the same PTY. Typing into it is first-class — this is the deep-interaction surface.
 - Discoverability without presence: onboarding mentions it once ("Every task has a live terminal — swipe up / press ` anytime"), and blocked/idle_unreported cards include "Open terminal" as one of their resolution actions. Otherwise the UI never advertises it.

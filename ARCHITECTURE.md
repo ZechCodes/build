@@ -6645,6 +6645,13 @@ Opening's timeout. One pane's Retry can reopen the shared socket, and each
 affected sibling still needs its own Retry. If all panes timed out, the next
 new pane mount makes one plain ticket POST and stops if it gets the same 409.
 
+Workspace and agent consoles share the ghostty-web pane and its clipboard
+handlers. Snapshot replay resets the emulator in place so the mouse selection
+still reads the live buffer. Clipboard paste events feed `Terminal.paste` for
+bracketed-paste mode. macOS desktop maps the console's Ctrl+V and Ctrl+Shift+V
+aliases to Electron's native Paste command in the focused hosted main frame,
+with the same paste event and existing clipboard permissions.
+
 On desktop the complete preload facade uses opaque handles tied to the
 trusted top-level hosted frame, account generation and exact Opening. Main
 owns tickets and native WSS, with the hosted Origin, platform certificate

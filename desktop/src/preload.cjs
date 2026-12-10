@@ -32,3 +32,15 @@ const facade = {
   onTerminalEvent: (listener) => on("build:bridge-http-terminal-event", listener),
 };
 contextBridge.exposeInMainWorld("buildBridgeHttp", Object.freeze(facade));
+
+// The macOS Edit menu already handles Command+V. The Control aliases should
+// invoke the same native paste only while a console has keyboard focus.
+if (globalThis.process?.platform === "darwin" && process.isMainFrame) {
+  window.addEventListener("keydown", (event) => {
+    if (!event.isTrusted || event.isComposing || !event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key.toLowerCase() !== "v" || !event.target?.closest?.(".term-screen")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) ipcRenderer.send("build:terminal-paste");
+  }, true);
+}

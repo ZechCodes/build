@@ -5,6 +5,7 @@
 
 import { createTouchScroll, createWheelQuantizer } from "./touchScroll.js";
 import { createWheelReporter } from "./mouseWheel.js";
+import { mountTerminalClipboard } from "./clipboard.js";
 import { terminalTheme } from "../core/theme.js";
 import { coarsePointer, mountKeyBar } from "./keyBar.js";
 import { applyModifiers, createStickyModifiers } from "./touchKeys.js";
@@ -59,7 +60,13 @@ function terminalPaneCallbacks(term, failure, onExit) {
     cols: term.cols,
     rows: term.rows,
     afterRender: true,
-    onSnapshot: (bytes, applied) => { term.reset(); term.write(bytes, applied); },
+    onSnapshot: (bytes, applied) => {
+      term.clearSelection();
+      // Ghostty's JS reset replaces the WASM terminal and leaves the selection
+      // manager pointing at the freed instance. Reset the emulator in place.
+      term.write("\x18\x1bc"); // CAN cancels an incomplete escape sequence, then RIS resets.
+      term.write(bytes, applied);
+    },
     onOutput: (bytes, applied) => term.write(bytes, applied),
     onClosed: (reason) => onExit?.(reason),
     onFailure: failure.paint,
@@ -103,6 +110,7 @@ export async function mountTerminalPane(host, { attach, input, resize, onExit, o
     const term = new Terminal({ fontSize: 13, theme: terminalTheme() });
     cleanup.add(() => term.dispose?.());
     term.open(screen);
+    cleanup.add(mountTerminalClipboard(screen, term));
 
     // A PTY app that tracks the mouse (Claude Code: DECSET 1000 + SGR 1006) gets
     // real scroll reports; without this, ghostty's alt-screen fallback turns the

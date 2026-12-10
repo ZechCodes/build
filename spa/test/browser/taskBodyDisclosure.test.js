@@ -268,24 +268,42 @@ it("rechecks rendered wrapping when the viewport width changes", async () => {
 
 it("keeps the same body position when Show less is clicked in a scrolled page", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountBody(page, basePath, { comments: 8 });
+    await mountBody(page, basePath, { comments: 16 });
+    await showMore(page).waitFor();
+    const previewHeight = await shownHeight(page);
     await showMore(page).click();
-    await showLess(page).evaluate((button) => {
+    // Make the moving toggle an anchor candidate even while the body fills the viewport.
+    await page.addStyleTag({ content: ".task-page-head, [data-task-body-clip] { overflow-anchor: none }" });
+    const less = showLess(page);
+    await less.evaluate((button) => {
       const pane = button.closest(".task-surface");
-      pane.scrollTop = 180;
-      const bar = pane.querySelector("[data-task-comment-bar]");
-      const overlap = button.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
-      // Place the control above the bar before sampling the reader's position.
-      pane.scrollTop += Math.max(0, Math.ceil(overlap) + 1);
+      pane.scrollTop = 200;
+      button.focus({ preventScroll: true });
     });
     await settle(page);
+    const shrinkBy = await shownHeight(page) - previewHeight;
+    const { top, bottom, headerBottom, barTop, scrollRoom } = await less.evaluate((button) => {
+      const pane = button.closest(".task-surface");
+      const { top, bottom } = button.getBoundingClientRect();
+      return {
+        top, bottom,
+        headerBottom: document.querySelector(".task-page-head").getBoundingClientRect().bottom,
+        barTop: document.querySelector("[data-task-comment-bar]").getBoundingClientRect().top,
+        scrollRoom: pane.scrollHeight - pane.clientHeight - pane.scrollTop,
+      };
+    });
+    expect(shrinkBy).toBeGreaterThan(0);
+    expect(scrollRoom).toBeGreaterThan(shrinkBy);
+    expect(top - shrinkBy).toBeGreaterThan(headerBottom);
+    expect(bottom).toBeLessThan(barTop);
     const before = await topOfBody(page);
     expect(before).toBeLessThan(0);
-    await showLess(page).click();
+    // Activate directly to avoid Playwright's scroll-into-view step.
+    await less.evaluate((button) => button.click());
     await settle(page);
     expect(await topOfBody(page)).toBeCloseTo(before, 0);
     expect(await showMore(page).count()).toBe(1);
-  }, { width: 1280, height: 460 });
+  }, { width: 1280, height: 600 });
 }, 30_000);
 
 it("returns to the collapsed brief when its expanded end was several screens down", async () => {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { mockTaskViewport, useTaskViewport } from "./taskViewportFixture.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBObjectStore } from "fake-indexeddb";
 import { columns, comment, task } from "./trackerWireFixture.js";
@@ -41,7 +42,7 @@ const deferred = () => {
 let session, context, pages, ticket;
 const cachedSummary = async () => (await readCached(summaryAddress(scope, taskId)))?.value;
 const mount = async ({ onTaskRead, root = document.body } = {}) => {
-  const host = document.createElement("div"); root.append(host);
+  const host = document.createElement("div"); root.append(host); useTaskViewport(host);
   const page = mountTaskPage(host, { ...scope, taskId, projectKey: `${scope.deviceId}|${scope.projectId}`, callRpc: context.rpc,
     catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }), onTaskRead });
   pages.push(page);
@@ -57,6 +58,7 @@ const replacementSession = () => {
 };
 
 beforeEach(async () => {
+  mockTaskViewport();
   resetDeviceContexts(); await wipeCache(); document.body.innerHTML = ""; pages = [];
   observation.carries = false;
   session = fakeSession(scope.deviceId); observation.session = session; context = adoptDeviceSession(session);

@@ -574,7 +574,7 @@
    all — on a phone, not even by touch. */
 .task-surface {
   height:100%; box-sizing:border-box; overflow:auto; container-type:size;
-  padding:var(--pane-top) var(--pane-gutter) calc(var(--pane-bottom) + var(--task-comment-clearance, 0px));
+  padding:var(--pane-top) var(--pane-gutter) calc(var(--pane-bottom) + var(--task-comment-clearance, 0px) + var(--task-timeline-landing-space, 0px));
   scroll-padding-top:var(--task-page-head-height, 0px);
   scroll-padding-bottom:var(--task-comment-clearance, 0px);
   transition-property:none;
@@ -645,6 +645,8 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-body-error { margin:8px 0 0; color:var(--red); font-size:12px; }
 
 .task-timeline { list-style:none; margin:0 0 18px; padding:0; display:flex; flex-direction:column; gap:10px; }
+.task-timeline .task-unread-line { height:7px; margin:0 0 -10px; }
+.task-timeline .task-unread-line span { font-size:8px; line-height:7px; }
 .task-entry { display:flex; align-items:flex-start; }
 .task-comment-indented { border-inline-start:2px solid var(--line3); padding-inline-start:8px; }
 .task-avatar {

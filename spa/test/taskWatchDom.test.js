@@ -11,6 +11,7 @@
 // and a read mark that is sent when the reader has actually seen the end of
 // the timeline and is not sent twice for the same point.
 
+import { mockTaskViewport, useTaskViewport } from "./taskViewportFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { columns, comment, event, task as wireTask } from "./trackerWireFixture.js";
@@ -50,7 +51,7 @@ vi.mock("../src/core/trackerWatch.js", async (original) => ({
 
 const PROJECT_KEY = "dev-1|proj-1";
 const TIMELINE = [
-  event({ id: "te-1", kind: "created", at: "2026-09-21T10:00:00Z" }),
+  event({ id: "te-0", kind: "created", at: "2026-09-21T10:00:00Z" }),
   comment({ id: "tc-1", created_at: "2026-09-21T10:01:00Z", body: "The first word." }),
 ];
 
@@ -87,6 +88,7 @@ const scrollToEnd = async (element = host) => {
 };
 
 beforeEach(async () => {
+  mockTaskViewport();
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
@@ -96,6 +98,7 @@ beforeEach(async () => {
   notifyError.mockClear();
   document.body.innerHTML = '<div id="pane"></div>';
   host = document.querySelector("#pane");
+  useTaskViewport(host);
   const trackerCache = await import("../src/core/trackerCache.js");
   ({ mountTaskPage } = await import("../src/core/trackerTaskPage.js"));
   await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: columns() });
@@ -113,7 +116,7 @@ beforeEach(async () => {
   });
 });
 
-afterEach(() => page?.dispose());
+afterEach(() => { page?.dispose(); vi.restoreAllMocks(); });
 
 describe("the watch switch", () => {
   it("draws from the record before the bridge can be asked", async () => {
@@ -197,9 +200,9 @@ describe("the watch switch", () => {
 });
 
 describe("the read mark", () => {
-  it("is advanced on open, through the newest row", async () => {
+  it("advances through the newest row when the entire timeline fits", async () => {
     await mount();
-    expect(listed("tasks.read_through")[0][1]).toEqual({ task_id: "task-1", event_id: "tc-1" });
+    await vi.waitFor(() => expect(listed("tasks.read_through")[0]?.[1]).toEqual({ task_id: "task-1", event_id: "tc-1" }));
   });
 
   it("is not sent at all on a bridge that cannot be asked", async () => {
@@ -219,12 +222,10 @@ describe("the read mark", () => {
       navigate: vi.fn(),
     });
     await vi.waitFor(() => expect(host.textContent).toContain("A legacy comment without an id."));
-    expect(listed("tasks.read_through")).toHaveLength(0);
-    Object.defineProperty(host, "scrollHeight", { value: 1000, configurable: true });
-    Object.defineProperty(host, "clientHeight", { value: 400, configurable: true });
-    host.scrollTop = 600;
-    host.dispatchEvent(new Event("scroll"));
-    expect(listed("tasks.read_through")).toHaveLength(0);
+    await vi.waitFor(() => expect(listed("tasks.read_through")).toHaveLength(1));
+    expect(listed("tasks.read_through")[0][1].event_id).toBe("tc-1");
+    await scrollToEnd();
+    expect(listed("tasks.read_through")).toHaveLength(1);
   });
 
   // The mark only moves forward, so the same point is never re-sent: a scroll
@@ -243,9 +244,8 @@ describe("the read mark", () => {
       timeline: [...TIMELINE, comment({ id: "tc-2", created_at: "2026-09-21T10:05:00Z", body: "The last word." })],
     };
     await pushed();
-    await scrollToEnd();
-    const marks = listed("tasks.read_through");
-    expect(marks.at(-1)[1]).toEqual({ task_id: "task-1", event_id: "tc-2" });
+    await vi.waitFor(() => expect(listed("tasks.read_through").at(-1)?.[1])
+      .toEqual({ task_id: "task-1", event_id: "tc-2" }));
   });
 
   // Quiet on both sides: a read mark is housekeeping the reader did not ask

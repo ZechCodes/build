@@ -39,6 +39,7 @@ export function mountTaskReviewPage(host, options) {
   let record = null;
   let support = NO_REVIEW_SUPPORT;
   let selection = options.reviewRoute || {};
+  if (options.initialView) selection = { ...selection, view: options.initialView };
   // Phone Comments hides the current centre pane while keeping its reader mounted.
   let contentView = options.reviewRoute?.view === "files" ? "files" : "changes";
   let rows = [];

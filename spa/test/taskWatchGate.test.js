@@ -26,10 +26,11 @@
 // boolean against the list is the only one that can tell a flag read where the
 // bridge writes it from a flag read somewhere else.
 
+import { mockTaskViewport, useTaskViewport } from "./taskViewportFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { columns, comment, task as wireTask } from "./trackerWireFixture.js";
-import { called, painted } from "./waits.js";
+import { painted } from "./waits.js";
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
 
 vi.mock("../src/core/deviceReconnect.js", () => ({
@@ -86,17 +87,19 @@ const mount = async (deviceId = "dev-1") => {
 
 const listed = (method) => call.mock.calls.filter(([name]) => name === method);
 async function waitForRpc(method) {
-  await called(call, () => listed(method).length > 0);
+  await vi.waitFor(() => expect(listed(method).length, method).toBeGreaterThan(0), { timeout: 3000 });
   const matches = listed(method);
   expect(matches).toHaveLength(1);
   return matches[0][1];
 }
 
 beforeEach(async () => {
+  mockTaskViewport();
   resetChangeEvents();
   globalThis.indexedDB = new IDBFactory();
   document.body.innerHTML = '<div id="pane"></div>';
   host = document.querySelector("#pane");
+  useTaskViewport(host);
   await writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: columns() });
   await writeTasksRecord("dev-old", "proj-1", { tasks: [], columns: columns() });
   call = vi.fn(async (method) => (method === "tasks.get" ? answer() : {}));
@@ -105,6 +108,7 @@ beforeEach(async () => {
 afterEach(() => {
   page?.dispose();
   resetChangeEvents();
+  vi.restoreAllMocks();
 });
 
 describe("the gate, asked of a bridge that actually greeted", () => {
@@ -190,7 +194,7 @@ describe("the page, on top of that gate", () => {
     ));
     await mount();
     const divider = host.querySelector(".task-unread-line");
-    const pill = host.querySelector(".new-messages-pill");
+    const pill = host.querySelector(".timeline-edge-pill");
     const field = host.querySelector("#task-comment");
     expect(divider).not.toBeNull();
     expect(pill).not.toBeNull();
@@ -203,7 +207,7 @@ describe("the page, on top of that gate", () => {
     await waitForRpc("tasks.read_through");
     await greet(NO_WATCHING);
     expect(host.querySelector(".task-unread-line")).toBe(divider);
-    expect(host.querySelector(".new-messages-pill")).toBe(pill);
+    expect(host.querySelector(".timeline-edge-pill")).toBe(pill);
     expect(host.querySelector("#task-comment")).toBe(field);
     expect(field.value).toBe("Draft stays");
     expect(field.selectionStart).toBe(5);

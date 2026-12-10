@@ -1,0 +1,121 @@
+// The visit's opening boundary and the live read cursor have different lifetimes.
+import { latestTaskMark, taskUnreadKey, taskUnreadRules, taskWatchBaseline } from "./trackerUnread.js";
+
+const keyOf = (mark) => taskUnreadKey(mark) ?? "";
+const floorOf = (task, rows) => latestTaskMark(task.read_through, taskWatchBaseline(rows, task));
+const unreadAfter = (row, floor) => keyOf(row.key) > floor && taskUnreadRules.eligible(row);
+
+function needsEarlierRows({ task, rows, partial, head }, floor) {
+  if (!partial || (head && keyOf(head) <= floor)) return false;
+  // Watched summaries can prove that all unread activity is in this window.
+  const count = rows.filter((row) => unreadAfter(row, floor)).length;
+  return !task.watched || !Number.isSafeInteger(task.unread_count) || task.unread_count > count;
+}
+
+export function createTaskTimelineVisit() {
+  let firstVisit = false;
+  let opening = null;
+  let boundary;
+  let pending = false;
+  return {
+    take(timeline) {
+      if (boundary !== undefined) return;
+      const { task, rows, head } = timeline;
+      if (!opening) {
+        firstVisit = !task.read_through;
+        opening = {
+          floor: keyOf(floorOf(task, rows)),
+          ceiling: rows.reduce((mark, row) => latestTaskMark(mark, row.key), head),
+          counters: { watched: task.watched, unread_count: task.unread_count },
+          head,
+        };
+      }
+      const ceiling = taskUnreadKey(opening.ceiling);
+      const eligible = ceiling === null ? rows : rows.filter((row) => keyOf(row.key) <= ceiling);
+      pending = needsEarlierRows({ ...timeline, task: opening.counters, rows: eligible, head: opening.head }, opening.floor);
+      if (!pending) boundary = keyOf(eligible.find((row) => unreadAfter(row, opening.floor))?.key) || null;
+    },
+    first: () => firstVisit,
+    boundary: () => boundary ?? null,
+    pending: () => pending,
+  };
+}
+
+export function taskReadingViewport(host) {
+  const pane = host.getBoundingClientRect();
+  const header = host.querySelector(".task-page-head")?.getBoundingClientRect();
+  const clearance = parseFloat(host.style.getPropertyValue("--task-comment-clearance")) || 0;
+  return {
+    top: Math.max(pane.top + host.clientTop, header?.bottom ?? pane.top),
+    bottom: pane.bottom - clearance,
+  };
+}
+
+const entries = (host) => Array.from(host.querySelectorAll(".task-timeline > .task-entry[data-key]"));
+
+export function unreadCommentsBelow(host, task, rows, markedThrough) {
+  if (!task) return [];
+  const { bottom } = taskReadingViewport(host);
+  const floor = keyOf(latestTaskMark(floorOf(task, rows), markedThrough));
+  const unread = new Set(rows.filter((row) => row.type === "comment" && unreadAfter(row, floor)).map((row) => row.key));
+  return entries(host).filter((element) => unread.has(element.dataset.key) &&
+    element.getClientRects().length && element.getBoundingClientRect().top >= bottom);
+}
+
+// The RPC stores a prefix. Preserve an unseen gap when a link or fast scroll
+// takes the reader further down, and bridge it once those rows have been seen.
+function observeRows(host, seen) {
+  const { top, bottom } = taskReadingViewport(host);
+  for (const element of entries(host)) {
+    const box = element.getBoundingClientRect();
+    if (box.height > 0 && box.bottom > top && box.bottom <= bottom + 1) seen.add(element.dataset.key);
+  }
+}
+
+function seenThrough(rows, seen, { committed, read, floor }) {
+  // The timeline is displayed by timestamp, but imported rows can have IDs
+  // whose read order differs. Find the first unseen key in cursor order.
+  let gap = null;
+  for (const row of rows) {
+    const key = keyOf(row.key);
+    if (key <= committed) seen.delete(row.key);
+    if (!seen.has(row.key) && unreadAfter(row, floor) && (gap === null || key < gap)) gap = key;
+  }
+  return rows.reduce((through, row) => {
+    const key = keyOf(row.key);
+    const withinPrefix = key > read && (gap === null || key < gap);
+    return withinPrefix && seen.has(row.key) ? latestTaskMark(through, row.key) : through;
+  }, null);
+}
+
+export function createTaskViewportRead(host) {
+  const seen = new Set();
+  return (timeline, markedThrough) => {
+    const { task, rows } = timeline;
+    const floor = keyOf(latestTaskMark(floorOf(task, rows), markedThrough));
+    observeRows(host, seen);
+    if (needsEarlierRows(timeline, keyOf(floorOf(task, rows)))) return null;
+    const read = keyOf(latestTaskMark(task.read_through, markedThrough));
+    return seenThrough(rows, seen, { committed: keyOf(task.read_through), read, floor });
+  };
+}
+
+const landingSpace = "--task-timeline-landing-space";
+export const taskTimelineLandingSpace = (host) => parseFloat(host.style.getPropertyValue(landingSpace)) || 0;
+export const clearTaskTimelineLanding = (host) => host.style.removeProperty(landingSpace);
+
+export function taskTimelineLandingTop(host, element) {
+  const padding = parseFloat(getComputedStyle(host).scrollPaddingTop) || 0;
+  const shift = element.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientTop - padding;
+  const top = Math.max(0, Math.round(host.scrollTop + shift));
+  // A short final comment still needs to be able to meet the reading area's
+  // top. Extra padding only supplies the scroll range for that landing.
+  const maximum = host.scrollHeight - host.clientHeight;
+  if (top > maximum) {
+    // A landing can hide the jump button and shrink the floating bar. Reserve
+    // enough range to survive that change in bottom clearance.
+    const clearance = parseFloat(getComputedStyle(host).scrollPaddingBottom) || 0;
+    host.style.setProperty(landingSpace, `${taskTimelineLandingSpace(host) + top - maximum + Math.ceil(clearance)}px`);
+  }
+  return top;
+}

@@ -53,11 +53,12 @@ const mountTaskFixture = async (page, basePath, { width = "100vw", height = "100
     unread: "src/core/trackerUnread.js",
     marker: "src/core/unreadAnchor.js",
     pill: "src/core/newMessagesPill.js",
+    reading: "src/core/taskTimelineReading.js",
     commentBar: "src/core/taskCommentBar.js",
   }, basePath);
   await page.evaluate((answer) => {
     const host = document.querySelector("#task-layout");
-    const { taskRender, timeline, unread, marker, pill, commentBar } = window.__layoutModules;
+    const { taskRender, timeline, unread, marker, pill, commentBar, reading } = window.__layoutModules;
     const rows = timeline.timelineRows(answer.timeline);
     const unreadFrom = marker.createUnreadMarker(() => {}, unread.taskUnreadRules)
       .update(unread.taskUnreadReading(rows, answer.task.read_through));
@@ -72,8 +73,13 @@ const mountTaskFixture = async (page, basePath, { width = "100vw", height = "100
     const bar = host.querySelector("[data-task-comment-bar]");
     const composer = commentBar.mountTaskCommentBar(host, bar, bar.querySelector("textarea"),
       () => host.scrollHeight - host.clientHeight);
-    const navigation = pill.mountNewMessagesPill(host, { targetSelector: ".task-unread-line",
-      toolbar: () => bar.querySelector("[data-task-comment-navigation]") });
+    for (const row of host.querySelectorAll(".task-comment")) row.dataset.key = row.id.slice("comment-".length);
+    host.style.setProperty("--task-page-head-height", `${host.querySelector(".task-page-head").offsetHeight}px`);
+    const navigation = pill.mountNewMessagesPill(host, {
+      toolbar: () => bar.querySelector("[data-task-comment-navigation]"),
+      scrollEnd: () => host.scrollHeight - host.clientHeight - reading.taskTimelineLandingSpace(host),
+      unreadBelow: () => reading.unreadCommentsBelow(host, answer.task, rows),
+    });
     navigation.sync();
     composer.sync();
     window.__layoutPill = { dispose() { navigation.dispose(); composer.dispose(); } };
@@ -91,14 +97,14 @@ for (const { label, width, height } of [
 
       await page.waitForSelector(".task-comment", { state: "visible" });
       await page.waitForSelector(".thread-unread-line", { state: "attached" });
-      await page.waitForSelector(".new-messages-pill", { state: "visible" });
+      await page.waitForSelector(".timeline-edge-pill", { state: "visible" });
       const beforeScroll = await page.evaluate(() => ({
         page: document.scrollingElement.scrollTop, shell: document.querySelector("#shell").scrollTop,
         shellOverflow: getComputedStyle(document.querySelector("#shell")).overflowY,
       }));
       expect(beforeScroll).toEqual({ page: 0, shell: 0, shellOverflow: "clip" });
       expect(await page.locator(".task-comment").count()).toBe(24);
-      const dock = await page.locator(".new-messages-pill").evaluate((pill) => {
+      const dock = await page.locator(".timeline-edge-pill").evaluate((pill) => {
         const pane = document.querySelector("#task-layout").getBoundingClientRect();
         const bar = pill.closest("[data-task-comment-bar]")?.getBoundingClientRect();
         const button = pill.getBoundingClientRect();
@@ -110,36 +116,28 @@ for (const { label, width, height } of [
       expect(dock.buttonTop).toBeGreaterThanOrEqual(dock.barTop);
       await captureLayout(page, `task-unread-${label}-before.png`);
 
-      await page.locator(".new-messages-pill").click();
+      await page.locator(".timeline-edge-pill").click();
       await page.waitForFunction(() => {
         const host = document.querySelector("#task-layout");
-        const firstUnread = document.querySelector("#comment-tc-0017");
-        const pill = document.querySelector(".new-messages-pill");
-        if (!host || !firstUnread || !pill) return false;
-        const bounds = host.getBoundingClientRect();
-        const row = firstUnread.getBoundingClientRect();
-        const offset = document.querySelector(".task-unread-line").getBoundingClientRect().top - bounds.top - host.clientTop;
-        const end = host.scrollHeight - host.clientHeight;
-        const target = Math.min(end, host.scrollTop + offset);
-        const bar = host.querySelector("[data-task-comment-bar]").getBoundingClientRect();
-        return Math.abs(host.scrollTop - target) <= 1
-          && row.top >= bounds.top && row.top < bar.top && !pill.getClientRects().length;
+        const first = document.querySelector("#comment-tc-0017");
+        const header = host.querySelector(".task-page-head");
+        return Math.abs(first.getBoundingClientRect().top - header.getBoundingClientRect().bottom) <= 2;
       });
       const after = await page.evaluate(() => {
         const host = document.querySelector("#task-layout");
         const firstUnread = document.querySelector("#comment-tc-0017");
-        const pill = document.querySelector(".new-messages-pill");
+        const pill = document.querySelector(".timeline-edge-pill");
         const bounds = host.getBoundingClientRect();
         const row = firstUnread.getBoundingClientRect();
         return {
           firstUnreadTop: row.top, surfaceTop: bounds.top, surfaceBottom: bounds.bottom,
-          pillVisible: Boolean(pill?.getClientRects().length), scrollTop: host.scrollTop,
+          label: pill?.textContent, scrollTop: host.scrollTop,
           pageScrollTop: document.scrollingElement.scrollTop, shellScrollTop: document.querySelector("#shell").scrollTop,
         };
       });
       expect(after.firstUnreadTop, JSON.stringify(after)).toBeGreaterThanOrEqual(after.surfaceTop);
       expect(after.firstUnreadTop, JSON.stringify(after)).toBeLessThan(after.surfaceBottom);
-      expect(after.pillVisible, JSON.stringify(after)).toBe(false);
+      expect(after.label).toMatch(/^Jump to (unread|bottom)/);
       expect(after.pageScrollTop).toBe(0);
       expect(after.shellScrollTop).toBe(0);
       await captureLayout(page, `task-unread-${label}-after.png`);
@@ -151,42 +149,15 @@ for (const { label, width, height } of [
 it("updates the pill when only the task panel changes width", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountTaskFixture(page, basePath, { width: "900px", height: "550px", readThrough: "tc-0002" });
-    const initial = await page.evaluate(() => ({
-      hostBottom: document.querySelector("#task-layout").getBoundingClientRect().bottom,
-      lineTop: document.querySelector(".task-unread-line").getBoundingClientRect().top,
-      pillVisible: Boolean(document.querySelector(".new-messages-pill")?.getClientRects().length),
-    }));
-    expect(initial.lineTop, JSON.stringify(initial)).toBeLessThan(initial.hostBottom);
-    await page.waitForFunction(() => {
-      const host = document.querySelector("#task-layout");
-      const line = document.querySelector(".task-unread-line");
-      const pill = document.querySelector(".new-messages-pill");
-      return line?.getBoundingClientRect().top < host?.getBoundingClientRect().bottom && !pill?.getClientRects().length;
-    });
+    const jump = page.getByRole("button", { name: /Jump to unread/ });
+    const count = async () => Number((await jump.textContent()).match(/\d+/)[0]);
+    const initial = await count();
     const windowWidth = await page.evaluate(() => innerWidth);
-
     await page.evaluate(() => { document.querySelector("#task-layout").style.width = "300px"; });
-    const narrow = await page.evaluate(() => ({
-      hostBottom: document.querySelector("#task-layout").getBoundingClientRect().bottom,
-      lineTop: document.querySelector(".task-unread-line").getBoundingClientRect().top,
-      pillVisible: Boolean(document.querySelector(".new-messages-pill")?.getClientRects().length),
-    }));
-    expect(narrow.lineTop, JSON.stringify(narrow)).toBeGreaterThanOrEqual(narrow.hostBottom);
-    await page.waitForFunction(() => {
-      const host = document.querySelector("#task-layout");
-      const line = document.querySelector(".task-unread-line");
-      const pill = document.querySelector(".new-messages-pill");
-      return line?.getBoundingClientRect().top >= host?.getBoundingClientRect().bottom && Boolean(pill?.getClientRects().length);
-    });
+    await expect.poll(count).toBeGreaterThan(initial);
     expect(await page.evaluate(() => innerWidth)).toBe(windowWidth);
-
     await page.evaluate(() => { document.querySelector("#task-layout").style.width = "900px"; });
-    await page.waitForFunction(() => {
-      const host = document.querySelector("#task-layout");
-      const line = document.querySelector(".task-unread-line");
-      const pill = document.querySelector(".new-messages-pill");
-      return line?.getBoundingClientRect().top < host?.getBoundingClientRect().bottom && !pill?.getClientRects().length;
-    });
+    await expect.poll(count).toBe(initial);
     await page.evaluate(() => window.__layoutPill.dispose());
   }, { width: 1200, height: 800 });
 }, 30_000);

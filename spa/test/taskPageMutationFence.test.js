@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { mockTaskViewport, useTaskViewport } from "./taskViewportFixture.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { columns, comment, task } from "./trackerWireFixture.js";
 import { wipeCache } from "../src/core/localCache.js";
@@ -45,10 +46,12 @@ const waitForFenceToSettle = () => announced(
 );
 
 beforeEach(async () => {
+  mockTaskViewport();
   await wipeCache(); resetTaskMutationFences();
   observation.carries = false; observation.advanceRead = null;
   document.body.innerHTML = '<div id="task-intent-host"></div>';
   host = document.querySelector("#task-intent-host");
+  useTaskViewport(host);
   await writeTaskRecord(deviceId, projectId, taskId, wire);
   await writeTasksRecord(deviceId, projectId, { tasks: [wire.task], columns: columns() });
 });

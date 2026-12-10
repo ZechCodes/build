@@ -8,7 +8,7 @@ function previewHeight(body) {
   return previewLines * parseFloat(lineHeight) + parseFloat(paddingTop) + parseFloat(paddingBottom);
 }
 
-export function createTaskBodyDisclosure(host, { deviceId, projectId, taskId, forceBodyExpanded }) {
+export function createTaskBodyDisclosure(host, { deviceId, projectId, taskId, forceBodyExpanded }, keepPlace) {
   const { ownerDocument } = host;
   const view = ownerDocument.defaultView;
   const key = JSON.stringify([deviceId, projectId, taskId]);
@@ -35,8 +35,10 @@ export function createTaskBodyDisclosure(host, { deviceId, projectId, taskId, fo
     expanded = !expanded;
     choices.set(key, expanded);
     const before = controls.clip.getBoundingClientRect().top;
-    paint();
-    if (!expanded) keepBodyPosition(before);
+    keepPlace(() => {
+      paint();
+      if (!expanded) keepBodyPosition(before);
+    }, controls.button);
   }
 
   function keepBodyPosition(before) {
@@ -120,6 +122,7 @@ export function createTaskBodyDisclosure(host, { deviceId, projectId, taskId, fo
       hold(region);
       paint();
     },
+    expandForVisit() { expanded = true; },
     setEditing(value) {
       if (editing === value) return;
       editing = value;

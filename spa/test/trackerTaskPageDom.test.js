@@ -5,6 +5,7 @@
 // Every metadata control writes ONE field through the smallest verb that says what
 // it means. The page never sends a whole record.
 
+import { mockTaskViewport, useTaskViewport } from "./taskViewportFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 const durable = vi.hoisted(() => ({ owns: false, wake: vi.fn(async () => []), release: vi.fn(), register: vi.fn() }));
@@ -151,6 +152,7 @@ const entries = () =>
   });
 
 beforeEach(async () => {
+  mockTaskViewport();
   vi.resetModules();
   durable.owns = false; durable.wake.mockClear(); durable.release.mockClear(); durable.register.mockClear();
   globalThis.indexedDB = new IDBFactory();
@@ -170,6 +172,7 @@ beforeEach(async () => {
   feed.items = [{ kind: "branch", projectKey: PROJECT_KEY, run_id: "run-1", agents: [{ id: "agent-1", ordinal: 1 }] }];
   document.body.innerHTML = '<div id="pane"></div>';
   host = document.querySelector("#pane");
+  useTaskViewport(host);
   host.scrollTo = vi.fn();
   trackerCache = await import("../src/core/trackerCache.js");
   ({ mountTaskPage } = await import("../src/core/trackerTaskPage.js"));
@@ -234,7 +237,7 @@ it("loads an older page when the cached task window is missing unread entries", 
   await called(call, () => pending().length > 0);
   expect(pending()).toHaveLength(1);
   expect(pending()[0][1].before).toBe("unread-older");
-  expect(host.querySelector(".task-unread-line").nextElementSibling.id).toBe("comment-tc-03");
+  expect(host.querySelector(".task-unread-line")).toBeNull();
   expect(listed("tasks.read_through")).toHaveLength(0);
 
   release({ ...answerFor(taskFields, timeline.slice(0, -1)), has_more: false, next_cursor: null });
@@ -393,6 +396,7 @@ it("keeps independent mounted comment anchors when another tab selects a differe
 
 afterEach(() => {
   page?.dispose();
+  vi.restoreAllMocks();
 });
 
 it("keeps plain task comments usable on a read-only legacy review", async () => {
@@ -578,19 +582,13 @@ describe("task unread navigation", () => {
     }
   });
 
-  it("does not claim unread history on a bridge without task read marks", async () => {
+  it("paints the cached boundary without a task read capability", async () => {
     await mount({}, { waitForPaint: false });
-    await vi.waitFor(() => expect(host.querySelector(".task-page-title")).not.toBeNull());
-    expect(host.querySelector(".task-unread-line")).toBeNull();
-    expect(host.querySelector(".new-messages-pill")).toBeNull();
+    await vi.waitFor(() => expect(host.querySelector(".task-unread-line")).not.toBeNull());
+    expect(listed("tasks.read_through")).toEqual([]);
   });
 
-  it("paints a cached pre-visit mark, then jumps from the floating pill to the first unread entry", async () => {
-    const shell = document.createElement("div");
-    host.before(shell);
-    shell.append(host);
-    shell.scrollTo = vi.fn();
-    document.documentElement.scrollTo = vi.fn();
+  it("keeps the cached boundary before a status event after reporting the visible rows", async () => {
     carriesWatching = true;
     const timeline = [
       event({ id: "te-01M37FGQD48628P29BG1A4BB01", actor: { kind: "user" } }),
@@ -614,29 +612,7 @@ describe("task unread navigation", () => {
     await vi.waitFor(() => expect(listed("tasks.read_through")).toHaveLength(1));
     expect(listed("tasks.read_through")[0][1].event_id).toBe(timeline[3].id);
 
-    const hostRect = vi.spyOn(host, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 600 });
-    const lineRect = vi.spyOn(line, "getBoundingClientRect").mockReturnValue({ top: 900 });
-    host.scrollTo = vi.fn();
-    host.dispatchEvent(new Event("scroll"));
-    const pill = host.querySelector(".new-messages-pill");
-    expect(pill.getAttribute("aria-label")).toBe("Jump to first unread activity");
-    expect(pill.closest(".new-messages-dock").hidden).toBe(false);
-    pill.click();
-    expect(host.scrollTo).toHaveBeenCalledWith({ top: 900, behavior: "smooth" });
-    expect(shell.scrollTo).not.toHaveBeenCalled();
-    expect(document.documentElement.scrollTo).not.toHaveBeenCalled();
-    expect(pill.closest(".new-messages-dock").hidden).toBe(true);
-
-    lineRect.mockReturnValue({ top: 100 });
-    host.dispatchEvent(new Event("scroll"));
-    lineRect.mockReturnValue({ top: 900 });
-    host.dispatchEvent(new Event("scroll"));
-    expect(pill.closest(".new-messages-dock").hidden).toBe(false);
-    lineRect.mockReturnValue({ top: 100 });
-    host.dispatchEvent(new Event("scroll"));
-    expect(pill.closest(".new-messages-dock").hidden).toBe(true);
-    hostRect.mockRestore();
-    lineRect.mockRestore();
+    expect(host.querySelector(".task-unread-line")).toBe(line);
   });
 
   it("uses an accepted cached read floor on revisit, even after a stale detail repaint", async () => {
@@ -665,7 +641,7 @@ describe("task unread navigation", () => {
     await mount({ onTaskRead: (one) => seen.push(one.read_through) }, { waitForPaint: false });
     await vi.waitFor(() => expect(host.querySelector(".task-page-title")).not.toBeNull());
     expect(host.querySelector(".task-unread-line")).toBeNull();
-    expect(host.querySelector(".new-messages-pill")).toBeNull();
+    expect(host.querySelector(".new-messages-dock").hidden).toBe(true);
 
     await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", stale);
     expect((await trackerCache.readTaskRecord("dev-1", "proj-1", "task-1")).task.read_through).toBe(timeline[2].id);
@@ -844,7 +820,7 @@ describe("the timeline", () => {
     call = vi.fn(() => new Promise(() => {}));
     await mount({ commentId: "tc-2" }, { waitForPaint: false });
     await vi.waitFor(() => expect(host.querySelector("#comment-tc-2")?.classList.contains("task-comment-target")).toBe(true));
-    expect(host.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+    expect(host.scrollTo).toHaveBeenCalledWith({ top: -20, behavior: "auto" });
   });
 
   it("opens a missing comment at the top without an error", async () => {
@@ -1958,7 +1934,7 @@ describe("the comment box across what arrives while typing", () => {
     expect([field.selectionStart, field.selectionEnd]).toEqual([3, 3]);
   });
 
-  it("takes the New messages pill away when the unread row goes away through the cache", async () => {
+  it("clears a deleted unread row while keeping the floating button mounted", async () => {
     carriesWatching = true;
     const users = Array.from({ length: 20 }, (_, at) =>
       comment({ id: `tc-01M37FGQD48628P29BG1A4B${String(at).padStart(3, "0")}`, author: { kind: "user" } }));
@@ -1970,7 +1946,7 @@ describe("the comment box across what arrives while typing", () => {
     call = vi.fn((method) => method === "tasks.get" ? new Promise(() => {}) : Promise.resolve({}));
     await mount({}, { waitForPaint: false });
     await vi.waitFor(() => expect(host.querySelector(".task-unread-line")).not.toBeNull());
-    expect(host.querySelector(".new-messages-pill")).not.toBeNull();
+    const jump = host.querySelector(".timeline-edge-pill");
     const rows = [...host.querySelectorAll(".task-entry")];
 
     await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", {
@@ -1978,8 +1954,8 @@ describe("the comment box across what arrives while typing", () => {
       timeline: users,
     });
     await vi.waitFor(() => expect(host.querySelector(".task-unread-line")).toBeNull());
-    expect(host.querySelector(".new-messages-pill")).toBeNull();
-    expect(host.querySelectorAll(".new-messages-dock")).toHaveLength(0);
+    expect(host.querySelector(".new-messages-dock").hidden).toBe(true);
+    expect(host.querySelector(".timeline-edge-pill")).toBe(jump);
     expect([...host.querySelectorAll(".task-entry")]).toEqual(rows.slice(0, 20));
   });
 });

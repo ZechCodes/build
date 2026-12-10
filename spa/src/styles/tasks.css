@@ -462,34 +462,79 @@
    displays above would beat it. */
 .task-filters[hidden], .task-view[hidden] { display:none; }
 
-/* ---- a task page's Sub-tasks section (#1228) -------------------------------
+/* ---- Sub-tasks strip and sheet ------------------------------------------- */
+.task-subtasks-host[hidden], .task-subtasks[hidden], .task-subtasks [hidden],
+.task-subtasks-sheet [hidden] { display:none; }
+.task-subtasks { margin:0 0 16px; padding:6px 10px; border:1px solid var(--line2); border-radius:10px; }
+.task-page-head .task-subtasks { margin:10px 0 0; }
+.task-subtasks-head { display:flex; align-items:center; gap:8px; min-width:0; white-space:nowrap; }
+.task-subtasks-head h2 { margin:0; flex:none; font-size:13px; color:var(--ink); }
+.task-subtasks-head button { flex:none; }
+.task-subtasks-progress { flex:1; min-width:0; display:flex; align-items:center; gap:5px; }
+.task-subtasks-progress progress {
+  display:block; appearance:none; flex:1; min-width:0; height:5px; overflow:hidden;
+  border:0; border-radius:6px; background:var(--line3); color:var(--accent);
+}
+.task-subtasks-progress progress::-webkit-progress-bar { background:var(--line3); }
+.task-subtasks-progress progress::-webkit-progress-value { background:var(--accent); border-radius:6px; }
+.task-subtasks-progress progress::-moz-progress-bar { background:var(--accent); border-radius:6px; }
+.task-subtasks-more { color:var(--ink2); font-size:11px; overflow:hidden; text-overflow:ellipsis; }
+.task-subtasks .subtask-ask-list { gap:0; margin-top:4px; }
+.task-subtasks .subtask-ask > a {
+  display:flex; align-items:center; min-width:0; gap:6px; padding:3px 0; white-space:nowrap;
+}
+.task-subtasks .subtask-ask-title { flex:1; }
+.task-subtasks .subtask-ask-reason {
+  display:block; max-width:48%; block-size:auto; text-overflow:ellipsis;
+}
+.task-subtasks .subtask-ask-number, .task-subtasks .task-unread { flex:none; }
 
-   Between the attachments and the timeline: the required children, Later
-   folded under them, the reviews row, and Add sub-task. Rows are a hairline
-   list like the Tasks tab's, each with its column and its two presses. */
-.task-subtasks-host[hidden] { display:none; }
-.task-subtasks { margin:0 0 20px; padding:12px 14px; border:1px solid var(--line2); border-radius:10px; }
-.task-subtasks-head { display:flex; align-items:center; gap:12px; margin-bottom:6px; }
-.task-subtasks-head h2 { margin:0; font-size:14px; color:var(--ink); }
-.task-subtasks-progress { flex:1; min-width:0; display:flex; flex-direction:column; gap:5px; }
+.task-subtasks-sheet {
+  box-sizing:border-box; max-width:880px; max-height:90dvh; min-width:0;
+  display:flex; flex-direction:column; overflow:hidden;
+}
+.task-subtasks-sheet-head { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.task-subtasks-sheet-head h2 { margin:0; font-size:18px; }
+.task-subtasks-tabs { display:flex; flex:none; gap:6px; margin-top:12px; border-bottom:1px solid var(--line2); }
+.task-subtasks-tabs button {
+  display:flex; align-items:center; gap:6px; padding:7px 10px; border:0;
+  border-bottom:2px solid transparent; background:transparent; color:var(--ink2);
+  font:inherit; font-size:13px; cursor:pointer; white-space:nowrap;
+}
+.task-subtasks-tabs button:is(:hover, [aria-selected="true"]) { color:var(--ink); background:var(--hover); }
+.task-subtasks-tabs button[aria-selected="true"] { border-bottom-color:var(--accent); }
+.task-subtasks-tabs button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.task-subtasks-tabs [data-subtasks-filter-count] { color:var(--dim); font-size:11px; font-variant-numeric:tabular-nums; }
+.task-subtasks-scroll {
+  min-height:0; overflow:auto; overscroll-behavior:contain; overflow-anchor:none;
+  padding:0 2px; scrollbar-gutter:stable;
+}
 .task-subtask-list { list-style:none; margin:0; padding:0; }
 .task-subtask-row {
-  display:flex; align-items:center; gap:8px; min-width:0;
-  padding:6px 0; border-bottom:1px solid var(--line2); font-size:13px;
+  display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:4px 8px;
+  padding:7px 0; border-bottom:1px solid var(--line2); font-size:13px;
 }
 .task-subtask-row:last-child { border-bottom:0; }
-.task-subtask-row .task-status { flex:none; }
-.task-subtask-actions { flex:none; display:flex; gap:4px; }
-.task-subtasks-empty { margin:4px 0; color:var(--dim); font-size:12px; }
-.task-subtasks-empty[hidden], .task-subtasks-later[hidden], .task-subtasks-error[hidden] { display:none; }
-.task-subtasks-later { margin-top:6px; }
-.task-subtasks-later > summary { cursor:pointer; padding:4px 0; color:var(--ink2); font-size:12px; font-weight:650; }
-.task-subtasks-later > summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-.task-subtasks-later-count { color:var(--dim); font-weight:500; }
+.task-subtask-row .task-status { justify-self:end; }
+.task-subtask-actions { display:flex; gap:4px; justify-content:end; }
+.task-subtask-ask-context { grid-column:1 / -1; display:flex; align-items:start; gap:6px; min-width:0; padding-left:3ch; }
+.task-subtask-ask-context .subtask-ask-reason { block-size:auto; }
+.task-subtasks-empty { margin:10px 0; color:var(--dim); font-size:12px; }
+.task-subtasks-reviews { padding:5px 0; }
 .task-subtasks-reviews:empty { display:none; }
-.task-subtask-add { display:flex; gap:6px; margin-top:10px; }
+.task-subtasks-sheet-footer { flex:none; margin-top:8px; border-top:1px solid var(--line2); padding-top:10px; }
+.task-subtask-add { display:flex; gap:6px; }
 .task-subtask-add input { flex:1; min-width:0; }
 .task-subtasks-error { margin:8px 0 0; color:var(--red); font-size:12px; }
+@media (max-width:640px) {
+  #task-subtasks-scrim { align-items:end; padding:0; }
+  .task-subtasks-sheet { max-width:none; padding-inline:14px; border-radius:14px 14px 0 0; padding-bottom:max(18px, env(safe-area-inset-bottom)); }
+}
+@media (max-width:480px) {
+  .task-subtask-row { grid-template-columns:minmax(0,1fr) auto; }
+  .task-subtask-actions { grid-column:2; grid-row:2; }
+  .task-subtask-ask-context { grid-column:1; grid-row:2; padding-left:0; }
+}
 
 /* A sub-task's page names its parent above its title. */
 .task-page-breadcrumb { display:flex; align-items:center; gap:6px; margin-bottom:4px; font-size:12px; }
@@ -575,7 +620,6 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-page-links a { color:var(--accent); text-decoration:none; }
 .task-page-links a:hover { text-decoration:underline; }
 .task-header-link, .task-page-links code { min-width:0; overflow-wrap:anywhere; }
-[data-task-subtask-asks]:not([hidden]) { margin-top:10px; }
 
 .task-page-state { font-size:11px; font-weight:650; color:var(--ink2); }
 .task-page-title { margin:0 0 8px; font-size:20px; line-height:1.25; color:var(--ink); }

@@ -31,10 +31,11 @@ function statusMenu(task, context) {
   return menuButtonMarkup(label, columns, { title: `Status: ${label}`, arrow: false });
 }
 
-function moreMenu(task, { canEditBody, readOnly }) {
+function moreMenu(task, { canEditBody, readOnly, subtaskSupport }) {
   const options = [
     canEditBody && { id: "edit-body", label: "Edit body" },
     { id: "info", label: "Task info" },
+    subtaskSupport?.subtasks === true && { id: "subtasks", label: "Sub-tasks" },
     { id: "copy-link", label: "Copy link" },
     !readOnly && { id: "state", label: taskStateActionLabel(task) },
   ].filter(Boolean);
@@ -150,6 +151,7 @@ export function createTaskHeader({ scope, actions, catalog, refreshCatalog }) {
     const handlers = {
       "edit-body": () => actions.editBody(opener),
       info: () => openInfo(opener),
+      subtasks: () => actions.subtasks?.(opener),
       "copy-link": () => void copyTaskLink(scope),
       state: actions.toggleState,
     };

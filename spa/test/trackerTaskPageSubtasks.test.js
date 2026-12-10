@@ -85,8 +85,11 @@ describe("a bridge with sub-tasks", () => {
     await mount();
     const section = host.querySelector("[data-task-subtasks]");
     expect(section.hidden).toBe(false);
-    expect([...section.querySelectorAll("[data-subtasks-required] [data-subtask-row]")].map((row) => row.dataset.subtaskRow)).toEqual(["c-2"]);
-    expect([...section.querySelectorAll("[data-subtasks-later-list] [data-subtask-row]")].map((row) => row.dataset.subtaskRow)).toEqual(["c-3"]);
+    section.querySelector("[data-subtasks-show]").click();
+    const sheet = document.querySelector(".task-subtasks-sheet");
+    expect([...sheet.querySelectorAll("[data-subtask-row]")].map((row) => row.dataset.subtaskRow)).toEqual(["c-2"]);
+    sheet.querySelector('[data-subtasks-filter="later"]').click();
+    expect([...sheet.querySelectorAll("[data-subtask-row]")].map((row) => row.dataset.subtaskRow)).toEqual(["c-3"]);
     expect(section.querySelector(".task-progress-count").textContent).toBe("0/1");
     expect(host.querySelector(".task-page-breadcrumb a").textContent).toContain("The ask");
     const main = [...host.querySelector(".task-page-main").children];
@@ -112,9 +115,12 @@ describe("a bridge with sub-tasks", () => {
     await trackerCache.writeTasksRecord("dev-1", "proj-1",
       trackerCache.tasksRecord([detail, { ...required, later: true }, later], columns(), 200));
     await flush();
-    expect(host.querySelectorAll("[data-subtasks-later-list] [data-subtask-row]")).toHaveLength(2);
     expect(host.querySelector("textarea")).toBe(box);
     expect(document.activeElement).toBe(box);
+    host.querySelector("[data-subtasks-show]").click();
+    const sheet = document.querySelector(".task-subtasks-sheet");
+    sheet.querySelector('[data-subtasks-filter="later"]').click();
+    expect(sheet.querySelectorAll("[data-subtask-row]")).toHaveLength(2);
     expect(box.value).toBe("half a thought");
   });
 });

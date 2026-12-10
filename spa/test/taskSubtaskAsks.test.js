@@ -19,11 +19,13 @@ const asking = task({ id: "c-20", number: 1220, title: "Board shows asks", watch
   assignee: { kind: "user" }, links: { parent_task_id: "p-1" } });
 const params = { project_id: "proj-1", parent_task_id: "p-1", attention_rule: "asked" };
 
-let host, cache, trackerCache, router, asks, mountTaskSubtaskAsks;
+let host, cache, trackerCache, router, section, mountTaskSubtasks;
 const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((done) => setTimeout(done, 0));
 };
-const slot = () => host.querySelector("[data-task-subtask-asks]");
+const slot = () => host.querySelector("[data-subtask-strip-asks]");
+const notice = () => host.querySelector("[data-subtasks-more]");
+const askScopes = () => durable.register.mock.calls.filter(([scope]) => scope.queryParams.attention_rule === "asked");
 const askLinks = () => [...host.querySelectorAll("a[data-subtask-ask]")];
 const links = () => askLinks().map((link) => [
   link.querySelector(".subtask-ask-title").textContent, link.getAttribute("href"),
@@ -41,9 +43,9 @@ async function seed({ support = true, children = null } = {}) {
 }
 
 async function mount(task) {
-  asks = mountTaskSubtaskAsks(host, { deviceId: "dev-1", projectId: "proj-1", taskId: "p-1" });
-  await asks.ready;
-  asks.sync(task);
+  section = mountTaskSubtasks(host, { deviceId: "dev-1", projectId: "proj-1", taskId: "p-1" });
+  await section.ready;
+  section.update(task);
   await flush();
 }
 
@@ -56,15 +58,14 @@ beforeEach(async () => {
   cache = await import("../src/core/localCache.js");
   trackerCache = await import("../src/core/trackerCache.js");
   router = await import("../src/core/router.js");
-  ({ mountTaskSubtaskAsks } = await import("../src/core/taskSubtaskAsks.js"));
+  ({ mountTaskSubtasks } = await import("../src/core/taskSubtasksPage.js"));
   host = document.createElement("div");
-  host.innerHTML = '<section><div data-task-subtask-asks hidden></div></section>';
   document.body.append(host);
 });
 
 afterEach(() => {
-  asks?.dispose();
-  asks = null;
+  section?.dispose();
+  section = null;
   host.remove();
 });
 
@@ -73,7 +74,7 @@ describe("a parent's questions for you", () => {
     await seed({ children: [asking] });
     await mount(parent(1));
     expect(slot().hidden).toBe(false);
-    expect(slot().querySelector("h2").textContent).toBe("1 question for you");
+    expect(notice().hidden).toBe(true);
     const childRoute = { name: "trackerTask", projectId: "proj-1", deviceId: "dev-1", taskId: "c-20" };
     expect(links()).toEqual([["Board shows asks", router.hashFromRoute(childRoute)]]);
     expect(askLinks()[0].querySelector(".subtask-ask-number").textContent).toBe("#1220");
@@ -85,7 +86,8 @@ describe("a parent's questions for you", () => {
   it("says how many are asking before the asking list is cached, then links them when it lands", async () => {
     await seed();
     await mount(parent(2));
-    expect(slot().querySelector("h2").textContent).toBe("2 questions for you");
+    expect(notice().textContent).toBe("2 need you");
+    expect(slot().hidden).toBe(true);
     expect(links()).toEqual([]);
     await seed({ support: false, children: [asking] });
     await flush();
@@ -114,13 +116,13 @@ describe("a parent's questions for you", () => {
     await mount(parent(0));
     expect(slot().hidden).toBe(true);
     expect(slot().innerHTML).toBe("");
-    expect(durable.register).not.toHaveBeenCalled();
+    expect(askScopes()).toHaveLength(0);
   });
 
   it("gives the scope up and hides once the question is answered", async () => {
     await seed({ children: [asking] });
     await mount(parent(1));
-    asks.sync(parent(0));
+    section.update(parent(0));
     await flush();
     expect(slot().hidden).toBe(true);
     expect(durable.release).toHaveBeenCalledTimes(1);
@@ -130,24 +132,26 @@ describe("a parent's questions for you", () => {
     await seed({ support: false, children: [asking] });
     await mount(parent(1));
     expect(slot().hidden).toBe(true);
-    expect(durable.register).not.toHaveBeenCalled();
+    expect(askScopes()).toHaveLength(0);
   });
 
   it("releases the scoped sync when the page goes away", async () => {
     await seed({ children: [asking] });
     await mount(parent(1));
-    expect(durable.register).toHaveBeenCalledTimes(1);
+    expect(askScopes()).toHaveLength(1);
     expect(durable.release).not.toHaveBeenCalled();
-    asks.dispose();
-    asks = null;
-    expect(durable.release).toHaveBeenCalledTimes(1);
+    section.dispose();
+    section = null;
+    expect(durable.release).toHaveBeenCalledTimes(2);
   });
 
-  it("fills a slot a reframe stood up again", async () => {
+  it("keeps a focused ask link across parent repaints", async () => {
     await seed({ children: [asking] });
     await mount(parent(1));
-    host.innerHTML = '<section><div data-task-subtask-asks hidden></div></section>';
-    asks.sync(parent(1));
-    expect(links().map(([label]) => label)).toEqual(["Board shows asks"]);
+    const link = askLinks()[0];
+    link.focus();
+    section.update(parent(1));
+    expect(askLinks()[0]).toBe(link);
+    expect(document.activeElement).toBe(link);
   });
 });

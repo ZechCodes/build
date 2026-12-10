@@ -4,7 +4,7 @@
 // sub-task timeline sentence links.
 import { describe, expect, it } from "vitest";
 import {
-  isReviewChild, parentBreadcrumbHtml, subtaskLists, subtaskRowHtml, subtaskSectionFrameHtml,
+  isReviewChild, parentBreadcrumbHtml, subtaskLists, subtaskRowHtml, subtaskSheetHtml, subtaskStripHtml,
 } from "../src/core/taskSubtaskSectionRender.js";
 import { taskPageParts } from "../src/core/trackerTaskRender.js";
 
@@ -26,9 +26,11 @@ describe("subtaskLists", () => {
       child("d", 5, { legacy_review: true }),
       child("e", 6, { labels: ["review"] }),
     ];
-    const { required, later } = subtaskLists(children);
-    expect(required.map((task) => task.id)).toEqual(["a", "e"]);
-    expect(later.map((task) => task.id)).toEqual(["b"]);
+    const { open, done, later } = subtaskLists([...children, child("f", 7, { status: "done" }),
+      child("g", 8, { state: "closed" }), child("h", 9, { later: true, status: "done" })]);
+    expect(open.map((task) => task.id)).toEqual(["a", "e"]);
+    expect(done.map((task) => task.id)).toEqual(["f", "g"]);
+    expect(later.map((task) => task.id)).toEqual(["b", "h"]);
     expect(isReviewChild(children[2])).toBe(true);
     expect(isReviewChild(children[4])).toBe(false);
   });
@@ -56,15 +58,17 @@ describe("subtaskRowHtml", () => {
   });
 });
 
-describe("the section frame", () => {
-  it("holds the lists, Later collapsed, the reviews row and the Add form", () => {
-    const section = host(subtaskSectionFrameHtml()).firstElementChild;
-    expect(section.querySelector("[data-subtasks-required]")).not.toBeNull();
-    const later = section.querySelector("details[data-subtasks-later]");
-    expect(later.open).toBe(false);
-    expect(section.querySelector("[data-subtasks-reviews]")).not.toBeNull();
-    expect(section.querySelector("form[data-subtask-add] input[data-subtask-title]")).not.toBeNull();
-    expect(section.querySelector("[data-subtask-submit]").textContent).toBe("Add sub-task");
+describe("the strip and sheet frames", () => {
+  it("keeps the collapsed strip and dialog controls in their own frames", () => {
+    const strip = host(subtaskStripHtml()).firstElementChild;
+    expect(strip.querySelector("[data-subtasks-show]").textContent).toBe("Show all");
+    expect(strip.querySelector("[data-subtask-add]")).toBeNull();
+    const sheet = host(subtaskSheetHtml()).firstElementChild;
+    expect(sheet.getAttribute("role")).toBe("dialog");
+    expect([...sheet.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent.trim())).toEqual(["Open 0", "Done 0", "Later 0"]);
+    expect(sheet.querySelector("[data-subtasks-reviews]")).not.toBeNull();
+    expect(sheet.querySelector("form[data-subtask-add] input[data-subtask-title]")).not.toBeNull();
+    expect(sheet.querySelector("[data-subtask-submit]").textContent).toBe("Add sub-task");
   });
 });
 

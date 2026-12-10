@@ -646,7 +646,7 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 
 .task-timeline { list-style:none; margin:0 0 18px; padding:0; display:flex; flex-direction:column; gap:10px; }
 .task-timeline .task-unread-line { height:7px; margin:0 0 -10px; }
-.task-timeline .task-unread-line span { font-size:8px; line-height:7px; }
+.task-timeline .task-unread-line span { font-size:11px; line-height:7px; }
 .task-entry { display:flex; align-items:flex-start; }
 .task-comment-indented { border-inline-start:2px solid var(--line3); padding-inline-start:8px; }
 .task-avatar {

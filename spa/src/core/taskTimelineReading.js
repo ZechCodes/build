@@ -7,9 +7,10 @@ const unreadAfter = (row, floor) => keyOf(row.key) > floor && taskUnreadRules.el
 
 function needsEarlierRows({ task, rows, partial, head }, floor) {
   if (!partial || (head && keyOf(head) <= floor)) return false;
+  if (!task.watched) return !floor || !rows.some((row) => keyOf(row.key) === floor);
   // Watched summaries can prove that all unread activity is in this window.
   const count = rows.filter((row) => unreadAfter(row, floor)).length;
-  return !task.watched || !Number.isSafeInteger(task.unread_count) || task.unread_count > count;
+  return !Number.isSafeInteger(task.unread_count) || task.unread_count > count;
 }
 
 export function createTaskTimelineVisit() {
@@ -104,7 +105,9 @@ export function createTaskViewportRead(host) {
     const { task, rows } = timeline;
     const floor = keyOf(latestTaskMark(floorOf(task, rows), markedThrough));
     observeRows(host, seen);
-    if (needsEarlierRows(timeline, keyOf(floorOf(task, rows)))) return null;
+    // A first visit to an unwatched task can establish its mark from the
+    // loaded window. Once a mark exists, keep any missing prefix unread.
+    if ((task.watched || task.read_through) && needsEarlierRows(timeline, keyOf(floorOf(task, rows)))) return null;
     const read = keyOf(latestTaskMark(task.read_through, markedThrough));
     return seenThrough(rows, seen, { committed: keyOf(task.read_through), read, floor });
   };

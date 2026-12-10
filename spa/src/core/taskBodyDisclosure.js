@@ -34,11 +34,23 @@ export function createTaskBodyDisclosure(host, { deviceId, projectId, taskId, fo
   function toggle() {
     expanded = !expanded;
     choices.set(key, expanded);
-    const before = controls.clip.getBoundingClientRect().top;
-    keepPlace(() => {
+    keepPlace(repaintToggle, controls.button);
+  }
+
+  function repaintToggle() {
+    const { clip } = controls;
+    const previous = host.style.overflowAnchor;
+    // The disclosure already preserves the body or the visible comment.
+    // Prevent native anchoring from adding a second correction for the toggle.
+    host.style.overflowAnchor = "none";
+    try {
+      const before = clip.getBoundingClientRect().top;
       paint();
-      if (!expanded) keepBodyPosition(before);
-    }, controls.button);
+      if (expanded) clip.getBoundingClientRect();
+      else keepBodyPosition(before);
+    } finally {
+      host.style.overflowAnchor = previous;
+    }
   }
 
   function keepBodyPosition(before) {

@@ -163,8 +163,8 @@ The read mark advances through entries that the reader has brought into view.
 
 The floating bar shows Jump to unread with a count when unread comments are
 below the reading area. Otherwise it offers Jump to bottom until the reader
-reaches the end. An ordinary return to a review with unread activity opens
-Comments on phones. A fully read review still opens Changes.
+reaches the end. Review tasks open Changes on phones. When the reader switches
+to Comments, the timeline uses the visit’s opening position.
 
 The comment bar stays at the bottom of the reading column and lifts above the
 phone keyboard. Its single-line input grows with the draft and scrolls internally

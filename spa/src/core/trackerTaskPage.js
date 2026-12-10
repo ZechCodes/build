@@ -326,8 +326,12 @@ export function mountTaskPage(host, options) {
   });
   const bodyReadingPolicy = anchorTop(".task-timeline > .task-entry[data-key]");
   const bodyDisclosure = createTaskBodyDisclosure(host, state, (paintBody, toggle) => {
-    if (toggle.getBoundingClientRect().bottom > taskReadingViewport(host).top) paintBody();
-    else paintKeepingPlace(host, paintBody, { opening: () => false, policy: bodyReadingPolicy });
+    const repaint = () => {
+      paintBody();
+      syncCommentBar();
+    };
+    if (toggle.getBoundingClientRect().bottom > taskReadingViewport(host).top) repaint();
+    else paintKeepingPlace(host, repaint, { opening: () => false, policy: bodyReadingPolicy });
   });
   const bodyEditor = createTaskBodyEditor(host, {
     onEditing: bodyDisclosure.setEditing,
@@ -1576,17 +1580,11 @@ export function mountTaskPage(host, options) {
     host.querySelector(`.task-page-body input[data-task-index="${saved.index}"]`)?.focus({ preventScroll: true });
   }
 
-  function initialReviewView() {
-    if (continuingReviewComments || state.commentId) return "comments";
-    if (!timelineOpening || visit.first()) return null;
-    return visit.boundary() || visit.pending() ? "comments" : null;
-  }
-
   function wireReview() {
     reviewPage?.dispose();
     reviewPage = mountTaskReviewPage(host.querySelector('[data-task-review]'), {
       ...options, dedicated: reviewTemplate, taskHeaderOutside: reviewTemplate,
-      initialView: initialReviewView(),
+      initialView: continuingReviewComments || state.commentId ? "comments" : null,
       feedbackHost: host.querySelector('[data-review-feedback-host]'), task: () => state.task, rows: () => [...state.anchorRows, ...state.rows], workspaces: projectWorkspaces, onTaskChanged: refresh,
       generationOf: () => deviceSession(state.deviceId),
       keepReadingPlace: paintReviewKeepingPlace,

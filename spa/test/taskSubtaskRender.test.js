@@ -101,7 +101,7 @@ describe("taskPageParts with sub-tasks", () => {
 
   it("adds the section after the attachments and the breadcrumb at the head", () => {
     const parts = taskPageParts(reviewed, { ...base, subtaskSupport: { subtasks: true } });
-    expect(names(parts)).toEqual(["head", "body", "attachments", "subtasks", "review", "timeline", "composer"]);
+    expect(names(parts)).toEqual(["head", "body", "attachments", "subtasks", "review", "timeline"]);
     expect(parts.main.find((part) => part.name === "subtasks").key).toBe("subtasks");
     expect(head(parts)).toContain("task-page-breadcrumb");
   });

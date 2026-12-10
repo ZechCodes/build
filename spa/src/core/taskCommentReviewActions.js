@@ -1,11 +1,9 @@
 import { ICON_ELLIPSIS } from "./icons.js";
 import { menuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 
-const ACTIVE_REVIEW_STATUSES = ["open", "approved", "changes_requested"];
-
 // Mirror the controls currently rendered by the review. They still own
 // availability, confirmation and submission, including revision changes.
-export function mountTaskCommentReviewActions(scroller, host, reviewStatus) {
+export function mountTaskCommentReviewActions(scroller, host) {
   const primary = host.querySelector("button");
   const menuHost = host.querySelector(".task-comment-review-menu");
   const source = (verdict) => scroller.querySelector(`.task-review-verdict-bar [data-review-verdict="${verdict}"]`);
@@ -15,7 +13,7 @@ export function mountTaskCommentReviewActions(scroller, host, reviewStatus) {
 
   function sync() {
     const approve = source("approve");
-    host.hidden = !approve || !ACTIVE_REVIEW_STATUSES.includes(reviewStatus());
+    host.hidden = !approve;
     if (host.hidden) {
       closeMenu?.();
       return;

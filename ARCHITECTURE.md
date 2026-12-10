@@ -3153,11 +3153,17 @@ comparisons show range anchors on the current head; old-side range anchors
 appear only when the bridge falls back to that revision's base.
 
 When the first review arrives while someone is reading ordinary task history,
-the task page migrates its mounted timeline and composer into the review
-template, retaining rows, text and loaded attachments. It keeps Comments
+the task page migrates its mounted timeline into the review template,
+retaining its rows, text and loaded attachments. It keeps Comments
 visible at the existing reading width until the reader explicitly selects a
 review view, revision or commit. That temporary width is bounded by the
 viewport; a cold review still opens with the usual responsive columns or tabs.
+
+The comment bar mounts once beside the task page frame and stays aligned to
+the reading column as the page switches layouts. It measures its height for
+the scroller's bottom padding and uses `visualViewport` to lift above the phone
+keyboard. The bar's Approve button and phone menu mirror the available
+verdicts and their state from the review header, invoking the same controls.
 
 **Review comment batches (#970).** A batch is the reviewer's anchored task
 comments on one saved revision, posted since their previous verdict on that

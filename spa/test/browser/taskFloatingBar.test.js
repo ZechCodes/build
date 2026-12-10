@@ -114,11 +114,9 @@ for (const width of [390, 1280]) {
       const text = page.locator(field);
       await text.fill(message);
       expect((await measure(page)).field.height).toBeGreaterThan(resting.field.height + 20);
-      await expect.poll(async () => {
-        const { last, bar } = await measure(page);
-        return last.bottom - bar.top;
-      }).toBeLessThanOrEqual(1);
-      expect((await measure(page)).top).toBeGreaterThan(resting.top);
+      await expect.poll(async () => (await measure(page)).top).toBeGreaterThan(resting.top);
+      const focused = await measure(page);
+      expect(focused.last.bottom).toBeLessThanOrEqual(focused.bar.top + 1);
       await captureLayout(page, `task-floating-bar-${width}-focused.png`);
       await text.fill("Line\n".repeat(100));
       // At 844px the shared 320px composer ceiling would be too short.
@@ -196,8 +194,11 @@ it("lifts above the visual viewport without moving the task's scroll position", 
   await session.withPage(async ({ page, basePath }) => {
     await mountTask(page, basePath);
     await parkAtTail(page);
-    await page.locator(field).focus();
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.locator(field).fill("Line\n".repeat(100));
+    await expect.poll(async () => {
+      const { last, bar } = await measure(page);
+      return last.bottom - bar.top;
+    }).toBeLessThanOrEqual(1);
     const before = await measure(page);
     const changeViewport = (height) => page.evaluate((height) => {
       const viewport = window.visualViewport;
@@ -207,7 +208,9 @@ it("lifts above the visual viewport without moving the task's scroll position", 
 
     await changeViewport(530);
     await expect.poll(async () => (await measure(page)).bar.bottom).toBeCloseTo(530, 0);
-    expect((await measure(page)).top).toBe(before.top);
+    const lifted = await measure(page);
+    expect(lifted.field.height).toBeCloseTo(530 * 0.4, 0);
+    expect(lifted.top).toBe(before.top);
     await changeViewport(844);
     await expect.poll(async () => (await measure(page)).bar.bottom).toBeCloseTo(before.bar.bottom, 0);
     expect((await measure(page)).top).toBe(before.top);

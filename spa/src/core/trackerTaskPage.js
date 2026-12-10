@@ -597,10 +597,8 @@ export function mountTaskPage(host, options) {
     if (!commentBar) {
       host.insertAdjacentHTML("beforeend", TASK_COMMENT_BAR);
       const bar = host.querySelector("[data-task-comment-bar]");
-      commentBar = mountTaskCommentBar(host, bar, bar.querySelector("textarea"));
-      commentReviewActions = mountTaskCommentReviewActions(host, bar.querySelector("[data-task-comment-review]"), () => {
-        return state.review?.pull_request?.status || state.task.review_summary?.status || state.review?.state;
-      });
+      commentBar = mountTaskCommentBar(host, bar, bar.querySelector("textarea"), timelineEnd);
+      commentReviewActions = mountTaskCommentReviewActions(host, bar.querySelector("[data-task-comment-review]"));
       wireComposer();
     }
     reads.mark();

@@ -164,8 +164,8 @@ and position the timeline when the reader first switches to Comments.
 The comment bar stays at the bottom of the reading column and lifts above the
 phone keyboard. Its single-line input grows with the draft and scrolls internally
 past 40% of the visible viewport. Attachments, send and timeline jump controls
-stay in the bar. Open reviews expose the header’s Approve action there, with
-the other verdicts available from an upward-opening menu on phones.
+stay in the bar. When the review header offers verdicts, the bar mirrors its
+Approve action and puts the other verdicts in an upward-opening menu on phones.
 
 #### Task header and info
 

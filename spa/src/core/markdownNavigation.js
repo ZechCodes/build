@@ -13,6 +13,8 @@ function nearestTarget(anchor, id, root) {
 }
 
 function focusTarget(target) {
+  const { Event } = target.ownerDocument.defaultView;
+  target.dispatchEvent(new Event("markdown-reveal", { bubbles: true }));
   if (!target.hasAttribute("tabindex") && target.tagName !== "A") {
     target.setAttribute("tabindex", "-1");
     target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });

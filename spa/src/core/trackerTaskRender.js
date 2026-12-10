@@ -332,7 +332,17 @@ const bodySecrets = (task, context) => ({
     ? `<div role="status" data-pending-task-body>Saving body…${pendingTaskSecretChips(context.pendingBody.refs)}</div>`
     : taskSecretChipsHtml(task.secrets, context.taskSecrets),
 });
-const taskBodyParts = (task, context) => [{ name: "description", html: taskBodyHtml(task, context) }, bodySecrets(task, context)];
+function bodyDescription(task, context) {
+  const html = taskBodyHtml(task, context);
+  if (!task.body) return html;
+  const id = `task-body-content-${esc(task.id)}`;
+  return `<div class="task-body-disclosure" data-task-body-disclosure>
+    <div id="${id}" data-task-body-clip>${html}</div>
+    <button class="btn mini" type="button" data-task-body-toggle aria-expanded="true" aria-controls="${id}" hidden>Show less</button>
+  </div>`;
+}
+
+const taskBodyParts = (task, context) => [{ name: "description", html: bodyDescription(task, context) }, bodySecrets(task, context)];
 const bodyRegion = (review, parts = []) => ({
   name: "body", html: taskBodySection(review, taskBodyEditorHtml + TASK_BODY_PREVIEW.replace("</div>",
     parts.map(({ html }) => html).join("") + "</div>")),

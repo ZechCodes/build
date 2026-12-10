@@ -1,0 +1,65 @@
+import { readFile } from "node:fs/promises";
+import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
+
+const answer = JSON.parse(await readFile(new URL("../../../fixtures/api/v1/tasks.get.json", import.meta.url), "utf8"));
+
+export const headerWidths = [390, 1280];
+export const headerViewport = (width) => ({ width, height: width === 1280 ? 800 : 844 });
+
+function headerRecord() {
+  const { task, timeline } = structuredClone(answer.result);
+  task.number = 1432;
+  task.read_through = timeline[2].id;
+  task.title = "Task header chips + info modal";
+  task.body = "Bring the task's status, priority, labels and assignee into the header. Keep the description and discussion on one reading column.";
+  task.labels = ["ui", "task page", "mobile"];
+  task.dependencies = { blocked: false, waiting_on: [], blocks: [], blocks_count: 0 };
+  task.links.branches = [];
+  task.links.commits = [];
+  const identity = task.identities[task.assignee.agent_id];
+  identity.name = "Header builder";
+  identity.workspace_name = "Task header";
+  return { task, timeline: [timeline[0], {
+    ...timeline[2], body: "The metadata is now easy to find on the phone. I'll check that the task controls stay open when fresh updates arrive.",
+  }] };
+}
+
+export async function mountTaskHeaderFixture(page, basePath) {
+  await mountLayout(page, '<div id="tabbody" class="flush"><main id="task-header-fixture" class="task-surface"></main></div>', {
+    basePath, styles: `@import url("${basePath}src/styles/tasks.css");
+      @import url("${basePath}src/styles/surfaces.css");
+      html,body{height:100%;margin:0} body{display:block} #tabbody{height:100%}`,
+  });
+  await loadBrowserModules(page, {
+    cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", waitingOn: "src/core/taskWaitingOnSupport.js",
+  }, basePath);
+  await page.evaluate(async (record) => {
+    const { cache, taskPage, waitingOn } = window.__layoutModules;
+    const { task } = record;
+    const deviceId = "header-device";
+    const projectId = task.project_id;
+    const projectKey = `${deviceId}/${projectId}`;
+    const identity = task.identities[task.assignee.agent_id];
+    const owner = task.links.conversation_ids[0];
+    const feed = {
+      projects: [{ id: projectId, name: "Build", projectKey }],
+      workspaces: [{ id: identity.workspace_id, name: identity.workspace_name, run_id: owner, projectKey }],
+      items: [{ run_id: owner, projectKey, agents: [{ id: identity.agent_id, name: identity.name, provider: identity.provider }] }],
+    };
+    const writeTask = (next) => cache.writeTaskRecord(deviceId, projectId, task.id, next);
+    await cache.writeTasksRecord(deviceId, projectId, { tasks: [task, {
+      ...task, id: "task-other-labels", number: 1431, labels: ["accessibility", "layout"],
+    }], columns: [] });
+    await waitingOn.rememberTaskWaitingOnSupport(deviceId, { tasks: { waitingOn: true } });
+    await writeTask(record);
+    window.__taskHeader = {
+      update(patch) { Object.assign(task, patch); return writeTask(record); },
+      view: taskPage.mountTaskPage(document.querySelector("#task-header-fixture"), {
+        deviceId, projectId, projectKey, taskId: task.id, callRpc: () => new Promise(() => {}),
+        feed: () => feed, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
+      }),
+    };
+  }, headerRecord());
+  await page.locator(".task-page-title").waitFor({ timeout: 5000 });
+  await page.evaluate(async () => { await document.fonts.ready; });
+}

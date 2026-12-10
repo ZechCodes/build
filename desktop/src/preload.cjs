@@ -32,3 +32,23 @@ const facade = {
   onTerminalEvent: (listener) => on("build:bridge-http-terminal-event", listener),
 };
 contextBridge.exposeInMainWorld("buildBridgeHttp", Object.freeze(facade));
+
+function needsNativePaste(event, platform) {
+  if (!event.isTrusted || event.isComposing || event.altKey || event.ctrlKey === event.metaKey) return false;
+  if (event.metaKey && event.shiftKey) return false;
+  const typedV = /^v$/i.test(event.key);
+  if (!typedV && (/^\p{Script=Latin}$/u.test(event.key) || event.code !== "KeyV")) return false;
+  const platformShortcut = platform === "darwin" ? event.metaKey : event.ctrlKey;
+  return !(platformShortcut && typedV && event.code === "KeyV");
+}
+
+// Redirect remapped chords and platform aliases through native Paste while
+// the terminal has focus. Chromium and the Edit menu handle standard chords.
+if (globalThis.process?.isMainFrame) {
+  window.addEventListener("keydown", (event) => {
+    if (!needsNativePaste(event, process.platform) || !event.target?.closest?.(".term-screen")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) ipcRenderer.send("build:terminal-paste");
+  }, true);
+}

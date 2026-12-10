@@ -557,6 +557,13 @@ function createWindow() {
 
   const contents = window.webContents;
   bridgeHttp.attach(contents);
+  contents.on("ipc-message", (event, channel) => {
+    if (channel !== "build:terminal-paste" || !contents.isFocused()) return;
+    const { senderFrame } = event;
+    if (senderFrame && senderFrame === contents.mainFrame && classifyNavigation(senderFrame.url) === "internal") {
+      contents.paste();
+    }
+  });
   observeMainFrameNavigation(window, contents);
   installNavigationPolicy(contents, {
     openExternal: openOutsideElectron,

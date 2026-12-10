@@ -31,8 +31,11 @@ vi.mock("ghostty-web", () => ({
     rows = 24;
     writes = [];
     open() { emulators.push(this); }
-    reset() {}
-    write(bytes, applied) { this.writes.push({ bytes, applied }); }
+    clearSelection() {}
+    write(bytes, applied) {
+      // Track the writes whose render completion drives a transport ACK.
+      if (applied) this.writes.push({ bytes, applied });
+    }
     onData(fn) { this.input = fn; }
     onResize(fn) { this.resize = fn; }
     loadAddon() {}

@@ -109,12 +109,15 @@ it.each([{ width: 390, height: 844 }, { width: 1280, height: 844 }])("keeps the 
       window.actionLogNodes = { scroller, head, toggle: head.querySelector("button"), rows };
       return { scroll: scroller.scrollTop, top: head.getBoundingClientRect().top };
     });
-    const collapsed = await toggle.count() ? await head.evaluate(measureToggle) : null;
-    const label = await toggle.count() ? await toggle.textContent() : null;
-    const closed = await toggle.count() ? await toggle.getAttribute("aria-expanded") : null;
+    const collapsed = await head.evaluate(measureToggle);
+    const label = await toggle.textContent();
+    const closed = await toggle.getAttribute("aria-expanded");
     await captureLayout(page, `action-log-${viewport.width}-collapsed.png`);
-    await (await toggle.count() ? toggle : head).click();
+    await toggle.hover();
+    expect(await toggle.evaluate((button) => getComputedStyle(button).textDecorationLine)).toBe("underline");
+    await toggle.click();
     await full.first().waitFor();
+    await page.mouse.move(0, 0);
     await captureLayout(page, `action-log-${viewport.width}-expanded.png`);
 
     expect(label).toBe(`See ${await full.count()} recent actions`);
@@ -130,6 +133,7 @@ it.each([{ width: 390, height: 844 }, { width: 1280, height: 844 }])("keeps the 
     expect(expanded.timestampAtRight).toBe(true);
     expect(expanded.marker).toBe("none");
     expect(await page.evaluate(keptState)).toEqual({ ...before, sameToggle: true, sameRows: true, focused: true, animations: 0 });
+    await full.evaluateAll((rows) => { window.actionLogNodes.rows = rows; });
 
     await page.evaluate(() => window.repaintActionLog());
     await page.getByText("The action log was repainted from the local cache.").waitFor();
@@ -143,13 +147,14 @@ it.each([{ width: 390, height: 844 }, { width: 1280, height: 844 }])("keeps the 
     expect(await full.count()).toBe(7);
     expect(await page.evaluate(keptState)).toMatchObject({ sameToggle: true, sameRows: true, focused: true, animations: 0 });
 
-    await page.evaluate(() => { window.actionLogNodes.rows = window.actionLogNodes.rows.slice(1); });
+    await full.evaluateAll((rows) => { window.actionLogNodes.rows = rows.slice(-5); });
+    const beforeCollapse = await page.evaluate(keptState);
     await toggle.press("Space");
     await preview.last().waitFor();
     expect(await toggle.getAttribute("aria-expanded")).toBe("false");
     expect(await toggle.textContent()).toBe("See 7 recent actions");
     expect(await toggle.evaluate((button) => getComputedStyle(button).outlineStyle)).toBe("solid");
-    expect(await page.evaluate(keptState)).toEqual({ ...before, sameToggle: true, sameRows: true, focused: true, animations: 0 });
+    expect(await page.evaluate(keptState)).toEqual(beforeCollapse);
   }, viewport);
 }, 30_000);
 
@@ -161,11 +166,12 @@ it("opens a short run with every preview row already visible", async () => {
     const preview = page.locator(".thread-activity-run-preview > [data-sequence]");
     const full = page.locator(".thread-activity-group-list > [data-sequence]");
     await preview.last().waitFor();
-    const label = await toggle.count() ? await toggle.textContent() : null;
+    const label = await toggle.textContent();
     const rows = await preview.elementHandles();
     await captureLayout(page, "action-log-short-390-collapsed.png");
-    await (await toggle.count() ? toggle : head).click();
+    await toggle.click();
     await full.first().waitFor();
+    await page.mouse.move(0, 0);
     await captureLayout(page, "action-log-short-390-expanded.png");
     expect(label).toBe("See 4 recent actions");
     expect(await toggle.textContent()).toBe("Show fewer actions");

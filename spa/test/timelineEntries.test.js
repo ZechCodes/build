@@ -53,8 +53,8 @@ describe("the timeline's keyed rows", () => {
 
     expect(timeline.querySelector(".thread-activity-group-list")).toBe(null);
     expect(timeline.textContent).not.toContain("Read a.js");
-    expect(timeline.querySelector(".thread-activity-count").textContent).toBe("2");
-    expect(timeline.querySelector(".thread-activity-group").open).toBe(false);
+    expect(timeline.querySelector(".thread-activity-group-toggle").textContent).toBe("See 2 recent actions");
+    expect(timeline.querySelector(".thread-activity-group-toggle").getAttribute("aria-expanded")).toBe("false");
   });
 
   it("keeps an unread action and an omitted digest span addressable inside a mixed run", () => {
@@ -74,7 +74,7 @@ describe("the timeline's keyed rows", () => {
     expect(cutRunKeyAt(timeline, 75)).toBe("50");
     expect(run.dataset.activityFrom).toBe("5");
     expect(run.dataset.activityThrough).toBe("80");
-    expect(run.querySelector(".thread-activity-count").textContent).toBe("57");
+    expect(run.querySelector(".thread-activity-group-toggle").textContent).toBe("See 57 recent actions");
   });
 
   it("draws an open run's children from the window, live on every delta", () => {
@@ -82,7 +82,7 @@ describe("the timeline's keyed rows", () => {
     const open = { openRuns: new Set(["7"]) };
     const timeline = drawn(build(held, open));
 
-    expect(timeline.querySelector(".thread-activity-group").open).toBe(true);
+    expect(timeline.querySelector(".thread-activity-group-toggle").getAttribute("aria-expanded")).toBe("true");
     expect(timeline.querySelectorAll(".thread-activity-group-list > .thread-activity")).toHaveLength(2);
 
     const grown = drawn(build([...held, toolCall(9, "Read c.js")], open));
@@ -94,7 +94,7 @@ describe("the timeline's keyed rows", () => {
   it("keeps an opened fold open when paging prepends rows to it", () => {
     const built = build([toolCall(5, "Earlier"), toolCall(6, "First previously held")], { openRuns: new Set(["6"]) });
     const timeline = drawn(built);
-    expect(timeline.querySelector("details.thread-activity-group").open).toBe(true);
+    expect(timeline.querySelector(".thread-activity-group-toggle").getAttribute("aria-expanded")).toBe("true");
     expect(timeline.querySelector(".thread-activity-run").dataset.activityOpenKeys).toBe("6");
   });
 
@@ -136,7 +136,8 @@ describe("finding a run in the document", () => {
   it("answers the run a press landed on, and nothing for a press beside one", () => {
     const timeline = drawn(build([spawningCall, subagentCall]));
 
-    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-preview"))).toBe("7");
+    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-group-toggle"))).toBe("7");
+    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-preview"))).toBe(null);
     expect(pressedActivityRunKey(timeline)).toBe(null);
     expect(pressedActivityRunKey(null)).toBe(null);
   });

@@ -3344,8 +3344,7 @@ function mountRailOnContext(host, context, swap) {
   /// The reader pressing a folded run, settled: the fold has flipped, and
   /// whatever the new side needed fetching has landed.
   ///
-  /// The repaint is what draws the box open or shut — the press's own
-  /// activation is cancelled where it is wired, so `open` says what this says.
+  /// The repaint draws the box open or shut, and updates the same button.
   /// A run the window holds whole is drawn from the window, and one the page cut
   /// is asked for; the daemon holds the half that never travelled.
   ///
@@ -3575,9 +3574,10 @@ function mountRailOnContext(host, context, swap) {
         showEarlierEntries();
         return;
       }
-      const runKey = pressedActivityRunKey(event.target);
+      const toggle = event.target.closest?.(".thread-activity-group-toggle");
+      const runKey = pressedActivityRunKey(toggle);
       if (!runKey) return;
-      event.preventDefault();
+      toggle.focus({ preventScroll: true });
       pressActivityRun(runKey);
     };
   };

@@ -71,16 +71,23 @@ const paint = (items) => {
 
 const rowOfSequence = (sequence) => document.querySelector(`[data-sequence="${sequence}"]`);
 
+const collapsedLabel = (items) => {
+  const host = document.createElement("div");
+  host.innerHTML = threadHtml({ items });
+  return host.querySelector(".thread-activity-group-toggle").textContent;
+};
+
 describe("rows that fold under the call that spawned them", () => {
   it("draws a parented row inside its parent's fold and never as a row of its own", () => {
-    paint([spawningCall, subagentThought, laterCall]);
+    const items = [spawningCall, subagentThought, laterCall];
+    paint(items);
 
     const runs = [...document.querySelectorAll(".thread-activity-group")];
     expect(runs).toHaveLength(1);
     const rowsTheReaderCanSee = 2;
     expect(runs[0].querySelector(".thread-activity-group-list").children).toHaveLength(rowsTheReaderCanSee);
     // Two rows to see, three in the run: the folded thought counts too.
-    expect(runs[0].querySelector(".thread-activity-count").textContent).toBe("3");
+    expect(collapsedLabel(items)).toBe("See 3 recent actions");
 
     const parent = rowOfSequence(SPAWNING_CALL_SEQUENCE);
     expect(parent.tagName).toBe("DETAILS");
@@ -90,7 +97,8 @@ describe("rows that fold under the call that spawned them", () => {
   });
 
   it("folds a spawned agent's own spawn under it, at every depth", () => {
-    paint([spawningCall, subagentCall, grandchildCall, laterCall]);
+    const items = [spawningCall, subagentCall, grandchildCall, laterCall];
+    paint(items);
 
     for (const sequence of [SPAWNING_CALL_SEQUENCE, 11, 20, 12]) {
       expect(document.querySelectorAll(`[data-sequence="${sequence}"]`)).toHaveLength(1);
@@ -104,7 +112,7 @@ describe("rows that fold under the call that spawned them", () => {
     expect(document.querySelector(".thread-activity-group-list").children).toHaveLength(rowsTheReaderCanSee);
     // Two rows to see, four in the run: the spawning call stands for
     // everything the subagent it started did, at every depth.
-    expect(document.querySelector(".thread-activity-count").textContent).toBe("4");
+    expect(collapsedLabel(items)).toBe("See 4 recent actions");
   });
 
   it("draws a row once and stops when two rows name each other as parent", () => {
@@ -120,12 +128,13 @@ describe("rows that fold under the call that spawned them", () => {
   });
 
   it("draws a row whose parent is above the window flat, exactly once, until the parent arrives", () => {
-    paint([subagentThought, laterCall]);
+    const items = [subagentThought, laterCall];
+    paint(items);
 
     expect(document.querySelectorAll(".thread-activity-children")).toHaveLength(0);
     expect(document.querySelector(".thread-activity-group-list").children).toHaveLength(2);
     // Both rows count, the thought as much as the call.
-    expect(document.querySelector(".thread-activity-count").textContent).toBe("2");
+    expect(collapsedLabel(items)).toBe("See 2 recent actions");
     expect(document.querySelectorAll(`[data-sequence="${subagentThought.data.sequence}"]`)).toHaveLength(1);
 
     paint([spawningCall, subagentThought, laterCall]);
@@ -139,7 +148,7 @@ describe("rows that fold under the call that spawned them", () => {
 
     expect(revealThreadSequence(scroller, SPAWNING_CALL_SEQUENCE)).toBe(true);
     expect(rowOfSequence(SPAWNING_CALL_SEQUENCE).open).toBe(true);
-    expect(document.querySelector(".thread-activity-group").open).toBe(true);
+    expect(document.querySelector(".thread-activity-group-toggle").getAttribute("aria-expanded")).toBe("true");
   });
 
   it("does nothing for a sequence no row carries, or for one that is not a number", () => {

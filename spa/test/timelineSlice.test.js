@@ -295,7 +295,7 @@ describe("the markup a slice builds", () => {
 
     const shut = timelineEntries(items, "Claude Code", "th-1", [], { slice: createTimelineSlice().request() });
     const [, run] = shut.entries;
-    expect(run.html).toContain("thread-activity-group-head");
+    expect(run.html).toContain("See 40 recent actions");
     expect(run.html).not.toContain("thread-activity-group-list");
     expect(reads.count).toBe(5);
 

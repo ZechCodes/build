@@ -60,7 +60,7 @@ async function populateConversation(page) {
       { items, deliveredSequence: sequence },
     );
   });
-  await page.waitForFunction(() => document.querySelectorAll(".thread-activity-group-head").length > 10);
+  await page.waitForFunction(() => document.querySelectorAll(".thread-activity-group-toggle").length > 10);
 }
 
 for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
@@ -71,17 +71,17 @@ for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 
-  it(`matches the main baseline with scrolled activity behind the pinned phone glass, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`routes edge taps with scrolled activity behind the pinned phone glass, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       const switcher = await mountChevron(page, basePath, { pinned: true, badge, kind: "workspace" });
       await populateConversation(page);
       await page.evaluate(() => {
         const body = document.querySelector(".rail-body");
-        const summary = body.querySelector(".thread-activity-group-head");
-        body.scrollTop += summary.getBoundingClientRect().top - document.querySelector(".rail-head").getBoundingClientRect().top;
+        const head = body.querySelector(".thread-activity-group-head");
+        body.scrollTop += head.getBoundingClientRect().top - document.querySelector(".rail-head").getBoundingClientRect().top;
       });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await assertEdgeInput(page, switcher, "touch", [...mainCornerMisses, "bottom"]);
+      await assertEdgeInput(page, switcher, "touch", ["bottom-right", "bottom-left", "bottom"]);
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }

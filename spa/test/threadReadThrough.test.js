@@ -39,7 +39,7 @@ const messageRow = (sequence, height) => ({
 const runRow = (from, through, height) => ({
   probe: `run-${from}`,
   height,
-  html: `<details class="thread-activity-group" data-probe="run-${from}" data-activity-run="${from}" data-activity-from="${from}" data-activity-through="${through}"></details>`,
+  html: `<div class="thread-activity-run thread-activity-group" data-probe="run-${from}" data-activity-run="${from}" data-activity-from="${from}" data-activity-through="${through}"></div>`,
 });
 
 const lineRow = (height) => ({

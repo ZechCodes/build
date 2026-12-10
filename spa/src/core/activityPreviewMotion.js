@@ -67,19 +67,13 @@ function animatePreviewChange(preview, state, before, motion) {
 }
 
 function previewCanAnimate(preview, previous, opened, motion) {
-  return motion?.canAnimate(preview, previous) && (!previous || previous.opened === opened)
+  return !opened && motion?.canAnimate(preview, previous) && !previous?.opened
     && typeof preview.animate === "function" && !prefersReducedMotion();
-}
-
-function fadeHeadLabel(preview, state) {
-  const selector = state.hasRows ? ".thread-activity-label" : ".thread-activity-preview";
-  const label = preview.parentElement.querySelector(`.thread-activity-group-head ${selector}`);
-  state.label = label.animate([{ opacity: 0 }, { opacity: Number(getComputedStyle(label).opacity) }], timing);
 }
 
 function previewMatches(preview, previous, signature, opened, motion) {
   return previous?.signature === signature && previous.opened === opened
-    && (motion || (!previous.resize && !previous.label && !previewRowsAreSliding(preview)));
+    && (motion || (!previous.resize && !previewRowsAreSliding(preview)));
 }
 
 function updatePreview(preview, rows, state, previous, measured, motion) {
@@ -87,21 +81,19 @@ function updatePreview(preview, rows, state, previous, measured, motion) {
   else paintPreviewRows(preview, state.hasRows || !measured ? rows : null, measured?.paintedRows);
   if (!measured) return;
   animatePreviewChange(preview, state, measured.before, motion);
-  if (previous && previous.hasRows !== state.hasRows) fadeHeadLabel(preview, state);
 }
 
 /** Keep the closing rows in the reconciler's preview slot until their
- * animated height reaches zero. The summary stays in the keyed fold above. */
+ * animated height reaches zero. The toggle stays in place above the rows. */
 export function paintActivityPreview(preview, rows, opened, motion) {
   const previous = states.get(preview);
   const signature = rows.map((row) => row.html).join("");
   if (previewMatches(preview, previous, signature, opened, motion)) return;
 
   const measured = previewCanAnimate(preview, previous, opened, motion) ? measurePreview(preview, previous) : null;
-  const state = { hasRows: rows.length > 0, opened, signature, resize: null, label: null };
+  const state = { hasRows: rows.length > 0, opened, signature, resize: null };
   states.set(preview, state);
   previous?.resize?.animation.cancel();
-  previous?.label?.cancel();
 
   updatePreview(preview, rows, state, previous, measured, motion);
 }

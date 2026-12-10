@@ -16,8 +16,13 @@ async function mountConsole(page, basePath, { snapshot = false } = {}) {
     window.terminalInput = [];
     const pane = await mountTerminalPane(document.querySelector("#console"), {
       attach: ({ onSnapshot, onOutput }) => new Promise((resolve) => {
-        const write = snapshot ? onSnapshot : onOutput;
-        write("\r\n\r\n" + text, resolve);
+        const frame = "\r\n\r\n" + text;
+        if (snapshot) {
+          onOutput("\x1b[?1049h\x1b[?2004hOld screen\x1b]2;incomplete title");
+          onSnapshot(frame, resolve);
+        } else {
+          onOutput(frame, resolve);
+        }
       }),
       input: async (data) => { window.terminalInput.push(data); },
       resize: async () => {},
@@ -97,6 +102,10 @@ it("pastes each shortcut once and applies bracketed paste to the browser's paste
 it("selects the mounted snapshot's rendered text", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountConsole(page, basePath, { snapshot: true });
+    expect(await page.evaluate(() => ({
+      screen: window.consoleTerminal.buffer.active.type,
+      bracketedPaste: window.consoleTerminal.getMode(2004),
+    }))).toEqual({ screen: "normal", bracketedPaste: false });
     await selectConsoleText(page);
   });
 });

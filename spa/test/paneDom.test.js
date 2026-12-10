@@ -29,7 +29,7 @@ vi.mock("ghostty-web", () => {
     hasMouseTracking() { return false; }
     attachCustomWheelEventHandler() {}
     resize(cols, rows) { this.cols = cols; this.rows = rows; }
-    reset() {}
+    clearSelection() {}
     write(bytes) { this.written.push(bytes); }
   }
   class FitAddon {
@@ -108,7 +108,7 @@ describe("terminal pane resource ownership", () => {
     expect(term.resizeSubscription.dispose).toHaveBeenCalledOnce();
     expect(host.children).toHaveLength(0);
     expect(window.__buildTerminal).toBeUndefined();
-    for (const name of ["touchstart", "touchmove", "touchend", "touchcancel", "focusin"]) {
+    for (const name of ["touchstart", "touchmove", "touchend", "touchcancel", "focusin", "keydown", "copy", "paste"]) {
       expect(removeListener.mock.calls.some((args, i) => removeListener.mock.contexts[i] === screen && args[0] === name)).toBe(true);
     }
     press(bar.querySelector('[data-key="esc"]'));

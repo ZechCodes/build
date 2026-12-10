@@ -116,6 +116,7 @@ for (const width of [390, 1280]) {
       expect(await page.getByRole("button", { name: statusName }).count()).toBe(1);
       const priority = await checkKeyboardEntry(page);
       const dialog = page.getByRole("dialog", { name: "Task info" });
+      const scrim = page.locator("#task-info-scrim");
       await dialog.waitFor({ timeout: 3000 });
       await dialog.evaluate(async (node) => {
         await Promise.all(node.getAnimations().map((animation) => animation.finished));
@@ -127,12 +128,12 @@ for (const width of [390, 1280]) {
       await checkFocusTrap(page, dialog);
       await checkPickerFromDialog(page, dialog);
       await page.keyboard.press("Escape");
-      await dialog.waitFor({ state: "detached", timeout: 3000 });
+      await scrim.waitFor({ state: "detached", timeout: 3000 });
       expect(await priority.evaluate((button) => button === document.activeElement)).toBe(true);
       await priority.click();
       await dialog.waitFor({ timeout: 3000 });
       await page.mouse.click(5, 5);
-      await dialog.waitFor({ state: "detached", timeout: 3000 });
+      await scrim.waitFor({ state: "detached", timeout: 3000 });
       expect(await priority.evaluate((button) => button === document.activeElement)).toBe(true);
     }, headerViewport(width));
   }, 30_000);

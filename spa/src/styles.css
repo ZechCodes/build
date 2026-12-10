@@ -426,7 +426,7 @@ input.mini {
 .task-compose-title::placeholder { font-weight:400; }
 /* A message field can grow as before, while its ordinary frame now matches
    other fields. Only the rail's glass composer wears its frame on the parent. */
-.composer textarea { --input-field-bg:var(--bg); padding:13px 14px; }
+.composer textarea { --input-field-bg:var(--bg); padding:var(--composer-field-padding, 13px 14px); }
 .rail-composer .composer textarea {
   border:0; border-radius:12px 12px 0 0; padding:9px 11px 1px;
   background:transparent; box-shadow:none;

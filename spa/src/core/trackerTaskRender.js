@@ -282,7 +282,7 @@ export const canComment = (draft, busy, hasFiles) => !busy && (Boolean(draft.tri
 
 export const commentSendLabel = (busy) => (busy ? "sending…" : "Comment");
 
-export const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-bar" data-task-comment-bar>
+const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-bar" data-task-comment-bar>
   <div class="task-comment-bar-actions">
     <div data-task-comment-navigation></div>
     <div data-task-comment-review hidden>
@@ -303,6 +303,8 @@ export const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-c
     </div>
   </form>
 </div>`;
+
+export const TASK_COMMENT_BAR = taskCommentBarHtml("", false, false);
 
 export const TASK_PAGE_FRAME = '<div class="task-page"><div class="task-page-main"></div></div>';
 export const isReviewTask = (task, context = {}) => Boolean(task?.review_summary || task?.legacy_review || context.review);

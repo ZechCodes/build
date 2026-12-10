@@ -176,10 +176,11 @@ it("keeps the phone verdict menu open and mounted through pointer presses and a 
       const { tasks } = window.__layoutModules;
       const scope = ["review-layout", "p1", "task-1"];
       const held = await tasks.readTaskRecord(...scope);
-      held.task.title = "Review with the verdict menu open";
+      held.timeline.push({ type: "comment", id: "verdict-cache-repaint", body: "The cache updated while the menu was open.",
+        author: { kind: "user" }, created_at: new Date().toISOString() });
       await tasks.writeTaskRecord(...scope, held);
     });
-    await page.getByRole("heading", { name: "Review with the verdict menu open" }).waitFor();
+    await page.locator("#comment-verdict-cache-repaint").waitFor({ state: "attached" });
     expect(await opener.getAttribute("aria-expanded")).toBe("true");
     expect(await opener.evaluate((node) => node === window.__verdictOpener)).toBe(true);
     expect(await menu.evaluate((node) => node === window.__verdictMenu)).toBe(true);

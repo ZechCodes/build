@@ -225,7 +225,7 @@ async function seedInputSurface({ name, theme }) {
       disposers.push(() => composer.close());
     },
     "task body and comment"() {
-      root.innerHTML = m.taskBodyEditor.taskBodyEditorHtml + m.task.composerHtml("", false);
+      root.innerHTML = m.taskBodyEditor.taskBodyEditorHtml + m.task.TASK_COMMENT_BAR;
       const editor = m.taskBodyEditor.createTaskBodyEditor(root, {
         readBody: () => "Style the task body field",
         supported: () => true,

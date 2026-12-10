@@ -51,7 +51,7 @@ import {
   taskPageFrame,
   taskHeadingHtml,
   taskHeadWorkHtml,
-  taskCommentBarHtml,
+  TASK_COMMENT_BAR,
   REVIEW_COMMENTS_FRAME,
   isReviewTask,
   taskMissingHtml,
@@ -595,7 +595,7 @@ export function mountTaskPage(host, options) {
     host.querySelector(".task-page")?.remove();
     host.insertAdjacentHTML("afterbegin", taskPageFrame(reviewTemplate));
     if (!commentBar) {
-      host.insertAdjacentHTML("beforeend", taskCommentBarHtml(state.draft, state.sending, state.files.length > 0));
+      host.insertAdjacentHTML("beforeend", TASK_COMMENT_BAR);
       const bar = host.querySelector("[data-task-comment-bar]");
       commentBar = mountTaskCommentBar(host, bar, bar.querySelector("textarea"));
       commentReviewActions = mountTaskCommentReviewActions(host, bar.querySelector("[data-task-comment-review]"), () => {

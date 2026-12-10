@@ -697,7 +697,8 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-assignee .task-avatar .rail-harness-icon svg { width:14px; height:14px; }
 
 .task-comment-bar {
-  position:fixed; z-index:21; box-sizing:border-box; overflow-anchor:none; transition-property:none;
+  position:fixed; left:var(--pane-gutter); bottom:0; width:calc(100% - 2 * var(--pane-gutter));
+  z-index:21; box-sizing:border-box; overflow-anchor:none; transition-property:none;
   background:var(--bg); border:1px solid var(--line); border-bottom:0; border-radius:12px 12px 0 0;
   padding:3px 5px max(4px, env(safe-area-inset-bottom, 0px));
 }
@@ -725,11 +726,10 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-composer > [role="status"] { margin:0; }
 .task-composer > [data-comment-recovery]:empty { display:none; }
 .task-composer > [data-comment-recovery] { max-height:20dvh; overflow:auto; }
-.task-comment-box { display:flex; align-items:flex-end; gap:4px; }
+.task-comment-box { display:flex; align-items:flex-end; gap:4px; --composer-field-padding:4px 7px; }
 .task-composer .task-comment-box textarea {
   flex:1; min-width:0; min-height:calc(1lh + 10px);
   max-height:calc(.4 * var(--task-comment-viewport-height, 100dvh)); resize:none;
-  padding:4px 7px;
 }
 .task-composer .task-comment-box textarea:is(:focus, :not(:placeholder-shown)) { min-height:calc(2lh + 10px); }
 .task-comment-box .composer-attach { width:auto; height:auto; }

@@ -91,7 +91,7 @@ describe("cached review task template", () => {
     mount();
     await vi.waitFor(() => expect(host.querySelector(".review-task-template")).toBeTruthy());
     await vi.waitFor(() => expect(host.querySelector("[data-review-commit]")?.textContent).toContain("Saved change"));
-    expect(host.querySelector(".task-review-comments [data-task-composer]")).toBeTruthy();
+    expect(host.querySelector("[data-task-comment-bar] [data-task-composer]")).toBeTruthy();
     expect(host.querySelector(".task-review-comments #comment-anchored-comment")).toBeTruthy();
     expect(host.querySelector(".review-task-template .task-page-head .task-meta [data-task-status-chip]")).toBeTruthy();
     expect(host.querySelector(".task-rail")).toBeNull();
@@ -168,7 +168,7 @@ describe("cached review task template", () => {
     await painted((root) => root.querySelector("[data-review-pending]"), host);
     expect(host.querySelector('.task-review-description').textContent).toContain('The review brief stays available.');
     expect(host.querySelector('.task-review-description .task-page-attachments')).toBeTruthy();
-    expect(host.querySelector('.task-review-comments [data-task-composer]')).toBeTruthy();
+    expect(host.querySelector('[data-task-comment-bar] [data-task-composer]')).toBeTruthy();
     expect(host.querySelector('[data-review-verdict]')).toBeTruthy();
     expect(host.querySelector('[data-review-reply]')).toBeTruthy();
     host.querySelector('[data-review-view="comments"]').click();
@@ -242,5 +242,5 @@ it("selects the legacy template from a compact marker before the review record i
   await support.rememberReviewSupport(scope.deviceId, { reviews: { get: true, snapshotRetired: true } });
   mount();
   await vi.waitFor(() => expect(host.querySelector('.review-task-template [data-task-review]')).not.toBeNull());
-  expect(host.querySelector('.task-review-comments [data-task-composer]')).not.toBeNull();
+  expect(host.querySelector('[data-task-comment-bar] [data-task-composer]')).not.toBeNull();
 });

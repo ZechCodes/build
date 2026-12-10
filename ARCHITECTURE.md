@@ -3162,7 +3162,8 @@ viewport; a cold review still opens with the usual responsive columns or tabs.
 The comment bar mounts once beside the task page frame and stays aligned to
 the reading column as the page switches layouts. It measures its height for
 the scroller's bottom padding and uses `visualViewport` to lift above the phone
-keyboard. The bar's Approve button and phone menu mirror the available
+keyboard. The padding also accounts for any part of the pane that the keyboard
+covers. The bar's Approve button and phone menu mirror the available
 verdicts and their state from the review header, invoking the same controls.
 
 **Review comment batches (#970).** A batch is the reviewer's anchored task

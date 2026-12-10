@@ -8,18 +8,19 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
   let column;
   let width;
   let viewportHeight;
-  let barHeight;
-  function measureBar(keepEnd) {
-    const height = bar.getBoundingClientRect().height;
-    if (height === barHeight) return;
-    const followEnd = keepEnd && barHeight !== undefined && Math.abs(scroller.scrollTop - scrollEnd()) <= 1;
-    barHeight = height;
-    scroller.style.setProperty("--task-comment-bar-height", `${height}px`);
+  let viewportBottom;
+  let clearance;
+  function measureClearance(keepEnd, obscuredPane) {
+    const next = bar.getBoundingClientRect().height + obscuredPane;
+    if (next === clearance) return;
+    const followEnd = keepEnd && clearance !== undefined && Math.abs(scroller.scrollTop - scrollEnd()) <= 1;
+    clearance = next;
+    scroller.style.setProperty("--task-comment-clearance", `${next}px`);
     if (followEnd) writeScrollTop(scroller, scrollEnd());
   }
 
   // The visual viewport can shrink or pan independently of the task scroller.
-  // Lift just the bar and keep the timeline's padding tied to its measured height.
+  // Lift the bar and reserve the pane space hidden under it or the keyboard.
   function placeBar() {
     if (!column) return;
     const pane = scroller.getBoundingClientRect();
@@ -37,8 +38,9 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
     }
     // Keyboard geometry can change the input's height cap. Preserve the
     // scroll position during that resize, even for a reader at the end.
-    measureBar(viewportHeight === height);
+    measureClearance(viewportHeight === height && viewportBottom === visibleBottom, pane.bottom - bottom);
     viewportHeight = height;
+    viewportBottom = visibleBottom;
   }
 
   let frame = null;
@@ -76,7 +78,7 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
       view.removeEventListener("resize", schedulePlacement);
       visual?.removeEventListener("resize", schedulePlacement);
       visual?.removeEventListener("scroll", schedulePlacement);
-      scroller.style.removeProperty("--task-comment-bar-height");
+      scroller.style.removeProperty("--task-comment-clearance");
       bar.remove();
     },
   };

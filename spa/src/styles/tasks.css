@@ -529,9 +529,9 @@
    all — on a phone, not even by touch. */
 .task-surface {
   height:100%; box-sizing:border-box; overflow:auto; container-type:size;
-  padding:var(--pane-top) var(--pane-gutter) calc(var(--pane-bottom) + var(--task-comment-bar-height, 0px));
+  padding:var(--pane-top) var(--pane-gutter) calc(var(--pane-bottom) + var(--task-comment-clearance, 0px));
   scroll-padding-top:var(--task-page-head-height, 0px);
-  scroll-padding-bottom:var(--task-comment-bar-height, 0px);
+  scroll-padding-bottom:var(--task-comment-clearance, 0px);
   transition-property:none;
 }
 /* The opening controller holds the divider or tail through reflow. Once the

@@ -136,7 +136,7 @@ for (const width of [390, 1280]) {
       await text.fill(message);
       await page.waitForFunction((bar) => {
         const pane = document.querySelector("#task-pane");
-        return Math.abs(parseFloat(pane.style.getPropertyValue("--task-comment-bar-height"))
+        return Math.abs(parseFloat(pane.style.getPropertyValue("--task-comment-clearance"))
           - pane.querySelector(bar).getBoundingClientRect().height) < 1;
       }, bar);
       expect((await measure(page)).top).toBe(reading);
@@ -214,6 +214,12 @@ it("lifts above the visual viewport without moving the task's scroll position", 
     await changeViewport(844);
     await expect.poll(async () => (await measure(page)).bar.bottom).toBeCloseTo(before.bar.bottom, 0);
     expect((await measure(page)).top).toBe(before.top);
+
+    await changeViewport(530);
+    await expect.poll(async () => (await measure(page)).bar.bottom).toBeCloseTo(530, 0);
+    await parkAtTail(page);
+    const atEnd = await measure(page);
+    expect(atEnd.last.bottom).toBeLessThanOrEqual(atEnd.bar.top + 1);
   }, { width: 390, height: 844 });
 }, 25_000);
 

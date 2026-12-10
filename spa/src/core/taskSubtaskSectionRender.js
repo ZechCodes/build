@@ -84,8 +84,8 @@ export const subtaskSheetHtml = () => subtaskDialogHtml("Sub-tasks", `<div class
 </div>
 <footer class="task-subtasks-sheet-footer">
   <form class="task-subtask-add" data-subtask-add>
-    <label class="sr-only" for="task-subtask-title">New sub-task title</label>
-    <input id="task-subtask-title" type="text" ${fieldTraits("line")} placeholder="New sub-task title" data-subtask-title>
+    <label class="sr-only" for="task-subtask-input">New sub-task title</label>
+    <input id="task-subtask-input" type="text" ${fieldTraits("line")} placeholder="New sub-task title" data-subtask-title>
     <button class="btn mini" type="submit" data-subtask-submit>Add sub-task</button>
   </form>
   <p class="sub task-subtasks-error" data-subtasks-error role="status" hidden></p>

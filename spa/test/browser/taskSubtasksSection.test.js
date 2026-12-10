@@ -198,6 +198,7 @@ it("adds, marks later and promotes on a parent's page, keeping its rows and the 
     expect(await rowIds(list)).toEqual(["c-44"]);
     await tab("Open 1").click();
     expect(await sheet.locator("[data-subtasks-reviews]").textContent()).toContain("Review #45");
+    expect(await page.locator("#task [data-task-head-work]").textContent()).toContain("Review #45");
     expect(await section.locator(".task-progress-count").textContent()).toBe("1/2");
     expect(await page.locator("#task .task-event-text").first().textContent()).toContain("#44");
 

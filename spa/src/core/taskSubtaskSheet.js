@@ -2,7 +2,7 @@ import { patchInnerHtml } from "./domPatch.js";
 import { openModal } from "./modal.js";
 import { patchList } from "./patchList.js";
 import { subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
-import { subtaskHref, subtaskRowHtml, subtaskSheetHtml } from "./taskSubtaskSectionRender.js";
+import { subtaskAsksSheetHtml, subtaskHref, subtaskRowHtml, subtaskSheetHtml } from "./taskSubtaskSectionRender.js";
 
 function paintTabs(tabs, lists, filter) {
   for (const tab of tabs) {
@@ -43,15 +43,41 @@ function wireTabs(tabs, select) {
 
 const EMPTY_LABELS = { open: "No open sub-tasks", done: "No done sub-tasks", later: "No sub-tasks for later" };
 
-export function openSubtaskSheet({ place, opener, onClose, onPlace, onAdd, onDraft, draft }) {
+function openSubtaskModal(dialogHtml, opener, onClose) {
   const modal = openModal({
-    dialogHtml: subtaskSheetHtml(),
+    dialogHtml,
     scrimId: "task-subtasks-scrim",
     initialFocus: "[data-subtasks-close]",
     trap: true,
     restoreFocus: () => opener.closest("[hidden]") ? opener.closest(".task-page")?.querySelector("[data-task-more]") : opener,
     onClose,
   });
+  modal.body.querySelector("[data-subtasks-close]").onclick = () => void modal.close();
+  modal.body.addEventListener("click", (event) => {
+    const navigating = event.target.closest("a[href]") && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+    if (navigating) void modal.close();
+  });
+  return modal;
+}
+
+function paintAskRows(list, asks, place) {
+  patchList(list, asks, {
+    keyOf: (ask) => ask.task.id,
+    render: (ask) => subtaskAskRowHtml(ask, (task) => subtaskHref(place, task.id)),
+  });
+}
+
+export function openSubtaskAsksSheet({ place, opener, onClose }) {
+  const modal = openSubtaskModal(subtaskAsksSheetHtml(), opener, onClose);
+  const list = modal.body.querySelector("[data-subtasks-ask-list]");
+  return {
+    sync({ asks }) { paintAskRows(list, asks, place); },
+    dispose() { modal.setVisible(false); },
+  };
+}
+
+export function openSubtaskSheet({ place, opener, onClose, onPlace, onAdd, onDraft, draft }) {
+  const modal = openSubtaskModal(subtaskSheetHtml(), opener, onClose);
   const dialog = modal.body;
   const pick = (selector) => dialog.querySelector(selector);
   const tabs = [...dialog.querySelectorAll("[data-subtasks-filter]")];
@@ -79,10 +105,7 @@ export function openSubtaskSheet({ place, opener, onClose, onPlace, onAdd, onDra
     empty.hidden = lists[filter].length > 0;
     const known = new Set(Object.values(lists).flat().map((child) => child.id));
     const remaining = asks.filter((ask) => !known.has(ask.task.id));
-    patchList(extra, remaining, {
-      keyOf: (ask) => ask.task.id,
-      render: (ask) => subtaskAskRowHtml(ask, (task) => subtaskHref(place, task.id)),
-    });
+    paintAskRows(extra, remaining, place);
     extra.hidden = !remaining.length;
     patchInnerHtml(reviews, reviewsHtml);
   }
@@ -119,12 +142,9 @@ export function openSubtaskSheet({ place, opener, onClose, onPlace, onAdd, onDra
 
   wireTabs(tabs, select);
   empty.textContent = EMPTY_LABELS.open;
-  pick("[data-subtasks-close]").onclick = () => void modal.close();
   dialog.onclick = (event) => {
     const button = event.target.closest("[data-subtask-place]");
     if (button && !button.disabled) onPlace(button.dataset.subtaskId, button.dataset.subtaskPlace);
-    const navigating = event.target.closest("a[href]") && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
-    if (navigating) void modal.close();
   };
   field.value = draft;
   field.oninput = () => onDraft(field.value);

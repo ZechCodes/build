@@ -70,15 +70,31 @@ it("links the asking sub-task from the strip and keeps its context in the sheet"
   expect(row.querySelector("a").getAttribute("href")).toContain("c-20");
 });
 
-it("shows a review task's child asks without moving the review layout", async () => {
-  await trackerCache.writeTaskRecord("dev-1", "proj-1", parent.id, {
-    task: { ...parent, review_summary: { status: "open" } }, timeline: [],
-  });
+it("keeps review task asks accessible without exposing child management", async () => {
+  const review = { ...parent, review_summary: { status: "open" } };
+  await trackerCache.writeTaskRecord("dev-1", "proj-1", parent.id, { task: review, timeline: [] });
   await mount("p-1");
   await vi.waitFor(() => expect(stripRows()).toHaveLength(1));
   expect(strip().closest(".task-page-head")).not.toBeNull();
+  expect(stripRows()[0].getAttribute("href")).toContain("c-20");
+  expect(strip().querySelector("progress").hidden).toBe(true);
+  expect(showAll().hidden).toBe(true);
+  expect(host.querySelector('[data-action="subtasks"]')).toBeNull();
+
+  const children = Array.from({ length: 5 }, (_, index) => ({
+    ...asking, id: `review-ask-${index}`, number: 1220 + index,
+  }));
+  await cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", params), trackerCache.tasksRecord(children, columns(), 200));
+  await trackerCache.writeTaskRecord("dev-1", "proj-1", parent.id, {
+    task: { ...review, subtasks: { ...review.subtasks, asks_open: 5 } }, timeline: [],
+  });
+  await vi.waitFor(() => expect(stripRows()).toHaveLength(3));
+  expect(strip().textContent).toContain("+2 more need you");
+  expect(showAll().hidden).toBe(false);
   showAll().click();
-  expect(sheet().querySelector('[data-subtask-row="c-20"] a').getAttribute("href")).toContain("c-20");
+  expect([...sheet().querySelectorAll("[data-subtask-ask]")].map((link) => link.dataset.subtaskAsk))
+    .toEqual(children.map((child) => child.id));
+  expect(sheet().querySelector('[role="tablist"], [data-subtask-add], [data-subtask-place]')).toBeNull();
 });
 
 it("hides the strip on a child with no sub-tasks and opens an empty sheet from More task actions", async () => {

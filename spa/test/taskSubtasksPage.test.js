@@ -106,6 +106,24 @@ describe("a cold paint", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("counts a closed child in both progress and the Done tab", async () => {
+    const closed = { ...labelledOnly, state: "closed" };
+    await seed({ scopedChildren: [childDone, childOpen, closed] });
+    await mount();
+    expect(host.querySelector(".task-progress-count").textContent).toBe("2/3");
+    choose("done");
+    expect(dialog().querySelector('[aria-selected="true"]').textContent.trim()).toBe("Done 2");
+    expect(ids()).toEqual(["c-2", "c-6"]);
+  });
+
+  it("counts closed children in later-only progress", async () => {
+    await seed({ scopedChildren: [{ ...childLater, state: "closed" }] });
+    await mount();
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1/1");
+    choose("later");
+    expect(ids()).toEqual(["c-4"]);
+  });
+
   it("reads the project's whole cached list before the parent's scoped list lands", async () => {
     await seed({ scopedChildren: null });
     await mount();

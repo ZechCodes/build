@@ -5703,20 +5703,23 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   `taskSubtaskSectionRender.js`). Its first line shows progress and Show all.
   Up to three asks follow, with the count of remaining asks on the first
   line. A task without children has no strip. More task actions offers
-  Sub-tasks so a reader can add the first child or reach linked reviews.
+  Sub-tasks so a reader can add the first child.
   Both controls open the same `taskSubtaskSheet.js` dialog using `modal.js`.
   It uses a full-width bottom sheet up to 640px and a centered dialog capped
   at 880px above that. The list scrolls inside the dialog. Open is the initial
   tab, followed by Done and Later, each with a cached count. Finished or
   closed required children are in Done. Children marked for later stay in
-  Later. Linked reviews remain in the sheet, along with Add sub-task and
+  Later. Linked reviews and the workspace review request appear in the work
+  task's header and in the sheet. The sheet also offers Add sub-task and
   per-row actions. The sheet and strip patch rows by task ID. Repaints retain
   the open dialog, active filter, scroll position, focused controls and Add
   draft. Children come from the parent's `parent_task_id` scoped list once
   it lands and the project's whole cached list before it. Review children are
   linked separately from the three task filters. Progress uses required
-  children when present and later children on a later-only task. It uses the
-  cached parent counts until the scoped list arrives, or the project's list
+  children when present and later children on a later-only task. With child
+  rows available, the progress numerator includes completed and closed
+  children, as the Done tab does. The strip uses cached parent counts until
+  the scoped list arrives, or the project's list
   on a bridge without scoped sub-task lists. Mark later / Promote / Detach
   (`taskSubtaskActions.js`) write the
   child's row in every list this device holds and in the summary before
@@ -5778,8 +5781,9 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   cached detail's `parent` digest when it matches `links.parent_task_id`, else
   the parent's row in the same cached list; neither cached, no prefix. Feed
   `tracker_task` rows use the bridge's own `parent` digest. A parent's task
-  or review page shows asking children in the Sub-tasks strip and their
-  context in the sheet. `taskSubtaskAsks.js` reads the scoped
+  or review page shows asking children in the Sub-tasks strip. Review task
+  pages show ask links and offer an ask-only sheet when more than three
+  children are asking. `taskSubtaskAsks.js` reads the scoped
   `{parent_task_id, attention_rule: "asked"}` list while the cached capability
   and parent's `subtasks.asks_open` count call for it. The strip shows the
   count alone until the list arrives. The Dashboard and task page share

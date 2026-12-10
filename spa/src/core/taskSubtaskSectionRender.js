@@ -12,13 +12,13 @@ import { numberHtml, statusChipHtml } from "./trackerChips.js";
 export const isReviewChild = (task) => Boolean(task?.review_summary || task?.legacy_review);
 
 export const SUBTASK_FILTERS = ["open", "done", "later"];
-const isDone = (task) => task.status === "done" || task.state === "closed";
+export const isDoneSubtask = (task) => task.status === "done" || task.state === "closed";
 
 export function subtaskLists(children) {
   const lists = { open: [], done: [], later: [] };
   for (const child of children) {
     if (isReviewChild(child)) continue;
-    const filter = child.later === true ? "later" : isDone(child) ? "done" : "open";
+    const filter = child.later === true ? "later" : isDoneSubtask(child) ? "done" : "open";
     lists[filter].push(child);
   }
   return lists;
@@ -62,11 +62,18 @@ const filterLabel = (filter) => filter[0].toUpperCase() + filter.slice(1);
 const filterTab = (filter) => `<button type="button" role="tab" id="task-subtasks-tab-${filter}" data-subtasks-filter="${filter}"
     aria-controls="task-subtasks-panel" aria-selected="false" tabindex="-1">${filterLabel(filter)} <span data-subtasks-filter-count>0</span></button>`;
 
-export const subtaskSheetHtml = () => modalDialogHtml(`<header class="task-subtasks-sheet-head">
-  <h2 id="task-subtasks-sheet-title">Sub-tasks</h2>
+const subtaskDialogHtml = (title, contents) => modalDialogHtml(`<header class="task-subtasks-sheet-head">
+  <h2 id="task-subtasks-sheet-title">${title}</h2>
   <button class="btn mini" type="button" data-subtasks-close>Close</button>
 </header>
-<div class="task-subtasks-tabs" role="tablist" aria-label="Filter sub-tasks">${SUBTASK_FILTERS.map(filterTab).join("")}</div>
+${contents}`, { className: "task-subtasks-sheet", labelledBy: "task-subtasks-sheet-title" });
+
+export const subtaskAsksSheetHtml = () => subtaskDialogHtml("Sub-tasks that need you", `
+  <div class="task-subtasks-scroll">
+    <ul class="subtask-ask-list" data-subtasks-ask-list></ul>
+  </div>`);
+
+export const subtaskSheetHtml = () => subtaskDialogHtml("Sub-tasks", `<div class="task-subtasks-tabs" role="tablist" aria-label="Filter sub-tasks">${SUBTASK_FILTERS.map(filterTab).join("")}</div>
 <div class="task-subtasks-scroll" data-subtasks-scroll>
   <div id="task-subtasks-panel" role="tabpanel" aria-labelledby="task-subtasks-tab-open">
     <ul class="task-subtask-list" data-subtasks-list></ul>
@@ -82,7 +89,7 @@ export const subtaskSheetHtml = () => modalDialogHtml(`<header class="task-subta
     <button class="btn mini" type="submit" data-subtask-submit>Add sub-task</button>
   </form>
   <p class="sub task-subtasks-error" data-subtasks-error role="status" hidden></p>
-</footer>`, { className: "task-subtasks-sheet", labelledBy: "task-subtasks-sheet-title" });
+</footer>`);
 
 /** Where a sub-task sits, from the cached `parent` digest on its detail. */
 export function parentBreadcrumbHtml(task, context = {}) {

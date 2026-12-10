@@ -110,11 +110,22 @@ describe("taskPageParts with sub-tasks", () => {
     expect(head(parts)).toContain("task-page-breadcrumb");
   });
 
-  it("moves the reviews row out of the head into the section", () => {
+  it("keeps the reviews row in the head with or without sub-tasks", () => {
     const without = head(taskPageParts(reviewed, base));
     const withSupport = head(taskPageParts(reviewed, { ...base, subtaskSupport: { subtasks: true } }));
     expect(without).toContain("#7");
-    expect(withSupport).not.toContain("#7");
+    expect(withSupport).toContain("#7");
+  });
+
+  it("keeps the workspace review request in the head with sub-task support", () => {
+    const context = {
+      ...base,
+      subtaskSupport: { subtasks: true },
+      links: [{ kind: "workspace", label: "Review workspace",
+        route: { name: "workspace", ...place, workspaceId: "w1" } }],
+    };
+    expect(host(head(taskPageParts(child("t", 1), context))).querySelector("[data-task-head-work]").textContent)
+      .toContain("Request a review from @Review workspace");
   });
 });
 

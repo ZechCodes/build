@@ -48,9 +48,9 @@ const flush = async () => {
   for (let i = 0; i < 30; i++) await new Promise((done) => setTimeout(done, 0));
 };
 
-async function seed({ support }) {
-  await trackerCache.writeTasksRecord("dev-1", "proj-1", trackerCache.tasksRecord([detail, required, later], columns(), 100));
-  await cache.writeCached(trackerCache.taskAddress("dev-1", "proj-1", "task-1"), { task: detail, timeline: TIMELINE });
+async function seed({ support, taskDetail = detail, children = [required, later], timeline = TIMELINE }) {
+  await trackerCache.writeTasksRecord("dev-1", "proj-1", trackerCache.tasksRecord([taskDetail, ...children], columns(), 100));
+  await cache.writeCached(trackerCache.taskAddress("dev-1", "proj-1", "task-1"), { task: taskDetail, timeline });
   const { rememberSubtaskSupport } = await import("../src/core/taskSubtaskSupport.js");
   await rememberSubtaskSupport("dev-1", { tasks: support ? { subtasks: true, listSubtasks: true } : {} });
 }
@@ -94,6 +94,24 @@ describe("a bridge with sub-tasks", () => {
     expect(host.querySelector(".task-page-breadcrumb a").textContent).toContain("The ask");
     const main = [...host.querySelector(".task-page-main").children];
     expect(main.indexOf(section)).toBeLessThan(main.indexOf(host.querySelector(".task-timeline")));
+  });
+
+  it("shows linked reviews in the header with no child sub-tasks", async () => {
+    const taskDetail = {
+      ...detail,
+      subtasks: { required: 0, later_open: 0, reviews_open: 1 },
+      linked_reviews: [{ task_id: "r-45", number: 45, status: "open" }],
+    };
+    await seed({ support: true, taskDetail, children: [], timeline: [] });
+    const { rememberReviewSupport } = await import("../src/core/taskReviewSupport.js");
+    await rememberReviewSupport("dev-1", { reviews: { forTask: true } });
+    await mount();
+
+    expect(host.querySelector("[data-subtasks-strip]").hidden).toBe(true);
+    expect(document.querySelector(".task-subtasks-sheet")).toBeNull();
+    const link = host.querySelector("[data-task-head-work] [data-work-task-review]");
+    expect(link?.textContent).toBe("Review #45 · Open");
+    expect(link.getAttribute("href")).toBe("#/device/dev-1/project/proj-1/tasks/r-45");
   });
 
   it("says what happened on the timeline, linking the tasks it names", async () => {

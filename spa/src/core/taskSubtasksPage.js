@@ -11,8 +11,8 @@ import { readSubtaskSupport, subtaskSupportAddress } from "./taskSubtaskSupport.
 import { childListParams, createSubtaskActions } from "./taskSubtaskActions.js";
 import { createTaskSubtaskAsks } from "./taskSubtaskAsks.js";
 import { subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
-import { subtaskHref, subtaskLists, subtaskStripHtml } from "./taskSubtaskSectionRender.js";
-import { openSubtaskSheet } from "./taskSubtaskSheet.js";
+import { isDoneSubtask, subtaskHref, subtaskLists, subtaskStripHtml } from "./taskSubtaskSectionRender.js";
+import { openSubtaskAsksSheet, openSubtaskSheet } from "./taskSubtaskSheet.js";
 
 const PLACE_FAILURES = Object.freeze({
   later: "Could not mark it for later",
@@ -20,14 +20,14 @@ const PLACE_FAILURES = Object.freeze({
   detach: "Could not detach it",
 });
 const MAX_STRIP_ASKS = 3;
+const NO_PROGRESS = Object.freeze({ total: 0, done: 0 });
 const listedTasks = (cached) => (Array.isArray(cached?.value?.tasks) ? cached.value : null);
 const asksOpen = (task) => task?.subtasks?.asks_open || 0;
 
 function listProgress({ open, done, later }) {
   const requiredTotal = open.length + done.length;
-  const completed = (children) => children.filter((child) => child.status === "done").length;
-  if (requiredTotal) return { total: requiredTotal, done: completed(done) };
-  return { total: later.length, done: completed(later) };
+  if (requiredTotal) return { total: requiredTotal, done: done.length };
+  return { total: later.length, done: later.filter(isDoneSubtask).length };
 }
 
 function detailProgress(task) {
@@ -41,7 +41,7 @@ function detailProgress(task) {
 
 const overflowNotice = (count, visible) => visible ? `+${count} more need you` : `${count} need you`;
 
-function mountStrip(host, place, open) {
+function mountStrip(host, place, open, asksOnly) {
   host.innerHTML = subtaskStripHtml();
   const strip = host.firstElementChild;
   const progress = strip.querySelector("progress");
@@ -61,6 +61,7 @@ function mountStrip(host, place, open) {
     const words = `${done}/${total}`;
     if (count.textContent !== words) count.textContent = words;
 
+    show.hidden = asksOnly && asks.length <= MAX_STRIP_ASKS;
     const shown = asks.slice(0, MAX_STRIP_ASKS);
     const extra = askCount - shown.length;
     const notice = extra > 0 ? overflowNotice(extra, shown.length) : "";
@@ -76,7 +77,7 @@ function mountStrip(host, place, open) {
 
 /** Mount once into the keyed task page region. Cache writes patch both
  * surfaces without closing the sheet or repainting its controls from scratch. */
-export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
+export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, asksOnly = false }) {
   const place = { deviceId, projectId };
   const params = childListParams(projectId, taskId);
   const scopedAddress = tasksQueryAddress(deviceId, projectId, params);
@@ -89,7 +90,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
   };
   let releaseScope = null;
   let sheet = null;
-  const drawStrip = mountStrip(host, place, open);
+  const drawStrip = mountStrip(host, place, open, asksOnly);
   const asks = createTaskSubtaskAsks({ ...place, taskId, callRpc: call, onChange: paint });
 
   const columns = () => state.scoped?.columns?.length ? state.scoped.columns : (state.whole?.columns || []);
@@ -100,19 +101,25 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
     if (state.disposed) return;
     host.hidden = state.support.subtasks !== true;
     if (host.hidden) return;
-    const lists = subtaskLists(children());
-    const progress = countsRows() ? listProgress(lists) : detailProgress(state.task);
     const rows = asks.read();
     const cachedCount = state.support.listSubtasks ? asksOpen(state.task) : 0;
-    drawStrip(progress.total ? progress : listProgress(lists), rows, Math.max(cachedCount, rows.length));
+    const askCount = Math.max(cachedCount, rows.length);
+    if (asksOnly) {
+      drawStrip(NO_PROGRESS, rows, askCount);
+      sheet?.sync({ asks: rows });
+      return;
+    }
+    const lists = subtaskLists(children());
+    const progress = countsRows() ? listProgress(lists) : detailProgress(state.task);
+    drawStrip(progress.total ? progress : listProgress(lists), rows, askCount);
     sheet?.sync({ ...state, columns: columns(), lists, asks: rows });
   }
 
   function open(opener) {
-    if (state.disposed || sheet || host.hidden) return;
-    sheet = openSubtaskSheet({
-      place, opener, draft: state.draft,
-      onClose: () => { sheet = null; },
+    if (state.disposed || sheet || host.hidden || opener.hidden) return;
+    const onClose = () => { sheet = null; };
+    sheet = asksOnly ? openSubtaskAsksSheet({ place, opener, onClose }) : openSubtaskSheet({
+      place, opener, onClose, draft: state.draft,
       onPlace: (childId, action) => void placeChild(childId, action),
       onAdd: (title) => void addChild(title),
       onDraft: (draft) => { state.draft = draft; },
@@ -121,11 +128,12 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
   }
 
   function syncScope() {
-    if (state.support.listSubtasks === true && !releaseScope) {
+    const wantsList = !asksOnly && state.support.listSubtasks === true;
+    if (wantsList && !releaseScope) {
       releaseScope = registerScopedSync({ deviceId, projectId,
         scope: projectSyncScope(projectId, { parent_task_id: taskId }), queryParams: params });
     }
-    if (state.support.listSubtasks !== true && releaseScope) {
+    if (!wantsList && releaseScope) {
       releaseScope();
       releaseScope = null;
     }
@@ -142,11 +150,8 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
   const readWhole = async () => { state.whole = listedTasks(await readCached(wholeAddress)); };
   const reread = (read) => () => void read().then(paint);
 
-  const watchers = [
-    subscribeCache(subtaskSupportAddress(deviceId), reread(readSupport)),
-    subscribeCache(scopedAddress, reread(readScoped)),
-    subscribeCache(wholeAddress, reread(readWhole)),
-  ];
+  const watchers = [subscribeCache(subtaskSupportAddress(deviceId), reread(readSupport))];
+  if (!asksOnly) watchers.push(subscribeCache(scopedAddress, reread(readScoped)), subscribeCache(wholeAddress, reread(readWhole)));
 
   async function placeChild(childId, action) {
     state.pending.add(childId);
@@ -179,7 +184,8 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
     }
   }
 
-  const ready = Promise.all([readSupport(), readScoped(), readWhole()]).then(paint);
+  const reads = asksOnly ? [readSupport()] : [readSupport(), readScoped(), readWhole()];
+  const ready = Promise.all(reads).then(paint);
 
   return {
     ready,
@@ -236,7 +242,7 @@ export function createTaskSubtaskRegion({ deviceId, projectId, taskId, call, onS
     sync(region, task, options) {
       if (mounted && mounted.region !== region) unmount();
       if (!region || support.subtasks !== true) return unmount();
-      mounted ||= { region, section: mountTaskSubtasks(region, { deviceId, projectId, taskId, call }) };
+      mounted ||= { region, section: mountTaskSubtasks(region, { deviceId, projectId, taskId, call, asksOnly: options.asksOnly }) };
       mounted.section.update(task, options);
     },
     dispose() {

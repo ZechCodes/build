@@ -12,6 +12,7 @@ import { hashFromRoute } from "./router.js";
 import { copyText } from "./clipboard.js";
 import { notifyError, notifySuccess } from "./notify.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
+import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 import { ICON_ELLIPSIS, ICON_USER } from "./icons.js";
 import { esc } from "./text.js";
 import { watchButtonHtml } from "./watchToggle.js";
@@ -31,11 +32,12 @@ function statusMenu(task, context) {
   return menuButtonMarkup(label, columns, { title: `Status: ${label}`, arrow: false });
 }
 
-function moreMenu(task, { canEditBody, readOnly, subtaskSupport }) {
+function moreMenu(task, { canEditBody, readOnly, review, subtaskSupport }) {
+  const canOpenSubtasks = subtaskSupport?.subtasks === true && !taskReviewSummaryFor(task, review);
   const options = [
     canEditBody && { id: "edit-body", label: "Edit body" },
     { id: "info", label: "Task info" },
-    subtaskSupport?.subtasks === true && { id: "subtasks", label: "Sub-tasks" },
+    canOpenSubtasks && { id: "subtasks", label: "Sub-tasks" },
     { id: "copy-link", label: "Copy link" },
     !readOnly && { id: "state", label: taskStateActionLabel(task) },
   ].filter(Boolean);

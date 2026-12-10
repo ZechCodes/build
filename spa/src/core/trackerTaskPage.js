@@ -747,8 +747,10 @@ export function mountTaskPage(host, options) {
   }
 
   function syncSubtasks(context) {
-    const region = host.querySelector("[data-task-subtasks]");
+    const selector = reviewTemplate ? "[data-review-subtask-asks]" : "[data-task-subtasks]";
+    const region = host.querySelector(selector);
     subtasks.sync(region, state.task, {
+      asksOnly: reviewTemplate,
       reviewsHtml: region ? taskWorkReviewHtml(state.task, context) : "",
       readOnly: context.readOnly,
     });

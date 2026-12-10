@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { mountWaitingJourney } from "./taskWaitingOnJourneyHarness.mjs";
+import { closeTaskInfo, openTaskInfo } from "./taskHeaderControls.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
@@ -31,8 +32,10 @@ for (const source of ["task-page", "list", "board"]) {
           { task_id: "prerequisite", ...(resolution === "done" ? { status: "done" } : {}) });
       }, resolution);
       await page.locator('#journey-dashboard [data-active-group="working"] [data-task="task-waiting"]').waitFor();
-      const retained = page.locator('#task [data-waiting-list] a[href*="/prerequisite"]').locator('..');
+      const info = await openTaskInfo(page, "#task");
+      const retained = info.locator('[data-waiting-list] a[href*="/prerequisite"]').locator('..');
       expect(await retained.textContent()).toMatch(resolution === "close" ? /Closed/ : /Done/);
+      await closeTaskInfo(page);
       const delivery = await page.evaluate(() => window.__waiting.deliveries);
       expect(delivery).toHaveLength(1);
       expect(delivery[0].closed_without_done_task_ids).toEqual(resolution === "close" ? ["prerequisite", "closed-prerequisite"] : ["closed-prerequisite"]);

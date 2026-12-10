@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import answer from "../../../fixtures/api/v1/tasks.get.json";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
+import { openTaskInfo } from "./taskHeaderControls.mjs";
 
 it.each(["list", "board"])("opens the mounted %s assignment picker before and after its cached target disappears", async (view) => {
   await withLayoutPage(async ({ page, basePath }) => {
@@ -108,9 +109,10 @@ it("opens each unwatched identity from mounted task, list, board and notice, the
     await page.waitForFunction(() => document.querySelector("#task .task-comment .task-entry-head a[href*='agent=']") &&
       document.querySelector("#list .task-assignee-link[href*='agent=']") &&
       document.querySelector("#board .task-assignee-link[href*='agent=']"));
+    await openTaskInfo(page, "#task");
     for (const selector of [
       "#task .task-comment .task-entry-head a", "#task .task-page-body a",
-      "#task .task-assignee-current a", "#task .task-event a[href*='agent=']",
+      "#task-info-scrim .task-assignee-current a", "#task .task-event a[href*='agent=']",
       "#list .task-assignee-link", "#board .task-assignee-link",
       "#notice .thread-task-by a", "#notice .thread-task-to a",
     ]) expect(await page.locator(selector).first().getAttribute("href"), selector).toContain("agent=");
@@ -129,7 +131,7 @@ it("opens each unwatched identity from mounted task, list, board and notice, the
     });
     await page.waitForFunction(() => !document.querySelector("#task .task-comment .task-entry-head a") &&
       !document.querySelector("#task .task-page-body a") &&
-      !document.querySelector("#task .task-assignee-current a") &&
+      !document.querySelector("#task-info-scrim .task-assignee-current a") &&
       !document.querySelector("#list .task-assignee-link") &&
       !document.querySelector("#board .task-assignee-link") &&
       !document.querySelector("#notice a[href*='agent=']"));

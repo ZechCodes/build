@@ -1,8 +1,8 @@
 /** @vitest-environment jsdom */
 // One task's page: the task, the timeline of comments and events interleaved,
-// the composer, and the rail of everything about it that can be changed.
+// the composer, and the controls for editing the task.
 //
-// Every rail control writes ONE field through the smallest verb that says what
+// Every metadata control writes ONE field through the smallest verb that says what
 // it means. The page never sends a whole record.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +21,7 @@ vi.mock("../src/core/scopedSyncRegistry.js", () => ({
 
 import { columns, comment, event, task } from "./trackerWireFixture.js";
 import { painted } from "./waits.js";
+import { chooseTaskAction, openTaskInfo, taskAction } from "./taskHeaderControls.js";
 import tasksGetFixture from "../../fixtures/api/v1/tasks.get.json";
 
 let watchers = [];
@@ -511,16 +512,17 @@ describe("mounted task identity links", () => {
     await mount({}, { waitForPaint: false });
     await vi.waitFor(() => expect(host.querySelector(".task-comment .task-entry-head a[href*='agent=']")).not.toBeNull());
     expect(host.querySelector(".task-page-body a[href*='agent=']")).not.toBeNull();
-    expect(host.querySelector(".task-assignee-current a[href*='agent=']")).not.toBeNull();
-    expect(host.querySelector(".task-links a[href*='workspace']")).not.toBeNull();
+    const info = openTaskInfo(host);
+    expect(info.querySelector(".task-assignee-current a[href*='agent=']")).not.toBeNull();
+    expect(host.querySelector(".task-page-links a[href*='workspace']")).not.toBeNull();
 
     feed.workspaces = [];
     index.holdReferenceSources({ feed: { ...feed }, tasks: {} });
     page.feedMoved();
     expect(host.querySelector(".task-comment .task-entry-head a[href*='agent=']")).toBeNull();
     expect(host.querySelector(".task-page-body a[href*='agent=']")).toBeNull();
-    expect(host.querySelector(".task-assignee-current a[href*='agent=']")).toBeNull();
-    expect(host.querySelector(".task-links a[href*='workspace']")).toBeNull();
+    expect(info.querySelector(".task-assignee-current a[href*='agent=']")).toBeNull();
+    expect(host.querySelector(".task-page-links a[href*='workspace']")).toBeNull();
     expect(host.querySelector(".task-comment .task-entry-head").textContent).toContain("spa-flaky-tests · Fix drag");
   });
 });
@@ -731,7 +733,7 @@ describe("the task", () => {
     call = vi.fn(async () => answerFor({ state: "closed", status: "in_progress" }));
     await mount();
     expect(host.querySelector(".task-page-state").textContent).toBe("Closed");
-    expect(host.querySelector("#task-status").value).toBe("in_progress");
+    expect(host.querySelector("[data-task-status-chip]").getAttribute("aria-label")).toBe("Status: In progress");
   });
 
   it("paints from the cache before the bridge answers", async () => {
@@ -1270,72 +1272,86 @@ describe("the composer", () => {
   });
 });
 
-describe("the rail", () => {
-  const railWrite = async (act) => {
+describe("task metadata", () => {
+  const metadataWrite = async (act) => {
     call.mockClear();
     await act();
     await flush();
   };
 
-  it("closes an open task and reopens a closed one", async () => {
+  it("closes an open task from the header menu", async () => {
     await mount();
-    expect(host.querySelector("[data-task-state]").textContent).toBe("Close task");
-    await railWrite(() => host.querySelector("[data-task-state]").click());
+    expect(taskAction(host, "state").textContent).toBe("Close task");
+    await metadataWrite(() => chooseTaskAction(host, "state"));
     expect(listed("tasks.close")[0][1]).toEqual({ task_id: "task-1" });
   });
 
-  it("reopens rather than closing when the task is already closed", async () => {
+  it("reopens a closed task from the header menu", async () => {
     call = vi.fn(async () => answerFor({ state: "closed" }));
     await mount();
-    expect(host.querySelector("[data-task-state]").textContent).toBe("Reopen task");
-    await railWrite(() => host.querySelector("[data-task-state]").click());
+    expect(taskAction(host, "state").textContent).toBe("Reopen task");
+    await metadataWrite(() => chooseTaskAction(host, "state"));
     expect(listed("tasks.reopen")[0][1]).toEqual({ task_id: "task-1" });
   });
 
-  it("shows one label per select, concise hints, and the state action after Links", async () => {
+  it("names the modal and fields and keeps the state action after Links", async () => {
     await mount();
-    const rail = host.querySelector(".task-rail");
-    const headings = [...rail.querySelectorAll(".task-rail-section h2")];
-    expect(headings.map((heading) => heading.textContent)).toEqual(["Status", "Labels", "Priority", "Assignee", "Links"]);
-    for (const [id, label] of [["task-status", "Status"], ["task-priority", "Priority"]]) {
-      const select = rail.querySelector(`#${id}`);
-      expect(rail.querySelector(`#${select.getAttribute("aria-labelledby")}`)?.textContent).toBe(label);
-      expect([...rail.querySelectorAll("h2, label")].filter((node) => node.textContent === label)).toHaveLength(1);
+    expect(host.querySelector(".task-rail")).toBeNull();
+    const info = openTaskInfo(host);
+    expect(info.querySelector(`#${info.getAttribute("aria-labelledby")}`).textContent).toBe("Task info");
+    expect(info.getAttribute("aria-modal")).toBe("true");
+    for (const [id, name] of [["task-status", "Status"], ["task-priority", "Priority"]]) {
+      const field = info.querySelector(`#${id}`);
+      const label = field.labels[0] || info.querySelector(`#${field.getAttribute("aria-labelledby")}`);
+      expect(label?.textContent).toBe(name);
+      expect([...info.querySelectorAll("h2, label")].filter((node) => node.textContent === name)).toHaveLength(1);
     }
-    expect(rail.querySelector("#task-labels + .sub").textContent).toBe("Comma separated.");
-    expect(rail.lastElementChild.querySelector("[data-task-state]")).not.toBeNull();
-    expect(rail.textContent).not.toContain("State");
-    expect(rail.textContent).not.toContain("Closing does not move it to Done.");
-    expect(rail.textContent).not.toContain("Enter saves.");
-    expect(rail.textContent).not.toContain("Assigning hands the task to an agent and starts it.");
+    const state = info.querySelector("[data-task-state]");
+    expect(state.textContent).toBe("Close task");
+    const links = [...info.querySelectorAll("h2, h3")].find((heading) => heading.textContent === "Links");
+    expect(links.compareDocumentPosition(state) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(info.textContent).not.toMatch(/Comma separated|Enter saves|Closing does not move it to Done/);
   });
 
-  it("moves the task through the column select, sending only that field", async () => {
+  it("moves the task through the status chip, sending only that field", async () => {
     await mount();
-    await railWrite(() => {
-      const select = host.querySelector("#task-status");
-      select.value = "in_review";
-      select.dispatchEvent(new Event("change"));
+    await metadataWrite(() => {
+      host.querySelector("[data-task-status-chip]").click();
+      host.querySelector('.task-meta [data-action="in_review"]').click();
     });
     expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-1", status: "in_review" });
   });
 
-  it("sets the priority, sending only that field", async () => {
-    await mount();
-    await railWrite(() => {
-      const select = host.querySelector("#task-priority");
-      select.value = "high";
-      select.dispatchEvent(new Event("change"));
-    });
-    expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-1", priority: "high" });
-  });
+  it.each([["#task-status", "status", "in_review"], ["#task-priority", "priority", "high"]])(
+    "updates %s from Task info, sending only that field",
+    async (selector, field, value) => {
+      await mount();
+      const select = openTaskInfo(host).querySelector(selector);
+      await metadataWrite(() => {
+        select.value = value;
+        select.dispatchEvent(new Event("change"));
+      });
+      expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-1", [field]: value });
+    },
+  );
 
-  it("saves the labels on Enter, as the list the verb stores", async () => {
+  it("adds and removes labels independently", async () => {
+    let labels = ["bug"];
+    call = vi.fn(async (method, params) => {
+      if (method === "tasks.update") labels = params.labels;
+      return answerFor({ labels });
+    });
     await mount();
-    const field = host.querySelector("#task-labels");
-    field.value = " bug , ui , bug ";
-    await railWrite(() => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true })));
+    const info = openTaskInfo(host);
+    const field = info.querySelector("#task-labels");
+    field.value = " ui ";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await metadataWrite(() => field.form.requestSubmit());
     expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-1", labels: ["bug", "ui"] });
+    expect(host.querySelector('.task-meta button[aria-label="Label: ui"]')).not.toBeNull();
+    await metadataWrite(() => info.querySelector('button[aria-label="Remove label: bug"]').click());
+    expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-1", labels: ["ui"] });
+    expect(host.querySelector('.task-meta button[aria-label="Label: bug"]')).toBeNull();
   });
 
   it("opens the assignee picker, standing on who holds it", async () => {
@@ -1346,12 +1362,12 @@ describe("the rail", () => {
     expect(openAssigneePicker.mock.calls[0][0].current).toBe("agent:agent-1");
   });
 
-  it("keeps the reopened action last without a state hint", async () => {
+  it("keeps the reopen action in Task info without a state hint", async () => {
     call = vi.fn(async () => answerFor({ state: "closed" }));
     await mount();
-    const rail = host.querySelector(".task-rail");
-    expect(rail.lastElementChild.querySelector("[data-task-state]")?.textContent).toBe("Reopen task");
-    expect(rail.textContent).not.toContain("Closed tasks keep their column.");
+    const info = openTaskInfo(host);
+    expect(info.querySelector("[data-task-state]").textContent).toBe("Reopen task");
+    expect(info.textContent).not.toContain("Closed tasks keep their column.");
   });
 });
 
@@ -1359,40 +1375,45 @@ describe("the links", () => {
   const linked = async (links) => {
     call = vi.fn(async () => answerFor({ links: { workspace_ids: [], branches: [], commits: [], conversation_ids: [], parent_task_id: null, ...links } }));
     await mount();
-    return [...host.querySelectorAll(".task-link")];
+    return openTaskInfo(host);
   };
 
   it("opens the workspace it is being worked in, by that workspace's name", async () => {
-    const rows = await linked({ workspace_ids: ["ws-1"] });
-    expect([rows[0].textContent, rows[0].querySelector("a").getAttribute("href")]).toEqual([
+    const info = await linked({ workspace_ids: ["ws-1"] });
+    const workspace = info.querySelector(".task-link a");
+    expect([workspace.textContent, workspace.getAttribute("href")]).toEqual([
       "wire-facade", "#/device/dev-1/project/proj-1/workspace/ws-1/changes",
     ]);
+    expect(host.querySelector(".task-page-links a").getAttribute("href")).toBe(workspace.getAttribute("href"));
   });
 
   it("opens the branch through the branch surface", async () => {
-    const rows = await linked({ branches: ["build/tasks-spa"] });
-    expect(rows[0].querySelector("a").getAttribute("href"))
+    const info = await linked({ branches: ["build/tasks-spa"] });
+    expect(info.querySelector(".task-link a").getAttribute("href"))
       .toBe("#/device/dev-1/project/proj-1/branch/build%2Ftasks-spa/changes");
   });
 
   // The conversation a dispatch delivered into is one press away.
   it("opens the conversation on the workspace that owns it", async () => {
-    const rows = await linked({ conversation_ids: ["run-1"] });
-    expect([rows[0].textContent, rows[0].querySelector("a").getAttribute("href")]).toEqual([
+    const info = await linked({ conversation_ids: ["run-1"] });
+    const conversation = info.querySelector(".task-link a");
+    expect([conversation.textContent, conversation.getAttribute("href")]).toEqual([
       "wire-facade · conversation", "#/device/dev-1/project/proj-1/workspace/ws-1/changes",
     ]);
+    expect(host.querySelector(".task-page-links a").getAttribute("href")).toBe(conversation.getAttribute("href"));
   });
 
-  // No surface is addressed by a bare hash, so a commit is shown, not linked.
-  it("shows a commit rather than linking it nowhere", async () => {
-    const rows = await linked({ commits: ["c8381faa9e1b2c3d4e5f60718293a4b5c6d7e8f9"] });
-    expect(rows[0].querySelector("a")).toBeNull();
-    expect(rows[0].textContent).toBe("c8381fa");
+  // No surface is addressed by a bare hash, so a commit is shown as text.
+  it("shows a commit as a short hash in Task info", async () => {
+    const info = await linked({ commits: ["c8381faa9e1b2c3d4e5f60718293a4b5c6d7e8f9"] });
+    expect(info.querySelector(".task-link a")).toBeNull();
+    expect(info.querySelector(".task-link").textContent).toBe("c8381fa");
   });
 
-  it("says what a dispatch would link when nothing is linked yet", async () => {
+  it("explains links in Task info and omits the empty header line", async () => {
     await mount();
-    expect(host.querySelector(".task-rail").textContent).toContain("Nothing linked yet");
+    expect(host.querySelector(".task-page-links")).toBeNull();
+    expect(openTaskInfo(host).textContent).toContain("Nothing linked yet");
   });
 });
 
@@ -2070,7 +2091,7 @@ it("durable ownership registers detail and prevents the legacy detail writer", a
 });
 it("repaints mounted task status choices from a columns-only cache publication", async () => {
   await mount();
-  const labels = () => [...host.querySelectorAll("#task-status option")].map((option) => option.textContent);
+  const labels = () => [...host.querySelectorAll(".task-meta [role=menuitemradio]")].map((option) => option.textContent);
   expect(labels()).toContain("In progress");
   call.mockClear();
   const local = await import("../src/core/localCache.js");
@@ -2079,7 +2100,7 @@ it("repaints mounted task status choices from a columns-only cache publication",
     columns: [{ id: "custom", name: "New column" }, { id: "in_progress", name: "Building" }], columns_read_order: Date.now(),
   });
   await vi.waitFor(() => expect(labels()).toEqual(["New column", "Building"]), { timeout: 5000 });
-  expect(host.querySelector("#task-status").value).toBe("in_progress");
+  expect(host.querySelector("[data-task-status-chip]").getAttribute("aria-label")).toBe("Status: Building");
   expect(listed("tasks.get")).toHaveLength(0);
 });
 it("reads offline task status choices independently of a missing whole-list record", async () => {
@@ -2093,7 +2114,7 @@ it("reads offline task status choices independently of a missing whole-list reco
     columns: [{ id: "in_progress", name: "Building" }], columns_read_order: 100,
   });
   await mount();
-  const labels = () => [...host.querySelectorAll("#task-status option")].map((option) => option.textContent);
+  const labels = () => [...host.querySelectorAll(".task-meta [role=menuitemradio]")].map((option) => option.textContent);
   expect(labels()).toEqual(["Building"]);
   await local.writeCached(projectColumnsAddress("dev-1", "proj-1"), {
     columns: [{ id: "custom", name: "New column" }, { id: "in_progress", name: "Updated" }], columns_read_order: 101,
@@ -2112,7 +2133,7 @@ it("observes late embedded project columns without replacing a cached task detai
   await local.writeCached(detailAddress, answerFor({ title: "Cached detail title", body: "Keep the detail body." }));
   call = vi.fn(() => new Promise(() => {}));
   await mount();
-  const labels = () => [...host.querySelectorAll("#task-status option")].map((option) => option.textContent);
+  const labels = () => [...host.querySelectorAll(".task-meta [role=menuitemradio]")].map((option) => option.textContent);
   expect(labels()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done"]);
   expect(await local.readCanonicalCached(whole)).toBeUndefined();
   expect(await local.readCanonicalCached(metadata)).toBeUndefined();
@@ -2135,9 +2156,10 @@ it("archived task page keeps navigation and disables its real editors", async ()
   await writeCached({ deviceId: "dev-1", entityId: "", kind: "projects" }, [{ project_id: "proj-1", name: "Old line", archived_at: 1 }]);
   await mount();
   await vi.waitFor(() => expect(host.querySelector("[data-project-archived]")).not.toBeNull());
-  expect(host.querySelector("[data-task-state]").disabled).toBe(true);
-  expect(host.querySelector("#task-status").disabled).toBe(true);
+  const info = openTaskInfo(host);
+  expect(info.querySelector("[data-task-state]").disabled).toBe(true);
+  expect(info.querySelector("#task-status").disabled).toBe(true);
   expect(host.querySelector("textarea").disabled).toBe(true);
-  host.querySelector("[data-task-state]").click();
+  info.querySelector("[data-task-state]").click();
   expect(listed("tasks.close")).toHaveLength(0);
 });

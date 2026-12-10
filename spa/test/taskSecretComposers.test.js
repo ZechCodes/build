@@ -4,6 +4,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { createHash } from "node:crypto";
 import { accountId, descriptor, deviceId, projectId, taskId } from "./taskSecretFixtures.js";
 import { columns, task, comment } from "./trackerWireFixture.js";
+import { chooseTaskAction } from "./taskHeaderControls.js";
 
 const runtime = vi.hoisted(() => ({ context: null, opening: null, greetings: new Set() }));
 vi.mock("@build/secure-transport", async original => ({
@@ -114,7 +115,8 @@ async function stage(target) {
     type(await shown("#task-new-summary"), "Secret filing");
     (await shown("#task-new-bodyattach .caret")).click();
   } else if (target === "body") {
-    (await shown("[data-task-body-edit]:not([hidden])")).click();
+    await shown("button[data-task-more]");
+    chooseTaskAction(host, "edit-body");
     (await shown("[data-task-body-secret]:not([hidden])")).click();
   } else {
     (await shown("#task-commentattach .caret")).click();
@@ -228,7 +230,8 @@ it("restores a refused create with its uploaded file and revokes only the staged
 
 it("confirms removal and publishes the accepted empty set with the existing body", async () => {
   mount("body");
-  (await shown("[data-task-body-edit]:not([hidden])")).click();
+  await shown("button[data-task-more]");
+  chooseTaskAction(host, "edit-body");
   (await shown('[data-task-body-secrets] [data-secret-remove="sec_saved"]')).click();
   find("[data-task-body-save]").click();
   expect(writes("tasks.update")).toHaveLength(0);

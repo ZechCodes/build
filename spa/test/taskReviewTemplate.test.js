@@ -3,14 +3,14 @@ import { taskPageHtml, taskPageParts, isReviewTask, taskPageFrame } from '../src
 import { reviewRailHtml, reviewBaseline } from '../src/core/taskReviewRender.js';
 
 const task = { id: 't', title: 'Review caching', state: 'open', status: 'in_review', labels: [], attachments: [] };
-const context = { rows: [], links: [], columns: [], draft: '', labelsDraft: '', busy: false, sending: false, reviewSnapshots: [] };
+const context = { rows: [], links: [], columns: [], draft: '', busy: false, sending: false, reviewSnapshots: [] };
 it('chooses the review template from a task summary or a cached review', () => {
   expect(isReviewTask(task, {})).toBe(false);
   expect(isReviewTask({ ...task, review_summary: { status: 'open' } }, {})).toBe(true);
   expect(isReviewTask(task, { review: { snapshots: [] } })).toBe(true);
   expect(taskPageFrame(true)).toContain('review-task-template');
   const parts = taskPageParts({ ...task, review_summary: { status: 'open' } }, context);
-  expect(parts.main.map(part => part.name)).toEqual(['review', 'body', 'timeline']);
+  expect(parts.main.map(part => part.name)).toEqual(['head', 'review', 'body', 'timeline']);
   expect(parts.main.find(part => part.name === 'timeline').html).toContain('task-review-comments');
 });
 it('shows only All changes without independent commit capabilities', () => {

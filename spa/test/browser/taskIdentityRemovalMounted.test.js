@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
+import { closeTaskInfo, openTaskInfo } from "./taskHeaderControls.mjs";
 
 // The normal suite replays a trace exported by the Rust AppState regression.
 // The dedicated cross-stack check sets this path to a freshly generated trace,
@@ -19,7 +20,7 @@ it("reconciles a real agent removal into mounted task, list and board identities
   const linkFor = (id) => `a[href*="agent=${id}"]`;
   const removedLink = linkFor(removed);
   const surfaces = [
-    "#task .task-comment .task-entry-head", "#task .task-page-body", "#task .task-assignee-current",
+    "#task .task-comment .task-entry-head", "#task .task-page-body", "#task-info-scrim .task-assignee-current",
     `#list [data-task="${task.id}"]`, `#board [data-task="${task.id}"]`,
   ];
 
@@ -70,6 +71,7 @@ it("reconciles a real agent removal into mounted task, list and board identities
       await changes.subscriptionsSettled();
     }, trace);
 
+    await openTaskInfo(page, "#task");
     for (const surface of surfaces) {
       await page.locator(`${surface} ${removedLink}`).first().waitFor();
     }
@@ -99,6 +101,7 @@ it("reconciles a real agent removal into mounted task, list and board identities
     expect(await page.locator(`#task .task-page-body ${linkFor(retained)}`).count()).toBe(1);
     expect(await page.evaluate(() => window.__removalReplay.feed.workspaces.length)).toBe(1);
 
+    await closeTaskInfo(page);
     const reconciled = await page.evaluate(async (removed) => {
       const { cache } = window.__layoutModules;
       const { deviceId, projectId, taskId, calls } = window.__removalReplay;

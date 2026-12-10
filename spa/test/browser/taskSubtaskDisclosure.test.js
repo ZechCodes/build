@@ -15,7 +15,7 @@ const shot = async (locator, name) => {
   await locator.screenshot({ path: join(directory, name) });
 };
 
-it("keeps an ask title to one line in the Dashboard and task rail", async () => {
+it("keeps an ask title to one line in the Dashboard and task page", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await mountLayout(page, '<main id="asks"></main>', {
@@ -29,7 +29,7 @@ it("keeps an ask title to one line in the Dashboard and task rail", async () => 
         labels: ["Mentioned you"], preview: "Can you approve the rollout order?", hasRequest: true, unread: 2,
       }], () => "#client-plan");
       document.querySelector("#asks").innerHTML =
-        `<div class="task-dashboard-row">${rows}</div><aside class="task-rail">${rows}</aside>`;
+        `<div class="task-dashboard-row">${rows}</div><section data-task-subtask-asks>${rows}</section>`;
     });
     const links = page.locator("a[data-subtask-ask]");
     expect(await links.count()).toBe(2);

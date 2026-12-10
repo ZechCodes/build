@@ -6,6 +6,7 @@ import answer from "../../fixtures/api/v1/tasks.get.json";
 import { taskRecord, readTaskRecord, writeTaskRecord } from "../src/core/trackerCache.js";
 import { timelineRows } from "../src/core/trackerTimeline.js";
 import { taskPageHtml } from "../src/core/trackerTaskRender.js";
+import { taskInfoHtml } from "../src/core/trackerTaskInfo.js";
 import { taskLinkRows } from "../src/core/trackerLinks.js";
 import { taskNoticeLineHtml } from "../src/core/trackerNotice.js";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
@@ -20,14 +21,15 @@ const workspace = { workspace_id: "ws-3f2a91c4", id: "ws-3f2a91c4", name: "spa-f
 const renderCached = async (feed = { workspaces: [workspace] }) => {
   const record = await readTaskRecord(DEVICE, PROJECT, answer.params.task_id);
   const host = document.createElement("div");
-  host.innerHTML = taskPageHtml(record.task, {
+  const context = {
     ...place,
     projectName: "Build",
     identities: record.task.identities,
     rows: timelineRows(record.timeline),
     links: taskLinkRows(record.task, place, feed),
-    columns: [], draft: "", labelsDraft: "", busy: false, sending: false,
-  });
+    columns: [], draft: "", busy: false, sending: false,
+  };
+  host.innerHTML = taskPageHtml(record.task, context) + taskInfoHtml(record.task, context);
   return host;
 };
 
@@ -48,7 +50,7 @@ describe("bridge identity through the task cache", () => {
     task.identities[AGENT].available = available;
     await writeTaskRecord(DEVICE, PROJECT, answer.params.task_id, taskRecord(task, []));
     const host = await renderCached();
-    const button = host.querySelector(".task-assign-open");
+    const button = host.querySelector("[data-task-assign]");
     expect(button.hasAttribute("title")).toBe(false);
     expect(button.querySelector(".task-assignee-name[title]")).toBeNull();
   });
@@ -68,7 +70,7 @@ describe("bridge identity through the task cache", () => {
     expect(host.querySelector(".task-comment .task-avatar.is-project")).toBeNull();
     expect(host.querySelector(".task-comment .rail-harness-icon")?.dataset.harnessIcon).toBe("codex_app_server");
     expect(host.querySelector(".task-comment .task-entry-head a")).toBeNull();
-    expect(host.querySelector(".task-assign-open").textContent.trim()).toBe("Agent 2");
+    expect(host.querySelector("[data-task-assign]").textContent.trim()).toBe("Agent 2");
     expect(host.querySelector(".task-assignee-current a")).toBeNull();
   });
 
@@ -87,7 +89,7 @@ describe("bridge identity through the task cache", () => {
     expect(host.querySelector(".task-comment .task-avatar.is-project")).toBeNull();
     expect(host.querySelector(".task-comment .rail-harness-icon")?.dataset.harnessIcon).toBe("codex_app_server");
     expect(host.querySelector(".task-comment .task-entry-head a")).toBeNull();
-    expect(host.querySelector(".task-assign-open").textContent.trim()).toBe("Agent 2");
+    expect(host.querySelector("[data-task-assign]").textContent.trim()).toBe("Agent 2");
     expect(host.querySelector(".task-assignee-current a")).toBeNull();
   });
 
@@ -112,8 +114,8 @@ describe("bridge identity through the task cache", () => {
     expect(host.querySelector(".task-comment .task-entry-head a")).toBeNull();
     expect(host.querySelector(".task-comment .rail-harness-icon")?.dataset.harnessIcon).toBe("codex_app_server");
     expect(host.querySelector(".task-assignee-current a")).toBeNull();
-    expect(host.querySelector(".task-assign-open").textContent.replace(/\s+/g, " ").trim()).toBe("spa-flaky-tests · Fix drag");
-    expect(host.querySelector(".task-links a[href*='workspace']")).toBeNull();
+    expect(host.querySelector("[data-task-assign]").textContent.replace(/\s+/g, " ").trim()).toBe("spa-flaky-tests · Fix drag");
+    expect(host.querySelector(".task-page-links a[href*='workspace']")).toBeNull();
   });
 
   it("uses Agent 1 when the captured agent has no name", async () => {
@@ -164,7 +166,7 @@ describe("bridge identity through the task cache", () => {
     expect(host.querySelectorAll(".task-event .task-actor-link[href*='agent=']")).toHaveLength(3);
     expect(host.querySelector(".task-assignee-current a[href*='agent=']")).not.toBeNull();
     expect(host.querySelector(".task-event:last-child a[href*='workspace']")).not.toBeNull();
-    expect(host.querySelector(".task-links a[href*='workspace']")).not.toBeNull();
+    expect(host.querySelector(".task-page-links a[href*='workspace']")).not.toBeNull();
   });
 
   it("names an unwatched notice actor from its wire identity and draws the harness", () => {

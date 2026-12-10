@@ -27,7 +27,7 @@ export const SELECT_SOURCES = {
   "core/taskReviewRender.js": "task review",
   "core/taskWaitingOnRender.js": "task controls / Waiting on prerequisite",
   "core/trackerAssigneeControl.js": "task controls",
-  "core/trackerTaskRender.js": "task controls",
+  "core/trackerTaskInfo.js": "task controls / Task info",
   "core/workspaceReviewForm.js": "Request review",
   "sheets/environmentSettings.js": "environment settings",
   "sheets/newRepo.js": "new project",
@@ -69,7 +69,7 @@ const settings = { projects_dir: "/code", default_harness: "claude_adk", project
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", records: "src/core/settingsRecords.js", feed: "src/core/taskFeed.js",
   settings: "src/views/settings.js", panels: "src/views/devicePanels.js", contexts: "src/core/deviceContexts.js",
-  defaults: "src/core/harnessDefaults.js", task: "src/core/trackerTaskRender.js", assignee: "src/core/trackerAssigneeControl.js",
+  defaults: "src/core/harnessDefaults.js", taskInfo: "src/core/trackerTaskInfo.js", assignee: "src/core/trackerAssigneeControl.js",
   capture: "src/core/captureDecision.js", create: "src/core/createWorkspaceWizard.js", legacyCreate: "src/core/createWorkspaceLegacy.js", sort: "src/core/diffSort.js",
   compose: "src/core/composeView.js", workspace: "src/sheets/workspaceSettings.js", newRepo: "src/sheets/newRepo.js",
   environment: "src/sheets/environmentSettings.js", environmentCache: "src/core/environmentCache.js", environmentSupport: "src/core/environmentSupport.js",
@@ -159,14 +159,17 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
   }
   if (name === "task controls") {
     const task = { id: "task-1", state: "open", status: "backlog", priority: "medium", labels: [] };
-    const rail = m.task.taskRailHtml(task, { ...scope, columns: [{ id: "backlog", name: "Backlog" }, { id: "review", name: "In review" }], links: [], labelsDraft: "", busy: false });
+    const info = m.taskInfo.taskInfoHtml(task, { ...scope, columns: [{ id: "backlog", name: "Backlog" }, { id: "review", name: "In review" }], links: [] });
     const options = [{ id: "none", label: "Nobody" }, { id: "workspace", label: "New workspace", form: "workspace" }];
     const draft = { optionId: "workspace", name: "", isolation: "", choiceOpen: true, choice: { provider: "claude_adk", model: "claude-opus-4", effort: "high" } };
     const assignee = m.assignee.assigneeControlHtml(options, draft, { prefix: "assign", catalog });
     const capture = m.capture.captureDecisionHtml(m.capture.captureDecisionModel({ id: "capture-1", text: "Fix selects", state: "needs_input" }), { projects: [project], projectId: project.id });
-    root.innerHTML = rail + m.waiting.waitingOnFrameHtml() + m.subtasks.subtaskSectionFrameHtml() + `<div class="modal-create">${assignee}</div>` + capture + `<div class="modal-create">${m.create.createWorkspaceWizardBodyHtml({ page: 1, target: { kind: "project", id: project.id, deviceId: device.id, name: project.name, label: project.name, sources: project.sources, taskText: "0 tasks" }, name: "", isolation: "", error: "", advancedExpanded:true })}</div><div class="modal-create">${m.legacyCreate.createWorkspaceLegacyBodyHtml({ projectName: project.name, name: "", isolation: "", error: "", busy: false }).replaceAll('create-work-', 'legacy-create-work-')}</div>` + m.sort.diffSortHtml("latest") + '<label>Compact control<select class="mini"><option>First</option><option>Second</option></select></label>';
+    root.innerHTML = info + m.subtasks.subtaskSectionFrameHtml() + `<div class="modal-create">${assignee}</div>` + capture + `<div class="modal-create">${m.create.createWorkspaceWizardBodyHtml({ page: 1, target: { kind: "project", id: project.id, deviceId: device.id, name: project.name, label: project.name, sources: project.sources, taskText: "0 tasks" }, name: "", isolation: "", error: "", advancedExpanded:true })}</div><div class="modal-create">${m.legacyCreate.createWorkspaceLegacyBodyHtml({ projectName: project.name, name: "", isolation: "", error: "", busy: false }).replaceAll('create-work-', 'legacy-create-work-')}</div>` + m.sort.diffSortHtml("latest") + '<label>Compact control<select class="mini"><option>First</option><option>Second</option></select></label>';
   }
   if (name === "task controls") {
+    const waiting = root.querySelector("[data-task-waiting-on]");
+    waiting.innerHTML = m.waiting.waitingOnFrameHtml();
+    waiting.hidden = false;
     root.querySelector("[data-waiting-choice]").innerHTML = m.waiting.blockerOptionsHtml([
       { id: "prerequisite", number: 8, title: "Prerequisite" },
       { id: "second-prerequisite", number: 9, title: "Second prerequisite" },

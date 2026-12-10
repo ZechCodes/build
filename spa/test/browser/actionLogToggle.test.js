@@ -1,0 +1,176 @@
+import { expect, it } from "vitest";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
+import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
+
+const modules = {
+  app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
+};
+const { withPage } = await useLayoutSession([], [Object.values(modules)]);
+
+async function seedActionLog(count) {
+  const { app: { App }, cache: { writeCached }, feed: { startFeed }, rail: { mountAgentRail } } = window.__layoutModules;
+  const deviceId = "action-device", entityId = "action-run", projectId = "action-project", agentId = "action-agent";
+  const address = { deviceId, entityId, kind: "thread", sub: agentId };
+  const createdAt = new Date(Date.now() - 120_000).toISOString();
+  const post = (sequence, body) => ({ type: "message", data: { sequence, role: "agent", body } });
+  const action = (sequence, kind, detail = {}) => ({ type: "message", data: {
+    sequence, role: "agent", created_at: createdAt,
+    task_action: { action: kind, task_id: `task-${sequence}`, number: 1400 + sequence, ...detail },
+  } });
+  const items = [
+    ...Array.from({ length: 24 }, (_, index) => post(index + 1, `Earlier conversation message ${index + 1}.`)),
+    post(25, "The action log now has the latest assignment and review updates."),
+    ...[
+      action(26, "created"), action(27, "assigned", { assignee: { kind: "user" } }),
+      action(28, "commented_on", { comment_id: "comment-28" }), action(29, "moved", { to: "in_progress" }),
+      action(30, "commented_on", { comment_id: "comment-30" }), action(31, "moved", { to: "in_review" }),
+    ].slice(-count),
+  ];
+  const paint = () => writeCached(address, { items, deliveredSequence: items.at(-1).data.sequence });
+  const agent = { id: agentId, ordinal: 1, topic: "Action log", provider: "codex_app_server", state: "idle", unread_count: 0 };
+  App.devices = [{ id: deviceId, name: "Fixture computer" }];
+  App.selectedDeviceId = deviceId;
+  await writeCached({ deviceId, entityId, kind: "row", sub: "" }, {
+    kind: "project", entity_id: entityId, run_id: entityId, project_id: projectId, agents: [agent],
+  });
+  await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, name: "Build fixture" }]);
+  await paint();
+  await startFeed();
+  mountAgentRail(document.querySelector("#agent-rail"), {
+    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, panelOpen: true,
+    call: async (method) => method === "models.list" ? { providers: [] } : {},
+  });
+  window.repaintActionLog = () => {
+    items[24] = post(25, "The action log was repainted from the local cache.");
+    return paint();
+  };
+  window.appendAction = () => {
+    items.push(action(32, "moved", { to: "done" }));
+    return paint();
+  };
+}
+
+function measureToggle(head) {
+  function textMetrics(element) {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let text = walker.nextNode();
+    while (!text.textContent.trim()) text = walker.nextNode();
+    const start = text.textContent.search(/\S/);
+    const glyph = new Range();
+    glyph.setStart(text, start);
+    glyph.setEnd(text, start + 1);
+    const { fontSize, fontWeight, lineHeight, color } = getComputedStyle(text.parentElement);
+    return { left: glyph.getBoundingClientRect().left, fontSize, fontWeight, lineHeight, color };
+  }
+  const button = head.querySelector("button");
+  const action = head.closest(".thread-activity-run").querySelector(".thread-task-action");
+  const time = head.querySelector("time");
+  return {
+    button: textMetrics(button), action: textMetrics(action),
+    timestampAtRight: time.getBoundingClientRect().right === head.getBoundingClientRect().right,
+    marker: getComputedStyle(head, "::before").content,
+  };
+}
+
+function keptState() {
+  const { scroller, head, toggle, rows } = window.actionLogNodes;
+  const run = head.closest(".thread-activity-run");
+  return {
+    sameToggle: run.querySelector("button") === toggle,
+    focused: document.activeElement === toggle,
+    sameRows: rows.every((row) => run.querySelector(`[data-sequence="${row.dataset.sequence}"]`) === row),
+    animations: run.getAnimations({ subtree: true }).length,
+    scroll: scroller.scrollTop,
+    top: head.getBoundingClientRect().top,
+  };
+}
+
+async function mountActionLog(page, basePath, count) {
+  page.setDefaultTimeout(5000);
+  const shell = shellHtml(page.viewportSize().width === 390 ? "phone" : "desktop").replaceAll("chat-menu-groups", "Action log");
+  await mountLayout(page, shell, { basePath, styles: SHELL_STYLES });
+  await loadBrowserModules(page, modules, basePath);
+  await page.evaluate(seedActionLog, count);
+}
+
+it.each([{ width: 390, height: 844 }, { width: 1280, height: 844 }])("keeps the action log inline and stable at $width px", async (viewport) => {
+  await withPage(async ({ page, basePath }) => {
+    await mountActionLog(page, basePath, 6);
+
+    const head = page.locator(".thread-activity-group-head");
+    const preview = page.locator(".thread-activity-run-preview > [data-sequence]");
+    const full = page.locator(".thread-activity-group-list > [data-sequence]");
+    const toggle = head.locator("button");
+    await preview.last().waitFor();
+    const before = await head.evaluate((head) => {
+      const scroller = document.querySelector("#rail-body");
+      scroller.scrollTop = scroller.scrollHeight;
+      const rows = [...document.querySelectorAll(".thread-activity-run-preview > [data-sequence]")];
+      window.actionLogNodes = { scroller, head, toggle: head.querySelector("button"), rows };
+      return { scroll: scroller.scrollTop, top: head.getBoundingClientRect().top };
+    });
+    const collapsed = await toggle.count() ? await head.evaluate(measureToggle) : null;
+    const label = await toggle.count() ? await toggle.textContent() : null;
+    const closed = await toggle.count() ? await toggle.getAttribute("aria-expanded") : null;
+    await captureLayout(page, `action-log-${viewport.width}-collapsed.png`);
+    await (await toggle.count() ? toggle : head).click();
+    await full.first().waitFor();
+    await captureLayout(page, `action-log-${viewport.width}-expanded.png`);
+
+    expect(label).toBe(`See ${await full.count()} recent actions`);
+    expect(closed).toBe("false");
+    expect(collapsed.button).toEqual(collapsed.action);
+    expect(collapsed.timestampAtRight).toBe(true);
+    expect(collapsed.marker).toBe("none");
+    expect(await toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(await toggle.textContent()).toBe("Show fewer actions");
+    expect(await full.evaluateAll((rows) => rows.map((row) => Number(row.dataset.sequence)))).toEqual([26, 27, 28, 29, 30, 31]);
+    const expanded = await head.evaluate(measureToggle);
+    expect(expanded.button).toEqual(expanded.action);
+    expect(expanded.timestampAtRight).toBe(true);
+    expect(expanded.marker).toBe("none");
+    expect(await page.evaluate(keptState)).toEqual({ ...before, sameToggle: true, sameRows: true, focused: true, animations: 0 });
+
+    await page.evaluate(() => window.repaintActionLog());
+    await page.getByText("The action log was repainted from the local cache.").waitFor();
+    expect(await toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(await page.evaluate(keptState)).toMatchObject({ sameToggle: true, sameRows: true, focused: true, animations: 0 });
+
+    await page.evaluate(() => window.appendAction());
+    await page.locator('.thread-activity-group-list > [data-sequence="32"]').waitFor();
+    expect(await toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(await toggle.textContent()).toBe("Show fewer actions");
+    expect(await full.count()).toBe(7);
+    expect(await page.evaluate(keptState)).toMatchObject({ sameToggle: true, sameRows: true, focused: true, animations: 0 });
+
+    await page.evaluate(() => { window.actionLogNodes.rows = window.actionLogNodes.rows.slice(1); });
+    await toggle.press("Space");
+    await preview.last().waitFor();
+    expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(await toggle.textContent()).toBe("See 7 recent actions");
+    expect(await toggle.evaluate((button) => getComputedStyle(button).outlineStyle)).toBe("solid");
+    expect(await page.evaluate(keptState)).toEqual({ ...before, sameToggle: true, sameRows: true, focused: true, animations: 0 });
+  }, viewport);
+}, 30_000);
+
+it("opens a short run with every preview row already visible", async () => {
+  await withPage(async ({ page, basePath }) => {
+    await mountActionLog(page, basePath, 4);
+    const head = page.locator(".thread-activity-group-head");
+    const toggle = head.locator("button");
+    const preview = page.locator(".thread-activity-run-preview > [data-sequence]");
+    const full = page.locator(".thread-activity-group-list > [data-sequence]");
+    await preview.last().waitFor();
+    const label = await toggle.count() ? await toggle.textContent() : null;
+    const rows = await preview.elementHandles();
+    await captureLayout(page, "action-log-short-390-collapsed.png");
+    await (await toggle.count() ? toggle : head).click();
+    await full.first().waitFor();
+    await captureLayout(page, "action-log-short-390-expanded.png");
+    expect(label).toBe("See 4 recent actions");
+    expect(await toggle.textContent()).toBe("Show fewer actions");
+    expect(await toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(await full.count()).toBe(4);
+    expect(await full.evaluateAll((current, previous) => current.every((row, index) => row === previous[index]), rows)).toBe(true);
+  }, { width: 390, height: 844 });
+}, 30_000);

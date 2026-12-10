@@ -267,13 +267,13 @@ function placeLiftedMenu(container, menu, region) {
   correctFixedMenuOffset(menu, wanted);
 }
 
-function liftMenuOutOfScroll(container, menu, closeMenu, region) {
+function liftMenuOutOfScroll(container, menu, onAnchorMoved, region) {
   placeLiftedMenu(container, menu, region);
   // A scroll inside the menu itself is the reader reading it, not the page
   // moving out from under the menu.
   const onViewportMoved = (event) => {
     if (event.type === "scroll" && menu.contains(event.target)) return;
-    closeMenu();
+    onAnchorMoved();
   };
   document.addEventListener("scroll", onViewportMoved, { capture: true });
   window.addEventListener("resize", onViewportMoved);
@@ -428,7 +428,7 @@ function menuKeyboard({ caret, menu, isOpen, openMenu, closeMenu, choose }) {
  *  button whose press is NOT a single-flight action with a busy label: it is a
  *  submit that restores its own button, and re-rendering it under the poll is
  *  the composer's business. What both share is the menu. */
-export function mountSplitMenu(container, { onChoose, onOpenChange = null, keepWithin = null }) {
+export function mountSplitMenu(container, { onChoose, onOpenChange = null, keepWithin = null, followAnchor = false }) {
   const caret = container.querySelector(CARET_SELECTOR);
   const menu = container.querySelector(SPLIT_MENU_SELECTOR);
 
@@ -461,7 +461,8 @@ export function mountSplitMenu(container, { onChoose, onOpenChange = null, keepW
   // the menu has shut (`closeMenu`).
   const liftIfScrolling = () => {
     if (settleLiftedMenu || !scrollingAncestorOf(menu)) return;
-    settleLiftedMenu = liftMenuOutOfScroll(container, menu, closeMenu, keepWithin ? keepWithin() : null);
+    const onAnchorMoved = followAnchor ? refreshPlacement : closeMenu;
+    settleLiftedMenu = liftMenuOutOfScroll(container, menu, onAnchorMoved, keepWithin ? keepWithin() : null);
   };
   const refreshPlacement = () => {
     if (menuIsOpen && settleLiftedMenu && !menu.hidden) placeLiftedMenu(container, menu, keepWithin ? keepWithin() : null);

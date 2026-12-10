@@ -119,9 +119,8 @@ async function optimisticRetirement() {
 it("registers only the native page update task key through its RPC and existing refresh", async () => {
   await mount("page");
   runtime.holdGets = true;
-  const select = document.querySelector("#task-status");
-  select.value = "ready";
-  select.dispatchEvent(new Event("change"));
+  document.querySelector("[data-task-status-chip]").click();
+  document.querySelector('.task-meta [data-action="ready"]').click();
   await vi.waitFor(() => expect(runtime.updates).toHaveLength(1));
   expect(runtime.fence.taskMutationsPendingFor(scope, taskId)).toBe(1);
   expect(runtime.fence.taskMutationsPendingFor(scope, "unrelated-task")).toBe(0);

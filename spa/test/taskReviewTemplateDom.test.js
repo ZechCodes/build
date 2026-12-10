@@ -92,7 +92,8 @@ describe("cached review task template", () => {
     await vi.waitFor(() => expect(host.querySelector("[data-review-commit]")?.textContent).toContain("Saved change"));
     expect(host.querySelector(".task-review-comments [data-task-composer]")).toBeTruthy();
     expect(host.querySelector(".task-review-comments #comment-anchored-comment")).toBeTruthy();
-    expect(host.querySelector("[data-review-task-details] .task-rail")).toBeTruthy();
+    expect(host.querySelector(".review-task-template .task-page-head .task-meta [data-task-status-chip]")).toBeTruthy();
+    expect(host.querySelector(".task-rail")).toBeNull();
   });
 
   it("keeps an ordinary task's body and composer when no review is cached", async () => {

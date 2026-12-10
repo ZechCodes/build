@@ -1,9 +1,10 @@
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, withLayoutPage } from "./layoutHarness.mjs";
 import { COMMENT_TEXT, dragInteractionText, mountInteractionFixture } from "./interactionFixture.mjs";
+import { closeTaskInfo, openTaskInfo } from "./taskHeaderControls.mjs";
 
-const chrome = [".tb-leaf .tb-name", ".task-page-state", ".task-rail-section h2", ".tabs .t", ".task-row", ".task-card", ".task-column-head", ".task-assign", ".task-page-labels .task-label", ".file td.ln", ".markdown label"];
-const content = [".task-page-title", ".task-page-body", ".task-comment-body", ".file td.code", "#task-labels", "#task-comment", "#interaction-readonly", "#interaction-editor"];
+const chrome = [".tb-leaf .tb-name", ".task-page-state", ".tabs .t", ".task-row", ".task-card", ".task-column-head", ".task-assign", ".task-meta-label", ".file td.ln", ".markdown label"];
+const content = [".task-page-title", ".task-page-body", ".task-comment-body", ".file td.code", "#task-comment", "#interaction-readonly", "#interaction-editor"];
 
 for (const theme of ["light", "dark"]) {
   it(`keeps production chrome unselectable and content copyable in ${theme}`, async () => {
@@ -17,10 +18,13 @@ for (const theme of ["light", "dark"]) {
         }
       }
       expect(await page.locator(".bridge-update-command").evaluate((node) => getComputedStyle(node).userSelect)).toBe("all");
+      const info = await openTaskInfo(page);
+      expect(await info.locator("#task-labels").evaluate((node) => getComputedStyle(node).userSelect)).toBe("text");
       const fields = await page.locator("input, textarea, select").evaluateAll((nodes) => nodes.map((node) => ({ type: node.tagName === "INPUT" ? node.type : node.tagName.toLowerCase(), select: getComputedStyle(node).userSelect })));
       expect(fields.map((field) => field.type)).toEqual(expect.arrayContaining(["text", "checkbox", "hidden", "file", "textarea", "select"]));
       for (const field of fields) expect(field.select, field.type).toBe("text");
-      const cursors = [[".tb-sel", "pointer"], [".tabs .t", "pointer"], [".task-row", "default"], [".task-row-open", "pointer"], [".task-card", "grab"], [".task-page-state", "default"], [".task-rail-section h2", "default"], [".task-composer button:disabled", "default"]];
+      await closeTaskInfo(page);
+      const cursors = [[".tb-sel", "pointer"], [".tabs .t", "pointer"], [".task-row", "default"], [".task-row-open", "pointer"], [".task-card", "grab"], [".task-page-state", "default"], [".task-composer button:disabled", "default"]];
       for (const [selector, cursor] of cursors) expect(await page.locator(selector).first().evaluate((node) => getComputedStyle(node).cursor), selector).toBe(cursor);
       expect(await dragInteractionText(page, ".tb-leaf .tb-name", { clickCount: 3 })).toBe("");
       await captureLayout(page, `interaction-header-${theme}.png`);
@@ -56,7 +60,7 @@ it("copies values and errors nested inside navigation chrome", async () => {
 it("keeps native editing, pointer feedback and keyboard focus while disabled controls stay quiet", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountInteractionFixture(page, basePath);
-    const button = page.locator("[data-task-state]");
+    const button = page.locator("[data-task-more]");
     const paint = (node) => {
       const style = getComputedStyle(node);
       return { background: style.backgroundColor, border: style.borderColor, transform: style.transform, filter: style.filter, outline: style.outlineStyle, shadow: style.boxShadow };
@@ -71,6 +75,7 @@ it("keeps native editing, pointer feedback and keyboard focus while disabled con
     const pressed = await button.evaluate(paint);
     expect(pressed).not.toEqual(hovered);
     await page.mouse.up();
+    await page.keyboard.press("Escape");
     await page.mouse.move(0, 0);
     await page.keyboard.press("Tab");
     await button.focus();
@@ -84,11 +89,13 @@ it("keeps native editing, pointer feedback and keyboard focus while disabled con
     expect(await disabled.evaluate(paint)).toEqual(disabledIdle);
     await page.mouse.up();
     expect(await disabled.isEnabled()).toBe(false);
-    const labels = page.locator("#task-labels");
+    const info = await openTaskInfo(page);
+    const labels = info.locator("#task-labels");
     await labels.fill("ui, selection");
     await labels.press("Home");
     await labels.press("Shift+End");
     expect(await labels.evaluate((node) => node.value.slice(node.selectionStart, node.selectionEnd))).toBe("ui, selection");
+    await closeTaskInfo(page);
     await page.locator("#task-comment").fill("Keep comments editable.");
     expect(await page.locator("#task-comment").inputValue()).toBe("Keep comments editable.");
     await mountInteractionFixture(page, basePath, { extras: true });

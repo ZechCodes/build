@@ -6,7 +6,6 @@ import { idsOfTaskSecrets, sameTaskSecretIds } from "./taskSecretSubmission.js";
 
 export const taskBodyEditorHtml = `
   <div class="task-body-editor" data-task-body-editor>
-    <button class="btn mini" type="button" data-task-body-edit hidden>Edit body</button>
     <form data-task-body-form hidden>
       <textarea id="task-body-draft" data-task-body-draft aria-label="Task body" ${fieldTraits("prose")}></textarea>
       <p class="task-body-error" data-task-body-error role="status" hidden></p>
@@ -33,6 +32,7 @@ export function createTaskBodyEditor(host, { readBody, readRefs = () => null, su
   const locked = () => Boolean(busy() || secrets?.busy() || secrets?.pending() || confirming);
   const changed = () => Boolean(draftChanged() || removed.size || secrets?.hasContent());
   const mayRemove = () => !locked() && secrets.attachable();
+  const canEdit = () => supported() && typeof readBody() === "string";
 
   const draftChanged = () => draft !== null && draft !== editorText(source);
 
@@ -72,12 +72,10 @@ export function createTaskBodyEditor(host, { readBody, readRefs = () => null, su
 
   function sync() {
     if (!controls || disposed) return;
-    const { edit, form, field, rebase, cancel, submit } = controls;
+    const { form, field, rebase, cancel, submit } = controls;
     restoreAttempt();
     const pending = locked(), current = readBody();
     const stale = editing() && !pending && staleBase();
-    edit.hidden = editing() || !supported() || typeof current !== "string";
-    edit.disabled = pending;
     form.hidden = !editing();
     field.readOnly = Boolean(pending);
     rebase.hidden = !stale || typeof current !== "string";
@@ -95,7 +93,7 @@ export function createTaskBodyEditor(host, { readBody, readRefs = () => null, su
     draft = null;
     failure = "";
     sync();
-    if (restoreFocus) controls.edit.focus();
+    if (restoreFocus) opener?.focus({ preventScroll: true });
   }
 
   async function confirmRemoval() {
@@ -152,23 +150,32 @@ export function createTaskBodyEditor(host, { readBody, readRefs = () => null, su
     }
   }
 
+  let opener = null;
+  function open(origin = null) {
+    if (!controls || !canEdit() || locked()) return;
+    opener = origin;
+    const { form, field } = controls;
+    if (!editing()) {
+      source = readBody();
+      sourceRefs = readRefs();
+      field.value = draft = editorText(source);
+    }
+    const description = form.closest("details");
+    if (description) description.open = true;
+    sync();
+    field.focus();
+  }
+
   function wire() {
     const region = host.querySelector("[data-task-body-editor]");
     const find = (name) => region.querySelector(`[data-task-body-${name}]`);
-    const edit = find("edit"), form = find("form"), field = find("draft"), error = find("error");
+    const form = find("form"), field = find("draft"), error = find("error");
     const rebase = find("rebase"), cancel = find("cancel"), submit = find("save");
-    controls = { edit, form, field, error, rebase, cancel, submit, attach: find("secret"), chips: find("secrets") };
+    controls = { form, field, error, rebase, cancel, submit, attach: find("secret"), chips: find("secrets") };
     controls.attach.onclick = () => secrets?.open();
     field.value = draft ?? "";
     const description = region.closest("details");
     if (description && draft !== null) description.open = true;
-    edit.onclick = () => {
-      source = readBody();
-      sourceRefs = readRefs();
-      field.value = draft = editorText(source);
-      sync();
-      field.focus();
-    };
     field.oninput = () => {
       draft = field.value;
       sync();
@@ -186,5 +193,5 @@ export function createTaskBodyEditor(host, { readBody, readRefs = () => null, su
     form.onsubmit = submitDraft;
   }
 
-  return { sync, wire, editing, accepted() { if (controls && editing()) finish(); }, dispose() { disposed = true; } };
+  return { sync, wire, open, canEdit, editing, accepted() { if (controls && editing()) finish(); }, dispose() { disposed = true; } };
 }

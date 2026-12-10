@@ -39,7 +39,8 @@ export const INPUT_SOURCES = {
   "core/toolbar.js": "toolbar projects / toolbar workspaces",
   "core/trackerAssigneeControl.js": "task controls / assignee note",
   "core/trackerAssigneePicker.js": "assignee note",
-  "core/trackerTaskRender.js": "task controls / task body and comment",
+  "core/trackerTaskInfo.js": "task controls / Task info labels",
+  "core/trackerTaskRender.js": "task body and comment",
   "core/workspaceLifecycleSetting.js": "device settings",
   "core/workspaceRefPicker.js": "workspace refs",
   "core/workspaceReviewForm.js": "Request review",
@@ -60,7 +61,7 @@ export const INPUT_SOURCES = {
 // but never counted as visible form fields in browser geometry assertions.
 export const INPUT_NONVISUAL_SOURCES = {
   "core/composer.js": "aria-hidden, offscreen readonly textarea mirrors the live composer for autoGrow",
-  "core/connectionDiagnosticsPanel.js": "temporary transparent readonly textarea used only for clipboard fallback",
+  "core/clipboard.js": "temporary transparent readonly textarea used only for clipboard fallback",
 };
 
 // Mixed modules remain in INPUT_SOURCES; these controls keep native semantics
@@ -232,7 +233,7 @@ async function seedInputSurface({ name, theme }) {
       });
       editor.wire();
       editor.sync();
-      root.querySelector("[data-task-body-edit]").click();
+      editor.open();
       dispose(editor);
     },
     "assignee note"() {

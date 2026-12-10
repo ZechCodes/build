@@ -338,7 +338,7 @@ const sourceFingerprintParts = {
   // and environment edits require a fresh capable greeting and publish cache
   // projections. Archive retries retain only an opening-owned in-flight latch;
   // cached archive transitions retire Files menus without changing RPC edges. Source cards translate only the three SOURCE_METHODS keys.
-  "core/archivedProjectView.js": ["3752fb0a", "1bd74b83", "477027f9", "0caa3694", "75e564ba", "74d7a7f2", "668502e2", "c6f97911"],
+  "core/archivedProjectView.js": ["750c2ef4", "80f99138", "07d07c5f", "50836742", "77dc2434", "c5b5022e", "be1d039a", "6237bb6c"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
@@ -479,7 +479,7 @@ const sourceFingerprintParts = {
   // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
   "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
   "core/secretEditOperations.js": ["083fb733", "4e8df36a", "58e54f4a", "2c440703", "219e8534", "16a1fff0", "3148300e", "d46d019e"],
-  "core/secretInventoryPanel.js": ["1fda66b0", "c063acc2", "eff66152", "70e0b641", "9d9ecb38", "79cf55b7", "25f77965", "b539ff06"],
+  "core/secretInventoryPanel.js": ["1c960964", "e2b45061", "41cb9f59", "d7f8397a", "39d698df", "ef055112", "4c13c27b", "955ea4b1"],
   "core/secretManagementCache.js": ["d59b92b1", "24ecdf86", "14a58cd6", "e3d6b8e3", "335a5554", "3a292f05", "39d64ac1", "592c3f51"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
@@ -519,7 +519,7 @@ const sourceFingerprintParts = {
   "core/taskReviewFiles.js": ["83db28dc", "66ec3f81", "1bf00bfe", "d2e1dc7b", "7b9ff81a", "04b9cc23", "26f9f9bb", "e21df135"],
   "core/taskReviewLifecycle.js": ["78fb3824", "b3ac9dfd", "66316264", "05b68766", "b9e58ec0", "bb6d661a", "fc072202", "b23e50f3"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
-  "core/taskReviewPage.js": ["c6c0a567", "08b824bd", "893b2c0f", "f68143fe", "97604d54", "b5ce538b", "0141c6b6", "b4b1a657"],
+  "core/taskReviewPage.js": ["4f51e3f5", "c205dd41", "ec187edc", "e0a69755", "80598299", "b4a055f1", "88398240", "99663e71"],
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
   "core/taskReviewReclaim.js": ["39f9773b", "9fb74944", "f19e9d44", "8698c30d", "cbd907a0", "bde50825", "b8601ff9", "a2100184"],
   "core/taskReviewSupport.js": ["7662abfe", "2c9571c8", "e80a8333", "664118b2", "8979e6ea", "850fb345", "579648fd", "73103bee"],
@@ -528,14 +528,16 @@ const sourceFingerprintParts = {
   "core/taskSummaryReader.js": ["a9ed4098", "48ff6f48", "9c6a8e42", "a99e8210", "e43a6187", "b3795253", "25a4a110", "65591e0c"],
   "core/taskView.js": ["547b447a", "1b089702", "8da986a0", "97cbffed", "86cd8be0", "dfabf680", "23671d54", "6ac7ef11"],
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],
-  "core/taskWaitingOnPage.js": ["b5a78897", "c7cfc8dc", "8a1ad2e0", "c77cad0a", "874280e0", "1b394697", "37da2547", "7a1c3636"],
+  "core/taskWaitingOnPage.js": ["d367a25b", "60fa910e", "9e81ee26", "9347168e", "a0e5a0e5", "cc8ed467", "48d3e79c", "2dc91ffc"],
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["dcf76f3b", "8ab07b95", "96946c96", "79e73d55", "8deb90bc", "251b94d6", "5dd0aaaf", "d1e0a71f"],
   "core/threadAttachmentPages.js": ["df0b246c", "a850af5a", "c612aeac", "414feaa5", "03db6170", "9511cd9c", "372279a6", "9c417822"],
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
-  "core/trackerTaskPage.js": ["b12908fc", "67587881", "302766aa", "88b32449", "37eedb48", "9c71bdce", "63c92496", "7e941bb4"],
+  // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
+  "core/taskMetadataEdits.js": ["a926ee83", "c867a7fd", "a76a864b", "c3a7b1d4", "61bb2f5e", "9a8e6667", "dbd084ce", "0f7b7487"],
+  "core/trackerTaskPage.js": ["76659627", "7464f376", "ccfac05c", "ef3f574a", "1f63f731", "e8c06712", "01ee9ec9", "6e2da654"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["30752a33", "5a9bb200", "dfeeaed2", "ab4886c4", "eb530031", "1199a135", "f9f83b06", "ce979594"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -901,16 +903,13 @@ const dynamicSites = {
   "core/trackerPages.js": [
     "ask ( asked )"
   ],
-  // Task actions forward read_through, watch, unwatch and update through the captured page authority.
+  // Watch, read-through, and ordinary metadata edits share the captured page authority.
   "core/trackerTaskPage.js": [
     "authority . callRpc ( method )",
     "authority . callRpc ( method )",
-    "owner . callRpc ( method )",
     "state . callRpc ( ... args )",
+    // Body and Sub-tasks keep their existing calls (including tasks.update and tasks.create).
     "state . callRpc ( method )",
-    "state . callRpc ( method )",
-    "state . callRpc ( method )",
-    // #1228: the Sub-tasks section's actions (tasks.update, tasks.create).
     "state . callRpc ( method )"
   ],
   // #1228: the Later tab's Promote (tasks.update through core/taskSubtaskActions.js).

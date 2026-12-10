@@ -58,7 +58,7 @@ beforeEach(async () => {
   router = await import("../src/core/router.js");
   ({ mountTaskSubtaskAsks } = await import("../src/core/taskSubtaskAsks.js"));
   host = document.createElement("div");
-  host.innerHTML = '<aside class="task-rail"><div data-task-subtask-asks hidden></div></aside>';
+  host.innerHTML = '<section><div data-task-subtask-asks hidden></div></section>';
   document.body.append(host);
 });
 
@@ -146,7 +146,7 @@ describe("a parent's questions for you", () => {
   it("fills a slot a reframe stood up again", async () => {
     await seed({ children: [asking] });
     await mount(parent(1));
-    host.innerHTML = '<aside class="task-rail"><div data-task-subtask-asks hidden></div></aside>';
+    host.innerHTML = '<section><div data-task-subtask-asks hidden></div></section>';
     asks.sync(parent(1));
     expect(links().map(([label]) => label)).toEqual(["Board shows asks"]);
   });

@@ -53,8 +53,8 @@ async function mount(taskId) {
 
 it("links the asking sub-task from the parent's rail before any read answers", async () => {
   await mount("p-1");
-  await vi.waitFor(() => expect(host.querySelector(".task-rail [data-subtask-ask]")).not.toBeNull());
-  const section = host.querySelector(".task-rail [data-task-subtask-asks]");
+  await vi.waitFor(() => expect(host.querySelector("[data-task-subtask-asks] [data-subtask-ask]")).not.toBeNull());
+  const section = host.querySelector("[data-task-subtask-asks]");
   expect(section.hidden).toBe(false);
   expect(section.querySelector("h2").textContent).toBe("1 question for you");
   const link = section.querySelector("[data-subtask-ask]");

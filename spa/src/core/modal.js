@@ -1,18 +1,44 @@
 import { hide, reveal, settleHidden } from "./motion.js";
+import { esc } from "./text.js";
 
-export function modalDialogHtml(innerHtml, { className = "" } = {}) {
-  return `<div class="modal${className ? ` ${className}` : ""}" role="dialog" aria-modal="true">${innerHtml}</div>`;
+export function modalDialogHtml(innerHtml, { className = "", labelledBy = "" } = {}) {
+  const label = labelledBy ? ` aria-labelledby="${esc(labelledBy)}"` : "";
+  return `<div class="modal${className ? ` ${className}` : ""}" role="dialog" aria-modal="true"${label}>${innerHtml}</div>`;
 }
 
-export function openModal({ dialogHtml, scrimId = "", onClose = null, canDismiss = () => true, host = document.body, initialFocus = "button" }) {
+const openScrims = new Set();
+const focusables = 'a[href], button, input, select, textarea, [tabindex]';
+
+function newScrim(host, id, dialogHtml) {
   const scrim = document.createElement("div");
   scrim.className = host === document.body ? "modal-scrim" : "modal-scrim modal-scrim-local";
-  if (scrimId) scrim.id = scrimId;
+  if (id) scrim.id = id;
   scrim.innerHTML = dialogHtml;
+  return scrim;
+}
+
+function wrapTab(dialog, event) {
+  const stops = [...dialog.querySelectorAll(focusables)].filter((node) =>
+    node.tabIndex >= 0 && !node.matches(":disabled") && !node.closest("[hidden]"));
+  const index = stops.indexOf(document.activeElement);
+  const edge = event.shiftKey ? 0 : stops.length - 1;
+  if (index >= 0 && index !== edge) return;
+  event.preventDefault();
+  const next = event.shiftKey ? stops.at(-1) : stops[0];
+  (next || dialog).focus({ preventScroll: true });
+}
+
+export function openModal({
+  dialogHtml, scrimId = "", onClose = null, canDismiss = () => true,
+  host = document.body, initialFocus = "button", trap = false, restoreFocus = null,
+}) {
+  const scrim = newScrim(host, scrimId, dialogHtml);
   const dialog = scrim.firstElementChild;
   scrim.hidden = true;
   dialog.hidden = true;
   host.appendChild(scrim);
+  openScrims.add(scrim);
+  if (trap) dialog.tabIndex = -1;
 
   const onScreen = Promise.all([reveal(scrim, { axis: "opacity" }), reveal(dialog, { axis: "height" })]);
 
@@ -24,11 +50,16 @@ export function openModal({ dialogHtml, scrimId = "", onClose = null, canDismiss
     document.removeEventListener("keydown", onKeydown, { capture: true });
     closing = Promise.all([hide(dialog, { axis: "height" }), hide(scrim, { axis: "opacity" })]).then(() => {
       scrim.remove();
+      openScrims.delete(scrim);
       if (onClose) onClose();
+      const origin = restoreFocus?.();
+      if (origin?.isConnected) origin.focus({ preventScroll: true });
     });
     return closing;
   };
   const onKeydown = (event) => {
+    if ([...openScrims].findLast((open) => open.isConnected) !== scrim) return;
+    if (trap && event.key === "Tab") wrapTab(dialog, event);
     if (event.key !== "Escape") return;
     event.stopPropagation();
     if (canDismiss()) close();
@@ -55,8 +86,10 @@ export function openModal({ dialogHtml, scrimId = "", onClose = null, canDismiss
       settleHidden(dialog);
       settleHidden(scrim);
       scrim.remove();
+      openScrims.delete(scrim);
     } else {
       host.appendChild(scrim);
+      openScrims.add(scrim);
       scrim.hidden = false;
       dialog.hidden = false;
       document.addEventListener("keydown", onKeydown, { capture: true });

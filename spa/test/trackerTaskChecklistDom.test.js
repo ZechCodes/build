@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { chooseTaskAction, openTaskInfo, taskAction } from "./taskHeaderControls.js";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { createHash, webcrypto } from "node:crypto";
 import { fakeSession } from "./deviceSessionFixture.js";
@@ -220,12 +221,12 @@ it("keeps cached checklists disabled until safe body writes are advertised", asy
   await rememberTaskChecklistSupport(DEVICE, { tasks: {} });
   await mount();
   expect(box().disabled).toBe(true);
-  expect(editBody().hidden).toBe(true);
+  expect(canEditBody()).toBe(false);
   box().click();
   expect(writes).toHaveLength(0);
   await rememberTaskChecklistSupport(DEVICE, { tasks: { bodyPrecondition: true } });
   await vi.waitFor(() => expect(box().disabled).toBe(false));
-  expect(editBody().hidden).toBe(false);
+  expect(canEditBody()).toBe(true);
 });
 
 it("keeps checkbox focus after an immediate save and its later cache repaint", async () => {
@@ -322,11 +323,12 @@ it("refreshes the timeline after an edge mutation fences out the push-triggered 
   await mount();
   await vi.waitFor(() => expect(reads).toHaveLength(1));
   reads[0].resolve(saved);
-  await vi.waitFor(() => expect(host.querySelector("[data-waiting-remove]")).not.toBeNull());
+  const info = openTaskInfo(host);
+  await vi.waitFor(() => expect(info.querySelector("[data-waiting-remove]")).not.toBeNull());
   // Let the initial detail read settle before starting the mutation.
   await new Promise((resolve) => setTimeout(resolve, 50));
-  host.querySelector("[data-waiting-remove]").click();
-  host.querySelector("[data-waiting-confirm-remove]").click();
+  info.querySelector("[data-waiting-remove]").click();
+  info.querySelector("[data-waiting-confirm-remove]").click();
   await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.waiting_on.remove", {
     task_id: TASK, waiting_on: ["blocker"],
   }));
@@ -354,7 +356,12 @@ it("refreshes the timeline after an edge mutation fences out the push-triggered 
 });
 
 
-const editBody = () => host.querySelector("[data-task-body-edit]");
+const canEditBody = () => {
+  const action = taskAction(host, "edit-body");
+  return Boolean(action && action.getAttribute("aria-disabled") !== "true");
+};
+const editBody = () => chooseTaskAction(host, "edit-body");
+const bodyForm = () => host.querySelector("[data-task-body-form]");
 const bodyDraft = () => host.querySelector("[data-task-body-draft]");
 const saveBody = () => host.querySelector("[data-task-body-save]");
 const cancelBody = () => host.querySelector("[data-task-body-cancel]");
@@ -366,18 +373,18 @@ function typeBody(text) {
 
 it("edits from the cached task, cancels without writing, then paints a save before the reply", async () => {
   await mount();
-  editBody().click();
+  editBody();
   expect(bodyDraft().value).toBe(BODY.replaceAll("\r\n", "\n"));
   expect(document.activeElement).toBe(bodyDraft());
   expect(saveBody().disabled).toBe(true);
   typeBody("Discard this draft");
   cancelBody().click();
   expect(bodyDraft().value).toBe("");
-  expect(document.activeElement).toBe(editBody());
+  expect(document.activeElement).toBe(host.querySelector("[data-task-more]"));
   expect(writes).toHaveLength(0);
   expect((await cached()).task.body).toBe(BODY);
 
-  editBody().click();
+  editBody();
   const edited = "Updated 🚀\n\n- [ ] Release";
   typeBody(edited);
   saveBody().click();
@@ -388,7 +395,8 @@ it("edits from the cached task, cancels without writing, then paints a save befo
   expect(saveBody().disabled).toBe(true);
   expect(box().disabled).toBe(true);
   writes[0].resolve({ task: wire(edited).task });
-  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
+  await vi.waitFor(() => expect(bodyForm().hidden).toBe(true));
+  expect(canEditBody()).toBe(true);
 
   box().click();
   await vi.waitFor(() => expect(writes).toHaveLength(2));
@@ -400,7 +408,7 @@ it("edits from the cached task, cancels without writing, then paints a save befo
 it("rolls back a stale save, retains the draft through refresh and requires an explicit new base", async () => {
   await mount();
   await vi.waitFor(() => expect(reads).toHaveLength(1));
-  editBody().click();
+  editBody();
   const draft = "My local changes", remote = "Newer body from another device";
   typeBody(draft);
   saveBody().click();
@@ -423,7 +431,7 @@ it("rolls back a stale save, retains the draft through refresh and requires an e
   await vi.waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1].params).toEqual({ task_id: TASK, body: draft, expected_body_hash: hash(remote) });
   writes[1].resolve({ task: wire(draft).task });
-  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
+  await vi.waitFor(() => expect(bodyForm().hidden).toBe(true));
 });
 
 it("keeps the draft and restores the cached body when the current greeting has downgraded", async () => {
@@ -437,7 +445,7 @@ it("keeps the draft and restores the cached body when the current greeting has d
     : fixtureCall(method, params));
   try {
     await mount();
-    editBody().click();
+    editBody();
     typeBody("Draft survives downgrade");
     saveBody().click();
     await vi.waitFor(() => expect(bodyError().textContent).toContain("Update this device's bridge"));
@@ -451,14 +459,14 @@ it("keeps the draft and restores the cached body when the current greeting has d
 
 it("can clear the body", async () => {
   await mount();
-  editBody().click();
+  editBody();
   typeBody("");
   saveBody().click();
   await vi.waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0].params).toEqual({ task_id: TASK, body: "", expected_body_hash: hash(BODY) });
   expect((await cached()).task.body).toBe("");
   writes[0].resolve({ task: wire("").task });
-  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
+  await vi.waitFor(() => expect(bodyForm().hidden).toBe(true));
   expect(host.querySelector(".task-page-body").textContent).toBe("No description.");
 });
 
@@ -471,7 +479,7 @@ it("edits a review task inside its description and keeps the disclosure open", a
   expect(description.open).toBe(false);
   description.querySelector("summary").click();
   expect(description.open).toBe(true);
-  editBody().click();
+  editBody();
   expect(description.contains(bodyDraft())).toBe(true);
   typeBody("Review description updated");
   saveBody().click();
@@ -479,13 +487,13 @@ it("edits a review task inside its description and keeps the disclosure open", a
   await vi.waitFor(() => expect(description.querySelector(".task-page-body").textContent).toContain("Review description updated"));
   expect(description.open).toBe(true);
   writes[0].resolve({ task: { ...review.task, body: "Review description updated" } });
-  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
+  await vi.waitFor(() => expect(bodyForm().hidden).toBe(true));
 });
 
 it("keeps the open draft and requires a rebase when a bridge read changes its body", async () => {
   await mount();
   await vi.waitFor(() => expect(reads).toHaveLength(1));
-  editBody().click();
+  editBody();
   typeBody("My unsaved edit");
   reads[0].resolve(wire("Bridge changed this body"));
   await vi.waitFor(() => expect(bodyError().textContent).toContain("The task body changed"));
@@ -499,7 +507,7 @@ it("keeps the open draft and requires a rebase when a bridge read changes its bo
 
 it("preserves placeholder bytes when the body editor normalizes CRLF", async () => {
   await mount();
-  editBody().click();
+  editBody();
   const placeholder = "{{secret:PROJECT_TOKEN-1}}";
   typeBody(`First line\r\n${placeholder}\r\nLast line`);
   saveBody().click();
@@ -508,5 +516,5 @@ it("preserves placeholder bytes when the body editor normalizes CRLF", async () 
   expect(new TextEncoder().encode(writes[0].params.body.split("\n")[1]))
     .toEqual(new TextEncoder().encode(placeholder));
   writes[0].resolve({ task: wire(writes[0].params.body).task });
-  await vi.waitFor(() => expect(editBody().hidden).toBe(false));
+  await vi.waitFor(() => expect(bodyForm().hidden).toBe(true));
 });

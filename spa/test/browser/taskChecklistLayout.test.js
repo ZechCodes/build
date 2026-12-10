@@ -6,7 +6,7 @@ for (const theme of ["light", "dark"]) {
   it(`saves a task checkbox with Space and keeps keyboard focus on a phone, ${theme}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
       await mountLayout(page, `<link rel="stylesheet" href="${basePath}src/styles/tasks.css"><div id="pane"></div>`,
-        { basePath, styles: "body { padding:16px; } .task-page { display:block; } .task-rail { display:none; }" });
+        { basePath, styles: "body { padding:16px; }" });
       await loadBrowserModules(page, {
         support: "src/core/taskChecklistSupport.js", cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js",
       }, basePath);

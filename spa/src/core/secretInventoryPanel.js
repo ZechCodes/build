@@ -1,6 +1,6 @@
 import { authenticatedAccountId } from "./accountIdentity.js";
 import { confirmAction } from "./confirm.js";
-import { copyText } from "./connectionDiagnosticsPanel.js";
+import { copyText } from "./clipboard.js";
 import { inventoryRowOf } from "./secretInventoryMetadata.js";
 import { createSecretInventoryAudit } from "./secretInventoryAudit.js";
 import { canRevokeInventoryRow, inventoryRowMatches, inventoryRowsHtml } from "./secretInventoryRender.js";

@@ -16,6 +16,7 @@ export async function mountInteractionFixture(page, basePath, { theme = "light",
     #interaction-extras{padding:16px} #interaction-terminal{width:100%;height:220px}` });
   await loadBrowserModules(page, {
     toolbar: "src/core/toolbarRender.js", task: "src/core/trackerTaskRender.js",
+    taskHeader: "src/core/trackerTaskHeader.js", taskInfo: "src/core/trackerTaskInfo.js",
     tabs: "src/core/tabshell.js", rows: "src/core/trackerListRender.js",
     board: "src/core/trackerBoardRender.js", diff: "src/core/diffRender.js",
   }, basePath);
@@ -25,7 +26,7 @@ export async function mountInteractionFixture(page, basePath, { theme = "light",
     const m = window.__layoutModules;
     const task = { id: "task-397", number: 397, title: "Make Build feel like an app", state: "open", status: "in_progress", priority: "medium", labels: ["ui"], updated_at: "2026-10-07T20:00:00Z", body: "Keep the navigation quiet while preserving readable content.\n\nCopy task descriptions, comments and code without accidentally selecting the app controls.", attachments: [] };
     if (extras) task.body += "\n\n| Area | Expected |\n| --- | --- |\n| Content | Selectable |";
-    const context = { deviceId: "interaction-device", projectId: "proj-1", columns: [{ id: "in_progress", name: "In progress" }], links: [], labelsDraft: "ui", rows: [{ type: "comment", key: "comment-397", actor: { kind: "user", name: "You" }, body: `${comment}\n\nThe toolbar, tabs and status labels should behave like application controls.`, at: "2026-10-07T20:05:00Z", attachments: [] }], draft: "", sending: false, busy: false, identities: {} };
+    const context = { deviceId: "interaction-device", projectId: "proj-1", columns: [{ id: "in_progress", name: "In progress" }], links: [], rows: [{ type: "comment", key: "comment-397", actor: { kind: "user", name: "You" }, body: `${comment}\n\nThe toolbar, tabs and status labels should behave like application controls.`, at: "2026-10-07T20:05:00Z", attachments: [] }], draft: "", sending: false, busy: false, identities: {} };
     if (extras) context.rows[0].body += "\n\nRead [the docs](https://docs.example.test/interaction).";
     document.querySelector("#toolbar").innerHTML = m.toolbar.toolbarHtml({ project: "Build", kind: "task", label: header });
     const root = document.querySelector("#root");
@@ -38,6 +39,18 @@ export async function mountInteractionFixture(page, basePath, { theme = "light",
     content.id = "tabbody";
     content.className = "task-surface";
     content.innerHTML = m.task.taskPageHtml(task, context);
+    const openInfo = (origin) => {
+      const modal = m.taskInfo.openTaskInfo({
+        origin, onClose: () => {}, read: () => ({ task, context }),
+        actions: {}, scope: { deviceId: context.deviceId, projectId: context.projectId, taskId: task.id },
+      });
+      modal.sync(task, context);
+    };
+    const taskHeader = m.taskHeader.mountTaskHeader(content.querySelector(".task-page-head"), {
+      openInfo, openPicker: () => {}, changeStatus: () => {},
+      chooseAction: (action, origin) => { if (action === "info") openInfo(origin); },
+    });
+    taskHeader.update(task, context);
     if (extras) {
       const value = document.createElement("span");
       value.className = "v";

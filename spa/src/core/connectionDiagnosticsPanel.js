@@ -11,7 +11,7 @@
 
 import { esc } from "./text.js";
 import { diagnosticRows, diagnosticsJson, diagnosticsSummary, syncDiagnosticsText } from "./connectionDiagnosticsModel.js";
-import { applyFieldTraits } from "./fieldTraits.js";
+import { copyText } from "./clipboard.js";
 
 /// How often the open section re-reads the history.
 ///
@@ -60,42 +60,6 @@ const rowHtml = (row) => `<div class="diagrow">
 const EMPTY_HTML = '<div class="dim" style="font-size:13px">Nothing recorded yet. Connection events show up here as they happen.</div>';
 
 export const diagnosticsListHtml = (rows) => (rows.length ? rows.map(rowHtml).join("") : EMPTY_HTML);
-
-/// Put text on the clipboard, by whichever route this browser gives.
-///
-/// `navigator.clipboard` is unavailable over plain http and in a few mobile
-/// browsers, and that is exactly where somebody reading this panel may be —
-/// so a hidden textarea and `execCommand` stand behind it. Answers whether the
-/// text got there, because the button says so either way.
-export async function copyText(text, { clipboard, page = document } = {}) {
-  try {
-    if (clipboard?.writeText) {
-      await clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    /* fall through to the textarea */
-  }
-  return copyThroughTextarea(text, page);
-}
-
-function copyThroughTextarea(text, page) {
-  const holder = page.createElement("textarea");
-  holder.value = text;
-  holder.setAttribute("readonly", "");
-  applyFieldTraits(holder, "identifier");
-  holder.style.position = "fixed";
-  holder.style.opacity = "0";
-  page.body.appendChild(holder);
-  try {
-    holder.select();
-    return page.execCommand ? page.execCommand("copy") : false;
-  } catch {
-    return false;
-  } finally {
-    holder.remove();
-  }
-}
 
 /// Say what a press did, on the button itself, and put it back after a moment.
 function reportOnButton(button, said, timers) {

@@ -161,6 +161,31 @@ the bottom from elsewhere in the timeline and to the top from the bottom.
 Readers at the end follow new comments. Review tasks open Changes on phones
 and position the timeline when the reader first switches to Comments.
 
+#### Task header and info
+
+A wrapping row directly below the title shows status, priority when set,
+one chip per label, and the assignee with a harness or user icon. It ends with
+the watch control and the more-actions menu. The status chip opens its menu
+and the assignee chip opens the picker. The priority and label chips open
+Task info at their fields. The more-actions menu offers Edit body, Task info,
+Copy link, and Close task or Reopen task.
+
+When the task has prerequisites, dependents, a workspace or a conversation,
+the header adds a line for those links. It shows up to three prerequisite
+links with a count for the rest, and a count of dependent tasks.
+
+Task info holds all metadata controls, including adding labels with
+suggestions from the project, removing individual labels, and managing
+prerequisites. From Task info, readers can also open linked records and
+close or reopen the task. On phones up to 640px wide it opens as a full-width
+bottom sheet with internal scrolling and a maximum height of 90% of the
+viewport. Wider screens use a centered dialog. Focus stays in Task info
+until dismissal and then returns to the opener.
+
+The ordinary task page uses a single centered column capped at about 880px.
+Review pages share the header and keep the diff and commit rail alongside
+the timeline on wide screens.
+
 #### Plan tab
 
 The plan is a rendered document (`.build/plan.md`), and this surface should feel like reviewing a document someone handed you — closer to a Google Doc in suggestion mode than a code review:

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blockerChoices, removalConsequence, waitingOnNotice } from "../src/core/taskWaitingOnModel.js";
-import { dependencyRowsHtml, waitingOnFrameHtml } from "../src/core/taskWaitingOnRender.js";
+import { dependencyRowHtml, waitingOnFrameHtml } from "../src/core/taskWaitingOnRender.js";
 
 const edge = (id, resolved = false) => ({ task_id: id, number: 12, title: '<img src=x onerror="boom">', resolved, resolved_by: resolved ? "close" : null });
 const task = (extra = {}) => ({ id: "current", project_id: "p", assignee: { kind: "agent", agent_id: "a" }, dependencies: { blocked: true, waiting_on: [edge("b")] }, ...extra });
@@ -23,7 +23,7 @@ describe("task-page dependency choices and consequences", () => {
     expect(waitingOnNotice(task({ deferred_assignment: { state: "waiting" } }))).toContain("Done or closed");
   });
   it("renders escaped task links and distinguishes closed resolution from Done", () => {
-    const html = dependencyRowsHtml([edge("b", true), { ...edge("c", true), resolved_by: "done" }], { deviceId: "d", projectId: "p" }, true);
+    const html = [edge("b", true), { ...edge("c", true), resolved_by: "done" }].map((item) => dependencyRowHtml(item, { deviceId: "d", projectId: "p" }, true)).join("");
     expect(html).toContain("Closed · resolved");
     expect(html).toContain("Done · resolved");
     expect(html).toContain("&lt;img");

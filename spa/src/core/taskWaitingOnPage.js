@@ -1,4 +1,4 @@
-// A kept editor on the task rail. Cache announcements paint graph facts;
+// A kept dependency editor. Cache announcements paint graph facts;
 // controls keep their nodes, selection and query during pushes and refusals.
 import { subscribeCache } from "./localCache.js";
 import { readTasksRecord, tasksAddress } from "./trackerCache.js";
@@ -6,21 +6,21 @@ import { createTaskWaitingOnActions } from "./taskWaitingOnActions.js";
 import { readTaskWaitingOnSupport, taskWaitingOnSupportAddress } from "./taskWaitingOnSupport.js";
 import { readTaskWaitingOnBlocks, taskWaitingOnBlocksAddress, taskWaitingOnGenerationAddress } from "./taskWaitingOnCache.js";
 import { blockerChoices, removalConsequence, waitingOnEdges, waitingOnNotice } from "./taskWaitingOnModel.js";
-import { blockerOptionsHtml, dependencyRowsHtml, waitingOnFrameHtml } from "./taskWaitingOnRender.js";
+import { blockerOptionsHtml, dependencyRowHtml, waitingOnFrameHtml } from "./taskWaitingOnRender.js";
 import { messageOf } from "./text.js";
+import { patchList } from "./patchList.js";
 
 export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, onEdgesChanged = () => {} }) {
   const actions = createTaskWaitingOnActions({ deviceId, projectId, taskId, call });
   const place = { deviceId, projectId };
   let task = null, tasks = [], pages = null;
-  let supported = false, busy = false, disposed = false, removing = null;
+  let supported = false, busy = false, readOnly = false, disposed = false, removing = null;
   host.innerHTML = waitingOnFrameHtml();
   host.hidden = true;
   const find = (selector) => host.querySelector(selector);
   const input = find("[data-waiting-search]");
   const select = find("[data-waiting-choice]");
   let optionsPainted = "";
-  let forwardPainted = "", reversePainted = "";
   let detailSignature = "", pagesRead = 0;
 
   function paintChoices() {
@@ -31,21 +31,26 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
       select.value = selection;
       optionsPainted = html;
     }
-    find("[data-waiting-add]").disabled = busy || !select.value || waitingOnEdges(task).length >= 20;
+    find("[data-waiting-add]").disabled = busy || readOnly || !select.value || waitingOnEdges(task).length >= 20;
+  }
+
+  function patchEdges(selector, edges, removable = false) {
+    patchList(find(selector), edges, {
+      keyOf: (edge) => edge.task_id,
+      render: (edge) => dependencyRowHtml(edge, place, removable),
+    });
   }
 
   function paintForwardRows() {
     const edges = waitingOnEdges(task);
-    const forward = dependencyRowsHtml(edges, place, true);
-    if (forward !== forwardPainted) { find("[data-waiting-list]").innerHTML = forward; forwardPainted = forward; }
+    patchEdges("[data-waiting-list]", edges, true);
     find("[data-waiting-empty]").hidden = Boolean(edges.length);
   }
 
   function paintReverseRows() {
     const dependencies = task?.dependencies || {};
     const edges = pages?.blocks || dependencies.blocks || [];
-    const reverse = dependencyRowsHtml(edges, place);
-    if (reverse !== reversePainted) { find("[data-blocks-list]").innerHTML = reverse; reversePainted = reverse; }
+    patchEdges("[data-blocks-list]", edges);
     find("[data-blocks-empty]").hidden = Boolean(edges.length);
     find("[data-blocks-count]").textContent = dependencies.blocks_count ? `(${dependencies.blocks_count})` : "";
     find("[data-blocks-more]").hidden = !nextCursor();
@@ -67,6 +72,8 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
 
   function paintPending() {
     host.querySelectorAll("button, select").forEach((control) => { control.disabled = busy; });
+    host.querySelectorAll("form select, [data-waiting-remove], [data-waiting-retry], [data-waiting-confirm-remove]")
+      .forEach((control) => { control.disabled = busy || readOnly; });
     paintChoices();
     const confirm = find("[data-waiting-confirm]");
     confirm.hidden = !removing;
@@ -155,9 +162,10 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
   ];
   void Promise.all([readSupport(), readChoices(), readPages()]);
   return {
-    update(value) {
+    update(value, archived = false) {
       const signature = JSON.stringify(value?.dependencies || null);
       task = value;
+      readOnly = archived;
       if (signature !== detailSignature) {
         detailSignature = signature;
         pages = null;

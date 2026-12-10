@@ -2,10 +2,16 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { mountWaitingOnFixture } from "./taskWaitingOnHarness.mjs";
+import { closeTaskInfo, openTaskInfo } from "./taskHeaderControls.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
 afterAll(async () => { await session?.close(); });
+
+async function openWaitingOnInfo(page) {
+  await openTaskInfo(page);
+  await page.locator("[data-task-waiting-on]").waitFor({ state: "visible", timeout: 5_000 });
+}
 
 async function addPrerequisite(page, title, id) {
   await page.locator("[data-waiting-search]").fill(title);
@@ -26,6 +32,7 @@ for (const width of [390, 1280]) {
     it(`edits cached edges with the keyboard and distinguishes Done from closed at ${width}px ${theme}`, async () => {
       await session.withPage(async ({ page, basePath }) => {
         await mountWaitingOnFixture(page, basePath, { theme, cachedOnly: true });
+        await openWaitingOnInfo(page);
         expect(await page.locator("[data-task-waiting-on]").isVisible()).toBe(true);
         const forward = page.locator("[data-waiting-list]");
         expect(await forward.textContent()).toContain("Finish shared cache");
@@ -51,6 +58,8 @@ for (const width of [390, 1280]) {
         await reverse.focus();
         await page.keyboard.press("Enter");
         expect(await page.evaluate(() => location.hash)).toContain("/tasks/dependent-page-two");
+        await page.locator("#task-info-scrim").waitFor({ state: "detached" });
+        await openWaitingOnInfo(page);
         await forward.locator('a[href*="closed-prerequisite"]').focus();
         await page.keyboard.press("Enter");
         expect(await page.evaluate(() => location.hash)).toContain("/tasks/closed-prerequisite");
@@ -65,12 +74,15 @@ it.each(["Would create a dependency cycle", "This task changed elsewhere; reload
     await page.locator("[data-task-assign]").click();
     await page.locator("#task-assign-note").fill("Keep the exact private instruction");
     await page.locator("[data-assign-cancel]").click();
+    await page.locator("#task-assign-scrim").waitFor({ state: "detached" });
+    await openWaitingOnInfo(page);
     await page.evaluate((refusal) => { window.__waiting.refusal = refusal; }, refusal);
     await addPrerequisite(page, "integration", "candidate");
     await page.waitForFunction(() => document.querySelector("[data-waiting-error]")?.textContent.includes(window.__waiting.refusal));
     expect(await page.locator("[data-waiting-search]").inputValue()).toBe("integration");
     expect(await page.locator("[data-waiting-choice]").inputValue()).toBe("candidate");
     expect(await page.locator('[data-waiting-remove="candidate"]').count()).toBe(0);
+    await closeTaskInfo(page);
     await page.locator("[data-task-assign]").click();
     await page.locator("#task-assign-assignee").selectOption("project_agent");
     await page.locator("#task-assign-note").fill("Keep the exact private instruction");
@@ -83,6 +95,7 @@ it.each(["Would create a dependency cycle", "This task changed elsewhere; reload
 it("escapes hostile picker titles and confines candidates to the same project", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWaitingOnFixture(page, basePath);
+    await openWaitingOnInfo(page);
     await page.locator("[data-waiting-search]").fill("<img");
     expect(await page.locator('[data-waiting-choice] option[value="hostile-title"]').textContent()).toContain('<img src=x');
     expect(await page.locator('[data-waiting-choice] option[value="foreign"]').count()).toBe(0);
@@ -95,6 +108,7 @@ it("escapes hostile picker titles and confines candidates to the same project", 
 it.each([false, true])("last unresolved edge removal explains only the saved assignment (held=%s)", async (assigned) => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWaitingOnFixture(page, basePath, { assigned });
+    await openWaitingOnInfo(page);
     await page.locator('[data-waiting-remove="prerequisite"]').click();
     const consequence = await page.locator("[data-waiting-confirm]").textContent();
     expect(consequence).toMatch(assigned ? /starts the saved assignment/ : /[Nn]o.*worker|[Nn]obody|[Nn]o.*assignment/);
@@ -127,6 +141,7 @@ it("holds new workspace creation until readiness and describes agent assessment 
 it("retries the exact failed intent without replacing its target or note", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWaitingOnFixture(page, basePath, { assigned: true, failed: true });
+    await openWaitingOnInfo(page);
     await page.locator("[data-waiting-retry]").focus();
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.__waiting.calls.some((call) => call.method === "tasks.assign"));
@@ -139,6 +154,7 @@ it("retries the exact failed intent without replacing its target or note", async
 it("refuses a captured waiting form under an older greeting despite previously cached support", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWaitingOnFixture(page, basePath, { assigned: true, failed: true });
+    await openWaitingOnInfo(page);
     await page.locator("[data-waiting-choice]").selectOption("candidate");
     await page.evaluate(async () => {
       const fixture = window.__waiting;
@@ -158,8 +174,13 @@ it("refuses a captured waiting form under an older greeting despite previously c
 it("keeps the picker draft when cached closure resolution changes and explains reopening after delivery", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWaitingOnFixture(page, basePath);
+    await openWaitingOnInfo(page);
     await page.locator("[data-waiting-search]").fill("integration");
     await page.locator("[data-waiting-choice]").selectOption("candidate");
+    await page.locator("[data-waiting-search]").evaluate((search) => {
+      search.focus();
+      search.setSelectionRange(2, 7);
+    });
     await page.evaluate(async () => {
       const fixture = window.__waiting;
       fixture.searchNode = document.querySelector("[data-waiting-search]");
@@ -175,7 +196,19 @@ it("keeps the picker draft when cached closure resolution changes and explains r
     expect(await page.locator("[data-waiting-search]").inputValue()).toBe("integration");
     expect(await page.locator("[data-waiting-choice]").inputValue()).toBe("candidate");
     expect(await page.evaluate(() => window.__waiting.searchNode === document.querySelector("[data-waiting-search]")
-      && window.__waiting.choiceNode === document.querySelector("[data-waiting-choice]"))).toBe(true);
+      && window.__waiting.choiceNode === document.querySelector("[data-waiting-choice]")
+      && document.activeElement === window.__waiting.searchNode
+      && window.__waiting.searchNode.selectionStart === 2 && window.__waiting.searchNode.selectionEnd === 7)).toBe(true);
+    const retainedLink = page.locator('[data-waiting-list] a[href$="/closed-prerequisite"]');
+    await retainedLink.focus();
+    await retainedLink.evaluate((link) => { window.__waiting.retainedLink = link; });
+    await page.evaluate(async () => {
+      const fixture = window.__waiting;
+      fixture.current.dependencies.waiting_on[0].title = "A changed prerequisite";
+      await fixture.writeCurrent();
+    });
+    await page.getByRole("link", { name: /A changed prerequisite/ }).waitFor();
+    expect(await retainedLink.evaluate((link) => link === window.__waiting.retainedLink && link === document.activeElement)).toBe(true);
     expect(await page.evaluate(() => window.__waiting.calls.filter((call) => call.method === "tasks.assign"))).toEqual([]);
   });
 }, 30_000);
@@ -183,7 +216,9 @@ it("keeps the picker draft when cached closure resolution changes and explains r
 it("keeps legacy assignment usable on an older greeting while hiding edge controls", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWaitingOnFixture(page, basePath, { old: true, legacy: true });
+    await openTaskInfo(page);
     await page.locator("[data-task-waiting-on]").waitFor({ state: "hidden" });
+    await closeTaskInfo(page);
     await page.locator("[data-task-assign]").click();
     await page.locator("#task-assign-assignee").selectOption("new_workspace");
     expect(await page.locator("#task-assign-scrim").textContent()).not.toContain("Done or closed");
@@ -206,7 +241,9 @@ it("retains task-page assignment drafts after a bridge downgrade, even with read
       await fixture.writeCurrent();
       await fixture.greet(true);
     });
+    await openTaskInfo(page);
     await page.locator("[data-task-waiting-on]").waitFor({ state: "hidden" });
+    await closeTaskInfo(page);
     await page.locator("[data-task-assign]").click();
     await page.locator("#task-assign-assignee").selectOption("new_workspace");
     await page.locator("#task-assign-note").fill("Keep the waiting assignment");

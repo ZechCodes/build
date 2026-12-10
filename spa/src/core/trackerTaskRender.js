@@ -1,25 +1,17 @@
-// The task page, as HTML: the task, its timeline, the composer, and the rail
-// of everything about it that can be changed.
-//
-// The rail starts with editable details and links; the close or reopen action
-// sits at the bottom. Assigning sits low because it starts an agent, and a
-// control that starts work should not be the first thing under a thumb.
-//
-// Pure: HTML in, no DOM, no app imports. core/trackerTaskPage.js mounts it.
+// The task page, its timeline and the composer, rendered from cached data.
 
 import { taskBodyEditorHtml } from "./taskBodyEditor.js";
 import { pendingTaskSecretChips, taskSecretChipsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { hashFromRoute } from "./router.js";
-import { columnsOf, PRIORITIES, stateLabel } from "./trackerModel.js";
+import { stateLabel } from "./trackerModel.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { actorIdentityHtml, actorHref } from "./trackerIdentity.js";
-import { watchButtonHtml } from "./watchToggle.js";
 import { eventSentence, eventTaskLink } from "./trackerTimeline.js";
 import { advisoryReviewHtml, reviewNoticeText } from "./taskReviewOpinion.js";
 import { taskUnreadKey } from "./trackerUnread.js";
-import { ageHtml, ageText, assigneeHtml, labelsHtml, numberHtml, stateMarkHtml } from "./trackerChips.js";
+import { ageHtml, ageText, numberHtml, stateMarkHtml } from "./trackerChips.js";
 import { composerPartIds } from "./composer.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
 import { ICON_REPLY } from "./icons.js";
@@ -28,29 +20,40 @@ import { commentReplyIndex, commentReplyHtml, commentRepliesHtml } from "./taskC
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 import { parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
+import { taskMetaHtml } from "./trackerTaskHeader.js";
+import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 
 /** Whether the cached greeting says this bridge has sub-tasks (#1228): the
  *  section, the breadcrumb, and the reviews row moving into the section. */
 export const hasSubtasks = (context = {}) => context.subtaskSupport?.subtasks === true;
 
-/** The head: what the task is called, and the two facts that are independent
- *  of each other — is it still open, and where does it stand on the board.
- *
- *  `watch` comes from the cached task. A cold page offers the control before
- *  this device has greeted. */
-export const taskHeadHtml = (task, context = {}) => `<header class="task-page-head">
-    ${parentBreadcrumbHtml(task, context)}
-    <div class="task-page-marks">
+export const taskHeadingHtml = (task, context) => {
+  const review = isReviewTask(task, context);
+  const reviewMark = taskReviewSummaryHtml(taskReviewSummaryFor(task, context.review), context.reviewSupport);
+  const marks = review
+    ? `<div class="task-page-marks"><span>Review #${esc(task.number)}</span>${context.review ? "" : reviewMark}</div>`
+    : `<div class="task-page-marks">
       ${stateMarkHtml(task)}<span class="task-page-state">${esc(stateLabel(task.state))}</span>
       ${numberHtml(task)}
-      ${taskReviewSummaryHtml(taskReviewSummaryFor(task, context.review), context.reviewSupport)}
+      ${reviewMark}
       ${ageHtml(task.updated_at)}
-      ${context.watch ? watchButtonHtml(context.watch) : ""}
-    </div>
-    <h1 class="task-page-title">${esc(task.title)}</h1>
-    ${hasSubtasks(context) ? "" : taskWorkReviewHtml(task, context)}
-    ${task.labels?.length ? `<div class="task-page-labels">${labelsHtml(task.labels)}</div>` : ""}
-  </header>`;
+    </div>`;
+  return `${parentBreadcrumbHtml(task, context)}${marks}<h1 class="task-page-title">${esc(task.title)}</h1>`;
+};
+
+export const taskHeadWorkHtml = (task, context) =>
+  hasSubtasks(context) || isReviewTask(task, context) ? "" : taskWorkReviewHtml(task, context);
+
+const subtaskAsksRegion = '<div data-task-subtask-asks hidden></div>';
+export const taskHeadHtml = (task, context = {}, live = false) => `<header class="task-page-head">
+  <div data-task-heading${isReviewTask(task, context) ? ' class="task-review-title"' : ""}>${taskHeadingHtml(task, context)}</div>
+  ${taskMetaHtml(task, context, live)}
+  <div data-task-header-links>${live ? "" : taskHeaderLinksHtml(task, context)}</div>
+  ${subtaskAsksRegion}
+  <div data-task-head-work>${taskHeadWorkHtml(task, context)}</div>
+</header>`;
+
+const headPart = (task, context) => ({ name: "head", html: taskHeadHtml(task, context, true), key: "head" });
 
 /** Markdown written on this task, read from where the page stands: the project
  *  a `#42` in it means, and every actor the task carries, departed ones too
@@ -313,89 +316,10 @@ export const composerHtml = (draft, busy, hasFiles = false) => `<form class="tas
     </div>
   </form>`;
 
-// ---- the rail ---------------------------------------------------------------
-
-const railSection = (title, inner) => `<section class="task-rail-section"><h2>${esc(title)}</h2>${inner}</section>`;
-
-/** Close and reopen, and nothing else on this control. Closing a task stops
- *  nothing and starts nothing — it says the work is over — so the button says
- *  only that. */
-const stateControlHtml = (task, busy) => `<div class="task-rail-action">
-  <button class="btn" type="button" data-task-state${busy ? " disabled" : ""}>${task.state === "closed" ? "Reopen task" : "Close task"}</button>
-</div>`;
-
-const selectSection = (id, title, optionsHtml, busy) => `<section class="task-rail-section">
-  <h2 id="${esc(id)}-label">${esc(title)}</h2>
-  <select id="${esc(id)}" aria-labelledby="${esc(id)}-label"${busy ? " disabled" : ""}>${optionsHtml}</select>
-</section>`;
-
-const columnOptionsHtml = (columns, status) =>
-  columnsOf(columns)
-    .map((column) => `<option value="${esc(column.id)}"${column.id === status ? " selected" : ""}>${esc(column.name)}</option>`)
-    .join("");
-
-const priorityOptionsHtml = (priority) =>
-  PRIORITIES.map(
-    (candidate) => `<option value="${esc(candidate.id)}"${candidate.id === priority ? " selected" : ""}>${esc(candidate.label)}</option>`,
-  ).join("");
-
-const linkRowHtml = (row) =>
-  row.route
-    ? `<li class="task-link"><a href="${esc(hashFromRoute(row.route))}">${esc(row.label)}</a></li>`
-    : `<li class="task-link"><code title="${esc(row.title || row.label)}">${esc(row.label)}</code></li>`;
-
-const linksHtml = (rows) =>
-  rows.length
-    ? `<ul class="task-links">${rows.map(linkRowHtml).join("")}</ul>`
-    : `<p class="sub">Nothing linked yet. A dispatch links the workspace and the conversation it made.</p>`;
-
-/**
- * The rail.
- *
- * Every control here writes one field, so each one is the smallest verb that
- * says what it means: `tasks.close`/`tasks.reopen` for the state,
- * `tasks.update` for the column, the labels and the priority, and
- * `tasks.assign` for who holds it. The page never sends a whole record.
- */
-function taskRailDetailsHtml(task, context) {
-  const { columns, links, labelsDraft, busy } = context;
-  const assigneeLink = task.assignee && actorHref(task.assignee, context);
-  return `<div class="task-rail-details">
-    ${selectSection("task-status", "Status", columnOptionsHtml(columns, task.status), busy)}
-    ${railSection("Labels", `<input id="task-labels" type="text" ${fieldTraits("identifier")} placeholder="bug, ui" value="${esc(labelsDraft)}"${busy ? " disabled" : ""} />
-      <p class="sub">Comma separated.</p>`)}
-    ${selectSection("task-priority", "Priority", priorityOptionsHtml(task.priority), busy)}
-    ${railSection("Assignee", `${assigneeLink
-      ? `<div class="task-assignee-current">${actorIdentityHtml(task.assignee, context, { icon: true })}</div>` : ""}
-      <button class="btn task-assign-open" type="button" data-task-assign="${esc(task.id)}"${busy ? " disabled" : ""}>${assigneeLink ? "Change assignee" : assigneeHtml(task.assignee, context)}</button>`)}
-    ${railSection("Links", linksHtml(links))}
-  </div>`;
-}
-
-const waitingOnRegion = '<div class="task-waiting-on" data-task-waiting-on hidden></div>';
-// A parent's asking sub-tasks (core/taskSubtaskAsks.js fills it, #1229).
-const subtaskAsksRegion = '<div data-task-subtask-asks hidden></div>';
-
-export function taskRailHtml(task, context) {
-  return `<aside class="task-rail" aria-label="About this task">${subtaskAsksRegion}${taskRailDetailsHtml(task, context)}${waitingOnRegion}${stateControlHtml(task, context.busy)}</aside>`;
-}
-
-/** The page's frame: the column the task reads down, which the rail follows. */
-export const TASK_PAGE_FRAME = '<div class="task-page"><div class="task-page-main"></div><aside class="task-rail" aria-label="About this task"></aside></div>';
-
-/**
- * The page as parts, in order, for a surface that repaints only the parts
- * that changed (core/partPatch.js): `main` fills the frame's column, `rail`
- * follows it, and `timeline` fills the list the `timeline` part stands up.
- *
- * The comment box is painted once per frame and never again: its draft,
- * whether it is sending, whether it can be sent and whether it takes files are
- * all updated in place by the page, so the textarea is one node per mount and
- * nothing stands up a new one under the reader (#153).
- */
+export const TASK_PAGE_FRAME = '<div class="task-page"><div class="task-page-main"></div></div>';
 export const isReviewTask = (task, context = {}) => Boolean(task?.review_summary || task?.legacy_review || context.review);
 export const taskPageFrame = (review) => review
-  ? '<div class="task-page review-task-template"><div class="task-page-main"></div><aside class="task-rail" aria-label="About this task"></aside></div>' : TASK_PAGE_FRAME;
+  ? '<div class="task-page review-task-template"><div class="task-page-main"></div></div>' : TASK_PAGE_FRAME;
 export const REVIEW_COMMENTS_FRAME = '<aside class="task-review-comments" aria-label="Review comments"><h2>Comments</h2><div data-review-feedback-host></div><ul class="task-timeline"></ul><div data-review-task-composer></div></aside>';
 
 const TASK_BODY_PREVIEW = '<div data-task-body-preview></div>';
@@ -419,15 +343,10 @@ function reviewPageParts(task, context) {
   const timeline = timelineParts(context.rows, { ...context, readOnlyReview });
   return {
     main: [
+      headPart(task, context),
       { name: "review", html: '<section data-task-review></section>', key: "review" },
       bodyRegion(true),
       { name: "timeline", key: "review-comments", html: REVIEW_COMMENTS_FRAME },
-    ],
-    rail: [
-      { name: "asks", html: subtaskAsksRegion, key: "asks" },
-      { name: "rail", html: taskRailDetailsHtml(task, context) },
-      { name: "waiting", html: waitingOnRegion, key: "waiting" },
-      { name: "state", html: stateControlHtml(task, context.busy) },
     ],
     body: [
       ...taskBodyParts(task, context),
@@ -448,7 +367,7 @@ export function taskPageParts(task, context) {
   const timeline = timelineParts(context.rows, { ...context, parent: task.parent });
   return {
     main: [
-      { name: "head", html: taskHeadHtml(task, context) },
+      headPart(task, context),
       bodyRegion(false),
       { name: "attachments", html: taskAttachmentsHtml(task.attachments) },
       ...subtaskParts(context),
@@ -460,12 +379,6 @@ export function taskPageParts(task, context) {
         key: "composer",
       },
     ],
-    rail: [
-      { name: "asks", html: subtaskAsksRegion, key: "asks" },
-      { name: "rail", html: taskRailDetailsHtml(task, context) },
-      { name: "waiting", html: waitingOnRegion, key: "waiting" },
-      { name: "state", html: stateControlHtml(task, context.busy) },
-    ],
     body: taskBodyParts(task, context),
     timeline: timeline.rows,
   };
@@ -476,12 +389,13 @@ export function taskPageHtml(task, context) {
   if (isReviewTask(task, context)) {
     const parts = reviewPageParts(task, context);
     const main = parts.main.map((part) => {
+      if (part.name === "head") return taskHeadHtml(task, context);
       if (part.name === "body") return bodyRegion(true, parts.body).html;
       if (part.name !== "timeline") return part.html;
       return part.html.replace("</ul>", `${parts.timeline.map((row) => row.html).join("")}</ul>`)
         .replace('<div data-review-task-composer></div>', `<div data-review-task-composer>${parts.comments[0].html}</div>`);
     }).join("");
-    return `<div class="task-page review-task-template"><div class="task-page-main">${main}</div>${taskRailHtml(task, context)}</div>`;
+    return `<div class="task-page review-task-template"><div class="task-page-main">${main}</div></div>`;
   }
   return `<div class="task-page">
     <div class="task-page-main">
@@ -493,7 +407,6 @@ export function taskPageHtml(task, context) {
       ${timelineHtml(context.rows, { ...context, parent: task.parent })}
       ${composerHtml(context.draft, context.sending, context.hasFiles)}
     </div>
-    ${taskRailHtml(task, context)}
   </div>`;
 }
 

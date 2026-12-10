@@ -10,6 +10,7 @@ export const defaultReviewView = (directory) => directory?.status === "not_git" 
 
 const legacyStatusHtml = (review, support) => (support.snapshotRetired || support.reject) ? '<span class="task-review-summary" data-review-mode="snapshot">Legacy review</span>' : `<span class="task-review-summary">${review?.state === "completed" ? "Completed" : "Open"}</span>`;
 const reviewTitleHtml = (task) => `<div class="task-review-title"><span>Review${task.number ? ` #${Number(task.number)}` : ""}</span><h1>${esc(task.title || "Review")}</h1></div>`;
+const titleFor = (task, showTitle) => showTitle ? reviewTitleHtml(task) : "";
 const sinceCountHtml = (count) => Number.isSafeInteger(count) ? `<span>${count} commits since your review</span>` : "";
 function workTaskHtml(task, scope) {
   const id = task.links?.parent_task_id;
@@ -20,12 +21,15 @@ function headerActionsHtml(snapshot, support, isPr) {
   const refresh = support.get && !isPr ? '<button class="btn" data-review-refresh>Refresh</button>' : "";
   return `<div data-review-header-actions>${reviewer}${refresh}</div>`;
 }
-export function reviewHeadHtml(review, snapshot, support, { task = {}, scope = {}, sinceCount = null } = {}) {
+export function reviewHeadHtml(review, snapshot, support, { task = {}, scope = {}, sinceCount = null, showTitle = true } = {}) {
   const picker = snapshot ? snapshotPickerHtml(review, snapshot) : "";
   const isPr = review?.mode === "pull_request";
-  const status = isPr ? reviewStatusHtml(review, support) : legacyStatusHtml(review, support);
+  const status = isPr ? reviewStatusHtml(review, support) : fallbackStatus();
+  function fallbackStatus() {
+    return review || showTitle ? legacyStatusHtml(review, support) : "";
+  }
   const facts = isPr ? reviewBranchesHtml(review, snapshot) + reviewPeopleHtml(review, task, support) + reviewDeliveryHtml(review, support) : completionHtml(review);
-  return `${reviewTitleHtml(task)}<div class="task-review-head">${status}${picker}${sinceCountHtml(sinceCount)}${workTaskHtml(task, scope)}<button class="btn task-review-phone-commits" data-review-commits-open type="button" aria-expanded="false">Commits</button></div><div class="task-review-header-facts">${facts}</div>${headerActionsHtml(snapshot, support, isPr)}`;
+  return `${titleFor(task, showTitle)}<div class="task-review-head">${status}${picker}${sinceCountHtml(sinceCount)}${workTaskHtml(task, scope)}<button class="btn task-review-phone-commits" data-review-commits-open type="button" aria-expanded="false">Commits</button></div><div class="task-review-header-facts">${facts}</div>${headerActionsHtml(snapshot, support, isPr)}`;
 }
 
 const completionHtml = (review) => review?.completion ? `<p class="task-review-completion">Completed: ${esc(review.completion.description)}</p>` : "";

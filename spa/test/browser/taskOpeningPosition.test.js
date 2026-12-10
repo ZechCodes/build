@@ -93,6 +93,29 @@ async function seedTask({ unread, partial = false, review = false, firstVisit = 
   };
 }
 
+async function seedUnwatchedHistory(readThrough) {
+  const { cache, tracker } = window.__layoutModules;
+  const deviceId = "task-opening-device", projectId = "task-opening-project", taskId = "task-opening";
+  const now = new Date().toISOString();
+  const project = { id: projectId, project_id: projectId, deviceId, projectKey: `${deviceId}/${projectId}`, name: "Build" };
+  const task = { id: taskId, project_id: projectId, number: 1200, title: "Long discussion", body: "Task description",
+    state: "open", status: "in_progress", priority: "none", watched: false, read_through: readThrough,
+    unread_count: 0, created_at: now, updated_at: now, created_by: { kind: "user" } };
+  const timeline = Array.from({ length: 200 }, (_, index) => ({ type: "comment",
+    id: `tc-${String(index + 1).padStart(3, "0")}`, author: { kind: "agent", agent_id: "task-opening-agent" },
+    body: `Comment ${index + 1}`, created_at: now }));
+  const windowAt = (end, before) => ({
+    task, timeline: timeline.slice(end - 50, end), has_more: true, next_cursor: before,
+    timeline_incarnation: "opening-test", timeline_read_through: "tc-200",
+  });
+  window.__historyPages = { "before-151": windowAt(150, "before-101"), "before-101": windowAt(100, "before-051") };
+  await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Cached computer" }]);
+  await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, [project]);
+  await cache.writeCached({ deviceId, entityId: "", kind: "feed" }, { items: [], runs: [project] });
+  await tracker.writeTasksRecord(deviceId, projectId, { tasks: [task], columns: [] });
+  await tracker.writeTaskRecord(deviceId, projectId, taskId, windowAt(200, "before-151"));
+}
+
 async function startCachedShell(hash) {
   const { app, cache, contexts, feed, inboxShell, toolbar } = window.__layoutModules;
   app.App.devices = (await cache.readCached(cache.DEVICES_ADDRESS)).value;
@@ -119,6 +142,11 @@ async function acknowledgeTaskRead() {
     if (method === "tasks.get" && params.before === "older-opening-page") {
       window.__pageReads.push(params.before);
       return new Promise((resolve) => { window.__releaseOlder = () => resolve(window.__olderTaskPage); });
+    }
+    if (method === "tasks.get" && params.before && window.__historyPages) {
+      window.__pageReads.push(params.before);
+      const older = window.__historyPages[params.before];
+      return older ? Promise.resolve(older) : Promise.reject(new Error("Requested history before the read mark"));
     }
     if (method !== "tasks.read_through") return new Promise(() => {});
     window.__taskReads.push(params);
@@ -270,22 +298,22 @@ it.each([false, true])("opens on the cached unread boundary and handles earlier 
   });
 }, 30_000);
 
-it.each([true, false])("opens the appropriate review view on a phone (unread=%s)", async (unread) => {
+it.each([true, false])("opens Changes first on a phone and lands when Comments is selected (unread=%s)", async (unread) => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
+    await page.bringToFront();
     await page.evaluate(seedTask, { unread, review: reviewFixture.result.review });
-    if (unread) await observeTaskFrames(page);
+    await page.evaluate(acknowledgeTaskRead);
     await page.evaluate(startCachedShell, taskHash);
-    if (unread) {
-      await page.locator('[data-review-view="comments"][aria-pressed="true"]').waitFor();
-    } else {
-      await page.locator('[data-review-view="changes"][aria-pressed="true"]').waitFor();
-      expect(await page.locator("#comment-tc-30").isVisible()).toBe(false);
-      await observeTaskFrames(page);
-      await page.locator('button[data-review-view="comments"]').tap();
-    }
+    await page.locator('[data-review-view="changes"][aria-pressed="true"]').waitFor();
+    expect(await page.locator("#comment-tc-30").isVisible()).toBe(false);
+    await frames(page);
+    expect(await page.evaluate(() => window.__taskReads)).toEqual([]);
+    await observeTaskFrames(page);
+    await page.locator('button[data-review-view="comments"]').tap();
     expectLanding(await page.evaluate(() => window.__firstTaskFrame), unread);
+    if (unread) await page.waitForFunction(() => window.__taskReads.length > 0);
     await growImage(page, basePath, unread);
     expectLanding(await position(page), unread);
   }, { width: 390, height: 844, hasTouch: true });
@@ -426,6 +454,58 @@ it("opens a 40-comment task at the full body on its first visit", async () => {
   }, phone);
 }, 30_000);
 
+it("stores a viewport read mark on the first visit to a long unwatched task", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.bringToFront();
+    await page.evaluate(seedUnwatchedHistory);
+    await page.evaluate(acknowledgeTaskRead);
+    await page.evaluate(startCachedShell, taskHash);
+    await page.locator(row(151)).waitFor({ state: "attached" });
+    await frames(page);
+    expect((await readingPosition(page, 151)).top).toBe(0);
+    await page.locator(row(151)).evaluate((item) => {
+      const pane = document.querySelector("#task-pane");
+      const header = pane.querySelector(".task-page-head");
+      pane.scrollTop += item.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+    });
+    const cachedMark = () => page.evaluate(async () => {
+      const { tracker } = window.__layoutModules;
+      const record = await tracker.readTaskRecord("task-opening-device", "task-opening-project", "task-opening");
+      return record.task.read_through || null;
+    });
+    await page.waitForFunction(() => window.__taskReads.length > 0);
+    await expect.poll(cachedMark).toMatch(/^tc-/);
+    const mark = await cachedMark();
+    expect(Number(mark.slice(3))).toBeGreaterThanOrEqual(151);
+    expect(Number(mark.slice(3))).toBeLessThan(200);
+    expect(await page.evaluate(() => window.__pageReads)).toEqual([]);
+
+    await page.reload();
+    await loadShell(page, basePath);
+    await page.evaluate(startCachedShell, taskHash);
+    const next = Number(mark.slice(3)) + 1;
+    await page.waitForFunction((id) => document.querySelector(".task-unread-line")?.nextElementSibling?.id === id, `comment-tc-${next}`);
+    await frames(page);
+    expect(Math.abs((await readingPosition(page, next)).offset)).toBeLessThanOrEqual(8);
+  }, phone);
+}, 30_000);
+
+it("stops paging an unwatched revisit once the window contains its read mark", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedUnwatchedHistory, "tc-100");
+    await page.evaluate(acknowledgeTaskRead);
+    await page.evaluate(startCachedShell, taskHash);
+    await page.waitForFunction(() => document.querySelector(".task-unread-line")?.nextElementSibling?.id === "comment-tc-101");
+    await frames(page);
+    expect(Math.abs((await readingPosition(page, 101)).offset)).toBeLessThanOrEqual(8);
+    expect(await page.evaluate(() => window.__pageReads)).toEqual(["before-151", "before-101"]);
+  }, phone);
+}, 30_000);
+
 it("lands at comment 11 and only advances through comments shown above the floating bar", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await loadShell(page, basePath);
@@ -440,6 +520,8 @@ it("lands at comment 11 and only advances through comments shown above the float
       expect(Math.abs(offset)).toBeLessThanOrEqual(8);
       expect(dividerOffset).toBeGreaterThanOrEqual(-1);
       expect(next).toBe("comment-tc-11");
+      expect(await page.locator(".task-unread-line span").evaluate((label) =>
+        parseFloat(getComputedStyle(label).fontSize))).toBeGreaterThanOrEqual(11);
       await page.waitForFunction(() => window.__taskReads.length > 0);
       const lastRead = () => page.evaluate(() => +window.__taskReads.at(-1).event_id.slice(3));
       const firstRead = await lastRead();

@@ -5,12 +5,10 @@ import { esc } from "./text.js";
 import { hashFromRoute } from "./router.js";
 import { edgeResolutionLabel } from "./taskWaitingOnModel.js";
 
-export function dependencyRowsHtml(edges, place, removable = false) {
-  return edges.map((edge) => {
-    const href = hashFromRoute({ name: "trackerTask", ...place, taskId: edge.task_id });
-    const remove = removable ? `<button class="btn" type="button" data-waiting-remove="${esc(edge.task_id)}" aria-label="Remove Waiting on #${esc(edge.number)}">Remove</button>` : "";
-    return `<li class="task-dependency"><div><a href="${esc(href)}">#${esc(edge.number)} ${esc(edge.title)}</a><span class="task-dependency-resolution" data-resolved-by="${esc(edge.resolved_by || "")}">${esc(edgeResolutionLabel(edge))}</span></div>${remove}</li>`;
-  }).join("");
+export function dependencyRowHtml(edge, place, removable = false) {
+  const href = hashFromRoute({ name: "trackerTask", ...place, taskId: edge.task_id });
+  const remove = removable ? `<button class="btn" type="button" data-waiting-remove="${esc(edge.task_id)}" aria-label="Remove Waiting on #${esc(edge.number)}">Remove</button>` : "";
+  return `<li class="task-dependency"><div><a href="${esc(href)}">#${esc(edge.number)} ${esc(edge.title)}</a><span class="task-dependency-resolution" data-resolved-by="${esc(edge.resolved_by || "")}">${esc(edgeResolutionLabel(edge))}</span></div>${remove}</li>`;
 }
 
 export const blockerOptionsHtml = (choices) => '<option value="">Choose a task</option>' + choices.map((task) =>

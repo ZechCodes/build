@@ -39,16 +39,18 @@ import { createReadRetry } from "./transientRead.js";
 import { deviceSession, deviceWatch } from "./deviceReconnect.js";
 import { trailingRead } from "./trailingRead.js";
 import { onReaderReturns, readerIsHere } from "./readerPresence.js";
-import { columnsOf, labelsFromText } from "./trackerModel.js";
+import { columnsOf } from "./trackerModel.js";
 import { timelineRows } from "./trackerTimeline.js";
 import { taskLinkRows } from "./trackerLinks.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
-import { agentLabels, agentProviders, assigneeOptions, projectName, selectedOptionId, assignableAgents } from "./trackerAssignee.js";
+import { agentLabels, agentProviders, projectName, assignableAgents } from "./trackerAssignee.js";
 import {
   canComment,
   COMMENT_INPUT_ID,
   commentSendLabel,
   taskPageFrame,
+  taskHeadingHtml,
+  taskHeadWorkHtml,
   REVIEW_COMMENTS_FRAME,
   isReviewTask,
   taskMissingHtml,
@@ -75,7 +77,8 @@ import { admitTaskPageWatchDispatch, beginTaskWatchMutation, settleTaskWatchMuta
 import { summaryAddress } from "./taskSummaryCache.js";
 import { syncWatchButton, WATCH_BUTTON_SELECTOR } from "./watchToggle.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
-import { openAssigneePicker } from "./trackerAssigneePicker.js";
+import { createTaskHeader } from "./trackerTaskHeader.js";
+import { patchInnerHtml } from "./domPatch.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
 import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
@@ -87,11 +90,9 @@ import { createTaskBodyWrites } from "./taskBodyWrites.js";
 import { createTaskBodyEditor } from "./taskBodyEditor.js";
 import { readTaskChecklistSupport, taskChecklistSupportAddress } from "./taskChecklistSupport.js";
 import { createTaskReplyNavigation } from "./taskCommentReplies.js";
-import { mountTaskWaitingOn } from "./taskWaitingOnPage.js";
 import { createTaskSubtaskRegion } from "./taskSubtasksPage.js";
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
 import { mountTaskSubtaskAsks } from "./taskSubtaskAsks.js";
-import { readTaskWaitingOnSupport, taskWaitingOnSupportAddress } from "./taskWaitingOnSupport.js";
 import { mountMeasuredHeight } from "./measuredInset.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
@@ -225,7 +226,7 @@ export function focusTaskComment(host, commentId, { scroll = true } = {}) {
 }
 
 export function mountTaskPage(host, options) {
-  const archiveView = mountArchivedProjectView(host, options);
+  const archiveView = mountArchivedProjectView(host, { ...options, onArchiveChanged: () => paint() });
   options = { ...options, callRpc: archiveView.callRpc };
   wireReaderMotion(host);
   const replyNavigation = createTaskReplyNavigation(host, { reveal: readCommentAnchor });
@@ -243,7 +244,6 @@ export function mountTaskPage(host, options) {
   let anchorSelection = 0;
   let stopHeadMeasurement = () => {};
   let reviewPage = null;
-  let waitingEditor = null;
   let commentRecovery = null;
   let consumingCommentDraft = null;
   let checkingCommentOwnership = null;
@@ -267,14 +267,11 @@ export function mountTaskPage(host, options) {
     columns: [],
     draft: "",
     draftOperationId: null,
-    labelsDraft: "",
     busy: false,
     sending: false,
     loaded: false,
     disposed: false,
-    picker: null,
     checklistSupported: false,
-    waitingOnSupported: false,
     // The tray's entries are the VIEW's draft, not the DOM's: a bridge that
     // gains attachments stands up a new box, and an upload started before
     // that has to settle into the tray after it.
@@ -331,6 +328,19 @@ export function mountTaskPage(host, options) {
     busy: bodyWrites.busy,
     save: bodyWrites.save,
   });
+  const update = (field, whatFailed) => (value) =>
+    write("tasks.update", { task_id: state.taskId, [field]: value }, whatFailed);
+  const header = createTaskHeader({
+    scope: { ...secretFormScope, onEdgesChanged: () => void refresh() },
+    catalog: state.catalog, refreshCatalog: state.refreshCatalog,
+    actions: {
+      status: update("status", "Could not move this task"),
+      priority: update("priority", "Could not set the priority"),
+      labels: update("labels", "Could not set the labels"),
+      toggleState: () => toggleState(),
+      editBody: (opener) => { if (!archiveView.readOnly()) bodyEditor.open(opener); },
+    },
+  });
   const commentDraft = watchUiState(uiAddress({
     deviceId: state.deviceId,
     entityId: state.taskId,
@@ -368,7 +378,7 @@ export function mountTaskPage(host, options) {
     targetSelector: ".task-unread-line", edgeSelector: ".task-timeline", scrollEnd: timelineEnd,
   });
 
-  // The details rail can extend below the comments, especially on a phone.
+  // The review navigation can extend below the comments.
   function timelineEnd() {
     const column = host.querySelector(reviewTemplate ? ".task-review-comments" : ".task-page-main");
     const maximum = Math.max(0, host.scrollHeight - host.clientHeight);
@@ -471,7 +481,7 @@ export function mountTaskPage(host, options) {
    *  agent's state does, a draft write comes back through the cache on every
    *  pause in typing, and a part stood up again under the reader takes their
    *  caret, and the height of every picture in it, with it (#153). */
-  const held = { main: new Map(), body: new Map(), rail: new Map(), timeline: new Map(), comments: new Map() };
+  const held = { main: new Map(), body: new Map(), timeline: new Map(), comments: new Map() };
   /** Whether the host holds the task page's frame, or something else (the
    *  missing notice, or nothing yet). */
   let framed = false;
@@ -482,11 +492,7 @@ export function mountTaskPage(host, options) {
   let commentAnchorOpened = false;
   let openedAtTop = false;
 
-  /** Where the reader is typing when a part is about to be redrawn: which
-   *  field, and where the caret is in it. The rail is a part like any other,
-   *  and a push or a write's own repaint must not take the caret out of its
-   *  labels field — it comes back to the same place in the field the redraw
-   *  stood up. The comment box is never redrawn under the reader. */
+  // Checklist inputs can be replaced when the cached body changes.
   const fieldSnapshot = () => {
     const active = document.activeElement;
     if (active?.matches('.task-page-body input[data-task-index]') && host.contains(active)) {
@@ -534,8 +540,8 @@ export function mountTaskPage(host, options) {
     links: taskLinkRows(state.task, place(), state.feed()),
     watch: {}, // The held head button paints its current cached attributes in place.
     draft: state.draft,
-    labelsDraft: state.labelsDraft,
-    busy: state.busy,
+    readOnly: archiveView.readOnly(),
+    canEditBody: bodyEditor.canEdit() && !archiveView.readOnly(),
     sending: state.sending,
     hasFiles: state.files.length > 0,
   });
@@ -547,8 +553,7 @@ export function mountTaskPage(host, options) {
     framed = false;
     unframed = html;
     Object.values(held).forEach((parts) => parts.clear());
-    waitingEditor?.dispose();
-    waitingEditor = null;
+    header.dispose();
     host.innerHTML = html;
     stopHeadMeasurement();
     timelineOpening?.reset();
@@ -568,8 +573,7 @@ export function mountTaskPage(host, options) {
       reviewTemplate = true;
       return;
     }
-    waitingEditor?.dispose();
-    waitingEditor = null;
+    header.dispose();
     reviewTemplate = nextTemplate;
     framed = true;
     unframed = null;
@@ -627,9 +631,10 @@ export function mountTaskPage(host, options) {
     if (!state.task) return paintUnframed(state.loaded ? taskMissingHtml() : "");
     const pending = bodySecrets.pending();
     const shown = pending ? { ...state.task, body: pending.params.body } : state.task;
-    const parts = taskPageParts(shown, pageContext());
+    const context = pageContext();
+    const parts = taskPageParts(shown, context);
     const typing = fieldSnapshot();
-    const repaint = () => paintParts(parts, typing);
+    const repaint = () => paintParts(parts, typing, context);
     paintTimelineOpening(repaint, olderItemsPrepended);
     markRoutedComment();
     timelineNavigation.sync();
@@ -701,22 +706,17 @@ export function mountTaskPage(host, options) {
     return box.bottom > viewport.top && box.top < viewport.bottom;
   }
 
-  function paintParts(parts, typing) {
+  function paintParts(parts, typing, context) {
     frame();
     const main = host.querySelector(".task-page-main");
     const painted = new Set(patchParts(main, held.main, parts.main));
-    if (painted.has("head")) {
-      stopHeadMeasurement();
-      stopHeadMeasurement = mountMeasuredHeight(host.querySelector(".task-page-head"), host, "--task-page-head-height");
-    }
-    patchParts(host.querySelector(".task-rail"), held.rail, parts.rail).forEach((name) => painted.add(name));
+    syncHeader(main.querySelector(".task-page-head"), context, painted.has("head"));
     if (reviewTemplate) patchParts(host.querySelector('[data-review-task-composer]'), held.comments, parts.comments).forEach((name) => painted.add(name));
     patchBody(main, parts.body, painted);
     if (patchTimeline(parts.timeline, painted.has("timeline"))) painted.add("timeline");
     wire(painted);
     syncCommentBox();
     commentRecovery?.sync();
-    syncWaitingEditor();
     syncSubtasks();
     subtaskAsks.sync(state.task);
     restoreField(typing);
@@ -739,17 +739,18 @@ export function mountTaskPage(host, options) {
     subtasks.sync(region, state.task, region ? taskWorkReviewHtml(state.task, pageContext()) : "");
   }
 
-  function syncWaitingEditor() {
-    if (state.waitingOnSupported && !waitingEditor) {
-      waitingEditor = mountTaskWaitingOn(host.querySelector("[data-task-waiting-on]"), {
-        deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId,
-        call: (method, params) => state.callRpc(method, params),
-        // The mutation reply fences older reads, including its push's read.
-        // Ask the trailing reader for a detail begun after that cache write.
-        onEdgesChanged: () => void refresh(),
-      });
+  function syncHeader(head, context, mounted) {
+    if (mounted) {
+      stopHeadMeasurement();
+      stopHeadMeasurement = mountMeasuredHeight(head, host, "--task-page-head-height");
+      header.mount(head);
+      wireWatch();
     }
-    waitingEditor?.update(state.task);
+    const title = head.querySelector("[data-task-heading]");
+    title.classList.toggle("task-review-title", reviewTemplate);
+    patchInnerHtml(title, taskHeadingHtml(state.task, context));
+    patchInnerHtml(head.querySelector("[data-task-head-work]"), taskHeadWorkHtml(state.task, context));
+    header.sync(state.task, context);
   }
 
   /** The timeline's rows, patched inside the list the `timeline` part stood
@@ -822,10 +823,8 @@ export function mountTaskPage(host, options) {
     }
   }
 
-  /** Take one cached `tasks.get` record: the task, its timeline, and the labels the
-   *  rail's field opens on. A field the reader is mid-edit in is left alone —
-   *  a push must not retype what somebody is typing. */
-  function take(record, { keepDrafts = false, live = true } = {}) {
+  /** Take the cached task and its timeline together. */
+  function take(record, { live = true } = {}) {
     state.loaded = live;
     if (!record?.task) {
       state.task = null;
@@ -842,7 +841,6 @@ export function mountTaskPage(host, options) {
     // Read the mark while it still says where this visit began. The open
     // mark below advances it, but the held divider must not move with it.
     updateUnread();
-    if (!keepDrafts) state.labelsDraft = (record.task.labels || []).join(", ");
     paintWatch();
     markRead();
   }
@@ -923,17 +921,15 @@ export function mountTaskPage(host, options) {
   let columnsReadSerial = 0;
   async function paintFromCache() {
     const columnsSerial = ++columnsReadSerial;
-    const [cached, columns, at, checklistSupported, waitingOnSupported] = await Promise.all([
+    const [cached, columns, at, checklistSupported] = await Promise.all([
       readTaskRecord(state.deviceId, state.projectId, state.taskId),
       readProjectColumns(state.deviceId, state.projectId),
       taskRecordAt(state.deviceId, state.projectId, state.taskId),
       readTaskChecklistSupport(state.deviceId),
-      readTaskWaitingOnSupport(state.deviceId),
       subtasks.ready,
     ]);
     if (state.disposed) return;
     state.checklistSupported = checklistSupported;
-    state.waitingOnSupported = waitingOnSupported;
     if (columnsSerial === columnsReadSerial) state.columns = columnsOf(columns);
     if (!cached?.task || state.task) return;
     take(cached, { live: false });
@@ -975,18 +971,11 @@ export function mountTaskPage(host, options) {
     const cached = await readTaskRecord(state.deviceId, state.projectId, state.taskId);
     if (state.disposed || !cached) return;
     const previousFirst = state.rows[0]?.key;
-    take(cached, { keepDrafts: Boolean(state.task), live: true });
+    take(cached);
     void readContentHeader();
     reads.succeeded();
     paint({ olderItemsPrepended: Boolean(previousFirst) && state.rows.findIndex((row) => row.key === previousFirst) > 0 });
     void readRoutedComment();
-  });
-
-  const waitingOnSupportWatcher = subscribeCache(taskWaitingOnSupportAddress(state.deviceId), async () => {
-    const supported = await readTaskWaitingOnSupport(state.deviceId);
-    if (state.disposed) return;
-    state.waitingOnSupported = supported;
-    paint();
   });
 
   const checklistSupportWatcher = subscribeCache(taskChecklistSupportAddress(state.deviceId), async () => {
@@ -995,6 +984,7 @@ export function mountTaskPage(host, options) {
     state.checklistSupported = supported;
     syncChecklist();
     bodyEditor.sync();
+    paint();
   });
 
   // Review metadata has its own cache record. Repaint only the timeline rows
@@ -1148,7 +1138,7 @@ export function mountTaskPage(host, options) {
     const record = await readTaskRecord(owner.deviceId, owner.projectId, owner.taskId);
     if (state.disposed || !owner.accept() || !record) return false;
     const previousFirst = state.rows[0]?.key;
-    take(record, { keepDrafts: true });
+    take(record);
     paint({ olderItemsPrepended: Boolean(previousFirst) && state.rows.findIndex((row) => row.key === previousFirst) > 0 });
     return true;
   }
@@ -1228,26 +1218,21 @@ export function mountTaskPage(host, options) {
 
   // ---- the writes ----------------------------------------------------------
 
-  /** One field, one verb, one refresh. Everything the rail does goes through
-   *  here, so a refusal reads the same way whichever control caused it and
-   *  nothing is left half-painted. */
+  /** Publish the accepted task immediately. The trailing read fills in the
+   *  timeline and handles older acknowledgments without a task record. */
   async function write(method, params, whatFailed) {
-    if (state.busy) return;
+    if (state.busy || archiveView.readOnly()) return false;
     state.busy = true;
     paint();
     try {
-      if (method === "tasks.update") {
-        const owner = captureTaskAction(state);
-        await wrapTaskMutationCall(owner.deviceId, method, async () => {
-          await owner.callRpc(method, params);
-          if (!state.disposed && owner.accept()) await requestOwnedTaskRead(owner);
-        }, { projectId: owner.projectId, taskId: owner.taskId });
-      } else {
-        await state.callRpc(method, params);
-        await refresh();
-      }
+      const owner = captureTaskAction(state);
+      await wrapTaskMutationCall(owner.deviceId, method, () => dispatchTaskAction(owner, method, params),
+        { projectId: owner.projectId, taskId: owner.taskId });
+      if (!state.disposed && owner.accept()) void requestOwnedTaskRead(owner);
+      return true;
     } catch (error) {
       if (!state.disposed) notifyError(whatFailed, messageOf(error));
+      return false;
     } finally {
       state.busy = false;
       paint();
@@ -1422,42 +1407,6 @@ export function mountTaskPage(host, options) {
     void refresh();
   }
 
-  function openPicker() {
-    state.picker = openAssigneePicker({
-      task: state.task,
-      deviceId: state.deviceId,
-      projectId: state.projectId,
-      options: assigneeOptions(groups()),
-      current: selectedOptionId(state.task.assignee),
-      catalog: state.catalog(),
-      callRpc: state.callRpc,
-      onAssigned: () => void refresh(),
-    });
-    void state.refreshCatalog?.().then((catalog) => state.picker?.setCatalog(catalog));
-  }
-
-  // ---- wiring --------------------------------------------------------------
-
-  function wireRail() {
-    host.querySelector("[data-task-state]").onclick = toggleState;
-    host.querySelector("#task-status").onchange = (event) =>
-      write("tasks.update", { task_id: state.taskId, status: event.target.value }, "Could not move this task");
-    host.querySelector("#task-priority").onchange = (event) =>
-      write("tasks.update", { task_id: state.taskId, priority: event.target.value }, "Could not set the priority");
-    host.querySelector("[data-task-assign]").onclick = openPicker;
-    wireLabels();
-  }
-
-  function wireLabels() {
-    const field = host.querySelector("#task-labels");
-    field.oninput = () => { state.labelsDraft = field.value; };
-    field.onkeydown = (event) => {
-      if (event.key !== "Enter") return;
-      event.preventDefault();
-      void write("tasks.update", { task_id: state.taskId, labels: labelsFromText(field.value) }, "Could not set the labels");
-    };
-  }
-
   /// The comment box's tray, mounted with the box over the entries the view is
   /// holding — which is what lets an upload started before a new box was stood
   /// up settle into the tray after it.
@@ -1576,8 +1525,6 @@ export function mountTaskPage(host, options) {
 
   /** Wire what a paint stood up, and nothing it left alone. */
   function wire(painted) {
-    if (painted.has("head")) wireWatch();
-    if (painted.has("rail") || painted.has("state")) wireRail();
     if (painted.has("composer")) wireComposer();
     if (painted.has("review")) wireReview();
     if (painted.has("timeline")) wireReviewComments();
@@ -1624,15 +1571,12 @@ export function mountTaskPage(host, options) {
   function wireReview() {
     reviewPage?.dispose();
     reviewPage = mountTaskReviewPage(host.querySelector('[data-task-review]'), {
-      ...options, dedicated: reviewTemplate,
+      ...options, dedicated: reviewTemplate, taskHeaderOutside: reviewTemplate,
       reviewRoute: continuingReviewComments ? { ...options.reviewRoute, view: "comments" } : options.reviewRoute,
       feedbackHost: host.querySelector('[data-review-feedback-host]'), task: () => state.task, rows: () => [...state.anchorRows, ...state.rows], workspaces: projectWorkspaces, onTaskChanged: refresh,
       generationOf: () => deviceSession(state.deviceId),
       keepReadingPlace: paintReviewKeepingPlace,
     });
-    if (reviewTemplate) {
-      host.querySelector('[data-review-task-details]')?.append(host.querySelector('.task-rail'));
-    }
   }
 
   function paintReviewKeepingPlace(repaint) {
@@ -1726,7 +1670,7 @@ export function mountTaskPage(host, options) {
   return {
     /** The feed moved: the workspaces a link points at and the agents an
      *  assignee is named by may have. Nothing is re-read from the bridge. */
-    feedMoved() { state.picker?.setOptions?.(assigneeOptions(groups())); paint(); reviewPage?.feedMoved(); },
+    feedMoved() { paint(); reviewPage?.feedMoved(); },
     dispose() {
       archiveView.dispose();
       state.disposed = true;
@@ -1738,9 +1682,8 @@ export function mountTaskPage(host, options) {
       replyNavigation.dispose();
       bodyWrites.dispose();
       bodyEditor.dispose();
-      waitingEditor?.dispose();
+      header.dispose();
       subtaskAsks.dispose();
-      waitingOnSupportWatcher();
       subtasks.dispose();
       reviewPage?.dispose();
       commentDraft.dispose();
@@ -1768,7 +1711,6 @@ export function mountTaskPage(host, options) {
       unreadMarker.leave();
       timelineNavigation.dispose();
       attachmentBodies.dispose();
-      state.picker?.close?.();
     },
   };
 }

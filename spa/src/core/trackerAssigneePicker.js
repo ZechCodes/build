@@ -1,6 +1,6 @@
 // The assignee picker, as a modal.
 //
-// Opened from a list row, from a kanban card and from the task page's rail —
+// Opened from a list row, from a kanban card and from the task header —
 // one control, because "hand this to somebody" is one act wherever it is
 // reached from. The control itself is core/trackerAssigneeControl.js, shared
 // with the new-task form; this is the dialog around it: the note, the press,
@@ -25,6 +25,7 @@ import {
 import { fieldTraits } from "./fieldTraits.js";
 import { createTaskWaitingOnActions } from "./taskWaitingOnActions.js";
 import { randomToken } from "./idbRecords.js";
+import { patchInnerHtml } from "./domPatch.js";
 
 const PREFIX = "task-assign";
 
@@ -72,16 +73,24 @@ function prerequisiteCopy(state) {
 export function assigneePickerBodyHtml(state) {
   return `<h3>${esc(titleOf(state.task))}</h3>
     <p class="sub create-hint">${esc(state.task.title || "")}</p>
-    ${assigneeControlHtml(state.options, state.draft, { prefix: PREFIX, catalog: state.catalog, hint: prerequisiteHint(state) })}
-    ${prerequisiteCopy(state)}
+    <div>${assigneeControlHtml(state.options, state.draft, { prefix: PREFIX, catalog: state.catalog, hint: prerequisiteHint(state) })}</div>
+    <div>${prerequisiteCopy(state)}</div>
     <label class="create-label" for="${PREFIX}-note">Note <span class="sub">(delivered with the task, not stored on it)</span></label>
     <textarea id="${PREFIX}-note" rows="2" ${fieldTraits("prose")} placeholder="Anything the task itself does not say">${esc(state.note)}</textarea>
     <div class="warn create-error"${state.error ? "" : " hidden"}>${esc(state.error)}</div>
-    ${waitingHtml(state)}
+    <div>${waitingHtml(state)}</div>
     <div class="row create-row">
       <button class="btn" data-assign-cancel type="button"${state.busy ? " disabled" : ""}>Cancel</button>
       <button class="btn primary" data-assign-go type="button"${state.busy ? " disabled" : ""}>${esc(pressLabel(state))}</button>
     </div>`;
+}
+
+function anchorPicker(body, opener) {
+  if (!opener?.matches("[data-task-assign]")) return;
+  const box = opener.getBoundingClientRect();
+  body.parentElement.classList.add("task-assign-anchored");
+  body.style.setProperty("--task-assign-left", `${box.left}px`);
+  body.style.setProperty("--task-assign-top", `${box.bottom + 6}px`);
 }
 
 /**
@@ -93,7 +102,10 @@ export function assigneePickerBodyHtml(state) {
  * task AND the dispatch — because what was started is the half the caller most
  * needs to say something about.
  */
-export function openAssigneePicker({ task, options, current = "none", catalog = null, callRpc, onAssigned = null, note = "", deviceId = "", projectId = task.project_id }) {
+export function openAssigneePicker({
+  task, options, current = "none", catalog = null, callRpc, onAssigned = null,
+  note = "", deviceId = "", projectId = task.project_id, opener = null, onDismissed = null,
+}) {
   const actions = createTaskWaitingOnActions({ deviceId, projectId, taskId: task.id, call: callRpc });
   const state = {
     task,
@@ -110,14 +122,20 @@ export function openAssigneePicker({ task, options, current = "none", catalog = 
     dialogHtml: modalDialogHtml(assigneePickerBodyHtml(state), { className: "modal-create" }),
     scrimId: "task-assign-scrim",
     canDismiss: () => !state.busy,
+    trap: Boolean(opener),
+    restoreFocus: () => opener,
     onClose: () => {
       dismissed = true;
+      onDismissed?.();
     },
   });
   const { body, close } = modal;
+  anchorPicker(body, opener);
 
-  const paint = () => {
-    body.innerHTML = assigneePickerBodyHtml(state);
+  const paint = (keepControls = false) => {
+    const html = assigneePickerBodyHtml(state);
+    if (keepControls) patchInnerHtml(body, html);
+    else body.innerHTML = html;
     wire();
   };
 
@@ -173,11 +191,16 @@ export function openAssigneePicker({ task, options, current = "none", catalog = 
   wire();
   return {
     close,
+    setTask(task) {
+      if (dismissed || state.task === task) return;
+      state.task = task;
+      paint(true);
+    },
     setOptions(options) {
       if (dismissed || state.busy || JSON.stringify(state.options) === JSON.stringify(options)) return;
       state.draft = readAssigneeDraft(body, state.draft, PREFIX);
       state.options = options;
-      paint();
+      paint(true);
     },
     /** The catalog arrives after the dialog does on a cold device; the panel is
      *  repainted when it lands so an agent choice is offered rather than the
@@ -186,7 +209,7 @@ export function openAssigneePicker({ task, options, current = "none", catalog = 
       if (dismissed || state.catalog === catalog) return;
       state.catalog = catalog;
       state.draft = readAssigneeDraft(body, state.draft, PREFIX);
-      paint();
+      paint(true);
     },
   };
 }

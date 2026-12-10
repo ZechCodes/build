@@ -177,3 +177,26 @@ it("retains the dialog and label caret while cached task metadata updates", asyn
     expect(result).toEqual({ sameInput: true, sameDialog: true, focused: true, text: "access", selection: [1, 4], animations: [] });
   }, headerViewport(390));
 }, 30_000);
+
+it("keeps a focused status menu open when a repaint adjusts the task scroll position", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountTaskHeaderFixture(page, basePath);
+    const status = page.getByRole("button", { name: "Status: In progress" });
+    await status.press("ArrowDown");
+    const menu = page.locator(".task-meta [role=menu]:not([hidden])");
+    await menu.waitFor({ timeout: 3000 });
+    await menu.evaluate((element) => {
+      window.__taskHeader.statusMenu = element;
+      window.__taskHeader.statusChoice = document.activeElement;
+    });
+    await overwriteCachedTask(page, { status: "in_review", labels: ["ui", "also visible"] });
+    const statusAfter = page.getByRole("button", { name: "Status: In review" });
+    await statusAfter.waitFor({ timeout: 3000 });
+    await menu.evaluate((element) => {
+      element.closest(".task-page").parentElement.dispatchEvent(new Event("scroll"));
+    });
+    expect(await statusAfter.getAttribute("aria-expanded")).toBe("true");
+    expect(await menu.evaluate((element) => element === window.__taskHeader.statusMenu
+      && document.activeElement === window.__taskHeader.statusChoice)).toBe(true);
+  }, headerViewport(390));
+}, 30_000);

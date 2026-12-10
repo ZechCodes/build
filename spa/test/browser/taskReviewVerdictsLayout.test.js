@@ -161,6 +161,8 @@ it("keeps the phone verdict menu open and mounted through pointer presses and a 
     const bar = page.locator("[data-task-comment-bar]");
     const opener = bar.getByRole("button", { name: "More review actions" });
     const menu = page.getByRole("menu", { name: "More review actions" });
+    await opener.waitFor();
+    await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
     await opener.click();
     const bounds = await bar.boundingBox();
     const pane = await page.locator("#task-pane").boundingBox();
@@ -191,6 +193,13 @@ it("keeps the phone verdict menu open and mounted through pointer presses and a 
     await captureLayout(page, "task-floating-bar-390-review-menu.png");
 
     const choice = choices.first();
+    await opener.press("ArrowDown");
+    await page.waitForFunction(() => document.activeElement === window.__verdictChoice);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    expect(await opener.evaluate((node) => node === document.activeElement)).toBe(true);
+
+    await opener.click();
     const row = await choice.boundingBox();
     const point = { x: row.x + row.width / 2, y: row.y + row.height / 2 };
     await page.mouse.move(point.x, point.y);
@@ -203,10 +212,7 @@ it("keeps the phone verdict menu open and mounted through pointer presses and a 
     }
     await page.locator("#confirm-scrim [data-review-reject-reason]").waitFor();
     await page.locator("#confirm-scrim [data-confirm-cancel]").click();
-    await opener.press("ArrowDown");
-    await page.keyboard.press("Escape");
-    await menu.waitFor({ state: "hidden" });
-    expect(await opener.evaluate((node) => node === document.activeElement)).toBe(true);
+    await page.locator("#confirm-scrim").waitFor({ state: "detached" });
 
     await bar.getByRole("button", { name: "Approve" }).click();
     await page.locator("#confirm-scrim [data-confirm-ok]").click();

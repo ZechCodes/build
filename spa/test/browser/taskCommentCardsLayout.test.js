@@ -155,6 +155,32 @@ it.each([390, 1280])("uses the full task and review timeline width at %ipx", asy
   }, { width, height: 844 });
 }, 30_000);
 
+it("wraps a long author name in the desktop review rail beside its icon", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountThread(page, basePath);
+    await publishReview(page);
+    const name = "Morgan Chen from the Task Page Accessibility and Responsive Layout team";
+    await page.evaluate(async (name) => {
+      const { record, publish } = window.__cards;
+      record.task.identities[record.task.assignee.agent_id].name = name;
+      await publish();
+    }, name);
+    const link = page.locator(row("agent")).getByRole("link", { name, exact: true });
+    const { lines, icon } = await link.evaluate((link) => {
+      const range = document.createRange();
+      range.selectNodeContents(link.querySelector(".task-actor-name"));
+      const fragments = Array.from(range.getClientRects(), (line) => line.toJSON());
+      const lines = Array.from(new Map(fragments.map((box) => [box.top, box])).values());
+      return {
+        lines,
+        icon: link.closest(".task-entry-head").querySelector(".task-avatar").getBoundingClientRect().toJSON(),
+      };
+    });
+    expect(lines.length).toBeGreaterThan(1);
+    expect(Math.abs(midline(lines[0]) - midline(icon))).toBeLessThanOrEqual(2);
+  }, { width: 1280, height: 844 });
+}, 30_000);
+
 it("keeps cards mounted through submission, a push and a cache repaint", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountThread(page, basePath);

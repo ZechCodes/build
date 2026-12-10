@@ -373,8 +373,8 @@ it("keeps independent mounted comment anchors when another tab selects a differe
   const anchor = (id) => ({ ...answerFor({}, [comment({ id, body: `Earlier ${id}` })]),
     has_more: false, next_cursor: null, timeline_incarnation: "store-one" });
   call = vi.fn(async (method, params) => method === "tasks.get" ? params.timeline_anchor ? anchor(params.timeline_anchor) : held : {});
-  await mount({ commentId: "tc-old-one" });
-  await vi.waitFor(() => expect(host.querySelector("#comment-tc-old-one")).not.toBeNull());
+  await mount({ commentId: "tc-old-one" }, { waitForPaint: false });
+  await painted((root) => root.querySelector("#comment-tc-old-one.task-comment-target"), host);
   const otherFrame = document.createElement("iframe");
   document.body.append(otherFrame);
   const otherHost = otherFrame.contentDocument.createElement("div");
@@ -383,8 +383,7 @@ it("keeps independent mounted comment anchors when another tab selects a differe
   const other = mountTaskPage(otherHost, { deviceId: "dev-1", projectId: "proj-1", projectKey: PROJECT_KEY,
     taskId: "task-1", commentId: "tc-old-two", callRpc: call, feed: () => feed, catalog: () => ({ providers: [] }), navigate: vi.fn() });
   try {
-    await vi.waitFor(() => expect(otherHost.querySelector("#comment-tc-old-two")).not.toBeNull());
-    await flush();
+    await painted((root) => root.querySelector("#comment-tc-old-two.task-comment-target"), otherHost);
     expect(host.querySelector("#comment-tc-old-one")?.classList.contains("task-comment-target")).toBe(true);
     expect(otherHost.querySelector("#comment-tc-old-two")?.classList.contains("task-comment-target")).toBe(true);
   } finally {

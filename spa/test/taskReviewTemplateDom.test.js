@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import fixture from "../../fixtures/api/v1/tasks.review.get.json";
 import { columns, comment, task } from "./trackerWireFixture.js";
-import { called, holds, painted } from "./waits.js";
+import { announced, called, holds, painted } from "./waits.js";
 
 const delayed = vi.hoisted(() => ({ review: null, commits: null, commitReads: 0 }));
 vi.mock("../src/core/localCache.js", async (original) => {
@@ -165,7 +165,7 @@ describe("cached review task template", () => {
     detail.task.attachments = [{ filename: 'brief.txt', path: 'brief.txt', mime: 'text/plain', size: 4 }];
     await tasks.writeTaskRecord(scope.deviceId, scope.projectId, scope.taskId, detail);
     mount();
-    await vi.waitFor(() => expect(host.querySelector('[data-review-pending]')).toBeTruthy());
+    await painted((root) => root.querySelector("[data-review-pending]"), host);
     expect(host.querySelector('.task-review-description').textContent).toContain('The review brief stays available.');
     expect(host.querySelector('.task-review-description .task-page-attachments')).toBeTruthy();
     expect(host.querySelector('.task-review-comments [data-task-composer]')).toBeTruthy();
@@ -173,10 +173,14 @@ describe("cached review task template", () => {
     expect(host.querySelector('[data-review-reply]')).toBeTruthy();
     host.querySelector('[data-review-view="comments"]').click();
     host.querySelector('[data-review-reply]').click();
-    await vi.waitFor(() => {
-      expect(host.querySelector('.review-task-template').dataset.reviewView).toBe('changes');
-      expect(document.activeElement).toBe(host.querySelector('[data-review-inline-composer] textarea'));
-    });
+    await painted((root) => root.querySelector('.review-task-template[data-review-view="changes"]'), host);
+    const reply = () => host.querySelector("[data-review-inline-composer] textarea");
+    await announced((listener) => {
+      host.addEventListener("focusin", listener);
+      return () => host.removeEventListener("focusin", listener);
+    }, () => document.activeElement === reply());
+    expect(host.querySelector(".review-task-template").dataset.reviewView).toBe("changes");
+    expect(document.activeElement).toBe(reply());
   });
 
   it("ignores an earlier anchor lookup after a rail selection", async () => {

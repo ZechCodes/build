@@ -161,6 +161,12 @@ the bottom from elsewhere in the timeline and to the top from the bottom.
 Readers at the end follow new comments. Review tasks open Changes on phones
 and position the timeline when the reader first switches to Comments.
 
+The comment bar stays at the bottom of the reading column and lifts above the
+phone keyboard. Its single-line input grows with the draft and scrolls internally
+past 40% of the visible viewport. Attachments, send and timeline jump controls
+stay in the bar. When the review header offers verdicts, the bar mirrors its
+Approve action and puts the other verdicts in an upward-opening menu on phones.
+
 #### Task header and info
 
 A wrapping row directly below the title shows status, priority when set,

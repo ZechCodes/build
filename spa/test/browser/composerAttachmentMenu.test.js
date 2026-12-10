@@ -71,6 +71,9 @@ for (const surface of ["task comment", "new task", "agent thread"]) {
     await withLayoutPage(async ({ page, basePath }) => {
       await mountComposer(page, basePath, surface);
       const composer = page.locator("#composer-host .composer");
+      if (surface === "task comment") {
+        expect(await composer.evaluate((node) => !!node.closest("[data-task-comment-bar]"))).toBe(true);
+      }
       const field = composer.locator("textarea");
       const trigger = composer.locator(".composer-attach .caret");
       const menu = composer.locator(".composer-attach .splitmenu");
@@ -140,6 +143,6 @@ for (const surface of ["task comment", "new task", "agent thread"]) {
       await trigger.press("ArrowUp");
       await page.keyboard.press("Space");
       await checkChoice("secret", 2);
-    }, { width: 1440, height: 900, plugins: [deviceShim] });
+    }, { width: surface === "task comment" ? 390 : 1440, height: 900, plugins: [deviceShim] });
   }, 25_000);
 }

@@ -53,10 +53,11 @@ const mountTaskFixture = async (page, basePath, { width = "100vw", height = "100
     unread: "src/core/trackerUnread.js",
     marker: "src/core/unreadAnchor.js",
     pill: "src/core/newMessagesPill.js",
+    commentBar: "src/core/taskCommentBar.js",
   }, basePath);
   await page.evaluate((answer) => {
     const host = document.querySelector("#task-layout");
-    const { taskRender, timeline, unread, marker, pill } = window.__layoutModules;
+    const { taskRender, timeline, unread, marker, pill, commentBar } = window.__layoutModules;
     const rows = timeline.timelineRows(answer.timeline);
     const unreadFrom = marker.createUnreadMarker(() => {}, unread.taskUnreadRules)
       .update(unread.taskUnreadReading(rows, answer.task.read_through));
@@ -68,10 +69,14 @@ const mountTaskFixture = async (page, basePath, { width = "100vw", height = "100
       links: [], watch: null, draft: "", labelsDraft: "", busy: false,
       sending: false, attachable: false, hasFiles: false,
     });
-    const beforeHeight = host.scrollHeight;
-    window.__layoutPill = pill.mountNewMessagesPill(host, { targetSelector: ".task-unread-line" });
-    window.__layoutPill.sync();
-    window.__layoutHeights = { before: beforeHeight, after: host.scrollHeight };
+    const bar = host.querySelector("[data-task-comment-bar]");
+    const composer = commentBar.mountTaskCommentBar(host, bar, bar.querySelector("textarea"),
+      () => host.scrollHeight - host.clientHeight);
+    const navigation = pill.mountNewMessagesPill(host, { targetSelector: ".task-unread-line",
+      toolbar: () => bar.querySelector("[data-task-comment-navigation]") });
+    navigation.sync();
+    composer.sync();
+    window.__layoutPill = { dispose() { navigation.dispose(); composer.dispose(); } };
   }, fixture(readThrough));
 };
 
@@ -81,6 +86,7 @@ for (const { label, width, height } of [
 ]) {
   it(`shows the task unread line and pill, then jumps on ${label}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
+      page.setDefaultTimeout(5000);
       await mountTaskFixture(page, basePath, { shell: true, width: "100%", height: "100%" });
 
       await page.waitForSelector(".task-comment", { state: "visible" });
@@ -92,20 +98,16 @@ for (const { label, width, height } of [
       }));
       expect(beforeScroll).toEqual({ page: 0, shell: 0, shellOverflow: "clip" });
       expect(await page.locator(".task-comment").count()).toBe(24);
-      const overlay = await page.evaluate(() => {
-        const host = document.querySelector("#task-layout").getBoundingClientRect();
-        const pill = document.querySelector(".new-messages-pill").getBoundingClientRect();
-        const dock = document.querySelector(".new-messages-dock").getBoundingClientRect();
-        return {
-          heights: window.__layoutHeights, hostBottom: host.bottom,
-          pillBottom: pill.bottom, pillHeight: pill.height, dockHeight: dock.height,
-        };
+      const dock = await page.locator(".new-messages-pill").evaluate((pill) => {
+        const pane = document.querySelector("#task-layout").getBoundingClientRect();
+        const bar = pill.closest("[data-task-comment-bar]")?.getBoundingClientRect();
+        const button = pill.getBoundingClientRect();
+        return { inBar: Boolean(bar), barBottom: bar?.bottom, paneBottom: pane.bottom,
+          buttonTop: button.top, barTop: bar?.top };
       });
-      expect(overlay.heights.after).toBe(overlay.heights.before);
-      expect(overlay.dockHeight).toBe(0);
-      expect(overlay.pillHeight).toBeGreaterThanOrEqual(30);
-      expect(overlay.pillBottom).toBeLessThanOrEqual(overlay.hostBottom);
-      expect(overlay.pillBottom).toBeGreaterThan(overlay.hostBottom - 100);
+      expect(dock.inBar).toBe(true);
+      expect(dock.barBottom).toBeCloseTo(dock.paneBottom, 0);
+      expect(dock.buttonTop).toBeGreaterThanOrEqual(dock.barTop);
       await captureLayout(page, `task-unread-${label}-before.png`);
 
       await page.locator(".new-messages-pill").click();
@@ -116,8 +118,12 @@ for (const { label, width, height } of [
         if (!host || !firstUnread || !pill) return false;
         const bounds = host.getBoundingClientRect();
         const row = firstUnread.getBoundingClientRect();
-        return Math.abs(document.querySelector(".task-unread-line").getBoundingClientRect().top - bounds.top) < 40
-          && row.top >= bounds.top && row.top < bounds.bottom && !pill.getClientRects().length;
+        const offset = document.querySelector(".task-unread-line").getBoundingClientRect().top - bounds.top - host.clientTop;
+        const end = host.scrollHeight - host.clientHeight;
+        const target = Math.min(end, host.scrollTop + offset);
+        const bar = host.querySelector("[data-task-comment-bar]").getBoundingClientRect();
+        return Math.abs(host.scrollTop - target) <= 1
+          && row.top >= bounds.top && row.top < bar.top && !pill.getClientRects().length;
       });
       const after = await page.evaluate(() => {
         const host = document.querySelector("#task-layout");

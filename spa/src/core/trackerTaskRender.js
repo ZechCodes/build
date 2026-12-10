@@ -276,51 +276,41 @@ const commentParts = composerPartIds(COMMENT_INPUT_ID);
  * The send press is enabled by a draft OR by a tray with something in it: a
  * comment that is only a screenshot is a comment.
  */
-/// The paperclip, the hidden picker and the drop mask.
-export const commentAttachHtml = () => `<div class="composer-bar">
-      <div class="composer-actions">
-        <input type="file" id="${commentParts.file}" class="composer-file" multiple hidden>
-        <div class="composer-attach" id="${commentParts.attach}"></div>
-      </div>
-    </div>
-    <div class="composer-dropmask" aria-hidden="true"><span>Drop to attach</span></div>`;
-
 /// Whether the send press can be pressed. A comment that is only a screenshot
 /// is a comment, so a tray with something in it is as good as a draft.
 export const canComment = (draft, busy, hasFiles) => !busy && (Boolean(draft.trim()) || hasFiles);
 
-/// What the send press says.
 export const commentSendLabel = (busy) => (busy ? "sending…" : "Comment");
 
-const commentFieldHtml = (draft, busy) =>
-  `<textarea id="${COMMENT_INPUT_ID}" rows="3" ${fieldTraits("prose")} placeholder="Comment on this task"${busy ? " disabled" : ""}>${esc(draft)}</textarea>`;
-
-/// The tray the attached files sit in, above the box.
-export const commentTrayHtml = () => `<div class="composer-tray" id="${commentParts.tray}" hidden></div>`;
-
-/// The box in its frame. The frame is there on every bridge, so a greeting
-/// keeps the same textarea and tray as the page repaints under the reader (#153).
-const commentBoxHtml = (draft, busy) => `${commentTrayHtml()}
-    <div class="task-comment-field composer attachable task-comment-box">
-      ${commentFieldHtml(draft, busy)}
-      ${commentAttachHtml()}
-    </div>`;
-
-export const composerHtml = (draft, busy, hasFiles = false) => `<form class="task-composer" data-task-composer>
+const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-bar" data-task-comment-bar>
+  <div class="task-comment-bar-actions">
+    <div data-task-comment-navigation></div>
+    <div data-task-comment-review hidden>
+      <button class="btn primary" type="button">Approve</button><div class="task-comment-review-menu"></div>
+    </div>
+  </div>
+  <form class="task-composer" data-task-composer>
     <label class="sr-only" for="${COMMENT_INPUT_ID}">Comment on this task</label>
-    ${commentBoxHtml(draft, busy)}
+    <div class="composer-tray" id="${commentParts.tray}" hidden></div>
     ${taskSecretFormStatusHtml}
-    <div class="row task-composer-row">
+    <div class="task-comment-field composer attachable task-comment-box">
+      <textarea id="${COMMENT_INPUT_ID}" rows="1" ${fieldTraits("prose")} placeholder="Comment on this task"${busy ? " readonly" : ""}>${esc(draft)}</textarea>
+      <input type="file" id="${commentParts.file}" class="composer-file" multiple hidden>
+      <div class="composer-attach" id="${commentParts.attach}"></div>
       <button class="btn mini" type="button" data-task-comment-discard hidden>Discard</button>
       <button class="btn primary" type="submit"${canComment(draft, busy, hasFiles) ? "" : " disabled"}>${commentSendLabel(busy)}</button>
+      <div class="composer-dropmask" aria-hidden="true"><span>Drop to attach</span></div>
     </div>
-  </form>`;
+  </form>
+</div>`;
+
+export const TASK_COMMENT_BAR = taskCommentBarHtml("", false, false);
 
 export const TASK_PAGE_FRAME = '<div class="task-page"><div class="task-page-main"></div></div>';
 export const isReviewTask = (task, context = {}) => Boolean(task?.review_summary || task?.legacy_review || context.review);
 export const taskPageFrame = (review) => review
   ? '<div class="task-page review-task-template"><div class="task-page-main"></div></div>' : TASK_PAGE_FRAME;
-export const REVIEW_COMMENTS_FRAME = '<aside class="task-review-comments" aria-label="Review comments"><h2>Comments</h2><div data-review-feedback-host></div><ul class="task-timeline"></ul><div data-review-task-composer></div></aside>';
+export const REVIEW_COMMENTS_FRAME = '<aside class="task-review-comments" aria-label="Review comments"><h2>Comments</h2><div data-review-feedback-host></div><ul class="task-timeline"></ul></aside>';
 
 const TASK_BODY_PREVIEW = '<div data-task-body-preview></div>';
 const taskBodySection = (review, content) => review
@@ -362,7 +352,6 @@ function reviewPageParts(task, context) {
       ...taskBodyParts(task, context),
       { name: "attachments", html: taskAttachmentsHtml(task.attachments) },
     ],
-    comments: [{ name: "composer", html: composerHtml(context.draft, context.sending, context.hasFiles), key: "composer" }],
     timeline: timeline.rows,
   };
 }
@@ -383,11 +372,6 @@ export function taskPageParts(task, context) {
       ...subtaskParts(context),
       { name: "review", html: '<section data-task-review hidden></section>', key: "review" },
       { name: "timeline", html: timeline.frame },
-      {
-        name: "composer",
-        html: composerHtml(context.draft, context.sending, context.hasFiles),
-        key: "composer",
-      },
     ],
     body: taskBodyParts(task, context),
     timeline: timeline.rows,
@@ -396,16 +380,16 @@ export function taskPageParts(task, context) {
 
 /** The whole page, as one string. */
 export function taskPageHtml(task, context) {
+  const bar = taskCommentBarHtml(context.draft, context.sending, context.hasFiles);
   if (isReviewTask(task, context)) {
     const parts = reviewPageParts(task, context);
     const main = parts.main.map((part) => {
       if (part.name === "head") return taskHeadHtml(task, context);
       if (part.name === "body") return bodyRegion(true, parts.body).html;
       if (part.name !== "timeline") return part.html;
-      return part.html.replace("</ul>", `${parts.timeline.map((row) => row.html).join("")}</ul>`)
-        .replace('<div data-review-task-composer></div>', `<div data-review-task-composer>${parts.comments[0].html}</div>`);
+      return part.html.replace("</ul>", `${parts.timeline.map((row) => row.html).join("")}</ul>`);
     }).join("");
-    return `<div class="task-page review-task-template"><div class="task-page-main">${main}</div></div>`;
+    return `<div class="task-page review-task-template"><div class="task-page-main">${main}</div></div>${bar}`;
   }
   return `<div class="task-page">
     <div class="task-page-main">
@@ -415,9 +399,8 @@ export function taskPageHtml(task, context) {
       ${subtaskParts(context).map((part) => part.html).join("")}
       <section data-task-review hidden></section>
       ${timelineHtml(context.rows, { ...context, parent: task.parent })}
-      ${composerHtml(context.draft, context.sending, context.hasFiles)}
     </div>
-  </div>`;
+  </div>${bar}`;
 }
 
 /** A task this device cannot answer for yet — never opened here, or gone. */

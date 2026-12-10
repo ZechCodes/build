@@ -1379,13 +1379,12 @@ const ACTIVITY_RUN_DIGESTS_ATTRIBUTE = "data-activity-digests";
 const ACTIVITY_RUN_OPEN_KEYS_ATTRIBUTE = "data-activity-open-keys";
 const ACTIVITY_TOGGLE = ".thread-activity-group-toggle";
 
-/// The run a press landed on, or nothing at all: a folded run's head is the
-/// only thing in a timeline that opens one, and opening one is the pane's to
-/// do — it can mean fetching what the run holds.
-export function pressedActivityRunKey(target) {
-  const toggle = target?.closest?.(ACTIVITY_TOGGLE);
-  const run = toggle?.closest(`[${ACTIVITY_RUN_ATTRIBUTE}]`);
-  return run && run.hasAttribute(ACTIVITY_RUN_ATTRIBUTE) ? run.getAttribute(ACTIVITY_RUN_ATTRIBUTE) : null;
+/// Any press on the head opens its run. The button holds focus while the pane
+/// paints the new state and fetches any rows missing from the cache.
+export function pressedActivityRun(target) {
+  const head = target?.closest?.(".thread-activity-group-head");
+  const run = head?.closest(`[${ACTIVITY_RUN_ATTRIBUTE}]`);
+  return run ? { key: run.getAttribute(ACTIVITY_RUN_ATTRIBUTE), toggle: head.querySelector(ACTIVITY_TOGGLE) } : null;
 }
 
 const runSpanAttribute = (run, name) => Number(run.getAttribute(name) ?? NaN);

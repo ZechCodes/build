@@ -8,7 +8,7 @@
 // can show five rows below its head.
 
 import { describe, expect, it } from "vitest";
-import { activityRunDrawn, cutRunKeyAt, pressedActivityRunKey, revealThreadSequence, timelineEntries } from "../src/core/thread.js";
+import { activityRunDrawn, cutRunKeyAt, pressedActivityRun, revealThreadSequence, timelineEntries } from "../src/core/thread.js";
 
 const toolCall = (sequence, summary, extra = {}) => ({
   type: "event",
@@ -136,12 +136,14 @@ describe("finding a run in the document", () => {
   it("answers the run a press landed on, and nothing for a press beside one", () => {
     const timeline = drawn(build([spawningCall, subagentCall, message(10, "done"), toolCall(11, "Read b.js")]));
 
-    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-group-toggle"))).toBe("7");
-    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-group-head .thread-activity-preview"))).toBe("7");
-    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-group-head time"))).toBe("7");
-    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-run-preview .thread-activity-preview"))).toBe(null);
-    expect(pressedActivityRunKey(timeline)).toBe(null);
-    expect(pressedActivityRunKey(null)).toBe(null);
+    const head = timeline.querySelector(".thread-activity-group-head");
+    const toggle = head.querySelector("button");
+    for (const target of [head, toggle, head.querySelector(".thread-activity-preview"), head.querySelector("time")]) {
+      expect(pressedActivityRun(target)).toEqual({ key: "7", toggle });
+    }
+    expect(pressedActivityRun(timeline.querySelector(".thread-activity-run-preview .thread-activity-preview"))).toBe(null);
+    expect(pressedActivityRun(timeline)).toBe(null);
+    expect(pressedActivityRun(null)).toBe(null);
   });
 
   it("answers the entry a held call is drawn in, including one folded under another call", () => {

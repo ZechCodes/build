@@ -145,7 +145,7 @@ import {
   readThroughSequence,
   firstSequenceInView,
   refreshThreadTimes,
-  pressedActivityRunKey,
+  pressedActivityRun,
   revealThreadSequence,
   threadOfferState,
   timelineEntries,
@@ -3556,12 +3556,7 @@ function mountRailOnContext(host, context, swap) {
       throw error;
     }), controller.threadState);
     // Delegated, because the row a press lands on is redrawn under it: the
-    // scroller outlives every repaint, and the run names itself on the head.
-    //
-    // The default is cancelled so the browser never toggles the `<details>`
-    // itself. It would do so AFTER this handler, undoing whatever the repaint
-    // wrote, and a run that opens onto rows it has to fetch cannot be a fold
-    // two writers share.
+    // scroller outlives every repaint, and the heading identifies its run.
     body.onclick = (event) => {
       const retry = event.target.closest?.("[data-activity-retry]");
       if (retry) {
@@ -3574,11 +3569,11 @@ function mountRailOnContext(host, context, swap) {
         showEarlierEntries();
         return;
       }
-      const toggle = event.target.closest?.(".thread-activity-group-toggle");
-      const runKey = pressedActivityRunKey(toggle);
-      if (!runKey) return;
+      const run = pressedActivityRun(event.target);
+      if (!run) return;
+      const { key, toggle } = run;
       toggle.focus({ preventScroll: true });
-      pressActivityRun(runKey);
+      pressActivityRun(key);
     };
   };
 

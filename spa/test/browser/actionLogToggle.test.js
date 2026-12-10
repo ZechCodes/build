@@ -118,11 +118,12 @@ it.each(viewports)("keeps the action log inline and stable at $width px", async 
     await captureLayout(page, `action-log-${viewport.width}-collapsed.png`);
     await toggle.hover();
     expect(await toggle.evaluate((button) => getComputedStyle(button).textDecorationLine)).toBe("underline");
+    await page.mouse.move(0, 0);
     // A dispatched click has no pointer default to focus the button for us.
     expect(await toggle.evaluate((button) => document.activeElement === button)).toBe(false);
     await toggle.dispatchEvent("click");
     await full.first().waitFor();
-    await page.mouse.move(0, 0);
+    expect(await toggle.evaluate((button) => document.activeElement === button)).toBe(true);
     await captureLayout(page, `action-log-${viewport.width}-expanded.png`);
 
     expect(label).toBe(`See ${await full.count()} recent actions`);

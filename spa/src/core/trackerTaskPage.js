@@ -1226,9 +1226,10 @@ export function mountTaskPage(host, options) {
     paint();
     try {
       const owner = captureTaskAction(state);
-      await wrapTaskMutationCall(owner.deviceId, method, () => dispatchTaskAction(owner, method, params),
-        { projectId: owner.projectId, taskId: owner.taskId });
-      if (!state.disposed && owner.accept()) void requestOwnedTaskRead(owner);
+      await wrapTaskMutationCall(owner.deviceId, method, async () => {
+        await dispatchTaskAction(owner, method, params);
+        if (!state.disposed && owner.accept()) await requestOwnedTaskRead(owner);
+      }, { projectId: owner.projectId, taskId: owner.taskId });
       return true;
     } catch (error) {
       if (!state.disposed) notifyError(whatFailed, messageOf(error));

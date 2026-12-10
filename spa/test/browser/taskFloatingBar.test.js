@@ -87,10 +87,8 @@ function measure(page) {
 }
 
 async function parkAtTail(page) {
-  await page.evaluate(() => {
-    const pane = document.querySelector("#task-pane");
-    pane.scrollTop = pane.scrollHeight;
-  });
+  await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
+  await page.getByRole("button", { name: "Jump to bottom" }).click();
   await page.getByRole("button", { name: "Jump to top" }).waitFor();
 }
 

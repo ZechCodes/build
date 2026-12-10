@@ -61,7 +61,7 @@ export const INPUT_SOURCES = {
 // but never counted as visible form fields in browser geometry assertions.
 export const INPUT_NONVISUAL_SOURCES = {
   "core/composer.js": "aria-hidden, offscreen readonly textarea mirrors the live composer for autoGrow",
-  "core/connectionDiagnosticsPanel.js": "temporary transparent readonly textarea used only for clipboard fallback",
+  "core/clipboard.js": "temporary transparent readonly textarea used only for clipboard fallback",
 };
 
 // Mixed modules remain in INPUT_SOURCES; these controls keep native semantics

@@ -12,7 +12,7 @@
 // show` wants.
 
 import { esc } from "./text.js";
-import { copyText } from "./connectionDiagnosticsPanel.js";
+import { copyText } from "./clipboard.js";
 
 /// How much of a sha a person reads. Git's own abbreviation, and enough to name
 /// one build among the handful anybody is ever choosing between.
@@ -55,10 +55,8 @@ export function buildVersionLineHtml(version) {
  * form is for reading and the whole one is for pasting somewhere that has to
  * resolve it.
  *
- * The clipboard route is the Diagnostics panel's `copyText`, so this line and
- * the dump above it behave the same on a browser that refuses
- * `navigator.clipboard`: there is one answer to "how does this app copy
- * things", and a phone over plain http is exactly where both are read.
+ * The shared clipboard helper handles browsers that refuse
+ * `navigator.clipboard`.
  */
 export function mountBuildVersionLine(host, { version, clipboard = globalThis.navigator?.clipboard } = {}) {
   const button = host?.querySelector?.("#buildversioncopy");

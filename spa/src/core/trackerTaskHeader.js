@@ -9,7 +9,7 @@ import { openTaskInfo, taskAssigneeName, taskStateActionLabel } from "./trackerT
 import { openAssigneePicker } from "./trackerAssigneePicker.js";
 import { assigneeOptions, selectedOptionId } from "./trackerAssignee.js";
 import { hashFromRoute } from "./router.js";
-import { copyText } from "./connectionDiagnosticsPanel.js";
+import { copyText } from "./clipboard.js";
 import { notifyError, notifySuccess } from "./notify.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 import { ICON_ELLIPSIS, ICON_USER } from "./icons.js";

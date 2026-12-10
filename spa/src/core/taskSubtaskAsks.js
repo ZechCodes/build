@@ -10,7 +10,7 @@
 // that does not list sub-tasks (the cached greeting) shows nothing.
 //
 // Self-contained: the page hands it its host and each task it paints; this
-// fills the rail's `[data-task-subtask-asks]` slot and nothing else.
+// fills the header's `[data-task-subtask-asks]` slot.
 
 import { readCached, subscribeCache } from "./localCache.js";
 import { patchInnerHtml } from "./domPatch.js";

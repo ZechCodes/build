@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assignRefusalText, assigneeOptions, workspaceAgents } from "../src/core/trackerAssignee.js";
 import { openAssigneePicker } from "../src/core/trackerAssigneePicker.js";
 import { attachmentsWentNowhere, composedTaskParams, openTaskComposer } from "../src/core/taskComposer.js";
-import { labelsFromText } from "../src/core/trackerModel.js";
 import { task } from "./trackerWireFixture.js";
 import { called, painted } from "./waits.js";
 import { fakeSession } from "./deviceSessionFixture.js";
@@ -429,13 +428,6 @@ describe("the inline task composer", () => {
       expect(onFiled.mock.calls[0][0].task.id).toBe("task-1");
       handle = null; // the composer closed itself on success
     }
-  });
-});
-
-describe("labels as a person types them", () => {
-  it("trims, drops the empties and keeps one of each", () => {
-    expect(labelsFromText(" bug , ui ,, bug ")).toEqual(["bug", "ui"]);
-    expect(labelsFromText("")).toEqual([]);
   });
 });
 

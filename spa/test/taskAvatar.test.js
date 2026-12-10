@@ -105,15 +105,15 @@ describe("the comment card", () => {
     return host;
   };
 
-  it("carries the picture where the letter was — same place, same size", () => {
+  it("shows the harness icon immediately before the author's name", () => {
     const [first] = [...page().querySelectorAll(".task-comment")];
-    const mark = first.firstElementChild;
-    expect(mark.classList.contains("task-avatar")).toBe(true);
+    const mark = first.querySelector(".task-entry-head .task-avatar");
+    expect(mark.nextElementSibling.querySelector(".task-actor-name").textContent).toBe("tasks-spa · Agent 1");
     expect(mark.querySelector(".rail-harness-icon")).not.toBeNull();
   });
 
   it("draws each author its own", () => {
-    const marks = [...page().querySelectorAll(".task-comment > .task-avatar")];
+    const marks = [...page().querySelectorAll(".task-entry-head .task-avatar")];
     expect(marks).toHaveLength(2);
     expect(marks[0].innerHTML).not.toBe(marks[1].innerHTML);
   });

@@ -95,7 +95,7 @@ for (const mode of modes) {
       const mentioned = await commentGeometry(page, LONG);
       expectPinned(mentioned);
       expect(mentioned.header.left, "sticky header preserves the entire mention accent border").toBeGreaterThanOrEqual(mentioned.card.left + mentioned.cardBorderLeft);
-      expect(mentioned.actor.left, "mentioned header identity lines up with the comment body").toBeCloseTo(mentioned.body.left, 1);
+      expect(mentioned.author.left, "mentioned header identity lines up with the comment body").toBeCloseTo(mentioned.body.left, 1);
       expect(errors).toEqual([]);
       await page.evaluate(() => window.__stickyPage.dispose());
     }, mode);

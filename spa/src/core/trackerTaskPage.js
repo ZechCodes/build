@@ -97,7 +97,6 @@ import { readTaskChecklistSupport, taskChecklistSupportAddress } from "./taskChe
 import { createTaskReplyNavigation } from "./taskCommentReplies.js";
 import { createTaskSubtaskRegion } from "./taskSubtasksPage.js";
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
-import { mountTaskSubtaskAsks } from "./taskSubtaskAsks.js";
 import { mountMeasuredHeight } from "./measuredInset.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
@@ -284,9 +283,6 @@ export function mountTaskPage(host, options) {
     files: [],
   };
   const referenceLookups = mountTaskReferenceLookups(host, { deviceId: state.deviceId, projectId: state.projectId });
-  const subtaskAsks = mountTaskSubtaskAsks(host, {
-    deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId, callRpc: state.callRpc,
-  });
   let attemptedFullRefresh = null;
   let admittingRepairRead = null;
   let metadataRefreshing = false;
@@ -346,6 +342,7 @@ export function mountTaskPage(host, options) {
       priority: update("priority", "Could not set the priority"),
       labels: (label, present) => write({ field: "labels", label, present }, "Could not set the labels"),
       toggleState: () => toggleState(),
+      subtasks: subtasks.open,
       editBody: (opener) => { if (!archiveView.readOnly()) bodyEditor.open(opener); },
     },
   });
@@ -733,8 +730,7 @@ export function mountTaskPage(host, options) {
     syncCommentBox();
     commentRecovery?.sync();
     syncCommentBar();
-    syncSubtasks();
-    subtaskAsks.sync(state.task);
+    syncSubtasks(context);
     restoreField(typing);
   }
 
@@ -750,11 +746,14 @@ export function mountTaskPage(host, options) {
       state.rows.some(isComment) || state.anchorRows.some(isComment));
   }
 
-  /** The Sub-tasks section (#1228): kept, and told the cached detail and the
-   *  reviews row the head no longer draws once it is offered. */
-  function syncSubtasks() {
-    const region = host.querySelector("[data-task-subtasks]");
-    subtasks.sync(region, state.task, region ? taskWorkReviewHtml(state.task, pageContext()) : "");
+  function syncSubtasks(context) {
+    const selector = reviewTemplate ? "[data-review-subtask-asks]" : "[data-task-subtasks]";
+    const region = host.querySelector(selector);
+    subtasks.sync(region, state.task, {
+      asksOnly: reviewTemplate,
+      reviewsHtml: region ? taskWorkReviewHtml(state.task, context) : "",
+      readOnly: context.readOnly,
+    });
   }
 
   function syncHeader(head, context, mounted) {
@@ -1723,7 +1722,6 @@ export function mountTaskPage(host, options) {
       bodyEditor.dispose();
       bodyDisclosure.dispose();
       header.dispose();
-      subtaskAsks.dispose();
       subtasks.dispose();
       reviewPage?.dispose();
       commentDraft.dispose();

@@ -633,6 +633,13 @@ and `Tasks Spec.md` for what it lands.
     Unread activity appears on the corresponding task's link in Needs you.
     Other Dashboard tabs keep the selected-family total.
 
+- **Task page redesign (#1433):** A compact strip shows progress and up to
+  three asking children. Show all opens the Sub-tasks sheet, with Open, Done
+  and Later filters, review links and the existing sub-task actions. Tasks
+  without children can open the sheet through More task actions. Work task
+  headers show their linked reviews or workspace review request. The strip
+  and sheet share the same cached child rows and ask context.
+
 ### S8 — Bridge: one-time triage of open parentless tasks
 
 - **Scope:** 3.8.3, as a once-only store maintenance step at boot recorded

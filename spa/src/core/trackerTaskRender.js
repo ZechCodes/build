@@ -24,7 +24,7 @@ import { taskMetaHtml } from "./trackerTaskHeader.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 
 /** Whether the cached greeting says this bridge has sub-tasks (#1228): the
- *  section, the breadcrumb, and the reviews row moving into the section. */
+ *  strip and the parent breadcrumb. */
 export const hasSubtasks = (context = {}) => context.subtaskSupport?.subtasks === true;
 
 export const taskHeadingHtml = (task, context) => {
@@ -42,15 +42,14 @@ export const taskHeadingHtml = (task, context) => {
 };
 
 export const taskHeadWorkHtml = (task, context) =>
-  hasSubtasks(context) || isReviewTask(task, context) ? "" : taskWorkReviewHtml(task, context);
+  isReviewTask(task, context) ? "" : taskWorkReviewHtml(task, context);
 
-const subtaskAsksRegion = '<div data-task-subtask-asks hidden></div>';
 export const taskHeadHtml = (task, context = {}, live = false) => `<header class="task-page-head">
   <div data-task-heading${isReviewTask(task, context) ? ' class="task-review-title"' : ""}>${taskHeadingHtml(task, context)}</div>
   ${taskMetaHtml(task, context, live)}
   <div data-task-header-links>${live ? "" : taskHeaderLinksHtml(task, context)}</div>
-  ${subtaskAsksRegion}
   <div data-task-head-work>${taskHeadWorkHtml(task, context)}</div>
+  <div class="task-subtasks-host" data-review-subtask-asks hidden></div>
 </header>`;
 
 const headPart = (task, context) => ({ name: "head", html: taskHeadHtml(task, context, true), key: "head" });
@@ -358,7 +357,7 @@ function reviewPageParts(task, context) {
 
 /** Where the page's Sub-tasks section mounts (core/taskSubtasksPage.js):
  *  kept, and filled in place. */
-export const SUBTASKS_REGION = '<div class="task-subtasks-host" data-task-subtasks></div>';
+export const SUBTASKS_REGION = '<div class="task-subtasks-host" data-task-subtasks hidden></div>';
 const subtaskParts = (context) => (hasSubtasks(context) ? [{ name: "subtasks", html: SUBTASKS_REGION, key: "subtasks" }] : []);
 
 export function taskPageParts(task, context) {

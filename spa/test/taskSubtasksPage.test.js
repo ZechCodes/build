@@ -41,8 +41,11 @@ let host, section, cache, trackerCache, mountTaskSubtasks, call;
 const flush = async () => {
   for (let i = 0; i < 30; i++) await new Promise((done) => setTimeout(done, 0));
 };
-const ids = (selector) => [...host.querySelectorAll(`${selector} [data-subtask-row]`)].map((row) => row.dataset.subtaskRow);
-const press = (childId, action) => host.querySelector(`[data-subtask-id="${childId}"][data-subtask-place="${action}"]`).click();
+const dialog = () => document.querySelector('[role="dialog"]');
+const showAll = () => host.querySelector("[data-subtasks-show]");
+const choose = (filter) => dialog().querySelector(`[data-subtasks-filter="${filter}"]`).click();
+const ids = () => [...dialog().querySelectorAll("[data-subtask-row]")].map((row) => row.dataset.subtaskRow);
+const press = (childId, action) => dialog().querySelector(`[data-subtask-id="${childId}"][data-subtask-place="${action}"]`).click();
 const scoped = async () => (await cache.readCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", childParams)))?.value?.tasks;
 const whole = async () => (await cache.readCached(trackerCache.tasksAddress("dev-1", "proj-1")))?.value?.tasks;
 const rowOf = (rows, id) => rows.find((row) => row.id === id);
@@ -60,11 +63,12 @@ async function seed({ support = true, scopedChildren = [childDone, childOpen, ch
   }
 }
 
-async function mount() {
+async function mount({ open = true, detail = parent } = {}) {
   section = mountTaskSubtasks(host, { deviceId: "dev-1", projectId: "proj-1", taskId: "p-1", call });
   await section.ready;
-  section.update(parent, { reviewsHtml: '<a class="task-work-review-chip">Review #5 · Open</a>' });
+  section.update(detail, { reviewsHtml: '<a class="task-work-review-chip">Review #5 · Open</a>' });
   await flush();
+  if (open) showAll().click();
 }
 
 beforeEach(async () => {
@@ -83,23 +87,47 @@ beforeEach(async () => {
 afterEach(() => section?.dispose());
 
 describe("a cold paint", () => {
-  it("draws required, later collapsed and reviews from the cache alone", async () => {
+  it("draws one progress line and opens the full list on Open", async () => {
     await seed();
-    await mount();
+    await mount({ open: false });
     expect(host.hidden).toBe(false);
-    expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3", "c-6"]);
-    expect(ids("[data-subtasks-later-list]")).toEqual(["c-4"]);
-    expect(host.querySelector("[data-subtasks-later]").open).toBe(false);
-    expect(host.querySelector("[data-subtasks-later-count]").textContent).toBe("(1)");
-    expect(host.querySelector("[data-subtasks-reviews]").textContent).toContain("Review #5");
+    expect(host.querySelectorAll("[data-subtask-row], [data-subtask-ask]")).toHaveLength(0);
     expect(host.querySelector(".task-progress-count").textContent).toBe("1/3");
+    expect(dialog()).toBeNull();
+    showAll().click();
+    expect(dialog().getAttribute("aria-modal")).toBe("true");
+    expect(dialog().querySelector('[aria-selected="true"]').textContent.trim()).toBe("Open 2");
+    expect(ids()).toEqual(["c-3", "c-6"]);
+    choose("done");
+    expect(ids()).toEqual(["c-2"]);
+    choose("later");
+    expect(ids()).toEqual(["c-4"]);
+    expect(dialog().querySelector("[data-subtasks-reviews]").textContent).toContain("Review #5");
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("counts a closed child in both progress and the Done tab", async () => {
+    const closed = { ...labelledOnly, state: "closed" };
+    await seed({ scopedChildren: [childDone, childOpen, closed] });
+    await mount();
+    expect(host.querySelector(".task-progress-count").textContent).toBe("2/3");
+    choose("done");
+    expect(dialog().querySelector('[aria-selected="true"]').textContent.trim()).toBe("Done 2");
+    expect(ids()).toEqual(["c-2", "c-6"]);
+  });
+
+  it("counts closed children in later-only progress", async () => {
+    await seed({ scopedChildren: [{ ...childLater, state: "closed" }] });
+    await mount();
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1/1");
+    choose("later");
+    expect(ids()).toEqual(["c-4"]);
   });
 
   it("reads the project's whole cached list before the parent's scoped list lands", async () => {
     await seed({ scopedChildren: null });
     await mount();
-    expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3", "c-6"]);
+    expect(ids()).toEqual(["c-3", "c-6"]);
     expect(wire.register).toHaveBeenCalledWith(expect.objectContaining({ queryParams: childParams }));
   });
 
@@ -108,7 +136,7 @@ describe("a cold paint", () => {
     await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
       trackerCache.tasksRecord([parent, childDone, childLater, loose], columns(), 100));
     await mount();
-    expect(ids("[data-subtasks-required]")).toEqual(["c-2"]);
+    expect(ids()).toEqual([]);
     expect(host.querySelector(".task-progress-count").textContent).toBe("1/3");
   });
 
@@ -119,23 +147,37 @@ describe("a cold paint", () => {
     await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
       trackerCache.tasksRecord([parent, childDone, childOpen, childLater, loose], columns(), 100));
     await mount();
-    expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3"]);
+    expect(ids()).toEqual(["c-3"]);
     expect(host.querySelector(".task-progress-count").textContent).toBe("1/2");
   });
 
-  it("says so when a parent has none yet", async () => {
-    await seed({ scopedChildren: [] });
-    await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"), trackerCache.tasksRecord([parent], columns(), 100));
+  it("shows a progress line when the only sub-tasks are for later", async () => {
+    await seed({ scopedChildren: [childLater] });
     await mount();
-    expect(host.querySelector("[data-subtasks-empty]").hidden).toBe(false);
-    expect(host.querySelector("[data-subtasks-later]").hidden).toBe(true);
+    expect(host.querySelector("[data-subtasks-strip]").hidden).toBe(false);
+    expect(host.querySelector(".task-progress-count").textContent).toBe("0/1");
+    expect(ids()).toEqual([]);
+    choose("later");
+    expect(ids()).toEqual(["c-4"]);
   });
+
+  it("hides the strip with no children and can open the sheet from the header action", async () => {
+    await seed({ scopedChildren: [] });
+    await mount({ open: false, detail: { ...parent, subtasks: {} } });
+    expect(host.querySelector("[data-subtasks-strip]").hidden).toBe(true);
+    const opener = document.createElement("button");
+    document.body.append(opener);
+    section.open(opener);
+    expect(dialog().querySelector("[data-subtasks-empty]").hidden).toBe(false);
+    expect(dialog().querySelector("[data-subtask-add]")).not.toBeNull();
+  });
+
 });
 
 describe("an older bridge", () => {
   it("hides the section and its controls, and asks for no scope", async () => {
     await seed({ support: false });
-    await mount();
+    await mount({ open: false });
     expect(host.hidden).toBe(true);
     expect(wire.register).not.toHaveBeenCalled();
   });
@@ -145,31 +187,36 @@ describe("placing a child", () => {
   it("marks it later in the cache before the bridge answers", async () => {
     await seed();
     await mount();
-    const field = host.querySelector("[data-subtask-title]");
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog().querySelector("[data-subtasks-close]")));
+    const field = dialog().querySelector("[data-subtask-title]");
     field.value = "half typed";
     field.focus();
     const sent = called(call);
     press("c-3", "later");
     // The row moves before the call goes out (optimistic): wait for both.
-    await Promise.all([sent, painted(() => ids("[data-subtasks-later-list]").join() === "c-3,c-4", host)]);
+    await Promise.all([sent, painted(() => ids().join() === "c-6", dialog())]);
     expect(rowOf(await scoped(), "c-3").later).toBe(true);
     expect(rowOf(await whole(), "c-3").later).toBe(true);
     expect(call).toHaveBeenCalledWith("tasks.update", { task_id: "c-3", later: true });
-    expect(host.querySelector("[data-subtask-title]")).toBe(field);
+    expect(dialog().querySelector("[data-subtask-title]")).toBe(field);
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("half typed");
     expect(host.querySelector(".task-progress-count").textContent).toBe("1/2");
+    choose("later");
+    expect(ids()).toEqual(["c-3", "c-4"]);
   });
 
   it("puts a refused promotion back and says why", async () => {
     call = vi.fn(async () => { throw new Error("no such task"); });
     await seed();
     await mount();
+    choose("later");
     press("c-4", "promote");
     // The reason and the restored row can paint in either order: wait for both.
-    await painted(() => host.querySelector("[data-subtasks-error]").textContent.includes("no such task")
-      && ids("[data-subtasks-later-list]").join() === "c-4", host);
-    expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3", "c-6"]);
+    await painted(() => dialog().querySelector("[data-subtasks-error]").textContent.includes("no such task")
+      && ids().join() === "c-4", dialog());
+    choose("open");
+    expect(ids()).toEqual(["c-3", "c-6"]);
     expect(rowOf(await scoped(), "c-4").later).toBe(true);
     expect(rowOf(await whole(), "c-4").later).toBe(true);
   });
@@ -179,9 +226,11 @@ describe("placing a child", () => {
     await seed();
     await mount();
     const sent = called(call);
+    choose("later");
     press("c-4", "promote");
-    await Promise.all([sent, painted(() => ids("[data-subtasks-required]").join() === "c-2,c-3,c-4,c-6", host)]);
-    expect(host.querySelector("[data-subtasks-later]").hidden).toBe(true);
+    await Promise.all([sent, painted(() => ids().length === 0, dialog())]);
+    choose("open");
+    expect(ids()).toEqual(["c-3", "c-4", "c-6"]);
     expect(rowOf(await scoped(), "c-4").later).toBe(false);
   });
 
@@ -191,7 +240,7 @@ describe("placing a child", () => {
     await mount();
     const sent = called(call);
     press("c-3", "detach");
-    await Promise.all([sent, painted(() => ids("[data-subtasks-required]").join() === "c-2,c-6", host)]);
+    await Promise.all([sent, painted(() => ids().join() === "c-6", dialog())]);
     expect(call).toHaveBeenCalledWith("tasks.update", { task_id: "c-3", parent_task_id: null });
   });
 
@@ -200,12 +249,12 @@ describe("placing a child", () => {
     await seed();
     await mount();
     press("c-3", "later");
-    await painted(() => host.querySelector("[data-subtasks-error]").textContent.includes("Update it")
-      && ids("[data-subtasks-required]").join() === "c-2,c-3,c-6", host);
+    await painted(() => dialog().querySelector("[data-subtasks-error]").textContent.includes("Update it")
+      && ids().join() === "c-3,c-6", dialog());
     expect(call).not.toHaveBeenCalled();
-    expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3", "c-6"]);
+    expect(ids()).toEqual(["c-3", "c-6"]);
     expect(rowOf(await scoped(), "c-3").later).not.toBe(true);
-    expect(host.querySelector("[data-subtasks-error]").textContent).toContain("Update it");
+    expect(dialog().querySelector("[data-subtasks-error]").textContent).toContain("Update it");
   });
 });
 
@@ -215,12 +264,12 @@ describe("Add sub-task", () => {
     call = vi.fn(async () => ({ task: filed }));
     await seed();
     await mount();
-    const field = host.querySelector("[data-subtask-title]");
+    const field = dialog().querySelector("[data-subtask-title]");
     field.value = "Third piece";
-    host.querySelector("[data-subtask-add]").dispatchEvent(new Event("submit", { cancelable: true }));
-    await painted(() => ids("[data-subtasks-required]").includes("c-7"), host);
+    dialog().querySelector("[data-subtask-add]").dispatchEvent(new Event("submit", { cancelable: true }));
+    await painted(() => ids().includes("c-7"), dialog());
     expect(call).toHaveBeenCalledWith("tasks.create", { project_id: "proj-1", title: "Third piece", parent_task_id: "p-1" });
-    expect(ids("[data-subtasks-required]")).toEqual(["c-2", "c-3", "c-6", "c-7"]);
+    expect(ids()).toEqual(["c-3", "c-6", "c-7"]);
     expect(field.value).toBe("");
     expect(rowOf(await whole(), "c-7")).toBeTruthy();
   });
@@ -229,11 +278,11 @@ describe("Add sub-task", () => {
     call = vi.fn(async () => { throw new Error("title too long"); });
     await seed();
     await mount();
-    const field = host.querySelector("[data-subtask-title]");
+    const field = dialog().querySelector("[data-subtask-title]");
     field.value = "Third piece";
-    host.querySelector("[data-subtask-add]").dispatchEvent(new Event("submit", { cancelable: true }));
-    await painted(() => host.querySelector("[data-subtasks-error]").textContent.includes("title too long"), host);
+    dialog().querySelector("[data-subtask-add]").dispatchEvent(new Event("submit", { cancelable: true }));
+    await painted(() => dialog().querySelector("[data-subtasks-error]").textContent.includes("title too long"), dialog());
     expect(field.value).toBe("Third piece");
-    expect(host.querySelector("[data-subtasks-error]").textContent).toContain("title too long");
+    expect(dialog().querySelector("[data-subtasks-error]").textContent).toContain("title too long");
   });
 });

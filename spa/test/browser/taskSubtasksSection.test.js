@@ -17,7 +17,7 @@ const shot = async (locator, name) => {
   await locator.screenshot({ path: join(directory, name) });
 };
 
-async function mountFixture(page, basePath) {
+async function mountFixture(page, basePath, expanded = false) {
   await mountLayout(page, '<main id="task"></main><main id="tasks"></main>', {
     basePath,
     styles: `@import url("${basePath}src/styles/tasks.css"); @import url("${basePath}src/styles/taskReviewSummary.css");
@@ -27,9 +27,10 @@ async function mountFixture(page, basePath) {
     cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", tasksPane: "src/core/trackerTasksPane.js",
     contexts: "src/core/deviceContexts.js", events: "src/core/changeEvents.js", support: "src/core/taskSubtaskSupport.js",
     reviewSupport: "src/core/taskReviewSupport.js",
+    sync: "src/core/scopedTaskSyncCache.js", scopes: "src/core/scopedSyncRegistry.js",
   }, basePath);
-  await page.evaluate(async () => {
-    const { cache, contexts, events, support, reviewSupport } = window.__layoutModules;
+  await page.evaluate(async (expanded) => {
+    const { cache, contexts, events, support, reviewSupport, sync, scopes } = window.__layoutModules;
     document.documentElement.dataset.theme = "dark";
     const deviceId = "dev-1", projectId = "proj-1";
     const task = (id, number, title, extra = {}) => ({
@@ -49,6 +50,19 @@ async function mountFixture(page, basePath) {
       task("t-47", 47, "Keyboard shortcuts for placement", { later: true }),
       task("t-48", 48, "A top-level task"),
     ];
+    if (expanded) {
+      // A full-sized parent, with two asking, 26 complete and enough Done rows to scroll.
+      const titles = ["Confirm the mobile layout", "Review the updated task flow", "Tidy the keyboard shortcuts"];
+      const children = Array.from({ length: 29 }, (_, index) => task(`sub-${index}`, 100 + index,
+        titles[index] || `Completed checkpoint ${index - 2}`, under("p-1", {
+          status: index < 3 ? "in_progress" : "done",
+          assignee: index < 2 ? { kind: "user" } : null,
+        })));
+      tasks[0].title = "Task page redesign";
+      tasks[0].body = "Bring the sub-task progress and any requests for your attention into a compact view.";
+      tasks[0].linked_reviews = [];
+      tasks.splice(1, 4, ...children);
+    }
     const columns = [{ id: "backlog", name: "Backlog" }, { id: "ready", name: "Ready" }, { id: "in_progress", name: "In progress" },
       { id: "in_review", name: "In review" }, { id: "done", name: "Done" }];
     const byId = (id) => tasks.find((one) => one.id === id);
@@ -59,7 +73,8 @@ async function mountFixture(page, basePath) {
       const required = children.filter((child) => !child.later);
       return { ...one, subtasks: { required: required.length, required_done: required.filter((child) => child.status === "done").length,
         later_open: children.filter((child) => child.later && child.status !== "done").length,
-        reviews_open: tasks.filter((other) => other.links.parent_task_id === one.id && other.review_summary).length, asks_open: 0 } };
+        reviews_open: tasks.filter((other) => other.links.parent_task_id === one.id && other.review_summary).length,
+        asks_open: children.filter((child) => child.assignee?.kind === "user").length } };
     };
     const detail = (one) => {
       const parent = byId(one.links.parent_task_id);
@@ -73,7 +88,8 @@ async function mountFixture(page, basePath) {
     };
     const fixture = { calls: [], tasks };
     const listed = (params = {}) => tasks.filter((one) => (params.parent_task_id === undefined || one.links.parent_task_id === params.parent_task_id)
-      && (params.later === undefined || one.later === params.later)).map(counted);
+      && (params.later === undefined || one.later === params.later)
+      && (params.attention_rule !== "asked" || one.assignee?.kind === "user")).map(counted);
     const call = async (method, params = {}) => {
       fixture.calls.push({ method, params: structuredClone(params) });
       if (method === "session.hello") return { api_version: "3.43.0", capabilities: ["tasks.subtasks", "tasks.listSubtasks", "tasks.review.forTask"], push_events: false };
@@ -107,9 +123,36 @@ async function mountFixture(page, basePath) {
     // harness runs no scoped sync): the section counts its rows from it.
     const childParams = { project_id: projectId, parent_task_id: "p-1" };
     await cache.writeTasksQueryRecord(deviceId, projectId, childParams, { tasks: structuredClone(listed(childParams).map(counted)), columns });
-    for (const id of ["p-1", "c-43"]) {
+    const askParams = { ...childParams, attention_rule: "asked" };
+    await cache.writeTasksQueryRecord(deviceId, projectId, askParams, { tasks: structuredClone(listed(askParams)), columns });
+    for (const id of expanded ? ["p-1"] : ["p-1", "c-43"]) {
       await cache.writeTaskRecord(deviceId, projectId, id, { task: structuredClone(detail(byId(id))), timeline: structuredClone(timelines[id]) });
     }
+    fixture.repaintParent = async () => {
+      const parent = detail(byId("p-1"));
+      parent.title += " updated";
+      await cache.writeTaskRecord(deviceId, projectId, parent.id, { task: parent, timeline: timelines[parent.id] });
+    };
+    fixture.pushChildList = async () => {
+      const child = byId("sub-20");
+      child.title = "Updated checkpoint";
+      const asks = ["sub-2", "sub-3", "sub-4"].map(byId);
+      for (const task of [child, ...asks]) task.updated_at = new Date().toISOString();
+      for (const task of asks) Object.assign(task, { status: "in_progress", assignee: { kind: "user" } });
+      asks[1].title = "Check the task menu";
+      asks[2].title = "Confirm review links";
+      const publish = async (queryParams, rows) => {
+        const { project_id, ...filters } = queryParams;
+        const scope = scopes.projectSyncScope(project_id, filters);
+        const store = sync.createScopedTaskSyncCache({ deviceId, projectId, scope, queryParams, bridgeIdentity: deviceId });
+        return store.publish({
+          capture: await store.capture(),
+          response: { incarnation: "fixture", cursor: "after-child-change", head: "2", bridge_epoch: "fixture" },
+          records: rows.map(({ body, ...row }) => ({ kind: "task", operation: "upsert", key: row.id, revision: "2", member: true, row })),
+        });
+      };
+      return await publish(childParams, [child, ...asks]) && await publish(askParams, asks);
+    };
     fixture.rpc = context.rpc;
     fixture.mountPage = (taskId) => {
       fixture.page?.dispose();
@@ -127,7 +170,7 @@ async function mountFixture(page, basePath) {
       });
     };
     window.__fixture = fixture;
-  });
+  }, expanded);
 }
 
 const rowIds = (list) => list.locator("[data-subtask-row]").evaluateAll((rows) => rows.map((row) => row.dataset.subtaskRow));
@@ -141,48 +184,46 @@ it("adds, marks later and promotes on a parent's page, keeping its rows and the 
     await mountFixture(page, basePath);
     await page.evaluate(() => window.__fixture.mountPage("p-1"));
 
-    const section = page.locator("#task [data-task-subtasks]");
-    const required = section.locator("[data-subtasks-required]");
-    const later = section.locator("[data-subtasks-later-list]");
-    await required.locator('[data-subtask-row="c-43"]').waitFor();
-    expect(await rowIds(required)).toEqual(["c-42", "c-43"]);
-    expect(await rowIds(later)).toEqual(["c-44"]);
-    expect(await section.locator("details[data-subtasks-later]").evaluate((details) => details.open)).toBe(false);
-    expect(await section.locator("[data-subtasks-later-count]").textContent()).toBe("(1)");
-    expect(await section.locator("[data-subtasks-reviews]").textContent()).toContain("Review #45");
+    const section = page.locator("#task [data-subtasks-strip]");
+    const sheet = page.getByRole("dialog", { name: "Sub-tasks" });
+    const list = sheet.locator("[data-subtasks-list]");
+    const tab = (name) => sheet.getByRole("tab", { name });
+    await section.getByRole("button", { name: "Show all" }).click();
+    await list.locator('[data-subtask-row="c-43"]').waitFor();
+    expect(await rowIds(list)).toEqual(["c-43"]);
+    expect(await tab("Open 1").getAttribute("aria-selected")).toBe("true");
+    await tab("Done 1").click();
+    expect(await rowIds(list)).toEqual(["c-42"]);
+    await tab("Later 1").click();
+    expect(await rowIds(list)).toEqual(["c-44"]);
+    await tab("Open 1").click();
+    expect(await sheet.locator("[data-subtasks-reviews]").textContent()).toContain("Review #45");
+    expect(await page.locator("#task [data-task-head-work]").textContent()).toContain("Review #45");
     expect(await section.locator(".task-progress-count").textContent()).toBe("1/2");
-    expect(await page.locator("#task .task-page-head").textContent()).not.toContain("Review #45");
     expect(await page.locator("#task .task-event-text").first().textContent()).toContain("#44");
 
-    await page.evaluate(() => document.querySelectorAll("#task [data-subtask-row]").forEach((row) => { row.__kept = true; }));
-    const field = section.locator("[data-subtask-title]");
+    await list.locator('[data-subtask-row="c-43"]').evaluate((row) => { row.__kept = true; });
+    const field = sheet.locator("[data-subtask-title]");
     await field.fill("Later tab");
     await field.press("Enter");
-    await required.locator('[data-subtask-row="c-50"]').waitFor();
-    expect(await rowIds(required)).toEqual(["c-42", "c-43", "c-50"]);
+    await list.locator('[data-subtask-row="c-50"]').waitFor();
+    expect(await rowIds(list)).toEqual(["c-43", "c-50"]);
+    expect(await list.locator('[data-subtask-row="c-43"]').evaluate((row) => row.__kept)).toBe(true);
     expect(await field.inputValue()).toBe("");
     expect(await page.evaluate(() => document.activeElement?.dataset.subtaskTitle !== undefined)).toBe(true);
     expect(await callsOf(page, "tasks.create")).toEqual([{ project_id: "proj-1", title: "Later tab", parent_task_id: "p-1" }]);
 
     await field.fill("half a thought");
-    await required.locator('[data-subtask-place="later"][data-subtask-id="c-43"]').click();
-    await later.locator('[data-subtask-row="c-43"]').waitFor({ state: "attached" });
-    expect(await rowIds(required)).toEqual(["c-42", "c-50"]);
+    await list.locator('[data-subtask-place="later"][data-subtask-id="c-43"]').click();
+    await tab("Later 2").click();
+    await list.locator('[data-subtask-place="promote"][data-subtask-id="c-44"]').click();
+    await tab("Open 2").click();
+    await list.locator('[data-subtask-row="c-44"]').waitFor();
+    expect(await rowIds(list)).toEqual(["c-44", "c-50"]);
     expect(await field.inputValue()).toBe("half a thought");
-
-    await section.locator("details[data-subtasks-later] > summary").click();
-    await later.locator('[data-subtask-place="promote"][data-subtask-id="c-44"]').click();
-    await required.locator('[data-subtask-row="c-44"]').waitFor();
-    expect(await rowIds(later)).toEqual(["c-43"]);
-    // A row that stayed in its list is the node it was; one that crossed
-    // lists is drawn in its new one.
-    expect(await page.evaluate(() => document.querySelector('#task [data-subtask-row="c-42"]').__kept)).toBe(true);
     expect(await callsOf(page, "tasks.update")).toEqual([{ task_id: "c-43", later: true }, { task_id: "c-44", later: false }]);
     expect(await section.locator(".task-progress-count").textContent()).toBe("1/3");
 
-    await field.fill("");
-    await page.locator("#task").evaluate((host) => { host.scrollTop = 0; });
-    await shot(page.locator("#task .task-page-main"), "subtasks-parent-section.png");
     expect(errors).toEqual([]);
   }, { plugins: [deviceShim] });
 }, 40_000);
@@ -238,3 +279,104 @@ it("lists the project's later items on the Later tab and promotes one", async ()
     expect(errors).toEqual([]);
   }, { plugins: [deviceShim] });
 }, 30_000);
+
+for (const width of [390, 1280]) {
+  it(`keeps the sheet, filter, scroll and focus across cache changes at ${width}px`, async () => {
+    await withLayoutPage(async ({ page, basePath }) => {
+      await page.setViewportSize({ width, height: 780 });
+      await mountFixture(page, basePath, true);
+      await page.evaluate(() => window.__fixture.mountPage("p-1"));
+      const strip = page.locator("[data-subtasks-strip]");
+      const show = strip.getByRole("button", { name: "Show all" });
+      await show.waitFor();
+      await strip.locator("[data-subtask-ask]").nth(1).waitFor();
+      expect(await strip.locator("[data-subtask-ask]").count()).toBe(2);
+      expect(await strip.locator(".task-progress-count").textContent()).toBe("26/29");
+      if (width === 390) await shot(page, `subtasks-strip-${width}.png`);
+      await show.click();
+
+      const sheet = page.getByRole("dialog", { name: "Sub-tasks" });
+      const close = sheet.getByRole("button", { name: "Close" });
+      const done = sheet.getByRole("tab", { name: /^Done / });
+      const field = sheet.getByRole("textbox", { name: "New sub-task title" });
+      await page.waitForFunction(() => document.activeElement.matches("[data-subtasks-close]"));
+      expect(await sheet.getAttribute("aria-modal")).toBe("true");
+      const box = await sheet.boundingBox();
+      expect(box.height).toBeLessThanOrEqual(780 * 0.9 + 1);
+      if (width === 390) {
+        expect(box.width).toBe(width);
+        expect(box.y + box.height).toBeCloseTo(780);
+      } else {
+        expect(box.width).toBeCloseTo(880);
+        expect(box.x + box.width / 2).toBeCloseTo(width / 2);
+        expect(box.y + box.height / 2).toBeCloseTo(780 / 2, 1);
+      }
+      await page.keyboard.press("Shift+Tab");
+      expect(await page.evaluate(() => document.activeElement.matches("[data-subtask-submit]"))).toBe(true);
+      await page.keyboard.press("Tab");
+      expect(await close.evaluate((node) => node === document.activeElement)).toBe(true);
+      expect(await done.textContent()).toBe("Done 26");
+      await done.click();
+      await page.keyboard.press("ArrowRight");
+      expect(await sheet.getByRole("tab", { name: "Later 0" }).getAttribute("aria-selected")).toBe("true");
+      await page.keyboard.press("ArrowLeft");
+      expect(await done.getAttribute("aria-selected")).toBe("true");
+      await field.fill("Keep this draft");
+      const scroller = sheet.locator("[data-subtasks-scroll]");
+      const before = await scroller.evaluate((node) => {
+        node.scrollTop = 180;
+        window.__keptSubtasks = { sheet: node.closest('[role="dialog"]'), node, field: document.activeElement,
+          show: document.querySelector("[data-subtasks-show]"), ask: document.querySelector("[data-subtask-ask]") };
+        return node.scrollTop;
+      });
+      expect(before).toBe(180);
+      await page.evaluate(() => window.__fixture.repaintParent());
+      await page.getByRole("heading", { name: "Task page redesign updated" }).waitFor();
+      expect(await field.evaluate((node) => node === document.activeElement)).toBe(true);
+      const focusedRow = sheet.locator('[data-subtask-row="sub-20"] a');
+      await focusedRow.evaluate((node) => {
+        node.focus({ preventScroll: true });
+        window.__keptSubtasks.field = node;
+      });
+      expect(await page.evaluate(() => window.__fixture.pushChildList())).toBe(true);
+      await sheet.getByText("Updated checkpoint").waitFor({ state: "attached" });
+      await strip.getByText("+2 more need you").waitFor();
+      expect(await strip.locator("[data-subtask-ask]").count()).toBe(3);
+      expect(await strip.evaluate((node) => {
+        const head = node.querySelector("[data-subtasks-head]");
+        const rows = [...node.querySelectorAll(".subtask-ask")];
+        const [first, ...rest] = rows.map((row) => row.getBoundingClientRect().height);
+        return head.scrollWidth <= head.clientWidth && rest.every((height) => height === first);
+      })).toBe(true);
+      expect(await strip.locator(".task-progress-count").textContent()).toBe("24/29");
+      expect(await done.textContent()).toBe("Done 24");
+
+      expect(await done.getAttribute("aria-selected")).toBe("true");
+      expect(await scroller.evaluate((node) => {
+        const { sheet, node: held, field, show, ask } = window.__keptSubtasks;
+        return {
+          same: node === held && sheet === node.closest('[role="dialog"]'),
+          focus: document.activeElement === field,
+          strip: show === document.querySelector("[data-subtasks-show]") && ask === document.querySelector("[data-subtask-ask]"),
+          scroll: node.scrollTop,
+        };
+      })).toEqual({ same: true, focus: true, strip: true, scroll: before });
+      expect(await field.inputValue()).toBe("Keep this draft");
+
+      await page.keyboard.press("Escape");
+      await page.locator("#task-subtasks-scrim").waitFor({ state: "detached" });
+      expect(await show.evaluate((node) => node === document.activeElement)).toBe(true);
+      if (width === 1280) await shot(page, `subtasks-strip-${width}.png`);
+      await show.click();
+      await page.waitForFunction(() => document.activeElement.matches("[data-subtasks-close]"));
+      expect(await sheet.getByRole("tab", { name: "Open 5" }).getAttribute("aria-selected")).toBe("true");
+      await field.fill("");
+      if (width === 390) await done.click();
+      // Capture the scroll boundary on mobile and the open ask context on desktop.
+      await shot(page, `subtasks-sheet-${width}.png`);
+      await page.locator("#task-subtasks-scrim").click({ position: { x: 2, y: 2 } });
+      await page.locator("#task-subtasks-scrim").waitFor({ state: "detached" });
+      expect(await show.evaluate((node) => node === document.activeElement)).toBe(true);
+    }, { plugins: [deviceShim] });
+  }, 40_000);
+}

@@ -92,7 +92,7 @@ export const INPUT_RADIO_SOURCES = {
 export const INPUT_SURFACES = [
   { name: "secret edit", selectSurface: "secret edit", selectors: ["#secret-edit-value", "#secret-edit-seconds"] },
   { name: "device settings", selectSurface: "device settings", selectors: ['input[name="model"]', "#workspaceidlehours", "#device-bridge-url"] },
-  { name: "task controls", selectSurface: "task controls", selectors: ["#task-labels", "[data-waiting-search]", "#task-subtask-title", "#assign-workspace", "#capture-branch", "#capture-answer", "#create-work-input"] },
+  { name: "task controls", selectSurface: "task controls", selectors: ["#task-labels", "[data-waiting-search]", "#task-subtask-input", "#assign-workspace", "#capture-branch", "#capture-answer", "#create-work-input"] },
   { name: "new environment", selectSurface: "new environment", selectors: ["#create-environment-label", "#create-folder-value-0", "#create-folder-label-0", "#create-folder-branch-0", "#create-folder-label-1", "#create-folder-branch-1"] },
   { name: "workspace advanced folders", selectSurface: "workspace advanced folders", selectors: ["#create-work-input", "[data-create-advanced][open]", "#create-folder-value-0", "#create-folder-label-0", "#create-folder-branch-0", "#create-folder-label-1", "#create-folder-branch-1"] },
   { name: "compose", selectSurface: "compose", selectors: ["#compose-text", "#compose-branch"] },

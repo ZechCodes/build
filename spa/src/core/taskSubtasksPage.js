@@ -1,15 +1,5 @@
-// The task page's Sub-tasks section, kept for the life of the page (#1228).
-//
-// Mounted once into the region the page's parts hold for it
-// (core/trackerTaskRender.js SUBTASKS_REGION) and filled in place: rows are
-// keyed, and the Add field is one node for the mount, so a push, a
-// placement or a new child never takes the reader's caret, focus or scroll.
-//
-// Everything drawn is cached: whether the bridge has sub-tasks (the cached
-// greeting), the progress (the page's cached detail, handed in by `update`),
-// and the children (the parent's scoped list once it lands, the project's
-// whole cached list before it). Without the capability the region stays
-// hidden and holds nothing.
+// The strip and any open sheet share cached child records, including the
+// parent's scoped list once it lands and the project's list before it.
 
 import { readCached, subscribeCache } from "./localCache.js";
 import { messageOf } from "./text.js";
@@ -17,110 +7,137 @@ import { patchList } from "./patchList.js";
 import { projectSyncScope, registerScopedSync } from "./scopedSyncRegistry.js";
 import { tasksAddress, tasksQueryAddress } from "./trackerCache.js";
 import { childrenOf, subtaskProgress } from "./trackerSubtaskProgress.js";
-import { taskProgressRowsHtml } from "./trackerTaskProgressRender.js";
 import { readSubtaskSupport, subtaskSupportAddress } from "./taskSubtaskSupport.js";
 import { childListParams, createSubtaskActions } from "./taskSubtaskActions.js";
-import { subtaskLists, subtaskRowHtml, subtaskSectionFrameHtml } from "./taskSubtaskSectionRender.js";
+import { createTaskSubtaskAsks } from "./taskSubtaskAsks.js";
+import { subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
+import { isDoneSubtask, subtaskHref, subtaskLists, subtaskStripHtml } from "./taskSubtaskSectionRender.js";
+import { openSubtaskAsksSheet, openSubtaskSheet } from "./taskSubtaskSheet.js";
 
 const PLACE_FAILURES = Object.freeze({
   later: "Could not mark it for later",
   promote: "Could not promote it",
   detach: "Could not detach it",
 });
-
+const MAX_STRIP_ASKS = 3;
+const NO_PROGRESS = Object.freeze({ total: 0, done: 0 });
 const listedTasks = (cached) => (Array.isArray(cached?.value?.tasks) ? cached.value : null);
+const asksOpen = (task) => task?.subtasks?.asks_open || 0;
 
-function sectionParts(section) {
-  const pick = (selector) => section.querySelector(selector);
-  return {
-    progress: pick("[data-subtasks-progress]"),
-    required: pick("[data-subtasks-required]"),
-    empty: pick("[data-subtasks-empty]"),
-    later: pick("[data-subtasks-later]"),
-    laterCount: pick("[data-subtasks-later-count]"),
-    laterList: pick("[data-subtasks-later-list]"),
-    reviews: pick("[data-subtasks-reviews]"),
-    form: pick("[data-subtask-add]"),
-    title: pick("[data-subtask-title]"),
-    submit: pick("[data-subtask-submit]"),
-    error: pick("[data-subtasks-error]"),
+function listProgress({ open, done, later }) {
+  const requiredTotal = open.length + done.length;
+  if (requiredTotal) return { total: requiredTotal, done: done.length };
+  return { total: later.length, done: later.filter(isDoneSubtask).length };
+}
+
+function detailProgress(task) {
+  const counts = task?.subtasks;
+  const bar = subtaskProgress(task)?.bar;
+  const modern = task?.progress?.subtasks;
+  if (modern?.total) return modern;
+  if (bar) return { total: bar.required, done: bar.done };
+  return { total: counts?.later_open || 0, done: 0 };
+}
+
+const overflowNotice = (count, visible) => visible ? `+${count} more need you` : `${count} need you`;
+
+function mountStrip(host, place, open, asksOnly) {
+  host.innerHTML = subtaskStripHtml();
+  const strip = host.firstElementChild;
+  const progress = strip.querySelector("progress");
+  const count = strip.querySelector(".task-progress-count");
+  const more = strip.querySelector("[data-subtasks-more]");
+  const list = strip.querySelector("[data-subtask-strip-asks]");
+  const show = strip.querySelector("[data-subtasks-show]");
+  show.onclick = () => open(show);
+
+  return ({ total, done }, asks, askCount) => {
+    strip.hidden = !total && !askCount;
+    progress.hidden = count.hidden = total === 0;
+    if (progress.max !== total && total) progress.max = total;
+    if (progress.value !== done) progress.value = done;
+    const accessibleCount = `${done} of ${total} sub-tasks done`;
+    if (progress.getAttribute("aria-valuetext") !== accessibleCount) progress.setAttribute("aria-valuetext", accessibleCount);
+    const words = `${done}/${total}`;
+    if (count.textContent !== words) count.textContent = words;
+
+    show.hidden = asksOnly && asks.length <= MAX_STRIP_ASKS;
+    const shown = asks.slice(0, MAX_STRIP_ASKS);
+    const extra = askCount - shown.length;
+    const notice = extra > 0 ? overflowNotice(extra, shown.length) : "";
+    more.hidden = extra <= 0;
+    if (more.textContent !== notice) more.textContent = notice;
+    patchList(list, shown, {
+      keyOf: (ask) => ask.task.id,
+      render: (ask) => subtaskAskRowHtml(ask, (task) => subtaskHref(place, task.id)),
+    });
+    list.hidden = !shown.length;
   };
 }
 
-/** On an older bridge, use the rows drawn under the progress once their list is
- *  read (the parent's scoped list, or the whole list on a bridge with no
- *  such scope), so a placement moves it with the rows. Before that, and
- *  while the whole list stands in for the scope, it shows the detail's own
- *  counts, as the board card does. */
-const progressHtml = (task, lists) => {
-  const counts = lists && {
-    ...task?.subtasks,
-    required: lists.required.length,
-    required_done: lists.required.filter((child) => child.status === "done").length,
-  };
-  const progress = subtaskProgress(counts ? { ...task, subtasks: counts } : task);
-  return taskProgressRowsHtml(task, progress?.bar);
-};
-
-const setHtml = (element, html) => {
-  if (element.innerHTML !== html) element.innerHTML = html;
-};
-
-/**
- * Mount the section into `host`. `update(task, { reviewsHtml })` hands it the
- * page's cached detail and the reviews row the head no longer draws.
- */
-export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
-  host.innerHTML = subtaskSectionFrameHtml();
-  const parts = sectionParts(host);
+/** Mount once into the keyed task page region. Cache writes patch both
+ * surfaces without closing the sheet or repainting its controls from scratch. */
+export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, asksOnly = false }) {
   const place = { deviceId, projectId };
   const params = childListParams(projectId, taskId);
   const scopedAddress = tasksQueryAddress(deviceId, projectId, params);
   const wholeAddress = tasksAddress(deviceId, projectId);
   const actions = createSubtaskActions({ deviceId, projectId, parentId: taskId, call });
-  const state = { support: { subtasks: false }, task: null, scoped: null, whole: null, pending: new Set(), adding: false, disposed: false };
+  const state = {
+    support: { subtasks: false }, task: null, scoped: null, whole: null,
+    pending: new Set(), adding: false, disposed: false,
+    reviewsHtml: "", readOnly: false, draft: "", message: "",
+  };
   let releaseScope = null;
+  let sheet = null;
+  const drawStrip = mountStrip(host, place, open, asksOnly);
+  const asks = createTaskSubtaskAsks({ ...place, taskId, callRpc: call, onChange: paint });
 
   const columns = () => state.scoped?.columns?.length ? state.scoped.columns : (state.whole?.columns || []);
   const children = () => childrenOf(state.scoped?.tasks || state.whole?.tasks || [], taskId);
   const countsRows = () => Boolean(state.scoped || (state.whole && state.support.listSubtasks !== true));
 
-  function paintList(container, rows, list) {
-    patchList(container, rows, {
-      keyOf: (child) => child.id,
-      render: (child) => subtaskRowHtml(child, { place, columns: columns(), list, pending: state.pending.has(child.id) }),
-    });
-  }
-
   function paint() {
     if (state.disposed) return;
     host.hidden = state.support.subtasks !== true;
     if (host.hidden) return;
+    const rows = asks.read();
+    const cachedCount = state.support.listSubtasks ? asksOpen(state.task) : 0;
+    const askCount = Math.max(cachedCount, rows.length);
+    if (asksOnly) {
+      drawStrip(NO_PROGRESS, rows, askCount);
+      sheet?.sync({ asks: rows });
+      return;
+    }
     const lists = subtaskLists(children());
-    const { required, later } = lists;
-    setHtml(parts.progress, progressHtml(state.task, countsRows() ? lists : null));
-    paintList(parts.required, required, "required");
-    parts.empty.hidden = required.length > 0 || later.length > 0;
-    paintList(parts.laterList, later, "later");
-    parts.later.hidden = later.length === 0;
-    parts.laterCount.textContent = later.length ? `(${later.length})` : "";
-    parts.submit.disabled = state.adding;
+    const progress = countsRows() ? listProgress(lists) : detailProgress(state.task);
+    drawStrip(progress.total ? progress : listProgress(lists), rows, askCount);
+    sheet?.sync({ ...state, columns: columns(), lists, asks: rows });
   }
 
-  const say = (words) => {
-    parts.error.textContent = words;
-    parts.error.hidden = !words;
-  };
+  function open(opener) {
+    if (state.disposed || sheet || host.hidden || opener.hidden) return;
+    const onClose = () => { sheet = null; };
+    sheet = asksOnly ? openSubtaskAsksSheet({ place, opener, onClose }) : openSubtaskSheet({
+      place, opener, onClose, draft: state.draft,
+      onPlace: (childId, action) => void placeChild(childId, action),
+      onAdd: (title) => void addChild(title),
+      onDraft: (draft) => { state.draft = draft; },
+    });
+    paint();
+  }
 
   function syncScope() {
-    if (state.support.listSubtasks === true && !releaseScope) {
+    const wantsList = !asksOnly && state.support.listSubtasks === true;
+    if (wantsList && !releaseScope) {
       releaseScope = registerScopedSync({ deviceId, projectId,
         scope: projectSyncScope(projectId, { parent_task_id: taskId }), queryParams: params });
     }
-    if (state.support.listSubtasks !== true && releaseScope) {
+    if (!wantsList && releaseScope) {
       releaseScope();
       releaseScope = null;
     }
+    asks.sync(asksOpen(state.task), state.support);
   }
 
   async function readSupport() {
@@ -133,20 +150,17 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
   const readWhole = async () => { state.whole = listedTasks(await readCached(wholeAddress)); };
   const reread = (read) => () => void read().then(paint);
 
-  const watchers = [
-    subscribeCache(subtaskSupportAddress(deviceId), reread(readSupport)),
-    subscribeCache(scopedAddress, reread(readScoped)),
-    subscribeCache(wholeAddress, reread(readWhole)),
-  ];
+  const watchers = [subscribeCache(subtaskSupportAddress(deviceId), reread(readSupport))];
+  if (!asksOnly) watchers.push(subscribeCache(scopedAddress, reread(readScoped)), subscribeCache(wholeAddress, reread(readWhole)));
 
   async function placeChild(childId, action) {
     state.pending.add(childId);
-    say("");
+    state.message = "";
     paint();
     try {
       await actions.place(childId, action);
     } catch (error) {
-      if (!state.disposed) say(`${PLACE_FAILURES[action] || "Could not move it"}: ${messageOf(error)}`);
+      state.message = `${PLACE_FAILURES[action] || "Could not move it"}: ${messageOf(error)}`;
     } finally {
       state.pending.delete(childId);
       paint();
@@ -155,46 +169,39 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call }) {
 
   async function addChild(title) {
     state.adding = true;
-    parts.title.value = "";
-    say("");
+    state.draft = "";
+    state.message = "";
     paint();
     try {
       await actions.add(title);
     } catch (error) {
-      if (state.disposed) return;
-      if (!parts.title.value) parts.title.value = title;
-      say(`Could not add the sub-task: ${messageOf(error)}`);
+      state.draft ||= title;
+      sheet?.restoreDraft(title);
+      state.message = `Could not add the sub-task: ${messageOf(error)}`;
     } finally {
       state.adding = false;
       paint();
     }
   }
 
-  host.addEventListener("click", (event) => {
-    const button = event.target.closest?.("[data-subtask-place]");
-    if (!button || button.disabled) return;
-    void placeChild(button.dataset.subtaskId, button.dataset.subtaskPlace);
-  });
-  parts.form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const title = parts.title.value.trim();
-    if (title && !state.adding) void addChild(title);
-  });
-
-  const ready = Promise.all([readSupport(), readScoped(), readWhole()]).then(paint);
+  const reads = asksOnly ? [readSupport()] : [readSupport(), readScoped(), readWhole()];
+  const ready = Promise.all(reads).then(paint);
 
   return {
     ready,
-    update(task, { reviewsHtml = "" } = {}) {
-      state.task = task;
-      setHtml(parts.reviews, reviewsHtml);
+    open,
+    update(task, { reviewsHtml = "", readOnly = false } = {}) {
+      Object.assign(state, { task, reviewsHtml, readOnly });
+      asks.sync(asksOpen(task), state.support);
       paint();
     },
     dispose() {
       state.disposed = true;
       watchers.forEach((unwatch) => unwatch());
+      asks.dispose();
       releaseScope?.();
-      releaseScope = null;
+      sheet?.dispose();
+      sheet = null;
     },
   };
 }
@@ -218,17 +225,25 @@ export function createTaskSubtaskRegion({ deviceId, projectId, taskId, call, onS
   };
   const unwatch = subscribeCache(subtaskSupportAddress(deviceId), () => void read().then((changed) => changed && onSupport()));
   const unmount = () => {
-    mounted?.section.dispose();
+    if (!mounted) return;
+    mounted.section.dispose();
+    mounted.region.hidden = true;
     mounted = null;
   };
   return {
     ready: read(),
     support: () => support,
-    sync(region, task, reviewsHtml) {
+    open(opener) {
+      const section = mounted?.section;
+      void section?.ready.then(() => {
+        if (mounted?.section === section) section.open(opener);
+      });
+    },
+    sync(region, task, options) {
       if (mounted && mounted.region !== region) unmount();
       if (!region || support.subtasks !== true) return unmount();
-      mounted ||= { region, section: mountTaskSubtasks(region, { deviceId, projectId, taskId, call }) };
-      mounted.section.update(task, { reviewsHtml });
+      mounted ||= { region, section: mountTaskSubtasks(region, { deviceId, projectId, taskId, call, asksOnly: options.asksOnly }) };
+      mounted.section.update(task, options);
     },
     dispose() {
       disposed = true;

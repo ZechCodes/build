@@ -5698,18 +5698,30 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   cards keep their nodes and focus) and writes `showSubtasks`/`expandedCards`
   to the pane's UI record at once. Without the capability (older bridge),
   Board, List and Dashboard retain their flat task lists.
-- **Sub-tasks on the task page and the Later tab** (#1228). The task page
-  mounts its Sub-tasks section once (`taskSubtasksPage.js`, HTML in
-  `taskSubtaskSectionRender.js`) into a region the page's parts hold, and
-  fills it in place: required children, then a collapsed "Later", then the
-  page's reviews row (`taskWorkReviewHtml`, moved out of the head when the
-  bridge has sub-tasks), then an Add sub-task field. Rows are keyed and the
-  field is one node for the mount, so a push or a placement never takes focus,
-  caret or scroll. Children come from the parent's `parent_task_id` scoped
-  list once it lands and from the project's whole cached list before it;
-  review children are left out of both lists. The progress bar counts the
-  drawn rows from the parent's scoped list (or the whole list on a bridge with
-  no such scope), and the detail's `subtasks` counts otherwise. Mark later / Promote / Detach (`taskSubtaskActions.js`) write the
+- **Sub-tasks on the task page and the Later tab** (#1228, #1433). The
+  task page holds one Sub-tasks strip (`taskSubtasksPage.js`, markup in
+  `taskSubtaskSectionRender.js`). Its first line shows progress and Show all.
+  Up to three asks follow, with the count of remaining asks on the first
+  line. A task without children has no strip. More task actions offers
+  Sub-tasks so a reader can add the first child.
+  Both controls open the same `taskSubtaskSheet.js` dialog using `modal.js`.
+  It uses a full-width bottom sheet up to 640px and a centered dialog capped
+  at 880px above that. The list scrolls inside the dialog. Open is the initial
+  tab, followed by Done and Later, each with a cached count. Finished or
+  closed required children are in Done. Children marked for later stay in
+  Later. Linked reviews and the workspace review request appear in the work
+  task's header and in the sheet. The sheet also offers Add sub-task and
+  per-row actions. The sheet and strip patch rows by task ID. Repaints retain
+  the open dialog, active filter, scroll position, focused controls and Add
+  draft. Children come from the parent's `parent_task_id` scoped list once
+  it lands and the project's whole cached list before it. Review children are
+  linked separately from the three task filters. Progress uses required
+  children when present and later children on a later-only task. With child
+  rows available, the progress numerator includes completed and closed
+  children, as the Done tab does. The strip uses cached parent counts until
+  the scoped list arrives, or the project's list
+  on a bridge without scoped sub-task lists. Mark later / Promote / Detach
+  (`taskSubtaskActions.js`) write the
   child's row in every list this device holds and in the summary before
   `tasks.update`. On a refusal they re-read the lists and the summary and put
   back only the placed field, only on a row still holding the placed value, so
@@ -5769,18 +5781,15 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   cached detail's `parent` digest when it matches `links.parent_task_id`, else
   the parent's row in the same cached list; neither cached, no prefix. Feed
   `tracker_task` rows use the bridge's own `parent` digest. A parent's task
-  or review page shows "N question(s) for you" from its
-  `subtasks.asks_open`, with links that open each asking child
-  (`taskSubtaskAsks.js`, one mount in `trackerTaskPage.js`, a stable-keyed
-  `[data-task-subtask-asks]` slot in `trackerTaskRender.js`). The links
-  come from a scoped sync of `{parent_task_id, attention_rule: "asked"}`,
-  held only while `listSubtasks` is advertised and the parent has asks; until
-  that list is cached the section shows the count alone. The section and the
-  Dashboard's Needs you tab both render child numbers, titles and reasons
-  through `taskSubtaskAskRender.js`. List summaries carry the child titles
-  and attention facts. Cached child timelines supply a preview of the latest
-  unread ask when available. Visible mentions with missing or older details
-  use the existing bounded task-detail feed to refresh the cache, including
+  or review page shows asking children in the Sub-tasks strip. Review task
+  pages show ask links and offer an ask-only sheet when more than three
+  children are asking. `taskSubtaskAsks.js` reads the scoped
+  `{parent_task_id, attention_rule: "asked"}` list while the cached capability
+  and parent's `subtasks.asks_open` count call for it. The strip shows the
+  count alone until the list arrives. The Dashboard and task page share
+  `taskSubtaskAskRender.js` for child numbers, titles and reasons. Cached child
+  timelines supply the latest unread ask preview. Mentions with missing or
+  older details use the existing bounded task-detail feed, including
   when project sync carries summary rows. Paints keep using the cache.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own

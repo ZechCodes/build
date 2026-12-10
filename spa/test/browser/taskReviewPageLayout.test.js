@@ -29,7 +29,7 @@ const detail = {
   ],
 };
 
-async function mountReviewTask(page, basePath, legacy = false) {
+async function mountReviewTask(page, basePath, legacy = false, status = "open") {
   await mountLayout(page, '<div id="shell"><div id="view"><header id="toolbar">Build · Review</header><div id="view-body"><main id="root" class="surface"><div id="tabbody" class="flush"><div id="task-pane" class="task-surface"></div></div></main></div></div></div>', {
     basePath,
     styles: `@import url("${basePath}src/styles/tasks.css"); #shell{height:100vh;box-sizing:border-box} #view-body,#root,#tabbody,#task-pane{min-width:0} #task-pane{height:100%;overflow:auto}`,
@@ -43,7 +43,7 @@ async function mountReviewTask(page, basePath, legacy = false) {
     reads: "src/core/taskReviewReads.js", files: "src/core/taskReviewFiles.js",
     support: "src/core/taskReviewSupport.js", local: "src/core/localCache.js",
   }, basePath);
-  await page.evaluate(async ({ saved, detail, commit, path, legacy }) => {
+  await page.evaluate(async ({ saved, detail, commit, path, legacy, status }) => {
     const { page: taskPage, tasks, reviews, reads, files, support, local } = window.__layoutModules;
     const scope = { deviceId: "review-layout", projectId: "p1", taskId: "task-1" };
     const snapshot = saved.snapshots[1];
@@ -52,8 +52,10 @@ async function mountReviewTask(page, basePath, legacy = false) {
     const changed = [{ path, status: "Modified", additions: 2, deletions: 1, content_key: "code-v2" }];
     const patch = `diff --git a/${path} b/${path}\nindex 111..222 100644\n--- a/${path}\n+++ b/${path}\n@@ -1 +1,2 @@\n-export const review = null;\n+export const review = "ready";\n+export const selection = "preserved";\n`;
     const listing = { files: changed, stat: { files_changed: 1, insertions: 2, deletions: 1 }, diff_key: "base:head", files_truncated: false };
+    detail.task.review_summary.status = status;
     await tasks.writeTaskRecord(scope.deviceId, scope.projectId, scope.taskId, detail);
-    await reviews.writeReviewRecord(scope, { ...saved, mode: legacy ? "snapshot" : "pull_request" }, 1);
+    await reviews.writeReviewRecord(scope, { ...saved, mode: legacy ? "snapshot" : "pull_request",
+      pull_request: { ...saved.pull_request, status } }, 1);
     await support.rememberReviewSupport(scope.deviceId, { reviews: { get: true, diff: true, comments: true, pullRequests: true, complete: true, open: true, forTask: true, snapshotRetired: true, commits: true, commit: true, since: true, anchorCommit: true } });
     await local.writeCached(reads.reviewCommitsAddress(identity), { commits: [
       { oid: commit, parents: ["1".repeat(40)], subject: "Preserve review selection", author_name: "Ada", time: 1789012345, insertions: 2, deletions: 1, files_changed: 1 },
@@ -74,12 +76,15 @@ async function mountReviewTask(page, basePath, legacy = false) {
     window.__reviewTaskPage = taskPage.mountTaskPage(document.querySelector("#task-pane"), {
       ...scope, projectKey: `${scope.deviceId}|${scope.projectId}`,
       reviewRoute: { revision: 2, mode: "all", view: "changes" },
-      callRpc: () => unanswered, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
+      callRpc: (method) => {
+        if (method === "tasks.comment") window.__reviewSending = true;
+        return unanswered;
+      }, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
       feed: () => ({ projects: [{ id: "p1", projectKey: `${scope.deviceId}|p1`, name: "Build" }], items: [], workspaces: [] }),
       navigate: (route) => { window.__reviewNavigation.push(route); },
       markReviewRoute: (route) => { window.__reviewNavigation.push(route); },
     });
-  }, { saved, detail, commit, path, legacy });
+  }, { saved, detail, commit, path, legacy, status });
   await page.waitForSelector(".review-task-template");
   await page.waitForSelector(`[data-review-commit="${commit}"]`, { state: "attached" });
   await page.waitForSelector(`[data-review-path="${path}"]`);
@@ -112,6 +117,7 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       const confirmation = page.locator("#confirm-scrim");
       await confirmation.getByRole("button", { name: "Approve", exact: true }).waitFor();
       expect(await headerApprove.isDisabled()).toBe(true);
+      expect(await primary.isDisabled()).toBe(true);
       await confirmation.locator("[data-confirm-cancel]").click();
       await confirmation.waitFor({ state: "detached" });
       expect(await page.locator(".task-review-comments [data-review-pending]").count()).toBe(1);
@@ -182,3 +188,29 @@ it("keeps legacy review history read-only and the plain task composer available"
     await captureLayout(page, 'legacy-review-read-only-desktop.png');
   }, { width: 1440, height: 900 });
 });
+
+it("mirrors available verdicts and their disabled state on a closed review", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await mountReviewTask(page, basePath, false, "closed");
+    const bar = page.locator("[data-task-comment-bar]");
+    const primary = bar.getByRole("button", { name: "Approve", exact: true });
+    const header = page.locator('.task-review-header [data-review-verdict="approve"]');
+    await primary.waitFor();
+    expect(await primary.isEnabled()).toBe(true);
+
+    const revision = page.locator("[data-review-snapshot]");
+    await revision.selectOption("revision-1");
+    await expect.poll(() => primary.getAttribute("title")).toBe("Choose the latest revision to submit a verdict.");
+    expect(await primary.getAttribute("title")).toBe(await header.getAttribute("title"));
+    expect(await primary.isDisabled()).toBe(true);
+    await revision.selectOption("revision-2");
+    await expect.poll(() => primary.isEnabled()).toBe(true);
+
+    await primary.click();
+    await page.locator("#confirm-scrim [data-confirm-ok]").click();
+    await page.waitForFunction(() => window.__reviewSending);
+    expect(await header.isDisabled()).toBe(true);
+    expect(await primary.isDisabled()).toBe(true);
+  }, { width: 390, height: 844, plugins: [deviceShim] });
+}, 25_000);

@@ -479,7 +479,7 @@ const sourceFingerprintParts = {
   // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
   "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
   "core/secretEditOperations.js": ["083fb733", "4e8df36a", "58e54f4a", "2c440703", "219e8534", "16a1fff0", "3148300e", "d46d019e"],
-  "core/secretInventoryPanel.js": ["1fda66b0", "c063acc2", "eff66152", "70e0b641", "9d9ecb38", "79cf55b7", "25f77965", "b539ff06"],
+  "core/secretInventoryPanel.js": ["1c960964", "e2b45061", "41cb9f59", "d7f8397a", "39d698df", "ef055112", "4c13c27b", "955ea4b1"],
   "core/secretManagementCache.js": ["d59b92b1", "24ecdf86", "14a58cd6", "e3d6b8e3", "335a5554", "3a292f05", "39d64ac1", "592c3f51"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
@@ -535,7 +535,9 @@ const sourceFingerprintParts = {
   "core/threadSync.js": ["bf280ad8", "20d158b6", "aaa4f7b9", "695d3816", "1d0200e6", "cf6756bd", "bc0e1372", "2e452737"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
-  "core/trackerTaskPage.js": ["d126779e", "dc7de429", "c1bb60f0", "71b825fc", "c3f8e7e8", "ab68c67d", "bae16114", "8b5c28eb"],
+  // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
+  "core/taskMetadataEdits.js": ["a926ee83", "c867a7fd", "a76a864b", "c3a7b1d4", "61bb2f5e", "9a8e6667", "dbd084ce", "0f7b7487"],
+  "core/trackerTaskPage.js": ["76659627", "7464f376", "ccfac05c", "ef3f574a", "1f63f731", "e8c06712", "01ee9ec9", "6e2da654"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["30752a33", "5a9bb200", "dfeeaed2", "ab4886c4", "eb530031", "1199a135", "f9f83b06", "ce979594"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.

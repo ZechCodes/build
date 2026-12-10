@@ -116,15 +116,25 @@ const reviewMetadataHtml = (row, context) => {
 
 const reservesReadOnlyReply = (row, context) => context.readOnlyReview && Boolean(row.anchor || row.opinion || row.replyTo);
 
+const commentReplyButtonHtml = (row, context) =>
+  !context.readOnlyReview && (row.anchor || row.opinion || row.replyTo)
+    ? `<button class="task-comment-reply" type="button" data-review-reply="${esc(row.key)}" aria-label="Reply" title="Reply">${ICON_REPLY}</button>`
+    : "";
+
+const commentHeaderHtml = (row, context) =>
+  `<div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}>
+    <div class="task-comment-author">${taskAvatarHtml(row.actor, context)}<strong>${actorIdentityHtml(row.actor, context)}</strong></div>
+    ${whenHtml(row)}${commentReplyButtonHtml(row, context)}
+  </div>`;
+
 /// The id an action line in a conversation lands on: a comment is linked as
 /// `#comment-<id>` (core/trackerActionLine.js), so the row has to answer to it.
 const commentSecretsHtml = (row, context) => row.pending
   ? pendingTaskSecretChips(row.secrets) : taskSecretChipsHtml(row.secrets, context.taskSecrets);
 const commentIdentityAttribute = row => row.pending ? " data-pending-task-comment" : "";
-const commentHtml = (row, context) => `<li class="task-entry task-comment${row.mentionsUser ? " task-comment-mentioned" : ""}" id="comment-${esc(row.key)}" data-comment-id="${esc(row.key)}"${commentIdentityAttribute(row)}>
-    ${taskAvatarHtml(row.actor, context)}
+const commentHtml = (row, context) => `<li class="task-entry task-comment${row.replyTo ? " task-comment-indented" : ""}${row.mentionsUser ? " task-comment-mentioned" : ""}" id="comment-${esc(row.key)}" data-comment-id="${esc(row.key)}"${commentIdentityAttribute(row)}>
     <div class="task-comment-card">
-      <div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}><strong>${actorIdentityHtml(row.actor, context)}</strong>${whenHtml(row)}${!context.readOnlyReview && (row.anchor || row.opinion || row.replyTo) ? `<button class="task-comment-reply" type="button" data-review-reply="${esc(row.key)}" aria-label="Reply" title="Reply">${ICON_REPLY}</button>` : ""}</div>
+      ${commentHeaderHtml(row, context)}
       ${reviewMetadataHtml(row, context)}
       ${reviewNoticeText(row, context) ? `<p class="task-review-service-notice">${esc(reviewNoticeText(row, context))}</p>` : ""}
       ${commentReplyHtml(row, context)}

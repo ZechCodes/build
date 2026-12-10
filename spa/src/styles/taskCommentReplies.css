@@ -6,7 +6,6 @@
   font:inherit; font-size:12px; line-height:18px; text-align:left;
 }
 .task-reply-head { display:flex; align-items:center; gap:6px; height:18px; min-width:0; }
-.task-reply-head .task-avatar { flex:0 0 18px; width:18px; height:18px; font-size:10px; }
 .task-reply-head .task-avatar.is-project { border-radius:4px; }
 .task-reply-author { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .task-reply-head .task-when { flex:none; margin-left:auto; font-size:11px; }

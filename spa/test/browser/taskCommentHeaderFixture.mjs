@@ -75,6 +75,7 @@ export async function commentGeometry(page, selector) {
     return { row: box(row), header: box(header), button: box(button),
       pageHead: box(document.querySelector(".task-page-head")),
       actor: box(header.querySelector("strong")),
+      author: box(header.querySelector(".task-comment-author")),
       card: box(row.querySelector(".task-comment-card")),
       cardBorderLeft: Number.parseFloat(getComputedStyle(row.querySelector(".task-comment-card")).borderLeftWidth),
       body: box(row.querySelector(".task-comment-body")), buttonInHeader: header.contains(button),

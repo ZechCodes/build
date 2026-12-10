@@ -1,4 +1,4 @@
-// The picture beside a comment on the task page (#54).
+// The author icon in a task comment header (#54, #1431).
 //
 // The maintainer: "On task comments show the harness icon as the profile
 // picture."
@@ -41,8 +41,7 @@ export { isProjectActor } from "./projectActor.js";
  * (core/trackerAssignee.js), so an agent is drawn by the record it is named
  * by. `projectName` is what the project's initial is cut from.
  *
- * The box is what it always was: same class, same size, same place in the
- * card. Only the picture inside it changes.
+ * The surface sizes the icon alongside its author label.
  */
 export function taskAvatarHtml(actor, context = {}) {
   // The label the card already shows in its head, as hover text: the picture

@@ -87,7 +87,7 @@ function wireLabels(dialog, { task, readOnly, write, scope }) {
     const label = value.trim();
     const labels = task().labels || [];
     if (readOnly() || !label || labels.some((current) => current.toLowerCase() === label.toLowerCase())) return;
-    if (await write([...labels, label]) && input.value === value) input.value = "";
+    if (await write(label, true) && input.value === value) input.value = "";
   };
 
   return {
@@ -99,7 +99,7 @@ function wireLabels(dialog, { task, readOnly, write, scope }) {
           element.querySelector("button").onclick = () => {
             if (readOnly()) return;
             input.focus({ preventScroll: true });
-            void write((task().labels || []).filter((current) => current !== label));
+            void write(label, false);
           };
         },
       });

@@ -78,6 +78,7 @@ import { summaryAddress } from "./taskSummaryCache.js";
 import { syncWatchButton, WATCH_BUTTON_SELECTOR } from "./watchToggle.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { createTaskHeader } from "./trackerTaskHeader.js";
+import { enqueueTaskMetadataEdit, taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
 import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
@@ -267,7 +268,6 @@ export function mountTaskPage(host, options) {
     columns: [],
     draft: "",
     draftOperationId: null,
-    busy: false,
     sending: false,
     loaded: false,
     disposed: false,
@@ -283,6 +283,7 @@ export function mountTaskPage(host, options) {
   });
   let attemptedFullRefresh = null;
   let admittingRepairRead = null;
+  let metadataRefreshing = false;
   let contentHeader = null;
   let checklistFocus = null;
   const subtasks = createTaskSubtaskRegion({
@@ -328,15 +329,14 @@ export function mountTaskPage(host, options) {
     busy: bodyWrites.busy,
     save: bodyWrites.save,
   });
-  const update = (field, whatFailed) => (value) =>
-    write("tasks.update", { task_id: state.taskId, [field]: value }, whatFailed);
+  const update = (field, whatFailed) => (value) => write({ field, value }, whatFailed);
   const header = createTaskHeader({
     scope: { ...secretFormScope, onEdgesChanged: () => void refresh() },
     catalog: state.catalog, refreshCatalog: state.refreshCatalog,
     actions: {
       status: update("status", "Could not move this task"),
       priority: update("priority", "Could not set the priority"),
-      labels: update("labels", "Could not set the labels"),
+      labels: (label, present) => write({ field: "labels", label, present }, "Could not set the labels"),
       toggleState: () => toggleState(),
       editBody: (opener) => { if (!archiveView.readOnly()) bodyEditor.open(opener); },
     },
@@ -872,6 +872,9 @@ export function mountTaskPage(host, options) {
   }
 
   function requestFullContent(task, authority) {
+    // The metadata write already owns a read after its acknowledgment. A
+    // repair announced while publishing that reply can join that refresh.
+    if (metadataRefreshing) return;
     const key = taskFullRefreshKey(task, contentHeader);
     if (!key || key === attemptedFullRefresh || repairIsAdmitting(key)) return;
     void requestOwnedTaskRead(authority, key);
@@ -967,16 +970,20 @@ export function mountTaskPage(host, options) {
 
   /** Detail writes are announcements, never payload delivery. Re-read the
    *  record they named and only then let it reach the renderer. */
-  const taskWatcher = subscribeCache(taskAddress(state.deviceId, state.projectId, state.taskId), async () => {
+  const taskWatcher = subscribeCache(taskAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask(true));
+  const editsWatcher = subscribeCache(taskMetadataEditsAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask(false));
+  async function repaintTask(detailChanged) {
     const cached = await readTaskRecord(state.deviceId, state.projectId, state.taskId);
     if (state.disposed || !cached) return;
     const previousFirst = state.rows[0]?.key;
     take(cached);
-    void readContentHeader();
-    reads.succeeded();
+    if (detailChanged) {
+      void readContentHeader();
+      reads.succeeded();
+    }
     paint({ olderItemsPrepended: Boolean(previousFirst) && state.rows.findIndex((row) => row.key === previousFirst) > 0 });
     void readRoutedComment();
-  });
+  }
 
   const checklistSupportWatcher = subscribeCache(taskChecklistSupportAddress(state.deviceId), async () => {
     const supported = await readTaskChecklistSupport(state.deviceId);
@@ -1218,34 +1225,32 @@ export function mountTaskPage(host, options) {
 
   // ---- the writes ----------------------------------------------------------
 
-  /** Publish the accepted task immediately. The trailing read fills in the
-   *  timeline and handles older acknowledgments without a task record. */
-  async function write(method, params, whatFailed) {
-    if (state.busy || archiveView.readOnly()) return false;
-    state.busy = true;
-    paint();
+  async function dispatchMetadata(owner, method, params) {
+    metadataRefreshing = true;
     try {
-      const owner = captureTaskAction(state);
-      await wrapTaskMutationCall(owner.deviceId, method, async () => {
-        await dispatchTaskAction(owner, method, params);
-        if (!state.disposed && owner.accept()) await requestOwnedTaskRead(owner);
-      }, { projectId: owner.projectId, taskId: owner.taskId });
-      return true;
-    } catch (error) {
-      if (!state.disposed) notifyError(whatFailed, messageOf(error));
-      return false;
+      await dispatchTaskAction(owner, method, params);
+      if (!state.disposed && owner.accept()) await requestOwnedTaskRead(owner);
     } finally {
-      state.busy = false;
-      paint();
+      metadataRefreshing = false;
+      // A distinct repair, such as a newer summary arriving after dispatch,
+      // can still be required after the write's own read completes.
+      if (!state.disposed) void readContentHeader();
     }
   }
 
-  const toggleState = () =>
-    write(
-      state.task.state === "closed" ? "tasks.reopen" : "tasks.close",
-      { task_id: state.taskId },
-      state.task.state === "closed" ? "Could not reopen this task" : "Could not close this task",
-    );
+  function write(edit, whatFailed) {
+    if (archiveView.readOnly()) return Promise.resolve(false);
+    const owner = captureTaskAction(state);
+    return enqueueTaskMetadataEdit({
+      owner, base: taskAddress(owner.deviceId, owner.projectId, owner.taskId), edit,
+      dispatch: dispatchMetadata,
+      onFailure: (error) => { if (!state.disposed) notifyError(whatFailed, messageOf(error)); },
+    });
+  }
+
+  const toggleState = () => state.task.state === "closed"
+    ? write({ field: "state", value: "open" }, "Could not reopen this task")
+    : write({ field: "state", value: "closed" }, "Could not close this task");
 
   /// What a comment would carry, or null when there is nothing to send yet.
   /// A comment that is only a screenshot is a comment, so the tray can carry
@@ -1693,7 +1698,8 @@ export function mountTaskPage(host, options) {
       stopWaitingForReader();
       watcher.dispose();
       stopGreeting();
-      taskWatcher?.();
+      taskWatcher();
+      editsWatcher();
       columnsWatcher();
       listColumnsWatcher();
       contentHeaderWatcher();

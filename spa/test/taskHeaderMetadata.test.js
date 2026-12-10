@@ -8,7 +8,7 @@ const projectId = "proj-1";
 const taskId = "task-1";
 const projectKey = "dev-1|proj-1";
 const storedTask = task({ id: taskId, project_id: projectId, title: "Ship the header", priority: "high", labels: ["ui"] });
-let host, view, cache, content, call, feed;
+let host, view, cache, content, call, feed, fence;
 
 async function publish(changes = {}) {
   const address = cache.taskAddress(deviceId, projectId, taskId);
@@ -25,14 +25,23 @@ beforeEach(async () => {
   globalThis.IDBKeyRange = IDBKeyRange;
   cache = await import("../src/core/trackerCache.js");
   content = await import("../src/core/taskContentAuthority.js");
+  fence = await import("../src/core/taskMutationFence.js");
   const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
   host = document.body.appendChild(document.createElement("div"));
   await publish();
   feed = {};
-  call = vi.fn(() => new Promise(() => {}));
+  let initialGet = true;
+  call = vi.fn((method) => {
+    if (method === "tasks.get" && initialGet) {
+      initialGet = false;
+      return Promise.resolve({ task: storedTask, timeline: [] });
+    }
+    return new Promise(() => {});
+  });
   view = mountTaskPage(host, { deviceId, projectId, taskId, projectKey,
     callRpc: call, feed: () => feed, catalog: () => ({ providers: [] }) });
   await vi.waitFor(() => expect(query("h1")?.textContent).toBe(storedTask.title));
+  await vi.waitFor(() => expect(call.mock.calls.some(([method]) => method === "tasks.get")).toBe(true));
 });
 
 afterEach(async () => {
@@ -153,4 +162,102 @@ it("shows up to three prerequisite links and the cached dependent count", async 
   expect(links.map((link) => link.textContent)).toEqual(["#2", "#3", "#4"]);
   expect(links[0].getAttribute("href")).toBe("#/device/dev-1/project/proj-1/tasks/task-2");
   expect(query("[aria-label='2 more prerequisites']").textContent).toBe("+2");
+});
+
+const pending = () => fence.taskMutationsPendingFor({ deviceId, projectId }, taskId);
+
+function controlWrites() {
+  let serverTask = storedTask;
+  const writes = [];
+  call.mockImplementation((method, params) => {
+    if (method === "tasks.get") return Promise.resolve({ task: serverTask, timeline: [] });
+    if (method !== "tasks.update") return Promise.resolve({});
+    return new Promise((resolve, reject) => {
+      writes.push({ params, reject, accept() {
+        const { task_id: _taskId, ...patch } = params;
+        serverTask = { ...serverTask, ...patch, updated_at: new Date().toISOString() };
+        resolve({ task: serverTask });
+      } });
+    });
+  });
+  return writes;
+}
+
+function openMetadata() {
+  query("[data-task-more]").click();
+  query("[data-action=info]").click();
+  return info();
+}
+
+function changeMetadata(dialog, field, value) {
+  const select = dialog.querySelector(`#task-${field}`);
+  expect(select.disabled).toBe(false);
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function addLabel(dialog, label) {
+  const field = dialog.querySelector("#task-labels");
+  expect(field.disabled).toBe(false);
+  field.value = label;
+  field.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+}
+
+it("paints queued edits from the cache immediately and sends them in order under the task fence", async () => {
+  const writes = controlWrites();
+  const observations = [];
+  const stop = fence.subscribeTaskMutations(deviceId, ({ task }) => {
+    if (task?.taskId === taskId) observations.push(task.pending);
+  });
+  try {
+    const dialog = openMetadata();
+    changeMetadata(dialog, "priority", "low");
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    changeMetadata(dialog, "status", "done");
+    addLabel(dialog, "extra");
+    await vi.waitFor(async () => {
+      const record = await cache.readTaskRecord(deviceId, projectId, taskId);
+      expect(record.task).toMatchObject({ priority: "low", status: "done", labels: ["ui", "extra"] });
+      expect(query("[data-task-status-chip]").getAttribute("aria-label")).toBe("Status: Done");
+      expect(query('button[aria-label="Label: extra"]')).not.toBeNull();
+    });
+    expect(writes.map(({ params }) => params)).toEqual([{ task_id: taskId, priority: "low" }]);
+    expect(pending()).toBeGreaterThan(0);
+
+    writes[0].accept();
+    await vi.waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1].params).toEqual({ task_id: taskId, status: "done" });
+    expect(pending()).toBeGreaterThan(0);
+    expect(query('button[aria-label="Label: extra"]')).not.toBeNull();
+
+    writes[1].accept();
+    await vi.waitFor(() => expect(writes).toHaveLength(3));
+    expect(writes[2].params).toEqual({ task_id: taskId, labels: ["ui", "extra"] });
+    expect(pending()).toBeGreaterThan(0);
+    writes[2].accept();
+    await vi.waitFor(() => expect(pending()).toBe(0));
+    expect(observations.filter((count) => count === 0)).toHaveLength(1);
+    expect(observations.at(-1)).toBe(0);
+    expect((await cache.readTaskRecord(deviceId, projectId, taskId)).task)
+      .toMatchObject({ priority: "low", status: "done", labels: ["ui", "extra"] });
+  } finally {
+    stop();
+  }
+});
+
+it("removes a refused label edit without reviving it in the following label write", async () => {
+  const writes = controlWrites();
+  const dialog = openMetadata();
+  addLabel(dialog, "refused");
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  addLabel(dialog, "saved");
+  await vi.waitFor(() => expect(query('button[aria-label="Label: saved"]')).not.toBeNull());
+  writes[0].reject(new Error("Label refused"));
+  await vi.waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1].params).toEqual({ task_id: taskId, labels: ["ui", "saved"] });
+  await vi.waitFor(() => expect(query('button[aria-label="Label: refused"]')).toBeNull());
+  expect(document.querySelector("#notices").textContent).toContain("Could not set the labels");
+  writes[1].accept();
+  await vi.waitFor(() => expect(pending()).toBe(0));
+  expect((await cache.readTaskRecord(deviceId, projectId, taskId)).task.labels).toEqual(["ui", "saved"]);
 });

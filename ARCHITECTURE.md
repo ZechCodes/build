@@ -5724,8 +5724,13 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   or dependencies exist. `trackerTaskInfo.js` keeps a mounted dialog while
   open and updates its metadata from cached task records. The header and
   dialog use the same task actions, and cache paints preserve open controls
-  and the label input's text, focus and selection. Label suggestions come
-  from the project's cached tasks.
+  and the dialog's scroll, input text, focus and selection. Label suggestions
+  come from the project's cached tasks. `taskMetadataEdits.js` writes each
+  edit into a tab-owned cache projection before sending it. The task reader
+  applies pending edits over the canonical record. Writes for the same task
+  run in order and keep their mutation fences through the trailing read.
+  A refusal removes only its own edit, and queued label changes use the
+  latest canonical labels when they send.
 - **Task-page watch presses** (#1264). Each press toggles the held task
   detail, normalized summary and list rows in a cache transaction. The
   button paints the cached value and stays available through pending presses.

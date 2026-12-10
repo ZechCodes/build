@@ -19,6 +19,7 @@
 // record is written through by the task page itself on first open, which is
 // how every other detail surface warms its own cache.
 
+import { projectTaskMetadata, taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { mergeCachedAtomically, mergeCachedRecordsTogether, readCached, readCachedMany, recordWriteOf } from "./localCache.js";
 import { taskUnreadKey, latestTaskMark } from "./trackerUnread.js";
 import { readsAddress } from "./taskReadOrder.js";
@@ -403,8 +404,11 @@ function detailWithHeaderBarrier(value, header) {
 }
 
 export async function readTaskRecord(deviceId, projectId, taskId) {
-  const [record, summary] = await readCachedMany([taskAddress(deviceId, projectId, taskId), normalizedAddress(deviceId, projectId, taskId)]);
-  return detailWithHeaderBarrier(record?.value, summary?.value?.task);
+  const [record, summary, pending] = await readCachedMany([
+    taskAddress(deviceId, projectId, taskId), normalizedAddress(deviceId, projectId, taskId),
+    taskMetadataEditsAddress(deviceId, projectId, taskId),
+  ]);
+  return projectTaskMetadata(detailWithHeaderBarrier(record?.value, summary?.value?.task), pending?.value);
 }
 
 export async function readTasksQueryRecord(deviceId, projectId, params) {

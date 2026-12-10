@@ -185,6 +185,7 @@ it("honors unrelated Latin letters on the physical C and V keys", () => {
   const { api, press } = setup({ selection: "selected" });
   expect(press("j", { ctrlKey: true, code: "KeyC" })).toBe(false);
   expect(press("k", { ctrlKey: true, code: "KeyV" })).toBe(false);
+  expect(press("é", { ctrlKey: true, code: "KeyV" })).toBe(false);
   expect(api.writeText).not.toHaveBeenCalled();
   expect(api.readText).not.toHaveBeenCalled();
 });

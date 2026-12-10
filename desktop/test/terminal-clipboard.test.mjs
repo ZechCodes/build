@@ -56,6 +56,7 @@ test("desktop uses native paste for Dvorak and Cyrillic clipboard chords", () =>
     assert.equal(preload.keydown({ key: "v", code: "Period", ...modifiers }), true);
     assert.equal(preload.keydown({ key: "м", code: "KeyV", ...modifiers }), true);
     assert.equal(preload.keydown({ key: "k", code: "KeyV", ...modifiers }), false);
+    assert.equal(preload.keydown({ key: "é", code: "KeyV", ...modifiers }), false);
     assert.equal(preload.keydown({ key: "v", code: "KeyV", ...modifiers }), false);
     assert.deepEqual(preload.messages, ["build:terminal-paste", "build:terminal-paste"]);
   }

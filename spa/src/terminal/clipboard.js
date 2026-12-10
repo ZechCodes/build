@@ -8,7 +8,7 @@ const PASTE_CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
 function clipboardKey(event) {
   if (event.altKey || event.isComposing || event.ctrlKey === event.metaKey) return "";
   if (event.metaKey && event.shiftKey) return "";
-  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase();
+  if (/^\p{Script=Latin}$/u.test(event.key)) return event.key.toLowerCase();
   return PHYSICAL_CLIPBOARD_KEYS[event.code];
 }
 

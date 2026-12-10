@@ -37,7 +37,7 @@ function needsNativePaste(event, platform) {
   if (!event.isTrusted || event.isComposing || event.altKey || event.ctrlKey === event.metaKey) return false;
   if (event.metaKey && event.shiftKey) return false;
   const typedV = /^v$/i.test(event.key);
-  if (!typedV && (/^[a-z]$/i.test(event.key) || event.code !== "KeyV")) return false;
+  if (!typedV && (/^\p{Script=Latin}$/u.test(event.key) || event.code !== "KeyV")) return false;
   const platformShortcut = platform === "darwin" ? event.metaKey : event.ctrlKey;
   return !(platformShortcut && typedV && event.code === "KeyV");
 }

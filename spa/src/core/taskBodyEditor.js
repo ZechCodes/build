@@ -23,7 +23,7 @@ export const taskBodyEditorHtml = `
 const editorText = (source) => source.replace(/\r\n?/g, "\n");
 const changedBody = "The task body changed. Review the current body below before saving again.";
 
-export function createTaskBodyEditor(host, { readBody, readRefs = () => null, supported, busy, save, secrets, refresh }) {
+export function createTaskBodyEditor(host, { readBody, readRefs = () => null, supported, busy, save, secrets, refresh, onEditing = () => {} }) {
   let controls, source, sourceRefs, draft = null, failure = "", disposed = false, confirming = false;
   let restored = null;
   const removed = new Set();
@@ -77,6 +77,7 @@ export function createTaskBodyEditor(host, { readBody, readRefs = () => null, su
     const pending = locked(), current = readBody();
     const stale = editing() && !pending && staleBase();
     form.hidden = !editing();
+    onEditing(editing());
     field.readOnly = Boolean(pending);
     rebase.hidden = !stale || typeof current !== "string";
     cancel.disabled = pending;

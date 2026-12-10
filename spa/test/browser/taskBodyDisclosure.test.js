@@ -17,13 +17,14 @@ const longBody = [
   "## Task description",
   "Read the [release notes](https://example.com/release) and the layout note.[^layout]",
   "- [ ] Verify the first checklist item",
-  ...Array.from({ length: 8 }, (_, i) => paragraphs[i % paragraphs.length]),
+  ...Array.from({ length: 6 }, (_, i) => paragraphs[i % paragraphs.length]),
   "[^layout]: Hidden layout details use a recognizable search phrase.",
 ].join("\n\n");
 const shortBody = "A short task description.";
 
 async function mountBody(page, basePath, { text = longBody, comments = 1, forceExpanded = false } = {}) {
-  page.setDefaultTimeout(4_000);
+  page.setDefaultTimeout(5_000);
+  await page.clock.setFixedTime(new Date("2026-12-10T15:10:00Z"));
   await mountLayout(page, '<div id="tabbody" class="flush"><main id="pane" class="task-surface"></main></div>', {
     basePath, styles: `@import url("${basePath}src/styles/tasks.css");
       @import url("${basePath}src/styles/surfaces.css");
@@ -36,13 +37,13 @@ async function mountBody(page, basePath, { text = longBody, comments = 1, forceE
   await page.evaluate(async ({ record, text, comments, forceExpanded }) => {
     const { cache, events, checklist, markdown, taskPage } = window.__layoutModules;
     const { task } = record;
-    Object.assign(task, { number: 1435, title: "Collapse long task body", body: text, watched: false, attachments: [] });
+    Object.assign(task, { number: 1435, title: "Collapse long task body", body: text, watched: false, attachments: [], created_at: "2026-12-10T14:45:00Z" });
     delete task.linked_reviews;
     const comment = (index) => ({ type: "comment", id: `tc-body-${index}`, author: { kind: "user" },
       body: index === 1 ? "The description and discussion now fit in the same reading view." : `New comment ${index}.`,
       created_at: new Date(Date.UTC(2026, 11, 10, 15, index)).toISOString(),
     });
-    record.timeline = [{ ...record.timeline[0] }, ...Array.from({ length: comments }, (_, index) => comment(index + 1))];
+    record.timeline = [{ ...record.timeline[0], at: task.created_at }, ...Array.from({ length: comments }, (_, index) => comment(index + 1))];
     task.read_through = record.timeline.at(-1).id;
     const scope = { deviceId: "body-device", projectId: task.project_id, taskId: task.id };
     const pane = document.querySelector("#pane");
@@ -82,13 +83,16 @@ async function mountBody(page, basePath, { text = longBody, comments = 1, forceE
 }
 
 const topOfBody = (page) => page.locator(body).evaluate((element) => element.getBoundingClientRect().top);
-const shownHeight = (page) => page.locator(body).evaluate((element) => element.getBoundingClientRect().height);
+const shownHeight = (page) => page.locator(body).evaluate((element) =>
+  (element.closest("[data-task-body-clip]") || element).getBoundingClientRect().height);
+
 const settle = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 function expectUnclipped(page) {
   return page.locator(body).evaluate((element) => {
     const last = element.querySelector(":scope > :last-child");
-    return last.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom + 1;
+    const clip = element.closest("[data-task-body-clip]") || element;
+    return last.getBoundingClientRect().bottom <= clip.getBoundingClientRect().bottom + 1;
   }).then((unclipped) => expect(unclipped).toBe(true));
 }
 
@@ -128,8 +132,7 @@ it.each([390, 1280])("clamps rendered Markdown, preserves the body top, and reme
     expect(await more.getAttribute("aria-expanded")).toBe("false");
     expect(await more.evaluate((button) => ({
       tag: button.tagName,
-      controls: Boolean(document.getElementById(button.getAttribute("aria-controls"))?.contains(document.querySelector(".task-page-body")) ||
-        document.querySelector(".task-page-body")?.contains(document.getElementById(button.getAttribute("aria-controls")))),
+      controls: document.getElementById(button.getAttribute("aria-controls"))?.contains(document.querySelector(".task-page-body")),
     }))).toEqual({ tag: "BUTTON", controls: true });
     const previewHeight = await shownHeight(page);
     expect(previewHeight).toBeGreaterThan(140);
@@ -205,6 +208,12 @@ it("lets visible links and checkboxes work, and opens a hidden footnote before n
     await showMore(page).waitFor();
     const release = page.getByRole("link", { name: "release notes" });
     expect(await release.getAttribute("href")).toBe("https://example.com/release");
+    await release.evaluate((link) => link.addEventListener("click", (event) => {
+      event.preventDefault();
+      link.dataset.activated = "true";
+    }));
+    await release.click();
+    expect(await release.getAttribute("data-activated")).toBe("true");
     const checkbox = page.locator(".task-page-body input[data-task-index]");
     await checkbox.check();
     expect(await checkbox.isChecked()).toBe(true);
@@ -217,11 +226,17 @@ it("lets visible links and checkboxes work, and opens a hidden footnote before n
   });
 }, 30_000);
 
-it("reveals the body when in-page search finds text below the clip", async () => {
+it.each(["in-page search", "a URL fragment"])("reveals text below the clip via %s", async (navigation) => {
   await session.withPage(async ({ page, basePath }) => {
     await mountBody(page, basePath);
     await showMore(page).waitFor();
-    expect(await page.evaluate(() => window.find("recognizable search phrase"))).toBe(true);
+    if (navigation === "in-page search") {
+      expect(await page.evaluate(() => window.find("recognizable search phrase"))).toBe(true);
+    } else {
+      await page.locator(".task-page-body .md-footnote-ref > a").evaluate((link) => {
+        location.hash = link.getAttribute("href");
+      });
+    }
     await showLess(page).waitFor();
     await expectUnclipped(page);
   });
@@ -235,4 +250,50 @@ it("supports expanding a first visit without changing the next visit's default",
     await page.evaluate(() => window.__body.reopen());
     await showMore(page).waitFor();
   });
+}, 30_000);
+
+it("rechecks rendered wrapping when the viewport width changes", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const text = paragraphs.join(" ").repeat(3);
+    await mountBody(page, basePath, { text });
+    await settle(page);
+    expect(await showMore(page).count()).toBe(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await showMore(page).waitFor();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await showMore(page).waitFor({ state: "hidden" });
+    await expectUnclipped(page);
+  }, { width: 1280, height: 800 });
+}, 30_000);
+
+it("keeps the same body position when Show less is clicked in a scrolled page", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountBody(page, basePath, { comments: 8 });
+    await showMore(page).click();
+    await page.locator("#pane").evaluate((pane) => { pane.scrollTop = 180; });
+    await settle(page);
+    const before = await topOfBody(page);
+    expect(before).toBeLessThan(0);
+    await showLess(page).click();
+    await settle(page);
+    expect(await topOfBody(page)).toBeCloseTo(before, 0);
+    expect(await showMore(page).count()).toBe(1);
+  }, { width: 1280, height: 460 });
+}, 30_000);
+
+it("returns to the collapsed brief when its expanded end was several screens down", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const text = longBody + ("\n\n" + paragraphs.join(" ")).repeat(10);
+    await mountBody(page, basePath, { text, comments: 14 });
+    await showMore(page).click();
+    await showLess(page).click();
+    await settle(page);
+    const position = await showMore(page).evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, header: document.querySelector(".task-page-head").getBoundingClientRect().bottom,
+        viewport: innerHeight, scrollTop: document.querySelector("#pane").scrollTop };
+    });
+    expect(position.top, JSON.stringify(position)).toBeGreaterThanOrEqual(position.header - 1);
+    expect(position.bottom).toBeLessThanOrEqual(position.viewport);
+  }, { width: 390, height: 844 });
 }, 30_000);

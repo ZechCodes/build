@@ -582,6 +582,14 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
   background:var(--panel2); border-radius:10px; padding:12px 14px; margin:0 0 20px;
 }
 .task-page-body.empty { color:var(--dim); font-style:italic; }
+.task-body-disclosure { margin-block-end:20px; }
+.task-body-disclosure .task-page-body { margin-block-end:0; }
+[data-task-body-clip][data-collapsed] {
+  overflow:hidden;
+  mask-image:linear-gradient(var(--ink) calc(100% - 1.75rem), transparent);
+}
+[data-task-body-toggle] { margin-block-start:6px; }
+[data-task-body-toggle][hidden] { display:none; }
 .task-secret-chip { display:flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
 .task-secret-chip [data-task-secret-actions] { flex-basis:100%; }
 

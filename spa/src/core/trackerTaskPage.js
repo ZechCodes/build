@@ -88,6 +88,7 @@ import { taskUnreadReading, taskUnreadRules, latestTaskMark, taskWatchBaseline }
 import { mountNewMessagesPill } from "./newMessagesPill.js";
 import { scrollWithin } from "./scrollWithin.js";
 import { createTaskBodyWrites } from "./taskBodyWrites.js";
+import { createTaskBodyDisclosure } from "./taskBodyDisclosure.js";
 import { createTaskBodyEditor } from "./taskBodyEditor.js";
 import { readTaskChecklistSupport, taskChecklistSupportAddress } from "./taskChecklistSupport.js";
 import { createTaskReplyNavigation } from "./taskCommentReplies.js";
@@ -110,6 +111,8 @@ function captureTaskAction(state) {
     context: contextFor(deviceId), identity: deviceContextIdentity(deviceId), session: deviceSession(deviceId) };
   return { ...captured, accept: () => sameTaskVisit(state, captured) && currentTaskOwner(captured) };
 }
+
+const isComment = (row) => row.type === "comment";
 
 const sameTaskVisit = (state, captured) => state.deviceId === captured.deviceId && state.projectId === captured.projectId
   && state.taskId === captured.taskId && state.callRpc === captured.callRpc;
@@ -321,7 +324,9 @@ export function mountTaskPage(host, options) {
       void refresh();
     },
   });
+  const bodyDisclosure = createTaskBodyDisclosure(host, state);
   const bodyEditor = createTaskBodyEditor(host, {
+    onEditing: bodyDisclosure.setEditing,
     readBody: () => state.task?.body,
     readRefs: () => state.task?.secrets,
     secrets: bodySecrets, refresh: () => refresh(),
@@ -554,6 +559,7 @@ export function mountTaskPage(host, options) {
     unframed = html;
     Object.values(held).forEach((parts) => parts.clear());
     header.dispose();
+    bodyDisclosure.dispose();
     host.innerHTML = html;
     stopHeadMeasurement();
     timelineOpening?.reset();
@@ -730,6 +736,8 @@ export function mountTaskPage(host, options) {
     const preview = main.querySelector("[data-task-body-preview]");
     if (patchParts(preview, held.body, parts).length) painted.add("body-preview");
     bodyEditor.sync();
+    bodyDisclosure.sync(preview.querySelector("[data-task-body-disclosure]"),
+      state.rows.some(isComment) || state.anchorRows.some(isComment));
   }
 
   /** The Sub-tasks section (#1228): kept, and told the cached detail and the
@@ -1688,6 +1696,7 @@ export function mountTaskPage(host, options) {
       replyNavigation.dispose();
       bodyWrites.dispose();
       bodyEditor.dispose();
+      bodyDisclosure.dispose();
       header.dispose();
       subtaskAsks.dispose();
       subtasks.dispose();

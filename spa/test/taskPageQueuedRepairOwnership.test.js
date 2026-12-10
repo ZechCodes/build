@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { fakeSession } from "./deviceSessionFixture.js";
 import { task } from "./trackerWireFixture.js";
+import { called } from "./waits.js";
 
 const deviceId = "queued-page-repair", projectId = "proj-1", taskId = "task-42";
 const scope = { deviceId, projectId };
@@ -17,7 +18,7 @@ const deferred = () => {
 };
 let page, runtime, requests;
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
@@ -25,6 +26,7 @@ beforeEach(() => {
   page = null;
   runtime = null;
   requests = [];
+  await loadRuntime();
 });
 
 afterEach(async () => {
@@ -52,6 +54,11 @@ function sessionWithHeldReads() {
   return { session, gets };
 }
 
+async function waitForGets({ session, gets }, count) {
+  await called(session.call, () => gets.length >= count);
+  expect(gets).toHaveLength(count);
+}
+
 async function greetSession(owner, context) {
   await runtime.changes.greetBridge(owner.session.call, {
     deviceId, isCurrent: () => context.session === owner.session,
@@ -63,7 +70,7 @@ async function greetSession(owner, context) {
   });
 }
 
-async function mountRealPage() {
+async function loadRuntime() {
   runtime = {
     tracker: await import("../src/core/trackerCache.js"),
     content: await import("../src/core/taskContentAuthority.js"),
@@ -72,6 +79,9 @@ async function mountRealPage() {
     changes: await import("../src/core/changeEvents.js"),
     reads: [], asks: [],
   };
+  runtime.observeRead = vi.fn((done) => runtime.reads.push(done));
+  runtime.observeAsk = vi.fn((done) => runtime.asks.push(done));
+  const { observeRead, observeAsk } = runtime;
   // Observe the actual scheduler; all queueing, ownership checks, and readers
   // execute unchanged. Promises let assertions await consumption, not a delay.
   const trailing = await import("../src/core/trailingRead.js"), original = trailing.trailingRead;
@@ -79,15 +89,20 @@ async function mountRealPage() {
     if (reader.name !== "readTask") return original(reader, options);
     const scheduled = original((...args) => {
       const done = Promise.resolve(reader(...args));
-      runtime.reads.push(done);
+      observeRead(done);
       return done;
     }, options);
     return (...args) => {
       const done = scheduled(...args);
-      runtime.asks.push(done);
+      observeAsk(done);
       return done;
     };
   });
+  // Keep the initial module transform in the setup hook's budget.
+  ({ mountTaskPage: runtime.mountTaskPage } = await import("../src/core/trackerTaskPage.js"));
+}
+
+async function mountRealPage() {
   const address = runtime.tracker.taskAddress(deviceId, projectId, taskId);
   const contentRead = await runtime.content.captureTaskContentRead(address, { revalidate: "full" });
   await runtime.tracker.writeTaskRecord(deviceId, projectId, taskId,
@@ -98,13 +113,12 @@ async function mountRealPage() {
   const old = sessionWithHeldReads();
   const context = runtime.contexts.adoptDeviceSession(old.session);
   await greetSession(old, context);
-  const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
-  page = mountTaskPage(document.querySelector("#queued-page"), {
+  page = runtime.mountTaskPage(document.querySelector("#queued-page"), {
     ...scope, taskId, projectKey: `${deviceId}|${projectId}`, callRpc: context.rpc,
     catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
     feed: () => ({ items: [], workspaces: [] }), navigate: vi.fn(),
   });
-  await vi.waitFor(() => expect(old.gets).toHaveLength(1));
+  await waitForGets(old, 1);
   expect(runtime.asks).toHaveLength(1);
   return { address, old, context, writer, coherentReads };
 }
@@ -123,7 +137,7 @@ async function reannounceSameKey(mounted, key) {
   const before = mounted.coherentReads.mock.calls.length;
   // A real cache announcement, retaining the exact record and retirement K.
   await runtime.local.mergeCachedAtomically(mounted.address, (record) => record);
-  await vi.waitFor(() => expect(mounted.coherentReads.mock.calls.length).toBeGreaterThan(before));
+  await called(mounted.coherentReads, () => mounted.coherentReads.mock.calls.length > before);
   const observed = mounted.coherentReads.mock.results.slice(before);
   await Promise.all(observed.map((result) => result.value));
   expect(runtime.content.taskFullRefreshKey((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task)).toBe(key);
@@ -132,7 +146,8 @@ async function reannounceSameKey(mounted, key) {
 async function replaceWithQueuedRepair() {
   const mounted = await mountRealPage();
   const key = await retireBody(mounted);
-  await vi.waitFor(() => expect(runtime.asks).toHaveLength(2));
+  await called(runtime.observeAsk, () => runtime.asks.length >= 2);
+  expect(runtime.asks).toHaveLength(2);
   expect(runtime.reads).toHaveLength(1); // K is queued behind the old RPC.
   const replacement = sessionWithHeldReads();
   expect(runtime.contexts.adoptDeviceSession(replacement.session)).toBe(mounted.context);
@@ -152,7 +167,8 @@ async function replaceWithQueuedRepair() {
 it("keeps the same repair key cached before replacement greeting and dispatches it under the negotiated owner", async () => {
   const mounted = await replaceWithQueuedRepair();
   await reannounceSameKey(mounted, mounted.key);
-  await vi.waitFor(() => expect(runtime.reads).toHaveLength(3));
+  await called(runtime.observeRead, () => runtime.reads.length >= 3);
+  expect(runtime.reads).toHaveLength(3);
   expect(mounted.replacement.gets).toHaveLength(0);
   expect(mounted.replacement.session.call.mock.calls.some(([method]) => method === "session.hello")).toBe(false);
   expect(mounted.context.adapter).toBeNull();
@@ -166,7 +182,7 @@ it("keeps the same repair key cached before replacement greeting and dispatches 
   const selection = selectAdapter(greeting);
   runtime.contexts.adoptBridgeSelection(mounted.context, selection,
     selection.create(mounted.replacement.session.call));
-  await vi.waitFor(() => expect(mounted.replacement.gets).toHaveLength(1));
+  await waitForGets(mounted.replacement, 1);
   mounted.replacement.gets[0].resolve(answer("Current negotiated repair"));
   await runtime.asks.at(-1);
   expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.title).toBe("Current negotiated repair");
@@ -179,7 +195,7 @@ it("recovers the queued repair through a real replacement greeting normal refres
   // This is an independent positive: greeting's normal demand can cover K.
   // It does not establish that a pre-greeting same-key repair was admitted.
   await greetSession(mounted.replacement, mounted.context);
-  await vi.waitFor(() => expect(mounted.replacement.gets).toHaveLength(1));
+  await waitForGets(mounted.replacement, 1);
   expect(mounted.replacement.session.call.mock.calls.filter(([method]) => method === "session.hello")).toHaveLength(1);
   mounted.replacement.gets[0].resolve(answer("Greeting repaired title"));
   await runtime.asks.at(-1);
@@ -193,7 +209,7 @@ it("coalesces an admitted repair key through refusal and admits a genuine later 
   mounted.old.gets[0].resolve(answer());
   await runtime.asks[0];
   const key = await retireBody(mounted);
-  await vi.waitFor(() => expect(mounted.old.gets).toHaveLength(2));
+  await waitForGets(mounted.old, 2);
   await reannounceSameKey(mounted, key);
   expect(runtime.asks).toHaveLength(2);
   expect(mounted.old.gets).toHaveLength(2);
@@ -204,7 +220,7 @@ it("coalesces an admitted repair key through refusal and admits a genuine later 
   expect(mounted.old.gets).toHaveLength(2);
   const nextKey = await retireBody(mounted);
   expect(nextKey).not.toBe(key);
-  await vi.waitFor(() => expect(mounted.old.gets).toHaveLength(3));
+  await waitForGets(mounted.old, 3);
   mounted.old.gets[2].resolve(answer("Later retirement repaired"));
   await runtime.asks[2];
   expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.title).toBe("Later retirement repaired");

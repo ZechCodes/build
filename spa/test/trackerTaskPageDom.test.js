@@ -20,7 +20,7 @@ vi.mock("../src/core/scopedSyncRegistry.js", () => ({
 }));
 
 import { columns, comment, event, task } from "./trackerWireFixture.js";
-import { painted } from "./waits.js";
+import { called, holds, painted } from "./waits.js";
 import { chooseTaskAction, openTaskInfo, taskAction } from "./taskHeaderControls.js";
 import tasksGetFixture from "../../fixtures/api/v1/tasks.get.json";
 
@@ -231,13 +231,14 @@ it("loads an older page when the cached task window is missing unread entries", 
   });
   await mount({}, { waitForPaint: false });
   const pending = () => listed("tasks.get").filter(([, params]) => params.before);
-  await vi.waitFor(() => expect(pending()).toHaveLength(1));
+  await called(call, () => pending().length > 0);
+  expect(pending()).toHaveLength(1);
   expect(pending()[0][1].before).toBe("unread-older");
   expect(host.querySelector(".task-unread-line").nextElementSibling.id).toBe("comment-tc-03");
   expect(listed("tasks.read_through")).toHaveLength(0);
 
   release({ ...answerFor(taskFields, timeline.slice(0, -1)), has_more: false, next_cursor: null });
-  await vi.waitFor(() => expect(host.querySelector(".task-unread-line").nextElementSibling.id).toBe("comment-tc-01"));
+  await painted(holds(() => expect(host.querySelector(".task-unread-line")?.nextElementSibling?.id).toBe("comment-tc-01")), host);
   expect(pending()).toHaveLength(1);
 });
 
@@ -1160,9 +1161,15 @@ describe("the composer", () => {
 
   it("reverts a refused watch and explains an unsupported command plainly", async () => {
     await mount();
-    refuses = { method: "tasks.watch", message: "unknown method: tasks.watch" };
+    const refusal = Promise.withResolvers();
+    const respond = call.getMockImplementation();
+    call.mockImplementation((method, ...args) => method === "tasks.watch" ? refusal.promise : respond(method, ...args));
     host.querySelector(".rail-watch").click();
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalled());
+    await painted((root) => root.querySelector('.rail-watch[aria-pressed="true"]'), host);
+    await called(call, () => listed("tasks.watch").length > 0);
+    refusal.reject(new Error("unknown method: tasks.watch"));
+    await called(notifyError);
+    await painted((root) => root.querySelector('.rail-watch[aria-pressed="false"]'), host);
     expect(host.querySelector(".rail-watch").getAttribute("aria-pressed")).toBe("false");
     expect(notifyError).toHaveBeenCalledWith("This bridge does not support watching tasks.");
   });

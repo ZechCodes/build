@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { columns, event, task } from "./trackerWireFixture.js";
 import { fakeSession } from "./deviceSessionFixture.js";
+import { announced, called, holds, painted } from "./waits.js";
 
 const deviceId = "pending-content-adapter", projectId = "proj-1", taskId = "task-42";
 const scope = { deviceId, projectId };
@@ -18,12 +19,13 @@ const deferred = () => {
 };
 let runtime, page, feed;
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = '<div id="pending-page"></div>';
   runtime = null; page = null; feed = null;
+  await setup();
 });
 afterEach(async () => {
   page?.dispose(); feed?.dispose();
@@ -84,10 +86,15 @@ async function setup() {
   await runtime.tracker.writeTaskRecord(deviceId, projectId, taskId, runtime.tracker.taskRecord(held, timeline), { contentRead });
   runtime.actualWriter = runtime.tracker.writeTaskRecord;
   runtime.writer = vi.spyOn(runtime.tracker, "writeTaskRecord");
+  ({ mountTaskPage: runtime.mountTaskPage } = await import("../src/core/trackerTaskPage.js"));
+}
+
+async function waitForGets(count) {
+  await called(runtime.session.call, () => runtime.gets.length >= count);
+  expect(runtime.gets).toHaveLength(count);
 }
 
 async function mount(kind) {
-  await setup();
   if (kind === "feed") {
     const { createTrackerTaskDetailsFeed } = await import("../src/core/trackerTaskDetailsFeed.js");
     feed = createTrackerTaskDetailsFeed({ ...scope, callRpc: runtime.context.rpc });
@@ -96,15 +103,15 @@ async function mount(kind) {
     expect(runtime.gets).toHaveLength(0);
     return;
   }
-  const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
-  page = mountTaskPage(document.querySelector("#pending-page"), {
+  const host = document.querySelector("#pending-page");
+  page = runtime.mountTaskPage(host, {
     ...scope, taskId, projectKey: `${deviceId}|${projectId}`, callRpc: runtime.context.rpc,
     catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
     feed: () => ({ items: [], workspaces: [] }), navigate: vi.fn(),
   });
-  await vi.waitFor(() => expect(runtime.gets).toHaveLength(1));
+  await waitForGets(1);
   await runtime.reads[0];
-  await vi.waitFor(() => expect(document.querySelector(".task-review-title h1")?.textContent).toBe(held.title));
+  await painted(holds(() => expect(host.querySelector(".task-review-title h1")?.textContent).toBe(held.title)), host);
 }
 
 async function optimisticRetirement() {
@@ -121,16 +128,18 @@ it("registers only the native page update task key through its RPC and existing 
   runtime.holdGets = true;
   document.querySelector("[data-task-status-chip]").click();
   document.querySelector('.task-meta [data-action="ready"]').click();
-  await vi.waitFor(() => expect(runtime.updates).toHaveLength(1));
+  await called(runtime.session.call, () => runtime.updates.length > 0);
+  expect(runtime.updates).toHaveLength(1);
   expect(runtime.fence.taskMutationsPendingFor(scope, taskId)).toBe(1);
   expect(runtime.fence.taskMutationsPendingFor(scope, "unrelated-task")).toBe(0);
   runtime.serverTask = { ...held, status: "ready", title: "Acknowledged ready" };
   runtime.updates[0].resolve({ task: runtime.serverTask });
-  await vi.waitFor(() => expect(runtime.gets).toHaveLength(2));
+  await waitForGets(2);
   expect(runtime.fence.taskMutationsPendingFor(scope, taskId)).toBe(1);
   runtime.gets[1].resolve(answer(runtime.serverTask));
   await runtime.reads[1];
-  await vi.waitFor(() => expect(runtime.fence.taskMutationsPendingFor(scope, taskId)).toBe(0));
+  await announced((listener) => runtime.fence.subscribeTaskMutations(deviceId, listener),
+    () => runtime.fence.taskMutationsPendingFor(scope, taskId) === 0);
   expect(runtime.session.call.mock.calls.filter(([method]) => method === "tasks.update")).toEqual([
     ["tasks.update", { task_id: taskId, status: "ready" }],
   ]);
@@ -146,7 +155,7 @@ it.each(["page", "feed"])("recovers an actual deferred %s full read once its exa
   expect(runtime.fence.taskMutationsPendingFor(scope, taskId)).toBe(1);
   const before = runtime.gets.length, readsBefore = runtime.reads.length, writesBefore = runtime.writer.mock.calls.length;
   await optimisticRetirement();
-  await vi.waitFor(() => expect(runtime.gets).toHaveLength(before + 1));
+  await waitForGets(before + 1);
   const oldSnapshot = { ...held, read_through: "tc-20",
     review_summary: { task_id: taskId, version: 2, status: "closed", mode: "pull_request" } };
   runtime.gets[before].resolve(answer(oldSnapshot));
@@ -165,7 +174,7 @@ it.each(["page", "feed"])("recovers an actual deferred %s full read once its exa
   await pending;
   expect(runtime.fence.taskMutationsPendingFor(scope, taskId)).toBe(0);
   // No cache write, push or public refresh is issued after settlement here.
-  await vi.waitFor(() => expect(runtime.gets).toHaveLength(before + 2));
+  await waitForGets(before + 2);
   runtime.gets[before + 1].resolve(answer(runtime.serverTask));
   await runtime.reads[readsBefore + 1];
   const freshTask = (await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task;
@@ -186,7 +195,7 @@ async function deferredRead(kind) {
   const pending = runtime.fence.wrapTaskMutationCall(deviceId, "tasks.update", () => mutation.promise, { projectId, taskId });
   const before = runtime.gets.length, readsBefore = runtime.reads.length;
   await optimisticRetirement();
-  await vi.waitFor(() => expect(runtime.gets).toHaveLength(before + 1));
+  await waitForGets(before + 1);
   return { mutation, pending, before, readsBefore };
 }
 
@@ -201,7 +210,7 @@ async function landDeferredRead(turn) {
 }
 
 async function finishRecovery(turn) {
-  await vi.waitFor(() => expect(runtime.gets).toHaveLength(turn.before + 2));
+  await waitForGets(turn.before + 2);
   runtime.serverTask = { ...held, title: "Settled ready", status: "ready", updated_at: "2026-10-30T00:00:00Z" };
   runtime.gets[turn.before + 1].resolve(answer(runtime.serverTask));
   await runtime.reads[turn.readsBefore + 1];

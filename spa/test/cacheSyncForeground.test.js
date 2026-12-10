@@ -547,7 +547,7 @@ describe("bounded background streams", () => {
       sync.routeChanged();
       await called(rpc, () => calls("thread.page").some(([, params]) => params.agent_id === "ag-10-b"));
       firstPage.release(answers["tasks.list"]({ project_id: "p2" }));
-      await vi.waitFor(() => expect(calls("tasks.list").some(([, params]) => params.project_id === "p2" && params.cursor)).toBe(true));
+      await called(rpc, () => calls("tasks.list").some(([, params]) => params.project_id === "p2" && params.cursor));
       const continuation = calls("tasks.list").find(([, params]) => params.project_id === "p2" && params.cursor);
       expect(continuation[2]?.priority).toBe("background");
       await push;

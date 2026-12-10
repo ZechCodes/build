@@ -1,9 +1,15 @@
 import { copyText } from "../core/connectionDiagnosticsPanel.js";
 
+const PHYSICAL_CLIPBOARD_KEYS = { KeyC: "c", KeyV: "v" };
+// Preserve tabs and line breaks. ESC and the C1 controls can introduce terminal
+// sequences inside the payload, including the bracketed-paste end marker.
+const PASTE_CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
+
 function clipboardKey(event) {
   if (event.altKey || event.isComposing || event.ctrlKey === event.metaKey) return "";
   if (event.metaKey && event.shiftKey) return "";
-  return event.key.toLowerCase();
+  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase();
+  return PHYSICAL_CLIPBOARD_KEYS[event.code];
 }
 
 async function copySelection(screen, text, clipboard) {
@@ -22,7 +28,8 @@ export function mountTerminalClipboard(screen, term, {
   let disposed = false;
 
   function paste(text) {
-    if (text) term.paste(text);
+    const plainText = text?.replace(PASTE_CONTROLS, "");
+    if (plainText) term.paste(plainText);
   }
 
   async function readPaste() {
@@ -48,10 +55,11 @@ export function mountTerminalClipboard(screen, term, {
   }
 
   function pasteFromKey(event) {
-    // Standard platform shortcuts produce a native paste event even without
-    // the Async Clipboard API. Other chords need a clipboard read in the web
-    // app. On macOS desktop the preload handles the Ctrl aliases first.
-    const native = isMac ? event.metaKey : event.ctrlKey;
+    // Leave a standard platform chord to the browser. Ghostty matches the
+    // physical key, so it can swallow a remapped V before native paste.
+    // Electron's preload routes those chords and the platform aliases first.
+    const platformShortcut = isMac ? event.metaKey : event.ctrlKey;
+    const native = platformShortcut && event.code === "KeyV" && /^v$/i.test(event.key);
     if (native && !event.repeat) return;
     event.preventDefault();
     event.stopPropagation();

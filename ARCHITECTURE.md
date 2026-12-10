@@ -6647,10 +6647,11 @@ new pane mount makes one plain ticket POST and stops if it gets the same 409.
 
 Workspace and agent consoles share the ghostty-web pane and its clipboard
 handlers. Snapshot replay resets the emulator in place so the mouse selection
-still reads the live buffer. Clipboard paste events feed `Terminal.paste` for
-bracketed-paste mode. macOS desktop maps the console's Ctrl+V and Ctrl+Shift+V
-aliases to Electron's native Paste command in the focused hosted main frame,
-with the same paste event and existing clipboard permissions.
+still reads the live buffer. The pane filters terminal control characters from
+clipboard text before calling `Terminal.paste`, which supplies the framing in
+bracketed-paste mode. Electron routes remapped paste shortcuts and platform
+aliases through native Paste in the focused hosted main frame, with the same
+paste event and existing clipboard permissions.
 
 On desktop the complete preload facade uses opaque handles tied to the
 trusted top-level hosted frame, account generation and exact Opening. Main

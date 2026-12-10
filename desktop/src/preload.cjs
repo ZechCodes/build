@@ -33,12 +33,20 @@ const facade = {
 };
 contextBridge.exposeInMainWorld("buildBridgeHttp", Object.freeze(facade));
 
-// The macOS Edit menu already handles Command+V. The Control aliases should
-// invoke the same native paste only while a console has keyboard focus.
-if (globalThis.process?.platform === "darwin" && process.isMainFrame) {
+function needsNativePaste(event, platform) {
+  if (!event.isTrusted || event.isComposing || event.altKey || event.ctrlKey === event.metaKey) return false;
+  if (event.metaKey && event.shiftKey) return false;
+  const typedV = /^v$/i.test(event.key);
+  if (!typedV && (/^[a-z]$/i.test(event.key) || event.code !== "KeyV")) return false;
+  const platformShortcut = platform === "darwin" ? event.metaKey : event.ctrlKey;
+  return !(platformShortcut && typedV && event.code === "KeyV");
+}
+
+// Redirect remapped chords and platform aliases through native Paste while
+// the terminal has focus. Chromium and the Edit menu handle standard chords.
+if (globalThis.process?.isMainFrame) {
   window.addEventListener("keydown", (event) => {
-    if (!event.isTrusted || event.isComposing || !event.ctrlKey || event.altKey || event.metaKey) return;
-    if (event.key.toLowerCase() !== "v" || !event.target?.closest?.(".term-screen")) return;
+    if (!needsNativePaste(event, process.platform) || !event.target?.closest?.(".term-screen")) return;
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat) ipcRenderer.send("build:terminal-paste");

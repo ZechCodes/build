@@ -46,12 +46,13 @@ const priorityChip = (task) =>
   `<button type="button" class="task-meta-chip task-meta-priority" data-task-priority-chip aria-label="Priority: ${esc(priorityLabel(task.priority))}" aria-haspopup="dialog">${esc(priorityLabel(task.priority))}</button>`;
 
 export function taskMetaHtml(task, context, live) {
+  const watch = context.watch ? watchButtonHtml(context.watch) : "";
   return `<div class="task-meta" role="group" aria-label="Task metadata">
     <div data-task-status-menu>${statusMenu(task, context)}</div>
     ${live || hasPriority(task) ? priorityChip(task) : ""}
     <div class="task-meta-labels" data-task-label-chips>${(task.labels || []).map(labelChip).join("")}</div>
     <button type="button" class="task-meta-chip task-assign-open" data-task-assign="${esc(task.id)}" aria-label="Assignee: ${esc(taskAssigneeName(task, context))}" aria-haspopup="dialog">${assigneeChipContents(task, context)}</button>
-    <div class="task-meta-actions">${watchButtonHtml(context.watch)}<div data-task-more-menu>${moreMenu(task, context)}</div></div>
+    <div class="task-meta-actions">${watch}<div data-task-more-menu>${moreMenu(task, context)}</div></div>
   </div>`;
 }
 

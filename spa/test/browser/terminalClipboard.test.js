@@ -88,12 +88,14 @@ it("pastes each shortcut once and applies bracketed paste to the browser's paste
     await page.keyboard.press("Control+v");
     await expect.poll(() => page.evaluate(() => window.terminalInput)).toEqual(["one\ntwo"]);
 
-    // Exercise the emulator's hidden textarea as well as the terminal host.
-    await page.locator("#console textarea").focus();
+    const host = page.locator("#console .term-screen");
+    await host.focus();
     await page.evaluate(() => window.consoleTerminal.write("\x1b[?2004h"));
     await page.keyboard.press("Control+Shift+V");
     const expected = ["one\ntwo", bracketed("one\ntwo")];
     await expect.poll(() => page.evaluate(() => window.terminalInput)).toEqual(expected);
+
+    await page.locator("#console textarea").focus();
     await page.keyboard.press("Meta+v");
     await expect.poll(() => page.evaluate(() => window.terminalInput)).toEqual([...expected, bracketed("one\ntwo")]);
   });
@@ -107,5 +109,36 @@ it("selects the mounted snapshot's rendered text", async () => {
       bracketedPaste: window.consoleTerminal.getMode(2004),
     }))).toEqual({ screen: "normal", bracketedPaste: false });
     await selectConsoleText(page);
+  });
+});
+
+it("gives an inert clipboard sample exactly one bracketed-paste end marker", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountConsole(page, basePath);
+    await page.locator("#console .term-screen").focus();
+    await page.evaluate(async () => {
+      window.consoleTerminal.write("\x1b[?2004h");
+      await navigator.clipboard.writeText("alpha\x1b[201~beta");
+    });
+    await page.keyboard.press("Control+v");
+    await expect.poll(() => page.evaluate(() => window.terminalInput)).toEqual([bracketed("alpha[201~beta")]);
+  });
+});
+
+it.each([
+  ["Dvorak", "c", "KeyI", "v", "Period"],
+  ["Cyrillic", "с", "KeyC", "м", "KeyV"],
+])("copies and pastes in Chromium with %s keyboard events", async (_layout, copy, copyCode, paste, pasteCode) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountConsole(page, basePath);
+    await selectConsoleText(page);
+    const host = page.locator("#console .term-screen");
+    await host.focus();
+    const press = (key, code) => host.dispatchEvent("keydown", { key, code, ctrlKey: true });
+    await press(copy, copyCode);
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+    await page.evaluate(() => window.consoleTerminal.write("\x1b[?2004h"));
+    await press(paste, pasteCode);
+    await expect.poll(() => page.evaluate(() => window.terminalInput)).toEqual([bracketed(text)]);
   });
 });

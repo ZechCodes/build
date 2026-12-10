@@ -25,6 +25,13 @@ function setup({ platform = "Linux x86_64", selection = "", clipboard } = {}) {
   return { api, dispose, press, screen, terminal };
 }
 
+function pasteEvent(screen, text) {
+  const event = new Event("paste", { cancelable: true, bubbles: true });
+  Object.defineProperty(event, "clipboardData", { value: { getData: () => text } });
+  screen.dispatchEvent(event);
+  return event;
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   document.body.replaceChildren();
@@ -55,19 +62,16 @@ describe.each(["MacIntel", "Linux x86_64", "Win32"])("terminal copy on %s", (pla
 
 describe.each(["MacIntel", "Linux x86_64", "Win32"])("terminal paste on %s", (platform) => {
   it.each([
-    ["Ctrl+V", "v", { ctrlKey: true }],
-    ["Ctrl+Shift+V", "V", { ctrlKey: true, shiftKey: true }],
-    ["Cmd+V", "v", { metaKey: true }],
+    ["Ctrl+V", "v", { ctrlKey: true, code: "KeyV" }],
+    ["Ctrl+Shift+V", "V", { ctrlKey: true, shiftKey: true, code: "KeyV" }],
+    ["Cmd+V", "v", { metaKey: true, code: "KeyV" }],
   ])("routes %s once, with or without a selection", async (_label, key, modifiers) => {
     for (const selection of ["selected", ""]) {
       const { api, press, screen, terminal, dispose } = setup({ platform, selection });
       const native = platform === "MacIntel" ? modifiers.metaKey === true : modifiers.ctrlKey === true;
       expect(press(key, modifiers)).toBe(!native);
       if (native) {
-        const event = new Event("paste", { cancelable: true, bubbles: true });
-        Object.defineProperty(event, "clipboardData", { value: { getData: () => "pasted" } });
-        screen.dispatchEvent(event);
-        expect(event.defaultPrevented).toBe(true);
+        expect(pasteEvent(screen, "pasted").defaultPrevented).toBe(true);
       }
       await Promise.resolve();
       expect(api.readText).toHaveBeenCalledTimes(Number(!native));
@@ -82,13 +86,19 @@ describe.each(["MacIntel", "Linux x86_64", "Win32"])("terminal paste on %s", (pl
 });
 
 it("uses the shared copy fallback and restores terminal focus", async () => {
-  const execCommand = vi.fn(() => true);
+  let focusedDuringCopy;
+  const execCommand = vi.fn(() => {
+    document.querySelector("textarea[readonly]").focus();
+    focusedDuringCopy = document.activeElement;
+    return true;
+  });
   Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
   try {
     const { press, screen } = setup({ clipboard: null, selection: "selected" });
     press("c", { ctrlKey: true });
     await Promise.resolve();
     expect(execCommand).toHaveBeenCalledExactlyOnceWith("copy");
+    expect(focusedDuringCopy).toBeInstanceOf(HTMLTextAreaElement);
     expect(document.activeElement).toBe(screen);
   } finally {
     delete document.execCommand;
@@ -139,4 +149,42 @@ it("copies the canvas selection for a native Edit menu copy command", () => {
   expect(event.defaultPrevented).toBe(true);
   expect(api.writeText).toHaveBeenCalledExactlyOnceWith("selected");
   expect(terminal.clearSelection).not.toHaveBeenCalled();
+});
+
+describe.each(["native paste event", "clipboard API"])("%s strips embedded terminal control bytes", (route) => {
+  it("allows only the emulator to frame the paste and preserves text whitespace", async () => {
+    const marker = "\x1b[201~";
+    const clipboardText = `alpha${marker}beta\x9b201~gamma\x03\tδ\nε\r`;
+    const clipboard = { readText: vi.fn().mockResolvedValue(clipboardText) };
+    const { press, screen, terminal } = setup({ clipboard, platform: "MacIntel" });
+    const writes = [];
+    terminal.paste.mockImplementation((text) => writes.push(`\x1b[200~${text}${marker}`));
+    if (route === "native paste event") {
+      pasteEvent(screen, clipboardText);
+    } else {
+      press("v", { ctrlKey: true, code: "KeyV" });
+    }
+    await Promise.resolve();
+    expect(writes).toEqual([`\x1b[200~alpha[201~beta201~gamma\tδ\nε\r${marker}`]);
+  });
+});
+
+it.each([
+  ["Dvorak", "c", "KeyI", "v", "Period"],
+  ["Cyrillic", "с", "KeyC", "м", "KeyV"],
+])("recognizes %s copy and paste", async (_layout, copy, copyCode, paste, pasteCode) => {
+  const { api, press, terminal } = setup({ selection: "selected" });
+  expect(press(copy, { ctrlKey: true, code: copyCode })).toBe(true);
+  expect(api.writeText).toHaveBeenCalledExactlyOnceWith("selected");
+  expect(press(paste, { ctrlKey: true, code: pasteCode })).toBe(true);
+  await Promise.resolve();
+  expect(terminal.paste).toHaveBeenCalledExactlyOnceWith("pasted");
+});
+
+it("honors unrelated Latin letters on the physical C and V keys", () => {
+  const { api, press } = setup({ selection: "selected" });
+  expect(press("j", { ctrlKey: true, code: "KeyC" })).toBe(false);
+  expect(press("k", { ctrlKey: true, code: "KeyV" })).toBe(false);
+  expect(api.writeText).not.toHaveBeenCalled();
+  expect(api.readText).not.toHaveBeenCalled();
 });

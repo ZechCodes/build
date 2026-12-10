@@ -22,7 +22,7 @@ function loadPreload(platform) {
       let prevented = false;
       let stopped = false;
       listeners.get("keydown")?.({
-        key: "v", ctrlKey: true, isTrusted: true,
+        key: "v", code: "KeyV", ctrlKey: true, isTrusted: true,
         target: { closest: (selector) => selector === ".term-screen" },
         preventDefault() { prevented = true; },
         stopPropagation() { stopped = true; },
@@ -47,6 +47,18 @@ test("macOS preload routes only real Ctrl paste shortcuts in the terminal", () =
   assert.equal(mac.keydown({ target: { closest: () => null } }), false);
   assert.deepEqual(mac.messages, ["build:terminal-paste", "build:terminal-paste"]);
   assert.equal(loadPreload("linux").keydown(), false);
+});
+
+test("desktop uses native paste for Dvorak and Cyrillic clipboard chords", () => {
+  for (const platform of ["darwin", "linux", "win32"]) {
+    const preload = loadPreload(platform);
+    const modifiers = platform === "darwin" ? { ctrlKey: false, metaKey: true } : {};
+    assert.equal(preload.keydown({ key: "v", code: "Period", ...modifiers }), true);
+    assert.equal(preload.keydown({ key: "м", code: "KeyV", ...modifiers }), true);
+    assert.equal(preload.keydown({ key: "k", code: "KeyV", ...modifiers }), false);
+    assert.equal(preload.keydown({ key: "v", code: "KeyV", ...modifiers }), false);
+    assert.deepEqual(preload.messages, ["build:terminal-paste", "build:terminal-paste"]);
+  }
 });
 
 test("desktop only requests native paste for the focused hosted main frame", async (t) => {

@@ -44,11 +44,19 @@ export function createTaskTimelineVisit() {
 export function taskReadingViewport(host) {
   const pane = host.getBoundingClientRect();
   const header = host.querySelector(".task-page-head")?.getBoundingClientRect();
-  const clearance = parseFloat(host.style.getPropertyValue("--task-comment-clearance")) || 0;
+  const bar = host.querySelector("[data-task-comment-bar]");
   return {
     top: Math.max(pane.top + host.clientTop, header?.bottom ?? pane.top),
-    bottom: pane.bottom - clearance,
+    bottom: readingBottom(host, pane.bottom, bar),
   };
+}
+
+function readingBottom(host, paneBottom, bar) {
+  if (!bar) return paneBottom;
+  const barBottom = host.ownerDocument.defaultView.innerHeight - (parseFloat(bar.style.bottom) || 0);
+  // Read the live height. The bar's reserved scroll clearance is updated on
+  // a later frame when a jump label or a draft changes its size.
+  return Math.min(paneBottom, barBottom) - bar.offsetHeight;
 }
 
 const entries = (host) => Array.from(host.querySelectorAll(".task-timeline > .task-entry[data-key]"));

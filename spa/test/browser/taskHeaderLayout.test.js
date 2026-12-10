@@ -79,6 +79,17 @@ async function checkFocusTrap(page, dialog) {
   expect(await first.evaluate((element) => element === document.activeElement)).toBe(true);
 }
 
+async function checkPickerFromDialog(page, dialog) {
+  const opener = dialog.locator("[data-task-info-assign]");
+  const picker = page.locator("#task-assign-scrim [role=dialog]");
+  await opener.click();
+  await picker.waitFor({ timeout: 3000 });
+  await page.keyboard.press("Escape");
+  await picker.waitFor({ state: "detached", timeout: 3000 });
+  expect(await dialog.isVisible()).toBe(true);
+  expect(await opener.evaluate((button) => button === document.activeElement)).toBe(true);
+}
+
 async function checkDialogGeometry(dialog, width) {
   expect(await dialog.getAttribute("aria-modal")).toBe("true");
   const bounds = await dialog.evaluate((node) => {
@@ -114,6 +125,7 @@ for (const width of [390, 1280]) {
       expect(await dialog.getByText("No prerequisites.").count()).toBe(1);
       expect(await dialog.getByText("No dependent tasks.").count()).toBe(1);
       await checkFocusTrap(page, dialog);
+      await checkPickerFromDialog(page, dialog);
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached", timeout: 3000 });
       expect(await priority.evaluate((button) => button === document.activeElement)).toBe(true);

@@ -8,6 +8,7 @@ const workspaceAgentModules = {
   contexts: "src/core/deviceContexts.js", events: "src/core/changeEvents.js",
   scope: "src/core/cacheScope.js", shell: "src/core/shell.js", viewing: "src/core/viewingContext.js",
   router: "src/core/router.js", rosterCache: "src/core/projectAgentsCache.js",
+  sync: "src/core/cacheSync.js", visible: "src/core/syncVisibleScopes.js",
 };
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: chatOverviewModuleGroups(workspaceAgentModules).map(Object.values) }); });
 afterAll(async () => { await session?.close(); });
@@ -20,8 +21,8 @@ const tooltipFacts = async (page, selector) => JSON.parse(await page.locator(sel
 
 // This fixture has no real bridge, pairing or account. The replica and the
 // device repository are production objects; only RPC answers are stood in.
-async function seedProjectWorkers() {
-  const { app, cache, contexts, events, scope, feed, merge, rail } = window.__layoutModules;
+async function seedProjectWorkers({ scoped = false } = {}) {
+  const { app, cache, contexts, events, scope, feed, merge, rail, sync } = window.__layoutModules;
   const deviceId = "workers-device";
   const projectId = "workers-project";
   const entityId = "project-owner";
@@ -32,27 +33,66 @@ async function seedProjectWorkers() {
     id, name, topic: name, ordinal: projectRole === "coordinator" ? 1 : 2,
     project_role: projectRole, conversation_id: `conversation-${id}`, provider: "codex",
     state: "live", working: false, watched: true, unread_count: 0,
+    ...(scoped ? { thread_id: `thread-${id}`, thread_generation_revision: 1, has_terminal: true } : {}),
   });
   const pin = agent("project-pin", "Build coordinator", "coordinator");
   const worker = agent("project-worker", "Project worker", "worker");
   const own = agent("workspace-agent", "Workspace editor", null);
   window.__workerRoster = { entity_id: entityId, pinned_agent_id: pin.id, agents: [worker, pin] };
   window.__workerCalls = [];
-  const catalog = { default_provider: "codex", providers: [{ id: "codex", label: "Codex", models: [], efforts: [] }] };
+  const provider = scoped ? "claude_adk" : "codex";
+  const catalog = { default_provider: provider, providers: [{ id: provider, models: [], efforts: [] }] };
+  const messageItems = [];
+  const createdWorker = () => window.__workerRoster.agents.find(({ id }) => id === "created-worker");
+  const syncReply = (revision) => ({ status: "ok", scope: { kind: "device" },
+    incarnation: "journal", bridge_epoch: "epoch", cursor: `workers-${revision}`, watermark: revision, head: revision });
+  const record = (kind, key, row, revision = "1") => ({ kind, key, row, revision });
+  const agentRecords = (digest, revision) => {
+    // The device journal owns durable identities. Full RPC digests also
+    // carry runtime fields that are absent from a first journal projection.
+    const { id, ordinal, provider, name, topic, conversation_id, thread_id, thread_generation_revision, project_role } = digest;
+    return [
+      record("agent", id, { id, ordinal, provider, name, topic, conversation_id, thread_id,
+        thread_generation_revision, owner_id: entityId, project_id: projectId }, revision),
+      record("identity", id, { agent_id: id, ordinal, name, provider, project_role }, revision),
+    ];
+  };
   window.__workerCall = async (method, params) => {
     window.__workerCalls.push({ method, params });
-    if (method === "session.hello") return { api_version: "3.24.0", push_events: false,
-      capabilities: window.__legacyWorkers ? [] : ["agents.projectWorkers", "tasks.assignProjectAgent"] };
+    if (method === "session.hello") return { api_version: scoped ? "3.49.0" : "3.24.0", push_events: scoped,
+      ...(scoped ? { bridge_epoch: "epoch" } : {}), capabilities: window.__legacyWorkers ? [] : ["agents.projectWorkers", "tasks.assignProjectAgent",
+        ...(scoped ? ["bridge.epoch", "changes.subscriptions", "sync.device", "sync.projectTasks", "sync.task"] : [])] };
     if (method === "models.list") return catalog;
     if (method === "agent.list") return window.__workerRoster;
     if (method === "agent.add") {
-      const created = { ...agent("created-worker", params.name, "worker"), provider: params.provider };
+      if (scoped) await new Promise((resolve) => { window.__finishWorkerAdd = resolve; });
+      const created = { ...agent("created-worker", params.name, "worker"), provider: params.provider,
+        ...(scoped ? { has_terminal: false, state: "idle" } : {}) };
       window.__workerRoster = { ...window.__workerRoster, agents: [...window.__workerRoster.agents, created] };
       return { entity_id: entityId, agent: created };
     }
-    if (method === "thread.post") return { entity_id: params.entity_id, agent_id: params.agent_id,
-      conversation_id: params.conversation_id, posted_sequence: 2 };
+    if (method === "thread.post") {
+      if (scoped && params.agent_id === "created-worker") messageItems.push({ type: "message",
+        data: { id: "first-message", sequence: 1, role: "user", body: params.body } });
+      return { entity_id: params.entity_id, agent_id: params.agent_id,
+        conversation_id: params.conversation_id, posted_sequence: scoped ? 1 : 2 };
+    }
     if (method === "agent.start") return { agent_id: params.agent_id };
+    if (scoped && method === "agent.attach") throw new Error(`agent:${params.agent_id} has no terminal`);
+    if (method === "sync.snapshot") return { ...syncReply("1"), records: [
+      record("project", projectId, { id: projectId, project_id: projectId, name: "Build", path: "/fixture" }),
+      record("owner_session", entityId, { owner_id: entityId, project_id: projectId, pinned_agent_id: pin.id }),
+      ...agentRecords(pin, "1"), ...agentRecords(worker, "1"),
+    ] };
+    if (method === "sync.changes") {
+      const created = createdWorker();
+      return { ...syncReply(created ? "2" : "1"),
+        changes: created && params.cursor === "workers-1" ? agentRecords(created, "2") : [] };
+    }
+    if (scoped && method === "thread.page" && params.agent_id === "created-worker") {
+      return { thread_id: createdWorker().thread_id, thread_generation_revision: 1, items: messageItems,
+        thread_last_sequence: messageItems.length, thread_total: messageItems.length, has_more: false };
+    }
     return { items: [] };
   };
   await cache.writeCached({ deviceId, entityId: "", kind: "project-agents-support" },
@@ -82,7 +122,9 @@ async function seedProjectWorkers() {
   const project = { kind: "project", deviceId, projectId, entityId, ...dependencies };
   window.__greetWorkers = async (legacy = false) => {
     window.__legacyWorkers = legacy;
+    const epoch = { bridge_epoch: "epoch", journal_incarnation: "journal" };
     const adopted = contexts.adoptDeviceSession({ deviceId, call: window.__workerCall,
+      ...(scoped ? { bridgeEpoch: { current: () => epoch } } : {}),
       close() {}, peer() {}, onCarrier() {}, onPush() {} });
     await events.greetBridge(window.__workerCall, { deviceId, install: (selection) => {
       const adapter = selection.create(window.__workerCall);
@@ -91,9 +133,20 @@ async function seedProjectWorkers() {
     } });
   };
   window.__workerRail = rail.mountAgentRail(document.querySelector("#agent-rail"), project);
+  if (scoped) {
+    sync.startCacheSync();
+    window.__pushWorkerReply = (body) => {
+      const { id, conversation_id, thread_id } = createdWorker();
+      const item = { type: "message", data: { id: "first-reply", sequence: 2, role: "agent", body } };
+      messageItems.push(item);
+      return events.dispatchChangeEvent({ type: "changes", subscription_id: "s-thread",
+        items: [{ entity_id: entityId, thread: [{ agent_id: id, conversation_id, thread_id,
+          thread_generation_revision: 1, since_sequence: 1, last_sequence: 2, items: [item] }] }] }, deviceId);
+    };
+  }
 }
 
-async function mountWorkers(page, basePath) {
+async function mountWorkers(page, basePath, options) {
   page.setDefaultTimeout(5000);
   const desktop = page.viewportSize().width > 760;
   const markup = `<div id="shell">${desktop ? '<aside id="inbox-rail"></aside>' : ""}<div id="view">
@@ -102,7 +155,7 @@ async function mountWorkers(page, basePath) {
     </div><div id="console-region"></div></div></div>`;
   await mountLayout(page, markup, { basePath, styles: SHELL_STYLES });
   await loadChatOverviewModules(page, basePath, workspaceAgentModules);
-  await page.evaluate(seedProjectWorkers);
+  await page.evaluate(seedProjectWorkers, options);
   await page.locator(WORKER).waitFor();
 }
 
@@ -256,6 +309,82 @@ it("names a worker through Add and sends only to each exact project conversation
     expect(createdPost.operation_id).not.toBe(firstPost.operation_id);
     await page.locator('[data-agent="created-worker"]').waitFor();
   }, { width: 390, height: 844 });
+}, 40_000);
+
+async function createHeadlessWorker(page, basePath, { leaveTuiOpen = true } = {}) {
+  await mountWorkers(page, basePath, { scoped: true });
+  await page.evaluate(() => window.__greetWorkers());
+  await page.waitForFunction(() => window.__workerCalls.some(({ method }) => method === "sync.changes")).catch(async (error) => {
+    throw new Error(`${error.message} ${JSON.stringify(await page.evaluate(() => window.__workerCalls))}`);
+  });
+  await selectWithKeyboard(page, WORKER);
+  if (leaveTuiOpen) {
+    await page.locator(".rail-tui").click();
+    await page.locator(".rail-body-tui").waitFor();
+  }
+  await page.locator('[data-bubble="add"]').click();
+  await page.locator('.rail-harness-choice[data-provider="claude_adk"].chosen').waitFor();
+  expect(await page.locator(".rail-tui").count()).toBe(0);
+  await page.locator("[data-new-agent-name]").fill("Headless worker");
+  await page.locator(INPUT).fill("Check the project");
+  await page.evaluate(() => {
+    window.__workerPanelBody = document.querySelector("#rail-body");
+    window.__workerComposer = document.querySelector("#rail-footer");
+    window.__workerSawTerminal = false;
+    const terminal = ".rail-tui, .rail-body-tui";
+    const observer = new MutationObserver((changes) => {
+      window.__workerSawTerminal ||= changes.some(({ addedNodes }) => [...addedNodes].some((node) =>
+        node.matches?.(terminal) || node.querySelector?.(terminal)));
+    });
+    observer.observe(document.querySelector("#rail-panel"), { childList: true, subtree: true });
+  });
+  await page.locator(".composer-send").click();
+  await page.waitForFunction(() => window.__finishWorkerAdd);
+  await page.evaluate(() => window.__finishWorkerAdd());
+  await page.waitForFunction(() => window.__workerCalls.some(({ method, params }) =>
+    method === "agent.start" && params.agent_id === "created-worker"));
+  // Wait specifically for the device journal's projection, so the test
+  // covers the handoff from the full creation reply to cached membership.
+  await page.waitForFunction(async () => {
+    const { cache } = window.__layoutModules;
+    const record = await cache.readCached({ deviceId: "workers-device", entityId: "project-owner", kind: "project-agents" });
+    return record?.value.agents.some(({ id }) => id === "created-worker");
+  });
+  await page.locator('[data-bubble="agent"][data-agent="created-worker"].active').waitFor();
+  await settled(page);
+}
+
+it("keeps the same chat face when a headless worker replaces the provisional agent", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await createHeadlessWorker(page, basePath);
+    const panel = await page.evaluate(() => ({
+      toggle: Boolean(document.querySelector(".rail-tui")),
+      tui: Boolean(document.querySelector(".rail-body-tui")),
+      sawTerminal: window.__workerSawTerminal,
+      sameBody: document.querySelector("#rail-body") === window.__workerPanelBody,
+      sameComposer: document.querySelector("#rail-footer") === window.__workerComposer,
+      attaches: window.__workerCalls.filter(({ method, params }) =>
+        method === "agent.attach" && params.agent_id === "created-worker").length,
+    }));
+    expect(panel).toEqual({ toggle: false, tui: false, sawTerminal: false, sameBody: true, sameComposer: true, attaches: 0 });
+  }, { width: 1280, height: 900 });
+}, 40_000);
+
+it.each([true, false])("paints the created worker's reply without switching bubbles (remembered TUI: %s)", async (leaveTuiOpen) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await createHeadlessWorker(page, basePath, { leaveTuiOpen });
+    expect(await page.evaluate(() => window.__pushWorkerReply("The worker's live reply"))).toBe(true);
+    await page.getByText("The worker's live reply", { exact: true }).waitFor().catch(async (error) => {
+      const facts = await page.evaluate(async () => {
+        const { cache, visible } = window.__layoutModules;
+        const record = await cache.readCached({ deviceId: "workers-device", entityId: "project-owner",
+          kind: "thread", sub: "conversation-created-worker" });
+        return { reader: visible.visibleSyncThread("workers-device") || null,
+          mode: document.querySelector("#rail-panel")?.dataset.body, delivered: record?.value.deliveredSequence };
+      });
+      throw new Error(`${error.message} ${JSON.stringify(facts)}`);
+    });
+  }, { width: 1280, height: 900 });
 }, 40_000);
 
 it("keeps project task workers and draft, while a named workspace shows its pin and own agents", async () => {

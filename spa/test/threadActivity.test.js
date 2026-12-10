@@ -11,8 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { threadHtml } from "../src/core/thread.js";
-import { patchElement } from "../src/core/domPatch.js";
+import { paintThreadEntries, threadHtml, timelineEntries } from "../src/core/thread.js";
 
 const ACTIVITY_STYLES = readFileSync(resolve("src/styles.css"), "utf8");
 
@@ -285,9 +284,11 @@ describe("a tool call's own row", () => {
     const runHead = document.querySelector(".thread-activity-group-head");
     for (const head of [rowHead, runHead]) {
       const classes = order(head);
+      const content = head === rowHead ? "thread-activity-preview" : "thread-activity-group-toggle";
+      expect(classes).toContain(content);
       expect(classes.filter((name) => name.includes("outcome"))).toHaveLength(1);
       expect(classes.findIndex((name) => name.includes("outcome")))
-        .toBeGreaterThan(classes.findIndex((name) => name.includes("preview")));
+        .toBeGreaterThan(classes.indexOf(content));
       expect(classes.findIndex((name) => name === "time"))
         .toBeGreaterThan(classes.findIndex((name) => name.includes("outcome")));
     }
@@ -299,16 +300,19 @@ describe("a tool call's own row", () => {
 // because the reader put it there — and a patch that took it back would shut
 // every fold the reader opened, once every 1.6 seconds.
 describe("a fold the reader opened", () => {
+  const tool = (data = {}) => ({ type: "event", data: { sequence: 2, event: "tool_use", summary: "Bash npm test", ...data } });
+  const paint = (live, item) => paintThreadEntries(live, timelineEntries([item], "Agent", "thread", [], { openRuns: new Set(["2"]) }));
+
   it("survives the repaint under it", () => {
-    document.body.innerHTML = openActivity();
-    const live = document.querySelector(".thread-items");
-    live.querySelector(".thread-activity").open = true;
+    const live = document.createElement("div");
+    const item = tool();
+    paint(live, item);
+    const fold = live.querySelector(".thread-activity");
+    fold.open = true;
+    paint(live, item);
 
-    const rendered = document.createElement("div");
-    rendered.innerHTML = openActivity();
-    patchElement(live, rendered.querySelector(".thread-items"));
-
-    expect(live.querySelector(".thread-activity").open).toBe(true);
+    expect(live.querySelector(".thread-activity")).toBe(fold);
+    expect(fold.open).toBe(true);
   });
 
   // The one repaint that changes the row under an open fold: the answer landing
@@ -316,30 +320,13 @@ describe("a fold the reader opened", () => {
   // the fold stays open — otherwise watching a call run would shut the fold at
   // the exact moment it had something to show.
   it("stays open when the call's answer lands under it", () => {
-    const pending = openThreadHtml({
-      items: [{ type: "event", data: { sequence: 2, event: "tool_use", summary: "Bash npm test" } }],
-    });
-    const answered = openThreadHtml({
-      items: [{
-        type: "event",
-        data: {
-          sequence: 2,
-          updated_sequence: 3,
-          event: "tool_use",
-          summary: "Bash npm test\n→ 412 passed",
-          outcome: "ok",
-        },
-      }],
-    });
-    document.body.innerHTML = pending;
-    const live = document.querySelector(".thread-items");
-    live.querySelector(".thread-activity").open = true;
-
-    const rendered = document.createElement("div");
-    rendered.innerHTML = answered;
-    patchElement(live, rendered.querySelector(".thread-items"));
-
+    const live = document.createElement("div");
+    paint(live, tool());
     const fold = live.querySelector(".thread-activity");
+    fold.open = true;
+    paint(live, tool({ updated_sequence: 3, summary: "Bash npm test\n→ 412 passed", outcome: "ok" }));
+
+    expect(live.querySelector(".thread-activity")).toBe(fold);
     expect(fold.open).toBe(true);
     expect(fold.querySelector(".thread-activity-outcome").dataset.outcome).toBe("ok");
     expect(fold.querySelector(".thread-event-detail").textContent).toContain("412 passed");
@@ -351,49 +338,34 @@ describe("a fold the reader opened", () => {
 // Folding each item on its own was the right answer to a row nobody can scan,
 // and the wrong answer to two hundred of them: a message with forty tool calls
 // under it is a message the reader has to scroll for. So between two things
-// somebody SAID, the whole run collapses to a single dim line — how many, and
-// the newest one's own words with no label in front of them — and opens onto
-// the rows themselves only when the reader asks.
+// somebody SAID, its toggle shows how many rows are in the collapsed group.
+// Only the tail can preview its newest rows while closed.
 describe("a run of activity between messages", () => {
   const event = (data) => ({ type: "event", data });
   const message = (body) => ({ type: "message", data: { role: "agent", body } });
   const groups = () => [...document.querySelectorAll(".thread-activity-group")];
   const timeline = () => [...document.querySelector(".thread-items").children];
 
-  it("collapses the whole run into one line: how many rows, and the last tool called", () => {
+  it("puts the total action count on the closed run's toggle", () => {
     document.body.innerHTML = activity();
 
     expect(groups()).toHaveLength(1);
     expect(timeline()).toHaveLength(1);
     const group = groups()[0];
-    expect(group.tagName).toBe("DETAILS");
-    // Shut on arrival: activity asks the reader for nothing.
-    expect(group.open).toBe(false);
+    const toggle = group.querySelector(".thread-activity-group-toggle");
+    expect(toggle.tagName).toBe("BUTTON");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     // Five rows, one tool call. The number is how much is inside the fold —
     // every row, thought and narration included — which the bridge's census
     // can vouch for exactly however much of the run the page shipped.
-    expect(group.querySelector(".thread-activity-count").textContent).toBe("5");
-    // The last call, not the last row: the line says what the agent reached
-    // for, and a live run's line is a ticker over its calls.
-    expect(group.querySelector(".thread-activity-preview").textContent).toBe("Read bridge/src/app.rs");
-  });
-
-  // No label. "Background task — started — run the full suite" spends the
-  // width of the line on the half the reader can already see is activity.
-  it("says no label on the collapsed line", () => {
-    document.body.innerHTML = activity();
-
-    const head = groups()[0].querySelector(".thread-activity-head");
-    expect(head.querySelector(".thread-activity-what")).toBe(null);
-    expect(head.textContent).not.toContain("Background task");
-    expect(head.textContent).not.toContain("Agent");
+    expect(toggle.textContent).toBe("See 5 recent actions");
   });
 
   // What ends a run: anybody speaking. Activity is the gap between two things
   // that were said, and the point of collapsing it is that the saying stays
   // findable.
   it("starts a new run after a message", () => {
-    document.body.innerHTML = openThreadHtml({
+    document.body.innerHTML = threadHtml({
       items: [
         event({ event: "reasoning", summary: "Checking the lock order." }),
         event({ event: "tool_use", summary: "Read bridge/src/app.rs" }),
@@ -407,8 +379,9 @@ describe("a run of activity between messages", () => {
       "thread-message",
       "thread-activity-run",
     ]);
-    expect(groups().map((group) => group.querySelector(".thread-activity-count").textContent)).toEqual(["2", "1"]);
-    expect(groups()[0].querySelector(".thread-activity-preview").textContent).toBe("Read bridge/src/app.rs");
+    expect(groups().map((group) => group.querySelector(".thread-activity-group-toggle").textContent))
+      .toEqual(["See 2 recent actions", "See 1 recent action"]);
+    expect(groups()[1].querySelector(".thread-activity-preview").textContent).toBe("Edit bridge/src/app.rs");
     expect(document.querySelector(".thread-message").textContent).toContain("The lock has to move.");
   });
 
@@ -451,18 +424,16 @@ describe("a run of activity between messages", () => {
   // under a reader watching it never changes shape — and the row underneath is
   // one press away either way.
   it("collapses a run of one", () => {
-    document.body.innerHTML = openThreadHtml({
+    document.body.innerHTML = threadHtml({
       items: [event({ event: "tool_use", summary: "Read bridge/src/app.rs\n\nlines 1-40" })],
     });
 
     const group = groups()[0];
-    expect(group.querySelector(".thread-activity-count").textContent).toBe("1");
+    expect(group.querySelector(".thread-activity-group-toggle").textContent).toBe("See 1 recent action");
     expect(group.querySelector(".thread-activity-preview").textContent).toBe("Read bridge/src/app.rs");
   });
 
-  // How the newest call ended rides the line: the reader watching a run go by
-  // sees the last thing tried and whether it worked, which is the whole of what
-  // a ticker is for.
+  // The last call's outcome remains on the same line as the toggle and time.
   it("carries the latest call's mark on the line", () => {
     document.body.innerHTML = openThreadHtml({
       items: [
@@ -471,7 +442,7 @@ describe("a run of activity between messages", () => {
       ],
     });
 
-    const mark = groups()[0].querySelector(".thread-activity-head .thread-activity-outcome");
+    const mark = groups()[0].querySelector(".thread-activity-group-head .thread-activity-outcome");
     expect(mark.dataset.outcome).toBe("error");
     expect(mark.classList.contains("blocked")).toBe(true);
   });
@@ -492,7 +463,9 @@ describe("an open run", () => {
     document.body.innerHTML = openActivity();
     const group = document.querySelector(".thread-activity-group");
 
-    expect(group.open).toBe(true);
+    const toggle = group.querySelector(".thread-activity-group-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe("Show fewer actions");
     const list = group.querySelector(".thread-activity-group-list");
     const rows = [...list.querySelectorAll(".thread-activity")];
     expect(rows).toHaveLength(5);
@@ -529,18 +502,6 @@ describe("an open run", () => {
     expect(detail).not.toContain("…");
   });
 
-  // The head is a `<summary>`, so the press that shuts a run is the browser's
-  // own — the pane hears it and stops drawing the children, but the box the
-  // reader pressed shuts under their finger either way.
-  it("shuts again on the line that opened it", () => {
-    document.body.innerHTML = openActivity();
-    const group = document.querySelector(".thread-activity-group");
-
-    group.querySelector(".thread-activity-head").click();
-
-    expect(group.open).toBe(false);
-  });
-
   it("draws only the head of an older run the reader has not opened", () => {
     document.body.innerHTML = threadHtml({
       items: [...ACTIVITY_ITEMS, { type: "message", data: { role: "agent", body: "Done." } }],
@@ -560,28 +521,27 @@ describe("a run the reader opened", () => {
     type: "event",
     data: { sequence, event: "tool_use", summary: `Read src/a${sequence}.js` },
   });
-  const run = (calls) => openThreadHtml({ items: calls.map((sequence) => toolCall(sequence)) });
+  const run = (calls) => timelineEntries(calls.map(toolCall), "Agent", "thread", [], { openRuns: new Set(["1"]) });
 
   it("stays open across the repaint, and takes in what arrived", () => {
-    document.body.innerHTML = run([1, 2, 3]);
-    const live = document.querySelector(".thread-items");
+    const live = document.createElement("div");
+    paintThreadEntries(live, run([1, 2, 3]));
     const group = live.querySelector(".thread-activity-group");
-    group.open = true;
+    const toggle = group.querySelector(".thread-activity-group-toggle");
     const runKey = group.dataset.activityRun;
 
-    const rendered = document.createElement("div");
-    rendered.innerHTML = run([1, 2, 3, 4]);
-    patchElement(live, rendered.querySelector(".thread-items"));
+    paintThreadEntries(live, run([1, 2, 3, 4]));
 
     const patched = live.querySelector(".thread-activity-group");
     // The same element, so what the reader had scrolled to inside it is still
     // where they left it.
     expect(patched).toBe(group);
-    expect(patched.open).toBe(true);
+    expect(patched.querySelector(".thread-activity-group-toggle")).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe("Show fewer actions");
     // Keyed by the run's FIRST item, so a run that grows keeps its identity.
     expect(patched.dataset.activityRun).toBe(runKey);
-    expect(patched.querySelector(".thread-activity-count").textContent).toBe("4");
-    expect(patched.querySelector(".thread-activity-preview").textContent).toBe("Read src/a4.js");
+    expect(patched.querySelector('[data-sequence="4"] .thread-activity-preview').textContent).toBe("Read src/a4.js");
     expect(patched.querySelectorAll(".thread-activity-group-list .thread-activity")).toHaveLength(4);
   });
 });

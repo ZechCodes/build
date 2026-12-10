@@ -145,7 +145,7 @@ import {
   readThroughSequence,
   firstSequenceInView,
   refreshThreadTimes,
-  pressedActivityRunKey,
+  pressedActivityRun,
   revealThreadSequence,
   threadOfferState,
   timelineEntries,
@@ -3344,8 +3344,7 @@ function mountRailOnContext(host, context, swap) {
   /// The reader pressing a folded run, settled: the fold has flipped, and
   /// whatever the new side needed fetching has landed.
   ///
-  /// The repaint is what draws the box open or shut — the press's own
-  /// activation is cancelled where it is wired, so `open` says what this says.
+  /// The repaint draws the box open or shut, and updates the same button.
   /// A run the window holds whole is drawn from the window, and one the page cut
   /// is asked for; the daemon holds the half that never travelled.
   ///
@@ -3557,12 +3556,7 @@ function mountRailOnContext(host, context, swap) {
       throw error;
     }), controller.threadState);
     // Delegated, because the row a press lands on is redrawn under it: the
-    // scroller outlives every repaint, and the run names itself on the head.
-    //
-    // The default is cancelled so the browser never toggles the `<details>`
-    // itself. It would do so AFTER this handler, undoing whatever the repaint
-    // wrote, and a run that opens onto rows it has to fetch cannot be a fold
-    // two writers share.
+    // scroller outlives every repaint, and the heading identifies its run.
     body.onclick = (event) => {
       const retry = event.target.closest?.("[data-activity-retry]");
       if (retry) {
@@ -3575,10 +3569,11 @@ function mountRailOnContext(host, context, swap) {
         showEarlierEntries();
         return;
       }
-      const runKey = pressedActivityRunKey(event.target);
-      if (!runKey) return;
-      event.preventDefault();
-      pressActivityRun(runKey);
+      const run = pressedActivityRun(event.target);
+      if (!run) return;
+      const { key, toggle } = run;
+      toggle.focus({ preventScroll: true });
+      pressActivityRun(key);
     };
   };
 

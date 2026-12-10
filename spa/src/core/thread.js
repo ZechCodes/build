@@ -5,9 +5,9 @@ import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
-import { KEYED_LIST_ATTRIBUTE, RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
+import { KEYED_LIST_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList } from "./patchList.js";
-import { followConversation, paintKeepingPlace } from "./paintKeepingPlace.js";
+import { followConversation, paintKeepingPlace, readerIsMoving, writeScrollTop } from "./paintKeepingPlace.js";
 import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
@@ -1377,14 +1377,14 @@ const ACTIVITY_RUN_FROM_ATTRIBUTE = "data-activity-from";
 const ACTIVITY_RUN_THROUGH_ATTRIBUTE = "data-activity-through";
 const ACTIVITY_RUN_DIGESTS_ATTRIBUTE = "data-activity-digests";
 const ACTIVITY_RUN_OPEN_KEYS_ATTRIBUTE = "data-activity-open-keys";
+const ACTIVITY_TOGGLE = ".thread-activity-group-toggle";
 
-/// The run a press landed on, or nothing at all: a folded run's head is the
-/// only thing in a timeline that opens one, and opening one is the pane's to
-/// do — it can mean fetching what the run holds.
-export function pressedActivityRunKey(target) {
-  const head = target && target.closest ? target.closest(".thread-activity-group-head") : null;
+/// Any press on the head opens its run. The button holds focus while the pane
+/// paints the new state and fetches any rows missing from the cache.
+export function pressedActivityRun(target) {
+  const head = target?.closest?.(".thread-activity-group-head");
   const run = head?.closest(`[${ACTIVITY_RUN_ATTRIBUTE}]`);
-  return run && run.hasAttribute(ACTIVITY_RUN_ATTRIBUTE) ? run.getAttribute(ACTIVITY_RUN_ATTRIBUTE) : null;
+  return run ? { key: run.getAttribute(ACTIVITY_RUN_ATTRIBUTE), toggle: head.querySelector(ACTIVITY_TOGGLE) } : null;
 }
 
 const runSpanAttribute = (run, name) => Number(run.getAttribute(name) ?? NaN);
@@ -1501,23 +1501,22 @@ function rowReachesSequence(row) {
   return runSpanAttribute(row, ACTIVITY_RUN_THROUGH_ATTRIBUTE) || 0;
 }
 
-/// The native disclosure owns the full list. Its sibling preview stays
-/// visible while the newest run is closed, with independent task links.
-function activityRunHtml(span, summary, children, preview) {
-  return `<div class="thread-activity-run thread-quiet-row${preview ? " has-preview" : ""}" ${ACTIVITY_RUN_ATTRIBUTE}="${esc(String(span.key))}" ${ACTIVITY_RUN_FROM_ATTRIBUTE}="${esc(String(span.from))}" ${ACTIVITY_RUN_THROUGH_ATTRIBUTE}="${esc(String(span.through))}" ${ACTIVITY_RUN_DIGESTS_ATTRIBUTE}="${span.digestSpans}" ${ACTIVITY_RUN_OPEN_KEYS_ATTRIBUTE}="${esc(span.openKeys.join(" "))}">
-  <details class="thread-activity-group" ${RENDERED_FOLD_ATTRIBUTE}${children === null ? "" : " open"}>
-    <summary class="thread-activity-head thread-activity-group-head">
-      <span class="thread-event-icon" aria-hidden="true">${esc(summary.icon)}</span>
-      <span class="thread-activity-label">Actions</span>
-      <span class="thread-activity-count">${summary.count}</span>
-      <span class="thread-activity-preview">${esc(summary.meat)}</span>
-      ${toolOutcomeHtml(summary.outcome)}
-      ${timeHtml(summary.createdAt)}
-    </summary>${children === null ? "" : `
-    <div class="thread-activity-group-list">${children}</div>`}
-  </details>
-  <div class="thread-activity-run-preview" ${KEYED_LIST_ATTRIBUTE}>${preview}</div>
-  </div>`;
+function activityToggleLabel(count, open) {
+  if (open) return "Show fewer actions";
+  return `See ${count} recent ${count === 1 ? "action" : "actions"}`;
+}
+
+/// The same keyed slot holds the trailing preview and the full list, so an
+/// action already in view keeps its element when the button opens the run.
+function activityRunHtml(span, summary, rows, open) {
+  const listClass = open ? "thread-activity-group-list" : "thread-activity-run-preview";
+  const preview = !open && !rows.length ? `<span class="thread-activity-preview">${esc(summary.meat)}</span>` : "";
+  return `<div class="thread-activity-run thread-activity-group thread-quiet-row" ${ACTIVITY_RUN_ATTRIBUTE}="${esc(String(span.key))}" ${ACTIVITY_RUN_FROM_ATTRIBUTE}="${esc(String(span.from))}" ${ACTIVITY_RUN_THROUGH_ATTRIBUTE}="${esc(String(span.through))}" ${ACTIVITY_RUN_DIGESTS_ATTRIBUTE}="${span.digestSpans}" ${ACTIVITY_RUN_OPEN_KEYS_ATTRIBUTE}="${esc(span.openKeys.join(" "))}">
+  <div class="thread-activity-group-head">
+    <button type="button" class="thread-activity-group-toggle" aria-expanded="${open}">${activityToggleLabel(summary.count, open)}</button>${preview}${toolOutcomeHtml(summary.outcome)}${timeHtml(summary.createdAt)}
+  </div>
+  <div class="thread-activity-run-list ${listClass}" ${KEYED_LIST_ATTRIBUTE}>${runRowsHtml(rows)}</div>
+</div>`;
 }
 
 /// The newest sequence a run stands for: its own rows, and the rows they fold.
@@ -1576,19 +1575,19 @@ function runEntry(run, digests, view, trailing) {
   const open = span.openKeys.length > 0;
   const previewDigests = trailing || open ? previewDigestsOf(run, digests, view.sourceItems) : [];
   const agentSequences = run.filter((row) => isAgentMessage(row.item)).map((row) => Number(row.key));
-  let preview;
-  const previewRows = () => preview ??= trailing && !open ? runPreviewRows(run, previewDigests, view) : [];
-  const entry = withLazyHtml({ key: span.key, agentSequences, open, previewDigests: open ? [] : previewDigests }, () => {
-    const children = open ? openRunHtml(run, span, previewDigests, view) : null;
-    return activityRunHtml(span, activityRunSummary(digests, run), children, runRowsHtml(previewRows()));
-  });
-  return Object.defineProperty(entry, "previewRows", { value: previewRows });
+  let rows;
+  const runRows = () => rows ??= open ? openRunRows(run, span, previewDigests, view)
+    : trailing ? runPreviewRows(run, previewDigests, view) : [];
+  const entry = withLazyHtml({ key: span.key, agentSequences, open, previewDigests: open ? [] : previewDigests }, () =>
+    activityRunHtml(span, activityRunSummary(digests, run), runRows(), open));
+  return Object.defineProperty(entry, "runRows", { value: runRows });
 }
 
-function openRunHtml(run, span, previewDigests, view) {
-  const state = view.runStateOf(span.key, span.digestStarts);
+function openRunRows(run, span, previewDigests, view) {
+  const state = runLoadStateHtml(span.key, view.runStateOf(span.key, span.digestStarts));
   const fetched = mergeThreadItems(previewItems(view, previewDigests), view.runItemsOf(span.key, span.digestStarts) || []);
-  return runLoadStateHtml(span.key, state) + runRowsHtml(mergeRunRows(run, fetched, view));
+  const rows = mergeRunRows(run, fetched, view);
+  return state ? [{ key: "activity-state", html: state }, ...rows] : rows;
 }
 
 const previewItems = (view, digests) => view.previewItemsOf?.(digests) || [];
@@ -2278,9 +2277,9 @@ function paintTimelineRows(timeline, rows, motion) {
   const painted = patchList(timeline, rows, { keyOf: (row) => row.key, render: (row) => row.html });
   painted.forEach((element, index) => {
     const row = rows[index];
-    if (!row.previewRows) return;
-    const preview = element.querySelector(".thread-activity-run-preview");
-    paintActivityPreview(preview, row.previewRows(), row.open, motion);
+    if (!row.runRows) return;
+    const list = element.querySelector(".thread-activity-run-list");
+    paintActivityPreview(list, row.runRows(), row.open, motion);
   });
 }
 
@@ -2359,6 +2358,20 @@ export function writeThreadKeepingComposer(container, html) {
   return false;
 }
 
+function holdActivityToggle(scroller) {
+  const button = scroller.ownerDocument.activeElement;
+  if (!button?.matches(ACTIVITY_TOGGLE) || !scroller.contains(button)) return null;
+  const { top, bottom } = button.getBoundingClientRect();
+  const viewport = scroller.getBoundingClientRect();
+  return bottom > viewport.top && top < viewport.bottom ? { button, top } : null;
+}
+
+function restoreActivityToggle(scroller, anchor) {
+  if (!anchor || scroller.ownerDocument.activeElement !== anchor.button || readerIsMoving(scroller)) return false;
+  writeScrollTop(scroller, scroller.scrollTop + anchor.button.getBoundingClientRect().top - anchor.top);
+  return true;
+}
+
 /// Repaint a conversation without moving anything the reader is holding onto:
 /// their place in the timeline (core/paintKeepingPlace.js) and their place
 /// inside every open activity run (core/activityRunScroll.js).
@@ -2370,15 +2383,19 @@ export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended =
     opening: opens,
     policy: {
       hold(element, isOpening) {
+        const toggle = !isOpening && !olderItemsPrepended ? holdActivityToggle(element) : null;
         const held = policy.hold(element, isOpening);
+        if (toggle) held.atBottom = false;
         if (!isOpening && !olderItemsPrepended) {
-          motion = createActivityPreviewMotion(element, held, activityChanged, () => policy.restore(element, held, true));
+          motion = createActivityPreviewMotion(element, held, activityChanged, () => {
+            if (!restoreActivityToggle(element, toggle)) policy.restore(element, held, true);
+          });
         }
-        return held;
+        return { held, toggle };
       },
-      restore(element, held, changed) {
+      restore(element, { held, toggle }, changed) {
         motion?.prepare();
-        policy.restore(element, held, changed);
+        if (!restoreActivityToggle(element, toggle)) policy.restore(element, held, changed);
         motion?.holdScroll();
       },
     },

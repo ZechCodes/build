@@ -4535,7 +4535,7 @@ describe("the count on a folded run of activity", () => {
     last_tool_call: lastToolCall,
   });
   const railBody = () => railHost().querySelector("#rail-body");
-  const foldCount = () => railBody().querySelector(".thread-activity-count").textContent;
+  const foldLabel = () => railBody().querySelector(".thread-activity-group-toggle").textContent;
 
   const bigRun = (over = {}) => ({
     sessions: [],
@@ -4567,14 +4567,14 @@ describe("the count on a folded run of activity", () => {
     });
   };
 
-  const mountCountedRun = () => mount({}, () => waitForRailPaint(() => expect(foldCount()).toBe("1000")));
+  const mountCountedRun = () => mount({}, () => waitForRailPaint(() => expect(foldLabel()).toBe("See 1000 recent actions")));
 
   it("shows what the bridge counted rather than the rows the page shipped", async () => {
     conversationOf(bigRun());
     await mountCountedRun();
 
-    expect(foldCount()).toBe("1000");
-    expect(railBody().querySelector(".thread-activity-preview").textContent).toBe("Bash(cargo test)");
+    expect(foldLabel()).toBe("See 1000 recent actions");
+    expect(railBody().querySelector('.thread-activity-run-preview [data-sequence="1530"] .thread-activity-preview').textContent).toBe("Bash(cargo test)");
   });
 
   it("keeps the count through the repaints a poll and a feed snapshot make", async () => {
@@ -4582,7 +4582,7 @@ describe("the count on a folded run of activity", () => {
     await mountCountedRun();
 
     await pushFeed({ items: [], projects: [] });
-    expect(foldCount()).toBe("1000");
+    expect(foldLabel()).toBe("See 1000 recent actions");
   });
 
   it("takes in the digest of the run an older page reaches back to", async () => {
@@ -4595,7 +4595,7 @@ describe("the count on a folded run of activity", () => {
     // One run on screen now: the page above ended in a tool call, so what the
     // reader sees is a single fold over both bridge runs, counting both.
     expect(railBody().querySelectorAll(".thread-activity-group")).toHaveLength(1);
-    expect(foldCount()).toBe("1040");
+    expect(foldLabel()).toBe("See 1040 recent actions");
   });
 });
 
@@ -5490,7 +5490,7 @@ describe("the conversation's local cache", () => {
     await mount();
     await flush();
 
-    expect(railHost().querySelector(".thread-activity-count").textContent).toBe("1000");
+    expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 1000 recent actions");
   });
 
   // The panel writes to the record only for what the reader does: a message
@@ -6688,11 +6688,11 @@ describe("a run of activity in the rail", () => {
     },
   });
 
-  const runHead = () => railHost().querySelector(".thread-activity-group-head");
-  const runBox = () => railHost().querySelector("details.thread-activity-group");
+  const runToggle = () => railHost().querySelector(".thread-activity-group-toggle");
+  const runBox = () => railHost().querySelector(".thread-activity-group");
   const runRows = () => [...railHost().querySelectorAll(".thread-activity-group-list > .thread-activity")];
   const mountSparseTail = async () => {
-    await mount({}, () => waitForRailPaint(() => expect(runHead()).not.toBeNull()));
+    await mount({}, () => waitForRailPaint(() => expect(runToggle()).not.toBeNull()));
     await vi.waitFor(() => expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]));
   };
 
@@ -6712,18 +6712,18 @@ describe("a run of activity in the rail", () => {
     let answer;
     answering(new Promise((resolve) => { answer = resolve; }));
     await mount();
-    expect(railHost().querySelector(".thread-activity-count").textContent).toBe("40");
-    expect(runBox().open).toBe(false);
-    runHead().click();
+    expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 40 recent actions");
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
+    runToggle().click();
     expect(runBox().querySelector('[role="status"] .throbber')).not.toBeNull();
     await vi.waitFor(() => expect(callsTo("thread.activity")).toHaveLength(1));
     expect(runBox().querySelector(".throbber")).not.toBeNull();
     answer({ items: [toolCall(10, "Read oldest.js"), toolCall(51, "Read newest.js")], has_more: false });
     await vi.waitFor(() => expect(runRows().map((row) => row.dataset.sequence)).toEqual(["10", "51"]));
     expect(runBox().querySelector(".throbber")).toBeNull();
-    runHead().click();
+    runToggle().click();
     await flush();
-    runHead().click();
+    runToggle().click();
     await flush();
     expect(callsTo("thread.activity")).toHaveLength(1);
   });
@@ -6743,8 +6743,8 @@ describe("a run of activity in the rail", () => {
       thread_last_sequence: 101, has_more: lean,
       activity_digests: [{ from_sequence: 2, through_sequence: 100, rows: 99, tool_calls: 99 }],
     }, { newest: true, lean }));
-    await waitForRailPaint(() => expect(railHost().querySelector(".thread-activity-count").textContent).toBe("99"));
-    runHead().click();
+    await waitForRailPaint(() => expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 99 recent actions"));
+    runToggle().click();
     if (lean) {
       expect(runBox().querySelector('[role="status"] .throbber')).not.toBeNull();
       await vi.waitFor(() => expect(callsTo("thread.activity")).toHaveLength(1));
@@ -6766,7 +6766,7 @@ describe("a run of activity in the rail", () => {
     payload.run.thread.thread_last_sequence = 101;
     answering({ items: [], has_more: false });
     await mountSparseTail();
-    runHead().click();
+    runToggle().click();
     expect(runBox().querySelector(".throbber")).toBeNull();
     await flush();
     expect(runRows().map((row) => row.dataset.sequence)).toEqual(["2", "100"]);
@@ -6794,7 +6794,7 @@ describe("a run of activity in the rail", () => {
       return answer(method, params);
     });
     await mount();
-    runHead().click();
+    runToggle().click();
     await vi.waitFor(() => expect(runBox().querySelector("[data-activity-retry]")).not.toBeNull());
     expect(runBox().textContent).toContain("Could not load this activity");
     expect(runBox().querySelector(".throbber")).toBeNull();
@@ -6809,7 +6809,7 @@ describe("a run of activity in the rail", () => {
       { from_sequence: 10, through_sequence: 51, rows: 40, tool_calls: 40 },
     ]);
     await mountSparseTail();
-    runHead().click();
+    runToggle().click();
     await flush();
     expect(runRows().map((row) => row.dataset.sequence)).toEqual(["51"]);
     await pushRailThreadItems("run-3", "ag-1", [toolCall(52, "Read live.js")]);
@@ -6825,22 +6825,22 @@ describe("a run of activity in the rail", () => {
     ]);
     await mount();
 
-    expect(railHost().querySelector(".thread-activity-count").textContent).toBe("2");
+    expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 2 recent actions");
     expect(runRows()).toHaveLength(0);
-    expect(runBox().open).toBe(false);
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
 
-    runHead().click();
+    runToggle().click();
     await flush();
 
     expect(runRows()).toHaveLength(2);
-    expect(runBox().open).toBe(true);
+    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
     expect(callsTo("thread.activity")).toEqual([]);
 
-    runHead().click();
+    runToggle().click();
     await flush();
 
     expect(runRows()).toHaveLength(0);
-    expect(runBox().open).toBe(false);
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
   });
 
   it("asks for the half of a cut run the window never held, once", async () => {
@@ -6851,7 +6851,7 @@ describe("a run of activity in the rail", () => {
     answering({ items: [toolCall(10, "Read a.js")], oldest_sequence: 10, has_more: false });
     await mount();
 
-    runHead().click();
+    runToggle().click();
     await vi.waitFor(() => expect(runRows().map((row) => row.dataset.sequence)).toEqual(["10", "50", "51"]));
 
     expect(callsTo("thread.activity").map((call) => call.params)).toEqual([{
@@ -6861,11 +6861,11 @@ describe("a run of activity in the rail", () => {
       through_sequence: 51,
       limit: 200,
     }]);
-    runHead().click();
-    await vi.waitFor(() => expect(runBox().open).toBe(false));
-    runHead().click();
+    runToggle().click();
+    await vi.waitFor(() => expect(runToggle().getAttribute("aria-expanded")).toBe("false"));
+    runToggle().click();
     await vi.waitFor(() => {
-      expect(runBox().open).toBe(true);
+      expect(runToggle().getAttribute("aria-expanded")).toBe("true");
       expect(runRows().map((row) => row.dataset.sequence)).toEqual(["10", "50", "51"]);
     });
 
@@ -6883,7 +6883,7 @@ describe("a run of activity in the rail", () => {
     );
     await mount();
 
-    runHead().click();
+    runToggle().click();
     await flush();
 
     expect(callsTo("thread.activity")).toEqual([]);
@@ -6902,7 +6902,7 @@ describe("a run of activity in the rail", () => {
     }));
     await mount();
 
-    runHead().click();
+    runToggle().click();
     await flush();
     expect(callsTo("thread.activity")).toHaveLength(1);
 
@@ -6931,7 +6931,7 @@ describe("a run of activity in the rail", () => {
     answering({ items: [toolCall(10, "Read a.js")], oldest_sequence: 10, has_more: false });
     await mountSparseTail();
 
-    runHead().click();
+    runToggle().click();
     await flush();
 
     expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]);
@@ -6953,7 +6953,7 @@ describe("a run of activity in the rail", () => {
     await pushRailThreadItems("run-3", "ag-1", [toolCall(52, "Read q.js")]);
     await flush();
 
-    runHead().click();
+    runToggle().click();
     await flush();
 
     expect(callsTo("thread.activity").map(({ params }) => params.limit)).toEqual([5]);
@@ -6979,7 +6979,7 @@ describe("a run of activity in the rail", () => {
     // timeline was drawn with are still what the press is answered over.
     await pushRow(branchRow({ agents: [agent({ unread_count: 1 })] }));
 
-    runHead().click();
+    runToggle().click();
     await flush();
 
     expect(callsTo("thread.activity").map((call) => call.params.from_sequence)).toEqual([10]);
@@ -7016,7 +7016,7 @@ describe("a run of activity in the rail", () => {
     });
     await mount();
 
-    runHead().click();
+    runToggle().click();
     await flush();
 
     expect(notifyError).toHaveBeenCalledWith("Could not load this activity", "entity is not loaded");
@@ -7682,7 +7682,7 @@ describe("a deep link to a call another run reaches across", () => {
     await pressSurface();
 
     expect(notifyError).not.toHaveBeenCalled();
-    expect(railHost().querySelector('.thread-items > [data-key="1"] > details[open] [data-sequence="100"]')).not.toBeNull();
+    expect(railHost().querySelector('.thread-items > [data-key="1"] > .thread-activity-group-list [data-sequence="100"]')).not.toBeNull();
   });
 
   it("opens the run that owns a call, not an older drawn run whose span covers it", async () => {
@@ -7692,8 +7692,8 @@ describe("a deep link to a call another run reaches across", () => {
     await pressSurface();
 
     expect(notifyError).not.toHaveBeenCalled();
-    expect(railHost().querySelector('.thread-items > [data-key="90"] > details[open] [data-sequence="110"]')).not.toBeNull();
-    expect(railHost().querySelector('.thread-items > [data-key="1"] > details').open).toBe(false);
+    expect(railHost().querySelector('.thread-items > [data-key="90"] > .thread-activity-group-list [data-sequence="110"]')).not.toBeNull();
+    expect(railHost().querySelector('.thread-items > [data-key="1"] .thread-activity-group-toggle').getAttribute("aria-expanded")).toBe("false");
   });
 
   it("opens no run for a call the window never held, whatever drawn run's span covers it", async () => {
@@ -7702,7 +7702,7 @@ describe("a deep link to a call another run reaches across", () => {
 
     await pressSurface();
 
-    expect(railHost().querySelector('.thread-items > [data-key="90"] > details').open).toBe(false);
+    expect(railHost().querySelector('.thread-items > [data-key="90"] .thread-activity-group-toggle').getAttribute("aria-expanded")).toBe("false");
     expect(notifyError).toHaveBeenCalledWith("That call is not in the loaded conversation", expect.any(String));
   });
 });
@@ -7809,7 +7809,7 @@ describe("review158 independent ownership cases", () => {
     await press();
     // Reaching the owner reads the conversation's cache record: wait for the
     // opened run to hold the call, not a count of turns.
-    await waitForRailPaint(() => expect(railHost().querySelector('[data-key="1"] > details[open] [data-sequence="120"]')).not.toBeNull());
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-key="1"] > .thread-activity-group-list [data-sequence="120"]')).not.toBeNull());
     expect(notifyError).not.toHaveBeenCalled();
   });
 
@@ -7818,7 +7818,7 @@ describe("review158 independent ownership cases", () => {
     await mount();
     await press();
     expect(notifyError).not.toHaveBeenCalled();
-    expect(railHost().querySelector('[data-key="1"] > details[open] [data-sequence="2"]')).not.toBeNull();
+    expect(railHost().querySelector('[data-key="1"] > .thread-activity-group-list [data-sequence="2"]')).not.toBeNull();
   });
 
   it("reveals a hidden cut run then fetches its omitted prefix", async () => {
@@ -7830,7 +7830,7 @@ describe("review158 independent ownership cases", () => {
     await press();
     // Opening this run reads another cache record after the bridge replies.
     // Wait for that observable result, rather than a fixed number of turns.
-    await waitForRailPaint(() => expect(railHost().querySelector('[data-key="50"] > details[open] [data-sequence="12"]')).not.toBeNull());
+    await waitForRailPaint(() => expect(railHost().querySelector('[data-key="50"] > .thread-activity-group-list [data-sequence="12"]')).not.toBeNull());
     expect(notifyError).not.toHaveBeenCalled();
   });
 });

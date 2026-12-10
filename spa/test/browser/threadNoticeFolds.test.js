@@ -101,7 +101,7 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     await timeline.locator('[data-sequence="22"]').waitFor();
     await captureLayout(page, "notice-folds-390.png");
 
-    const head = timeline.locator(".thread-activity-group-head");
+    const head = timeline.locator(".thread-activity-group-toggle");
     const preview = timeline.locator(".thread-activity-run-preview > [data-sequence]:not([data-exiting])");
     const full = timeline.locator(".thread-activity-group-list > [data-sequence]");
     const sequences = (rows) => rows.evaluateAll((nodes) => nodes.map((row) => Number(row.dataset.sequence)));
@@ -116,7 +116,7 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     expect(await sequences(preview)).toEqual([18, 20, 21, 22, 23]);
     await head.click();
     await full.first().waitFor();
-    expect(await timeline.locator(".thread-activity-group-list").evaluate((list) => getComputedStyle(list).marginLeft)).toBe("17px");
+    expect(await timeline.locator(".thread-activity-group-list").evaluate((list) => getComputedStyle(list).marginLeft)).toBe("0px");
     expect(await sequences(full)).toEqual(Array.from({ length: 23 }, (_, index) => index + 1).filter((sequence) => sequence !== 19));
     await head.click();
     await preview.first().waitFor();
@@ -146,7 +146,7 @@ async function measureArrivals(page, firstArrival, lateArrival, { join = 70, pre
     const { MOTION_DURATION_MS: duration, MOTION_EASING: easing } = window.__layoutModules.motion;
     const scroller = document.querySelector("#rail-body");
     const run = scroller.querySelector(".thread-activity-run");
-    const head = run.querySelector("summary");
+    const head = run.querySelector(".thread-activity-group-head");
     const preview = run.querySelector(".thread-activity-run-preview");
     function following() {
       const rows = [...run.parentElement.children];
@@ -198,10 +198,10 @@ async function measureArrivals(page, firstArrival, lateArrival, { join = 70, pre
       const viewport = scroller.getBoundingClientRect();
       const entries = [...run.parentElement.children].flatMap((row) => {
         const key = row.dataset.key;
-        const summary = row.querySelector(":scope > details > summary");
-        if (!summary) return [[key, row]];
+        const head = row.querySelector(":scope > .thread-activity-group-head");
+        if (!head) return [[key, row]];
         const children = [...row.querySelectorAll(":scope > .thread-activity-run-preview > *")];
-        return [[key, summary], ...children.map((child) => [`${key}/${child.dataset.sequence}`, child])];
+        return [[key, head], ...children.map((child) => [`${key}/${child.dataset.sequence}`, child])];
       });
       return Object.fromEntries(entries.flatMap(([key, row]) => {
         const visible = visibleBounds(row, viewport);
@@ -407,7 +407,7 @@ it.each([
     const measured = await page.evaluate(async (pinned) => {
       const scroller = document.querySelector("#rail-body");
       const run = scroller.querySelector(".thread-activity-run");
-      const head = run.querySelector("summary");
+      const head = run.querySelector(".thread-activity-group-toggle");
       const preview = run.querySelector(".thread-activity-run-preview");
       const previewHeight = () => preview.getBoundingClientRect().height;
       scroller.scrollTop = pinned ? scroller.scrollHeight : 45;
@@ -438,9 +438,9 @@ it.each([
           opacity: Number(getComputedStyle(preview).opacity),
           top: scroller.scrollTop,
           bottomGap: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
-          sameHead: run.querySelector("summary") === head,
+          sameHead: run.querySelector(".thread-activity-group-toggle") === head,
           headTop: head.getBoundingClientRect().top,
-          labelOpacity: Number(getComputedStyle(head.querySelector(".thread-activity-preview")).opacity),
+          labelOpacity: Number(getComputedStyle(head).opacity),
         });
       }
       animations.forEach((animation) => animation.finish());
@@ -449,9 +449,10 @@ it.each([
     expect(measured.initial).toBeGreaterThan(50);
     expect(measured.initialAnimations).toBe(0);
     expect(measured.samples.every(({ sameHead }) => sameHead)).toBe(true);
+    expect(measured.samples.every(({ labelOpacity }) => labelOpacity === 1)).toBe(true);
     expect(measured.samples.at(-1).height).toBe(0);
     if (reducedMotion === "reduce") {
-      expect(measured.samples.every(({ height, labelOpacity }) => height === 0 && labelOpacity === measured.samples.at(-1).labelOpacity)).toBe(true);
+      expect(measured.samples.every(({ height }) => height === 0)).toBe(true);
     } else {
       expect(measured.samples[0].height).toBeCloseTo(measured.initial, 0);
       if (pinned) {
@@ -459,8 +460,6 @@ it.each([
         expect(positions.at(-1)).toBeGreaterThan(positions[0] + 5);
         expect(positions.slice(1).every((position, index) => position >= positions[index] - 1)).toBe(true);
       }
-      expect(measured.samples[0].labelOpacity).toBe(0);
-      expect(measured.samples.some(({ labelOpacity }) => labelOpacity > 0 && labelOpacity < 1)).toBe(true);
       expect(measured.samples.some(({ height, opacity }) =>
         height > 0.5 && height < measured.initial - 0.5 && opacity > 0 && opacity < 1)).toBe(true);
     }

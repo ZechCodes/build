@@ -877,7 +877,8 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
    width ends in an ellipsis. The rows it sits in carry `min-width:0` (#212),
    so a long one is cut rather than widening the conversation. */
 .thread-task-action,
-.thread-task-notice {
+.thread-task-notice,
+.thread-activity-group-toggle {
   min-width:0; max-width:100%;
   font-size:11.5px; line-height:1.5; color:var(--dim);
   text-decoration:none;

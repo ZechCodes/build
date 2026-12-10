@@ -2,9 +2,8 @@
 // The number on a folded run.
 //
 // A run of a thousand rows ships as a hundred: the bridge caps how much of
-// one run travels and sends the run's total beside it. So the head counts
-// ROWS, from the digest's census, and shows the last call the agent made —
-// never how many rows happened to arrive.
+// one run travels and sends the run's total beside it. The toggle uses that
+// total even when only a few rows have arrived.
 
 import { describe, expect, it } from "vitest";
 import { threadHtml, timelineEntries } from "../src/core/thread.js";
@@ -30,9 +29,15 @@ const paint = (thread) => {
   return document.querySelector(".thread-activity-group");
 };
 
-const countOn = (group) => group.querySelector(".thread-activity-count").textContent;
-const previewOn = (group) => group.querySelector(".thread-activity-preview").textContent;
-const iconOn = (group) => group.querySelector(".thread-activity-group-head .thread-event-icon").textContent;
+const labelOn = (group) => group.querySelector(".thread-activity-group-toggle").textContent;
+const collapsedLabel = (thread) => {
+  const host = document.createElement("div");
+  host.innerHTML = threadHtml(thread);
+  return labelOn(host);
+};
+const rowText = (group, sequence) =>
+  group.querySelector(`[data-sequence="${sequence}"] .thread-activity-preview`).textContent;
+const headOutcome = (group) => group.querySelector(".thread-activity-group-head .thread-activity-outcome").dataset.outcome;
 
 describe("updates to a fetched run", () => {
   const digests = [{ from_sequence: 2, through_sequence: 100, rows: 99, tool_calls: 99 }];
@@ -90,23 +95,24 @@ describe("a folded run drawn from its digest", () => {
       activityDigests: [digest(2, 100, 99, { sequence: 100, summary: "Read newest.js" })],
     });
     const group = document.querySelector(".thread-activity-group");
-    expect(countOn(group)).toBe("99");
-    expect(previewOn(group)).toBe("Read newest.js");
+    expect(labelOn(group)).toBe("See 99 recent actions");
+    expect(group.querySelector(".thread-activity-group-head .thread-activity-preview").textContent).toBe("Read newest.js");
     expect(document.querySelectorAll(".thread-activity-group")).toHaveLength(1);
     expect(group.querySelectorAll(".thread-activity-group-list")).toHaveLength(0);
   });
 
-  it("uses a newer call from the digest when a delta only holds the latest thought", () => {
+  it("uses the outcome of a newer digested call when a delta only holds the latest thought", () => {
     const group = paint({
       items: [toolCall(2, "Read old.js"), reasoning(100, "Thinking")],
       activityDigests: [digest(2, 100, 99, { sequence: 90, summary: "Read newest.js", outcome: "ok" })],
     });
-    expect(countOn(group)).toBe("99");
-    expect(previewOn(group)).toBe("Read newest.js");
+    expect(labelOn(group)).toBe("Show fewer actions");
+    expect(headOutcome(group)).toBe("ok");
+    expect(rowText(group, 100)).toBe("Thinking");
   });
 
   it("says what the bridge counted, not how many rows arrived", () => {
-    const group = paint({
+    const thread = {
       items: [toolCall(1529, "Read spa/src/core/thread.js"), toolCall(1530, "Bash(cargo test)", { outcome: "ok" })],
       activityDigests: [
         digest(412, 1531, 1000, {
@@ -116,25 +122,26 @@ describe("a folded run drawn from its digest", () => {
           outcome: "ok",
         }),
       ],
-    });
+    };
+    const group = paint(thread);
 
-    expect(countOn(group)).toBe("1000");
-    expect(previewOn(group)).toBe("Bash(cargo test)");
-    expect(group.querySelector(".thread-activity-outcome").dataset.outcome).toBe("ok");
+    expect(collapsedLabel(thread)).toBe("See 1000 recent actions");
+    expect(rowText(group, 1530)).toBe("Bash(cargo test)");
+    expect(headOutcome(group)).toBe("ok");
     expect(group.querySelectorAll(".thread-activity-group-list .thread-activity")).toHaveLength(2);
   });
 
   it("adds the rows that arrived after the page was cut", () => {
-    const group = paint({
+    const thread = {
       items: [toolCall(1530, "Bash(cargo test)"), toolCall(1532, "Edit bridge/src/app.rs")],
       activityDigests: [digest(412, 1531, 1000, { sequence: 1530, summary: "Bash(cargo test)", outcome: "ok" })],
-    });
+    };
 
-    expect(countOn(group)).toBe("1001");
-    expect(previewOn(group)).toBe("Edit bridge/src/app.rs");
+    expect(collapsedLabel(thread)).toBe("See 1001 recent actions");
+    expect(rowText(paint(thread), 1532)).toBe("Edit bridge/src/app.rs");
   });
 
-  it("shows the last call the digest recorded when the run holds none", () => {
+  it("shows the last digested call's outcome and time when the run holds none", () => {
     const group = paint({
       items: [reasoning(1600, "Reading the review.")],
       activityDigests: [
@@ -147,9 +154,8 @@ describe("a folded run drawn from its digest", () => {
       ],
     });
 
-    expect(countOn(group)).toBe("1000");
-    expect(previewOn(group)).toBe("Bash(cargo test)");
-    expect(group.querySelector(".thread-activity-outcome").dataset.outcome).toBe("error");
+    expect(headOutcome(group)).toBe("error");
+    expect(group.querySelector(".thread-activity-group-head time").dateTime).toBe("2026-09-06T18:03:11.412Z");
   });
 
   it("gives each run between messages its own digest", () => {
@@ -163,39 +169,40 @@ describe("a folded run drawn from its digest", () => {
     });
 
     expect(
-      [...document.querySelectorAll(".thread-activity-group")].map((group) => countOn(group)),
-    ).toEqual(["40", "300"]);
+      [...document.querySelectorAll(".thread-activity-group")].map(labelOn),
+    ).toEqual(["See 40 recent actions", "See 300 recent actions"]);
   });
 
   // A conversation shipped whole, and every run written since the page was
   // cut: nothing has a digest, so the rows in hand are the count.
   it("counts the rows in hand when no digest reaches the run", () => {
-    const group = paint({ items: [toolCall(1, "Read a.js"), reasoning(2, "Thinking."), toolCall(3, "Read b.js")] });
+    const thread = { items: [toolCall(1, "Read a.js"), reasoning(2, "Thinking."), toolCall(3, "Read b.js")] };
 
-    expect(countOn(group)).toBe("3");
-    expect(previewOn(group)).toBe("Read b.js");
+    expect(collapsedLabel(thread)).toBe("See 3 recent actions");
+    expect(rowText(paint(thread), 3)).toBe("Read b.js");
   });
 
   // A subagent's rows fold under the call that spawned them: they are never
   // rows of their own, so counting what the reader can see says one where the
   // run holds four.
   it("counts the rows a subagent made under the call that spawned it", () => {
-    const group = paint({
+    const thread = {
       items: [
         toolCall(2, "Task(review the parser)"),
         toolCall(3, "Read spa/src/core/thread.js", { parent_sequence: 2 }),
         toolCall(4, "Grep patchList", { parent_sequence: 2 }),
         toolCall(5, "Bash(npm test)", { parent_sequence: 2 }),
       ],
-    });
+    };
+    const group = paint(thread);
 
     expect(group.querySelectorAll(".thread-activity-group-list > .thread-activity")).toHaveLength(1);
-    expect(countOn(group)).toBe("4");
-    expect(previewOn(group)).toBe("Bash(npm test)");
+    expect(collapsedLabel(thread)).toBe("See 4 recent actions");
+    expect(rowText(group, 5)).toBe("Bash(npm test)");
   });
 
   it("tops the digest up with the subagent rows that arrived after it", () => {
-    const group = paint({
+    const thread = {
       items: [
         toolCall(2, "Task(review the parser)"),
         toolCall(3, "Read spa/src/core/thread.js", { parent_sequence: 2 }),
@@ -205,36 +212,18 @@ describe("a folded run drawn from its digest", () => {
       activityDigests: [
         digest(2, 2, 1, { sequence: 2, summary: "Task(review the parser)", outcome: "ok" }),
       ],
-    });
+    };
 
-    expect(countOn(group)).toBe("4");
+    expect(collapsedLabel(thread)).toBe("See 4 recent actions");
   });
 
-  // The head is one reading: the line, the mark, the time and the glyph all
-  // say the same call. A run that trails off into thinking still shows what
-  // the agent last did, so the glyph beside it is a call's.
-  it("wears the glyph of the call it names, not of the row it ends on", () => {
-    const group = paint({
-      items: [toolCall(1530, "Bash(cargo test)", { outcome: "ok" }), reasoning(1531, "The suite is green.")],
-    });
-
-    expect(iconOn(group)).toBe("\u25b8");
-    expect(previewOn(group)).toBe("Bash(cargo test)");
-  });
-
-  it("wears the thinking glyph when a run that called nothing ends on a thought", () => {
-    const group = paint({ items: [reasoning(1, "Thinking."), reasoning(2, "Still thinking.")] });
-
-    expect(iconOn(group)).toBe("\u25cc");
-  });
-
-  it("shows its latest row for a run that called no tool", () => {
-    const group = paint({
+  it("counts reasoning in a run that called no tool", () => {
+    const thread = {
       items: [reasoning(1, "Thinking."), reasoning(2, "Still thinking.")],
       activityDigests: [digest(1, 2, 2, null)],
-    });
+    };
 
-    expect(countOn(group)).toBe("2");
-    expect(previewOn(group)).toBe("Still thinking.");
+    expect(collapsedLabel(thread)).toBe("See 2 recent actions");
+    expect(rowText(paint(thread), 2)).toBe("Still thinking.");
   });
 });

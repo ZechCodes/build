@@ -119,18 +119,17 @@ async function mountLeanThread(page, basePath, options = {}) {
     sync: "src/core/threadSync.js",
   }, basePath);
   await page.evaluate(seedLeanThread, options);
-  await page.locator(".thread-activity-group-head").waitFor();
+  await page.locator(".thread-activity-group-toggle").waitFor();
 }
 
 it.each([{ width: 1180, height: 840 }, { width: 390, height: 844 }])("opens a lean run behind the existing throbber at $width pixels", async (viewport) => {
   await session.withPage(async ({ page, basePath }) => {
     await mountLeanThread(page, basePath);
-    const head = page.locator(".thread-activity-group-head");
+    const toggle = page.locator(".thread-activity-group-toggle");
     const spinner = page.locator('.thread-activity-group [role="status"] .throbber');
-    expect(await head.locator(".thread-activity-count").textContent()).toBe("99");
-    expect(await head.locator(".thread-activity-preview").textContent()).toBe("Read a100.js");
+    expect(await toggle.textContent()).toBe("See 99 recent actions");
     // Measure in the same DOM turn as the click, before fold persistence.
-    expect(await head.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(true);
+    expect(await toggle.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(true);
     await page.waitForFunction(() => window.__activityCalls.length === 1);
     expect(await spinner.isVisible()).toBe(true);
     expect(await spinner.evaluate((node) => getComputedStyle(node).animationName)).toBe("throb");
@@ -139,9 +138,9 @@ it.each([{ width: 1180, height: 840 }, { width: 390, height: 844 }])("opens a le
     await captureLayout(page, `lean-activity-loading-${viewport.width}.png`);
 
     // Close and reopen while loading: one shared fetch and one pending state.
-    await head.click();
-    await page.waitForFunction(() => !document.querySelector(".thread-activity-group").open);
-    await head.click();
+    await toggle.click();
+    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.getAttribute("aria-expanded") === "false");
+    await toggle.click();
     await spinner.waitFor();
     expect(await page.evaluate(() => window.__activityCalls.length)).toBe(1);
     await page.evaluate(() => window.__answerActivity([50, 100], true));
@@ -151,10 +150,11 @@ it.each([{ width: 1180, height: 840 }, { width: 390, height: 844 }])("opens a le
     await page.evaluate(() => window.__answerActivity([2, 3]));
     await spinner.waitFor({ state: "detached" });
     expect(await page.locator(".thread-activity-group-list > .thread-activity").evaluateAll((rows) => rows.map((row) => row.dataset.sequence))).toEqual(["2", "3", "50", "100"]);
+    expect(await page.locator('.thread-activity-group-list [data-sequence="100"] .thread-activity-preview').textContent()).toBe("Read a100.js");
     await captureLayout(page, `lean-activity-open-${viewport.width}.png`);
-    await head.click();
-    await page.waitForFunction(() => !document.querySelector(".thread-activity-group").open);
-    await head.click();
+    await toggle.click();
+    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.getAttribute("aria-expanded") === "false");
+    await toggle.click();
     await page.waitForFunction(() => document.querySelectorAll(".thread-activity-group-list > .thread-activity").length === 4);
     expect(await page.evaluate(() => window.__activityCalls.length)).toBe(2);
   }, viewport);
@@ -164,9 +164,9 @@ it("fetches missing interior rows after a warm lean catch-up closes the run", as
   await session.withPage(async ({ page, basePath }) => {
     await mountLeanThread(page, basePath, { warm: true });
     await page.evaluate(() => window.__leanCatchUp());
-    await page.waitForFunction(() => document.querySelector(".thread-activity-count")?.textContent === "99");
-    const head = page.locator(".thread-activity-group-head");
-    expect(await head.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(true);
+    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.textContent === "See 99 recent actions");
+    const toggle = page.locator(".thread-activity-group-toggle");
+    expect(await toggle.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(true);
     await page.waitForFunction(() => window.__activityCalls.length === 1);
     expect(await page.evaluate(() => window.__activityCalls[0])).toMatchObject({ from_sequence: 2, through_sequence: 100 });
     await page.evaluate(() => window.__answerActivity(Array.from({ length: 99 }, (_, index) => index + 2)));
@@ -180,9 +180,9 @@ it("keeps an updated warm live tail window-backed and paints its later tool resu
   await session.withPage(async ({ page, basePath }) => {
     await mountLeanThread(page, basePath, { warm: true });
     await page.evaluate(() => window.__updatedLeanTail());
-    await page.waitForFunction(() => document.querySelector(".thread-activity-count")?.textContent === "99");
-    const head = page.locator(".thread-activity-group-head");
-    expect(await head.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(false);
+    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.textContent === "See 99 recent actions");
+    const toggle = page.locator(".thread-activity-group-toggle");
+    expect(await toggle.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(false);
     await page.waitForFunction(() => document.querySelectorAll(".thread-activity-group-list > .thread-activity").length === 2);
     expect(await page.locator(".thread-activity-group-list > .thread-activity").evaluateAll((rows) => rows.map((row) => row.dataset.sequence))).toEqual(["2", "100"]);
     expect(await page.evaluate(() => window.__activityCalls.length)).toBe(0);
@@ -196,7 +196,7 @@ it("keeps an updated warm live tail window-backed and paints its later tool resu
 it("retries a failed lean run inline in Chromium", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountLeanThread(page, basePath);
-    await page.locator(".thread-activity-group-head").click();
+    await page.locator(".thread-activity-group-toggle").click();
     await page.waitForFunction(() => window.__pendingActivity.length === 1);
     await page.evaluate(() => window.__refuseActivity());
     const retry = page.locator("[data-activity-retry]");
@@ -224,9 +224,9 @@ it("fills a sparse mixed tail preview and pages the closed activity beside the n
     expect(await run.count()).toBe(1);
     expect(await run.getAttribute("data-activity-from")).toBe("2");
     expect(await run.getAttribute("data-activity-through")).toBe("200");
-    expect(await run.locator(".thread-activity-count").textContent()).toBe("199");
+    expect(await run.locator(".thread-activity-group-toggle").textContent()).toBe("See 199 recent actions");
     expect(await page.evaluate(() => window.__previewCalls.map(({ limit }) => limit))).toEqual([5, 5]);
-    await run.locator("summary.thread-activity-group-head").click();
+    await run.locator(".thread-activity-group-toggle").click();
     await page.waitForFunction(() => window.__activityCalls.length === 1);
     expect(await page.evaluate(() => window.__activityCalls[0])).toMatchObject({ from_sequence: 2, through_sequence: 100, limit: 200 });
     await page.evaluate(() => window.__answerActivity([2, 3, 100]));

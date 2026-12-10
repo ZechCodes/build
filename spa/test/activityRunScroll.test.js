@@ -12,9 +12,9 @@ import { paintRunsShowingLatest } from "../src/core/activityRunScroll.js";
 
 /** One run's box, whose list states its own geometry. */
 function runBox(key, { rows, viewport = 100, rowHeight = 26 }) {
-  const box = document.createElement("details");
+  const box = document.createElement("div");
   box.setAttribute("data-activity-run", key);
-  box.innerHTML = '<summary></summary><div class="thread-activity-group-list"></div>';
+  box.innerHTML = '<div class="thread-activity-run-list thread-activity-group-list"></div>';
   const list = box.querySelector(".thread-activity-group-list");
   Object.defineProperty(list, "clientHeight", { get: () => viewport, configurable: true });
   Object.defineProperty(list, "scrollHeight", { get: () => rows.count * rowHeight, configurable: true });

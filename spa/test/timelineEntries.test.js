@@ -8,7 +8,7 @@
 // can show five rows below its head.
 
 import { describe, expect, it } from "vitest";
-import { activityRunDrawn, cutRunKeyAt, pressedActivityRunKey, revealThreadSequence, timelineEntries } from "../src/core/thread.js";
+import { activityRunDrawn, cutRunKeyAt, pressedActivityRun, revealThreadSequence, timelineEntries } from "../src/core/thread.js";
 
 const toolCall = (sequence, summary, extra = {}) => ({
   type: "event",
@@ -53,8 +53,8 @@ describe("the timeline's keyed rows", () => {
 
     expect(timeline.querySelector(".thread-activity-group-list")).toBe(null);
     expect(timeline.textContent).not.toContain("Read a.js");
-    expect(timeline.querySelector(".thread-activity-count").textContent).toBe("2");
-    expect(timeline.querySelector(".thread-activity-group").open).toBe(false);
+    expect(timeline.querySelector(".thread-activity-group-toggle").textContent).toBe("See 2 recent actions");
+    expect(timeline.querySelector(".thread-activity-group-toggle").getAttribute("aria-expanded")).toBe("false");
   });
 
   it("keeps an unread action and an omitted digest span addressable inside a mixed run", () => {
@@ -74,7 +74,7 @@ describe("the timeline's keyed rows", () => {
     expect(cutRunKeyAt(timeline, 75)).toBe("50");
     expect(run.dataset.activityFrom).toBe("5");
     expect(run.dataset.activityThrough).toBe("80");
-    expect(run.querySelector(".thread-activity-count").textContent).toBe("57");
+    expect(run.querySelector(".thread-activity-group-toggle").textContent).toBe("See 57 recent actions");
   });
 
   it("draws an open run's children from the window, live on every delta", () => {
@@ -82,7 +82,7 @@ describe("the timeline's keyed rows", () => {
     const open = { openRuns: new Set(["7"]) };
     const timeline = drawn(build(held, open));
 
-    expect(timeline.querySelector(".thread-activity-group").open).toBe(true);
+    expect(timeline.querySelector(".thread-activity-group-toggle").getAttribute("aria-expanded")).toBe("true");
     expect(timeline.querySelectorAll(".thread-activity-group-list > .thread-activity")).toHaveLength(2);
 
     const grown = drawn(build([...held, toolCall(9, "Read c.js")], open));
@@ -94,7 +94,7 @@ describe("the timeline's keyed rows", () => {
   it("keeps an opened fold open when paging prepends rows to it", () => {
     const built = build([toolCall(5, "Earlier"), toolCall(6, "First previously held")], { openRuns: new Set(["6"]) });
     const timeline = drawn(built);
-    expect(timeline.querySelector("details.thread-activity-group").open).toBe(true);
+    expect(timeline.querySelector(".thread-activity-group-toggle").getAttribute("aria-expanded")).toBe("true");
     expect(timeline.querySelector(".thread-activity-run").dataset.activityOpenKeys).toBe("6");
   });
 
@@ -134,11 +134,16 @@ describe("finding a run in the document", () => {
   const subagentCall = toolCall(9, "Read a.js", { parent_sequence: 7 });
 
   it("answers the run a press landed on, and nothing for a press beside one", () => {
-    const timeline = drawn(build([spawningCall, subagentCall]));
+    const timeline = drawn(build([spawningCall, subagentCall, message(10, "done"), toolCall(11, "Read b.js")]));
 
-    expect(pressedActivityRunKey(timeline.querySelector(".thread-activity-preview"))).toBe("7");
-    expect(pressedActivityRunKey(timeline)).toBe(null);
-    expect(pressedActivityRunKey(null)).toBe(null);
+    const head = timeline.querySelector(".thread-activity-group-head");
+    const toggle = head.querySelector("button");
+    for (const target of [head, toggle, head.querySelector(".thread-activity-preview"), head.querySelector("time")]) {
+      expect(pressedActivityRun(target)).toEqual({ key: "7", toggle });
+    }
+    expect(pressedActivityRun(timeline.querySelector(".thread-activity-run-preview .thread-activity-preview"))).toBe(null);
+    expect(pressedActivityRun(timeline)).toBe(null);
+    expect(pressedActivityRun(null)).toBe(null);
   });
 
   it("answers the entry a held call is drawn in, including one folded under another call", () => {

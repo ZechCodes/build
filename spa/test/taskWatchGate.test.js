@@ -45,6 +45,7 @@ const { bridgeApiVersion, greetBridge, resetChangeEvents } = await import("../sr
 const { carriesWatching } = await import("../src/core/trackerWatch.js");
 const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
 const { taskRecord, writeTaskRecord, writeTasksRecord } = await import("../src/core/trackerCache.js");
+const { wipeCache } = await import("../src/core/localCache.js");
 
 /** The capabilities a bridge that carries watching names, and one that does not. */
 const WATCHING = ["tasks.watching"];
@@ -96,7 +97,7 @@ async function waitForRpc(method) {
 beforeEach(async () => {
   mockTaskViewport();
   resetChangeEvents();
-  globalThis.indexedDB = new IDBFactory();
+  await wipeCache();
   document.body.innerHTML = '<div id="pane"></div>';
   host = document.querySelector("#pane");
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -201,6 +202,7 @@ describe("the page, on top of that gate", () => {
     expect(pill).not.toBeNull();
     expect(listed("tasks.read_through")).toHaveLength(0);
     field.value = "Draft stays";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
     field.focus();
     field.setSelectionRange(5, 5);
 

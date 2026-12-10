@@ -118,8 +118,13 @@ export async function refreshBridgeUpdateStatus(deviceId, call, isCurrent = () =
   watchDevice(deviceId);
   const revision = bridgeUpdateRevision(deviceId);
   const generation = await bridgeUpdateCacheGeneration(deviceId);
+  // The cache lookup can outlive the greeting that started this refresh.
+  if (!isCurrent()) return null;
+  const assertCurrent = () => {
+    if (!isCurrent()) throw new Error("The bridge status request was superseded");
+  };
   try {
-    const status = await call("bridge.update_status", {});
+    const status = await call("bridge.update_status", {}, { assertCurrent });
     if (requestIsCurrent(deviceId, revision, isCurrent)) {
       await rememberBridgeUpdateStatus(deviceId, status, generation);
     }

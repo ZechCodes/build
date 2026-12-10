@@ -227,8 +227,7 @@ it("allows a serialized push continuation to run while unrelated pass admissions
     await continuationQueued.promise;
     expect(traffic.pending).toBe(0);
     expect(traffic.peak).toBeLessThanOrEqual(2);
-    await vi.waitFor(() => expect(calls("tasks.list").some(([, params]) =>
-      params.project_id === "p2" && params.cursor)).toBe(true), { timeout: 1_000, interval: 10 });
+    await called(rpc, () => calls("tasks.list").some(([, params]) => params.project_id === "p2" && params.cursor));
   } finally {
     inboxThread.release(answers["thread.page"]());
     pushedFirstPage.release(answers["tasks.list"]({ project_id: "p2" }));

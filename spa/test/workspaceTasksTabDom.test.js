@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { columns, event, task as wireTask } from "./trackerWireFixture.js";
+import { called, holds, painted } from "./waits.js";
 import reviewFixture from "../../fixtures/api/v1/tasks.review.get.json";
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
 
@@ -68,7 +69,7 @@ const PROJECT_TASKS = [
   task({ number: 4, id: "i4", title: "Held by nobody", assignee: null, status: "backlog" }),
 ];
 
-let body, trackerCache, mountWorkspaceTasksTab, tab, navigated, stamped, call;
+let body, trackerCache, mountWorkspaceTasksTab, tab, navigate, stamped, call;
 
 const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((done) => setTimeout(done, 0));
@@ -86,7 +87,7 @@ const mountTab = (over = {}) => {
     context: { deviceId: "dev-1", rpc: call, modelCatalog: () => ({ providers: [] }), refreshModelCatalog: async () => ({ providers: [] }) },
     feed: () => feed,
     selection: null,
-    navigate: (to) => navigated.push(to),
+    navigate: (to) => navigate(to),
     sayWhichTask: (read) => stamped.push(read),
   });
   return tab;
@@ -107,7 +108,7 @@ beforeEach(async () => {
   globalThis.IDBKeyRange = IDBKeyRange;
   watchers = [];
   feed = freshFeed();
-  navigated = [];
+  navigate = vi.fn();
   stamped = [];
   apiVersion = "1.5.0";
   document.body.innerHTML = '<div id="tabbody"></div>';
@@ -145,9 +146,11 @@ it("leaves the workspace through navigation when a review acquires its dedicated
   const original = "#/device/dev-1/project/proj-1/workspace/ws-1/tasks/i1";
   history.replaceState(null, "", original);
   mountTab({ route: { taskId: "i1" } });
-  await vi.waitFor(() => expect(navigated).toContainEqual(expect.objectContaining({
+  const destination = expect.objectContaining({
     name: "trackerTask", ...scope, review: expect.objectContaining({ revision: 1, mode: "all", directoryId: "dir-api" }),
-  })));
+  });
+  await called(navigate, holds(() => expect(navigate).toHaveBeenCalledWith(destination)));
+  expect(navigate).toHaveBeenCalledWith(destination);
   // The host asks its ordinary navigator to leave; it never rewrites a task
   // URL over a workspace that remains on screen.
   expect(location.hash).toBe(original);
@@ -163,7 +166,7 @@ describe("the list", () => {
     await mount();
     expect(titles()).toHaveLength(25);
     body.querySelector("[data-task-more]").click();
-    await vi.waitFor(() => expect(titles()).toHaveLength(28));
+    await painted(holds(() => expect(titles()).toHaveLength(28)), body);
     expect(titles()[27]).toBe("Held 1");
   });
 
@@ -246,7 +249,7 @@ describe("the way out to the project's tasks", () => {
   it("links the list to the project's Tasks view", async () => {
     const { routeFromHash } = await import("../src/core/router.js");
     mountTab();
-    await vi.waitFor(() => expect(titles()).toEqual(["Held by another agent here", "Held by an agent here"]));
+    await painted(holds(() => expect(titles()).toEqual(["Held by another agent here", "Held by an agent here"])), body);
     const out = body.querySelector(".task-head a.scope-link.task-scope-out");
     expect(out.textContent.trim()).toBe("All project tasks");
     expect(out.querySelector("svg.lucide-arrow-up-right")).not.toBeNull();
@@ -264,8 +267,8 @@ describe("the way out to the project's tasks", () => {
 
   it("is not on a task's own page inside the tab", async () => {
     mountTab({ route: { taskId: "i1" } });
-    await vi.waitFor(() => expect(body.querySelector(".task-page-title")?.textContent).toBe("Held by an agent here"));
-    await vi.waitFor(() => expect(body.querySelector("[data-task-composer]")).not.toBeNull());
+    await painted(holds(() => expect(body.querySelector(".task-page-title")?.textContent).toBe("Held by an agent here")), body);
+    await painted((root) => root.querySelector("[data-task-composer]"), body);
     expect(body.querySelector(".scope-link")).toBeNull();
   });
 });

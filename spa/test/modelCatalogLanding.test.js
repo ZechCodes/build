@@ -12,7 +12,7 @@
 // greeting was superseded is not kept. These run the real session, RPC and
 // greeting code.
 
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import {
   SUPPORTED_API,
@@ -23,6 +23,7 @@ import {
   landSession,
   openLandingSession,
 } from "./landingSessionFixture.js";
+import { called } from "./waits.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -31,7 +32,9 @@ const { adoptDeviceConnection, knownDeviceContext, loseDeviceConnection, resetDe
   "../src/core/deviceContexts.js"
 );
 const { deviceCatalog } = await import("../src/core/inboxDevices.js");
-const { readCached, wipeCache, writeCached } = await import("../src/core/localCache.js");
+const localCache = await import("../src/core/localCache.js");
+const { readCached, wipeCache, writeCached } = localCache;
+const bridgeUpdates = await import("../src/core/bridgeUpdates.js");
 const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
 const { openSession } = await import("../src/core/session.js");
 const { greetLiveBridge } = await import("../src/connection.js");
@@ -96,6 +99,7 @@ afterEach(async () => {
   sessions = [];
   resetDeviceContexts();
   await flush();
+  vi.restoreAllMocks();
 });
 
 it("asks a landing machine for its catalog only after its greeting", async () => {
@@ -196,19 +200,47 @@ it("keeps the newer unsupported verdict when an older compatible hello answers a
 });
 
 it("waits for a new carrier's greeting before asking a machine that greeted before", async () => {
-  const { context, session } = await greetedMachine();
-  const nextPeer = carrier();
-  const regreeting = session.peer(nextPeer);
-  await flush();
-  expect((await deviceCatalog("dev-a")).providers[0].id).toBe("cached");
-  await flush();
-  expect(asked(nextPeer)).toEqual(["session.hello"]);
+  const captured = Promise.withResolvers(), release = Promise.withResolvers();
+  const capture = localCache.captureCachedGeneration;
+  vi.spyOn(localCache, "captureCachedGeneration").mockImplementation(async (address) => {
+    const generation = await capture(address);
+    if (address.kind === "bridge-update") {
+      captured.resolve();
+      await release.promise;
+    }
+    return generation;
+  });
+  const refresh = vi.spyOn(bridgeUpdates, "refreshBridgeUpdateStatus");
+  try {
+    await writeCached(deviceModelsAddress("dev-a"), catalogOf("cached"));
+    const context = knownDeviceContext("dev-a");
+    const { session, peer, landed } = await land(context);
+    await called(vi.spyOn(peer, "send"), () => asked(peer).includes("session.hello"));
+    peer.answer("session.hello", { api_version: SUPPORTED_API });
+    await landed;
+    await captured.promise;
+    const oldRefresh = refresh.mock.results[0].value;
+    const nextPeer = carrier();
+    const send = nextPeer.send;
+    const sent = vi.spyOn(nextPeer, "send").mockImplementation(function (envelope) {
+      send.call(this, envelope);
+      // Let an erroneous old request settle so the test can inspect its wire.
+      if (envelope.frameFields.payload.method === "bridge.update_status") this.answer("bridge.update_status", {});
+    });
+    const regreeting = session.peer(nextPeer);
+    await called(sent, () => asked(nextPeer).includes("session.hello"));
+    release.resolve();
+    await oldRefresh;
+    expect((await deviceCatalog("dev-a")).providers[0].id).toBe("cached");
+    expect(asked(nextPeer)).toEqual(["session.hello"]);
 
-  nextPeer.answer("session.hello", { api_version: UNSUPPORTED_API });
-  await regreeting;
-  await flush();
-  expect(context.unsupported).toBe("app");
-  expect(await cachedProvider()).toBe("cached");
+    nextPeer.answer("session.hello", { api_version: UNSUPPORTED_API });
+    await regreeting;
+    expect(context.unsupported).toBe("app");
+    expect(await cachedProvider()).toBe("cached");
+  } finally {
+    release.resolve();
+  }
 });
 
 it("never asks a session on the greeting of the session it replaced", async () => {

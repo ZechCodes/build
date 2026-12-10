@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { passesSettled } from "./waits.js";
+import { announced, called, holds, passesSettled } from "./waits.js";
 
 const helloFixture = JSON.parse(readFileSync(resolve(process.cwd(), "../fixtures/api/v1/session.hello.json"), "utf8"));
 const PAGING_GREETING = helloFixture.result;
@@ -116,6 +116,9 @@ const settle = async () => {
 };
 
 const heldList = async () => (await trackerCache.readTasksRecord("dev-1", "p1"))?.tasks || [];
+const waitForList = (until) => announced(
+  (listener) => cache.subscribeCache(trackerCache.tasksAddress("dev-1", "p1"), listener), until,
+);
 const numbers = (tasks) => tasks.map((task) => task.number);
 const everyNumber = Array.from({ length: TASKS }, (_, index) => TASKS - index);
 
@@ -218,21 +221,21 @@ describe("a tracker synced from a bridge that pages", () => {
     await asked;
     let pageAddress;
     changeBridge();
-    let released = false;
+    const published = Promise.withResolvers();
     const pagePrefix = { deviceId: "dev-1", entityId: "p1", kind: trackerCache.TRACKER_TASKS_PAGE_KIND };
     const stopWatching = cache.subscribeCache(pagePrefix, (address) => {
       const pageParams = JSON.parse(address.sub);
       if (pageParams.state !== "open" || pageParams.limit !== 100) return;
-      if (released) return;
-      released = true;
+      if (pageAddress) return;
       pageAddress = address;
       release();
+      published.resolve();
     });
     expect(changeEvents.dispatchChangeEvent({
       type: "changes",
       items: [{ entity_id: "p1", tasks: { task_ids: ["task-250"], truncated: false } }],
     }, "dev-1")).toBe(true);
-    await vi.waitFor(() => expect(released).toBe(true));
+    await published.promise;
     await oldDone;
     await settle();
     stopWatching();
@@ -281,7 +284,7 @@ describe("a tracker synced from a bridge that pages", () => {
     // The sync pass's second page is held: asked now, answered later.
     holdNext = (params) => params.cursor === cursorFor(151);
     await boot(PAGING_GREETING);
-    await vi.waitFor(() => expect(held).not.toBeNull());
+    await called(bridge.call, () => held !== null);
     await settle();
     expect(numbers(await heldList())).toEqual(everyNumber.slice(0, 100));
 
@@ -294,7 +297,7 @@ describe("a tracker synced from a bridge that pages", () => {
       type: "changes",
       items: [{ entity_id: "p1", tasks: { task_ids: ["task-120"], truncated: false } }],
     }, "dev-1")).toBe(true);
-    await vi.waitFor(async () => expect((await heldList()).find((task) => task.number === 120)?.title).toBe("moved on"));
+    await waitForList(holds(async () => expect((await heldList()).find((task) => task.number === 120)?.title).toBe("moved on")));
 
     // Now the older page lands. It must not put the old row back.
     const seen = watchTheList();
@@ -315,7 +318,7 @@ describe("a tracker synced from a bridge that pages", () => {
 
   it("does not put back a task a newer read took off the list while an older page was out", async () => {
     await boot(PAGING_GREETING);
-    await vi.waitFor(async () => expect(numbers(await heldList())).toEqual(everyNumber), { timeout: 10_000 });
+    await waitForList(holds(async () => expect(numbers(await heldList())).toEqual(everyNumber)));
     const pages = await import("../src/core/trackerPages.js");
     const pullPages = pages.pullTaskPages;
     let lastRead;
@@ -327,7 +330,7 @@ describe("a tracker synced from a bridge that pages", () => {
     // The Open list's second page is held: asked now, answered later.
     holdNext = (params) => params.state === "open" && params.cursor === cursorFor(151);
     await mountPane("list");
-    await vi.waitFor(() => expect(held).not.toBeNull());
+    await called(bridge.call, () => held !== null);
     const olderPane = pane;
     const olderRead = lastRead;
 
@@ -351,11 +354,9 @@ describe("a tracker synced from a bridge that pages", () => {
     const openRows = async () => (await cache.readCached(openList))?.value?.tasks || [];
     try {
       await mountPane("list");
-      await vi.waitFor(() => expect(continuationAsked).toBe(true), { timeout: 10_000 });
+      await called(delay, () => continuationAsked);
       const newerRead = lastRead;
-      // No RPC is asked while the newer continuation is held. A quiet call
-      // count therefore says nothing about whether its page walk is done.
-      await settle();
+      // The continuation is asked only after the first page has folded.
       expect(numbers(await openRows())).toEqual(everyNumber.slice(0, 100));
       releaseNewer();
       await expect(newerRead).resolves.toBe(true);
@@ -390,7 +391,7 @@ describe("a tracker synced from a bridge that pages", () => {
     // is newer.
     holdNext = (params) => params.cursor === cursorFor(151);
     await boot(PAGING_GREETING);
-    await vi.waitFor(() => expect(held).not.toBeNull());
+    await called(bridge.call, () => held !== null);
     tracker.set(120, { ...tracker.get(120), identities: { agent: { name: "New name", available: true } } });
     await mountPane();
     changeEvents.dispatchChangeEvent({
@@ -398,7 +399,7 @@ describe("a tracker synced from a bridge that pages", () => {
       items: [{ entity_id: "p1", tasks: { task_ids: ["task-120"], truncated: false } }],
     }, "dev-1");
     const nameOf120 = (rows) => rows.find((row) => row.number === 120)?.identities?.agent?.name;
-    await vi.waitFor(async () => expect(nameOf120(await heldList())).toBe("New name"));
+    await waitForList(holds(async () => expect(nameOf120(await heldList())).toBe("New name")));
 
     const seen = watchTheList();
     held.release();
@@ -417,7 +418,7 @@ describe("a tracker synced from a bridge that pages", () => {
     // The tab's second page is held: asked on this session, answered later.
     holdNext = (params) => params.cursor === cursorFor(151);
     await mountPane();
-    await vi.waitFor(() => expect(held).not.toBeNull());
+    await called(bridge.call, () => held !== null);
     const pagesBefore = await cache.cachedSubKeys("dev-1", "p1", trackerCache.TRACKER_TASKS_PAGE_KIND);
 
     // The device reconnects: a new session replaces the one that asked.

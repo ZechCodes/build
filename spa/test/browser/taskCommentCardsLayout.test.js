@@ -135,7 +135,7 @@ async function publishReview(page) {
       actions: [], destinations: [], completion: null,
     }, 1);
   });
-  await page.locator(".task-review-comments .task-timeline").waitFor();
+  await page.locator(".task-review-comments .task-timeline").waitFor({ state: "attached" });
   // Leaving the reading-width view also exercises the desktop review rail.
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   if (await page.evaluate(() => innerWidth <= 640)) {

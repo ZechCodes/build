@@ -162,8 +162,10 @@ const VIEWPORT_GAP_PX = 8;
 
 function scrollingAncestorOf(element) {
   for (let ancestor = element.parentElement; ancestor && ancestor !== document.body; ancestor = ancestor.parentElement) {
-    const overflowY = getComputedStyle(ancestor).overflowY;
+    const { overflowY, position } = getComputedStyle(ancestor);
     if (overflowY === "auto" || overflowY === "scroll" || overflowY === "hidden") return ancestor;
+    // Menus pinned inside viewport chrome move with it past outer scrollers.
+    if (position === "fixed") return null;
   }
   return null;
 }

@@ -102,7 +102,18 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
     await withLayoutPage(async ({ page, basePath }) => {
       await mountReviewTask(page, basePath);
       expect(await page.locator(".task-review-title").textContent()).toContain("Make review navigation useful");
-      expect(await page.locator(".task-review-comments [data-task-composer]").count()).toBe(1);
+      const bar = page.locator("[data-task-comment-bar]");
+      await bar.locator("[data-task-composer]").waitFor();
+      const primary = bar.getByRole("button", { name: "Approve", exact: true });
+      await primary.waitFor();
+      const headerApprove = page.locator('.task-review-header [data-review-verdict="approve"]');
+      expect(await primary.isEnabled()).toBe(await headerApprove.isEnabled());
+      await primary.click();
+      const confirmation = page.locator("#confirm-scrim");
+      await confirmation.getByRole("button", { name: "Approve", exact: true }).waitFor();
+      expect(await headerApprove.isDisabled()).toBe(true);
+      await confirmation.locator("[data-confirm-cancel]").click();
+      await confirmation.waitFor({ state: "detached" });
       expect(await page.locator(".task-review-comments [data-review-pending]").count()).toBe(1);
       expect(await page.locator("[data-review-comment], [data-review-file-comment]").count()).toBeGreaterThan(0);
       const description = page.locator(".task-review-description");
@@ -121,6 +132,10 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
         expect(boxes[0].x + boxes[0].width).toBeLessThanOrEqual(boxes[1].x + 1);
         expect(boxes[1].x + boxes[1].width).toBeLessThanOrEqual(boxes[2].x + 1);
         expect(Math.max(...boxes.map((box) => box.y)) - Math.min(...boxes.map((box) => box.y))).toBeLessThan(50);
+        const timeline = await page.locator(".task-review-comments .task-timeline").boundingBox();
+        const composer = await bar.boundingBox();
+        expect(composer.x).toBeCloseTo(timeline.x, 0);
+        expect(composer.width).toBeCloseTo(timeline.width, 0);
       }
       const expansion = page.locator(`[data-review-path="${path}"] [data-review-expand]`);
       if (await expansion.getAttribute("aria-expanded") === "false") await expansion.click();
@@ -162,7 +177,8 @@ it("keeps legacy review history read-only and the plain task composer available"
     expect(await page.locator('[data-review-comment-unavailable]').isVisible()).toBe(false);
     expect(await page.locator('[data-review-request-legacy]').count()).toBe(1);
     expect(await page.locator('[data-review-verdict], [data-review-pending], [data-review-comment], [data-review-file-comment], [data-review-reply]').count()).toBe(0);
-    expect(await page.locator('.task-review-comments [data-task-composer]').count()).toBe(1);
+    expect(await page.locator('[data-task-comment-bar] [data-task-composer]').count()).toBe(1);
+    expect(await page.locator('[data-task-comment-bar]').getByRole("button", { name: "Approve", exact: true }).count()).toBe(0);
     await captureLayout(page, 'legacy-review-read-only-desktop.png');
   }, { width: 1440, height: 900 });
 });

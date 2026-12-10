@@ -51,6 +51,7 @@ import {
   taskPageFrame,
   taskHeadingHtml,
   taskHeadWorkHtml,
+  taskCommentBarHtml,
   REVIEW_COMMENTS_FRAME,
   isReviewTask,
   taskMissingHtml,
@@ -85,6 +86,8 @@ import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { createUnreadMarker } from "./unreadAnchor.js";
 import { taskUnreadReading, taskUnreadRules, latestTaskMark, taskWatchBaseline } from "./trackerUnread.js";
+import { mountTaskCommentBar } from "./taskCommentBar.js";
+import { mountTaskCommentReviewActions } from "./taskCommentReviewActions.js";
 import { mountNewMessagesPill } from "./newMessagesPill.js";
 import { scrollWithin } from "./scrollWithin.js";
 import { createTaskBodyWrites } from "./taskBodyWrites.js";
@@ -381,6 +384,7 @@ export function mountTaskPage(host, options) {
   }, taskUnreadRules);
   const timelineNavigation = mountNewMessagesPill(host, {
     targetSelector: ".task-unread-line", edgeSelector: ".task-timeline", scrollEnd: timelineEnd,
+    toolbar: () => host.querySelector("[data-task-comment-navigation]"),
   });
 
   // The review navigation can extend below the comments.
@@ -486,7 +490,9 @@ export function mountTaskPage(host, options) {
    *  agent's state does, a draft write comes back through the cache on every
    *  pause in typing, and a part stood up again under the reader takes their
    *  caret, and the height of every picture in it, with it (#153). */
-  const held = { main: new Map(), body: new Map(), timeline: new Map(), comments: new Map() };
+  const held = { main: new Map(), body: new Map(), timeline: new Map() };
+  let commentBar = null;
+  let commentReviewActions = null;
   /** Whether the host holds the task page's frame, or something else (the
    *  missing notice, or nothing yet). */
   let framed = false;
@@ -544,11 +550,8 @@ export function mountTaskPage(host, options) {
     unreadFrom,
     links: taskLinkRows(state.task, place(), state.feed()),
     watch: {}, // The held head button paints its current cached attributes in place.
-    draft: state.draft,
     readOnly: archiveView.readOnly(),
     canEditBody: bodyEditor.canEdit() && !archiveView.readOnly(),
-    sending: state.sending,
-    hasFiles: state.files.length > 0,
   });
 
   /** Anything but a task: the missing notice, or nothing while the first
@@ -560,6 +563,10 @@ export function mountTaskPage(host, options) {
     Object.values(held).forEach((parts) => parts.clear());
     header.dispose();
     bodyDisclosure.dispose();
+    commentReviewActions?.dispose();
+    commentReviewActions = null;
+    commentBar?.dispose();
+    commentBar = null;
     host.innerHTML = html;
     stopHeadMeasurement();
     timelineOpening?.reset();
@@ -580,11 +587,22 @@ export function mountTaskPage(host, options) {
       return;
     }
     header.dispose();
+    if (!framed) host.replaceChildren();
     reviewTemplate = nextTemplate;
     framed = true;
     unframed = null;
     Object.values(held).forEach((parts) => parts.clear());
-    host.innerHTML = taskPageFrame(reviewTemplate);
+    host.querySelector(".task-page")?.remove();
+    host.insertAdjacentHTML("afterbegin", taskPageFrame(reviewTemplate));
+    if (!commentBar) {
+      host.insertAdjacentHTML("beforeend", taskCommentBarHtml(state.draft, state.sending, state.files.length > 0));
+      const bar = host.querySelector("[data-task-comment-bar]");
+      commentBar = mountTaskCommentBar(host, bar, bar.querySelector("textarea"));
+      commentReviewActions = mountTaskCommentReviewActions(host, bar.querySelector("[data-task-comment-review]"), () => {
+        return state.review?.pull_request?.status || state.task.review_summary?.status || state.review?.state;
+      });
+      wireComposer();
+    }
     reads.mark();
   };
 
@@ -592,7 +610,7 @@ export function mountTaskPage(host, options) {
     const page = host.querySelector(".task-page");
     const main = host.querySelector(".task-page-main");
     const width = main.getBoundingClientRect().width;
-    continuingReviewComments = host.scrollTop > 0;
+    continuingReviewComments = host.scrollTop > 0 || composerOwnsPlace();
     migrateReviewComments(main);
     page.classList.add("review-task-template");
     if (continuingReviewComments) {
@@ -616,15 +634,9 @@ export function mountTaskPage(host, options) {
     const placeholder = comments.querySelector(".task-timeline");
     if (timeline) moveReadingNode(comments, timeline, placeholder);
     placeholder.remove();
-    if (!timeline) comments.insertBefore(placeholder, comments.querySelector("[data-review-task-composer]"));
+    if (!timeline) comments.append(placeholder);
     oldTimeline?.nodes.filter((node) => node !== timeline).forEach((node) => node.remove());
     held.main.set("timeline", { key: "review-comments", nodes: [comments] });
-    const composer = held.main.get("composer");
-    if (!composer) return;
-    const target = comments.querySelector("[data-review-task-composer]");
-    composer.nodes.forEach((node) => moveReadingNode(target, node));
-    held.comments.set("composer", composer);
-    held.main.delete("composer");
   }
 
   function moveReadingNode(container, node, before = null) {
@@ -698,9 +710,9 @@ export function mountTaskPage(host, options) {
   }
 
   function keepReadingPlace(repaint, olderItemsPrepended = false) {
-    // A reader at the task header or typing in the composer owns that place.
+    // The bar stays put independently of the reader’s timeline position.
     if (olderItemsPrepended && framed && !timelineOpening) paintKeepingPlace(host, repaint, { opening: () => false, policy: olderReadingPolicy });
-    else if (!framed || host.scrollTop === 0 || composerOwnsPlace()) repaint();
+    else if (!framed || host.scrollTop === 0) repaint();
     else paintKeepingPlace(host, repaint, { opening: () => false, policy: readingPolicy });
   }
 
@@ -717,12 +729,12 @@ export function mountTaskPage(host, options) {
     const main = host.querySelector(".task-page-main");
     const painted = new Set(patchParts(main, held.main, parts.main));
     syncHeader(main.querySelector(".task-page-head"), context, painted.has("head"));
-    if (reviewTemplate) patchParts(host.querySelector('[data-review-task-composer]'), held.comments, parts.comments).forEach((name) => painted.add(name));
     patchBody(main, parts.body, painted);
     if (patchTimeline(parts.timeline, painted.has("timeline"))) painted.add("timeline");
     wire(painted);
     syncCommentBox();
     commentRecovery?.sync();
+    syncCommentBar();
     syncSubtasks();
     subtaskAsks.sync(state.task);
     restoreField(typing);
@@ -786,14 +798,18 @@ export function mountTaskPage(host, options) {
     const field = host.querySelector(`#${COMMENT_INPUT_ID}`);
     const send = host.querySelector('[data-task-composer] button[type="submit"]');
     if (!field || !send) return;
-    if (field.value !== state.draft) takeDraftInto(field, state.draft);
+    if (field.value !== state.draft) {
+      takeDraftInto(field, state.draft);
+      commentBar.fit();
+    }
     resolveSubmittedCommentOwnership();
     const submitted = hasSubmittedComment() || commentSecretsForm.pending();
     const busy = state.sending || commentSecretsForm.busy();
-    field.disabled = busy || Boolean(commentSecretsForm.pending());
+    field.readOnly = busy || Boolean(commentSecretsForm.pending());
     send.disabled = !canComment(state.draft, busy || submitted, state.files.length > 0 || commentSecretsForm.hasContent());
     consumeSubmittedCommentDraft();
-    send.textContent = commentSendLabel(state.sending);
+    const label = commentSendLabel(state.sending);
+    if (send.textContent !== label) send.textContent = label;
   }
 
   /** Put a draft that came from elsewhere — another tab writing the same
@@ -1421,9 +1437,7 @@ export function mountTaskPage(host, options) {
     void refresh();
   }
 
-  /// The comment box's tray, mounted with the box over the entries the view is
-  /// holding — which is what lets an upload started before a new box was stood
-  /// up settle into the tray after it.
+  /// The tray stays mounted with the comment bar as uploads settle.
   let comments = null;
   let commentChips = "", restoredSecretComment = null;
   function syncCommentSecrets() {
@@ -1485,7 +1499,7 @@ export function mountTaskPage(host, options) {
       },
       // The send press turns on the moment a file is in the tray, and off
       // again when the last one is taken out.
-      onChange: () => paint(),
+      onChange: syncCommentBox,
     });
   }
 
@@ -1508,8 +1522,13 @@ export function mountTaskPage(host, options) {
       if (!hasCommentDraft()) return;
       form.requestSubmit();
     };
+    const send = form.querySelector('button[type="submit"]');
+    send.onmousedown = (event) => {
+      if (form.ownerDocument.activeElement === field) event.preventDefault();
+    };
     form.onsubmit = (event) => {
       event.preventDefault();
+      field.focus({ preventScroll: true });
       void sendComment();
     };
   }
@@ -1539,7 +1558,6 @@ export function mountTaskPage(host, options) {
 
   /** Wire what a paint stood up, and nothing it left alone. */
   function wire(painted) {
-    if (painted.has("composer")) wireComposer();
     if (painted.has("review")) wireReview();
     if (painted.has("timeline")) wireReviewComments();
     if (painted.has("body-preview")) wireChecklist();
@@ -1593,9 +1611,18 @@ export function mountTaskPage(host, options) {
     });
   }
 
-  function paintReviewKeepingPlace(repaint) {
-    paintTimelineOpening(repaint);
+  function syncCommentBar() {
     timelineNavigation.sync();
+    commentReviewActions?.sync();
+    commentBar?.sync();
+  }
+
+  function paintReviewKeepingPlace(repaint) {
+    paintTimelineOpening(() => {
+      repaint();
+      syncCommentBar();
+    });
+    timelineNavigation.update();
   }
 
   function wireReviewComments() {
@@ -1726,6 +1753,8 @@ export function mountTaskPage(host, options) {
       host.classList.remove("task-opening-position");
       unreadMarker.leave();
       timelineNavigation.dispose();
+      commentReviewActions?.dispose();
+      commentBar?.dispose();
       attachmentBodies.dispose();
     },
   };

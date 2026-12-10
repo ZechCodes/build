@@ -3,7 +3,7 @@
 import { scrollWithin } from "./scrollWithin.js";
 
 export function mountNewMessagesPill(scroller, {
-  targetSelector, edgeSelector, scrollEnd = () => scroller.scrollHeight - scroller.clientHeight,
+  targetSelector, edgeSelector, scrollEnd = () => scroller.scrollHeight - scroller.clientHeight, toolbar,
 }) {
   let jumping = false;
   let dock = null;
@@ -19,7 +19,10 @@ export function mountNewMessagesPill(scroller, {
     updateEdge();
     dock.hidden = (!unreadButton || unreadButton.hidden) && (!edgeButton || edgeButton.hidden);
     if (!line && dock.hidden) dock.remove();
-    else if (!dock.isConnected) scroller.append(dock);
+    else {
+      const parent = toolbar ? toolbar() : scroller;
+      if (parent && dock.parentElement !== parent) parent.append(dock);
+    }
   };
 
   const updateUnread = (line) => {

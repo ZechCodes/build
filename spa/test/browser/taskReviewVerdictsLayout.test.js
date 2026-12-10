@@ -76,18 +76,14 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       await page.locator("[data-review-pending]").scrollIntoViewIfNeeded();
       await assertNoOverflow(page);
       await captureLayout(page, `review-verdict-tray-${label}.png`);
-      const requestChanges = page.locator('[data-review-verdict="request_changes"]');
-      expect(await requestChanges.isVisible()).toBe(true);
+      const primary = page.locator("[data-task-comment-bar]").getByRole("button", { name: "Approve" });
+      expect(await primary.isEnabled()).toBe(true);
       if (phone) {
-        const pin = await requestChanges.evaluate((button) => {
-          let node = button;
-          while (node && getComputedStyle(node).position !== "fixed") node = node.parentElement;
-          return node ? { bottom: node.getBoundingClientRect().bottom, viewport: innerHeight } : null;
-        });
-        expect(pin).not.toBeNull();
-        expect(Math.abs(pin.bottom - pin.viewport)).toBeLessThanOrEqual(1);
+        await page.locator("[data-task-comment-bar]").getByRole("button", { name: "More review actions" }).click();
+        await page.getByRole("menuitem", { name: "Request changes" }).click();
+      } else {
+        await page.locator('[data-review-verdict="request_changes"]').click();
       }
-      await requestChanges.click();
       const confirmation = page.locator("#confirm-scrim");
       await confirmation.locator("[data-confirm-ok]").waitFor({ state: "visible" });
       await page.evaluate(() => Promise.all(document.querySelector("#confirm-scrim").getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {}))));
@@ -134,7 +130,8 @@ it("fits Reject and its required reason confirmation at 390px", async () => {
       expect(button.height).toBeGreaterThanOrEqual(44);
     }
     await assertNoOverflow(page);
-    await reject.click();
+    await page.locator("[data-task-comment-bar]").getByRole("button", { name: "More review actions" }).click();
+    await page.getByRole("menuitem", { name: "Reject" }).click();
     const modal = page.locator('#confirm-scrim');
     await modal.locator('[data-review-reject-reason]').waitFor({ state: 'visible' });
     expect(await modal.locator('[data-confirm-ok]').isDisabled()).toBe(true);
@@ -156,3 +153,65 @@ it("fits Reject and its required reason confirmation at 390px", async () => {
     await page.evaluate(() => window.__reviewTaskPage.dispose());
   }, { width: 390, height: 900 });
 }, 90_000);
+
+it("keeps the phone verdict menu open and mounted through pointer presses and a cache repaint", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5_000);
+    await mountVerdictReviewTask(page, basePath);
+    const bar = page.locator("[data-task-comment-bar]");
+    const opener = bar.getByRole("button", { name: "More review actions" });
+    const menu = page.getByRole("menu", { name: "More review actions" });
+    await opener.click();
+    const bounds = await bar.boundingBox();
+    const pane = await page.locator("#task-pane").boundingBox();
+    expect(bounds.height).toBeLessThanOrEqual(64);
+    expect(bounds.y + bounds.height).toBeCloseTo(pane.y + pane.height, 0);
+    const choices = menu.getByRole("menuitem");
+    expect(await choices.allTextContents()).toEqual(["Reject", "Request changes"]);
+    await opener.evaluate((node) => { window.__verdictOpener = node; });
+    await menu.evaluate((node) => { window.__verdictMenu = node; });
+    await choices.first().evaluate((node) => { window.__verdictChoice = node; });
+
+    await page.evaluate(async () => {
+      const { tasks } = window.__layoutModules;
+      const scope = ["review-layout", "p1", "task-1"];
+      const held = await tasks.readTaskRecord(...scope);
+      held.task.title = "Review with the verdict menu open";
+      await tasks.writeTaskRecord(...scope, held);
+    });
+    await page.getByRole("heading", { name: "Review with the verdict menu open" }).waitFor();
+    expect(await opener.getAttribute("aria-expanded")).toBe("true");
+    expect(await opener.evaluate((node) => node === window.__verdictOpener)).toBe(true);
+    expect(await menu.evaluate((node) => node === window.__verdictMenu)).toBe(true);
+    expect(await choices.first().evaluate((node) => node === window.__verdictChoice)).toBe(true);
+    const button = await opener.boundingBox();
+    const popup = await menu.boundingBox();
+    expect(popup.y + popup.height).toBeLessThanOrEqual(button.y);
+    await captureLayout(page, "task-floating-bar-390-review-menu.png");
+
+    const choice = choices.first();
+    const row = await choice.boundingBox();
+    const point = { x: row.x + row.width / 2, y: row.y + row.height / 2 };
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    try {
+      expect(await opener.getAttribute("aria-expanded")).toBe("true");
+      expect(await choice.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), point)).toBe(true);
+    } finally {
+      await page.mouse.up();
+    }
+    await page.locator("#confirm-scrim [data-review-reject-reason]").waitFor();
+    await page.locator("#confirm-scrim [data-confirm-cancel]").click();
+    await opener.press("ArrowDown");
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    expect(await opener.evaluate((node) => node === document.activeElement)).toBe(true);
+
+    await bar.getByRole("button", { name: "Approve" }).click();
+    await page.locator("#confirm-scrim [data-confirm-ok]").click();
+    await page.waitForFunction(() => window.__reviewCommentCalls.length === 1);
+    expect(await page.evaluate(() => window.__reviewCommentCalls[0].opinion)).toEqual({
+      verdict: "approve", snapshot_id: "revision-2",
+    });
+  }, { width: 390, height: 844 });
+}, 25_000);

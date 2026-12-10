@@ -405,7 +405,7 @@ it("keeps plain task comments usable on a read-only legacy review", async () => 
   await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", answer);
   call = vi.fn(async (method) => method === "tasks.review.get" ? { review } : method === "tasks.get" ? answer : {});
   await mount({}, { waitForPaint: false });
-  await painted(() => host.querySelector('.review-task-template #task-comment'), host);
+  await painted(() => host.querySelector(".review-task-template") && host.querySelector("[data-task-comment-bar] #task-comment"), host);
   expect(host.querySelector('[data-review-pending]')).toBeNull();
   expect(host.querySelector('[data-review-verdict]')).toBeNull();
   expect(host.querySelector('[data-review-reply]')).toBeNull();
@@ -1127,11 +1127,11 @@ describe("the composer", () => {
     pressEnter(field, { ctrlKey: true });
     await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
     const sendingField = host.querySelector("#task-comment");
-    expect(sendingField.disabled).toBe(true);
+    expect(sendingField.readOnly).toBe(true);
     pressEnter(sendingField, { ctrlKey: true });
     expect(listed("tasks.comment")).toHaveLength(1);
     finishSend({});
-    await vi.waitFor(() => expect(host.querySelector("#task-comment").disabled).toBe(false));
+    await vi.waitFor(() => expect(host.querySelector("#task-comment").readOnly).toBe(false));
     expect(listed("tasks.comment")).toHaveLength(1);
   });
 

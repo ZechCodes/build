@@ -118,10 +118,11 @@ async function observeTaskFrames(page) {
       const top = Math.max(viewport.top, head?.getBoundingClientRect().bottom ?? viewport.top);
       const line = pane.querySelector(".task-unread-line");
       const lineBox = line?.getBoundingClientRect(), newestBox = newest.getBoundingClientRect();
+      const bar = pane.querySelector("[data-task-comment-bar]").getBoundingClientRect();
       return { scrollTop: pane.scrollTop, bottomGap: pane.scrollHeight - pane.clientHeight - pane.scrollTop,
         paneHeight: pane.clientHeight, consoleHeight: document.querySelector("#console-region").offsetHeight,
         viewportTop: top, viewportBottom: viewport.bottom, newestTop: newestBox.top, newestBottom: newestBox.bottom,
-        composerVisible: pane.querySelector(".task-composer").getBoundingClientRect().bottom <= viewport.bottom + 1,
+        composerVisible: bar.height > 0 && bar.bottom <= viewport.bottom + 1, barTop: bar.top,
         lineOffset: lineBox ? lineBox.top - top : null, lineVisible: Boolean(lineBox && lineBox.top >= top && lineBox.bottom <= viewport.bottom),
         nextId: line?.nextElementSibling?.id, newestVisible: newestBox.top >= top && newestBox.bottom <= viewport.bottom };
     };
@@ -159,6 +160,7 @@ function expectLanding(current, unread) {
   } else {
     expect(current.composerVisible).toBe(true);
     expect(current.newestVisible, JSON.stringify(current)).toBe(true);
+    expect(current.newestBottom).toBeLessThanOrEqual(current.barTop + 1);
   }
 }
 
@@ -346,7 +348,7 @@ it("lands the very first phone frame with room already reserved for the console"
     await frames(page);
     const settled = await position(page);
     expect(first.paneHeight, JSON.stringify({ first, settled })).toBe(settled.paneHeight);
-    expect(first.scrollTop).toBe(settled.scrollTop);
+    expect(first.scrollTop, JSON.stringify({ first, settled })).toBe(settled.scrollTop);
     expectLanding(first, false);
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);

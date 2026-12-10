@@ -13,7 +13,9 @@ const message = "I checked the narrow layout.\nThe composer stays in reach.\nThe
 function threadRecord() {
   const task = structuredClone(answer.result.task);
   Object.assign(task, { number: 1434, title: "Keep the comment composer in reach",
-    body: "Make it easy to reply while reading a long task.", watched: false, read_through: null });
+    body: "Make it easy to reply while reading a long task.", watched: false, read_through: null,
+    created_at: "2026-12-10T16:00:00Z" });
+  Object.assign(task.identities[task.assignee.agent_id], { name: "Morgan", workspace_name: "" });
   return { task, timeline: Array.from({ length: 18 }, (_, i) => ({
     type: "comment", id: `bar-${i}`, author: i % 2 ? task.assignee : { kind: "user" },
     body: [
@@ -160,6 +162,9 @@ it("keeps the old draft, nodes, focus and caret through cache writes and sending
     const composed = draft.slice(0, 7) + "saved " + draft.slice(7);
     const expected = { sameBar: true, sameField: true, focused: true, value: composed, caret: 13 };
     expect(await composerState(page)).toEqual(expected);
+    const dock = page.locator(bar);
+    expect(await dock.isVisible()).toBe(true);
+    expect(await dock.evaluate((node) => node.getAnimations().length)).toBe(0);
 
     await page.locator(`${bar} button[type="submit"]`).click();
     await page.waitForFunction(() => window.__floatingBar.sent.length === 1);

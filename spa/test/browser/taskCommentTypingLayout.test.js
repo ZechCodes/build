@@ -1,6 +1,6 @@
 // #153: typing into the task page's comment box moved the page's scroll. The
-// real page is mounted from the cache in Chromium, scrolled so the box is in
-// view, and typed into one key at a time, each one waiting out the draft's
+// real page is mounted from the cache in Chromium and typed into one key at
+// a time while scrolled into the timeline, each key waiting out the draft's
 // write so its echo through the cache has painted.
 
 import { expect, it } from "vitest";
@@ -70,11 +70,10 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
         const shots = [...document.querySelectorAll("img.thread-attachment-image")];
         return shots.length === 8 && shots.every((shot) => shot.complete && shot.naturalHeight > 0);
       });
-      // Park the box in the middle of the pane, the way a reader scrolls to it.
+      // Park in the timeline, with the bar still in reach.
       await page.evaluate(() => {
         const pane = document.querySelector("#task-pane");
-        const box = document.querySelector("#task-comment");
-        pane.scrollTop += box.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 3;
+        pane.scrollTop = (pane.scrollHeight - pane.clientHeight) / 2;
       });
       await field.focus();
       // The scroll above announces itself a frame later; let it, before listening.
@@ -116,10 +115,6 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       }, longTask());
       await page.waitForFunction(() => document.querySelector("#comment-tc-pushed img")?.naturalHeight > 0);
       await page.waitForTimeout(200);
-      // Native anchoring at the pane's end rounds fractional content heights
-      // into integer scrollHeight/scrollTop: a 425.703125px push can advance
-      // scrollTop by 425px. Keep that rounding below one CSS pixel; typing above
-      // must still produce exactly zero movement and zero scroll events.
       expect(Math.abs(await boxTop() - top), "the box moved under the reader").toBeLessThan(1);
       await captureLayout(page, `task-comment-typing-${label}-3-pushed.png`);
       expect(await node.evaluate((element) => [element.isConnected, document.activeElement === element,

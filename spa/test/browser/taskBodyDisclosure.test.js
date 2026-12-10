@@ -270,7 +270,14 @@ it("keeps the same body position when Show less is clicked in a scrolled page", 
   await session.withPage(async ({ page, basePath }) => {
     await mountBody(page, basePath, { comments: 8 });
     await showMore(page).click();
-    await page.locator("#pane").evaluate((pane) => { pane.scrollTop = 180; });
+    await showLess(page).evaluate((button) => {
+      const pane = button.closest(".task-surface");
+      pane.scrollTop = 180;
+      const bar = pane.querySelector("[data-task-comment-bar]");
+      const overlap = button.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
+      // Place the control above the bar before sampling the reader's position.
+      pane.scrollTop += Math.max(0, Math.ceil(overlap) + 1);
+    });
     await settle(page);
     const before = await topOfBody(page);
     expect(before).toBeLessThan(0);

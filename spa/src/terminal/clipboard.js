@@ -1,4 +1,4 @@
-import { copyText } from "../core/connectionDiagnosticsPanel.js";
+import { copyText } from "../core/clipboard.js";
 
 const PHYSICAL_CLIPBOARD_KEYS = { KeyC: "c", KeyV: "v" };
 // Preserve tabs and line breaks. ESC and the C1 controls can introduce terminal

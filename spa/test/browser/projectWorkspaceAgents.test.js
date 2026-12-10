@@ -89,7 +89,7 @@ async function seedProjectWorkers({ scoped = false } = {}) {
       return { ...syncReply(created ? "2" : "1"),
         changes: created && params.cursor === "workers-1" ? agentRecords(created, "2") : [] };
     }
-    if (scoped && ["thread.page", "thread.window"].includes(method) && params.agent_id === "created-worker") {
+    if (scoped && method === "thread.page" && params.agent_id === "created-worker") {
       return { thread_id: createdWorker().thread_id, thread_generation_revision: 1, items: messageItems,
         thread_last_sequence: messageItems.length, thread_total: messageItems.length, has_more: false };
     }

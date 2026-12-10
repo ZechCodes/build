@@ -5716,6 +5716,16 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   a workspace's narrowed tab, and the filter bar is hidden on it. Without the
   cached `tasks.subtasks` support, the section, the breadcrumb and
   the Later tab are not drawn, and a saved Later view paints the List.
+- **Task header and Task info** (#1432). `trackerTaskPage.js` mounts the
+  shared header (`trackerTaskHeader.js`) on task and review pages. Its
+  wrapping row shows status, priority when set, labels, assignee, watch and
+  the task actions menu. Status opens an anchored menu and assignee opens the
+  shared picker. `trackerTaskLinks.js` adds a line only when cached task links
+  or dependencies exist. `trackerTaskInfo.js` keeps a mounted dialog while
+  open and updates its metadata from cached task records. The header and
+  dialog use the same task actions, and cache paints preserve open controls
+  and the label input's text, focus and selection. Label suggestions come
+  from the project's cached tasks.
 - **Task-page watch presses** (#1264). Each press toggles the held task
   detail, normalized summary and list rows in a cache transaction. The
   button paints the cached value and stays available through pending presses.
@@ -5741,13 +5751,13 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   cached detail's `parent` digest when it matches `links.parent_task_id`, else
   the parent's row in the same cached list; neither cached, no prefix. Feed
   `tracker_task` rows use the bridge's own `parent` digest. A parent's task
-  page (and review page) rail shows "N question(s) for you" from its
+  or review page shows "N question(s) for you" from its
   `subtasks.asks_open`, with links that open each asking child
   (`taskSubtaskAsks.js`, one mount in `trackerTaskPage.js`, a stable-keyed
-  `[data-task-subtask-asks]` rail slot in `trackerTaskRender.js`). The links
+  `[data-task-subtask-asks]` slot in `trackerTaskRender.js`). The links
   come from a scoped sync of `{parent_task_id, attention_rule: "asked"}`,
   held only while `listSubtasks` is advertised and the parent has asks; until
-  that list is cached the section shows the count alone. The rail and the
+  that list is cached the section shows the count alone. The section and the
   Dashboard's Needs you tab both render child numbers, titles and reasons
   through `taskSubtaskAskRender.js`. List summaries carry the child titles
   and attention facts. Cached child timelines supply a preview of the latest
@@ -6816,6 +6826,15 @@ open as a modal (`spa/src/views/settingsModal.js`).
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
 | Settings | `spa/src/views/settingsModal.js`, `settings.js`, `deviceSettings.js`, `devicePanels.js` in `spa/src/views/`; `spa/src/sheets/` |
+
+Ordinary task pages center their content in one column, capped at about
+880px. Review pages use the same task header and retain the diff and commit
+rail beside the timeline at wide widths. Task info is a centered dialog
+above 640px and a full-width, internally scrolling bottom sheet at smaller
+widths. Its fields cover status, priority, assignee, labels, prerequisites,
+dependents and linked workspace or conversation. The task's close or reopen
+action is also available there. The dialog traps Tab focus, closes on Escape
+or backdrop click and returns focus to its opener.
 
 The welcome screen and local Settings share the quiet Sign out link from
 `spa/src/core/signOut.js`. In a browser it leaves the document for the server's

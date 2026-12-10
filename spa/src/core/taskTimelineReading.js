@@ -53,13 +53,15 @@ export function taskReadingViewport(host) {
 
 const entries = (host) => Array.from(host.querySelectorAll(".task-timeline > .task-entry[data-key]"));
 
-export function unreadCommentsBelow(host, task, rows, markedThrough) {
-  if (!task) return [];
+export function unreadJumpBelow(host, task, rows, markedThrough) {
+  if (!task) return { first: null, count: 0 };
   const { bottom } = taskReadingViewport(host);
   const floor = keyOf(latestTaskMark(floorOf(task, rows), markedThrough));
-  const unread = new Set(rows.filter((row) => row.type === "comment" && unreadAfter(row, floor)).map((row) => row.key));
-  return entries(host).filter((element) => unread.has(element.dataset.key) &&
+  const unread = new Map(rows.filter((row) => unreadAfter(row, floor)).map((row) => [row.key, row.type]));
+  const below = entries(host).filter((element) => unread.has(element.dataset.key) &&
     element.getClientRects().length && element.getBoundingClientRect().top >= bottom);
+  const count = below.filter((element) => unread.get(element.dataset.key) === "comment").length;
+  return { first: below[0] ?? null, count };
 }
 
 // The RPC stores a prefix. Preserve an unseen gap when a link or fast scroll

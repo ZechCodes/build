@@ -78,7 +78,7 @@ const mountTaskFixture = async (page, basePath, { width = "100vw", height = "100
     const navigation = pill.mountNewMessagesPill(host, {
       toolbar: () => bar.querySelector("[data-task-comment-navigation]"),
       scrollEnd: () => host.scrollHeight - host.clientHeight - reading.taskTimelineLandingSpace(host),
-      unreadBelow: () => reading.unreadCommentsBelow(host, answer.task, rows),
+      unreadBelow: () => reading.unreadJumpBelow(host, answer.task, rows),
     });
     navigation.sync();
     composer.sync();

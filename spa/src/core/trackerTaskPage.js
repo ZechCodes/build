@@ -84,7 +84,7 @@ import { patchInnerHtml } from "./domPatch.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
 import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
-import { createTaskTimelineVisit, createTaskViewportRead, unreadCommentsBelow, taskReadingViewport, taskTimelineLandingTop, taskTimelineLandingSpace, clearTaskTimelineLanding } from "./taskTimelineReading.js";
+import { createTaskTimelineVisit, createTaskViewportRead, unreadJumpBelow, taskReadingViewport, taskTimelineLandingTop, taskTimelineLandingSpace, clearTaskTimelineLanding } from "./taskTimelineReading.js";
 import { mountTaskCommentBar } from "./taskCommentBar.js";
 import { mountTaskCommentReviewActions } from "./taskCommentReviewActions.js";
 import { mountNewMessagesPill } from "./newMessagesPill.js";
@@ -380,7 +380,7 @@ export function mountTaskPage(host, options) {
   const timelineNavigation = mountNewMessagesPill(host, {
     scrollEnd: timelineEnd,
     toolbar: () => host.querySelector("[data-task-comment-navigation]"),
-    unreadBelow: () => unreadCommentsBelow(host, state.task, [...state.anchorRows, ...state.rows], markedThrough),
+    unreadBelow: () => unreadJumpBelow(host, state.task, [...state.anchorRows, ...state.rows], markedThrough),
     onLayout: scheduleRead,
   });
 

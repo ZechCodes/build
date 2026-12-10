@@ -228,6 +228,20 @@ describe("the read mark", () => {
     expect(listed("tasks.read_through")).toHaveLength(1);
   });
 
+  it("holds the cursor before unseen history when display order differs from read order", async () => {
+    answer.task.read_through = "te-00";
+    answer.timeline = [
+      comment({ id: "tc-02", created_at: "2026-09-21T10:01:00Z", author: { kind: "agent" } }),
+      comment({ id: "tc-01", created_at: "2026-09-21T10:02:00Z", author: { kind: "agent" } }),
+    ];
+    Object.defineProperty(host, "clientHeight", { value: 50, configurable: true });
+    await mount();
+    expect(listed("tasks.read_through")).toHaveLength(0);
+    host.scrollTop += 24;
+    host.dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(listed("tasks.read_through")[0]?.[1].event_id).toBe("tc-02"));
+  });
+
   // The mark only moves forward, so the same point is never re-sent: a scroll
   // fires many times and a page that called on each would be a call a frame.
   it("is not re-sent for a point already marked", async () => {

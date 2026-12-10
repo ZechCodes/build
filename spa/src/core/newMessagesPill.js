@@ -15,17 +15,17 @@ export function mountNewMessagesPill(scroller, { toolbar, scrollEnd, unreadBelow
 
   function update() {
     if (!dock.isConnected) return;
-    const unread = unreadBelow();
+    const { count } = unreadBelow();
     const atEnd = scrollEnd() - scroller.scrollTop <= 1;
-    const hidden = !observedContent?.getClientRects().length || (atEnd && !unread.length);
-    const label = unread.length ? `Jump to unread (${unread.length})` : "Jump to bottom";
+    const hidden = !observedContent?.getClientRects().length || (atEnd && !count);
+    const label = count ? `Jump to unread (${count})` : "Jump to bottom";
     if (button.textContent !== label) button.textContent = label;
     if (dock.hidden !== hidden) dock.hidden = hidden;
   }
 
   button.addEventListener("click", () => {
-    const first = unreadBelow()[0];
-    if (first) writeScrollTop(scroller, taskTimelineLandingTop(scroller, first));
+    const { first, count } = unreadBelow();
+    if (count) writeScrollTop(scroller, taskTimelineLandingTop(scroller, first));
     else {
       clearTaskTimelineLanding(scroller);
       writeScrollTop(scroller, scrollEnd());

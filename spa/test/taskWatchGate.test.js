@@ -99,6 +99,7 @@ beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   document.body.innerHTML = '<div id="pane"></div>';
   host = document.querySelector("#pane");
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   useTaskViewport(host);
   await writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: columns() });
   await writeTasksRecord("dev-old", "proj-1", { tasks: [], columns: columns() });

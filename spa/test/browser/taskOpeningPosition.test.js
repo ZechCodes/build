@@ -45,13 +45,19 @@ async function seedTask({ unread, partial = false, review = false, firstVisit = 
   if (firstVisit) delete task.read_through;
   if (longBody) task.body = Array.from({ length: 30 }, (_, index) => `Description paragraph ${index + 1}. The task body explains what the reader needs to know before the discussion.`).join("\n\n");
   if (forty) {
+    task.title = "Prepare the rollout";
     if (!firstVisit) task.read_through = unread ? "tc-10" : "tc-40";
     task.unread_count = firstVisit ? 40 : unread ? 30 : 0;
   }
   if (review) task.review_summary = { status: "open", version: 1 };
   const author = { kind: "agent", agent_id: "task-opening-agent" };
+  const rolloutNotes = [
+    "I checked the rollout plan on a phone. The summary and timing make sense. I added the remaining validation steps to the brief.",
+    "The handoff is clear now. I’ll confirm the last verification step after the staging run and record the outcome in this task.",
+    "The staging run finished. The page held its place while the screenshots loaded and the latest comment stayed easy to reach.",
+  ];
   const comment = (index) => ({ type: "comment", id: `tc-${String(index).padStart(2, "0")}`, author,
-    body: `Cached comment ${index}`, created_at: now });
+    body: forty ? `Update ${index}\n\n${rolloutNotes[index % rolloutNotes.length]}` : `Cached comment ${index}`, created_at: now });
   const timeline = Array.from({ length: forty ? 40 : 29 }, (_, index) => comment(index + (forty ? 1 : 2)));
   await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Cached computer" }]);
   await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, [project]);
@@ -452,6 +458,7 @@ it("lands at comment 11 and only advances through comments shown above the float
       }, firstRead);
       expect(Number(pill.match(/\d+/)[0])).toBe(belowCount);
       expect(belowCount).toBeGreaterThan(0);
+      if (process.env.BUILD_TASK_OPENING_RECORDINGS) await page.waitForTimeout(1_200);
       await page.locator(".task-unread-line").evaluate((node) => { window.__originalDivider = node; });
       await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop += 420; });
       await page.waitForFunction((previous) => +window.__taskReads.at(-1).event_id.slice(3) > previous, firstRead);

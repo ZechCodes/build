@@ -859,6 +859,23 @@ overrides only that one. It says:
   agent holds is that agent's to answer, and other trackers are told it is not
   for them. `notify_user` on a sub-task watches its top-level task.
 
+The shared user-ask note is carried by these templates, cold workspace
+deliveries, and the `comment_task` description. Post every request for the
+user as a comment addressed to them with `mention_user: true`. For hands-on
+work, also assign the task to the user. Create and assign a sub-task if only
+part of the work is theirs.
+
+Each comment carries one ask and stands on its own. Start by naming the
+request type and why it is needed. Give numbered steps with the exact URL
+or screen, actions, and pass and fail criteria. Say exactly what to reply
+with, the time needed, and what follows. For approvals, name the exact
+action or command and what it touches. Explain internal labels.
+
+Post the ask when waiting starts, hand over any hands-on work, then stop.
+A thread message with status Waiting links to the task carrying the ask.
+If the user is already on the task and has nothing to do yet, say so in one
+line and name any request you expect later.
+
 ## Tracking
 
 A task that several agents are working around is only useful if they hear

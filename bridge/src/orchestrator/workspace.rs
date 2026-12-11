@@ -9,7 +9,7 @@ use crate::plan::StageDoc;
 use crate::pty::HarnessSpec;
 use crate::run::{Run, RunEvent, RunId};
 use crate::store::Store;
-use crate::templates::{Templates, DEFAULT_PLAN_PATH};
+use crate::templates::{Templates, DEFAULT_PLAN_PATH, USER_ASK_NOTE};
 use crate::worktree::{derive_adoption_goal, ExternalWorktree, Worktree, WorktreeManager};
 use std::path::{Path, PathBuf};
 
@@ -292,6 +292,12 @@ pub(crate) fn conversation_prompt(prompt: &str) -> String {
          - A message may carry files (`attachments`, each with a `path`). Open every one before acting on that message: the reviewer attached it because the words alone do not carry what they mean.\n\
          - Link to Build things by reference instead of pasting ids or URLs: `#42` is task 42 of this project and `#42/c/<comment-id>` one comment on it; `@agent:<agent-id>`, `@workspace:<name or id>` and `@project:<name or id>` name an agent, a workspace and a project; `[[<workspace>:<path>#L10]]` is a file at a line and `[[<workspace>:commit:<sha>]]` a commit. Use `[[<workspace>:commit:<sha>:<path>#L42]]` for a file’s diff in a workspace commit, `[[#<task>:r<N>:<range>:<dir>:<path>#L42]]` for a review diff. In diff links the anchor is optional: `#L42` names a new-side line, `#old-L42` an old-side line. Review ranges are `all`, `since`, or `commit/<sha>`; omit `<dir>:` only when the review has one directory. Copy `<dir>` from `get_review` or `read_review` exactly as given, including any `:`; an encoded token (`:` as `%3A`, `%` as `%25`) also works. When the path contains `:`, include `<dir>` explicitly. For one source directory of a multi-source workspace, write `[[<workspace>/<directory>:<path>]]`. Use the workspace id when its name has spaces or a colon. Inside backticks a reference stays literal.\n",
     );
+    // Direct workspace deliveries have no phase template. Rendered phases
+    // already carry the same standing note.
+    if !prompt.contains(USER_ASK_NOTE.trim()) {
+        out.push('\n');
+        out.push_str(USER_ASK_NOTE);
+    }
     out
 }
 

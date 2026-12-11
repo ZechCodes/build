@@ -4335,6 +4335,13 @@ just to say they are still working. The shared task-tools note and conversation
 protocol carry this rule; wording tests keep them consistent with the tool
 descriptions and assignment prompts.
 
+`bridge/templates/notes/user_ask.md` supplies the same instructions for
+user requests to the project and coding role prompts, the cold workspace
+protocol, and `comment_task`. An ask is a self-contained comment with
+`mention_user: true`. For hands-on work, the agent also assigns the task or
+the relevant sub-task to the user. A thread message reported as Waiting links
+to the task that carries the ask.
+
 The same note (`bridge/templates/notes/task_tools.md`) and the `create_task`,
 `comment_task`, `assign_task`, `track_task` and `open_review` descriptions say
 where a task goes (#1217): one direct ask from the user is one top-level task,

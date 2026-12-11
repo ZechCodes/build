@@ -537,6 +537,10 @@ fn conversation_prompt_says_where_the_user_is_talked_to() {
         RESULT_ON_TASK,
         BUILD_ON,
         WHOLE_REPORT_UNLESS,
+        "Put every task request for the user in a comment_task comment addressed to them with mention_user: true.",
+        "If the user must do the work themselves, also assign the task to kind: user.",
+        "Use numbered steps with the exact URL or screen",
+        "A Waiting message links to the task that carries the ask.",
     ] {
         assert!(says(&prompt, rule), "{rule:?} missing: {prompt}");
     }
@@ -550,6 +554,18 @@ fn conversation_prompt_says_where_the_user_is_talked_to() {
     assert!(
         !prompt.contains("The user sees only messages sent through"),
         "the thread is not the only place the user reads: {prompt}"
+    );
+}
+
+#[test]
+fn conversation_prompt_carries_one_user_ask_note_for_a_rendered_phase() {
+    let phase = crate::templates::Templates::default().build;
+    let prompt = conversation_prompt(&phase);
+    assert_eq!(
+        prompt
+            .matches("Write one self-contained ask per comment.")
+            .count(),
+        1
     );
 }
 

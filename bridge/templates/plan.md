@@ -9,6 +9,9 @@ scratch docs directory for this task:
 
 {docs_dir}
 
+For a task request that needs the user, follow the ask note below. Put the
+request on the task and link to it in the `Waiting` message.
+
 Settle the conversation before you plan. First answer, with `post_thread_message`,
 every question the reviewer has asked — in the goal above and in any unread
 message. Then ask your own: if anything you would have to guess at would change

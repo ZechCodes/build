@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createBridgeEpoch } from "../src/core/bridgeEpoch.js";
 import epochGreeting from "../../fixtures/api/v1/writes/epoch-greeting.json";
 import secretsGreeting from "../../fixtures/api/v1/session.hello.json";
-import previousWire from "../../fixtures/api/verbs-3.48.json";
+import previousWire from "../../fixtures/api/verbs-3.49.json";
 
 vi.mock("../src/api.js", () => ({
   fetchGatewayToken: async () => "tok",
@@ -73,7 +73,7 @@ function bridgeAnswering(deviceId, greeting) {
 
 const managementGreeting = secretsGreeting.result;
 const preManagementGreeting = {
-  ...managementGreeting, api_version: previousWire.api_version, capabilities: previousWire.capabilities,
+  ...managementGreeting, api_version: "3.48.0", capabilities: previousWire.capabilities.filter(name => name !== "secrets.management"),
 };
 
 function mountManagementAccount() {

@@ -2899,15 +2899,15 @@ fn secret_management_is_advertised_in_its_feature_minor() {
         serde_json::json!(["secrets.management"])
     );
 
-    let predecessor = read_json(&fixtures_root().join("verbs-3.48.json"));
-    assert_eq!(predecessor["api_version"], "3.48.0");
+    let predecessor = read_json(&fixtures_root().join("verbs-3.49.json"));
+    assert_eq!(predecessor["api_version"], "3.49.0");
     let older = predecessor["capabilities"].as_array().unwrap();
     for name in ["secrets.edit", "secrets.inventory"] {
         assert!(older.contains(&Value::from(name)));
         let fixture = read_json(&fixtures_root().join(format!("v1/{name}.json")));
         assert_eq!(fixture["since"], "3.48.0");
     }
-    assert!(!older.contains(&Value::from("secrets.management")));
+    assert!(older.contains(&Value::from("secrets.management")));
     assert!(capabilities(false).contains(&"secrets.management"));
 }
 
@@ -2916,8 +2916,11 @@ fn task_asks_have_a_feature_capability_and_synchronous_dismissal() {
     let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
     assert_eq!(greeting["task_asks"]["since"], "3.50.0");
     let capabilities = capabilities(false);
+    let predecessor = previous_release_manifest();
+    let previous_capabilities = predecessor["capabilities"].as_array().unwrap();
     for name in ["tasks.asks", "tasks.dismiss_ask"] {
         assert!(capabilities.contains(&name));
+        assert!(!previous_capabilities.contains(&Value::from(name)));
     }
     assert!(!greeting["result"]["ack_confirm_methods"]
         .as_array()

@@ -160,6 +160,9 @@ export const provisionalItemKey = (operationId) => `${PROVISIONAL_KEY_PREFIX}${o
  *  one provisional is that nothing has confirmed it yet. */
 export const isProvisionalItem = (item) => item?.data?.provisional === true && !!item?.data?.operation_id;
 
+export const isFailedUserPost = (message) => message?.delivery_status === "failed"
+  && message.role === "user" && !message.from_agent && !message.from_build;
+
 /** The key an item is held under: its sequence, or the operation standing in
  *  for one. */
 export const threadItemKey = (item) =>
@@ -803,14 +806,17 @@ function lostPostEditHtml(message, body) {
 
 const editablePost = (message) => message.delivery_status === "sending" && message.local_post?.attempted === false;
 
+const FAILED_POST_BUTTONS = '<button type="button" class="thread-post-action" data-thread-post-action="edit-failed">Edit</button>'
+  + '<button type="button" class="thread-post-action" data-thread-post-action="cancel-failed">Cancel</button>';
+
 function postButtonsHtml(message) {
+  if (isFailedUserPost(message) && message.sequence == null) return FAILED_POST_BUTTONS;
   if (message.legacy_post === "check") return '<button type="button" class="thread-post-action" data-thread-post-action="retry">Check delivery</button>';
-  if (message.legacy_post === "restore") return '<button type="button" class="thread-post-action" data-thread-post-action="retry">Copy to draft</button>';
   if (!message.local_post) return "";
   if (editablePost(message)) {
     return `${postEditorHtml(message)}<button type="button" class="thread-post-action" data-thread-post-action="delete">Delete</button>`;
   }
-  return message.local_post.retryable !== false && ["failed", "uncertain"].includes(message.delivery_status)
+  return message.local_post.retryable !== false && message.delivery_status === "uncertain"
     ? '<button type="button" class="thread-post-action" data-thread-post-action="retry">Retry</button>' : "";
 }
 

@@ -313,6 +313,45 @@ describe("a message sent from this panel", () => {
     repository.dispose();
   });
 
+  it.each(["edit", "cancel", "occupied"])("handles a cached failure with %s", async (action) => {
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const address = { entityId: "run-3", agentId: "ag-1", conversationId: "ag-1" };
+    const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
+    const viewing_context = { version: 1, items: [{ kind: "task", task_id: "task-1", number: 12, title: "Login" }] };
+    const attachment = { path: "photo.png", name: "photo.png", size: 12, mime: "image/png" };
+    const data = { role: "user", provisional: true, operation_id: "legacy", body: "older pending text",
+      delivery_status: "failed", legacy_post: "restore", viewing_context, attachments: [attachment] };
+    await cache.writeCached(threadAddress, { ...savedWindow, items: [...savedWindow.items, { type: "message", data }] });
+    const call = vi.fn();
+    const repository = createChatRepository({ scope, call });
+    const controller = repository.controller(address);
+    if (action !== "edit") controller.writeDraft({ body: "newer draft" });
+
+    const result = controller.resolveFailedPost({ operationId: "legacy", edit: action !== "cancel" });
+    if (action === "occupied") {
+      await expect(result).rejects.toThrow("Save or clear the current draft");
+      expect(await sentItems()).toContainEqual({ type: "message", data });
+    } else {
+      await expect(result).resolves.toBe(true);
+      await conversationCache.acknowledgeProvisionalMessage(threadAddress, "legacy", null, "failed", { legacy: "restore" });
+      expect(await sentItems()).toEqual(savedWindow.items);
+    }
+    repository.dispose();
+
+    const reopened = createChatRepository({ scope, call });
+    const restored = reopened.controller(address);
+    if (action === "edit") {
+      await vi.waitFor(() => expect(restored.readDraft()).toMatchObject({ body: data.body, viewing_context,
+        attachments: [{ descriptor: attachment, status: "ready" }] }));
+      reopened.configureCapabilities({ api_version: "3.24.0", capabilities: ["messages.context"] });
+      expect(restored.captureSubmission({ body: "revised" }).message).toMatchObject({ body: "revised", viewing_context });
+    } else {
+      await vi.waitFor(() => expect(restored.readDraft().body).toBe("newer draft"));
+    }
+    expect(call).not.toHaveBeenCalled();
+    reopened.dispose();
+  });
+
   it("opens a record for the first thing ever said in a conversation", async () => {
     await conversationCache.writeProvisionalMessage(threadAddress, "op-1", { body: "first words" });
 

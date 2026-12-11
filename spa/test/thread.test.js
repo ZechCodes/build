@@ -303,9 +303,10 @@ describe("conversation thread rendering", () => {
 });
 
 describe("local thread post actions", () => {
-  const post = (operationId, deliveryStatus, localPost) => {
+  const post = (operationId, deliveryStatus, localPost, legacyPost) => {
     const item = provisionalThreadItem({ operationId, deliveryStatus, message: { body: "Original <text>" } });
     if (localPost) item.data.local_post = localPost;
+    if (legacyPost) item.data.legacy_post = legacyPost;
     return item;
   };
 
@@ -317,7 +318,7 @@ describe("local thread post actions", () => {
     document.body.innerHTML = threadHtml({ items: [
       post("waiting", "sending", { attempted: false }),
       post("in-flight", "sending", { attempted: true }),
-      post("failed", "failed", { attempted: true }),
+      post("failed", "failed", null, "restore"),
       post("uncertain", "uncertain", { attempted: true }),
       post("accepted", "queued"),
       post("option", "sending", { attempted: false, message: { option_reply: {} } }),
@@ -326,7 +327,8 @@ describe("local thread post actions", () => {
     expect(actOn("waiting", "delete")).not.toBeNull();
     expect(actOn("waiting", "retry")).toBeNull();
     expect(document.querySelector('[data-thread-local-post="in-flight"]')).toBeNull();
-    expect(actOn("failed", "retry")).not.toBeNull();
+    expect([...document.querySelectorAll('[data-thread-local-post="failed"] button')].map((button) => button.textContent))
+      .toEqual(["Edit", "Cancel"]);
     expect(actOn("uncertain", "retry")).not.toBeNull();
     expect(actOn("uncertain", "delete")).toBeNull();
     expect(document.querySelector('[data-thread-local-post="accepted"]')).toBeNull();
@@ -357,18 +359,23 @@ describe("local thread post actions", () => {
     expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "edit", operationId: "waiting", body: "Revised <text>" });
   });
 
-  it("dispatches delete and retry on their own operations", async () => {
+  it("dispatches post actions on their own operations", async () => {
     document.body.innerHTML = threadHtml({ items: [
       post("waiting", "sending", { attempted: false }),
       post("failed", "failed", { attempted: true }),
+      post("uncertain", "uncertain", { attempted: true }),
     ] });
     const perform = vi.fn();
     wireThreadPostActions(document.body, perform);
     actOn("waiting", "delete").click();
-    actOn("failed", "retry").click();
+    actOn("failed", "edit-failed").click();
+    actOn("failed", "cancel-failed").click();
+    actOn("uncertain", "retry").click();
     await vi.waitFor(() => expect(perform.mock.calls).toEqual([
       [{ action: "delete", operationId: "waiting" }],
-      [{ action: "retry", operationId: "failed" }],
+      [{ action: "edit-failed", operationId: "failed" }],
+      [{ action: "cancel-failed", operationId: "failed" }],
+      [{ action: "retry", operationId: "uncertain" }],
     ]));
   });
 });

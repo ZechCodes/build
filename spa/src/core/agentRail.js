@@ -3587,6 +3587,9 @@ function mountRailOnContext(host, context, swap) {
 
   async function actOnQueuedPost(controller, { action, operationId, body }) {
     if (action === "retry") return controller.retryCachedPost(operationId);
+    if (action === "edit-failed" || action === "cancel-failed") {
+      return controller.resolveFailedPost({ operationId, edit: action === "edit-failed" });
+    }
     if (action === "copy-edit") {
       if (!controller.copyLostPostEditToDraft(operationId)) throw new Error("Clear the composer draft before copying the edit.");
       repaintLostPostEdit(controller);
@@ -3658,7 +3661,7 @@ function mountRailOnContext(host, context, swap) {
       readAttachments: binding.readAttachments,
       writeAttachments: binding.writeAttachments,
       submissionOwnsDraft: true,
-      viewingContext: composerViewingContext,
+      viewingContext: controller.bindDraftContext(composerViewingContext),
       secretComposer: composerSecrets,
       secretAttachable: canAttachSecret(controller),
       // Attaching lands the bytes before the message names them — which needs a

@@ -484,12 +484,13 @@ it("stores a viewport read mark on the first visit to a long unwatched task", as
 
     await page.reload();
     await loadShell(page, basePath);
+    // A landing can run before the header observer updates the scroll inset.
+    await page.addStyleTag({ content: "#task-pane { scroll-padding-top: calc(var(--task-page-head-height, 0px) + 34px); }" });
     await page.evaluate(startCachedShell, taskHash);
     const next = Number(mark.slice(3)) + 1;
     await page.waitForFunction((id) => document.querySelector(".task-unread-line")?.nextElementSibling?.id === id, `comment-tc-${next}`);
-    // The divider is inserted during paint. Its landing also depends on the
-    // measured sticky header and the opening controller's layout observer.
-    await expect.poll(async () => Math.abs((await readingPosition(page, next)).offset)).toBeLessThanOrEqual(8);
+    await frames(page);
+    expect(Math.abs((await readingPosition(page, next)).offset)).toBeLessThanOrEqual(8);
   }, phone);
 }, 30_000);
 

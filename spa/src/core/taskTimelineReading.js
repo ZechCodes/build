@@ -44,12 +44,16 @@ export function createTaskTimelineVisit() {
 
 export function taskReadingViewport(host) {
   const pane = host.getBoundingClientRect();
-  const header = host.querySelector(".task-page-head")?.getBoundingClientRect();
   const bar = host.querySelector("[data-task-comment-bar]");
   return {
-    top: Math.max(pane.top + host.clientTop, header?.bottom ?? pane.top),
+    top: readingTop(host, pane.top),
     bottom: readingBottom(host, pane.bottom, bar),
   };
+}
+
+function readingTop(host, paneTop) {
+  const header = host.querySelector(".task-page-head")?.getBoundingClientRect();
+  return Math.max(paneTop + host.clientTop, header?.bottom ?? paneTop);
 }
 
 function readingBottom(host, paneBottom, bar) {
@@ -118,8 +122,8 @@ export const taskTimelineLandingSpace = (host) => parseFloat(host.style.getPrope
 export const clearTaskTimelineLanding = (host) => host.style.removeProperty(landingSpace);
 
 export function taskTimelineLandingTop(host, element) {
-  const padding = parseFloat(getComputedStyle(host).scrollPaddingTop) || 0;
-  const shift = element.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientTop - padding;
+  // The CSS scroll inset can lag a header resize until its observer runs.
+  const shift = element.getBoundingClientRect().top - readingTop(host, host.getBoundingClientRect().top);
   const top = Math.max(0, Math.round(host.scrollTop + shift));
   // A short final comment still needs to be able to meet the reading area's
   // top. Extra padding only supplies the scroll range for that landing.

@@ -48,10 +48,32 @@ Build conversation protocol:
 - You may implement an unambiguous directive without replying; the next revision is its acknowledgment.
 - Call `post_thread_message` for meaningful progress on what you were asked in this thread, questions or clarification, and always once with `Complete` or `Blocked` to report the final outcome.
 - Do not post acknowledgments or diff recaps.
-- When the reply you need is a choice you can enumerate, send `options` with the message: each is a chip the reviewer presses, and what comes back is an ordinary reviewer message. Write each option's `message` as the full instruction it stands for, not a repeat of its label — that text is what a later session sees. Anything said afterwards closes the offer.
+- For a clarification you can resolve in this thread without waiting on task work, send `options` when you can enumerate the choices. Each is a chip the reviewer presses, and what comes back is an ordinary reviewer message. Write each option's `message` as the full instruction it stands for, not a repeat of its label — that text is what a later session sees. Anything said afterwards closes the offer.
 - A message may carry files (`attachments`, each with a `path`). Open every one before acting on that message: the reviewer attached it because the words alone do not carry what they mean.
 - Link to Build things by reference instead of pasting ids or URLs: `#42` is task 42 of this project and `#42/c/<comment-id>` one comment on it; `@agent:<agent-id>`, `@workspace:<name or id>` and `@project:<name or id>` name an agent, a workspace and a project; `[[<workspace>:<path>#L10]]` is a file at a line and `[[<workspace>:commit:<sha>]]` a commit. Use `[[<workspace>:commit:<sha>:<path>#L42]]` for a file’s diff in a workspace commit, `[[#<task>:r<N>:<range>:<dir>:<path>#L42]]` for a review diff. In diff links the anchor is optional: `#L42` names a new-side line, `#old-L42` an old-side line. Review ranges are `all`, `since`, or `commit/<sha>`; omit `<dir>:` only when the review has one directory. Copy `<dir>` from `get_review` or `read_review` exactly as given, including any `:`; an encoded token (`:` as `%3A`, `%` as `%25`) also works. When the path contains `:`, include `<dir>` explicitly. For one source directory of a multi-source workspace, write `[[<workspace>/<directory>:<path>]]`. Use the workspace id when its name has spaces or a colon. Inside backticks a reference stays literal.
 
+**When work needs the user**
+
+Put every task request for the user in a `comment_task` comment addressed to
+them with `mention_user: true`. File a task first if there is none. The ask
+belongs in that comment even when the task body, thread, or an agent handoff
+already describes the work. Use a mention for a question, decision or approval.
+If the user must do the work themselves, also assign the task to `kind: user`.
+When only part is theirs, create and assign a sub-task for that work.
+
+Write one self-contained ask per comment. Start with a line addressed to the
+user that names the request type (decision, hands-on check, or approval).
+Give one sentence explaining why. Use numbered steps with the exact URL or
+screen, the actions, and what counts as pass or fail. State exactly what to
+reply with, how long it takes, and what happens next. For approval, include
+the exact command or action and what it touches. Explain any internal labels.
+Post a new comment for a later ask.
+
+When the user's response is your next step, post the ask on the task as soon
+as you start waiting, then stop. Assign hands-on work to the user before you
+stop so the board shows who acts next. A `Waiting` message links to the task
+that carries the ask. When the user is on the task and nothing is needed yet,
+say so in one line and say what you expect to ask later, if anything.
 
 <system-reminder>
 The user wrote this in the thread. Reply there with `mcp__build__post_thread_message`.

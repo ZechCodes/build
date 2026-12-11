@@ -9,7 +9,7 @@ use crate::plan::StageDoc;
 use crate::pty::HarnessSpec;
 use crate::run::{Run, RunEvent, RunId};
 use crate::store::Store;
-use crate::templates::{Templates, DEFAULT_PLAN_PATH};
+use crate::templates::{Templates, DEFAULT_PLAN_PATH, USER_ASK_NOTE};
 use crate::worktree::{derive_adoption_goal, ExternalWorktree, Worktree, WorktreeManager};
 use std::path::{Path, PathBuf};
 
@@ -268,14 +268,8 @@ pub const CATCH_UP_MESSAGES: usize = 40;
 pub(crate) fn conversation_prompt(prompt: &str) -> String {
     let mut out = String::with_capacity(prompt.len() + 2048);
     out.push_str(prompt);
-    // This block is the canonical reply policy. The `post_thread_message` tool
-    // description in mcp.rs and new_thread_messages_prompt above defer to
-    // it by reference — never restate these bullets elsewhere, restated copies
-    // drift. The ambiguity rule stays above the silent-directive allowance so
-    // an in-order reader hits the carve-out before committing to silence.
-    // The exception is when to involve the user (#232): the task tools carry
-    // those rules too, so each is one sentence held word for word in
-    // test_support::user_involvement, which is what stops the copies drifting.
+    // The ambiguity rule stays above the silent-directive allowance. MCP
+    // describes the thread and task routes again for agents after compaction.
     out.push_str(
         "\n\nBuild conversation protocol:\n\
          - First, call `set_topic` with the objective of this conversation in 2-4 words (e.g. \"Unify prompt delivery\"). The conversation header shows it and says \"Starting\" until you do. Call it again if the objective changes.\n\
@@ -288,10 +282,16 @@ pub(crate) fn conversation_prompt(prompt: &str) -> String {
          - You may implement an unambiguous directive without replying; the next revision is its acknowledgment.\n\
          - Call `post_thread_message` for meaningful progress on what you were asked in this thread, questions or clarification, and always once with `Complete` or `Blocked` to report the final outcome.\n\
          - Do not post acknowledgments or diff recaps.\n\
-         - When the reply you need is a choice you can enumerate, send `options` with the message: each is a chip the reviewer presses, and what comes back is an ordinary reviewer message. Write each option's `message` as the full instruction it stands for, not a repeat of its label — that text is what a later session sees. Anything said afterwards closes the offer.\n\
+         - For a clarification you can resolve in this thread without waiting on task work, send `options` when you can enumerate the choices. Each is a chip the reviewer presses, and what comes back is an ordinary reviewer message. Write each option's `message` as the full instruction it stands for, not a repeat of its label — that text is what a later session sees. Anything said afterwards closes the offer.\n\
          - A message may carry files (`attachments`, each with a `path`). Open every one before acting on that message: the reviewer attached it because the words alone do not carry what they mean.\n\
          - Link to Build things by reference instead of pasting ids or URLs: `#42` is task 42 of this project and `#42/c/<comment-id>` one comment on it; `@agent:<agent-id>`, `@workspace:<name or id>` and `@project:<name or id>` name an agent, a workspace and a project; `[[<workspace>:<path>#L10]]` is a file at a line and `[[<workspace>:commit:<sha>]]` a commit. Use `[[<workspace>:commit:<sha>:<path>#L42]]` for a file’s diff in a workspace commit, `[[#<task>:r<N>:<range>:<dir>:<path>#L42]]` for a review diff. In diff links the anchor is optional: `#L42` names a new-side line, `#old-L42` an old-side line. Review ranges are `all`, `since`, or `commit/<sha>`; omit `<dir>:` only when the review has one directory. Copy `<dir>` from `get_review` or `read_review` exactly as given, including any `:`; an encoded token (`:` as `%3A`, `%` as `%25`) also works. When the path contains `:`, include `<dir>` explicitly. For one source directory of a multi-source workspace, write `[[<workspace>/<directory>:<path>]]`. Use the workspace id when its name has spaces or a colon. Inside backticks a reference stays literal.\n",
     );
+    // Direct workspace deliveries have no phase template. Rendered phases
+    // already carry the same standing note.
+    if !prompt.contains(USER_ASK_NOTE.trim()) {
+        out.push('\n');
+        out.push_str(USER_ASK_NOTE);
+    }
     out
 }
 

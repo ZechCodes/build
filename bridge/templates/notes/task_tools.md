@@ -158,17 +158,12 @@ anything assigned to you, your own changes are never sent back to you, and
 `untrack_task` stops it — being unassigned does not, because handing work on is
 often exactly when you still want to know how it went.
 
-`mention_user: true` and `notify_user: true` put a task in front of the USER.
-Tracking is for you; these are for them, and both are off by default.
+`mention_user: true` and `notify_user: true` put a task in front of the user.
+Tracking is for you. These flags are for them, and both are off by default.
 `mention_user` asks; `notify_user` is only for a task the user asked to
-follow. On a comment, `notify_user` is only for feedback you need from the
-user; leave it off for progress on a task the user follows, since watching
-already shows it. Ask when you need the user's decision or feedback, at the
-moment you need it: nothing is watched in advance. A task filed from something
-the user reported is not one they asked to follow. An inbox that fills with
-work nobody needs them on is one they stop reading. `create_task` and
-`comment_task` take both, and `assign_task` and `place_task` take
-`notify_user`, so involving the user costs no extra call.
+follow. Use `mention_user` for requests to the user. A task filed from
+something the user reported is not one they asked to follow. An inbox that
+fills with work nobody needs them on is one they stop reading.
 
 Once the user is on a task (they filed it, commented on it, were asked on it,
 or asked to follow it), talk to them about it on the task with `comment_task`.

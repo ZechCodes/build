@@ -382,6 +382,17 @@ const WORKSPACE_NOTE: &str = template!("notes/workspace.md");
 /// when it needed to reach two.
 const TASK_TOOLS_NOTE: &str = template!("notes/task_tools.md");
 
+/// Shared by the task-capable role templates, cold workspace deliveries and MCP.
+pub(crate) const USER_ASK_NOTE: &str = template!("notes/user_ask.md");
+
+/// Drop the cold protocol's copy when the other prompt already carries it.
+pub(crate) fn without_trailing_user_ask_note(prompt: &str) -> &str {
+    prompt
+        .strip_suffix(USER_ASK_NOTE)
+        .map(str::trim_end)
+        .unwrap_or(prompt)
+}
+
 /// The reference shapes an agent can write, so a link into Build costs a few
 /// characters rather than a route nobody can remember (#56).
 ///
@@ -399,7 +410,7 @@ fn phase_template(base: &str) -> String {
 /// agents on its project, and it can cut a checkout of its own to put one of
 /// them on.
 fn coding_template(base: &str) -> String {
-    format!("{base}\n\n{MESSAGE_AGENT_NOTE}\n\n{WORKSPACE_NOTE}\n\n{TASK_TOOLS_NOTE}\n\n{LINK_MARKUP_NOTE}")
+    format!("{base}\n\n{MESSAGE_AGENT_NOTE}\n\n{WORKSPACE_NOTE}\n\n{TASK_TOOLS_NOTE}\n\n{USER_ASK_NOTE}\n\n{LINK_MARKUP_NOTE}")
 }
 
 /// A template whose phase ends in changed code, so its terminal message body is the
@@ -444,7 +455,9 @@ impl Default for Templates {
             // its own prompt already says what messaging another agent means,
             // in its own words, and the tracker is the one thing it has that
             // that prompt predates.
-            project_agent: format!("{PROJECT_AGENT}\n\n{TASK_TOOLS_NOTE}\n\n{LINK_MARKUP_NOTE}"),
+            project_agent: format!(
+                "{PROJECT_AGENT}\n\n{TASK_TOOLS_NOTE}\n\n{USER_ASK_NOTE}\n\n{LINK_MARKUP_NOTE}"
+            ),
             project_worker: coding_template(PROJECT_WORKER),
         }
     }
@@ -640,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn plan_template_asks_questions_without_blocking_on_them() {
+    fn plan_template_records_assumptions_and_routes_required_decisions_to_the_task() {
         let t = Templates::default();
         let converse = t
             .plan
@@ -652,12 +665,19 @@ mod tests {
             .expect("the stage-writing instructions");
         assert!(
             converse < write_stages,
-            "questions are posted before any stage doc is written: {}",
+            "the conversation is settled before any stage doc is written: {}",
             t.plan
         );
         assert!(
             t.plan.contains("Assumptions"),
-            "open questions become recorded assumptions, not a parked plan: {}",
+            "choices the agent can make become recorded assumptions: {}",
+            t.plan
+        );
+        assert!(
+            collapse_whitespace(&t.plan).contains(
+                "If planning requires a decision only the user can make, follow the task instructions below for posting the ask and reporting `Waiting`."
+            ),
+            "{}",
             t.plan
         );
         assert!(
@@ -1135,9 +1155,9 @@ mod tests {
             "only outcomes and the calls that are theirs",
             "one briefing as `Complete`",
             "Report outcomes as `Complete`",
-            "Bring unresolved choices about irreversible actions, user-facing behavior or taste to the user as `Waiting`",
-            "one question with the options and your recommendation",
-            "Everything else stays on the task.",
+            "Bring unresolved choices about irreversible actions, user-facing behavior or taste to the user on the task.",
+            "Include the options and your recommendation in the ask.",
+            "Use `Waiting` in your thread to point to that task.",
             "`Working` is only for",
             "`Blocked` for when you cannot proceed",
         ] {
@@ -1331,6 +1351,21 @@ mod tests {
                 RESULT_ON_TASK,
                 BUILD_ON,
                 COMMENT_NOTIFY,
+                "Put every task request for the user in a comment_task comment addressed to them with mention_user: true.",
+                "Use a mention for a question, decision or approval.",
+                "If the user must do the work themselves, also assign the task to kind: user.",
+                "When only part is theirs, create and assign a sub-task",
+                "Write one self-contained ask per comment.",
+                "names the request type",
+                "Give one sentence explaining why.",
+                "Use numbered steps with the exact URL or screen, the actions, and what counts as pass or fail.",
+                "State exactly what to reply with, how long it takes, and what happens next.",
+                "For approval, include the exact command or action and what it touches.",
+                "Explain any internal labels.",
+                "Post a new comment for a later ask.",
+                "post the ask on the task as soon as you start waiting, then stop",
+                "When the user is on the task and nothing is needed yet, say so in one line",
+                "A Waiting message links to the task that carries the ask.",
             ] {
                 assert!(says(template, rule), "{name} does not say {rule:?}");
             }

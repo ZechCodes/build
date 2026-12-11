@@ -11,13 +11,10 @@ scratch docs directory for this task:
 
 Settle the conversation before you plan. First answer, with `post_thread_message`,
 every question the reviewer has asked — in the goal above and in any unread
-message. Then ask your own: if anything you would have to guess at would change
-how this work splits into stages, post all of those questions at once with
-`post_thread_message` — but do not stop and do not wait for answers. Waiting on
-the reviewer is a conversation, never a blocker. Choose the most reasonable
-assumption for each open question, record it in the affected stage document
-under an "Assumptions" heading, and keep planning; answers arrive on the thread
-or as plan-review notes, and the revision loop absorbs any correction. Then plan:
+message. For choices you can make, choose the most reasonable assumption and
+record it in the affected stage document under an "Assumptions" heading. If
+planning requires a decision only the user can make, follow the task
+instructions below for posting the ask and reporting `Waiting`. Then plan:
 
 Break the work into sequential stages and write one self-contained markdown plan
 document per stage under `{docs_dir}/.build/plan/`, named `NN-<stage-id>.md`

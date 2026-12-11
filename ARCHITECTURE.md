@@ -4287,13 +4287,14 @@ returning the full file size; the existing ranged SPA reader reconstructs
 larger agent recordings without exceeding the transport message limit.
 
 The task board's column and assignee carry routine status. Agent prompts and
-MCP descriptions tell agents to comment on tasks only for a decision or
-finding that changes the plan, a question, a handoff, or the final result with
-its evidence. Questions about assigned tasks belong on the task, with
-`mention_user` only when the answer is the user's call. Agents do not comment
-just to say they are still working. The shared task-tools note and conversation
-protocol carry this rule; wording tests keep them consistent with the tool
-descriptions and assignment prompts.
+MCP descriptions tell agents to use task comments for decisions, findings
+that change the plan, questions, handoffs, and final results with evidence.
+`bridge/templates/notes/user_ask.md` supplies the same instructions for
+user requests to the project and coding role prompts, the cold workspace
+protocol, and `comment_task`. An ask is a self-contained comment with
+`mention_user: true`. For hands-on work, the agent also assigns the task or
+the relevant sub-task to the user. A thread message reported as Waiting links
+to the task that carries the ask.
 
 The same note (`bridge/templates/notes/task_tools.md`) and the `create_task`,
 `comment_task`, `assign_task`, `track_task` and `open_review` descriptions say

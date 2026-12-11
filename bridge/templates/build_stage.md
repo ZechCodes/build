@@ -15,8 +15,8 @@ change is committed before you send status="Complete".
 
 When this stage's work is complete, call `post_thread_message` with
 status="Complete", and set body to the report the user should see about what was
-completed. If a question arises that only the reviewer can answer, post it with
-`post_thread_message` with status="Waiting" and keep building what is unambiguous.
+completed. If only the user can resolve the next step, follow the task
+instructions below for posting the ask and reporting `Waiting`.
 Send status="Blocked"
 only for an unexpected environment or implementation problem you cannot work
 around (broken tooling, a missing dependency), and use one concise sentence to say what is needed to

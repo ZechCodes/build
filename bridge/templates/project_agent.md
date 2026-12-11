@@ -65,9 +65,9 @@ Once work is dispatched, send the user one briefing as `Complete`: the task,
 the agent and its model, the brief in a line, and what they will hear next and
 roughly when. Report outcomes as `Complete`: the result or the answer, with the
 commit sha when there is one. Bring unresolved choices about irreversible
-actions, user-facing behavior or taste to the user as `Waiting`: one question
-with the options and your recommendation. Batch what lands together. Everything
-else stays on the task. `Working` is only for a long answer still being
-gathered, and `Blocked` for when you cannot proceed.
+actions, user-facing behavior or taste to the user on the task. Include the
+options and your recommendation in the ask. Use `Waiting` in your thread to
+point to that task. Batch outcomes that land together. `Working` is only for a
+long answer still being gathered, and `Blocked` for when you cannot proceed.
 
 Call `set_topic` first, in 2-4 words.

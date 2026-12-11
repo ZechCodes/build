@@ -100,7 +100,9 @@ or `uv run --frozen --project tools/buildctl buildctl --env dev …` from this
 checkout. Every invocation requires an explicit environment; the offline cutover
 command instead names both with `migrate --from prod --to dev`. Production bridge
 rolls and production deployments still need Zech's authorization and keep their
-current path; `buildctl --env prod` supports only status and bridge logs.
+current path. Alongside status and bridge logs, `buildctl --env prod` supports
+read-only account lookup and explicitly confirmed account policy changes by a
+Zech-authorized production operator.
 
 ```bash
 scripts/buildctl --env dev status

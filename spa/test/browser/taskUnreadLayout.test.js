@@ -76,7 +76,7 @@ const mountTaskFixture = async (page, basePath, { width = "100vw", height = "100
     for (const row of host.querySelectorAll(".task-comment")) row.dataset.key = row.id.slice("comment-".length);
     host.style.setProperty("--task-page-head-height", `${host.querySelector(".task-page-head").offsetHeight}px`);
     const navigation = pill.mountNewMessagesPill(host, {
-      toolbar: () => bar.querySelector("[data-task-comment-navigation]"),
+      toolbar: () => host.querySelector("[data-task-comment-navigation]"),
       scrollEnd: () => host.scrollHeight - host.clientHeight - reading.taskTimelineLandingSpace(host),
       unreadBelow: () => reading.unreadJumpBelow(host, answer.task, rows),
     });
@@ -104,16 +104,26 @@ for (const { label, width, height } of [
       }));
       expect(beforeScroll).toEqual({ page: 0, shell: 0, shellOverflow: "clip" });
       expect(await page.locator(".task-comment").count()).toBe(24);
+      const gaps = await page.locator(".task-unread-line").evaluate((divider) => {
+        const line = divider.getBoundingClientRect();
+        return {
+          above: line.top - divider.previousElementSibling.getBoundingClientRect().bottom,
+          below: divider.nextElementSibling.getBoundingClientRect().top - line.bottom,
+        };
+      });
+      expect(gaps.above).toBeGreaterThanOrEqual(10);
+      expect(gaps.below).toBeGreaterThanOrEqual(10);
       const dock = await page.locator(".timeline-edge-pill").evaluate((pill) => {
         const pane = document.querySelector("#task-layout").getBoundingClientRect();
-        const bar = pill.closest("[data-task-comment-bar]")?.getBoundingClientRect();
+        const bar = document.querySelector("[data-task-comment-bar]");
+        const panel = bar.getBoundingClientRect();
         const button = pill.getBoundingClientRect();
-        return { inBar: Boolean(bar), barBottom: bar?.bottom, paneBottom: pane.bottom,
-          buttonTop: button.top, barTop: bar?.top };
+        return { inBar: bar.contains(pill), barBottom: panel.bottom, paneBottom: pane.bottom,
+          buttonBottom: button.bottom, barTop: panel.top };
       });
-      expect(dock.inBar).toBe(true);
+      expect(dock.inBar).toBe(false);
       expect(dock.barBottom).toBeCloseTo(dock.paneBottom, 0);
-      expect(dock.buttonTop).toBeGreaterThanOrEqual(dock.barTop);
+      expect(dock.buttonBottom).toBeLessThanOrEqual(dock.barTop - 6);
       await captureLayout(page, `task-unread-${label}-before.png`);
 
       await page.locator(".timeline-edge-pill").click();
@@ -140,7 +150,12 @@ for (const { label, width, height } of [
       expect(after.label).toMatch(/^Jump to (unread|bottom)/);
       expect(after.pageScrollTop).toBe(0);
       expect(after.shellScrollTop).toBe(0);
-      await captureLayout(page, `task-unread-${label}-after.png`);
+      await page.locator(".task-unread-line").evaluate((divider) => {
+        const surface = divider.closest(".task-surface");
+        const line = divider.getBoundingClientRect();
+        surface.scrollTop += line.top - surface.getBoundingClientRect().top - surface.clientHeight / 2;
+      });
+      await captureLayout(page, `task-unread-${label}-divider.png`);
       await page.evaluate(() => window.__layoutPill.dispose());
     }, { width, height });
   }, 30_000);

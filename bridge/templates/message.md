@@ -6,6 +6,9 @@ A message from the reviewer:
 
 {comments}
 
+For a task request that needs the user, follow the ask note below. Put the
+request on the task and link to it in the `Waiting` message.
+
 Honor the message, then carry the task to completion and report via `post_thread_message`
 exactly as your original instructions described, with an honest status. If the message asks something only the reviewer can resolve, post your
 question with `post_thread_message` and keep going on what is unambiguous;

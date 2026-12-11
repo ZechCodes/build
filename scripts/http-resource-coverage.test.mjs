@@ -351,7 +351,8 @@ const sourceFingerprintParts = {
   "appState.js": ["7133f08b", "ca8bfbc3", "d77d2960", "e6ce182d", "ecb4a898", "6dbd0056", "dfd70020", "b077675b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
-  "connection.js": ["068018c3", "40fafa4d", "1f83f266", "21ea4c26", "0a1cf34e", "e9810441", "c43e5b6f", "773d2ff9"],
+  // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
+  "connection.js": ["88e14f10", "710b96ff", "9438fed2", "2473d580", "a3ef4306", "5a1b92cf", "bb95dd76", "942228ac"],
   "core/activityRuns.js": ["e6eff878", "6b26ec27", "447afe28", "5599af30", "3ccc8cc9", "e3c83fb8", "07def5b8", "b0851981"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -362,7 +363,8 @@ const sourceFingerprintParts = {
   // #1111: consume the settings secret intent after the initial stand; RPC dispatch unchanged.
   // #1111: skip environment-secret observation without a metadata service; RPC dispatch unchanged.
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
-  "core/agentRail.js": ["e8a1b8ac", "34e780a1", "00f9a7b5", "43b4a2d3", "8cb1ec68", "6af5c2f0", "4048db00", "51b9bdb4"],
+  // #1471: The rail stages thread posts and preserves editor text in the cache and composer.
+  "core/agentRail.js": ["0c828bae", "28035cf8", "42994882", "5db0dd94", "3a94a7c2", "85d834b1", "b8d62759", "933ddaf0"],
   "core/agentRailContext.js": ["e175542d", "376171c6", "e04b61df", "847af2cf", "a3a2c56e", "8fbeb913", "9593b4cb", "50809f5c"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],
@@ -392,7 +394,8 @@ const sourceFingerprintParts = {
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["efa3d8fd", "2f936aea", "3c017fef", "5e7e463e", "5b6485cf", "abc5c809", "6e9a2636", "42ac75ec"],
   "core/chatChoiceController.js": ["d257b6c5", "f32d9067", "226af14c", "bd8ec71e", "718bf188", "1e994ef1", "66edcceb", "4499fa61"],
-  "core/chatRepository.js": ["a569f81f", "b006fcc8", "a03b08fa", "f109efde", "c66bfb8d", "3e477a57", "6ab209e1", "6a2a62ff"],
+  // #1471: Recovery reuses thread.post and the greeting-selected thread.operation ledger.
+  "core/chatRepository.js": ["f292843e", "682b8695", "81c6a98e", "932ca4bb", "bb574b88", "9ea98d8e", "fb496812", "699faa91"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["4e4482a7", "24057b98", "0a358b45", "3beeb686", "8c8c7388", "79aecece", "7b4cc21b", "75595548"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
@@ -537,7 +540,7 @@ const sourceFingerprintParts = {
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
   "core/taskMetadataEdits.js": ["a926ee83", "c867a7fd", "a76a864b", "c3a7b1d4", "61bb2f5e", "9a8e6667", "dbd084ce", "0f7b7487"],
-  "core/trackerTaskPage.js": ["6c38c56a", "2e599cd6", "1767d41c", "d1a237c9", "41177edb", "a7dbe5a9", "64b21846", "07481543"],
+  "core/trackerTaskPage.js": ["60b0a1a3", "c180d8aa", "bd985aee", "836944a8", "7f6da093", "42045229", "0497a5f2", "67ed5e91"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["30752a33", "5a9bb200", "dfeeaed2", "ab4886c4", "eb530031", "1199a135", "f9f83b06", "ce979594"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -555,7 +558,8 @@ const sourceFingerprintParts = {
   "core/workspaceReviewTasks.js": ["0ce927c3", "057199b7", "8c84154f", "aee738c5", "02391da6", "be84ac08", "d1190908", "5073f226"],
   "core/workspaceSizes.js": ["5906d4c2", "fda13846", "3542c664", "26018741", "0bf741e3", "1a10dc8e", "e5feb8ee", "9c08416d"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
-  "core/writeOperationEffects.js": ["d30332d1", "89b12c79", "150580d0", "aede7e2b", "d2e23499", "d6003a79", "f13412fe", "b895c728"],
+  // #1471: Thread delivery labels are local projections of intent and acknowledgment.
+  "core/writeOperationEffects.js": ["094c4cb9", "5f23d1f3", "7dc8c777", "d5e4197c", "136c05de", "8b5586d9", "4a9df578", "be78db7a"],
   "core/writeOperationIntent.js": ["f91893fa", "a8a72805", "d4edc518", "cf01ddd6", "d1b2fb80", "2db8d877", "af171ff4", "cd082a67"],
   "core/writeOperationRefresh.js": ["b5d241f8", "64bba629", "58a8bbab", "6673dafa", "0c5490bc", "2e70cbc9", "d0048bf4", "20e4c528"],
   // #1201 exposes the existing initialization promise to cache boot.
@@ -698,7 +702,8 @@ const dynamicSites = {
     ") . call ( view )"
   ],
   "core/chatRepository.js": [
-    ". currentCall ( ) ( submission . threadPostOperations . statusMethod )",
+    // The current greeting and the legacy fallback both resolve to thread.operation.
+    ". currentCall ( ) ( ledger . statusMethod )",
     "mutate ( fresh )"
   ],
   "core/compactionCache.js": [

@@ -29,9 +29,8 @@ vi.mock("../src/core/changeEvents.js", () => ({
 }));
 
 /** The bridge saying this task moved, which is what makes the page re-read. */
-const pushed = async () => {
+const pushed = () => {
   for (const one of watchers) one.onChanges?.([{ tasks: { task_ids: ["task-1"] } }]);
-  await flush();
 };
 
 vi.mock("../src/core/deviceReconnect.js", () => ({
@@ -55,7 +54,7 @@ const TIMELINE = [
   comment({ id: "tc-1", created_at: "2026-09-21T10:01:00Z", body: "The first word." }),
 ];
 
-let host, call, page, mountTaskPage, refuses, answer;
+let host, call, page, mountTaskPage, taskMutationsPending, refuses, answer;
 const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((done) => setTimeout(done, 0));
 };
@@ -63,7 +62,7 @@ const flush = async () => {
 const button = () => host.querySelector(".rail-watch");
 const listed = (method) => call.mock.calls.filter(([name]) => name === method);
 
-const mount = async () => {
+const mountPage = () => {
   page = mountTaskPage(host, {
     projectId: "proj-1", deviceId: "dev-1", projectKey: PROJECT_KEY, taskId: "task-1",
     callRpc: call,
@@ -72,8 +71,29 @@ const mount = async () => {
     feed: () => ({ workspaces: [], items: [], projects: [] }),
     navigate: vi.fn(),
   });
+};
+
+const mount = async () => {
+  mountPage();
   await flush();
   return page;
+};
+
+const nextFrame = () => new Promise((done) => window.requestAnimationFrame(done));
+
+const finishReadFrame = async () => {
+  // The page schedules its read check on a frame. The check can then start an
+  // asynchronous mutation, so wait for it to settle before counting RPCs.
+  await nextFrame();
+  await vi.waitFor(() => expect(taskMutationsPending("dev-1")).toBe(0));
+};
+
+const mountTimeline = async () => {
+  mountPage();
+  await vi.waitFor(() => expect(host.querySelector(".task-entry")).not.toBeNull());
+  // The opening position settles on a frame and can schedule the read check.
+  await nextFrame();
+  await finishReadFrame();
 };
 
 /** The scroller reaching its end, which is the only thing that says the reader
@@ -84,7 +104,7 @@ const scrollToEnd = async (element = host) => {
   Object.defineProperty(element, "clientHeight", { value: 400, configurable: true });
   element.scrollTop = 600;
   element.dispatchEvent(new Event("scroll"));
-  await flush();
+  await finishReadFrame();
 };
 
 beforeEach(async () => {
@@ -100,6 +120,7 @@ beforeEach(async () => {
   host = document.querySelector("#pane");
   useTaskViewport(host);
   const trackerCache = await import("../src/core/trackerCache.js");
+  ({ taskMutationsPending } = await import("../src/core/taskMutationFence.js"));
   ({ mountTaskPage } = await import("../src/core/trackerTaskPage.js"));
   await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: columns() });
   answer = {
@@ -201,26 +222,19 @@ describe("the watch switch", () => {
 
 describe("the read mark", () => {
   it("advances through the newest row when the entire timeline fits", async () => {
-    await mount();
+    await mountTimeline();
     await vi.waitFor(() => expect(listed("tasks.read_through")[0]?.[1]).toEqual({ task_id: "task-1", event_id: "tc-1" }));
   });
 
   it("is not sent at all on a bridge that cannot be asked", async () => {
     carries = false;
-    await mount();
+    await mountTimeline();
     expect(listed("tasks.read_through")).toHaveLength(0);
   });
 
   it("does not send a timeline fallback key as a read mark", async () => {
     answer.timeline = [...TIMELINE, comment({ id: undefined, body: "A legacy comment without an id." })];
-    page = mountTaskPage(host, {
-      projectId: "proj-1", deviceId: "dev-1", projectKey: PROJECT_KEY, taskId: "task-1",
-      callRpc: call,
-      catalog: () => ({ providers: [] }),
-      refreshCatalog: async () => ({ providers: [] }),
-      feed: () => ({ workspaces: [], items: [], projects: [] }),
-      navigate: vi.fn(),
-    });
+    await mountTimeline();
     await vi.waitFor(() => expect(host.textContent).toContain("A legacy comment without an id."));
     await vi.waitFor(() => expect(listed("tasks.read_through")).toHaveLength(1));
     expect(listed("tasks.read_through")[0][1].event_id).toBe("tc-1");
@@ -235,7 +249,7 @@ describe("the read mark", () => {
       comment({ id: "tc-01", created_at: "2026-09-21T10:02:00Z", author: { kind: "agent" } }),
     ];
     Object.defineProperty(host, "clientHeight", { value: 50, configurable: true });
-    await mount();
+    await mountTimeline();
     expect(listed("tasks.read_through")).toHaveLength(0);
     host.scrollTop += 24;
     host.dispatchEvent(new Event("scroll"));
@@ -245,19 +259,20 @@ describe("the read mark", () => {
   // The mark only moves forward, so the same point is never re-sent: a scroll
   // fires many times and a page that called on each would be a call a frame.
   it("is not re-sent for a point already marked", async () => {
-    await mount();
+    await mountTimeline();
+    expect(listed("tasks.read_through")).toHaveLength(1);
     await scrollToEnd();
     await scrollToEnd();
     expect(listed("tasks.read_through")).toHaveLength(1);
   });
 
   it("moves again when the timeline has grown and the reader reaches the end", async () => {
-    await mount();
+    await mountTimeline();
     answer = {
       task: answer.task,
       timeline: [...TIMELINE, comment({ id: "tc-2", created_at: "2026-09-21T10:05:00Z", body: "The last word." })],
     };
-    await pushed();
+    pushed();
     await vi.waitFor(() => expect(listed("tasks.read_through").at(-1)?.[1])
       .toEqual({ task_id: "task-1", event_id: "tc-2" }));
   });
@@ -267,7 +282,8 @@ describe("the read mark", () => {
   // re-sends on the next scroll.
   it("says nothing to anybody when it is refused", async () => {
     refuses = "tasks.read_through";
-    await mount();
+    await mountTimeline();
+    expect(listed("tasks.read_through")).toHaveLength(1);
     expect(notifyError).not.toHaveBeenCalled();
   });
 });

@@ -9,11 +9,11 @@ impl VerifierInner {
         token: &str,
         digest: TokenDigest,
         state: Arc<TokenState>,
+        lane: Lane,
     ) -> Verification {
-        let permit = tokio::time::timeout(NETWORK_DEADLINE, self.network.acquire())
+        let permit = tokio::time::timeout(NETWORK_DEADLINE, self.network.acquire(lane))
             .await
-            .map_err(|_| AuthError::Overloaded)?
-            .map_err(|_| AuthError::Unavailable)?;
+            .map_err(|_| AuthError::Overloaded)??;
         let started = Instant::now();
         let wall = SystemTime::now()
             .duration_since(UNIX_EPOCH)

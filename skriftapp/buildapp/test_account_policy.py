@@ -1,8 +1,10 @@
 """Exercise the operator boundary against a disposable SQLite database."""
 
 import asyncio
+from io import StringIO
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -36,9 +38,9 @@ def policy_db(tmp_path, monkeypatch):
     asyncio.run(engine.dispose())
 
 
-async def seed(maker, *, active=True, offline_device=False):
+async def seed(maker, *, active=True, offline_device=False, email=None):
     async with maker() as db:
-        user_id = await add_account(db, f"{uuid4()}@example.com")
+        user_id = await add_account(db, email or f"{uuid4()}@example.com")
         user = await db.get(User, user_id)
         user.is_active = active
         if offline_device:
@@ -130,6 +132,7 @@ def test_account_policy_dry_run_and_default_noop_do_not_persist(policy_db, capsy
     ("not-a-uuid", ("--type", "admin"), "dev"),
     (uuid4(), ("--type", "admin"), "prod"),
     (uuid4(), (), "dev"),
+    pytest.param(uuid4(), ("--type", "admin", "--authorize-prod"), "dev", id="dev-prod-authorization"),
 ])
 def test_account_policy_rejects_bad_cli_input_before_consulting_config(
     monkeypatch, user, options, env,
@@ -140,6 +143,19 @@ def test_account_policy_rejects_bad_cli_input_before_consulting_config(
     monkeypatch.setattr("skrift.config.get_settings", unexpected_config)
     with pytest.raises(SystemExit) as exit_info:
         run_set(user, *options, env=env)
+    assert exit_info.value.code == 2
+
+
+def test_account_lookup_refuses_dev_before_consulting_config(monkeypatch):
+    from buildapp.account_policy import main
+
+    def unexpected_config():
+        pytest.fail("dev lookup reached database configuration")
+
+    monkeypatch.setattr("skrift.config.get_settings", unexpected_config)
+    monkeypatch.setattr("sys.stdin", StringIO("fixture@example.com\n"))
+    with pytest.raises(SystemExit) as exit_info:
+        main(["lookup", "--env", "dev"])
     assert exit_info.value.code == 2
 
 
@@ -206,3 +222,152 @@ def test_account_policy_concurrent_independent_updates_are_both_kept(policy_db):
     assert audits[0].old_policy == values()
     assert audits[1].old_policy == audits[0].new_policy
     assert audits[1].new_policy == policy
+
+
+PROD_URL = "postgresql+asyncpg://build@build-postgres:5432/build"
+
+
+@pytest.fixture
+def prod_config(policy_db):
+    maker, config = policy_db
+    config.auth.redirect_base_url = "https://getbuild.ing"
+    config.db.url = PROD_URL
+    return maker, config
+
+
+@pytest.fixture
+def prod_policy_db(prod_config, monkeypatch):
+    maker, _ = prod_config
+
+    def local_engine(url):
+        assert url == PROD_URL
+        return engine_for(maker)
+
+    monkeypatch.setattr("buildapp.account_policy.prod_engine", local_engine)
+    verify = AsyncMock()
+    monkeypatch.setattr("buildapp.account_policy.verify_prod_connection", verify)
+    return maker, verify
+
+
+def prod_flags(user):
+    return ["--authorize-prod", "--confirm-user-id", str(user)]
+
+
+@pytest.mark.parametrize("refusal", ["missing_authorization", "missing_confirmation", "mismatch"])
+def test_prod_set_refuses_before_config(monkeypatch, refusal):
+    user = uuid4()
+    flags = {
+        "missing_authorization": ["--confirm-user-id", str(user)],
+        "missing_confirmation": ["--authorize-prod"],
+        "mismatch": prod_flags(uuid4()),
+    }
+
+    def unexpected_config():
+        pytest.fail("unconfirmed change reached database configuration")
+
+    monkeypatch.setattr("skrift.config.get_settings", unexpected_config)
+    with pytest.raises(SystemExit) as exit_info:
+        run_set(user, "--type", "admin", *flags[refusal], env="prod")
+    assert exit_info.value.code == 2
+
+
+def test_prod_set_previews_then_audits_one_change(prod_policy_db, capsys):
+    maker, verify = prod_policy_db
+    user = asyncio.run(seed(maker, offline_device=True))
+    args = [*prod_flags(user), "--type", "admin", "--tunnel-access", "on"]
+    assert run_set(user, *args, "--dry-run", env="prod") == 0
+    report = json.loads(capsys.readouterr().out)
+    assert (report["environment"], report["changed"], report["dry_run"]) == ("prod", True, True)
+    assert asyncio.run(snapshot(maker, user)) == (values(), [])
+    assert run_set(user, *args, env="prod") == 0
+    assert run_set(user, *args, env="prod") == 0
+    policy, audits = asyncio.run(snapshot(maker, user))
+    assert policy == values("admin", True, 1)
+    assert [(a.target_user_id, a.actor, a.old_policy, a.new_policy) for a in audits] == [
+        (user, ACTOR, values(), policy),
+    ]
+    assert verify.await_count == 3
+
+
+@pytest.mark.parametrize(("issuer", "url", "schema", "message"), [
+    ("https://dev.getbuild.ing", PROD_URL, None, "production issuer"),
+    ("https://getbuild.ing", "postgresql+asyncpg://build_dev@build-postgres:5432/build", None, "production database"),
+    ("https://getbuild.ing", "postgresql+asyncpg://build@localhost/build", None, "production database"),
+    ("https://getbuild.ing", PROD_URL + "?host=elsewhere.example", None, "production database"),
+    ("https://getbuild.ing", PROD_URL, "build_dev", "production database"),
+    ("https://getbuild.ing", "sqlite+aiosqlite:///:memory:", None, "production database"),
+])
+def test_prod_refuses_unexpected_config_without_opening_database(
+    prod_config, monkeypatch, capsys, issuer, url, schema, message,
+):
+    maker, config = prod_config
+    user = asyncio.run(seed(maker))
+    config.auth.redirect_base_url = issuer
+    config.db.url = url
+    config.db.db_schema = schema
+
+    def unexpected_engine(*args):
+        pytest.fail("unsafe configuration opened a database engine")
+
+    monkeypatch.setattr("buildapp.account_policy.prod_engine", unexpected_engine)
+    assert run_set(user, "--type", "admin", *prod_flags(user), env="prod") == 1
+    assert message in capsys.readouterr().err
+    assert asyncio.run(snapshot(maker, user)) == (values(), [])
+
+
+def test_prod_refuses_wrong_effective_database_before_accessing_policy(prod_policy_db, monkeypatch, capsys):
+    from buildapp.account_policy import PolicyChangeRefused
+
+    maker, verify = prod_policy_db
+    user = asyncio.run(seed(maker))
+    verify.side_effect = PolicyChangeRefused("requires production database identity")
+    check_account = AsyncMock(side_effect=AssertionError("unsafe connection accessed an account"))
+    monkeypatch.setattr("buildapp.account_policy.account_for_change", check_account)
+    assert run_set(user, "--type", "admin", *prod_flags(user), env="prod") == 1
+    assert "production database identity" in capsys.readouterr().err
+    verify.assert_awaited_once()
+    check_account.assert_not_awaited()
+    assert asyncio.run(snapshot(maker, user)) == (values(), [])
+
+
+@pytest.mark.parametrize("safe", [True, False, None])
+def test_verify_prod_connection_checks_effective_postgres_identity(safe):
+    from buildapp.account_policy import PolicyChangeRefused, verify_prod_connection
+
+    connection = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"), scalar=AsyncMock(return_value=safe))
+    if safe:
+        asyncio.run(verify_prod_connection(connection))
+    else:
+        with pytest.raises(PolicyChangeRefused, match="production database identity"):
+            asyncio.run(verify_prod_connection(connection))
+    connection.scalar.assert_awaited_once()
+    query = str(connection.scalar.await_args.args[0])
+    for term in ("session_user", "current_user", "current_database()", "current_schemas(false)", "public"):
+        assert term in query
+
+
+def test_prod_lookup_only_reports_exact_match_on_stdout(prod_policy_db, tmp_path, monkeypatch, capsys, caplog):
+    from buildapp.account_policy import main
+
+    maker, verify = prod_policy_db
+    email = "fixture@example.com"
+    user = asyncio.run(seed(maker, active=False, email=email))
+    existing_files = {file.name: file.read_bytes() for file in tmp_path.iterdir()}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin", StringIO(email + "\n"))
+    command = ["lookup", "--env", "prod"]
+    assert main(command) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {"environment": "prod", "user_id": str(user), "active": False}
+    assert email not in out.out
+    assert out.err == ""
+
+    monkeypatch.setattr("sys.stdin", StringIO(email.upper() + "\n"))
+    assert main(command) == 1
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert email.upper() not in out.err
+    assert email not in caplog.text and str(user) not in caplog.text
+    assert verify.await_count == 2
+    assert asyncio.run(snapshot(maker, user)) == (values(), [])
+    assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == existing_files

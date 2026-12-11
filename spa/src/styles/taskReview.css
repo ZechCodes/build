@@ -124,7 +124,9 @@
 .task-review-description { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
 .task-review-description > summary { cursor: pointer; color: var(--muted); }
 /* Shared task header, review controls, description, then the review columns. */
-.review-task-template .task-page-head { grid-column:1 / -1; grid-row:1; position:relative; top:auto; margin:0; padding:0; background:none; backdrop-filter:none; }
+.review-task-template .task-page-head { grid-column:1 / -1; grid-row:1; }
+.review-task-template .task-page-head:not([data-task-head-scroll]) { position:relative; top:auto; margin:0; background:none; backdrop-filter:none; }
+.review-task-template .task-page-head:not([data-task-head-scroll]) .task-head-content { padding:0; }
 .review-task-template .task-review-header { grid-row:2; }
 .review-task-template .task-review-description { grid-row:3; }
 .review-task-template .task-review-navigation, .review-task-template .task-review-centre, .review-task-template .task-review-comments { grid-row:4; }

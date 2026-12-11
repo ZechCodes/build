@@ -9,6 +9,7 @@ use crate::app::{
 use crate::delivery::StartFailure;
 use crate::harness::{AgentStatus, Turn, TurnChoiceSupport, TurnReceiptSupport};
 use crate::store::now_rfc3339;
+use crate::templates::without_trailing_user_ask_note;
 use crate::thread::SessionInstance;
 use crate::timing::FrameTimer;
 use serde_json::Value;
@@ -749,6 +750,8 @@ impl AppState {
         let Some(prompt) = self.project_surface_prompt(owner, agent_id) else {
             return cold.to_string();
         };
+        // The project role prompt already includes the workspace protocol's ask note.
+        let cold = without_trailing_user_ask_note(cold);
         self.closed_with_the_conversation(owner, agent_id, format!("{cold}\n\n{prompt}"))
     }
 

@@ -45,19 +45,11 @@ export function createTaskTimelineVisit() {
 export function taskReadingViewport(host) {
   const pane = host.getBoundingClientRect();
   const header = host.querySelector(".task-page-head")?.getBoundingClientRect();
-  const bar = host.querySelector("[data-task-comment-bar]");
+  const bar = host.querySelector("[data-task-comment-bar]")?.getBoundingClientRect();
   return {
     top: Math.max(pane.top + host.clientTop, header?.bottom ?? pane.top),
-    bottom: readingBottom(host, pane.bottom, bar),
+    bottom: bar?.height ? Math.min(pane.bottom, bar.top) : pane.bottom,
   };
-}
-
-function readingBottom(host, paneBottom, bar) {
-  if (!bar) return paneBottom;
-  const barBottom = host.ownerDocument.defaultView.innerHeight - (parseFloat(bar.style.bottom) || 0);
-  // Read the live height. The bar's reserved scroll clearance is updated on
-  // a later frame when a jump label or a draft changes its size.
-  return Math.min(paneBottom, barBottom) - bar.offsetHeight;
 }
 
 const entries = (host) => Array.from(host.querySelectorAll(".task-timeline > .task-entry[data-key]"));
@@ -120,12 +112,14 @@ export const clearTaskTimelineLanding = (host) => host.style.removeProperty(land
 export function taskTimelineLandingTop(host, element) {
   const padding = parseFloat(getComputedStyle(host).scrollPaddingTop) || 0;
   const shift = element.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientTop - padding;
-  const top = Math.max(0, Math.round(host.scrollTop + shift));
+  // Stay on the visible side of the header when layout leaves a fractional
+  // scroll offset and the browser rounds the scroll write to a whole pixel.
+  const top = Math.max(0, Math.floor(host.scrollTop + shift));
   // A short final comment still needs to be able to meet the reading area's
   // top. Extra padding only supplies the scroll range for that landing.
   const maximum = host.scrollHeight - host.clientHeight;
   if (top > maximum) {
-    // A landing can hide the jump button and shrink the floating bar. Reserve
+    // A landing can coincide with a change in the composer height. Reserve
     // enough range to survive that change in bottom clearance.
     const clearance = parseFloat(getComputedStyle(host).scrollPaddingBottom) || 0;
     host.style.setProperty(landingSpace, `${taskTimelineLandingSpace(host) + top - maximum + Math.ceil(clearance)}px`);

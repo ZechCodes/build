@@ -591,11 +591,61 @@
 /* Keep the task header with the reader as its timeline scrolls. */
 .task-page-head { position:sticky; z-index:4; top:calc(0px - var(--pane-top));
   margin:calc(0px - var(--pane-top)) calc(0px - var(--pane-gutter)) 0;
-  padding:var(--pane-top) var(--pane-gutter) 10px;
   background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
   -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur)); }
-.task-page-marks { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px; }
+.task-head-content { padding:var(--pane-top) var(--pane-gutter) 10px; }
+.task-head-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; margin-bottom:6px; }
+.task-page-marks { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+.task-head-row .task-page-marks { flex-wrap:nowrap; }
+.task-page-marks .task-when { overflow:hidden; text-overflow:ellipsis; }
+.task-head-short-title {
+  grid-row:1; grid-column:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  opacity:0; font-size:20px; font-weight:700; line-height:1.25; color:var(--ink);
+}
+[data-task-head-marks] { grid-row:1; grid-column:1; min-width:0; }
+.task-head-row .task-meta-actions { grid-row:1; grid-column:2; }
+.task-meta-actions .splitbtn-icon { display:flex; }
+.task-meta-actions .splitmenu {
+  top:calc(100% + 6px); bottom:auto; right:0; left:auto;
+  max-width:min(calc(100vw - 16px), 100cqw); max-height:calc(100cqh - 48px); overflow-wrap:anywhere;
+}
+.task-review-request[hidden] { display:none; }
+@media (max-width:640px) {
+  .task-meta-actions .task-review-request { display:none; }
+}
 .task-page-title { overflow-wrap:anywhere; }
+
+@property --task-head-open {
+  syntax:"<number>";
+  inherits:true;
+  initial-value:1;
+}
+/* The header's height and the space after it always add up to the expanded
+   height. Only the visible sticky surface moves over the timeline. */
+.task-page-head[data-task-head-scroll] {
+  --task-head-open:1;
+  --task-head-reserved:calc((var(--task-head-full) - var(--task-head-compact)) * (1 - var(--task-head-open)));
+  box-sizing:border-box;
+  height:calc(var(--task-head-full) - var(--task-head-reserved));
+  margin-bottom:var(--task-head-reserved);
+  transition:--task-head-open 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+.task-page-head[data-collapsed] { --task-head-open:0; }
+.task-page-head[data-task-head-instant] { transition:none; }
+.task-page-head[data-task-head-scroll] .task-head-content {
+  position:relative;
+  top:calc(var(--task-head-parent-height) * (var(--task-head-open) - 1));
+  pointer-events:none;
+}
+.task-page-head[data-task-head-scroll] :is([data-task-head-detail], .task-page-title) { opacity:var(--task-head-open); }
+.task-page-head[data-task-head-scroll] [data-task-head-marks] { opacity:max(0, calc(2 * var(--task-head-open) - 1)); }
+.task-page-head[data-collapsed] [data-task-status-menu] .splitmenu { visibility:hidden; }
+.task-page-head:not([data-collapsed]) :is([data-task-head-detail], .task-page-title, .task-meta-actions),
+.task-page-head[data-collapsed] .task-meta-actions { pointer-events:auto; }
+.task-page-head[data-task-head-scroll] .task-head-short-title { opacity:max(0, calc(1 - 2 * var(--task-head-open))); }
+@media (prefers-reduced-motion:reduce) {
+  .task-page-head[data-task-head-scroll] { transition:none; }
+}
 
 .task-meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
 .task-meta-labels { display:contents; }
@@ -649,8 +699,7 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-body-error { margin:8px 0 0; color:var(--red); font-size:12px; }
 
 .task-timeline { list-style:none; margin:0 0 18px; padding:0; display:flex; flex-direction:column; gap:10px; }
-.task-timeline .task-unread-line { height:7px; margin:0 0 -10px; }
-.task-timeline .task-unread-line span { font-size:11px; line-height:7px; }
+.task-timeline .task-unread-line span { font-size:11px; }
 .task-entry { display:flex; align-items:flex-start; }
 .task-comment-indented { border-inline-start:2px solid var(--line3); padding-inline-start:8px; }
 .task-avatar {
@@ -746,20 +795,20 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-assignee .task-avatar .rail-harness-icon,
 .task-assignee .task-avatar .rail-harness-icon svg { width:14px; height:14px; }
 
-.task-comment-bar {
+.task-comment-dock {
   position:fixed; left:var(--pane-gutter); bottom:0; width:calc(100% - 2 * var(--pane-gutter));
-  z-index:21; box-sizing:border-box; overflow-anchor:none; transition-property:none;
-  background:var(--bg); border:1px solid var(--line); border-bottom:0; border-radius:12px 12px 0 0;
-  padding:3px 5px max(4px, env(safe-area-inset-bottom, 0px));
+  z-index:21; overflow-anchor:none; transition-property:none;
+}
+.task-comment-dock > .new-messages-dock {
+  position:absolute; inset-inline:0; bottom:calc(100% + 8px); justify-content:flex-end;
+}
+.task-comment-bar {
+  box-sizing:border-box;
+  padding-bottom:max(4px, env(safe-area-inset-bottom, 0px));
 }
 .task-comment-bar-actions { display:flex; justify-content:flex-end; align-items:center; gap:6px; transition-property:none; }
-.task-comment-bar-actions:has(.new-messages-dock:not([hidden]), [data-task-comment-review]:not([hidden])) { margin-bottom:2px; }
-.task-comment-bar .new-messages-dock {
-  position:static; height:auto; justify-content:flex-end; align-items:center; gap:4px;
-}
-.task-comment-bar :is(.new-messages-pill, .timeline-edge-pill, [data-task-comment-review] .btn) {
-  transform:none; box-shadow:none; padding:1px 6px; font-size:11px; line-height:16px;
-}
+.task-comment-bar-actions:has([data-task-comment-review]:not([hidden])) { margin-bottom:1px; }
+[data-task-comment-review] .btn { padding:1px 6px; font-size:11px; line-height:16px; }
 [data-task-comment-review]:not([hidden]) { display:flex; gap:3px; align-items:center; }
 .task-comment-review-menu { display:flex; }
 .task-comment-review-menu .caret {
@@ -776,16 +825,26 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-composer > [role="status"] { margin:0; }
 .task-composer > [data-comment-recovery]:empty { display:none; }
 .task-composer > [data-comment-recovery] { max-height:20dvh; overflow:auto; }
-.task-comment-box { display:flex; align-items:flex-end; gap:4px; --composer-field-padding:4px 7px; }
-.task-composer .task-comment-box textarea {
-  flex:1; min-width:0; min-height:calc(1lh + 10px);
-  max-height:calc(.4 * var(--task-comment-viewport-height, 100dvh)); resize:none;
+/* Keep the controls in the bottom right and grow a row underneath the same
+   editor as soon as it contains text. Focus and empty attachment drafts keep
+   the compact layout, and the textarea never leaves the grid. */
+.composer.composer-inline {
+  --composer-toolbar-height:calc(var(--composer-control-size) + var(--composer-toolbar-pad-top) + var(--composer-toolbar-pad-bottom));
+  display:grid; grid-template-columns:minmax(0, 1fr) auto; grid-template-rows:auto 0px;
+  transition:border-color var(--motion-fast), box-shadow var(--motion-fast), grid-template-rows var(--motion-base) var(--ease-out);
 }
-.task-composer .task-comment-box textarea:is(:focus, :not(:placeholder-shown)) { min-height:calc(2lh + 10px); }
-.task-comment-box .composer-attach { width:auto; height:auto; }
-.task-comment-box .composer-attach .splitmenu { right:0; left:auto; }
-.task-comment-box .btn { flex:none; white-space:nowrap; }
-.task-comment-box button[type="submit"] { padding:4px 8px; font-size:13px; }
+.composer.composer-inline > textarea {
+  grid-area:1 / 1; min-height:var(--composer-toolbar-height);
+  max-height:calc(.4 * var(--task-comment-viewport-height, 100dvh)); overflow-y:auto;
+}
+.composer-inline > .composer-bar { grid-area:1 / 2 / 3 / 3; align-self:end; }
+.composer-inline:has(> textarea:not(:placeholder-shown)) { grid-template-rows:auto var(--composer-toolbar-height); }
+.composer-inline > textarea:not(:placeholder-shown) { grid-column-end:3; }
+.composer-inline .composer-attach { height:auto; }
+.composer-inline .composer-attach .splitmenu { right:0; left:auto; }
+@media (prefers-reduced-motion:reduce) {
+  .composer.composer-inline { transition:none; }
+}
 .task-composer .composer-tray:not([hidden]) {
   display:flex; flex-wrap:wrap; gap:6px; max-height:20dvh; overflow-y:auto;
 }

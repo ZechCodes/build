@@ -124,8 +124,8 @@ describe("taskPageParts with sub-tasks", () => {
       links: [{ kind: "workspace", label: "Review workspace",
         route: { name: "workspace", ...place, workspaceId: "w1" } }],
     };
-    expect(host(head(taskPageParts(child("t", 1), context))).querySelector("[data-task-head-work]").textContent)
-      .toContain("Request a review from @Review workspace");
+    expect(host(head(taskPageParts(child("t", 1), context))).querySelector("[data-task-request-review]").getAttribute("aria-label"))
+      .toBe("Request review from @Review workspace");
   });
 });
 

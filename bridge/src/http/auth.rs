@@ -4,27 +4,47 @@
 //! SHA-256 digests and verified evidence; domain handlers receive neither.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use tokio::sync::{watch, Notify, Semaphore};
+use tokio::sync::{watch, Notify, OwnedSemaphorePermit};
 use tokio::time::Instant;
 
 use super::discovery::DeviceProofSigner;
+use crate::execution::session::AuthorizationLease;
 
+#[path = "auth/admission.rs"]
+mod admission;
 #[path = "auth/cache.rs"]
 mod cache;
 #[path = "auth/client.rs"]
 mod client;
+#[path = "auth/established.rs"]
+mod established;
 #[path = "auth/grant.rs"]
 mod grant;
 
+use admission::{
+    AdmissionLimit, AdmissionPermit, Lane, UnknownSources, UNKNOWN_NETWORK_LIMIT,
+    UNKNOWN_QUEUE_LIMIT,
+};
 #[cfg(test)]
 use client::hex_digest;
 use client::{token_digest, validate_destination};
+use established::EstablishedBearers;
 use grant::{Evidence, TokenState};
 pub use grant::{HttpGrantBinding, VerifiedHttpGrant};
+
+pub(super) type OpeningRenewalPermit = Arc<OwnedSemaphorePermit>;
+
+pub(super) enum VerificationMode {
+    Cached,
+    Fresh,
+    GrantRefresh,
+    OpeningRenewal(OpeningRenewalPermit),
+}
 
 const CACHE_LIMIT: usize = 1024;
 const NETWORK_LIMIT: usize = 8;
@@ -53,6 +73,7 @@ impl Freshness {
 type TokenDigest = [u8; 32];
 type Verification = Result<Arc<Evidence>, AuthError>;
 type Pending = watch::Receiver<Option<Verification>>;
+type FindOpening = dyn Fn(&HttpGrantBinding) -> Option<AuthorizationLease> + Send + Sync;
 
 /// Deliberately contains no upstream error, URL, response body or credential.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -128,21 +149,25 @@ struct VerifierInner {
     signer: Arc<dyn AssertionSigner>,
     client: reqwest::Client,
     cache: Mutex<HashMap<TokenDigest, CacheEntry>>,
-    network: Arc<Semaphore>,
-    waiters: Arc<Semaphore>,
-    jobs: Arc<Semaphore>,
+    established: Mutex<EstablishedBearers>,
+    find_opening: OnceLock<Box<FindOpening>>,
+    network: AdmissionLimit,
+    waiters: AdmissionLimit,
+    jobs: AdmissionLimit,
+    unknown_sources: Mutex<UnknownSources>,
     freshness: Freshness,
 }
 
 struct CacheEntry {
     state: Arc<TokenState>,
     evidence: Option<Arc<Evidence>>,
+    expected_binding: Option<HttpGrantBinding>,
     pending: Option<Pending>,
 }
 
 enum Prepared {
     Ready(Arc<Evidence>),
-    Pending(Pending, tokio::sync::OwnedSemaphorePermit),
+    Pending(Pending, AdmissionPermit),
 }
 
 impl HttpAuthVerifier {
@@ -168,9 +193,12 @@ impl HttpAuthVerifier {
                 signer,
                 client,
                 cache: Mutex::new(HashMap::new()),
-                network: Arc::new(Semaphore::new(NETWORK_LIMIT)),
-                waiters: Arc::new(Semaphore::new(WAITER_LIMIT)),
-                jobs: Arc::new(Semaphore::new(WAITER_LIMIT)),
+                established: Mutex::default(),
+                find_opening: OnceLock::new(),
+                network: AdmissionLimit::new(NETWORK_LIMIT, UNKNOWN_NETWORK_LIMIT),
+                waiters: AdmissionLimit::new(WAITER_LIMIT, UNKNOWN_QUEUE_LIMIT),
+                jobs: AdmissionLimit::new(WAITER_LIMIT, UNKNOWN_QUEUE_LIMIT),
+                unknown_sources: Mutex::default(),
                 freshness: Freshness::PRODUCTION,
             }),
         }
@@ -180,17 +208,59 @@ impl HttpAuthVerifier {
     /// or its configured endpoint is replaced. This verifier cannot be reopened.
     pub fn close(&self) {
         self.inner.closed.store(true, Ordering::Release);
+        if let Ok(mut established) = self.inner.established.lock() {
+            *established = EstablishedBearers::default();
+        }
         self.inner.authority_changed.notify_waiters();
     }
 
+    pub(super) fn find_live_openings(
+        &self,
+        find: impl Fn(&HttpGrantBinding) -> Option<AuthorizationLease> + Send + Sync + 'static,
+    ) {
+        let _ = self.inner.find_opening.set(Box::new(find));
+    }
+
+    pub(super) fn remember_opening(
+        &self,
+        opening: AuthorizationLease,
+        matches_binding: impl Fn(&HttpGrantBinding) -> bool,
+    ) {
+        let Ok(cache) = self.inner.cache.lock() else {
+            return;
+        };
+        let Ok(mut established) = self.inner.established.lock() else {
+            return;
+        };
+        if self.inner.closed.load(Ordering::Acquire) || !opening.is_valid() {
+            return;
+        }
+        let now = Instant::now();
+        for evidence in cache.values().filter_map(|entry| entry.evidence.as_ref()) {
+            if evidence.deadline > now && matches_binding(&evidence.binding) {
+                established.remember(evidence, opening.clone());
+            }
+        }
+    }
+
     pub async fn verify(&self, token: &str) -> Result<VerifiedHttpGrant, AuthError> {
-        VerifiedHttpGrant::mint(self.evidence(token, false).await?)
+        self.verify_from(token, None, VerificationMode::Cached)
+            .await
     }
 
     /// Verifies afresh with hosted, never from cached evidence: how a live
     /// opening renews. A hosted refusal revokes every grant from this token.
     pub async fn revalidate(&self, token: &str) -> Result<VerifiedHttpGrant, AuthError> {
-        VerifiedHttpGrant::mint(self.evidence(token, true).await?)
+        self.verify_from(token, None, VerificationMode::Fresh).await
+    }
+
+    pub(super) async fn verify_from(
+        &self,
+        token: &str,
+        source: Option<IpAddr>,
+        mode: VerificationMode,
+    ) -> Result<VerifiedHttpGrant, AuthError> {
+        VerifiedHttpGrant::mint(self.evidence(token, source, mode).await?)
     }
 
     /// Proactively call at `refresh_at()`, including with a rotated family token.
@@ -211,7 +281,9 @@ impl HttpAuthVerifier {
                 return Err(AuthError::BindingMismatch);
             }
         }
-        let evidence = self.evidence(token, true).await?;
+        let evidence = self
+            .evidence(token, None, VerificationMode::GrantRefresh)
+            .await?;
         if evidence.binding != grant.binding {
             grant.close();
             return Err(AuthError::BindingMismatch);

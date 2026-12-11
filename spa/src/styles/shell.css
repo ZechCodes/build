@@ -1353,18 +1353,9 @@ body .toolbar button.tb-switch:active:not(:disabled, [aria-disabled="true"]) { b
    overgrow — the text, the tray, the context — scroll themselves below. */
 .rail-composer .thread-composer { flex:1 1 auto; min-height:0; margin-left:0; display:flex; flex-direction:column; }
 .rail-footer .chat-recovery { flex:0 1 auto; min-height:0; max-height:80px; overflow-y:auto; }
-.rail-composer .composer { flex:1 1 auto; min-height:0; display:flex; flex-direction:column;
-  border:1px solid var(--line); border-radius:12px; background:transparent; }
-.rail-composer .composer::before { content:""; position:absolute; z-index:0; inset:0; border-radius:inherit;
-  background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
-  -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur)); pointer-events:none; }
-.rail-composer .composer > :not(.composer-dropmask) { position:relative; z-index:1; }
-.rail-composer .composer > .composer-dropmask { position:absolute; inset:0; z-index:2; }
-.rail-composer .composer:focus-within { border-color:var(--accent);
-  box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.rail-composer .composer { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
 .rail-composer .composer textarea { flex:1 1 auto; min-height:36px; max-height:40vh; overflow-y:auto; }
-.rail-composer .composer-bar { flex:none; padding:2px 5px 5px; }
-.rail-composer .composer-send,.rail-composer .composer-attach .caret { width:30px; height:30px; }
+.rail-composer .composer-bar { flex:none; }
 /* The context gauge ticks as the agent works, so it lives in the footer, out of
    the box being typed in, and reads out over the room the bar keeps for it
    beside the paperclip. The room is as wide as the widest total and the

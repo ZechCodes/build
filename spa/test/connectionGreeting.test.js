@@ -483,11 +483,10 @@ describe("a reconnect's greeting resolving the posts the last session stranded",
     expect(adoptDeviceSession(reconnected)).toBe(context);
 
     await greetLiveBridge(context);
-    await Promise.resolve(); // the resolution is not awaited by the greeting
-    await Promise.resolve();
-
-    expect(asked).toContain("thread.operation");
-    expect(controller.recoveries()).toEqual([]);
+    await vi.waitFor(() => {
+      expect(asked).toContain("thread.operation");
+      expect(controller.recoveries()).toEqual([]);
+    });
   });
 
   it("releases the attachment fetches the dead path ate, and records that it did", async () => {

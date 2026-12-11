@@ -29,7 +29,24 @@ pub mod terminal_upgrade;
 
 use terminal_upgrade::{wait_for_stop, TerminalUpgrade};
 
+#[cfg(any(
+    test,
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+mod client_source;
 mod write_progress;
+
+#[cfg(any(
+    test,
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+pub(super) use client_source::with_connector_sources;
 
 pub(in crate::http) use write_progress::TcpWriteProgress;
 

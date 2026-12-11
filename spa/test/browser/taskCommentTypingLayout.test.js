@@ -29,6 +29,23 @@ const longTask = () => {
   return { task, timeline };
 };
 
+const composerLayout = (field) => field.evaluate((node) => {
+  const panel = node.closest(".composer");
+  const attach = panel.querySelector(".composer-attach .caret");
+  const send = panel.querySelector('button[type="submit"]');
+  const bounds = node.getBoundingClientRect();
+  const clip = attach.getBoundingClientRect();
+  const button = send.getBoundingClientRect();
+  const frame = panel.getBoundingClientRect();
+  return {
+    height: frame.height,
+    inline: bounds.right <= clip.left && bounds.top <= clip.top && bounds.bottom >= clip.bottom
+      && Math.abs(clip.top - button.top) < 1,
+    stacked: bounds.bottom <= clip.top && frame.right - bounds.right <= 1
+      && Math.abs(clip.top - button.top) < 1,
+  };
+});
+
 const scrollerTops = (page) => page.evaluate(() => ({
   pane: document.querySelector("#task-pane").scrollTop,
   document: document.scrollingElement.scrollTop,
@@ -51,6 +68,7 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
           // The bridge answers only for the screenshots' bytes; the page itself
           // paints from the cache alone.
           callRpc: async (method) => {
+            if (method === "tasks.attach") return new Promise((resolve) => { window.__finishAttachment = resolve; });
             if (method !== "tasks.attachment") return new Promise(() => {});
             const canvas = new OffscreenCanvas(390, 700);
             const context = canvas.getContext("2d");
@@ -65,6 +83,9 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
 
       const field = page.locator("#task-comment");
       await field.waitFor();
+      const empty = await composerLayout(field);
+      expect(empty.inline).toBe(true);
+      expect(empty.stacked).toBe(false);
       // Every screenshot has its bytes and its height before the scroll is read.
       await page.waitForFunction(() => {
         const shots = [...document.querySelectorAll("img.thread-attachment-image")];
@@ -78,7 +99,20 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       await field.focus();
       // The scroll above announces itself a frame later; let it, before listening.
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await composerLayout(field)).toEqual(empty);
       const node = await field.elementHandle();
+      const controls = await field.evaluateHandle((element) => {
+        const form = element.form;
+        const attach = form.querySelector(".composer-attach .caret");
+        const send = form.querySelector('button[type="submit"]');
+        const tray = form.querySelector(".composer-tray");
+        const panel = element.closest(".composer");
+        const transitions = [];
+        panel.addEventListener("transitionrun", (event) => {
+          if (event.target === panel && event.propertyName === "grid-template-rows") transitions.push(event.propertyName);
+        });
+        return { form, attach, send, tray, transitions };
+      });
       // A jump the page later scrolls back from is still a jump: every scroll
       // event while typing is recorded, not just where the pane settles.
       await page.evaluate(() => {
@@ -99,6 +133,10 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
         expect(await node.evaluate((element) => element.isConnected && document.activeElement === element)).toBe(true);
       }
       expect(await node.evaluate((element) => [element.value, element.selectionStart])).toEqual(["abc", 3]);
+      const typed = await composerLayout(field);
+      expect(typed.stacked).toBe(true);
+      expect(typed.height).toBeGreaterThan(empty.height);
+      expect(await controls.evaluate(({ transitions }) => transitions.length)).toBe(1);
       await captureLayout(page, `task-comment-typing-${label}-2-typed.png`);
 
       // An agent comments while the reader is mid-sentence. The row lands
@@ -119,6 +157,36 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       await captureLayout(page, `task-comment-typing-${label}-3-pushed.png`);
       expect(await node.evaluate((element) => [element.isConnected, document.activeElement === element,
         element.value, element.selectionStart])).toEqual([true, true, "abc", 3]);
+      await field.fill("");
+      await expect.poll(() => composerLayout(field)).toEqual(empty);
+      expect(await controls.evaluate(({ transitions }) => transitions.length)).toBe(2);
+
+      // Start an upload while inline. Composition moves the same live editor
+      // above the same controls while the upload is still waiting on a reply.
+      await page.locator(".task-composer input[type=file]").setInputFiles({
+        name: "pending.txt", mimeType: "text/plain", buffer: Buffer.from("an attachment"),
+      });
+      const chip = page.locator(".composer-chip.uploading");
+      await chip.waitFor();
+      const pending = await chip.elementHandle();
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await field.focus();
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+      expect((await composerLayout(field)).stacked).toBe(true);
+      expect(await controls.evaluate(({ form, attach, send, tray, transitions }) =>
+        form.querySelector(".composer-attach .caret") === attach && form.querySelector('button[type="submit"]') === send
+        && form.querySelector(".composer-tray") === tray && transitions.length === 2)).toBe(true);
+      expect(await pending.evaluate((element) => element.isConnected)).toBe(true);
+      expect(await node.evaluate((element) => [element.isConnected, document.activeElement === element, element.value])).toEqual([true, true, "に"]);
+      await cdp.send("Input.imeSetComposition", { text: "日本", selectionStart: 2, selectionEnd: 2 });
+      await cdp.send("Input.insertText", { text: "日本" });
+      expect(await node.evaluate((element) => [element.value, element.selectionStart])).toEqual(["日本", 2]);
+      await page.waitForFunction(() => window.__finishAttachment);
+      await page.evaluate(() => window.__finishAttachment({
+        name: "pending.txt", path: "/store/pending.txt", mime: "text/plain", size: 13,
+      }));
+      await page.locator(".composer-chip.ready").waitFor();
       expect(errors).toEqual([]);
       await page.evaluate(() => window.__typingPage.dispose());
     }, { width, height, plugins: [deviceShim] });

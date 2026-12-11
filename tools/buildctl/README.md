@@ -41,10 +41,11 @@ not implemented yet and unsupported platforms refuse bridge management.
 state/log/binary paths, API/web/relay origins, deployment branch and workflow,
 repository and its default branch, minimum supported bridge commit, and mutation policy. No environment
 is implicit, even for reads. The cutover command below names both environments
-with `--from prod --to dev` instead of `--env`. Both dev and prod are seeded; prod permits only
-status and bridge logs. Prod bridge rolls and prod deployments still need
-Zech's authorization and keep their existing path outside this CLI. No CLI flag
-can override that restriction. Registry loading rejects a mutable environment
+with `--from prod --to dev` instead of `--env`. Both dev and prod are seeded.
+Production management includes status, bridge logs and the operator-only
+[account policy commands](#hosted-account-policy). Prod bridge rolls and prod
+deployments still require Zech's authorization and use their existing paths
+outside this CLI. Registry loading rejects a mutable environment
 whose deployment branch is `main` or the registered repository `default_branch`
 (default `main`). Keep that metadata in sync when the repository default changes;
 the guard also runs before mutation so `app deploy` cannot target either branch.
@@ -144,8 +145,10 @@ allowed_origins = ["https://dev.getbuild.ing"] # optional, 1..16 exact HTTPS ori
 `bind`, `origin`, `tls_cert` and `tls_key` are required; unknown keys are refused.
 Bind must be an explicit IPv4 address or bracketed IPv6 address and a nonzero
 port. Origins must use HTTPS with no path (including a trailing slash), query,
-fragment, credentials, wildcard or port 0. The same origin rules apply to the
-optional allowlist, passed as comma-separated `BRIDGE_HTTP_ALLOWED_ORIGINS`.
+fragment, credentials, wildcard or port 0. The optional allowlist accepts one
+trailing slash per entry and is passed as comma-separated
+`BRIDGE_HTTP_ALLOWED_ORIGINS`. The bridge canonicalizes allowlist entries by
+normalizing case, removing the default HTTPS port and removing the trailing slash.
 Origins and allowlist entries must be ASCII-only; Unicode and `xn--` punycode
 labels are refused. DNS names have at most 253 characters, with 1..63-character
 labels that start and end alphanumeric and contain only alphanumerics or hyphens. Trailing dots
@@ -379,6 +382,24 @@ while a deployment is pending, failed, or superseded; status reports both rather
 than asserting they are the same revision. Endpoint and workflow failures are
 reported independently, preserving whichever status is available. The combined
 status command includes both local bridge and hosted status.
+
+## Hosted account policy
+
+`account set` changes account type, tunnel access, or both. It returns the old
+and new policy and writes an audit row for each committed change. `--dry-run`
+returns the proposed policy without writing it. Dev uses an explicit `--context`
+or `DEV_CONTEXT` and the `build-dev` namespace.
+
+A Zech-authorized production operator runs `account lookup` and `account set`
+with `--env prod --context do-nyc1-production-hosting`, which targets `8ly`.
+`lookup` reads one exact email from stdin and returns its UUID and active state
+on stdout. Keep both in a private operator terminal. `set` requires
+`--authorize-prod` and a `--confirm-user-id` equal to `--user-id`, including in
+dry runs. The flag asserts authorization the operator already has. Kubernetes
+credentials must permit exec on the app deployment and, for `set`, an identity
+lookup for the audit record. The pod verifies the issuer and database identity
+before accessing account rows. Follow the [production rollout runbook](../../deploy/README.md#production-hosted-tunnels)
+for the commands and rollback procedure.
 
 ## Offline gates
 

@@ -73,7 +73,9 @@ function threadItem(effect, frame, record, deliveryStatus) {
   return value;
 }
 
-function threadMessage(effect, frame, record, deliveryStatus = "sent") {
+const threadDeliveryStatus = (effect) => effect?.message?.delivery_status || effect?.delivery_status || "queued";
+
+function threadMessage(effect, frame, record, deliveryStatus = threadDeliveryStatus(effect)) {
   const identity = threadIdentity(record);
   if (!identity.entityId || !(identity.conversationId || identity.agentId)) return [];
   const value = threadItem(effect, frame, record, deliveryStatus);
@@ -107,7 +109,7 @@ function recognizedEffects(frame, record) {
 /** Persist an optional local message layer before transport. Complete task or
  * conversation records are never replaced by an editor's draft. */
 export async function normalizeIntentEffects(record) {
-  const overlay = methodOf(record) === "thread.post" ? threadMessage(null, {}, record, "queued") : [];
+  const overlay = methodOf(record) === "thread.post" ? threadMessage(null, {}, record, "sending") : [];
   return { overlay, reservedIds: record.reservedIds || {} };
 }
 

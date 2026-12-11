@@ -185,11 +185,12 @@ fn delivery_receipt(operation_id: &str) -> OperationReceipt {
 fn attaching_an_operation_rebuilds_one_scoped_cold_protocol() {
     let mut queue = DeliveryQueue::default();
     let mut pending = turn("owner", "agent", true, false);
+    let warm = format!("do planned work\n\n{}", crate::templates::USER_ASK_NOTE);
     pending.say = Some(TurnText {
         attachments: Default::default(),
         kind: None,
-        cold: crate::orchestrator::conversation_prompt("do planned work"),
-        warm: "do planned work".into(),
+        cold: crate::orchestrator::conversation_prompt(&warm),
+        warm,
     });
     queue.enqueue(pending);
 
@@ -199,6 +200,10 @@ fn attaching_an_operation_rebuilds_one_scoped_cold_protocol() {
 
     let said = queue.queued_last().unwrap().said();
     assert_eq!(said.cold.matches("Build conversation protocol:").count(), 1);
+    assert_eq!(
+        said.cold.matches(crate::templates::USER_ASK_NOTE).count(),
+        1
+    );
     assert!(said.cold.contains("do planned work"), "{}", said.cold);
     assert!(
         said.cold.contains("reviewer operation `operation-7`"),

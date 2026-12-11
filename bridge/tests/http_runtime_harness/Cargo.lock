@@ -366,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "build-bridge"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "aes-gcm",
  "arc-swap",
@@ -391,9 +391,9 @@ dependencies = [
  "log",
  "notify",
  "p256",
- "rcgen 0.13.2",
  "percent-encoding",
  "portable-pty",
+ "rcgen 0.13.2",
  "reqwest",
  "rtc",
  "rusqlite",

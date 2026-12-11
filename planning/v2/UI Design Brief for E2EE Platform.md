@@ -163,25 +163,33 @@ a fully read timeline. A link to a specific comment or review location takes
 precedence. The New divider stays at the visit's original unread boundary.
 The read mark advances through entries that the reader has brought into view.
 
-The floating bar shows Jump to unread with a count when unread comments are
-below the reading area. Otherwise it offers Jump to bottom until the reader
-reaches the end. Review tasks open Changes on phones. When the reader switches
-to Comments, the timeline uses the visit’s opening position.
+The jump button floats just above the comment composer. It shows Jump to unread
+with a count when unread comments are below the reading area and Jump to bottom
+when the reader has more history below. Review tasks open Changes on phones.
+When the reader switches to Comments, the timeline uses the visit’s opening
+position.
 
-The comment bar stays at the bottom of the reading column and lifts above the
-phone keyboard. Its single-line input grows with the draft and scrolls internally
-past 40% of the visible viewport. Attachments, send and timeline jump controls
-stay in the bar. When the review header offers verdicts, the bar mirrors its
-Approve action and puts the other verdicts in an upward-opening menu on phones.
+The task composer uses the chat input surface. It stays at the bottom of the
+reading column and lifts above the phone keyboard. An empty field sits inline
+with Attach and Comment. When the reader enters text, the field expands above
+the controls and scrolls internally past 40% of the visible viewport. When the
+review header offers verdicts, the bar mirrors its Approve action and puts the
+other verdicts in an upward-opening menu on phones.
 
 #### Task header and info
 
-A wrapping row directly below the title shows status, priority when set,
-one chip per label, and the assignee with a harness or user icon. It ends with
-the watch control and the more-actions menu. The status chip opens its menu
-and the assignee chip opens the picker. The priority and label chips open
-Task info at their fields. The more-actions menu offers Edit body, Task info,
-Copy link, and Close task or Reopen task.
+The full header places the issue number and status on the same row as Watch
+and More task actions. When a review can be requested, Request review sits
+with those actions and moves into More task actions on phones. Priority, labels
+and the assignee keep their controls in the expanded header. Status opens its
+menu, the assignee opens the picker, and priority and labels open Task info.
+More task actions also offers Edit body, Task info, Copy link, and Close task
+or Reopen task.
+
+Scrolling down past the header leaves the title and actions on one row. A
+short upward scroll restores the full header over the timeline, keeping the
+reader’s place. Opening at a comment deep in the timeline starts with the
+compact header.
 
 When the task has prerequisites, dependents, a workspace or a conversation,
 the header adds a line for those links. It shows up to three prerequisite

@@ -14,18 +14,23 @@
 
 import {
   acknowledgeProvisionalMessage,
+  claimPendingPost,
+  prunePendingPostOwner,
   threadCacheAddress,
   withdrawProvisionalMessage,
+  writeProvisionalMessage,
 } from "./conversationCache.js";
-import { replyOrNothing } from "./session.js";
 import { MUTATION_THREAD_PAGE } from "./thread.js";
+import { isTransientTransportError } from "./transientRead.js";
 
-/** What the panel says about a message the post has answered for: the daemon's
- *  own word where it gave one, else "on its way" from a bridge that tracks
- *  delivery and "sent" from one that does not. */
-const provisionalDeliveryStatus = (submission, posted) => {
-  if (posted?.operation_status === "uncertain") return "uncertain";
-  return submission.threadPostOperations ? "queued" : "sent";
+/** The bridge can confirm acceptance or delivery in the receipt. The
+ * canonical cached message continues tracking later delivery evidence. */
+const provisionalDeliveryStatus = (posted) => {
+  const status = posted.operation_status || posted.status;
+  if (status === "uncertain") return "uncertain";
+  if (posted.operation_error) return "failed";
+  if (status === "delivered") return "sent";
+  return "queued";
 };
 
 /** The agent that does not exist yet has no record to write to: its first
@@ -40,7 +45,7 @@ export const provisionalMessageEntry = (messageKey, message, operationId) => ({
     body: message.body || "",
     attachments: message.attachments || [],
     created_at: new Date().toISOString(),
-    delivery_status: "queued",
+    delivery_status: "sending",
   },
 });
 
@@ -56,13 +61,19 @@ export const creationMessageHasArrived = (entry, provisional) => {
 
 /** That drawn-over message, under the sequence the post was written at — or
  *  gone, where no receipt said one. */
-export const rekeyPostedMessage = (handle, messageKey, provisional, posted, submission) => {
+export const rekeyPostedMessage = (handle, messageKey, provisional, posted) => {
+  if (posted?.localStatus) {
+    handle.rekey(messageKey, messageKey, {
+      ...provisional, data: { ...provisional.data, delivery_status: posted.localStatus },
+    });
+    return;
+  }
   const sequence = (posted && posted.posted_sequence) ?? null;
   if (sequence === null && posted?.phase === "ack") return;
   if (sequence === null) handle.drop(messageKey);
   else handle.rekey(messageKey, String(sequence), {
     ...provisional,
-    data: { ...provisional.data, sequence, delivery_status: provisionalDeliveryStatus(submission, posted) },
+    data: { ...provisional.data, sequence, delivery_status: provisionalDeliveryStatus(posted) },
   });
 };
 
@@ -70,43 +81,116 @@ export const rekeyPostedMessage = (handle, messageKey, provisional, posted, subm
  *  no conversation yet — the first message on a work item is the one that
  *  makes it. */
 export const conversationRecordAddress = (cacheScope, address) => {
-  const scoped = address?.entityId ? cacheScope?.address({ entityId: address.entityId }) : null;
+  const scoped = address?.entityId ? cacheScope?.address?.({ entityId: address.entityId }) : null;
   if (!scoped) return null;
   return threadCacheAddress({ ...scoped, agentId: address.agentId, conversationId: address.conversationId, threadId: address.threadId });
 };
+
+export function stageSubmission(address, submission) {
+  const { message, operationId, choiceRevision } = submission;
+  const saved = writeProvisionalMessage(address, operationId, message, {
+    message, choiceRevision, address: submission.address, attempted: false,
+  });
+  // Attach a rejection handler while the older post still owns transport.
+  void saved.catch(() => {});
+  const claim = async () => {
+    if (!await saved) throw new Error("Could not save the pending message");
+    const claimed = await claimPendingPost(address, operationId);
+    if (!claimed) return null;
+    return { ...submission, cachedPost: true, message: claimed.message, originalDraft: { ...submission.originalDraft, body: claimed.message.body } };
+  };
+  return { persisted: saved, claim };
+}
 
 /** The post was taken: the message the reader is looking at gets the sequence
  *  it was written at, so the item that arrives carrying it replaces the
  *  stand-in rather than joining it. No receipt at all means nothing was
  *  written, and the stand-in goes. */
-export const settleProvisional = (address, submission, posted) => {
+export const settleProvisional = async (address, submission, posted) => {
+  if (posted?.localStatus) return acknowledgeProvisionalMessage(address, submission.operationId, null, posted.localStatus, posted);
   const sequence = (posted && posted.posted_sequence) ?? null;
   if (sequence === null && posted?.phase === "ack") return;
   if (sequence === null) return withdrawProvisionalMessage(address, submission.operationId);
-  return acknowledgeProvisionalMessage(
+  await acknowledgeProvisionalMessage(
     address,
     submission.operationId,
     sequence,
-    provisionalDeliveryStatus(submission, posted),
+    provisionalDeliveryStatus(posted),
   );
+  void prunePendingPostOwner(address).catch(() => {});
 };
 
-/** Put the message on the conversation, and settle the stand-in under the
- *  sequence the daemon gave it.
- *
- *  A post the browser stopped waiting for is not a refusal: the turn is
- *  durable on the daemon's side, and reverting it here would hand the draft
- *  back and have the human send the same turn twice. The stand-in holds
- *  instead, and the item carrying the real message replaces it — it names the
- *  operation that made it, which is how the record knows it for the reader's
- *  own words coming back (core/thread.js). */
-export const postSubmission = async (controller, submission, settle) => {
+async function recoverPost(controller, submission, error) {
+  const canCheck = controller.hasPostLedger(submission);
+  if (canCheck) {
+    const receipt = await controller.lookupPost(submission);
+    if (receipt) return receipt;
+  } else if (uncertainDelivery(error)) {
+    throw error;
+  }
+  try {
+    return await controller.retry(submission, MUTATION_THREAD_PAGE);
+  } catch (failure) {
+    if (interruptedPost(failure)) throw failure;
+    const receipt = canCheck && await controller.lookupPost(submission);
+    if (receipt) return receipt;
+    throw Object.assign(new Error(failure.message, { cause: failure }), { unapplied: true });
+  }
+}
+
+const uncertainDelivery = (error) => error.uncertain === true || (error.timedOut && error.uncertain !== false);
+const interruptedPost = (error) => error.error_code === "scope_ended" || isTransientTransportError(error);
+
+async function recoverAndSettle(controller, submission, settle, error, allowResume) {
   let posted;
   try {
-    posted = await replyOrNothing(controller.post(submission, MUTATION_THREAD_PAGE));
-  } catch (error) {
-    if (controller.isDurableSubmission(submission) || !error.uncertain) throw error;
-    posted = null;
+    posted = await recoverPost(controller, submission, error);
+  } catch (failure) {
+    if (failure.unapplied) {
+      await settle({ localStatus: "failed", retryable: false, legacy: "restore" });
+      return false;
+    }
+    const uncertain = uncertainDelivery(error) || uncertainDelivery(failure);
+    const retry = controller.hasPostLedger(submission) || !uncertain
+      ? () => controller.sendInOrder(submission, () => recoverAndSettle(controller, submission, settle, error, false)) : null;
+    await settle({ localStatus: uncertain ? "uncertain" : "failed", retryable: Boolean(retry),
+      resume: allowResume && Boolean(retry) && interruptedPost(failure) });
+    controller.retainLocalRetry(submission, failure, retry, uncertain ? "uncertain" : "rejected");
+    return false;
   }
-  if (posted) settle(posted);
-};
+  await settle(posted);
+  return true;
+}
+
+export const retryPreparedPost = (controller, submission, settle, uncertain) =>
+  recoverAndSettle(controller, submission, settle, { uncertain }, false);
+
+export async function deliverPreparedPost(controller, submission, settle) {
+  let posted;
+  try {
+    posted = await (submission.cachedPost
+      ? controller.retry(submission, MUTATION_THREAD_PAGE)
+      : controller.post(submission, MUTATION_THREAD_PAGE));
+  } catch (error) {
+    if (controller.isDurableSubmission(submission) || !interruptedPost(error)) throw error;
+    return recoverAndSettle(controller, submission, settle, error, true);
+  }
+  await settle(posted);
+  return true;
+}
+
+/** A post and any same-ID recovery own the thread until the bridge accepts it
+ * or the cached row carries a failure the user can act on. */
+export function postSubmission(controller, submission, settle, { persisted, claim = () => submission } = {}) {
+  // Resume a stranded predecessor even if another send is the first sign
+  // that this opening can carry requests again.
+  void controller.resumeCachedPosts(submission.operationId, persisted).catch(() => {});
+  return controller.sendInOrder(submission, async () => {
+    const ready = await claim();
+    if (!ready) {
+      controller.forgetLocalPost(submission);
+      return false;
+    }
+    return deliverPreparedPost(controller, ready, settle);
+  });
+}

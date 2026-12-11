@@ -10,6 +10,9 @@ change. Prefer several focused commits over one large one. Never stage or commit
 anything under `.build/` — Build manages that directory. Ensure every code
 change is committed before you send status="Complete".
 
+For a task request that needs the user, follow the ask note below. Put the
+request on the task and link to it in the `Waiting` message.
+
 When the work is complete, call `post_thread_message` with
 status="Complete", and set body to the report the user should see about what was
 completed. If a question arises that only the reviewer can answer, post it with

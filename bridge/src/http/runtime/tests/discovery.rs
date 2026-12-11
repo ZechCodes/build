@@ -3,7 +3,7 @@ use crate::http::discovery::{CanonicalOrigin, DeviceProofSigner};
 use crate::http::listener::PeerAddress;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 fn fixture() -> (HttpRuntime, Vec<u8>, Arc<AtomicUsize>) {
     let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
@@ -39,8 +39,8 @@ fn request(body: Body) -> Request<Body> {
     request_from(1, body)
 }
 
-fn request_from(source: u8, body: Body) -> Request<Body> {
-    request_from_ip([192, 0, 2, source].into(), body)
+fn request_from(prefix: u8, body: Body) -> Request<Body> {
+    request_from_ip([10, 0, prefix, 1].into(), body)
 }
 
 fn request_from_ip(source: IpAddr, body: Body) -> Request<Body> {
@@ -380,6 +380,34 @@ async fn discovery_repeated_sources_leave_signing_capacity_for_a_fresh_peer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn discovery_ipv6_site_rotation_leaves_proofs_for_unrelated_peers() {
+    let (runtime, _, _) = fixture();
+    let app = runtime.router();
+    for (round, expected_proofs) in [4, 0, 4].into_iter().enumerate() {
+        let mut proofs = 0;
+        for leaf in 1..=128 {
+            let source = Ipv6Addr::new(0x2001, 0xdb8, 1, leaf, 0, 0, 0, 1);
+            let request =
+                request_from_ip(source.into(), challenge(&format!("site-{round}-{leaf}")));
+            let response = app.clone().oneshot(request).await.unwrap();
+            match response.status() {
+                StatusCode::OK => proofs += 1,
+                StatusCode::TOO_MANY_REQUESTS => (),
+                status => panic!("unexpected discovery status {status}"),
+            }
+        }
+        let fresh_peer = request_from(200 + round as u8, challenge(&format!("fresh-{round}")));
+        response_json(
+            app.clone().oneshot(fresh_peer).await.unwrap(),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(proofs, expected_proofs);
+        tokio::time::advance(std::time::Duration::from_secs(55)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn discovery_source_budget_groups_ipv6_prefixes_and_ipv4_aliases() {
     for [source, same_bucket, separate_bucket] in [
         ["2001:db8:1:1::1", "2001:db8:1:1:abcd::1", "2001:db8:1:2::1"],
@@ -410,15 +438,15 @@ async fn discovery_source_budget_groups_ipv6_prefixes_and_ipv4_aliases() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn discovery_signing_sources_are_bounded_and_replays_live_through_two_windows() {
+async fn discovery_wide_signing_prefixes_are_bounded_and_replays_survive() {
     let (runtime, _, _) = fixture();
     let app = runtime.router();
     for window in 0..=1 {
-        for source in 1..=128 {
+        for prefix in 1..=128 {
             for index in 0..4 {
                 let req = request_from(
-                    source,
-                    challenge(&format!("proof-{window}-{source}-{index}")),
+                    prefix,
+                    challenge(&format!("proof-{window}-{prefix}-{index}")),
                 );
                 assert_eq!(
                     app.clone().oneshot(req).await.unwrap().status(),
@@ -428,7 +456,7 @@ async fn discovery_signing_sources_are_bounded_and_replays_live_through_two_wind
         }
         response_json(
             app.clone()
-                .oneshot(request_from(129, challenge("source-table-full")))
+                .oneshot(request_from(129, challenge("wide-prefix-table-full")))
                 .await
                 .unwrap(),
             StatusCode::TOO_MANY_REQUESTS,

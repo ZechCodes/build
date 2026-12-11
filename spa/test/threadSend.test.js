@@ -16,7 +16,7 @@ const creation = async ({ receipt = null, held = [] } = {}) => {
     scope: "thread",
     records: [insertRecord("pending-message", provisional, { clearedBy: creationMessageHasArrived })],
     call: async (handle) => {
-      if (receipt) rekeyPostedMessage(handle, "pending-message", provisional, receipt, {});
+      if (receipt) rekeyPostedMessage(handle, "pending-message", provisional, receipt);
       await new Promise((resolve) => { complete = resolve; });
     },
   });
@@ -50,6 +50,16 @@ describe("the first message projected while an agent is created", () => {
 
     expect(projected).toEqual(held);
     expect(store.pendingIn("thread")).toEqual([]);
+  });
+
+  it("shows Queued from an acceptance receipt while waiting for provider delivery evidence", async () => {
+    const { projected } = await creation({ receipt: { posted_sequence: 7 } });
+    expect(projected[0].data.delivery_status).toBe("queued");
+  });
+
+  it("shows Sent from a delivered receipt before the canonical message arrives", async () => {
+    const { projected } = await creation({ receipt: { posted_sequence: 7, operation_status: "delivered" } });
+    expect(projected[0].data.delivery_status).toBe("sent");
   });
 });
 

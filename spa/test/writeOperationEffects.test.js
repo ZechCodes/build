@@ -126,7 +126,7 @@ describe("typed durable write effects", () => {
     const painted = (await cache.readCached(address)).value;
     expect(painted.deliveredSequence).toBe(1);
     expect(painted.items).toHaveLength(2);
-    expect(painted.items[1].data).toMatchObject({ operation_id: record.operationId, body: " draft ", provisional: true, delivery_status: "queued", created_at: "2026-10-21T14:59:00.000Z" });
+    expect(painted.items[1].data).toMatchObject({ operation_id: record.operationId, body: " draft ", provisional: true, delivery_status: "sending", created_at: "2026-10-21T14:59:00.000Z" });
     expect((await cache.readCanonicalCached(address)).value).toEqual(canonical);
   });
 
@@ -139,7 +139,7 @@ describe("typed durable write effects", () => {
     expect(normalized.reservedIds.message_id).toBe("message-1");
     const layer = normalized.overlay[0];
     expect(layer).toMatchObject({ kind: "upsert", path: ["items"], key: ["data", "operation_id"], insertOnly: true });
-    expect(layer.value.data).toMatchObject({ body: "normalized", created_at: "2026-10-21T15:00:01Z", id: "message-1", sequence: 2, delivery_status: "sent" });
+    expect(layer.value.data).toMatchObject({ body: "normalized", created_at: "2026-10-21T15:00:01Z", id: "message-1", sequence: 2, delivery_status: "queued" });
     const echo = { type: "message", data: { operation_id: record.operationId, sequence: 2, body: "canonical", provisional: false } };
     await cache.writeCached(threadAddress(), { items: [echo], deliveredSequence: 2 });
     expect((await cache.readCached(threadAddress())).value.items).toEqual([echo]);

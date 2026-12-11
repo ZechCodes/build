@@ -2505,6 +2505,18 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-message-footer { display:flex; align-items:center; gap:5px; padding-top:5px;
   color:var(--dim); font-size:11px; line-height:1; }
 .thread-message:is(.user, .from-agent) .thread-message-footer { padding:0 12px 8px; }
+.thread-post-actions { display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px; padding:0 12px 8px; }
+.thread-post-action { min-height:28px; padding:0 3px; border:0; border-radius:4px; background:none;
+  color:var(--user-bubble-ink); font:600 12px/28px var(--sans); cursor:pointer; list-style:none; }
+.thread-post-action::-webkit-details-marker { display:none; }
+.thread-post-action:hover { text-decoration:underline; }
+.thread-post-action:focus-visible { outline:2px solid currentColor; }
+.thread-post-action:disabled { opacity:.6; cursor:default; }
+.thread-post-editor[open] { flex-basis:100%; min-width:0; }
+.thread-post-editor[open] ~ [data-thread-post-action="delete"] { display:none; }
+.thread-post-editor textarea { display:block; width:100%; min-height:64px; resize:vertical; }
+.thread-post-editor-buttons { display:flex; justify-content:flex-end; gap:6px; margin-top:6px; }
+.thread-post-note { font-size:12px; }
 .thread-status { display:inline-flex; align-items:center; }
 .thread-status svg { width:13px; height:13px; }
 .thread-status svg + svg { margin-left:-7px; }

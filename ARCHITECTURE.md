@@ -5524,6 +5524,20 @@ The shared attachment loader fills missing bodies; the same image lightbox and
 download controls serve all three. Message role and connection status do not
 gate attachment display.
 
+User thread posts are ordered per conversation. Existing conversations save
+the post and its captured destination in the thread cache before transport.
+A device-local index of conversation addresses lets a fresh greeting find
+pending posts without loading every transcript. A transaction claims the exact
+text for transport and arbitrates concurrent edits or deletion. After a lost
+reply the sender checks `thread.operation` and may retry the same operation ID
+when the bridge reports it missing. A post that cannot be settled shows an
+actionable delivery state. The local stand-in reads Sending before acceptance,
+Queued after the bridge accepts it, and Sent when a receipt or canonical row
+reports delivery. If transport claims a message while its editor is open, the
+rail preserves the edit in the composer draft or offers it for copying beside
+the original. Older stand-ins without a complete saved intent can be
+checked against the bridge but cannot be replayed automatically.
+
 Secret attachments follow the same cache rule without sharing the file path.
 `secretComposer.js` owns the accessible Agent/Project/This environment and TTL modal. Its live
 value exists only in the password field and the immediate sealed request: it is

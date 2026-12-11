@@ -3988,9 +3988,8 @@ describe("the conversation panel", () => {
 
     panel().querySelector("#railinput").value = "and carry on";
     panel().querySelector("#railsend").click();
-    await flush();
 
-    expect(callsTo("thread.post")).toHaveLength(2);
+    await vi.waitFor(() => expect(callsTo("thread.post")).toHaveLength(2));
     expect(callsTo("agent.start")).toHaveLength(1);
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
   });
@@ -4803,7 +4802,7 @@ describe("the first message", () => {
     await mount();
     panel().querySelector("#railinput").value = "please look at this";
     panel().querySelector("#railsend").click();
-    await flush();
+    await vi.waitFor(() => expect(callsTo("agent.start")).toHaveLength(1));
     expect(callsTo("thread.post")[0].params).toMatchObject({
       entity_id: "run-3", agent_id: "ag-1", body: "please look at this",
     });
@@ -6256,8 +6255,9 @@ describe("sending to an agent that is already there", () => {
     bridge.call = vi.fn(async (method, params) => {
       if (method !== "thread.post") return answer(method, params);
       calls.push({ method, params });
+      const posted_sequence = 6 + callsTo("thread.post").length;
       await held;
-      return { posted_sequence: 7 };
+      return { posted_sequence };
     });
     return release;
   };
@@ -6300,14 +6300,13 @@ describe("sending to an agent that is already there", () => {
     await press("are you still on this?");
     expect(callsTo("thread.post")).toHaveLength(1);
     expect(callsTo("thread.post")[0].params.body).toBe("are you still on this?");
-    await vi.waitFor(() => expect(timeline().querySelector('[data-delivery-status="queued"]')).not.toBeNull());
-    const queued = timeline().querySelector('[data-delivery-status="queued"]');
-    expect(queued).not.toBeNull();
-    expect(queued.hasAttribute("title")).toBe(false);
+    await vi.waitFor(() => expect(timeline().querySelector('[data-delivery-status="sending"]')).not.toBeNull());
+    const sending = timeline().querySelector('[data-delivery-status="sending"]');
+    expect(sending.hasAttribute("title")).toBe(false);
 
     setUsageLimits("dev-1", []);
     expect(panel().querySelector(".usage-limit-banner")).toBeNull();
-    expect(timeline().querySelector('[data-delivery-status="queued"]').hasAttribute("title")).toBe(false);
+    expect(timeline().querySelector('[data-delivery-status="sending"]').hasAttribute("title")).toBe(false);
     release();
     await flush();
   });
@@ -6322,13 +6321,82 @@ describe("sending to an agent that is already there", () => {
     // IndexedDB publication is asynchronous; the still-held RPC is the
     // boundary this test promises to beat, rather than a fixed timer count.
     await vi.waitFor(() => expect(timeline().textContent).toContain("look at the login flow"));
-    expect(timeline().querySelector('[data-delivery-status="queued"]').textContent).toBe("Queued");
+    expect(timeline().querySelector('[data-delivery-status="sending"]').textContent).toBe("Sending");
     expect(composer().value).toBe("");
     expect(railHost().querySelector("#railsend").disabled).toBe(false);
     expect(callsTo("thread.post")).toHaveLength(1);
 
     release();
     await flush();
+  });
+
+  it("sends the edited text once and leaves a deleted waiting message off the wire", async () => {
+    payload = branchRow({ agents: [agent({ state: "live" })] });
+    await mount();
+    const release = holdThreadPost();
+    await press("first on the wire");
+    await press("edit this before sending");
+    await press("delete this before sending");
+    const rows = () => [...timeline().querySelectorAll("[data-thread-local-post]")];
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(callsTo("thread.post")).toHaveLength(1);
+
+    const editor = rows()[0].querySelector("details");
+    editor.open = true;
+    editor.querySelector("textarea").value = "edited on the wire";
+    await editor.querySelector("form").onsubmit(new Event("submit"));
+    rows()[1].querySelector('[data-thread-post-action="delete"]').click();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+
+    release();
+    await vi.waitFor(() => expect(callsTo("thread.post").map(({ params }) => params.body))
+      .toEqual(["first on the wire", "edited on the wire"]));
+    await vi.waitFor(() => expect(rows()).toHaveLength(0));
+  });
+
+  it.each([
+    ["an open editor and an empty draft", "", false],
+    ["an open editor and a newer draft", "a newer draft", false],
+    ["a stale Save and a newer draft", "a newer draft", true],
+  ])("keeps a losing inline edit with %s", async (_scenario, existingDraft, staleSave) => {
+    payload = branchRow({ agents: [agent({ state: "live" })] });
+    await mount();
+    const release = holdThreadPost();
+    await press("first on the wire");
+    await press("original message");
+    const editorOf = () => timeline().querySelector(".thread-post-editor");
+    await vi.waitFor(() => expect(editorOf()).not.toBeNull());
+    const editor = editorOf();
+    editor.querySelector("summary").click();
+    const input = editor.querySelector("textarea");
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    const typeEdit = () => {
+      input.value = "late revision";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    if (!staleSave) typeEdit();
+    composer().value = existingDraft;
+    composer().dispatchEvent(new Event("input", { bubbles: true }));
+
+    release();
+    await vi.waitFor(() => expect(callsTo("thread.post").map(({ params }) => params.body))
+      .toEqual(["first on the wire", "original message"]));
+    if (staleSave) {
+      await vi.waitFor(() => expect(editorOf()).toBeNull());
+      typeEdit();
+      await editor.querySelector("form").onsubmit(new Event("submit"));
+    }
+    await vi.waitFor(() => expect(timeline().textContent).toContain("Sent with the original text."));
+    const copy = () => timeline().querySelector('[data-thread-post-action="copy-edit"]');
+    if (existingDraft) {
+      expect(composer().value).toBe(existingDraft);
+      expect(copy().textContent).toBe("Copy to draft");
+      composer().value = "";
+      composer().dispatchEvent(new Event("input", { bubbles: true }));
+      copy().click();
+    }
+    await vi.waitFor(() => expect(composer().value).toBe("late revision"));
+    expect(copy()).toBeNull();
   });
 
   it("keeps the sent message standing through a read that does not carry it yet", async () => {
@@ -6381,7 +6449,7 @@ describe("sending to an agent that is already there", () => {
     expect(callsTo("thread.post")).toHaveLength(1);
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
     expect(composer().value).toBe("");
-    expect(notifyError).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledTimes(1));
   });
 
   // The post landed. A start behind it that outlives the timer says nothing
@@ -6404,6 +6472,7 @@ describe("sending to an agent that is already there", () => {
 
     expect(callsTo("thread.post")).toHaveLength(1);
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
+    await vi.waitFor(() => expect(callsTo("agent.start")).toHaveLength(1));
     expect(composer().value).toBe("");
     expect(notifyError).not.toHaveBeenCalled();
   });

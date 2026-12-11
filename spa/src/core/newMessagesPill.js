@@ -1,4 +1,4 @@
-// A task keeps one button while the floating bar's destination changes.
+// The task keeps one jump button as its destination changes.
 import { writeScrollTop } from "./paintKeepingPlace.js";
 import { clearTaskTimelineLanding, taskTimelineLandingTop } from "./taskTimelineReading.js";
 
@@ -53,10 +53,9 @@ export function mountNewMessagesPill(scroller, { toolbar, scrollEnd, unreadBelow
       observer?.disconnect();
       observer?.observe(scroller);
       if (content) observer?.observe(content);
-      const bar = parent.closest("[data-task-comment-bar]");
-      if (bar) observer?.observe(bar);
+      observer?.observe(parent);
     }
-    if (dock.parentElement !== parent) parent.append(dock);
+    if (dock.parentElement !== parent) parent.prepend(dock);
     update();
   }
 

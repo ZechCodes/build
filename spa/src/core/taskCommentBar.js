@@ -5,6 +5,7 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
   const view = scroller.ownerDocument.defaultView;
   const visual = view.visualViewport;
   const fit = autoGrow(field);
+  const dock = bar.parentElement;
   let column;
   let width;
   let viewportHeight;
@@ -28,9 +29,9 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
     const height = visual?.height ?? view.innerHeight;
     const visibleBottom = (visual?.offsetTop ?? 0) + height;
     const bottom = Math.min(pane.bottom, visibleBottom);
-    bar.style.left = `${bounds.left}px`;
-    bar.style.width = `${bounds.width}px`;
-    bar.style.bottom = `${view.innerHeight - bottom}px`;
+    dock.style.left = `${bounds.left}px`;
+    dock.style.width = `${bounds.width}px`;
+    dock.style.bottom = `${view.innerHeight - bottom}px`;
     bar.style.setProperty("--task-comment-viewport-height", `${height}px`);
     if (width !== bounds.width) {
       width = bounds.width;
@@ -79,7 +80,7 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
       visual?.removeEventListener("resize", schedulePlacement);
       visual?.removeEventListener("scroll", schedulePlacement);
       scroller.style.removeProperty("--task-comment-clearance");
-      bar.remove();
+      dock.remove();
     },
   };
 }

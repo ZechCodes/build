@@ -107,7 +107,14 @@ for (const width of [390, 1280]) {
 
       await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
       const jump = page.getByRole("button", { name: "Jump to bottom" });
-      expect(await jump.evaluate((button, bar) => !!button.closest(bar), bar)).toBe(true);
+      expect(await jump.evaluate((button, bar) => {
+        const panel = document.querySelector(bar);
+        return !panel.contains(button)
+          && button.getBoundingClientRect().bottom <= panel.getBoundingClientRect().top - 6;
+      }, bar)).toBe(true);
+      const withJump = await measure(page);
+      expect(withJump.bar).toEqual(resting.bar);
+      expect(withJump.field).toEqual(resting.field);
       await captureLayout(page, `task-floating-bar-${width}-jump.png`);
       await jump.click();
       await page.getByRole("button", { name: "Jump to bottom" }).waitFor({ state: "hidden" });

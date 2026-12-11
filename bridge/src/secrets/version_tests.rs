@@ -407,6 +407,23 @@ fn publish_move(
     now: i64,
     expires_at: Option<i64>,
 ) -> (String, String) {
+    let (candidate, context) = prepare_move(f, source, grant, now, expires_at);
+    let physical_id = candidate
+        .publish(|tx, physical| {
+            seed_move_in(tx, source, &context, physical)?;
+            Ok(physical.into())
+        })
+        .unwrap();
+    (context.id, physical_id)
+}
+
+fn prepare_move(
+    f: &super::super::release_tests::Fixture,
+    source: &str,
+    grant: GrantScope,
+    now: i64,
+    expires_at: Option<i64>,
+) -> (PreparedSecretVersion, VersionContext) {
     let writer = f.store.writer();
     let mut context = writer.secret_version_context(source).unwrap();
     context.id = format!("sec_{}", uuid::Uuid::new_v4());
@@ -425,13 +442,7 @@ fn publish_move(
         .service
         .prepare_secret_version(source, 2, context.clone(), 1, value())
         .unwrap();
-    let physical_id = candidate
-        .publish(|tx, physical| {
-            seed_move_in(tx, source, &context, physical)?;
-            Ok(physical.into())
-        })
-        .unwrap();
-    (context.id, physical_id)
+    (candidate, context)
 }
 
 fn seed_move_in(
@@ -554,6 +565,79 @@ fn v3_kept_move_expires_at_predecessors_monotonic_deadline() {
     );
     let f = f.restart(1000);
     assert!(matches!(f.release(&successor), Err(SecretError::Expired)));
+}
+
+#[test]
+fn v3_inventory_keeps_successor_deadline_immediately_after_commit() {
+    use std::{sync::mpsc, time::Duration};
+
+    let f = super::super::release_tests::Fixture::new();
+    let caller = &f.caller;
+    let source = f.secret(
+        GrantScope::Project {
+            project_id: caller.project_id.clone(),
+        },
+        Some(60),
+    );
+    f.set_time(1000, 59);
+    let (candidate, successor) = prepare_move(
+        &f,
+        &source.context.id,
+        GrantScope::Environment {
+            environment_id: "synthetic-environment".into(),
+        },
+        1000,
+        Some(1060),
+    );
+    let query = crate::store::secrets::inventory::InventoryQuery::Agent {
+        project_id: caller.project_id.clone(),
+        owner_id: caller.owner_id.clone(),
+        agent_id: caller.agent_id.clone(),
+        conversation_id: caller.conversation_id.clone(),
+        generation: caller.generation.clone(),
+        include_task_attachments: false,
+        include_environment: true,
+        secret_ids: Some(vec![successor.id.clone()]),
+        limit: 1,
+        after: None,
+    };
+    let mut connection = f.store.read_pool().try_acquire().unwrap();
+    let (send, receive) = mpsc::channel();
+    std::thread::scope(|scope| {
+        candidate
+            .publish_observed(
+                |_, _| Ok(PublishGate::Proceed(())),
+                |tx, (), prepared| {
+                    seed_move_in(tx, &source.context.id, &successor, &prepared.physical_id)
+                },
+                || Ok(()),
+                || {
+                    let fixture = &f;
+                    scope.spawn(move || {
+                        let before = fixture
+                            .service
+                            .inventory_page(&query, Some(&mut connection))
+                            .unwrap();
+                        fixture.set_time(1000, 60);
+                        let after = fixture
+                            .service
+                            .inventory_page(&query, Some(&mut connection))
+                            .unwrap();
+                        send.send((before, after)).unwrap();
+                    });
+                    let (before_expiry, after_expiry) = receive
+                        .recv_timeout(Duration::from_secs(2))
+                        .expect("inventory should finish while publication holds the clock");
+                    assert_eq!(before_expiry.secrets.len(), 1);
+                    assert_eq!(before_expiry.secrets[0].secret_id, successor.id);
+                    assert!(
+                        after_expiry.secrets.is_empty(),
+                        "the committed successor must expire at the carried monotonic deadline"
+                    );
+                },
+            )
+            .unwrap();
+    });
 }
 
 #[path = "version_tests/expiry.rs"]

@@ -128,8 +128,16 @@ impl ProbeChild {
     /// its process group killed the pipe only drains, so the reader is given
     /// what is left of the deadline: a loaded machine may schedule it late.
     pub(super) fn failure(&mut self, error: std::io::Error) -> std::io::Error {
+        self.failure_with_clock(error, Instant::now)
+    }
+
+    fn failure_with_clock(
+        &mut self,
+        error: std::io::Error,
+        now: impl FnOnce() -> Instant,
+    ) -> std::io::Error {
         self.stop();
-        let left = self.hard_expiry.saturating_duration_since(Instant::now());
+        let left = self.hard_expiry.saturating_duration_since(now());
         let stderr = self.stderr.last(left);
         if stderr.is_empty() {
             return error;
@@ -224,7 +232,13 @@ struct StderrState {
     reading: Mutex<StderrReading>,
     finished: Condvar,
     #[cfg(test)]
-    before_wait: Mutex<Option<std::sync::mpsc::Sender<Duration>>>,
+    before_wait: Mutex<Option<TestStderrWait>>,
+}
+
+#[cfg(test)]
+struct TestStderrWait {
+    started: std::sync::mpsc::Sender<Duration>,
+    wait_for_collector: bool,
 }
 
 impl Stderr {
@@ -266,8 +280,17 @@ impl Stderr {
     fn last(&self, wait: Duration) -> String {
         let reading = self.0.reading.lock().unwrap();
         #[cfg(test)]
-        if let Some(started) = self.0.before_wait.lock().unwrap().take() {
-            let _ = started.send(wait);
+        if let Some(fixture) = self.0.before_wait.lock().unwrap().take() {
+            let _ = fixture.started.send(wait);
+            if fixture.wait_for_collector && !wait.is_zero() {
+                return self
+                    .0
+                    .finished
+                    .wait_while(reading, |reading| !reading.finished)
+                    .unwrap()
+                    .last
+                    .clone();
+            }
         }
         let (reading, _) = self
             .0
@@ -361,7 +384,10 @@ mod tests {
         // exited, but its final line is still in the pipe.
         let delayed = Stderr::default();
         let (started, waiting) = std::sync::mpsc::channel();
-        *delayed.0.before_wait.lock().unwrap() = Some(started);
+        *delayed.0.before_wait.lock().unwrap() = Some(TestStderrWait {
+            started,
+            wait_for_collector: false,
+        });
         child.stderr = delayed.clone();
         let collector = std::thread::spawn(move || {
             waiting.recv().unwrap();
@@ -380,24 +406,25 @@ mod tests {
     fn a_timeout_leaves_time_for_a_delayed_stderr_collector() {
         let dir = tempfile::tempdir().unwrap();
         let cli = dir.path().join("hanging");
-        crate::isolation::test_fixture::write_executable(&cli, "#!/bin/sh\nsleep 60\n");
+        crate::isolation::test_fixture::write_executable(&cli, "#!/bin/sh\nread -r ignored\n");
         let mut child = ProbeChild::start_within(
             cli.to_str().unwrap(),
             &["--version"],
-            false,
+            true,
             Duration::from_millis(500),
         )
         .unwrap();
-        assert_eq!(
-            child.hard_expiry.duration_since(child.expiry),
-            Duration::from_millis(50)
-        );
+        let reserve = child.hard_expiry.duration_since(child.expiry);
+        assert_eq!(reserve, Duration::from_millis(50));
 
         // Publish only when diagnostic collection starts, simulating a
         // stderr reader still draining the child's last bytes after timeout.
         let delayed = Stderr::default();
         let (started, waiting) = std::sync::mpsc::channel();
-        *delayed.0.before_wait.lock().unwrap() = Some(started);
+        *delayed.0.before_wait.lock().unwrap() = Some(TestStderrWait {
+            started,
+            wait_for_collector: true,
+        });
         child.stderr = delayed.clone();
         let collector = std::thread::spawn(move || {
             let wait = waiting.recv().unwrap();
@@ -407,20 +434,19 @@ mod tests {
             wait
         });
 
-        // Trigger the real timeout without spending the answer window. Give
-        // the fixture's collector enough time to run even on a loaded host.
-        let fixture_reserve = Duration::from_secs(5);
-        child.expiry = Instant::now();
-        child.hard_expiry = child.expiry + fixture_reserve;
+        // Expire the answer immediately. The fixture waits for collector
+        // completion through the condvar while exposing the requested budget.
+        let answer_expired_at = Instant::now();
+        child.expiry = answer_expired_at;
+        child.hard_expiry = answer_expired_at + reserve;
         let timeout = child.next_line().unwrap_err();
         assert_eq!(timeout.kind(), std::io::ErrorKind::TimedOut);
-        let error = child.failure(timeout);
+        let error = child.failure_with_clock(timeout, || answer_expired_at);
         let wait = collector.join().unwrap();
-        assert!(
-            !wait.is_zero(),
-            "timeout left no diagnostic collection time"
+        assert_eq!(
+            wait, reserve,
+            "the timeout should leave the diagnostic reserve"
         );
-        assert!(wait <= fixture_reserve);
         assert!(error.to_string().contains("late-timeout-reason"), "{error}");
     }
 }

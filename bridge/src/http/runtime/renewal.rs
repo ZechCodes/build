@@ -14,10 +14,13 @@ use axum::{
 use tokio::time::Instant;
 
 use super::{
-    auth_refusal, bearer, opening_body, refusal, HttpResult, HttpState, VerifiedAuthority,
+    auth_refusal, bearer, opening_body, refusal, request_source, AuthError, HttpResult, HttpState,
+    OpeningRenewalPermit, VerifiedAuthority,
 };
 use crate::execution::session::SessionLease;
 use crate::http::listener::OutputAuthority;
+
+pub(super) const MAX_OPENING_RENEWALS: usize = 2;
 
 type Check = Arc<dyn Fn() -> bool + Send + Sync>;
 type Deadline = Arc<dyn Fn() -> Instant + Send + Sync>;
@@ -56,7 +59,11 @@ async fn renewed(
     // opening through the revoked token's own grants, not through this reply.
     let authority = state
         .verifier
-        .revalidate(bearer)
+        .revalidate(
+            bearer,
+            request_source(request.extensions()),
+            reserve_renewal(state, session_id).map_err(auth_refusal)?,
+        )
         .await
         .map_err(auth_refusal)?;
     authority
@@ -97,6 +104,27 @@ async fn renewed(
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     Ok(response)
+}
+
+fn reserve_renewal(
+    state: &HttpState,
+    session_id: &str,
+) -> Result<Option<OpeningRenewalPermit>, AuthError> {
+    // The random session ID qualifies a rotated bearer for capacity only.
+    // This cap leaves capacity for other Openings even if that ID leaks.
+    let opening = state
+        .openings
+        .lock()
+        .unwrap()
+        .get(session_id)
+        .map(|opening| (opening.session.clone(), opening.renewal_slots.clone()));
+    let Some((_, slots)) = opening.filter(|(session, _)| session.authorization().is_valid()) else {
+        return Ok(None);
+    };
+    let permit = slots
+        .try_acquire_owned()
+        .map_err(|_| AuthError::Overloaded)?;
+    Ok(Some(Arc::new(permit)))
 }
 
 fn resume(

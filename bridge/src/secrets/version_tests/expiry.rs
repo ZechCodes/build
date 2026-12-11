@@ -66,6 +66,29 @@ fn v3_changed_expiry_uses_the_earlier_calibrated_deadline() {
 }
 
 #[test]
+fn v3_failed_rotation_restores_the_original_monotonic_deadline() {
+    let f = Fixture::new();
+    let id = f.secret(project(&f.caller), Some(60)).context.id;
+    f.set_time(1000, 59);
+    let candidate = prepare_edit(&f, &id, 2, Some(1100)).unwrap();
+
+    let result = candidate.publish(|tx, physical| {
+        rotate_in(tx, &id, physical, Some(1100))?;
+        Err::<(), _>(SecretError::Unavailable)
+    });
+    assert!(matches!(result, Err(SecretError::Unavailable)));
+    assert!(f
+        .store
+        .writer()
+        .secret_selected_version(&id)
+        .unwrap()
+        .is_none());
+
+    f.set_time(1000, 60);
+    assert!(matches!(f.release(&id), Err(SecretError::Expired)));
+}
+
+#[test]
 fn v3_rollback_blocks_expiry_changes_and_kept_expiry_stays_retired_after_restart() {
     let f = Fixture::new();
     let id = f.secret(project(&f.caller), Some(60)).context.id;

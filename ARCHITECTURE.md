@@ -956,6 +956,46 @@ runtime that starts them.
   `BRIDGE_ICE_POLICY`, `BRIDGE_ICE_RELAY_MIN_WAIT_MS` and `BRIDGE_ICE_INTERFACES`.
   Large messages are split and reassembled by `bridge/src/rtc/chunk.rs`.
 
+### HTTP ingress admission
+
+The HTTP verifier caches bearer digests and short-lived hosted evidence. It
+reserves 16 of 64 waiter and lookup-job slots and three of eight concurrent
+issuer lookups for established credentials and live-Opening renewals. A
+previously verified digest can qualify while its exact verified binding has a
+live Opening. Expired evidence triggers fresh issuer verification. An Opening
+can have two renewal attempts in flight, including issuer work that outlives
+its request. Renewal requires fresh issuer evidence, read scope and the exact
+Opening binding before it extends authority.
+
+Personal listeners use the accepted socket peer. The dedicated hosted loopback
+listener uses a single valid `CF-Connecting-IP` from the connector and falls
+back to the socket peer for missing or invalid values. Bearer and discovery
+source budgets share prefix accounting. IPv4-mapped addresses use IPv4
+buckets. IPv4 sources are individual addresses within /24 prefixes. IPv6
+sources are /64s within /48 sites and /32 prefixes. Each table allocates one
+slot per wide prefix and tracks narrower shares inside that slot.
+
+| Budget | Window | Per source | Per IPv6 /48 | Per IPv6 /32 or IPv4 /24 | Active wide prefixes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Unknown bearer | 10 seconds, fixed | 16 | 32 | 64 | 1,024 |
+| Discovery request | 60 seconds, rolling | 10 | 20 | 40 | 1,024 |
+| Discovery signing | 60 seconds, rolling | 4 | 4 | 4 | 128 |
+
+Discovery charges the request budget before reading the bounded body and the
+signing budget after schema and replay checks. The 128 signing slots can spend
+at most 512 attempts within a minute. The device cap is 600 attempts per minute.
+A fresh wide prefix needs an available slot. Admitted requests inside a wide
+prefix occupies one slot.
+
+The configured CORS allowlist uses canonical HTTPS origins. Browser requests
+must match the serialized origin exactly. Personal endpoint policy stores the
+canonical list. A legacy record containing aliases can register a new endpoint
+epoch on its first startup with this policy.
+
+The SSE events route permits GET to bind its one-use handle. HEAD returns 405
+with `Allow: GET` before opening lookup. A second GET on the consumed handle
+returns 409 and the original stream can still deliver events.
+
 ### Terminal WebSockets
 
 The bridge's HTTP/1.1 listener owns the socket through Hyper's upgrade and
@@ -5526,6 +5566,20 @@ for user messages, agent replies and expanded outgoing agent messages (#696).
 The shared attachment loader fills missing bodies; the same image lightbox and
 download controls serve all three. Message role and connection status do not
 gate attachment display.
+
+User thread posts are ordered per conversation. Existing conversations save
+the post and its captured destination in the thread cache before transport.
+A device-local index of conversation addresses lets a fresh greeting find
+pending posts without loading every transcript. A transaction claims the exact
+text for transport and arbitrates concurrent edits or deletion. After a lost
+reply the sender checks `thread.operation` and may retry the same operation ID
+when the bridge reports it missing. A post that cannot be settled shows an
+actionable delivery state. The local stand-in reads Sending before acceptance,
+Queued after the bridge accepts it, and Sent when a receipt or canonical row
+reports delivery. If transport claims a message while its editor is open, the
+rail preserves the edit in the composer draft or offers it for copying beside
+the original. Older stand-ins without a complete saved intent can be
+checked against the bridge but cannot be replayed automatically.
 
 Secret attachments follow the same cache rule without sharing the file path.
 `secretComposer.js` owns the accessible Agent/Project/This environment and TTL modal. Its live

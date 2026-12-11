@@ -33,6 +33,15 @@ the enabled mount.
 | 10/10 | Native isolation | On | Electron 44.1.1 ran the app main, trusted preload and native TLS IPC. Terminal IPC recovered after cancelled navigation, download and HTTP 204. Subframes lacked the bridge preload. Document commit and renderer exit retired the old terminal handle. During sign-out the already-destroyed BrowserWindow's `closed` callback completed after retiring its captured WebContents. WebContents then emitted `destroyed`. The real socket closed with 1006, hosted DELETE returned 204, and the held successful reply produced zero IPC sends. The F4 regression emits `destroyed` first. Both events retire the same owner entry, so the second retirement is a no-op in either order. Review #1151 confirmed that behavior. |
 | 10/10 | End-to-end compatibility | Off and on | Gate off returned the legacy declaration and 404 for both terminal route paths. Gate on ran browser and desktop URL-only shell, browser reset and reconnect, native QA agent, and simultaneous REST/SSE. Chromium and WebKit obtained a real 401 `invalid_credential` from the mounted ticket route and showed authorization guidance with zero fallback attempts. Chromium, WebKit and the native carrier with Ghostty restored a 256×256 grid and cursor and rendered the next live byte. Mixed-version client contracts passed. Independent candidate review is open. |
 
+## HTTP admission re-check (#993)
+
+The affected rows retain the **100/100** offline checklist score. The
+terminal-ticket tests re-check owner/read-write authority and ticket admission
+(**10/10**). The HTTP policy and terminal-ticket Origin vectors re-check TLS
+authority and exact Origin matching (**10/10**), including the canonical form
+built from configured HTTPS allowlist entries. The mounted TLS renewal tests
+re-check revocation and hard expiry (**10/10**) with the shared verifier.
+
 ## Reproducing the evidence
 
 Run from the repo root with Node 22.23.4, npm 12.0.2, and a disposable scratch

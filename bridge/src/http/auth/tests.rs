@@ -434,6 +434,7 @@ async fn exhausted_waiting_and_cache_capacity_refuse_without_a_network_request()
                 CacheEntry {
                     state: evidence.token_state.clone(),
                     evidence: Some(evidence.clone()),
+                    expected_binding: None,
                     pending: None,
                 },
             );
@@ -549,7 +550,7 @@ async fn cancelled_callers_cannot_expand_the_outstanding_lookup_queue() {
 fn test_source(index: usize) -> IpAddr {
     let documentation_prefix = 0x2001_0db8_u128 << 96;
     IpAddr::V6(std::net::Ipv6Addr::from(
-        documentation_prefix | index as u128,
+        documentation_prefix | ((index as u128) << 64),
     ))
 }
 
@@ -642,7 +643,7 @@ async fn no_more_than_eight_real_network_lookups_can_be_in_flight() {
         let verifier = verifier.clone();
         calls.push(tokio::spawn(async move {
             let mode = if index < NETWORK_LIMIT - UNKNOWN_NETWORK_LIMIT {
-                VerificationMode::OpeningRenewal
+                VerificationMode::GrantRefresh
             } else {
                 VerificationMode::Cached
             };

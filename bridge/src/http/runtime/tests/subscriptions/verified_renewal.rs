@@ -7,6 +7,8 @@ use tokio::time::Instant;
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+mod established_admission;
+
 const WINDOW: Duration = Duration::from_secs(6);
 const OPENING_BEARER: &str = "account-bound-token";
 const OTHER_BEARER: &str = "other-family-token";
@@ -57,6 +59,13 @@ struct HostedOpening {
 }
 
 async fn hosted_opening(renewal: ResponseTemplate) -> HostedOpening {
+    hosted_opening_on_ingress(renewal, MountedIngress::Personal).await
+}
+
+async fn hosted_opening_on_ingress(
+    renewal: ResponseTemplate,
+    ingress: MountedIngress,
+) -> HostedOpening {
     let hosted = MockServer::start().await;
     hosted_answers(&hosted, OPENING_BEARER, active("family-a"), Some(1)).await;
     hosted_answers(&hosted, OPENING_BEARER, renewal, None).await;
@@ -64,7 +73,8 @@ async fn hosted_opening(renewal: ResponseTemplate) -> HostedOpening {
         format!("{}{INTROSPECT}", hosted.uri()),
         WINDOW,
     );
-    let mounted = mounted_tls(runtime_with(pushing_execution(), Arc::new(verifier))).await;
+    let runtime = crate::http::runtime::mount(pushing_execution(), verifier);
+    let mounted = mounted_tls_on_ingress(runtime, ingress).await;
     let opened_at = Instant::now();
     let opening: serde_json::Value = mounted
         .request(reqwest::Method::POST, "/v1/sessions")
@@ -239,6 +249,63 @@ async fn hosted_unavailable_at_renewal_leaves_only_the_first_deadline() {
     opening.mounted.shutdown().await;
 }
 
+async fn renewal_status(app: &Router, session_id: &str, bearer: &str) -> StatusCode {
+    let mut request = lifecycle(
+        "PATCH",
+        &format!("/v1/sessions/{session_id}"),
+        session_id,
+        None,
+    );
+    request
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Bearer {bearer}").parse().unwrap());
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn opening_renewal_capacity_counts_detached_verification_jobs() {
+    use std::task::Poll;
+
+    let hosted = MockServer::start().await;
+    hosted_answers(&hosted, OPENING_BEARER, active("family-a"), None).await;
+    let verifier = crate::http::auth::HttpAuthVerifier::hosted_for_tests(
+        format!("{}{INTROSPECT}", hosted.uri()),
+        WINDOW,
+    );
+    let app = router_with(pushing_execution(), Arc::new(verifier));
+    let first = opened(&app).await;
+    let first_id = first["session_id"].as_str().unwrap();
+    let second = opened(&app).await;
+    let second_id = second["session_id"].as_str().unwrap();
+
+    // Each poll queues a distinct verification job. On the current-thread
+    // runtime neither job can finish while the test is polling the handlers.
+    let mut first_attempt = Box::pin(renewal_status(&app, first_id, "pending-a"));
+    let mut second_attempt = Box::pin(renewal_status(&app, first_id, "pending-b"));
+    assert!(futures_util::poll!(&mut first_attempt).is_pending());
+    assert!(futures_util::poll!(&mut second_attempt).is_pending());
+    let mut duplicate = Box::pin(renewal_status(&app, first_id, "pending-a"));
+    assert_eq!(
+        futures_util::poll!(&mut duplicate),
+        Poll::Ready(StatusCode::TOO_MANY_REQUESTS),
+        "the per-opening cap applies even to coalesced waiters"
+    );
+
+    drop(first_attempt);
+    drop(second_attempt);
+    let mut excess = Box::pin(renewal_status(&app, first_id, OPENING_BEARER));
+    assert_eq!(
+        futures_util::poll!(&mut excess),
+        Poll::Ready(StatusCode::TOO_MANY_REQUESTS),
+        "cancelled clients leave their outstanding jobs under the per-opening cap"
+    );
+    assert_eq!(
+        renewal_status(&app, second_id, OPENING_BEARER).await,
+        StatusCode::OK,
+        "a different opening retains its own renewal capacity"
+    );
+}
+
 #[tokio::test]
 async fn another_bindings_bearer_cannot_renew_the_tls_opening() {
     let mut opening = hosted_opening(active("family-a")).await;
@@ -268,6 +335,7 @@ async fn only_a_live_opening_can_reserve_renewal_capacity_after_peer_throttling(
     hosted_answers(&opening.hosted, rotated, active("family-a"), None).await;
     hosted_answers(&opening.hosted, unknown, ResponseTemplate::new(401), None).await;
 
+    // A personal listener uses the socket peer even if headers claim different clients.
     // Opening the fixture already spent one unknown admission for this peer.
     for index in 1..16 {
         let response = opening
@@ -294,7 +362,7 @@ async fn only_a_live_opening_can_reserve_renewal_capacity_after_peer_throttling(
         ))
         .header("origin", "https://app.example")
         .header("cf-connecting-ip", "192.0.2.200")
-        .bearer_auth(rotated)
+        .bearer_auth(unknown)
         .send()
         .await
         .unwrap();

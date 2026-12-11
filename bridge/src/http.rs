@@ -18,3 +18,16 @@ pub mod sse_stream;
 pub mod stream_slot;
 pub mod supervisor;
 pub mod tls;
+
+/// IPv4 peers keep their address. IPv6 peers share the delegated /64 bucket.
+pub(super) fn source_bucket(address: std::net::IpAddr) -> std::net::IpAddr {
+    use std::net::IpAddr;
+    match address.to_canonical() {
+        IpAddr::V4(address) => IpAddr::V4(address),
+        IpAddr::V6(address) => {
+            let mut prefix = address.octets();
+            prefix[8..].fill(0);
+            IpAddr::V6(prefix.into())
+        }
+    }
+}

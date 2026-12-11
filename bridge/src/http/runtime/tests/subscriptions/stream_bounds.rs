@@ -72,7 +72,7 @@ impl GrantVerifier for BearerFamilies {
         &self,
         bearer: &str,
         _source: Option<std::net::IpAddr>,
-        _live_opening: bool,
+        _opening_renewal: Option<crate::http::auth::OpeningRenewalPermit>,
     ) -> Result<VerifiedAuthority, AuthError> {
         self.verify(bearer, None).await
     }

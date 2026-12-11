@@ -116,7 +116,7 @@ impl GrantVerifier for Verifier {
         &self,
         bearer: &str,
         _source: Option<std::net::IpAddr>,
-        _live_opening: bool,
+        _opening_renewal: Option<crate::http::auth::OpeningRenewalPermit>,
     ) -> Result<VerifiedAuthority, crate::http::auth::AuthError> {
         self.verify(bearer, None).await
     }

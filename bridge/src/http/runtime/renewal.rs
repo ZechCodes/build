@@ -14,11 +14,13 @@ use axum::{
 use tokio::time::Instant;
 
 use super::{
-    auth_refusal, bearer, opening_body, refusal, request_source, HttpResult, HttpState,
-    VerifiedAuthority,
+    auth_refusal, bearer, opening_body, refusal, request_source, AuthError, HttpResult, HttpState,
+    OpeningRenewalPermit, VerifiedAuthority,
 };
 use crate::execution::session::SessionLease;
 use crate::http::listener::OutputAuthority;
+
+pub(super) const MAX_OPENING_RENEWALS: usize = 2;
 
 type Check = Arc<dyn Fn() -> bool + Send + Sync>;
 type Deadline = Arc<dyn Fn() -> Instant + Send + Sync>;
@@ -60,7 +62,7 @@ async fn renewed(
         .revalidate(
             bearer,
             request_source(request.extensions()),
-            has_live_opening(state, session_id),
+            reserve_renewal(state, session_id).map_err(auth_refusal)?,
         )
         .await
         .map_err(auth_refusal)?;
@@ -104,16 +106,25 @@ async fn renewed(
     Ok(response)
 }
 
-fn has_live_opening(state: &HttpState, session_id: &str) -> bool {
-    // The random session ID is issued only to a verified caller. It qualifies
-    // a rotated bearer for verification capacity; it grants no authority.
-    let session = state
+fn reserve_renewal(
+    state: &HttpState,
+    session_id: &str,
+) -> Result<Option<OpeningRenewalPermit>, AuthError> {
+    // The random session ID qualifies a rotated bearer for capacity only.
+    // This cap leaves capacity for other Openings even if that ID leaks.
+    let opening = state
         .openings
         .lock()
         .unwrap()
         .get(session_id)
-        .map(|opening| opening.session.clone());
-    session.is_some_and(|session| session.authorization().is_valid())
+        .map(|opening| (opening.session.clone(), opening.renewal_slots.clone()));
+    let Some((_, slots)) = opening.filter(|(session, _)| session.authorization().is_valid()) else {
+        return Ok(None);
+    };
+    let permit = slots
+        .try_acquire_owned()
+        .map_err(|_| AuthError::Overloaded)?;
+    Ok(Some(Arc::new(permit)))
 }
 
 fn resume(

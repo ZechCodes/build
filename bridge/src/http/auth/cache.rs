@@ -1,5 +1,11 @@
 use super::*;
 
+struct LookupAdmission {
+    lane: Lane,
+    _job: AdmissionPermit,
+    _opening: Option<OpeningRenewalPermit>,
+}
+
 impl HttpAuthVerifier {
     pub(super) async fn evidence(
         &self,
@@ -7,7 +13,7 @@ impl HttpAuthVerifier {
         source: Option<IpAddr>,
         mode: VerificationMode,
     ) -> Verification {
-        let (mut pending, waiting) = match self.prepare(token, source, mode)? {
+        let (mut pending, waiting) = match self.prepare(token, source, &mode)? {
             Prepared::Ready(evidence) => return Ok(evidence),
             Prepared::Pending(receiver, permit) => (receiver, permit),
         };
@@ -22,6 +28,8 @@ impl HttpAuthVerifier {
         .await
         .map_err(|_| AuthError::Unavailable)?;
         drop(waiting);
+        // This request owns its Opening slot even when it joins another job.
+        drop(mode);
         result
     }
 
@@ -29,7 +37,7 @@ impl HttpAuthVerifier {
         &self,
         token: &str,
         source: Option<IpAddr>,
-        mode: VerificationMode,
+        mode: &VerificationMode,
     ) -> Result<Prepared, AuthError> {
         if self.inner.closed.load(Ordering::Acquire) {
             return Err(AuthError::Closed);
@@ -42,10 +50,21 @@ impl HttpAuthVerifier {
             .map_err(|_| AuthError::Unavailable)?;
         let now = Instant::now();
         let evidence = cached(&cache, &digest, now);
-        if let (VerificationMode::Cached, Some(evidence)) = (mode, evidence) {
-            return Ok(Prepared::Ready(evidence.clone()));
+        if matches!(mode, VerificationMode::Cached) {
+            if let Some(evidence) = evidence {
+                return Ok(Prepared::Ready(evidence.clone()));
+            }
         }
-        let lane = self.admit_source(source, mode, evidence.is_some(), now)?;
+        let expected_binding = match evidence {
+            Some(_) => None,
+            None => self.inner.established_binding(&digest)?,
+        };
+        let lane = self.admit_source(
+            source,
+            mode,
+            evidence.is_some() || expected_binding.is_some(),
+            now,
+        )?;
         let waiting = self.inner.waiters.try_acquire(lane)?;
         cache.retain(|_, entry| {
             entry.pending.is_some() || entry.evidence.as_ref().is_some_and(|e| e.deadline > now)
@@ -66,17 +85,26 @@ impl HttpAuthVerifier {
                 authority_changed: self.inner.authority_changed.clone(),
             }),
             evidence: None,
+            expected_binding: None,
             pending: None,
         });
         let (sender, receiver) = watch::channel(None);
         entry.pending = Some(receiver.clone());
+        entry.expected_binding = expected_binding;
+        let opening = match mode {
+            VerificationMode::OpeningRenewal(permit) => Some(permit.clone()),
+            _ => None,
+        };
         self.start_lookup(
             digest,
             token.to_owned(),
             entry.state.clone(),
             sender,
-            job,
-            lane,
+            LookupAdmission {
+                lane,
+                _job: job,
+                _opening: opening,
+            },
         );
         Ok(Prepared::Pending(receiver, waiting))
     }
@@ -84,11 +112,16 @@ impl HttpAuthVerifier {
     fn admit_source(
         &self,
         source: Option<IpAddr>,
-        mode: VerificationMode,
+        mode: &VerificationMode,
         known: bool,
         now: Instant,
     ) -> Result<Lane, AuthError> {
-        if known || mode == VerificationMode::OpeningRenewal {
+        if known
+            || matches!(
+                mode,
+                VerificationMode::GrantRefresh | VerificationMode::OpeningRenewal(_)
+            )
+        {
             return Ok(Lane::Established);
         }
         self.inner
@@ -105,15 +138,18 @@ impl HttpAuthVerifier {
         token: String,
         state: Arc<TokenState>,
         sender: watch::Sender<Option<Verification>>,
-        job: AdmissionPermit,
-        lane: Lane,
+        admission: LookupAdmission,
     ) {
         let inner = self.inner.clone();
         tokio::spawn(async move {
-            let result = inner.lookup(&token, digest, state.clone(), lane).await;
+            let result = inner
+                .lookup(&token, digest, state.clone(), admission.lane)
+                .await;
             let result = inner.finish(digest, &state, result);
             let _ = sender.send(Some(result));
-            drop(job);
+            // A disconnected caller can release its waiter while this job is
+            // still running. Keep both job permits until verification settles.
+            drop(admission);
         });
     }
 }
@@ -129,6 +165,35 @@ fn cached<'a>(
 }
 
 impl VerifierInner {
+    fn established_binding(
+        &self,
+        digest: &TokenDigest,
+    ) -> Result<Option<HttpGrantBinding>, AuthError> {
+        let Some(find) = self.find_opening.get() else {
+            return Ok(None);
+        };
+        let mut established = self
+            .established
+            .lock()
+            .map_err(|_| AuthError::Unavailable)?;
+        Ok(established.binding(digest, find.as_ref()))
+    }
+
+    fn remember_binding(&self, evidence: &Evidence) {
+        let Some(opening) = self
+            .find_opening
+            .get()
+            .and_then(|find| find(&evidence.binding))
+        else {
+            return;
+        };
+        if let Ok(mut established) = self.established.lock() {
+            if !self.closed.load(Ordering::Acquire) {
+                established.remember(evidence, opening);
+            }
+        }
+    }
+
     fn finish(
         &self,
         digest: TokenDigest,
@@ -144,18 +209,31 @@ impl VerifierInner {
         if !Arc::ptr_eq(&entry.state, state) {
             return Err(AuthError::Unavailable);
         }
-        if let (Some(old), Ok(new)) = (&entry.evidence, &result) {
-            if old.binding != new.binding {
-                result = Err(AuthError::BindingMismatch);
-            }
+        let expected = entry.expected_binding.take();
+        let prior_binding = entry
+            .evidence
+            .as_ref()
+            .map(|seen| &seen.binding)
+            .or(expected.as_ref());
+        if prior_binding
+            .zip(result.as_ref().ok())
+            .is_some_and(|(old, new)| *old != new.binding)
+        {
+            result = Err(AuthError::BindingMismatch);
         }
         entry.pending = None;
         match &result {
-            Ok(evidence) => entry.evidence = Some(evidence.clone()),
+            Ok(evidence) => {
+                entry.evidence = Some(evidence.clone());
+                self.remember_binding(evidence);
+            }
             Err(AuthError::InvalidCredential | AuthError::BindingMismatch | AuthError::Expired) => {
                 state.revoked.store(true, Ordering::Release);
                 self.authority_changed.notify_waiters();
                 cache.remove(&digest);
+                if let Ok(mut established) = self.established.lock() {
+                    established.forget(&digest);
+                }
             }
             Err(_) if entry.evidence.is_none() => {
                 cache.remove(&digest);

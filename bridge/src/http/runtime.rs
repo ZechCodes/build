@@ -23,16 +23,19 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use tokio::time::Instant;
+use tokio::{sync::Semaphore, time::Instant};
 
 use super::{
-    auth::{AuthError, HttpAuthVerifier, VerificationMode, VerifiedHttpGrant},
+    auth::{
+        AuthError, HttpAuthVerifier, HttpGrantBinding, OpeningRenewalPermit, VerificationMode,
+        VerifiedHttpGrant,
+    },
     listener::PeerAddress,
 };
 use crate::execution::{
     session::{
-        DeliveryError, EncodedEvent, EventBinding, HttpIdentity, ReplySink, RequestAuthorization,
-        SessionLease, VerifiedCaller,
+        AuthorizationLease, DeliveryError, EncodedEvent, EventBinding, HttpIdentity, ReplySink,
+        RequestAuthorization, SessionLease, VerifiedCaller,
     },
     ExecutionService, Invocation, RequestMetadata,
 };
@@ -55,6 +58,25 @@ struct VerifiedAuthority {
     scopes: Arc<[String]>,
     credential_digest: [u8; 32],
     changed: Arc<tokio::sync::Notify>,
+}
+
+fn matches_binding(identity: &HttpIdentity, binding: &HttpGrantBinding) -> bool {
+    let HttpIdentity {
+        issuer,
+        account_id,
+        device_id,
+        family_id,
+        origin,
+        endpoint_epoch,
+        authorization_epoch,
+    } = identity;
+    issuer == binding.issuer()
+        && account_id == binding.account_id()
+        && device_id == binding.device_id()
+        && family_id == binding.family_id()
+        && origin == binding.origin()
+        && endpoint_epoch == binding.endpoint_epoch()
+        && *authorization_epoch == binding.authorization_epoch()
 }
 
 impl VerifiedAuthority {
@@ -117,8 +139,9 @@ trait GrantVerifier: Send + Sync {
         &self,
         bearer: &str,
         source: Option<IpAddr>,
-        live_opening: bool,
+        opening_renewal: Option<OpeningRenewalPermit>,
     ) -> Result<VerifiedAuthority, AuthError>;
+    fn remember_opening(&self, _identity: &HttpIdentity, _session: &SessionLease) {}
     fn close(&self) {}
 }
 
@@ -138,13 +161,10 @@ impl GrantVerifier for HttpAuthVerifier {
         &self,
         bearer: &str,
         source: Option<IpAddr>,
-        live_opening: bool,
+        opening_renewal: Option<OpeningRenewalPermit>,
     ) -> Result<VerifiedAuthority, AuthError> {
-        let mode = if live_opening {
-            VerificationMode::OpeningRenewal
-        } else {
-            VerificationMode::Fresh
-        };
+        let mode =
+            opening_renewal.map_or(VerificationMode::Fresh, VerificationMode::OpeningRenewal);
         self.verify_from(bearer, source, mode)
             .await
             .map(VerifiedAuthority::from_grant)
@@ -152,6 +172,12 @@ impl GrantVerifier for HttpAuthVerifier {
 
     fn close(&self) {
         HttpAuthVerifier::close(self);
+    }
+
+    fn remember_opening(&self, identity: &HttpIdentity, session: &SessionLease) {
+        HttpAuthVerifier::remember_opening(self, session.authorization(), |binding| {
+            matches_binding(identity, binding)
+        });
     }
 }
 
@@ -195,6 +221,7 @@ struct MountedOpening {
     identity: HttpIdentity,
     budget: Arc<super::limits::OpeningBudget>,
     streams: Arc<subscriptions::Streams>,
+    renewal_slots: Arc<Semaphore>,
 }
 
 struct ResourceReplySink {
@@ -303,7 +330,29 @@ pub fn router(execution: Arc<ExecutionService>, verifier: HttpAuthVerifier) -> R
 }
 
 pub fn mount(execution: Arc<ExecutionService>, verifier: HttpAuthVerifier) -> HttpRuntime {
-    runtime_with(execution, Arc::new(verifier))
+    let runtime = runtime_with(execution, Arc::new(verifier.clone()));
+    let openings = Arc::downgrade(&runtime.state.openings);
+    verifier.find_live_openings(move |binding| {
+        let openings = openings.upgrade()?;
+        find_opening(&openings, binding)
+    });
+    runtime
+}
+
+fn find_opening(
+    openings: &Mutex<HashMap<String, MountedOpening>>,
+    binding: &HttpGrantBinding,
+) -> Option<AuthorizationLease> {
+    // The verifier calls here with its own lock held. Snapshot possible leases
+    // before checking them, outside the transport registry lock.
+    let candidates: Vec<_> = openings
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|opening| matches_binding(&opening.identity, binding))
+        .map(|opening| opening.session.authorization())
+        .collect();
+    candidates.into_iter().find(AuthorizationLease::is_valid)
 }
 
 impl HttpRuntime {
@@ -667,10 +716,46 @@ pub async fn serve_mounted(
     tls: Arc<rustls::ServerConfig>,
     policy: super::policy::HttpPolicy,
     runtime: HttpRuntime,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+) -> std::io::Result<()> {
+    let router = policy.apply(runtime.router());
+    serve_runtime(listener, tls, router, runtime, shutdown).await
+}
+
+/// Source headers are used only by the dedicated connector listener.
+#[cfg(any(
+    test,
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+pub(super) async fn serve_hosted_mounted(
+    listener: tokio::net::TcpListener,
+    tls: Arc<rustls::ServerConfig>,
+    policy: super::policy::HttpPolicy,
+    runtime: HttpRuntime,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+) -> std::io::Result<()> {
+    if !listener.local_addr()?.ip().is_loopback() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "connector ingress requires a loopback listener",
+        ));
+    }
+    let router = super::listener::with_connector_sources(policy.apply(runtime.router()));
+    serve_runtime(listener, tls, router, runtime, shutdown).await
+}
+
+async fn serve_runtime(
+    listener: tokio::net::TcpListener,
+    tls: Arc<rustls::ServerConfig>,
+    router: Router,
+    runtime: HttpRuntime,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> std::io::Result<()> {
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let serving = super::listener::serve(listener, tls, policy.apply(runtime.router()), stopped);
+    let serving = super::listener::serve(listener, tls, router, stopped);
     tokio::pin!(serving);
     if *shutdown.borrow() {
         runtime.shutdown();
@@ -879,6 +964,7 @@ async fn open_session(
                     identity: authority.identity.clone(),
                     budget: Arc::new(super::limits::OpeningBudget::default()),
                     streams: Arc::default(),
+                    renewal_slots: Arc::new(Semaphore::new(renewal::MAX_OPENING_RENEWALS)),
                 },
             );
             None
@@ -888,6 +974,11 @@ async fn open_session(
         state.execution.sessions().close(&session);
         return error;
     }
+    // The verifier can look up Openings while verifying. Enter it only after
+    // releasing the registry mutex used to publish this Opening.
+    state
+        .verifier
+        .remember_opening(&authority.identity, &session);
     let deadline = response_authorization
         .deadline()
         .expect("verified HTTP opening authorization has a deadline");
@@ -1215,7 +1306,7 @@ mod tests {
             &self,
             bearer: &str,
             _source: Option<std::net::IpAddr>,
-            _live_opening: bool,
+            _opening_renewal: Option<OpeningRenewalPermit>,
         ) -> Result<VerifiedAuthority, AuthError> {
             self.verify(bearer, None).await
         }
@@ -1247,7 +1338,7 @@ mod tests {
             &self,
             bearer: &str,
             _source: Option<std::net::IpAddr>,
-            _live_opening: bool,
+            _opening_renewal: Option<OpeningRenewalPermit>,
         ) -> Result<VerifiedAuthority, AuthError> {
             self.verify(bearer, None).await
         }
@@ -1669,7 +1760,7 @@ mod tests {
                 &self,
                 bearer: &str,
                 _source: Option<std::net::IpAddr>,
-                _live_opening: bool,
+                _opening_renewal: Option<OpeningRenewalPermit>,
             ) -> Result<VerifiedAuthority, AuthError> {
                 self.verify(bearer, None).await
             }
@@ -2040,7 +2131,7 @@ mod tests {
                 &self,
                 bearer: &str,
                 _source: Option<std::net::IpAddr>,
-                _live_opening: bool,
+                _opening_renewal: Option<OpeningRenewalPermit>,
             ) -> Result<VerifiedAuthority, AuthError> {
                 self.verify(bearer, None).await
             }
@@ -3456,7 +3547,7 @@ mod tests {
                 &self,
                 bearer: &str,
                 _source: Option<std::net::IpAddr>,
-                _live_opening: bool,
+                _opening_renewal: Option<OpeningRenewalPermit>,
             ) -> Result<VerifiedAuthority, AuthError> {
                 self.verify(bearer, None).await
             }
@@ -3523,7 +3614,7 @@ mod tests {
                 &self,
                 bearer: &str,
                 _source: Option<std::net::IpAddr>,
-                _live_opening: bool,
+                _opening_renewal: Option<OpeningRenewalPermit>,
             ) -> Result<VerifiedAuthority, AuthError> {
                 self.verify(bearer, None).await
             }

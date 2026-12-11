@@ -576,6 +576,16 @@ struct MountedTls {
 }
 
 async fn mounted_tls(runtime: HttpRuntime) -> MountedTls {
+    mounted_tls_on_ingress(runtime, MountedIngress::Personal).await
+}
+
+#[derive(Clone, Copy)]
+enum MountedIngress {
+    Personal,
+    Connector,
+}
+
+async fn mounted_tls_on_ingress(runtime: HttpRuntime, ingress: MountedIngress) -> MountedTls {
     let dir = tempfile::tempdir().unwrap();
     let rcgen::CertifiedKey { cert, key_pair } =
         rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
@@ -597,11 +607,24 @@ async fn mounted_tls(runtime: HttpRuntime) -> MountedTls {
     )
     .unwrap();
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let server =
-        tokio::spawn(async move { serve_mounted(listener, tls, policy, runtime, stopped).await });
+    let server = tokio::spawn(async move {
+        match ingress {
+            MountedIngress::Personal => {
+                serve_mounted(listener, tls, policy, runtime, stopped).await
+            }
+            MountedIngress::Connector => {
+                serve_hosted_mounted(listener, tls, policy, runtime, stopped).await
+            }
+        }
+    });
+    let mut headers = HeaderMap::new();
+    if matches!(ingress, MountedIngress::Connector) {
+        headers.insert("cf-connecting-ip", HeaderValue::from_static("192.0.2.10"));
+    }
     let client = reqwest::Client::builder()
         .no_proxy()
         .http1_only()
+        .default_headers(headers)
         .add_root_certificate(reqwest::Certificate::from_pem(cert.pem().as_bytes()).unwrap())
         .build()
         .unwrap();

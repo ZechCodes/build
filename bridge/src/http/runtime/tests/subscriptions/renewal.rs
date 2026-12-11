@@ -40,7 +40,7 @@ impl GrantVerifier for MintingVerifier {
         &self,
         bearer: &str,
         _source: Option<std::net::IpAddr>,
-        _live_opening: bool,
+        _opening_renewal: Option<crate::http::auth::OpeningRenewalPermit>,
     ) -> Result<VerifiedAuthority, AuthError> {
         let mut authority = authority_with(self.token_live.clone(), GRANT);
         let held = self.hold.lock().unwrap().take();

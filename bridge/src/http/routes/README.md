@@ -167,9 +167,9 @@ consume additional memory.
 
 ## Validation
 
-The small `contract/` Cargo package compiles this router with locked
-dependencies. It checks route and fixture translation, parser rejections,
-path/body conflicts, metadata lookup and bounds. The bridge's
+The standalone `contract/` package points at this module as its crate root.
+The current module uses parent-scoped functions, so that package fails to
+compile on dev. The bridge's
 [`http_resource_manifest`](../../../../bridge/tests/http_resource_manifest.rs)
 test validates the generated manifest and examples against the real typed
 registry. [Legacy tests](../../../../bridge/tests/http_resource_legacy.rs)

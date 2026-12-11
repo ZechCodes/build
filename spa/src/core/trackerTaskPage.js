@@ -716,8 +716,6 @@ export function mountTaskPage(host, options) {
 
   function patchBody(main, parts, painted) {
     if (painted.has("body")) {
-      const details = main.querySelector(".task-review-description");
-      if (details && visit.first() && timelineOpening) details.open = true;
       held.body.clear();
       bodyEditor.wire();
     }

@@ -155,7 +155,8 @@ A sheet, not a page — dispatching should feel lightweight:
 
 ### 4.3 Task view — the two core tabs
 
-A first visit opens at the task header with the full description expanded.
+A first visit opens at the task header. Ordinary tasks start with the full
+description expanded. On review tasks, the Description disclosure starts closed.
 Returning readers start at the first unread timeline entry or at the end of
 a fully read timeline. A link to a specific comment or review location takes
 precedence. The New divider stays at the visit's original unread boundary.

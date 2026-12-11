@@ -514,7 +514,7 @@ const sourceFingerprintParts = {
   "core/taskComposer.js": ["e05fbc50", "6cf2d9d0", "ac76b0a9", "97ad7e2c", "bcb6e67c", "37f62a1e", "71bd4d7f", "19e10d94"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
-  "core/taskMutationFence.js": ["e9bd5d11", "22d9cc9b", "bb3c8e37", "74d49eb4", "fda8088b", "bb2600a5", "a1557a74", "354d4bae"],
+  "core/taskMutationFence.js": ["d66282c0", "390ec45a", "7ed0bf22", "59eb404b", "726960b9", "504f7d43", "669e002f", "02c11f54"],
   "core/taskPaneSummaryReads.js": ["38940784", "0edcdfa7", "9b24a843", "58a0edf6", "142d6012", "742d2793", "d3f0c487", "d74a2d8e"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
   "core/taskReviewBatch.js": ["fc2f7cbe", "2ead7274", "41b47492", "2284e88a", "57cfa35f", "c5247a57", "2d78ccd0", "49e11c3e"],
@@ -542,7 +542,7 @@ const sourceFingerprintParts = {
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
   "core/taskMetadataEdits.js": ["a926ee83", "c867a7fd", "a76a864b", "c3a7b1d4", "61bb2f5e", "9a8e6667", "dbd084ce", "0f7b7487"],
-  "core/trackerTaskPage.js": ["39339c70", "e28be29a", "2c714950", "d785707d", "eb5b25c9", "45a60eae", "96005801", "9ff6ab6a"],
+  "core/trackerTaskPage.js": ["34186622", "5f9d0eaf", "656aa1a0", "7e213561", "2b33c016", "14440497", "da5d4b58", "667d1c6c"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["30752a33", "5a9bb200", "dfeeaed2", "ab4886c4", "eb530031", "1199a135", "f9f83b06", "ce979594"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.

@@ -563,8 +563,11 @@ test("owner teardown during ticket issuance prevents a late upgrade", async (t) 
 
 test("owner teardown cancels a pending 101", async (t) => {
   const upgraded = Promise.withResolvers();
+  const socketErrors = [];
   const remote = await peer(t, { upgrade(_request, socket) {
-    upgraded.resolve({ closed: once(socket, "close") });
+    // Aborting the client handshake can reset the peer instead of sending EOF.
+    socket.on("error", (error) => socketErrors.push(error));
+    upgraded.resolve({ closed: new Promise((resolve) => socket.once("close", resolve)) });
   } });
   const local = await desktop(t, remote.origin);
   const pending = openTerminal(local);
@@ -572,6 +575,7 @@ test("owner teardown cancels a pending 101", async (t) => {
   local.adapter.clear(owner);
   await assert.rejects(pending, { code: "stale_owner" });
   await closed;
+  for (const error of socketErrors) assert.equal(error.code, "ECONNRESET");
 });
 
 test("a terminal handle cannot be used from another owner or after an explicit close", async (t) => {

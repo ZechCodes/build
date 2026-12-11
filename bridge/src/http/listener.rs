@@ -142,11 +142,13 @@ impl OutputAuthority {
         super::sse_stream::StreamTiming::default()
     }
 
+    #[cfg(test)]
     fn rechecks_by_clock(&self) -> bool {
-        #[cfg(test)]
-        if self.0.stall_cut.lock().unwrap().is_some() {
-            return false;
-        }
+        self.0.stall_cut.lock().unwrap().is_none()
+    }
+
+    #[cfg(not(test))]
+    fn rechecks_by_clock(&self) -> bool {
         true
     }
     pub fn set(&self, check: Option<AuthorityCheck>) {

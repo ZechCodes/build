@@ -61,6 +61,16 @@ Cloudflare terminates TLS and can read or change ordinary application traffic, b
 **Offline score: 100/100.** Row 3 moves from 9/10 to 10/10 under #1238's gating assessment with B1 implemented. This does not close the separate dev pilot/live runbook or grant production authorization.
 
 
+## REST admission hardening (#993)
+
+The affected rows retain the **100/100** offline checklist score.
+
+| Row | Offline | Targeted witness |
+| --- | ---: | --- |
+| 5 | 10/10 | Discovery refusal, validated signing and split budget regressions preserve the per-peer limit and keep invalid requests outside the device signing allowance. |
+| 6 | 10/10 | The bearer verifier and mounted TLS renewal tests exercise reserved admission, live-Opening lookup, renewal with a rotated bearer, binding checks and revocation. The existing connector presents one socket peer for unknown admission. SSE tests preserve one-use handle and binding behavior across HEAD and repeated GET. |
+| 9 | 10/10 | HTTP policy tests cover canonical configured allowlist origins, exact Origin matching on requests and preflights, invalid origin configuration and the terminal-ticket Origin vectors. |
+
 ## Core-dump amendment (#1235)
 
 Implementation commit: `dbb0fca0b634ffa7b99027b88e0c51aec5a268fa`. Evidence platform: Linux

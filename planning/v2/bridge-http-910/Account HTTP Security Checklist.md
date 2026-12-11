@@ -45,6 +45,21 @@ old parent possession can mint only until that immutable expiry unless revoked.
 Cached authority never outlives its known expiry or verification-start+30 seconds.
 The final task report supplies actual gate exit codes and skipped baseline tests.
 
+## REST admission and discovery hardening (#993)
+
+The affected controls retain the **100/100** offline checklist score.
+
+| Re-scored control | Score | Targeted witness |
+| --- | ---: | --- |
+| Exact HTTPS origin | 10/10 | Configured HTTPS origins normalize before policy matching. Ordinary requests and CORS preflights use the exact serialized origin. Invalid configuration and inbound Origin aliases are refused. |
+| Account/client/origin-bound discovery and replay guards | 10/10 | Invalid headers, invalid challenges and repeat challenges leave the device signing allowance available. Valid proofs still hit the per-source and device bounds, with existing issuer proof and replay checks. |
+| Bounded network/cache/queue and irreversible closure | 10/10 | The waiter, detached job and issuer-lookup caps reserve capacity for known bearers and live-opening renewals. Auth and mounted TLS tests cover peer-based admission, rotated credentials and revalidation failures. A repeated SSE GET cannot replace its bound stream. HEAD leaves the unused handle available to GET. |
+
+Current hosted ingress presents one loopback socket peer. Unknown bearers share
+that peer's budget through the connector. Existing live Openings can still
+renew through reserved capacity. The regression used isolated TLS and issuer
+fixtures.
+
 ## Saved address recovery — #1162
 
 The address setting survives grant retirement. Hosted renewal still checks the

@@ -1,8 +1,8 @@
 //! Shared committed grant scope, availability and Environment precedence.
-use crate::secrets::clock::{ClockState, Observation};
+use crate::secrets::clock::{ClockSnapshot, ClockState, Observation};
 use crate::secrets::{Result, SecretCaller, SecretError, MAX_RETAINED_BLOBS};
 use rusqlite::{params, Connection, OptionalExtension, Row, Rows, ToSql};
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet};
 
 /// The partial index bounds reads by the retained vault quota. Retired rows
 /// and unbound stages do not participate, even when still present on disk.
@@ -225,7 +225,7 @@ impl LiveGrant {
         self.expires_at.is_none_or(|expires| {
             !time.observation.rollback
                 && expires > time.observation.effective_now
-                && time.clock.is_none_or(|clock| {
+                && time.clock.as_deref().is_none_or(|clock| {
                     !clock.attached_expired(&self.id, self.attached_at, expires, &time.observation)
                 })
         })
@@ -235,18 +235,38 @@ impl LiveGrant {
 /// Read the service's monotonic calibration without changing it or advancing
 /// durable wall high-water. Private release still observes inside its writer.
 pub(super) struct ReadTime<'a> {
-    clock: Option<&'a ClockState>,
+    clock: Option<Cow<'a, ClockSnapshot>>,
     observation: Observation,
 }
 
 impl<'a> ReadTime<'a> {
     pub(super) fn inspect(
         connection: &Connection,
-        clock: Option<&'a ClockState>,
+        clock: Option<&ClockState>,
+        now: i64,
+    ) -> Result<Self> {
+        Self::with_clock(
+            connection,
+            clock.map(|clock| Cow::Owned(clock.snapshot())),
+            now,
+        )
+    }
+
+    pub(super) fn inspect_snapshot(
+        connection: &Connection,
+        clock: Option<&'a ClockSnapshot>,
+        now: i64,
+    ) -> Result<Self> {
+        Self::with_clock(connection, clock.map(Cow::Borrowed), now)
+    }
+
+    fn with_clock(
+        connection: &Connection,
+        clock: Option<Cow<'a, ClockSnapshot>>,
         now: i64,
     ) -> Result<Self> {
         let highwater = super::records::highwater(connection)?;
-        let observation = clock.map_or_else(
+        let observation = clock.as_deref().map_or_else(
             || Observation {
                 now,
                 effective_now: now.max(highwater),
@@ -261,9 +281,9 @@ impl<'a> ReadTime<'a> {
         Ok(Self { clock, observation })
     }
 
-    pub(super) fn observed(clock: &'a ClockState, observation: Observation) -> Self {
+    pub(super) fn observed(clock: &ClockState, observation: Observation) -> Self {
         Self {
-            clock: Some(clock),
+            clock: Some(Cow::Owned(clock.snapshot())),
             observation,
         }
     }

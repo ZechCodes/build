@@ -3,7 +3,7 @@ pub use edit_admission::EditAdmission;
 #[cfg(test)]
 pub(crate) use edit_admission::{EditOpener, EditWriter, Replacement};
 
-use super::clock::{ClockState, Observation, SystemClock};
+use super::clock::{ClockReadSource, ClockState, Observation, SystemClock};
 use super::vault::{format_floor::FormatFloor, Vault};
 use super::{
     validate_id, Clock, Result, SecretContext, SecretError, SecretRecord, SecretValue,
@@ -26,6 +26,7 @@ struct Inner {
     vault: Option<Vault>,
     closed: AtomicBool,
     state: Arc<Mutex<ClockState>>,
+    read_clock: Arc<ClockReadSource>,
     prepared_blobs: Mutex<HashSet<String>>,
     jobs: Arc<tokio::sync::Semaphore>,
     stage_jobs: Arc<tokio::sync::Semaphore>,
@@ -86,6 +87,7 @@ impl SecretService {
         let highwater = writer.secret_clock_highwater()?;
         let recovery_time = clock.wall_seconds().max(highwater).max(0);
         let vault = super::recovery::open_vault_with(state_root, &writer, recovery_time, opener)?;
+        let state = ClockState::new(clock, highwater);
         let service = Self {
             inner: Arc::new(Inner {
                 device_id: device_id.into(),
@@ -93,7 +95,8 @@ impl SecretService {
                 writer,
                 vault,
                 closed: AtomicBool::new(false),
-                state: Arc::new(Mutex::new(ClockState::new(clock, highwater))),
+                read_clock: state.read_source(),
+                state: Arc::new(Mutex::new(state)),
                 prepared_blobs: Mutex::new(HashSet::new()),
                 jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS)),
                 stage_jobs: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JOBS - 1)),

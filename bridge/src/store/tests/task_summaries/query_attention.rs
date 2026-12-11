@@ -690,13 +690,14 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
     store
         .save_tracker_task_activity(&answered, &[reply], &[])
         .unwrap();
-    // Recreate the old history, which recorded mentions without pending state.
+    // Recreate old history and force the projection rebuild an upgrade runs.
     store
         .connection()
         .execute_batch(
             "UPDATE tracker_comments SET record=json_remove(record,'$.ask_pending');
          DELETE FROM tracker_ask_resolutions;
-         DELETE FROM meta WHERE key='task_asks_backfill';",
+         DELETE FROM meta WHERE key='task_asks_backfill';
+         UPDATE meta SET value='pre-sticky-asks' WHERE key IN ('task_summary_v1_ready','task_summary_v1_definition');",
         )
         .unwrap();
     drop(store);

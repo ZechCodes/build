@@ -67,8 +67,8 @@ The affected rows retain the **100/100** offline checklist score.
 
 | Row | Offline | Targeted witness |
 | --- | ---: | --- |
-| 5 | 10/10 | Discovery refusal, validated signing and split budget regressions preserve the per-peer limit and keep invalid requests outside the device signing allowance. |
-| 6 | 10/10 | The bearer verifier and mounted TLS renewal tests exercise reserved admission, live-Opening lookup, renewal with a rotated bearer, binding checks and revocation. The existing connector presents one socket peer for unknown admission. SSE tests preserve one-use handle and binding behavior across HEAD and repeated GET. |
+| 5 | 10/10 | Discovery bounds pre-body requests and gives each signing source four attempts per rolling minute. The device cap of 600 exceeds the 512 attempts available from 128 tracked source shares. The six-source and IPv6 /64 regressions keep a fresh source admissible, and replay entries survive across budget windows. |
+| 6 | 10/10 | Mounted TLS tests verify connector-only client attribution, direct-listener socket attribution, and fresh verification for a known digest after evidence expiry while its exact binding has a live Opening. Two detached renewal jobs consume their Opening's allowance and leave capacity for another Opening. Binding checks, revocation and SSE handle regressions remain covered. |
 | 9 | 10/10 | HTTP policy tests cover canonical configured allowlist origins, exact Origin matching on requests and preflights, invalid origin configuration and the terminal-ticket Origin vectors. |
 
 ## Core-dump amendment (#1235)

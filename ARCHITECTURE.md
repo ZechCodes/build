@@ -958,20 +958,28 @@ runtime that starts them.
 
 ### HTTP ingress admission
 
-The HTTP verifier caches bearer digests and short-lived hosted evidence. It keeps
-16 of 64 waiter and lookup-job slots and two of eight concurrent issuer lookups
-available for previously verified bearers and renewals of live Openings. An
-Opening's random session ID qualifies a rotated bearer for this capacity.
-Renewal still requires fresh issuer evidence, read scope and the exact Opening
-binding before it extends authority. Unknown bearers have a separate rate
-limit of 16 admissions per socket peer per 10-second window. The hosted
-connector presents a shared loopback peer, and the listener uses the accepted
-peer address as the source of admission identity.
+The HTTP verifier caches bearer digests and short-lived hosted evidence. It
+reserves 16 of 64 waiter and lookup-job slots and three of eight concurrent
+issuer lookups for established credentials and live-Opening renewals. A
+previously verified digest can qualify while its exact verified binding has a
+live Opening. Expired evidence triggers fresh issuer verification. An Opening
+can have two renewal attempts in flight, including issuer work that outlives
+its request. Renewal requires fresh issuer evidence, read scope and the exact
+Opening binding before it extends authority.
 
-Discovery charges its per-peer allowance before reading the bounded body.
-Only a schema-valid, unreplayed challenge spends the device-wide signing
-allowance. The configured CORS allowlist uses canonical HTTPS origins. Browser
-requests must match the serialized origin exactly. Personal endpoint policy
+Unknown bearers receive 16 admissions per source per 10-second window.
+Personal listeners use the accepted socket peer. The dedicated hosted loopback
+listener uses a single valid `CF-Connecting-IP` from the connector and falls
+back to the socket peer for missing or invalid values. Both bearer and
+discovery budgets group IPv6 by /64 and canonicalize IPv4-mapped addresses.
+
+Discovery charges ten requests per source per minute before reading the
+bounded body. Only schema-valid, unreplayed challenges can spend signing
+allowance. Each signing source gets four attempts per minute across at most
+128 active signing source buckets. The device signing cap is 600 attempts per
+minute, above the sum of the source shares. The configured CORS allowlist
+uses canonical HTTPS origins. Browser requests must match the serialized
+origin exactly. Personal endpoint policy
 stores the canonical list. A legacy record containing aliases can register a
 new endpoint epoch on its first startup with this policy.
 

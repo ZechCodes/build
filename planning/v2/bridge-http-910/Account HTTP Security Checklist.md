@@ -52,13 +52,13 @@ The affected controls retain the **100/100** offline checklist score.
 | Re-scored control | Score | Targeted witness |
 | --- | ---: | --- |
 | Exact HTTPS origin | 10/10 | Configured HTTPS origins normalize before policy matching. Ordinary requests and CORS preflights use the exact serialized origin. Invalid configuration and inbound Origin aliases are refused. |
-| Account/client/origin-bound discovery and replay guards | 10/10 | Invalid headers, invalid challenges and repeat challenges leave the device signing allowance available. Valid proofs still hit the per-source and device bounds, with existing issuer proof and replay checks. |
-| Bounded network/cache/queue and irreversible closure | 10/10 | The waiter, detached job and issuer-lookup caps reserve capacity for known bearers and live-opening renewals. Auth and mounted TLS tests cover peer-based admission, rotated credentials and revalidation failures. A repeated SSE GET cannot replace its bound stream. HEAD leaves the unused handle available to GET. |
+| Account/client/origin-bound discovery and replay guards | 10/10 | Invalid requests and replays leave the signing allowance available. Four signing attempts per source per minute and IPv6 /64 grouping keep a fresh source admissible after well-formed requests from six peers. The device cap exceeds the combined shares of tracked signing sources. Replay guards survive across budget windows. |
+| Bounded network/cache/queue and irreversible closure | 10/10 | Auth and mounted TLS tests cover connector client attribution, direct socket attribution, IPv6 /64 grouping, fresh verification after an established credential's evidence expires, and two in-flight renewal attempts per Opening including detached lookup jobs. A repeated SSE GET leaves its original stream running. HEAD leaves the unused handle available to GET. |
 
-Current hosted ingress presents one loopback socket peer. Unknown bearers share
-that peer's budget through the connector. Existing live Openings can still
-renew through reserved capacity. The regression used isolated TLS and issuer
-fixtures.
+The dedicated hosted loopback listener accepts one valid
+`CF-Connecting-IP` for source-rate accounting. A missing, duplicated or
+invalid value uses the socket peer. The direct listener uses the socket peer.
+The regressions use isolated TLS and issuer fixtures.
 
 ## Saved address recovery — #1162
 

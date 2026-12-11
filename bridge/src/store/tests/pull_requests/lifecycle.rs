@@ -17,6 +17,7 @@ fn opinion(task_id: &str, author: Actor, verdict: ReviewVerdict) -> TaskComment 
             verdict,
         })),
         mentions_user: false,
+        ask_pending: false,
         notifies_user: false,
         refs: vec![],
         attachments: vec![],

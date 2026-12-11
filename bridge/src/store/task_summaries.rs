@@ -17,9 +17,9 @@ mod query_reads;
 pub use query_reads::{SubtaskDigest, TaskQueryFilter, TaskQueryOrder, TaskQueryPosition};
 mod sql;
 pub(super) use maintenance::{
-    dependency_refresh, history_append, history_repair, identity_refresh, identity_remove,
-    metadata_refresh, owner_refresh, task_dependents_refresh, task_prerequisites_refresh,
-    task_refresh, task_remove, task_written, HistoryKind,
+    ask_resolution_changed, dependency_refresh, history_append, history_repair, identity_refresh,
+    identity_remove, metadata_refresh, owner_refresh, task_dependents_refresh,
+    task_prerequisites_refresh, task_refresh, task_remove, task_written, HistoryKind,
 };
 
 /// Hard bound on candidates, including one lookahead row.

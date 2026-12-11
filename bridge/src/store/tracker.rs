@@ -761,6 +761,7 @@ pub(super) fn append_activity(
                 serde_json::to_string(comment).expect("a comment always serializes"),
             ])?;
         if inserted != 0 {
+            super::tracker_asks::on_comment_inserted(tx, comment)?;
             super::task_summaries::history_append(
                 tx,
                 super::task_summaries::HistoryKind::Comment,

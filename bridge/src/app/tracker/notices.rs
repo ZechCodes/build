@@ -822,6 +822,7 @@ mod tests {
             reply_to: None,
             opinion: None,
             mentions_user: false,
+            ask_pending: false,
             notifies_user: false,
         });
         let notice = notice_of(&write, None).unwrap();
@@ -885,6 +886,7 @@ mod tests {
             reply_to: None,
             opinion: None,
             mentions_user: false,
+            ask_pending: false,
             notifies_user: false,
         });
         let reading = reader_body_of(&write, "Rail scroll");

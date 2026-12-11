@@ -88,10 +88,12 @@ pub(super) fn fact_rows(table: &str) -> String {
             "json_extract(record,'$.kind')='moved' AND json_extract(record,'$.payload.to')='done'",
         )
     };
+    // 1 is a read-scoped mention and 2 is an explicit ask. The legacy
+    // unread_mentions counter includes both, independent of ask resolution.
     let (agent_comment, mentions, service_mention) = if table == "tracker_comments" {
         (
             "json_extract(record,'$.author.kind')='agent'",
-            "(json_extract(record,'$.author.kind')='agent' AND (json_extract(record,'$.mentions_user')=1 OR json_extract(record,'$.notifies_user')=1)) OR (json_extract(record,'$.author.kind')='build' AND json_extract(record,'$.review_notice') IN ('revision_ready','verdict_undelivered','revision_undelivered') AND json_extract(record,'$.mentions_user')=1)",
+            "CASE WHEN json_extract(record,'$.author.kind')='agent' AND json_extract(record,'$.mentions_user')=1 THEN 2 WHEN json_extract(record,'$.author.kind')='agent' AND json_extract(record,'$.notifies_user')=1 THEN 1 WHEN json_extract(record,'$.author.kind')='build' AND json_extract(record,'$.review_notice') IN ('revision_ready','verdict_undelivered','revision_undelivered') AND json_extract(record,'$.mentions_user')=1 THEN 1 ELSE 0 END",
             "json_extract(record,'$.author.kind')='build' AND json_extract(record,'$.review_notice') IN ('revision_ready','verdict_undelivered','revision_undelivered') AND json_extract(record,'$.mentions_user')=1",
         )
     } else {

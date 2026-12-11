@@ -16,6 +16,7 @@ pub(crate) struct TrackerTaskPublication {
 pub(crate) struct TrackerTaskObservation {
     pub task: Task,
     pub timeline: Vec<TimelineEntry>,
+    pub ask_resolution: Option<String>,
     pub review: Option<ReviewSummary>,
     pub dependencies: DependencySummary,
     pub delivery: Option<DeliveryIntent>,
@@ -89,6 +90,7 @@ impl ReadTransaction<'_> {
     ) -> Result<TrackerTaskObservation, StoreError> {
         Ok(TrackerTaskObservation {
             timeline: self.load_tracker_timeline(&task.id)?,
+            ask_resolution: self.task_ask_resolution(&task.id)?,
             review: self.load_review_summary(&task.id)?,
             dependencies: self.waiting_on_summary(&task.project_path, &task.id)?,
             delivery: self.current_delivery_intent(&task.id)?,

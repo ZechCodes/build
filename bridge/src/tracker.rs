@@ -609,6 +609,9 @@ pub struct TaskComment {
     /// A durable request for the user to read or answer this comment.
     #[serde(default, skip_serializing_if = "is_false")]
     pub mentions_user: bool,
+    /// Pending attention for an agent's explicit ask, independent of the read cursor.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ask_pending: bool,
     /// The agent asked for the user to be told (`notify_user`, #144). Kept
     /// on the comment rather than only turning on the task's watch, so a
     /// reader can tell a question put to the user from the agents' own

@@ -1009,6 +1009,12 @@ pub struct TaskView {
     pub unread_mentions: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread_service_mentions: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_pending_asks: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_unread_transient_mentions: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_resolution: Option<String>,
     /// Present (including null) on bounded details and scoped task heads.
     #[serde(
         default,
@@ -1301,6 +1307,12 @@ pub struct TaskSummaryView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread_service_mentions: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_pending_asks: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_unread_transient_mentions: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_resolution: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_started_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_activity_ms: Option<i64>,
@@ -1363,6 +1375,8 @@ pub struct TaskCommentView {
     pub opinion: Option<crate::tracker::ReviewOpinion>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub mentions_user: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ask_pending: bool,
     /// An agent's comment written with `notify_user` (#144). Absent otherwise.
     #[serde(default, skip_serializing_if = "is_false")]
     pub notifies_user: bool,
@@ -1912,7 +1926,9 @@ fn tasks_dismiss_ask(
     app: &mut AppState,
     params: TasksDismissAskParams,
 ) -> Result<Answer<TaskAskDismissed>, ApiError> {
-    answer(Ok(app.tasks_dismiss_ask(&params.task_id, &params.comment_id)?))
+    answer(Ok(
+        app.tasks_dismiss_ask(&params.task_id, &params.comment_id)?
+    ))
 }
 
 fn tasks_read_through(

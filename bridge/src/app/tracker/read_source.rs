@@ -69,6 +69,7 @@ task_queries! {
     load_tracker_task(id: &str) -> Option<Task>;
     load_tracker_task_bounded(id: &str) -> Option<Task>;
     timeline_page(id: &str, before: Option<&str>, anchor: Option<&str>, limit: usize, secret_project: Option<&str>) -> crate::store::sync::TaskTimelinePage;
+    task_ask_resolution(id: &str) -> Option<String>;
     load_tracker_timeline(id: &str) -> Vec<TimelineEntry>;
     load_tracker_timelines(ids: &[String]) -> HashMap<String, Vec<TimelineEntry>>;
     load_review_summary(id: &str) -> Option<ReviewSummary>;

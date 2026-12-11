@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS tracker_task_query_counts (
  PRIMARY KEY(project_key,bucket)
 );
 CREATE INDEX IF NOT EXISTS tracker_summary_meaningful ON tracker_task_summary_facts(task_id,ulid) WHERE meaningful=1;
+CREATE INDEX IF NOT EXISTS tracker_summary_transient_mentions ON tracker_task_summary_facts(task_id,ulid) WHERE mentions=1;
+CREATE INDEX IF NOT EXISTS tracker_summary_explicit_asks ON tracker_task_summary_facts(task_id,ulid) WHERE mentions=2;
 INSERT OR IGNORE INTO meta(key,value) VALUES('task_query_generation','0');
 "#;
 
@@ -165,7 +167,8 @@ const QUERY_FACT_REFRESH: &str = r#"INSERT INTO tracker_task_query_facts
  ?4,
  CASE json_extract(record,'$.priority') WHEN 'urgent' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END,
  ?5,unfinished,watched,
- (unfinished AND (user_ready OR (watched AND COALESCE(json_extract(record,'$.unread_mentions'),0)>0)))
+ (json_extract(record,'$.has_pending_asks')=1)
+ OR (unfinished AND (user_ready OR json_extract(record,'$.has_unread_transient_mentions')=1))
  OR (watched AND COALESCE(json_extract(record,'$.unread_service_mentions'),0)>0),
  unfinished AND (?11 OR user_ready OR
  (watched AND COALESCE(json_extract(record,'$.unread_count'),0)>0 AND COALESCE(json_extract(record,'$.unread_agent_comments'),0)>0
@@ -220,6 +223,7 @@ pub(super) fn refresh(conn: &Connection, id: &str) -> Result<bool, StoreError> {
         "DELETE FROM tracker_task_query_facts WHERE task_id=?1",
         [id],
     )?;
+    patch_ask_fields(conn, id)?;
     conn.prepare_cached(QUERY_FACT_REFRESH)?.execute(params![
         id,
         review_mode,
@@ -248,6 +252,24 @@ pub(super) fn refresh(conn: &Connection, id: &str) -> Result<bool, StoreError> {
         )
         .optional()?;
     Ok(asked_before != asked_after)
+}
+
+fn patch_ask_fields(conn: &Connection, id: &str) -> Result<(), StoreError> {
+    conn.prepare_cached(
+        "UPDATE tracker_task_summaries SET record=json_set(record,
+         '$.has_pending_asks',json(CASE WHEN EXISTS(SELECT 1 FROM tracker_comments
+             WHERE task_id=?1 AND CASE WHEN json_valid(record) THEN json_extract(record,'$.ask_pending')=1 END)
+             THEN 'true' ELSE 'false' END),
+         '$.has_unread_transient_mentions',json(CASE WHEN (
+             SELECT c.read_ulid IS NULL OR f.ulid>c.read_ulid FROM tracker_task_summary_context c
+             JOIN tracker_task_summary_facts f INDEXED BY tracker_summary_transient_mentions ON f.task_id=c.task_id
+             WHERE c.task_id=?1 AND c.watched=1 AND f.mentions=1
+             ORDER BY f.ulid DESC LIMIT 1)
+             THEN 'true' ELSE 'false' END),
+         '$.ask_resolution',(SELECT revision FROM tracker_ask_resolutions WHERE task_id=?1))
+         WHERE task_id=?1",
+    )?.execute([id])?;
+    Ok(())
 }
 
 /// Canonical relations are reduced only on task writes, using the typed task

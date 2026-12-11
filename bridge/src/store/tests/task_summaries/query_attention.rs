@@ -16,6 +16,9 @@ fn assert_attention(store: &Store, id: &str, expected: (bool, bool), why: &str) 
         .unwrap()
         .blocked;
     let (comments, asks, service_asks) = counts_after_read(&task, &timeline);
+    let pending = timeline
+        .iter()
+        .any(|entry| matches!(entry, TimelineEntry::Comment(comment) if comment.ask_pending));
     let unfinished = task.state != TaskState::Closed && task.status != "done";
     let author_turn = store
         .load_review_summary(id)
@@ -39,7 +42,9 @@ fn assert_attention(store: &Store, id: &str, expected: (bool, bool), why: &str) 
             .any(|entry| after(task.dismissed_through.as_deref(), entry_id(entry)));
     let inbox = task.watched && !meaningful.is_empty() && !cleared && unread > 0;
     let canonical = (
-        (unfinished && (user || (task.watched && asks > 0))) || (task.watched && service_asks > 0),
+        pending
+            || (unfinished && (user || (task.watched && asks > 0)))
+            || (task.watched && service_asks > 0),
         unfinished && (task.status == "in_review" || user || (inbox && comments > 0)),
     );
     assert_eq!(canonical, expected, "canonical source: {why}");
@@ -67,7 +72,7 @@ fn counts_after_read(task: &Task, timeline: &[TimelineEntry]) -> (usize, usize, 
         match entry {
             TimelineEntry::Comment(comment) if matches!(comment.author, Actor::Agent { .. }) => {
                 comments += 1;
-                asks += usize::from(comment.mentions_user || comment.notifies_user);
+                asks += usize::from(!comment.mentions_user && comment.notifies_user);
             }
             TimelineEntry::Comment(comment)
                 if matches!(comment.author, Actor::Build) && comment.review_notice.is_some() =>
@@ -156,11 +161,13 @@ fn attention_distinguishes_agent_traffic_requests_read_and_watch_floors() {
     assert_attention(
         &store,
         &task.id,
-        (false, false),
-        "read floor clears prior requests",
+        (true, false),
+        "read floor leaves explicit asks pending",
     );
+    let mut reply = comment(&task, 35, false, false);
+    reply.author = Actor::User;
     store
-        .save_tracker_task_activity(&task, &[comment(&task, 40, false, true)], &[])
+        .save_tracker_task_activity(&task, &[reply, comment(&task, 40, false, true)], &[])
         .unwrap();
     assert_attention(&store, &task.id, (true, true), "notification also asks");
     task.watched = false;
@@ -613,4 +620,118 @@ fn undelivered_revision_notice_counts_as_explicit_service_attention() {
         "marked failed revision asks the user",
     );
     assert_matches_history(&store, &task.id);
+}
+
+#[test]
+fn agent_ask_survives_reading_and_a_later_user_comment_answers_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut draft = Task::drafted("/attention", "question", Actor::User, support::NOW);
+    draft.watched = true;
+    let mut task = store.create_tracker_task(draft, &[]).unwrap();
+    let ask = comment(&task, 10, true, false);
+    store
+        .save_tracker_task_activity(&task, std::slice::from_ref(&ask), &[])
+        .unwrap();
+
+    task.read_through = Some(ask.id.clone());
+    store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    assert_attention(
+        &store,
+        &task.id,
+        (true, false),
+        "reading leaves the ask open",
+    );
+    let saved = store.load_tracker_comment(&ask.id).unwrap().unwrap();
+    assert_eq!(json!(saved)["ask_pending"], true);
+
+    let mut reply = comment(&task, 20, false, false);
+    reply.author = Actor::User;
+    store
+        .save_tracker_task_activity(&task, &[reply], &[])
+        .unwrap();
+    assert_attention(
+        &store,
+        &task.id,
+        (false, false),
+        "a later user comment answers it",
+    );
+    let saved = store.load_tracker_comment(&ask.id).unwrap().unwrap();
+    assert!(json!(saved).get("ask_pending").is_none());
+}
+
+#[test]
+fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let make = |title| {
+        let mut draft = Task::drafted("/attention", title, Actor::User, support::NOW);
+        draft.watched = true;
+        store.create_tracker_task(draft, &[]).unwrap()
+    };
+    let mut read = make("read");
+    let pending = make("pending");
+    let answered = make("answered");
+    let mut reply = comment(&answered, 40, false, false);
+    reply.author = Actor::User;
+    let asks = [
+        (&read, comment(&read, 10, true, false)),
+        (&pending, comment(&pending, 20, true, false)),
+        (&answered, comment(&answered, 30, true, false)),
+    ];
+    for (task, ask) in &asks {
+        store
+            .save_tracker_task_activity(task, std::slice::from_ref(ask), &[])
+            .unwrap();
+    }
+    let ask_ids = asks.map(|(_, ask)| ask.id);
+    read.read_through = Some(ask_ids[0].clone());
+    store.save_tracker_task_activity(&read, &[], &[]).unwrap();
+    store
+        .save_tracker_task_activity(&answered, &[reply], &[])
+        .unwrap();
+    // Recreate the old history, which recorded mentions without pending state.
+    store
+        .connection()
+        .execute_batch(
+            "UPDATE tracker_comments SET record=json_remove(record,'$.ask_pending');
+         DELETE FROM tracker_ask_resolutions;
+         DELETE FROM meta WHERE key='task_asks_backfill';",
+        )
+        .unwrap();
+    drop(store);
+
+    let store = Store::new(dir.path()).unwrap();
+    for (task, id, expected) in [
+        (&read, &ask_ids[0], false),
+        (&pending, &ask_ids[1], true),
+        (&answered, &ask_ids[2], false),
+    ] {
+        let saved = store.load_tracker_comment(id).unwrap().unwrap();
+        assert_eq!(saved.ask_pending, expected, "{}", task.title);
+        assert_eq!(
+            store
+                .task_query_matches(
+                    &task.id,
+                    &TaskQueryFilter {
+                        attention_rule: Some("asked".into()),
+                        ..Default::default()
+                    }
+                )
+                .unwrap(),
+            expected,
+            "{}",
+            task.title
+        );
+    }
+    store.dismiss_task_ask(&pending.id, &ask_ids[1]).unwrap();
+    drop(store);
+    let reopened = Store::new(dir.path()).unwrap();
+    assert!(
+        !reopened
+            .load_tracker_comment(&ask_ids[1])
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
 }

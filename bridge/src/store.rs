@@ -106,6 +106,7 @@ pub(crate) mod task_secret_receipts;
 pub use task_secret_receipts::{TaskSecretAcceptance, TaskSecretMethod, TaskSecretRequest};
 mod task_summaries;
 mod tracker;
+mod tracker_asks;
 pub(crate) use task_observation::{TrackerTaskObservation, TrackerTaskPublication};
 pub use task_summaries::{
     SubtaskDigest, TaskCounts, TaskFilterChoice, TaskQueryFilter, TaskQueryOrder,
@@ -526,6 +527,7 @@ impl Store {
             secrets::upgrade_edit_schema(&conn, 27, None)?;
         }
         tracker::initialize_list_key(&conn)?;
+        tracker_asks::install(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;
         sync::initialize(&mut conn, &dir.join(DB_FILE), restored)?;
         secrets::inventory::projection::initialize(&mut conn)?;
@@ -534,6 +536,7 @@ impl Store {
             task_summaries::mark_complete(&mut conn)?;
         }
         let writer = StoreWriter::new(conn);
+        tracker_asks::migrate(&writer)?;
         // Recover ambiguous claims without executing any command at startup.
         writer.recover_mutations()?;
         let read_pool = ReadPool::open(

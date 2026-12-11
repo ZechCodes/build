@@ -37,7 +37,7 @@ fn full() -> String {
             AND (c.read_ulid IS NULL OR f.ulid>c.read_ulid) AND (COALESCE(c.watch_ulid,(SELECT MAX(ulid) FROM tracker_task_summary_facts WHERE task_id=c.task_id AND watched=1)) IS NULL OR f.ulid>COALESCE(c.watch_ulid,(SELECT MAX(ulid) FROM tracker_task_summary_facts WHERE task_id=c.task_id AND watched=1)))) ELSE 0 END unread_count,
         CASE WHEN c.watched=1 THEN (SELECT COUNT(*) FROM tracker_task_summary_facts f WHERE f.task_id=c.task_id AND f.agent_comment=1
             AND (c.read_ulid IS NULL OR f.ulid>c.read_ulid)) ELSE 0 END unread_agent_comments,
-        CASE WHEN c.watched=1 THEN (SELECT COUNT(*) FROM tracker_task_summary_facts f WHERE f.task_id=c.task_id AND f.mentions=1
+        CASE WHEN c.watched=1 THEN (SELECT COUNT(*) FROM tracker_task_summary_facts f WHERE f.task_id=c.task_id AND f.mentions<>0
             AND (c.read_ulid IS NULL OR f.ulid>c.read_ulid)) ELSE 0 END unread_mentions,
         CASE WHEN c.watched=1 THEN (SELECT COUNT(*) FROM tracker_task_summary_facts f WHERE f.task_id=c.task_id AND f.service_mention=1
             AND (c.read_ulid IS NULL OR f.ulid>c.read_ulid)) ELSE 0 END unread_service_mentions,
@@ -60,7 +60,7 @@ pub(in crate::store::task_summaries) fn append_update() -> String {
         unread_count=c.unread_count+(c.watched=1 AND f.unread=1 AND (c.read_ulid IS NULL OR f.ulid>c.read_ulid) AND
             (COALESCE(c.watch_ulid,(SELECT MAX(ulid) FROM tracker_task_summary_facts WHERE task_id=c.task_id AND watched=1)) IS NULL OR f.ulid>COALESCE(c.watch_ulid,(SELECT MAX(ulid) FROM tracker_task_summary_facts WHERE task_id=c.task_id AND watched=1)))),
         unread_agent_comments=c.unread_agent_comments+(c.watched=1 AND f.agent_comment=1 AND (c.read_ulid IS NULL OR f.ulid>c.read_ulid)),
-        unread_mentions=c.unread_mentions+(c.watched=1 AND f.mentions=1 AND (c.read_ulid IS NULL OR f.ulid>c.read_ulid)),
+        unread_mentions=c.unread_mentions+(c.watched=1 AND f.mentions<>0 AND (c.read_ulid IS NULL OR f.ulid>c.read_ulid)),
         unread_service_mentions=c.unread_service_mentions+(c.watched=1 AND f.service_mention=1 AND (c.read_ulid IS NULL OR f.ulid>c.read_ulid)),
         session_started_ms=CASE WHEN c.watched=1 THEN CASE WHEN f.activity=1 AND f.ts IS NOT NULL THEN
             CASE WHEN c.session_started_ms IS NULL OR c.last_activity_ms IS NULL OR f.ts-c.last_activity_ms>=28800000 THEN f.ts ELSE c.session_started_ms END

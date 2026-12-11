@@ -136,6 +136,13 @@ fn parent_subtasks_refresh(conn: &Connection, parent: Option<&str>) -> Result<()
 }
 
 /// Query facts, then the parent's counts when this task's Needs you answer moved.
+pub(in crate::store) fn ask_resolution_changed(
+    conn: &Connection,
+    id: &str,
+) -> Result<(), StoreError> {
+    projection_refresh(conn, id)
+}
+
 fn projection_refresh(conn: &Connection, id: &str) -> Result<(), StoreError> {
     if query_projection::refresh(conn, id)? {
         parent_subtasks_refresh(conn, parent_of(conn, id)?.as_deref())?;

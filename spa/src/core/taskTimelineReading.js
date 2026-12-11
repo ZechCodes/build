@@ -112,7 +112,9 @@ export const clearTaskTimelineLanding = (host) => host.style.removeProperty(land
 export function taskTimelineLandingTop(host, element) {
   const padding = parseFloat(getComputedStyle(host).scrollPaddingTop) || 0;
   const shift = element.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientTop - padding;
-  const top = Math.max(0, Math.round(host.scrollTop + shift));
+  // Stay on the visible side of the header when layout leaves a fractional
+  // scroll offset and the browser rounds the scroll write to a whole pixel.
+  const top = Math.max(0, Math.floor(host.scrollTop + shift));
   // A short final comment still needs to be able to meet the reading area's
   // top. Extra padding only supplies the scroll range for that landing.
   const maximum = host.scrollHeight - host.clientHeight;

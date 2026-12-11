@@ -16,20 +16,20 @@ import { composerControlHtml, composerPartIds } from "./composer.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
 import { ICON_REPLY } from "./icons.js";
 import { commentReplyIndex, commentReplyHtml, commentRepliesHtml } from "./taskCommentReplies.js";
-import { taskWorkReviewHtml } from "./taskWorkReview.js";
+import { taskLinkedReviewsHtml } from "./taskWorkReview.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 import { parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
-import { taskMetaHtml } from "./trackerTaskHeader.js";
+import { taskHeaderActionsHtml, taskMetaHtml } from "./trackerTaskHeader.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 
 /** Whether the cached greeting says this bridge has sub-tasks (#1228): the
  *  strip and the parent breadcrumb. */
 export const hasSubtasks = (context = {}) => context.subtaskSupport?.subtasks === true;
 
-export const taskHeadingHtml = (task, context) => {
+export const taskHeadingMarksHtml = (task, context) => {
   const review = isReviewTask(task, context);
   const reviewMark = taskReviewSummaryHtml(taskReviewSummaryFor(task, context.review), context.reviewSupport);
-  const marks = review
+  return review
     ? `<div class="task-page-marks"><span>Review #${esc(task.number)}</span>${context.review ? "" : reviewMark}</div>`
     : `<div class="task-page-marks">
       ${stateMarkHtml(task)}<span class="task-page-state">${esc(stateLabel(task.state))}</span>
@@ -37,18 +37,27 @@ export const taskHeadingHtml = (task, context) => {
       ${reviewMark}
       ${ageHtml(task.updated_at)}
     </div>`;
-  return `${parentBreadcrumbHtml(task, context)}${marks}<h1 class="task-page-title">${esc(task.title)}</h1>`;
 };
 
 export const taskHeadWorkHtml = (task, context) =>
-  isReviewTask(task, context) ? "" : taskWorkReviewHtml(task, context);
+  isReviewTask(task, context) ? "" : taskLinkedReviewsHtml(task, context);
 
 export const taskHeadHtml = (task, context = {}, live = false) => `<header class="task-page-head">
-  <div data-task-heading${isReviewTask(task, context) ? ' class="task-review-title"' : ""}>${taskHeadingHtml(task, context)}</div>
-  ${taskMetaHtml(task, context, live)}
-  <div data-task-header-links>${live ? "" : taskHeaderLinksHtml(task, context)}</div>
-  <div data-task-head-work>${taskHeadWorkHtml(task, context)}</div>
-  <div class="task-subtasks-host" data-review-subtask-asks hidden></div>
+  <div class="task-head-content${isReviewTask(task, context) ? " task-review-title" : ""}">
+    <div data-task-head-parent data-task-head-detail>${parentBreadcrumbHtml(task, context)}</div>
+    <div class="task-head-row">
+      <div data-task-head-marks data-task-head-detail>${taskHeadingMarksHtml(task, context)}</div>
+      <span class="task-head-short-title" aria-hidden="true">${esc(task.title)}</span>
+      ${taskHeaderActionsHtml(task, context)}
+    </div>
+    <h1 class="task-page-title">${esc(task.title)}</h1>
+    <div class="task-head-details" data-task-head-detail>
+      ${taskMetaHtml(task, context, live)}
+      <div data-task-header-links>${live ? "" : taskHeaderLinksHtml(task, context)}</div>
+      <div data-task-head-work>${taskHeadWorkHtml(task, context)}</div>
+      <div class="task-subtasks-host" data-review-subtask-asks hidden></div>
+    </div>
+  </div>
 </header>`;
 
 const headPart = (task, context) => ({ name: "head", html: taskHeadHtml(task, context, true), key: "head" });

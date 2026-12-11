@@ -2017,7 +2017,7 @@ describe("work-task review entry", () => {
       } });
       await vi.waitFor(() => expect(host.querySelector('[data-work-task-review]')).toBeNull());
       await vi.waitFor(() => expect(otherHost.querySelector('[data-work-task-review]')?.textContent).toBe("Review #71 · Open"));
-      expect(host.querySelector('.task-work-review-hint')).not.toBeNull();
+      expect(host.querySelector("[data-task-request-review]").hidden).toBe(false);
     } finally { otherPage.dispose(); otherFrame.remove(); }
   });
 
@@ -2056,8 +2056,11 @@ describe("work-task review entry", () => {
     await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", work);
     call = vi.fn(() => new Promise(() => {}));
     await mount();
-    expect(host.querySelector('.task-work-review-hint')?.textContent).toBe("Request a review from @wire-facade");
-    expect(host.querySelector('.task-work-review-hint a').getAttribute("href")).toBe("#/device/dev-1/project/proj-1/workspace/ws-1/changes");
+    const request = host.querySelector("[data-task-request-review]");
+    expect(request.hidden).toBe(false);
+    expect(request.textContent).toBe("Request review");
+    expect(request.getAttribute("aria-label")).toBe("Request review from @wire-facade");
+    expect(host.querySelector(".task-work-review-hint")).toBeNull();
   });
 });
 

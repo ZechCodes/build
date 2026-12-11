@@ -13,6 +13,7 @@ import { copyText } from "./clipboard.js";
 import { notifyError, notifySuccess } from "./notify.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
+import { taskReviewRequest } from "./taskWorkReview.js";
 import { ICON_ELLIPSIS, ICON_USER } from "./icons.js";
 import { esc } from "./text.js";
 import { watchButtonHtml } from "./watchToggle.js";
@@ -32,9 +33,10 @@ function statusMenu(task, context) {
   return menuButtonMarkup(label, columns, { title: `Status: ${label}`, arrow: false });
 }
 
-function moreMenu(task, { canEditBody, readOnly, review, subtaskSupport }) {
+function moreMenu(task, { canEditBody, readOnly, review, subtaskSupport }, request) {
   const canOpenSubtasks = subtaskSupport?.subtasks === true && !taskReviewSummaryFor(task, review);
   const options = [
+    request && { id: "request-review", label: "Request review", description: `From @${request.label}` },
     canEditBody && { id: "edit-body", label: "Edit body" },
     { id: "info", label: "Task info" },
     canOpenSubtasks && { id: "subtasks", label: "Sub-tasks" },
@@ -49,13 +51,23 @@ const priorityChip = (task) =>
   `<button type="button" class="task-meta-chip task-meta-priority" data-task-priority-chip aria-label="Priority: ${esc(priorityLabel(task.priority))}" aria-haspopup="dialog">${esc(priorityLabel(task.priority))}</button>`;
 
 export function taskMetaHtml(task, context, live) {
-  const watch = context.watch ? watchButtonHtml(context.watch) : "";
   return `<div class="task-meta" role="group" aria-label="Task metadata">
     <div data-task-status-menu>${statusMenu(task, context)}</div>
     ${live || hasPriority(task) ? priorityChip(task) : ""}
     <div class="task-meta-labels" data-task-label-chips>${(task.labels || []).map(labelChip).join("")}</div>
     <button type="button" class="task-meta-chip task-assign-open" data-task-assign="${esc(task.id)}" aria-label="Assignee: ${esc(taskAssigneeName(task, context))}" aria-haspopup="dialog">${assigneeChipContents(task, context)}</button>
-    <div class="task-meta-actions">${watch}<div data-task-more-menu>${moreMenu(task, context)}</div></div>
+  </div>`;
+}
+
+const requestLabel = (request) => `Request review from @${request.label}`;
+
+export function taskHeaderActionsHtml(task, context) {
+  const watch = context.watch ? watchButtonHtml(context.watch) : "";
+  const request = taskReviewRequest(task, context);
+  const requestAttrs = request ? ` aria-label="${esc(requestLabel(request))}" title="${esc(requestLabel(request))}"` : " hidden";
+  return `<div class="task-meta-actions">
+    <button type="button" class="btn mini task-review-request" data-task-request-review${requestAttrs}>Request review</button>
+    ${watch}<div data-task-more-menu>${moreMenu(task, context)}</div>
   </div>`;
 }
 
@@ -68,19 +80,22 @@ function syncPriority(button, before, task) {
 }
 
 function keepTaskMenu(slot, buttonMarker, onChoose) {
+  let markup = slot.innerHTML;
   const button = slot.querySelector(".caret");
   button.setAttribute(buttonMarker, "");
   const menu = mountSplitMenu(slot, { followAnchor: true, onChoose: (action) => onChoose(action, button) });
-  let markup = null;
   return {
     button,
     update(next) {
       if (next === markup) return;
-      if (markup) patchSplitMenu(slot, markup, next);
+      patchSplitMenu(slot, markup, next);
       markup = next;
       menu.refreshMenu();
     },
     close: menu.closeMenu,
+    reposition() {
+      if (menu.isOpen()) menu.refreshMenu();
+    },
   };
 }
 
@@ -91,18 +106,38 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
   const labels = host.querySelector("[data-task-label-chips]");
   const assignee = host.querySelector("[data-task-assign]");
   const linksHost = host.querySelector("[data-task-header-links]");
+  const requestButton = host.querySelector("[data-task-request-review]");
+  const phone = host.ownerDocument.defaultView.matchMedia?.("(max-width: 640px)");
+  let request;
+  let menuTask, menuContext;
+  const updateMore = () => more.update(moreMenu(menuTask, menuContext, phone?.matches && request));
   const links = new Map();
   // The pure renderer also supplies the initial label chips for HTML consumers.
   labels.replaceChildren();
 
   priority.onclick = () => openInfo(priority, "#task-priority");
   assignee.onclick = () => openPicker(assignee);
+  requestButton.onclick = () => chooseAction("request-review", requestButton);
+  phone?.addEventListener("change", updateMore);
+
+  function syncActions(task, context) {
+    menuTask = task;
+    menuContext = context;
+    request = taskReviewRequest(task, context);
+    requestButton.hidden = !request;
+    if (request) {
+      const label = requestLabel(request);
+      requestButton.title = label;
+      requestButton.setAttribute("aria-label", label);
+    }
+    updateMore();
+  }
   return {
     more: more.button,
     update(task, context) {
       status.update(statusMenu(task, context));
       status.button.disabled = Boolean(context.readOnly);
-      more.update(moreMenu(task, context));
+      syncActions(task, context);
       syncPriority(priority, labels, task);
       patchList(labels, task.labels || [], {
         keyOf: (label) => label,
@@ -114,7 +149,17 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
       patchInnerHtml(assignee, assigneeChipContents(task, context));
       patchParts(linksHost, links, [{ name: "links", html: taskHeaderLinksHtml(task, context) }]);
     },
-    dispose() { void status.close(); void more.close(); },
+    hideDetails() {
+      const active = host.ownerDocument.activeElement;
+      if (host.contains(active) && active.closest("[data-task-head-detail]")) more.button.focus({ preventScroll: true });
+      void status.close();
+    },
+    reposition: more.reposition,
+    dispose() {
+      phone?.removeEventListener("change", updateMore);
+      void status.close();
+      void more.close();
+    },
   };
 }
 
@@ -125,7 +170,7 @@ async function copyTaskLink({ deviceId, projectId, taskId }) {
   else notifyError("Could not copy this task link");
 }
 
-export function createTaskHeader({ scope, actions, catalog, refreshCatalog }) {
+export function createTaskHeader({ scope, actions, catalog, refreshCatalog, navigate }) {
   let current, mount, info, picker;
   const read = () => current;
 
@@ -144,13 +189,17 @@ export function createTaskHeader({ scope, actions, catalog, refreshCatalog }) {
 
   function openInfo(opener, initialFocus = "[data-task-info-dismiss]") {
     if (info) return;
-    const origin = () => opener.isConnected && !opener.hidden ? opener : mount?.more;
+    const origin = () => opener.isConnected && !opener.hidden && !opener.closest("[inert]") ? opener : mount?.more;
     info = openTaskInfo({ origin, initialFocus, read, onClose: () => { info = null; }, actions: { ...actions, assign: openPicker }, scope });
     info.sync(current.task, current.context);
   }
 
   const chooseAction = (id, opener) => {
     const handlers = {
+      "request-review": () => {
+        const request = taskReviewRequest(current.task, current.context);
+        if (request) navigate(request.route);
+      },
       "edit-body": () => actions.editBody(opener),
       info: () => openInfo(opener),
       subtasks: () => actions.subtasks?.(opener),
@@ -171,6 +220,8 @@ export function createTaskHeader({ scope, actions, catalog, refreshCatalog }) {
       picker?.setTask?.(task);
       picker?.setOptions?.(assigneeOptions(context.agentGroups));
     },
+    hideDetails() { mount?.hideDetails(); },
+    reposition() { mount?.reposition(); },
     dispose() {
       mount?.dispose();
       void picker?.close();

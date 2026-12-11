@@ -87,6 +87,9 @@ function measure(page) {
   }, { bar, field, last });
 }
 
+const settleMotion = (locator) => locator.evaluate((node) =>
+  Promise.all(node.getAnimations().map((animation) => animation.finished.catch(() => {}))));
+
 async function parkAtTail(page) {
   await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
   await page.getByRole("button", { name: "Jump to bottom" }).click();
@@ -104,6 +107,7 @@ for (const width of [390, 1280]) {
       expect(resting.bar.left).toBeCloseTo(resting.timeline.left, 0);
       expect(resting.bar.right).toBeCloseTo(resting.timeline.right, 0);
       expect(resting.last.bottom).toBeLessThanOrEqual(resting.bar.top + 1);
+      await settleMotion(page.locator(".task-page-head"));
       await captureLayout(page, `task-floating-bar-${width}-rest.png`);
 
       await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
@@ -125,6 +129,7 @@ for (const width of [390, 1280]) {
       await expect.poll(async () => (await measure(page)).top).toBeGreaterThan(resting.top);
       const focused = await measure(page);
       expect(focused.last.bottom).toBeLessThanOrEqual(focused.bar.top + 1);
+      await settleMotion(page.locator(".task-composer .composer-inline"));
       await captureLayout(page, `task-floating-bar-${width}-focused.png`);
       await text.fill("Line\n".repeat(100));
       // At 844px the shared 320px composer ceiling would be too short.
@@ -203,8 +208,7 @@ it("lifts above the visual viewport without moving the task's scroll position", 
     await mountTask(page, basePath);
     await parkAtTail(page);
     await page.locator(field).fill("Line\n".repeat(100));
-    await page.locator(".task-composer .composer-inline").evaluate((composer) =>
-      Promise.all(composer.getAnimations().map((animation) => animation.finished)));
+    await settleMotion(page.locator(".task-composer .composer-inline"));
     await page.waitForFunction(() => {
       const pane = document.querySelector("#task-pane");
       return Math.abs(pane.scrollHeight - pane.clientHeight - pane.scrollTop) <= 1;

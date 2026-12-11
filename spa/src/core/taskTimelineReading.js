@@ -48,7 +48,7 @@ export function taskReadingViewport(host) {
   const bar = host.querySelector("[data-task-comment-bar]")?.getBoundingClientRect();
   return {
     top: Math.max(pane.top + host.clientTop, header?.bottom ?? pane.top),
-    bottom: Math.min(pane.bottom, bar?.top ?? pane.bottom),
+    bottom: bar?.height ? Math.min(pane.bottom, bar.top) : pane.bottom,
   };
 }
 

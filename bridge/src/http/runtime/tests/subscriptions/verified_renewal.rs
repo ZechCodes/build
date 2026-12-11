@@ -264,7 +264,9 @@ async fn another_bindings_bearer_cannot_renew_the_tls_opening() {
 async fn only_a_live_opening_can_reserve_renewal_capacity_after_peer_throttling() {
     let opening = hosted_opening(active("family-a")).await;
     let rotated = "rotated-family-token";
+    let unknown = "unknown-test-bearer";
     hosted_answers(&opening.hosted, rotated, active("family-a"), None).await;
+    hosted_answers(&opening.hosted, unknown, ResponseTemplate::new(401), None).await;
 
     // Opening the fixture already spent one unknown admission for this peer.
     for index in 1..16 {
@@ -277,7 +279,7 @@ async fn only_a_live_opening_can_reserve_renewal_capacity_after_peer_throttling(
             ))
             .header("origin", "https://app.example")
             .header("cf-connecting-ip", format!("192.0.2.{index}"))
-            .bearer_auth("unknown-test-bearer")
+            .bearer_auth(unknown)
             .send()
             .await
             .unwrap();

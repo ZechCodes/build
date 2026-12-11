@@ -487,8 +487,9 @@ it("stores a viewport read mark on the first visit to a long unwatched task", as
     await page.evaluate(startCachedShell, taskHash);
     const next = Number(mark.slice(3)) + 1;
     await page.waitForFunction((id) => document.querySelector(".task-unread-line")?.nextElementSibling?.id === id, `comment-tc-${next}`);
-    await frames(page);
-    expect(Math.abs((await readingPosition(page, next)).offset)).toBeLessThanOrEqual(8);
+    // The divider is inserted during paint. Its landing also depends on the
+    // measured sticky header and the opening controller's layout observer.
+    await expect.poll(async () => Math.abs((await readingPosition(page, next)).offset)).toBeLessThanOrEqual(8);
   }, phone);
 }, 30_000);
 

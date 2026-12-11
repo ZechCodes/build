@@ -854,13 +854,14 @@ it.each(railEdits)("edits the keyed $rail rail grant and keeps the chat through 
 it("recovers an edit left pending in project settings from the chat grant row", async () => {
   await session.withPage(async ({ page, basePath }) => {
     const grant = { ...taskGrant, expires_at: 1800007200 };
-    await openFixture(page, basePath, { snapshots: [
+    // Start on the editor's page. The Changes view can canonicalize its
+    // source before an immediate synthetic hash change is handled.
+    await openFixture(page, basePath, { hash: settingsRoute, snapshots: [
       [scope(pin), [grant]], [{ mode: "project", project_id: "p", include_task_attachments: true }, [grant]],
     ] });
     await greetWithHeldInventory(page);
     await holdEdit(page);
-    await page.evaluate(hash => { location.hash = hash; }, settingsRoute);
-    const settingsRow = page.locator("#root [data-secret-row]").filter({ hasText: grant.name });
+    const settingsRow = page.locator(`#root [data-secret-row][data-patch-key="${grant.secret_id}"]`);
     await descendantEdit(settingsRow).click();
     const dialog = page.locator("[data-settings-overlay]").getByRole("dialog");
     await dialog.getByLabel("Expiry", { exact: true }).selectOption("none");

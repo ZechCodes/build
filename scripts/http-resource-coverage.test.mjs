@@ -353,7 +353,7 @@ const sourceFingerprintParts = {
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
   "connection.js": ["88e14f10", "710b96ff", "9438fed2", "2473d580", "a3ef4306", "5a1b92cf", "bb95dd76", "942228ac"],
-  "core/activityRuns.js": ["e6eff878", "6b26ec27", "447afe28", "5599af30", "3ccc8cc9", "e3c83fb8", "07def5b8", "b0851981"],
+  "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
   "core/agentModes.js": ["5764f59d", "200944fd", "e1fb485f", "a1b58c05", "633b7f0f", "f9b7cbcd", "4e62b9db", "31bcb3a8"],

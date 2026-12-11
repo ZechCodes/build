@@ -13,6 +13,7 @@
 import { EVENT_META } from "./threadEvents.js";
 
 export const ACTIVITY_PREVIEW_ROWS = 5;
+export const FULL_ACTIVITY_PREVIEW_ROWS = 6;
 
 /// The first line of a summary, which is what a row's head shows.
 ///
@@ -184,5 +185,5 @@ export function activityRunSummary(digests, runEntries) {
   const counted = covering.reduce((total, digest) => total + rowsCountedBy(digest), 0);
   const count = counted + rows.filter((row) => !digestCovering(covering, sequenceOf(row))).length;
   const call = newestCall(newestHeldCall(toolCalls), digestLastCall(covering));
-  return { count, ...headOf(call, activities.at(-1)) };
+  return { count: Math.max(count, rows.length), ...headOf(call, activities.at(-1)) };
 }

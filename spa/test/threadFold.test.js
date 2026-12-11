@@ -73,7 +73,7 @@ const rowOfSequence = (sequence) => document.querySelector(`[data-sequence="${se
 
 const collapsedLabel = (items) => {
   const host = document.createElement("div");
-  host.innerHTML = threadHtml({ items });
+  host.innerHTML = threadHtml({ items: [...items, { type: "message", data: { role: "agent", body: "Done." } }] });
   return host.querySelector(".thread-activity-group-toggle").textContent;
 };
 
@@ -87,7 +87,7 @@ describe("rows that fold under the call that spawned them", () => {
     const rowsTheReaderCanSee = 2;
     expect(runs[0].querySelector(".thread-activity-group-list").children).toHaveLength(rowsTheReaderCanSee);
     // Two rows to see, three in the run: the folded thought counts too.
-    expect(collapsedLabel(items)).toBe("See 3 recent actions");
+    expect(collapsedLabel(items)).toBe("See 3 past actions");
 
     const parent = rowOfSequence(SPAWNING_CALL_SEQUENCE);
     expect(parent.tagName).toBe("DETAILS");
@@ -112,7 +112,10 @@ describe("rows that fold under the call that spawned them", () => {
     expect(document.querySelector(".thread-activity-group-list").children).toHaveLength(rowsTheReaderCanSee);
     // Two rows to see, four in the run: the spawning call stands for
     // everything the subagent it started did, at every depth.
-    expect(collapsedLabel(items)).toBe("See 4 recent actions");
+    expect(collapsedLabel(items)).toBe("See 4 past actions");
+    document.body.innerHTML = threadHtml({ items });
+    expect(document.querySelector(".thread-activity-group-toggle")).toBeNull();
+    expect(rowOfSequence(20)).not.toBeNull();
   });
 
   it("draws a row once and stops when two rows name each other as parent", () => {
@@ -134,7 +137,7 @@ describe("rows that fold under the call that spawned them", () => {
     expect(document.querySelectorAll(".thread-activity-children")).toHaveLength(0);
     expect(document.querySelector(".thread-activity-group-list").children).toHaveLength(2);
     // Both rows count, the thought as much as the call.
-    expect(collapsedLabel(items)).toBe("See 2 recent actions");
+    expect(collapsedLabel(items)).toBe("See 2 past actions");
     expect(document.querySelectorAll(`[data-sequence="${subagentThought.data.sequence}"]`)).toHaveLength(1);
 
     paint([spawningCall, subagentThought, laterCall]);
@@ -148,7 +151,7 @@ describe("rows that fold under the call that spawned them", () => {
 
     expect(revealThreadSequence(scroller, SPAWNING_CALL_SEQUENCE)).toBe(true);
     expect(rowOfSequence(SPAWNING_CALL_SEQUENCE).open).toBe(true);
-    expect(document.querySelector(".thread-activity-group-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector(".thread-activity-group-list")).not.toBeNull();
   });
 
   it("does nothing for a sequence no row carries, or for one that is not a number", () => {

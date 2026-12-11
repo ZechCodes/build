@@ -134,7 +134,7 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     await preview.first().waitFor();
     expect(await sequences(preview)).toEqual([26]);
     expect(await sequences(full)).toEqual(Array.from({ length: 23 }, (_, index) => index + 1).filter((sequence) => sequence !== 19));
-    expect(await head.count()).toBe(2);
+    expect(await head.count()).toBe(1);
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 
@@ -199,9 +199,9 @@ async function measureArrivals(page, firstArrival, lateArrival, { join = 70, pre
       const entries = [...run.parentElement.children].flatMap((row) => {
         const key = row.dataset.key;
         const head = row.querySelector(":scope > .thread-activity-group-head");
-        if (!head) return [[key, row]];
         const children = [...row.querySelectorAll(":scope > .thread-activity-run-preview > *")];
-        return [[key, head], ...children.map((child) => [`${key}/${child.dataset.sequence}`, child])];
+        if (!head && !children.length) return [[key, row]];
+        return [...(head ? [[key, head]] : []), ...children.map((child) => [`${key}/${child.dataset.sequence}`, child])];
       });
       return Object.fromEntries(entries.flatMap(([key, row]) => {
         const visible = visibleBounds(row, viewport);

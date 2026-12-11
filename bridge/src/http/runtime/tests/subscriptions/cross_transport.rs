@@ -21,14 +21,23 @@ struct Families {
 
 #[async_trait]
 impl GrantVerifier for Families {
-    async fn verify(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+    async fn verify(
+        &self,
+        bearer: &str,
+        _source: Option<std::net::IpAddr>,
+    ) -> Result<VerifiedAuthority, AuthError> {
         let mut authority = authority_with(self.live.clone(), Duration::from_secs(60));
         authority.identity.family_id = bearer.to_owned();
         Ok(authority)
     }
 
-    async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-        self.verify(bearer).await
+    async fn revalidate(
+        &self,
+        bearer: &str,
+        _source: Option<std::net::IpAddr>,
+        _opening_renewal: Option<crate::http::auth::OpeningRenewalPermit>,
+    ) -> Result<VerifiedAuthority, AuthError> {
+        self.verify(bearer, None).await
     }
 }
 

@@ -9,6 +9,7 @@ use std::time::Instant;
 use super::types::PendingAgentTurn;
 use crate::app::TabKey;
 use crate::operation::OperationReceipt;
+use crate::templates::{without_trailing_user_ask_note, USER_ASK_NOTE};
 
 mod settling;
 
@@ -323,7 +324,12 @@ impl DeliveryQueue {
             // instruction. Rebuild the cold half from that source so this
             // operation gets exactly one protocol block. The payload itself is
             // already fenced to the receipt being attached.
-            say.cold = format!("{}\n\n{exact_cold}", say.warm);
+            let cold = if say.warm.contains(USER_ASK_NOTE.trim()) {
+                without_trailing_user_ask_note(&exact_cold)
+            } else {
+                &exact_cold
+            };
+            say.cold = format!("{}\n\n{cold}", say.warm);
             say.warm = exact_warm;
         }
         turn.wants_catch_up = false;

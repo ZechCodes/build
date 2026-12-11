@@ -682,6 +682,12 @@ fn an_idle_project_agent_hears_its_prompt_on_a_native_post_after_a_restart() {
     let said = the_turn_of(&drained(&mut state), "op-after-restart");
 
     let cold = one_line(&said.cold);
+    assert_eq!(
+        cold.matches("Write one self-contained ask per comment.")
+            .count(),
+        1,
+        "{cold}"
+    );
     assert!(
         cold.starts_with("what changed overnight?"),
         "the user's words come first: {cold}"
@@ -752,6 +758,14 @@ fn a_workspace_agents_native_post_is_not_given_the_project_prompt() {
     ));
     assert_eq!(posted["ok"], true, "{posted:?}");
     let said = the_turn_of(&drained(&mut state), "op-coding");
+    assert_eq!(
+        said.cold
+            .matches("Write one self-contained ask per comment.")
+            .count(),
+        1,
+        "{}",
+        said.cold
+    );
     assert!(
         !said.cold.contains("You stand in the project's base"),
         "{}",

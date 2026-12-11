@@ -423,12 +423,16 @@ function menuKeyboard({ caret, menu, isOpen, openMenu, closeMenu, choose }) {
  *  `keepWithin` names the region a lifted menu stays inside, by its bottom
  *  edge (`bottomBoundOf`): the rail's panel, which on a phone stops on the
  *  bubble strip that would otherwise cover the menu's last rows.
+ *  Set `liftFromScroller` to false when CSS anchors and bounds the menu
+ *  inside its scroller.
  *
  *  Split out of `mountSplitButton` because the composer's send is a split
  *  button whose press is NOT a single-flight action with a busy label: it is a
  *  submit that restores its own button, and re-rendering it under the poll is
  *  the composer's business. What both share is the menu. */
-export function mountSplitMenu(container, { onChoose, onOpenChange = null, keepWithin = null, followAnchor = false }) {
+export function mountSplitMenu(container, {
+  onChoose, onOpenChange = null, keepWithin = null, followAnchor = false, liftFromScroller = true,
+}) {
   const caret = container.querySelector(CARET_SELECTOR);
   const menu = container.querySelector(SPLIT_MENU_SELECTOR);
 
@@ -460,7 +464,7 @@ export function mountSplitMenu(container, { onChoose, onOpenChange = null, keepW
   // Lifted out of a scrolling ancestor once per opening, and put back once
   // the menu has shut (`closeMenu`).
   const liftIfScrolling = () => {
-    if (settleLiftedMenu || !scrollingAncestorOf(menu)) return;
+    if (!liftFromScroller || settleLiftedMenu || !scrollingAncestorOf(menu)) return;
     const onAnchorMoved = followAnchor ? refreshPlacement : closeMenu;
     settleLiftedMenu = liftMenuOutOfScroll(container, menu, onAnchorMoved, keepWithin ? keepWithin() : null);
   };

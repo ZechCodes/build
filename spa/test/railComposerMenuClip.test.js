@@ -102,9 +102,6 @@ const boxesAroundMenu = (menu) => {
   return chain;
 };
 
-const classesAround = (selector) =>
-  boxesAroundMenu(panel().querySelector(`${selector} .splitmenu`)).map((box) => box.className.trim());
-
 beforeEach(async () => {
   document.body.innerHTML = bodyHtml;
   localStorage.clear();
@@ -122,10 +119,12 @@ describe("the menus on the composer's row", () => {
   it("hangs both of them inside the composer's own box", async () => {
     await mountRailWithMenus();
     for (const selector of ["#railinputmodel", "#railinputreasoning"]) {
-      expect(panel().querySelector(`${selector} .splitmenu`)).toBeTruthy();
-      expect(classesAround(selector)).toEqual(
-        expect.arrayContaining(["splitbtn", "composer attachable", "thread-composer"]),
-      );
+      const menu = panel().querySelector(`${selector} .splitmenu`);
+      expect(menu).toBeTruthy();
+      const boxes = boxesAroundMenu(menu);
+      for (const ancestor of [".splitbtn", ".composer.attachable.composer-glass", ".thread-composer"]) {
+        expect(boxes.some((box) => box.matches(ancestor)), ancestor).toBe(true);
+      }
     }
   });
 });

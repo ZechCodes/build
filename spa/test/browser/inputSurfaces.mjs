@@ -14,7 +14,7 @@ export const INPUT_SOURCES = {
   "core/changesComposer.js": "changes composer",
   "core/compose.js": "compose",
   "core/composeView.js": "compose",
-  "core/composer.js": "new conversation / task composer",
+  "core/composer.js": "new conversation / task comment",
   "core/createWorkspaceEnvironmentDraft.js": "new environment",
   "core/createWorkspaceFolders.js": "new environment / workspace advanced folders",
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",
@@ -36,11 +36,11 @@ export const INPUT_SOURCES = {
   "core/taskReviewVerdictConfirm.js": "reject confirmation",
   "core/taskSubtaskSectionRender.js": "task controls / Add sub-task title",
   "core/taskWaitingOnRender.js": "task controls / Waiting on prerequisite search",
+  "core/thread.js": "sending message editor",
   "core/toolbar.js": "toolbar projects / toolbar workspaces",
   "core/trackerAssigneeControl.js": "task controls / assignee note",
   "core/trackerAssigneePicker.js": "assignee note",
   "core/trackerTaskInfo.js": "task controls / Task info labels",
-  "core/trackerTaskRender.js": "task body and comment",
   "core/workspaceLifecycleSetting.js": "device settings",
   "core/workspaceRefPicker.js": "workspace refs",
   "core/workspaceReviewForm.js": "Request review",
@@ -83,7 +83,6 @@ export const INPUT_FILE_SOURCES = {
   "core/filesUploadActions.js": "hidden directory upload picker",
   "core/composer.js": "hidden attachment picker",
   "core/taskComposer.js": "hidden task attachment picker",
-  "core/trackerTaskRender.js": "hidden task comment attachment picker",
 };
 export const INPUT_RADIO_SOURCES = {
   "core/secretComposer.js": "secret scope choices (covered by secretComposerLayout)",
@@ -108,6 +107,7 @@ export const INPUT_SURFACES = [
   { name: "PR merge", selectSurface: "PR merge", selectors: ["[data-pr-merge-branch]", "[data-review-close-description]"] },
   { name: "Request review", selectSurface: "Request review", selectors: ["[data-review-title]", "[data-review-description]", "[data-review-base]", "#review-create-assignee"] },
   { name: "new conversation", selectSurface: "new conversation", selectors: ["[data-new-agent-name]", ".rail-composer textarea"] },
+  { name: "sending message editor", selectors: [".thread-post-editor textarea"] },
   { name: "pairing", selectors: ["#paircode"] },
   { name: "Add by URL", selectors: ["#bridge-url"] },
   { name: "directory browser", selectors: ["#bdirnew"] },
@@ -138,6 +138,7 @@ const modules = {
   fileUploads: "src/core/filesUploadActions.js",
   changes: "src/core/changesComposer.js", editor: "src/core/fileEditor.js", reviewFeedback: "src/core/taskReviewFeedback.js", reviewConfirm: "src/core/taskReviewVerdictConfirm.js",
   sourceDrafts: "src/core/projectChangesDrafts.js", uiStore: "src/core/localUiStore.js", directoryScope: "src/core/directoryScope.js",
+  thread: "src/core/thread.js",
 };
 export const inputSurfaceModuleGroups = [modules, ...selectSurfaceModuleGroups];
 
@@ -167,6 +168,13 @@ async function seedInputSurface({ name, theme }) {
   await m.cache.writeCached({ deviceId: device.id, entityId: "", kind: "workspaces" }, [workspace]);
 
   const mounts = {
+    "sending message editor"() {
+      const item = m.thread.provisionalThreadItem({
+        operationId: "input-post", message: { body: "Edit these words before sending." }, deliveryStatus: "sending",
+      });
+      item.data.local_post = { attempted: false };
+      root.innerHTML = m.thread.threadHtml({ items: [item] });
+    },
     "New folder"() {
       root.innerHTML = '<div class="ftree-list"><div class="frow fdir" data-kind="dir" data-path="docs"><span class="fname">docs</span></div></div>';
       dispose(m.fileUploads.mountFilesUploadActions(root, {

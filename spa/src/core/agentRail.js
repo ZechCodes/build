@@ -96,7 +96,7 @@ import { notifyError, notifySuccess } from "./notify.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
 import { contextFor, deviceContextIdentity, deviceFeedView } from "./deviceContexts.js";
 import { deviceCatalog, followDeviceCatalog } from "./inboxDevices.js";
-import { createConversationCache, withdrawProvisionalMessage, writeProvisionalMessage } from "./conversationCache.js";
+import { createConversationCache, deletePendingPost, editPendingPost, withdrawProvisionalMessage } from "./conversationCache.js";
 import { applyConversationReset, conversationResetSupportAddress, cachedConversationThreadId } from "./conversationReset.js";
 import { syncThreadWindow, threadGenerationParam } from "./threadSync.js";
 import {
@@ -104,6 +104,7 @@ import {
   creationMessageHasArrived,
   postSubmission,
   provisionalMessageEntry,
+  stageSubmission,
   rekeyPostedMessage,
   settleProvisional,
 } from "./threadSend.js";
@@ -151,6 +152,8 @@ import {
   timelineEntries,
   wireThreadAttachments,
   wireThreadOptions,
+  wireThreadPostActions,
+  displacedPostEdits,
   wireThreadComposer,
   threadItemKey,
   pressIsTheBrowsers,
@@ -301,7 +304,7 @@ const legacyRecoveryAction = (recovery) => recovery.kind === "creation" ? "Retry
 
 const recoveryAction = (recovery) => {
   if (!recovery.canRetry) return "";
-  const label = recovery.durable && recovery.status === "uncertain" ? "Check again" : legacyRecoveryAction(recovery);
+  const label = recovery.retryPost ? "Retry" : recovery.durable && recovery.status === "uncertain" ? "Check again" : legacyRecoveryAction(recovery);
   return `<button type="button" data-recovery-action="retry">${label}</button>`;
 };
 
@@ -3224,9 +3227,11 @@ function mountRailOnContext(host, context, swap) {
     const digests = digestsOf(thread);
     // The conversation an option reply is keyed under: the controller's, since
     // the record holds the window and not the name of the thread it is over.
-    const conversationId = controllerInFocus().identity.conversationId || null;
+    const controller = controllerInFocus();
+    const conversationId = controller.identity.conversationId;
     // The level reads the cached thread; it never changes what was cached.
     const held = threadItems(thread);
+    for (const edit of displacedPostEdits(body, held)) controller.preserveLostPostEdit(edit.operationId, edit.body);
     const newest = newestRowSequence(held);
     const activityChanged = newest !== newestRowSequence(paintedThreadItems);
     const shown = itemsAtDetailLevel(held, detailLevel());
@@ -3235,7 +3240,7 @@ function mountRailOnContext(host, context, swap) {
       runItemsOf: fetchedRunItems,
       runStateOf: (key, digestStarts) => runs.stateOf(key, digestStarts),
       previewItemsOf: (digests) => runs.previewItems(digests),
-      threadState: controllerInFocus().threadState,
+      threadState: controller.threadState,
       unreadFrom,
       place: conversationPlace(),
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
@@ -3407,6 +3412,7 @@ function mountRailOnContext(host, context, swap) {
         sendId: COMPOSER_IDS.send,
         hintId: COMPOSER_IDS.hint,
         placeholder: composerPlaceholder(),
+        glassy: true,
         attachable: true,
         secretAttachable: canAttachSecret(),
         modelMenu: true,
@@ -3551,6 +3557,8 @@ function mountRailOnContext(host, context, swap) {
     wireThreadLinks(body, openLink);
     wireThreadSentMessages(body, controller.threadState);
     wireThreadArrivals(body, controller.threadState);
+    wireThreadPostActions(body, (request) => actOnQueuedPost(controller, request),
+      (error) => notifyError("Could not update the message", error.message));
     wireThreadOptions(body, (choice) => choose(choice).catch((error) => {
       notifyError("Choice failed", error.message);
       throw error;
@@ -3576,6 +3584,31 @@ function mountRailOnContext(host, context, swap) {
       pressActivityRun(key);
     };
   };
+
+  async function actOnQueuedPost(controller, { action, operationId, body }) {
+    if (action === "retry") return controller.retryCachedPost(operationId);
+    if (action === "copy-edit") {
+      if (!controller.copyLostPostEditToDraft(operationId)) throw new Error("Clear the composer draft before copying the edit.");
+      repaintLostPostEdit(controller);
+      return true;
+    }
+    const address = conversationRecordAddress(cacheScope, controller.identity);
+    if (!address) return false;
+    const result = action === "edit"
+      ? await editPendingPost(address, operationId, body)
+      : await deletePendingPost(address, operationId);
+    if (action === "edit" && !result.applied) {
+      controller.preserveLostPostEdit(operationId, body);
+      repaintLostPostEdit(controller);
+    }
+    return result.applied;
+  }
+
+  function repaintLostPostEdit(controller) {
+    if (controllerInFocus() !== controller) return;
+    paintedChat = null;
+    paintChat();
+  }
 
   /// Wire the pinned box. `panel` rather than the composer row itself, so a file
   /// dropped anywhere on the conversation lands in the tray — the gesture aims
@@ -4173,7 +4206,7 @@ function mountRailOnContext(host, context, swap) {
       handle.rekey(provisionalAgentId, createdAgent.id, { ...provisionalAgent, ...createdAgent, id: createdAgent.id });
       const addressedSubmission = controller.addressSubmission(submission, creationCall);
       await postSubmission(controller, addressedSubmission, (posted) =>
-        rekeyPostedMessage(handle, provisionalMessageKey, provisionalMessage, posted, addressedSubmission));
+        rekeyPostedMessage(handle, provisionalMessageKey, provisionalMessage, posted));
       messageDelivered = true;
       await wakeAgent(addressedSubmission);
     };
@@ -4246,14 +4279,20 @@ function mountRailOnContext(host, context, swap) {
     const wakesAgent = (entity.kind === "branch" || entity.kind === "workspace") && !agentIsUp(agent);
 
     let messageDelivered = false;
-    if (address && !submission.durable) void writeProvisionalMessage(address, submission.operationId, submission.message);
+    let preparedSubmission = submission;
+    const staged = address && !submission.durable ? stageSubmission(address, submission) : null;
 
     const call = async () => {
-      await postSubmission(controller, submission, (posted) => {
-        if (address) void settleProvisional(address, submission, posted);
+      const sent = await postSubmission(controller, submission, (posted) => address && settleProvisional(address, preparedSubmission, posted), {
+        persisted: staged?.persisted,
+        claim: async () => {
+          const prepared = staged ? await staged.claim() : submission;
+          if (prepared) preparedSubmission = prepared;
+          return prepared;
+        },
       });
       messageDelivered = true;
-      if (wakesAgent) {
+      if (sent && wakesAgent) {
         await wakeAgent(submission);
       }
     };
@@ -4265,9 +4304,9 @@ function mountRailOnContext(host, context, swap) {
       operation: () => controller.writeOperation(submission),
       failureSummary: "Message failed",
       onRevert: (error) => {
-        if (messageDelivered) return;
+        if (messageDelivered || !chatRepository.active) return;
         if (address) void withdrawProvisionalMessage(address, submission.operationId);
-        const restored = controller.restoreRejected(submission, error);
+        const restored = controller.restoreRejected(preparedSubmission, error);
         if (controllerInFocus() !== controller) return;
         if (restored === "restored") repaintComposerFromDraft();
         else syncChatRecovery();

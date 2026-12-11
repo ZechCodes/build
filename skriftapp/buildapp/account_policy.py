@@ -1,9 +1,10 @@
-"""Set Build account policy with the hosted-dev operator's database access."""
+"""Manage Build account policy with the hosted operator's database access."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 import sys
@@ -12,15 +13,68 @@ from uuid import UUID
 
 from skrift.db.models.user import User
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from buildapp.accounts import AccountPolicyValues, account_policy
 from buildapp.dev_bootstrap import dev_database_url, dev_engine, verify_dev_connection
 from buildapp.models import AccountPolicy, AccountPolicyAudit
 
 
+PROD_DATABASE_HOSTS = {"build-postgres", "build-postgres.8ly.svc.cluster.local"}
+
+
 class PolicyChangeRefused(Exception):
     """An operator request that is invalid for the target account."""
+
+
+def prod_database_url() -> str:
+    from skrift.config import get_settings
+
+    settings = get_settings()
+    if settings.auth.redirect_base_url != "https://getbuild.ing":
+        raise PolicyChangeRefused("requires production issuer configuration")
+    url = make_url(settings.db.url)
+    if not (
+        url.drivername == "postgresql+asyncpg"
+        and url.host in PROD_DATABASE_HOSTS
+        and url.port in (None, 5432)
+        and url.username == url.database == "build"
+        and not url.query
+        and settings.db.db_schema is None
+    ):
+        raise PolicyChangeRefused("requires production database configuration")
+    return settings.db.url
+
+
+def prod_engine(url: str):
+    return create_async_engine(url, poolclass=NullPool)
+
+
+async def verify_prod_connection(connection) -> None:
+    if connection.dialect.name == "postgresql" and await connection.scalar(text("""
+        SELECT current_user = 'build' AND session_user = 'build'
+          AND current_database() = 'build'
+          AND current_schemas(false) = ARRAY['public']::name[]
+    """)):
+        return
+    raise PolicyChangeRefused("requires production database identity and schema")
+
+
+@asynccontextmanager
+async def policy_session(url: str, environment: str):
+    engine_factory, verify = {
+        "dev": (dev_engine, verify_dev_connection),
+        "prod": (prod_engine, verify_prod_connection),
+    }[environment]
+    engine = engine_factory(url)
+    try:
+        async with async_sessionmaker(engine)() as db:
+            await verify(await db.connection())
+            yield db
+    finally:
+        await engine.dispose()
 
 
 async def account_for_change(
@@ -40,29 +94,33 @@ async def account_for_change(
 
 async def set_policy(
     url: str, user_id: UUID, actor: str, *, account_type: str | None = None,
-    tunnel_access: bool | None = None, dry_run: bool = False,
+    tunnel_access: bool | None = None, dry_run: bool = False, environment: str = "dev",
 ) -> dict:
-    engine = dev_engine(url)
-    try:
-        async with async_sessionmaker(engine)() as db:
-            await verify_dev_connection(await db.connection())
-            await account_for_change(db, user_id, tunnel_access, dry_run)
-            old = await account_policy(db, user_id)
-            new = updated_policy(old, account_type, tunnel_access)
-            report = {
-                "environment": "dev", "actor": actor, "user_id": str(user_id), "dry_run": dry_run,
-                "changed": old != new, "old_policy": asdict(old), "new_policy": asdict(new),
-            }
-            if old != new and not dry_run:
-                await db.merge(AccountPolicy(id=user_id, **report["new_policy"]))
-                db.add(AccountPolicyAudit(
-                    target_user_id=user_id, actor=actor,
-                    old_policy=report["old_policy"], new_policy=report["new_policy"],
-                ))
-                await db.commit()
-            return report
-    finally:
-        await engine.dispose()
+    async with policy_session(url, environment) as db:
+        await account_for_change(db, user_id, tunnel_access, dry_run)
+        old = await account_policy(db, user_id)
+        new = updated_policy(old, account_type, tunnel_access)
+        report = {
+            "environment": environment, "actor": actor, "user_id": str(user_id), "dry_run": dry_run,
+            "changed": old != new, "old_policy": asdict(old), "new_policy": asdict(new),
+        }
+        if old != new and not dry_run:
+            await db.merge(AccountPolicy(id=user_id, **report["new_policy"]))
+            db.add(AccountPolicyAudit(
+                target_user_id=user_id, actor=actor,
+                old_policy=report["old_policy"], new_policy=report["new_policy"],
+            ))
+            await db.commit()
+        return report
+
+
+async def lookup_prod_account(email: str) -> dict:
+    async with policy_session(prod_database_url(), "prod") as db:
+        result = await db.execute(select(User.id, User.is_active).where(User.email == email))
+        account = result.one_or_none()
+        if account is None:
+            raise PolicyChangeRefused("no account matches the supplied email in the production issuer")
+        return {"environment": "prod", "user_id": str(account.id), "active": account.is_active}
 
 
 def updated_policy(
@@ -85,27 +143,52 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     change = commands.add_parser("set", allow_abbrev=False)
-    change.add_argument("--env", required=True, choices=("dev",))
+    change.add_argument("--env", required=True, choices=("dev", "prod"))
     change.add_argument("--user-id", required=True, type=UUID)
     change.add_argument("--type", dest="account_type", choices=("free", "admin"))
     change.add_argument("--tunnel-access", choices=("on", "off"))
     change.add_argument("--dry-run", action="store_true")
     change.add_argument("--actor", type=operator_actor, default=f"uid:{os.geteuid()}")
+    change.add_argument("--authorize-prod", action="store_true")
+    change.add_argument("--confirm-user-id", type=UUID)
+    lookup = commands.add_parser("lookup", allow_abbrev=False, help="look up an exact email on stdin")
+    lookup.add_argument("--env", required=True, choices=("prod",))
     args = parser.parse_args(argv)
-    if args.account_type is None and args.tunnel_access is None:
-        change.error("supply --type or --tunnel-access")
+    if args.command == "set":
+        validate_change_args(change, args)
     return args
+
+
+def validate_change_args(parser, args):
+    if args.account_type is None and args.tunnel_access is None:
+        parser.error("supply --type or --tunnel-access")
+    if args.env == "prod":
+        if not args.authorize_prod:
+            parser.error("production account set requires --authorize-prod")
+        if args.confirm_user_id != args.user_id:
+            parser.error("production account set requires --confirm-user-id matching --user-id")
+    elif args.authorize_prod or args.confirm_user_id is not None:
+        parser.error("production confirmation flags require --env prod")
+
+
+async def run_command(args) -> dict:
+    if args.command == "lookup":
+        email = sys.stdin.read(257).removesuffix("\n")
+        if not (1 <= len(email) <= 255 and email.isprintable() and "@" in email):
+            raise PolicyChangeRefused("provide one email on stdin")
+        return await lookup_prod_account(email)
+    tunnel_access = {"on": True, "off": False, None: None}[args.tunnel_access]
+    url = prod_database_url() if args.env == "prod" else dev_database_url()
+    return await set_policy(
+        url, args.user_id, args.actor, account_type=args.account_type,
+        tunnel_access=tunnel_access, dry_run=args.dry_run, environment=args.env,
+    )
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    tunnel_access = {"on": True, "off": False, None: None}[args.tunnel_access]
     try:
-        url = dev_database_url()
-        report = asyncio.run(set_policy(
-            url, args.user_id, args.actor, account_type=args.account_type,
-            tunnel_access=tunnel_access, dry_run=args.dry_run,
-        ))
+        report = asyncio.run(run_command(args))
     except (RuntimeError, PolicyChangeRefused) as error:
         print(str(error), file=sys.stderr)
         return 1

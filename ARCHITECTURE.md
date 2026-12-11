@@ -956,6 +956,46 @@ runtime that starts them.
   `BRIDGE_ICE_POLICY`, `BRIDGE_ICE_RELAY_MIN_WAIT_MS` and `BRIDGE_ICE_INTERFACES`.
   Large messages are split and reassembled by `bridge/src/rtc/chunk.rs`.
 
+### HTTP ingress admission
+
+The HTTP verifier caches bearer digests and short-lived hosted evidence. It
+reserves 16 of 64 waiter and lookup-job slots and three of eight concurrent
+issuer lookups for established credentials and live-Opening renewals. A
+previously verified digest can qualify while its exact verified binding has a
+live Opening. Expired evidence triggers fresh issuer verification. An Opening
+can have two renewal attempts in flight, including issuer work that outlives
+its request. Renewal requires fresh issuer evidence, read scope and the exact
+Opening binding before it extends authority.
+
+Personal listeners use the accepted socket peer. The dedicated hosted loopback
+listener uses a single valid `CF-Connecting-IP` from the connector and falls
+back to the socket peer for missing or invalid values. Bearer and discovery
+source budgets share prefix accounting. IPv4-mapped addresses use IPv4
+buckets. IPv4 sources are individual addresses within /24 prefixes. IPv6
+sources are /64s within /48 sites and /32 prefixes. Each table allocates one
+slot per wide prefix and tracks narrower shares inside that slot.
+
+| Budget | Window | Per source | Per IPv6 /48 | Per IPv6 /32 or IPv4 /24 | Active wide prefixes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Unknown bearer | 10 seconds, fixed | 16 | 32 | 64 | 1,024 |
+| Discovery request | 60 seconds, rolling | 10 | 20 | 40 | 1,024 |
+| Discovery signing | 60 seconds, rolling | 4 | 4 | 4 | 128 |
+
+Discovery charges the request budget before reading the bounded body and the
+signing budget after schema and replay checks. The 128 signing slots can spend
+at most 512 attempts within a minute. The device cap is 600 attempts per minute.
+A fresh wide prefix needs an available slot. Admitted requests inside a wide
+prefix occupies one slot.
+
+The configured CORS allowlist uses canonical HTTPS origins. Browser requests
+must match the serialized origin exactly. Personal endpoint policy stores the
+canonical list. A legacy record containing aliases can register a new endpoint
+epoch on its first startup with this policy.
+
+The SSE events route permits GET to bind its one-use handle. HEAD returns 405
+with `Allow: GET` before opening lookup. A second GET on the consumed handle
+returns 409 and the original stream can still deliver events.
+
 ### Terminal WebSockets
 
 The bridge's HTTP/1.1 listener owns the socket through Hyper's upgrade and
@@ -3160,11 +3200,14 @@ review view, revision or commit. That temporary width is bounded by the
 viewport; a cold review still opens with the usual responsive columns or tabs.
 
 The comment bar mounts once beside the task page frame and stays aligned to
-the reading column as the page switches layouts. It measures its height for
-the scroller's bottom padding and uses `visualViewport` to lift above the phone
+the reading column as the page switches layouts. It shares the chat composer
+surface and controls. An empty draft keeps the field inline, and text moves
+the same field above the actions. The bar measures its height for the
+scroller's bottom padding and uses `visualViewport` to lift above the phone
 keyboard. The padding also accounts for any part of the pane that the keyboard
-covers. The bar's Approve button and phone menu mirror the available
-verdicts and their state from the review header, invoking the same controls.
+covers. The jump pill floats above the bar without taking up room inside it.
+The bar's Approve button and phone menu mirror the available verdicts and their
+state from the review header, invoking the same controls.
 
 **Review comment batches (#970).** A batch is the reviewer's anchored task
 comments on one saved revision, posted since their previous verdict on that
@@ -4294,6 +4337,13 @@ its evidence. Questions about assigned tasks belong on the task, with
 just to say they are still working. The shared task-tools note and conversation
 protocol carry this rule; wording tests keep them consistent with the tool
 descriptions and assignment prompts.
+
+`bridge/templates/notes/user_ask.md` supplies the same instructions for
+user requests to the project and coding role prompts, the cold workspace
+protocol, and `comment_task`. An ask is a self-contained comment with
+`mention_user: true`. For hands-on work, the agent also assigns the task or
+the relevant sub-task to the user. A thread message reported as Waiting links
+to the task that carries the ask.
 
 The same note (`bridge/templates/notes/task_tools.md`) and the `create_task`,
 `comment_task`, `assign_task`, `track_task` and `open_review` descriptions say
@@ -5525,6 +5575,20 @@ The shared attachment loader fills missing bodies; the same image lightbox and
 download controls serve all three. Message role and connection status do not
 gate attachment display.
 
+User thread posts are ordered per conversation. Existing conversations save
+the post and its captured destination in the thread cache before transport.
+A device-local index of conversation addresses lets a fresh greeting find
+pending posts without loading every transcript. A transaction claims the exact
+text for transport and arbitrates concurrent edits or deletion. After a lost
+reply the sender checks `thread.operation` and may retry the same operation ID
+when the bridge reports it missing. A post that cannot be settled shows an
+actionable delivery state. The local stand-in reads Sending before acceptance,
+Queued after the bridge accepts it, and Sent when a receipt or canonical row
+reports delivery. If transport claims a message while its editor is open, the
+rail preserves the edit in the composer draft or offers it for copying beside
+the original. Older stand-ins without a complete saved intent can be
+checked against the bridge but cannot be replayed automatically.
+
 Secret attachments follow the same cache rule without sharing the file path.
 `secretComposer.js` owns the accessible Agent/Project/This environment and TTL modal. Its live
 value exists only in the password field and the immediate sealed request: it is
@@ -5743,10 +5807,13 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   cached `tasks.subtasks` support, the section, the breadcrumb and
   the Later tab are not drawn, and a saved Later view paints the List.
 - **Task header and Task info** (#1432). `trackerTaskPage.js` mounts the
-  shared header (`trackerTaskHeader.js`) on task and review pages. Its
-  wrapping row shows status, priority when set, labels, assignee, watch and
-  the task actions menu. Status opens an anchored menu and assignee opens the
-  shared picker. `trackerTaskLinks.js` adds a line only when cached task links
+  shared header (`trackerTaskHeader.js`) on task and review pages. The
+  issue number and status share a row with Watch and More task actions.
+  Request review joins those controls when eligible and appears in the menu
+  on phones. A downward scroll past the header collapses it to the title and
+  actions. A short upward scroll reveals the full header over the timeline.
+  The kept action controls retain focus across both layouts. Status opens an
+  anchored menu and assignee opens the shared picker. `trackerTaskLinks.js` adds a line only when cached task links
   or dependencies exist. `trackerTaskInfo.js` keeps a mounted dialog while
   open and updates its metadata from cached task records. The header and
   dialog use the same task actions, and cache paints preserve open controls

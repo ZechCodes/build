@@ -163,7 +163,8 @@ Tracking is for you; these are for them, and both are off by default.
 `mention_user` asks; `notify_user` is only for a task the user asked to
 follow. On a comment, `notify_user` is only for feedback you need from the
 user; leave it off for progress on a task the user follows, since watching
-already shows it. Ask when you need the user's decision or feedback, at the
+already shows it. Use `mention_user` for requests to the user.
+Ask when you need the user's decision or feedback, at the
 moment you need it: nothing is watched in advance. A task filed from something
 the user reported is not one they asked to follow. An inbox that fills with
 work nobody needs them on is one they stop reading. `create_task` and

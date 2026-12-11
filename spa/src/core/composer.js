@@ -243,6 +243,27 @@ export function sendControlHtml({ sendId, canInterrupt = false, hasDraft = false
   return `<button type="button" class="btn primary composer-send${stopping ? " is-stop" : ""}" id="${esc(sendId)}" data-action="${stopping ? "stop" : "send"}" aria-label="${label}" title="${label}">${stopping ? ICON_SQUARE : ICON_ARROW_RIGHT}</button>`;
 }
 
+/// The field and its action row are also used by the task comment form.
+export function composerControlHtml({
+  inputId, placeholder, value, readOnly, attachable, secretAttachable,
+  glassy, inline, left, beforeAttach, right,
+}) {
+  const parts = composerPartIds(inputId);
+  const classes = ["composer", attachable && "attachable", glassy && "composer-glass", inline && "composer-inline"];
+  return `<div class="${classes.filter(Boolean).join(" ")}">
+    <textarea id="${esc(inputId)}" rows="1" ${fieldTraits("prose")} placeholder="${esc(placeholder)}"${readOnly ? " readonly" : ""}>${esc(value)}</textarea>
+    <div class="composer-bar">
+      ${left ?? ""}
+      <div class="composer-actions">
+        ${beforeAttach ?? ""}
+        ${composerAttachmentControls(parts, attachable, secretAttachable)}
+        ${right ?? ""}
+      </div>
+    </div>
+    ${attachable ? '<div class="composer-dropmask" aria-hidden="true"><span>Drop to attach</span></div>' : ""}
+  </div>`;
+}
+
 /// The composer's markup. `attachable` adds the paperclip and the tray; a
 /// surface with no upload path renders the plain box. `modelMenu` opens the
 /// slot on the row's left for the model menu (`mountComposerModelMenu` fills
@@ -261,28 +282,22 @@ export function composerHtml({
   secretAttachable = false,
   canInterrupt = false,
   modelMenu = false,
+  glassy,
 }) {
   const parts = composerPartIds(inputId);
-  const attachControls = composerAttachmentControls(parts, attachable, secretAttachable);
+  const choices = modelMenu ? `<div class="composer-choice-controls">
+    <div class="composer-model" id="${esc(parts.modelMenu)}"></div>
+    <div class="composer-reasoning" id="${esc(parts.reasoningMenu)}"></div>
+  </div>` : "";
+  const hint = `<span class="hint" id="${esc(hintId)}"></span>`;
+  const send = `<div class="composer-send-control" id="${esc(parts.sendControl)}">${sendControlHtml({ sendId, canInterrupt })}</div>`;
   return `<div class="thread-composer">
     <div class="composer-context" id="${esc(parts.context)}" hidden></div>
     ${attachable ? `<div class="composer-tray" id="${esc(parts.tray)}" hidden></div>` : ""}
-    <div class="composer${attachable ? " attachable" : ""}">
-      <textarea id="${esc(inputId)}" rows="1" ${fieldTraits("prose")} placeholder="${esc(placeholder)}"></textarea>
-      <div class="composer-bar">
-        ${modelMenu ? `<div class="composer-choice-controls">
-          <div class="composer-model" id="${esc(parts.modelMenu)}"></div>
-          <div class="composer-reasoning" id="${esc(parts.reasoningMenu)}"></div>
-        </div>` : ""}
-        <span class="hint" id="${esc(hintId)}"></span>
-        <div class="composer-actions">
-          ${modelMenu ? '<span class="composer-gauge-room" aria-hidden="true"></span>' : ""}
-          ${attachControls}
-          <div class="composer-send-control" id="${esc(parts.sendControl)}">${sendControlHtml({ sendId, canInterrupt })}</div>
-        </div>
-      </div>
-      ${attachable ? '<div class="composer-dropmask" aria-hidden="true"><span>Drop to attach</span></div>' : ""}
-    </div>
+    ${composerControlHtml({
+      inputId, placeholder, attachable, secretAttachable, glassy, left: choices + hint, right: send,
+      beforeAttach: modelMenu ? '<span class="composer-gauge-room" aria-hidden="true"></span>' : "",
+    })}
   </div>`;
 }
 

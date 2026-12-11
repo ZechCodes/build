@@ -58,14 +58,23 @@ struct BearerFamilies;
 
 #[async_trait]
 impl GrantVerifier for BearerFamilies {
-    async fn verify(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+    async fn verify(
+        &self,
+        bearer: &str,
+        _source: Option<std::net::IpAddr>,
+    ) -> Result<VerifiedAuthority, AuthError> {
         let mut authority = authority();
         authority.identity.family_id = bearer.into();
         Ok(authority)
     }
 
-    async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-        self.verify(bearer).await
+    async fn revalidate(
+        &self,
+        bearer: &str,
+        _source: Option<std::net::IpAddr>,
+        _opening_renewal: Option<crate::http::auth::OpeningRenewalPermit>,
+    ) -> Result<VerifiedAuthority, AuthError> {
+        self.verify(bearer, None).await
     }
 }
 

@@ -12,6 +12,7 @@ export const modes = [
 function taskRecord() {
   const task = structuredClone(answer.result.task);
   task.number = 557;
+  task.read_through = null;
   task.title = "Task comment: reply icon in a sticky header";
   task.body = "Keep the comment identity and reply action visible while reading a long comment.";
   const paragraph = "The comment header stays with the comment while the task history scrolls. Readers can see who wrote the update and reply without losing their place. ".repeat(3);
@@ -28,7 +29,14 @@ function taskRecord() {
 }
 
 export async function settleHeader(page) {
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.evaluate(async () => {
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    await frame();
+    const head = document.querySelector(".task-page-head");
+    await Promise.allSettled(head.getAnimations().map((animation) => animation.finished));
+    await frame();
+    await frame();
+  });
 }
 
 export async function mountCommentHeaderPage(page, basePath, theme) {
@@ -55,11 +63,16 @@ export async function mountCommentHeaderPage(page, basePath, theme) {
 }
 
 export async function parkComment(page, selector, offset = 0) {
-  await page.locator(selector).evaluate((row, offset) => {
+  const park = () => page.locator(selector).evaluate((row, offset) => {
     const host = document.querySelector("#task-pane");
     const head = host.querySelector(".task-page-head").getBoundingClientRect();
     host.scrollTop += row.getBoundingClientRect().top - head.bottom + offset;
   }, offset);
+  await park();
+  // A jump past the task header can collapse it. Park against the settled
+  // reading edge so offsets describe the same geometry under either header.
+  await settleHeader(page);
+  await park();
   await settleHeader(page);
 }
 
@@ -70,10 +83,11 @@ export async function commentGeometry(page, selector) {
       const { top, right, bottom, left, width, height } = node.getBoundingClientRect();
       return { top, right, bottom, left, width, height };
     };
+    const pageHead = document.querySelector(".task-page-head");
     const header = row.querySelector(".task-entry-head");
     const button = row.querySelector("[data-review-reply]");
     return { row: box(row), header: box(header), button: box(button),
-      pageHead: box(document.querySelector(".task-page-head")),
+      pageHead: box(pageHead), pageHeadCollapsed: pageHead.hasAttribute("data-collapsed"),
       actor: box(header.querySelector("strong")),
       author: box(header.querySelector(".task-comment-author")),
       card: box(row.querySelector(".task-comment-card")),

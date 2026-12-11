@@ -376,7 +376,8 @@ async fn serve(
     mut stop: watch::Receiver<bool>,
 ) -> Result<Attempt, String> {
     let (stop_listener, listener_stop) = watch::channel(false);
-    let listener = runtime::serve_mounted(listener, tls.config, policy, runtime, listener_stop);
+    let listener =
+        runtime::serve_hosted_mounted(listener, tls.config, policy, runtime, listener_stop);
     tokio::pin!(listener);
     let result = tokio::select! {
         biased;

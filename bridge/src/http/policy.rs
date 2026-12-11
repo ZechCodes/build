@@ -8,7 +8,9 @@ use axum::{
 };
 use tower_http::cors::CorsLayer;
 
-use super::limits::MAX_HEADER_BYTES;
+use super::{discovery::CanonicalOrigin, limits::MAX_HEADER_BYTES};
+
+const INVALID_ALLOWED_ORIGIN: &str = "invalid configured HTTP allowed origin";
 
 // OPTIONS carries the preflight. These are the resource methods it can allow.
 const RESOURCE_METHODS: [Method; 5] = [
@@ -39,7 +41,7 @@ pub struct HttpPolicy {
 }
 
 impl HttpPolicy {
-    /// Inputs have already passed the identity module's strict CanonicalOrigin.
+    /// The listener origin has already passed CanonicalOrigin validation.
     pub fn new(origin: &str, allowed: &[String]) -> Result<Self, String> {
         let authority = origin
             .strip_prefix("https://")
@@ -49,11 +51,23 @@ impl HttpPolicy {
         let origins = allowed
             .iter()
             .map(|origin| {
-                HeaderValue::from_str(origin)
-                    .map_err(|_| "invalid configured HTTP allowed origin".to_string())
+                let origin = CanonicalOrigin::parse(origin).map_err(|_| INVALID_ALLOWED_ORIGIN)?;
+                HeaderValue::from_str(origin.as_str()).map_err(|_| INVALID_ALLOWED_ORIGIN)
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self { authority, origins })
+    }
+
+    pub(super) fn canonical_allowed_origins(&self) -> Vec<String> {
+        self.origins
+            .iter()
+            .map(|origin| {
+                origin
+                    .to_str()
+                    .expect("canonical HTTPS origins are ASCII")
+                    .to_owned()
+            })
+            .collect()
     }
 
     pub fn apply(self, router: Router) -> Router {
@@ -248,4 +262,81 @@ async fn guard(State(policy): State<HttpPolicy>, mut request: Request, next: Nex
             .insert(header::VARY, HeaderValue::from_static("Origin"));
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::Body, routing::get};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn canonicalizes_configured_origins_for_cors() {
+        let policy = HttpPolicy::new(
+            "https://bridge.example",
+            &[
+                "HTTPS://App.Example:443/".into(),
+                "https://App.Example:8443/".into(),
+            ],
+        )
+        .unwrap();
+        let router = policy.apply(Router::new().route("/", get(|| async { StatusCode::OK })));
+
+        for method in [Method::GET, Method::OPTIONS] {
+            for origin in ["https://app.example", "https://app.example:8443"] {
+                let response = request(&router, &method, origin).await;
+                assert_eq!(response.status(), StatusCode::OK, "{method} from {origin}");
+                assert_eq!(
+                    response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+                    origin
+                );
+            }
+        }
+
+        for origin in [
+            "HTTPS://App.Example:443/",
+            "https://app.example:9443",
+            "https://app.example.evil",
+        ] {
+            let response = request(&router, &Method::GET, origin).await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{origin}");
+            assert!(!response
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_configured_origins() {
+        for origin in [
+            "*",
+            "null",
+            "http://app.example",
+            "https://app.example/path",
+            "https://app.example?query",
+            "https://app.example#fragment",
+            "https://user@app.example",
+        ] {
+            assert!(
+                HttpPolicy::new("https://bridge.example", &[origin.into()]).is_err(),
+                "{origin}"
+            );
+        }
+    }
+
+    async fn request(router: &Router, method: &Method, origin: &str) -> Response {
+        let mut request = axum::http::Request::builder()
+            .method(method)
+            .uri("/")
+            .header(header::HOST, "bridge.example")
+            .header(header::ORIGIN, origin);
+        if method == Method::OPTIONS {
+            request = request.header(header::ACCESS_CONTROL_REQUEST_METHOD, Method::GET.as_str());
+        }
+        router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
 }

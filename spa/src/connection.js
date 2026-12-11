@@ -875,6 +875,9 @@ export function greetLiveBridge(context, {
     },
     onGreeting: (greeting) => {
       repository?.configureCapabilities(greeting);
+      // Recover posts as soon as the opening can take writes, including when
+      // background subscription setup is still in flight.
+      if (greetingAuthority.stands()) void repository?.resolveUncertainPosts().catch(() => {});
       rememberRtcClientSupport(session.deviceId, pairedTransportKey(session.deviceId), greeting);
     },
     // The session first, so a gate that lets the app back in finds it there;
@@ -886,18 +889,11 @@ export function greetLiveBridge(context, {
       return adapter;
     },
   }).then((settled) => {
-    // #30: a greeting that landed is the first moment a reconnect can settle
-    // the posts the last session left uncertain — the repository outlived that
-    // session, and the bridge's operation ledger can be asked again. Not
-    // awaited: the app comes back the moment the bridge has said what it
-    // speaks, and the recovery announces itself through the controllers when it
-    // answers. `settled` passes through untouched.
     if (isCurrent()) {
       // Pictures first, and synchronously: the next repaint of a timeline the
       // reader is already looking at is what asks for them again, and it can be
       // milliseconds away.
       releaseDeferredAttachments(session.deviceId, repository);
-      if (greetingAuthority.stands()) void repository?.resolveUncertainPosts();
       if (greetingAuthority.stands()) void context.secretMetadataCache?.refreshTracked().catch(() => {});
       void refreshBridgeUpdateStatus(session.deviceId, session.call, isCurrent).catch(() => {});
     }

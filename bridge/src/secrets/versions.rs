@@ -210,9 +210,26 @@ impl PreparedSecretVersion {
         commit: impl FnOnce(&Transaction<'_>, E, &SelectedVersion) -> Result<T>,
         authorize: impl FnOnce() -> Result<()>,
     ) -> Result<T> {
+        self.publish_observed(
+            gate,
+            commit,
+            authorize,
+            #[cfg(test)]
+            || {},
+        )
+    }
+
+    fn publish_observed<T, E>(
+        self,
+        gate: impl FnOnce(&Transaction<'_>, &mut ClockState) -> Result<PublishGate<T, E>>,
+        commit: impl FnOnce(&Transaction<'_>, E, &SelectedVersion) -> Result<T>,
+        authorize: impl FnOnce() -> Result<()>,
+        #[cfg(test)] after_commit: impl FnOnce(),
+    ) -> Result<T> {
         let vault = self.service.vault()?;
         let mut state = self.service.state();
-        let mut deadline = None;
+        let target = &self.version.context;
+        let mut replaced_deadline = None;
         let publication = self.service.commit_edit(
             |tx| match gate(tx, &mut state)? {
                 PublishGate::Replay(result) => Ok(VersionPublication::Replay(result)),
@@ -220,20 +237,26 @@ impl PreparedSecretVersion {
                     tx,
                     &self.version,
                     &self.source,
-                    |tx| self.recheck_expiry(tx, &mut state, &mut deadline),
+                    |tx| self.recheck_expiry(tx, &mut state, &mut replaced_deadline),
                     |tx, prepared| commit(tx, evidence, prepared),
                 ),
             },
             |publication| matches!(publication, VersionPublication::Published(_)),
             authorize,
-        )?;
-        match publication {
+        );
+        if let (Err(_), Some(previous)) = (&publication, replaced_deadline) {
+            state.install_deadline(&target.id, previous);
+        }
+        match publication? {
             VersionPublication::Replay(result) => Ok(result),
             VersionPublication::Published(result) => {
+                #[cfg(test)]
+                after_commit();
                 let source = &self.source.status;
-                let target_id = &self.version.context.id;
-                state.install_deadline(target_id, deadline);
-                if &source.id != target_id {
+                if target.expires_at.is_none() {
+                    state.forget(&target.id);
+                }
+                if source.id != target.id {
                     state.forget(&source.id);
                 }
                 let previous = source.active_blob_id.as_deref().unwrap_or(&source.id);
@@ -251,16 +274,21 @@ impl PreparedSecretVersion {
         &self,
         tx: &Transaction<'_>,
         state: &mut ClockState,
-        deadline: &mut Option<Deadline>,
+        replaced_deadline: &mut Option<Option<Deadline>>,
     ) -> Result<Option<i64>> {
         let observation = state.observe_in(tx)?;
         if expired_source(&self.source.status, state, &observation) {
             return Ok(Some(observation.effective_now));
         }
-        *deadline =
-            state.edited_deadline(&self.source.status, &self.version.context, &observation)?;
-        if let (Some(deadline), Some(prepared)) = (deadline, self.deadline_at_preparation) {
-            deadline.recheck(prepared, &observation)?;
+        let target = &self.version.context;
+        if let Some(mut deadline) =
+            state.edited_deadline(&self.source.status, target, &observation)?
+        {
+            if let Some(prepared) = self.deadline_at_preparation {
+                deadline.recheck(prepared, &observation)?;
+            }
+            // Readers can see the new selection as soon as SQLite commits.
+            *replaced_deadline = Some(state.install_deadline(&target.id, Some(deadline)));
         }
         Ok(None)
     }

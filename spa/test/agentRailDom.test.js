@@ -4567,13 +4567,13 @@ describe("the count on a folded run of activity", () => {
     });
   };
 
-  const mountCountedRun = () => mount({}, () => waitForRailPaint(() => expect(foldLabel()).toBe("See 1000 recent actions")));
+  const mountCountedRun = () => mount({}, () => waitForRailPaint(() => expect(foldLabel()).toBe("See 998 past actions")));
 
-  it("shows what the bridge counted rather than the rows the page shipped", async () => {
+  it("counts actions outside the cached preview using the bridge census", async () => {
     conversationOf(bigRun());
     await mountCountedRun();
 
-    expect(foldLabel()).toBe("See 1000 recent actions");
+    expect(foldLabel()).toBe("See 998 past actions");
     expect(railBody().querySelector('.thread-activity-run-preview [data-sequence="1530"] .thread-activity-preview').textContent).toBe("Bash(cargo test)");
   });
 
@@ -4582,7 +4582,7 @@ describe("the count on a folded run of activity", () => {
     await mountCountedRun();
 
     await pushFeed({ items: [], projects: [] });
-    expect(foldLabel()).toBe("See 1000 recent actions");
+    expect(foldLabel()).toBe("See 998 past actions");
   });
 
   it("takes in the digest of the run an older page reaches back to", async () => {
@@ -4595,7 +4595,7 @@ describe("the count on a folded run of activity", () => {
     // One run on screen now: the page above ended in a tool call, so what the
     // reader sees is a single fold over both bridge runs, counting both.
     expect(railBody().querySelectorAll(".thread-activity-group")).toHaveLength(1);
-    expect(foldLabel()).toBe("See 1040 recent actions");
+    expect(foldLabel()).toBe("See 1037 past actions");
   });
 });
 
@@ -5469,8 +5469,8 @@ describe("the conversation's local cache", () => {
   });
 
   // The count on a folded run comes off the window, so the window on disk
-  // carries it: a reader coming back to a long run sees the bridge's number on
-  // the seeded paint, not a count of the handful of rows the disk held.
+  // carries it: the seeded paint can count hidden actions even if the disk
+  // holds only one preview row.
   it("seeds the digests with the window, so the fold's count survives the visit", async () => {
     await writeCached(
       { deviceId: "dev-1", entityId: "run-3", kind: "thread", sub: "ag-1" },
@@ -5490,7 +5490,7 @@ describe("the conversation's local cache", () => {
     await mount();
     await flush();
 
-    expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 1000 recent actions");
+    expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 999 past actions");
   });
 
   // The panel writes to the record only for what the reader does: a message
@@ -6712,7 +6712,7 @@ describe("a run of activity in the rail", () => {
     let answer;
     answering(new Promise((resolve) => { answer = resolve; }));
     await mount();
-    expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 40 recent actions");
+    expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 40 past actions");
     expect(runToggle().getAttribute("aria-expanded")).toBe("false");
     runToggle().click();
     expect(runBox().querySelector('[role="status"] .throbber')).not.toBeNull();
@@ -6743,7 +6743,7 @@ describe("a run of activity in the rail", () => {
       thread_last_sequence: 101, has_more: lean,
       activity_digests: [{ from_sequence: 2, through_sequence: 100, rows: 99, tool_calls: 99 }],
     }, { newest: true, lean }));
-    await waitForRailPaint(() => expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 99 recent actions"));
+    await waitForRailPaint(() => expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 99 past actions"));
     runToggle().click();
     if (lean) {
       expect(runBox().querySelector('[role="status"] .throbber')).not.toBeNull();
@@ -6820,12 +6820,12 @@ describe("a run of activity in the rail", () => {
   });
 
   it("draws a shut run as a head, and its rows on the press that opens it", async () => {
-    payload = conversation([said(1, "Have a look."), toolCall(2, "Read a.js"), toolCall(3, "Read b.js")], [
+    payload = conversation([said(1, "Have a look."), toolCall(2, "Read a.js"), toolCall(3, "Read b.js"), said(4, "Done.")], [
       { from_sequence: 2, through_sequence: 3, tool_calls: 2, rows: 2, last_tool_call: null },
     ]);
     await mount();
 
-    expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 2 recent actions");
+    expect(railHost().querySelector(".thread-activity-group-toggle").textContent).toBe("See 2 past actions");
     expect(runRows()).toHaveLength(0);
     expect(runToggle().getAttribute("aria-expanded")).toBe("false");
 

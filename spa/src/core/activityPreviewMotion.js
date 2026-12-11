@@ -11,6 +11,7 @@ function finishResize(resize, animation) {
   if (resize.animation !== animation) return;
   const { preview, state, observer, motion } = resize;
   observer?.disconnect();
+  resize.disclosure?.animation?.cancel();
   if (states.get(preview) === state) {
     if (!state.hasRows) preview.replaceChildren();
     state.resize = null;
@@ -20,19 +21,28 @@ function finishResize(resize, animation) {
   motion.finished(resize);
 }
 
-function playResize(resize, before) {
+const disclosureFrame = (height) => ({ height: `${height}px`, minBlockSize: "0px", overflow: "clip" });
+
+function playDisclosure(disclosure, before) {
+  const previous = disclosure.animation;
+  disclosure.animation = disclosure.element.animate([disclosureFrame(before), disclosureFrame(disclosure.height)], resizeTiming);
+  previous?.cancel();
+}
+
+function playResize(resize, before, disclosureHeight = 0) {
   const previous = resize.animation;
   const animation = resize.preview.animate([before, resize.after], resizeTiming);
   resize.animation = animation;
   previous?.cancel();
+  if (resize.disclosure) playDisclosure(resize.disclosure, disclosureHeight);
   const finish = () => finishResize(resize, animation);
   animation.finished.then(finish, finish);
 }
 
-function resizePreview(preview, state, before, height, motion) {
+function resizePreview(preview, state, before, height, motion, disclosure) {
   const after = { height: `${height}px`, opacity: height ? 1 : 0, overflow: "clip" };
   const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => resize.motion.restoreScroll(preview)) : null;
-  const resize = { preview, state, motion, observer, after, animation: null, reveal: [], followers: new Set() };
+  const resize = { preview, state, motion, observer, after, disclosure, animation: null, reveal: [], followers: new Set() };
   state.resize = resize;
   playResize(resize, before);
   motion.started(resize, height === 0);
@@ -48,19 +58,25 @@ function previewFrame(preview, wasPainted) {
   return { height: `${height}px`, opacity: height ? Number(getComputedStyle(preview).opacity) : 0, overflow: "clip" };
 }
 
-function measurePreview(preview, previous) {
+function closingDisclosure(head, previous, hasRows) {
+  if (!head || hasRows || !previous?.hasRows || previous.hasDisclosure) return null;
+  return { element: head, height: head.getBoundingClientRect().height };
+}
+
+function measurePreview(preview, previous, head, hasRows) {
   const before = previewFrame(preview, previous);
   return {
     before,
     paintedRows: before.opacity > 0 ? measurePreviewRows(preview) : null,
+    disclosure: closingDisclosure(head, previous, hasRows),
   };
 }
 
-function animatePreviewChange(preview, state, before, motion) {
+function animatePreviewChange(preview, state, { before, disclosure }, motion) {
   const height = state.hasRows ? preview.getBoundingClientRect().height : 0;
   if (!state.hasRows) [...preview.children].forEach((row) => { row.inert = true; });
   if (Math.abs(parseFloat(before.height) - height) > 0.5) {
-    resizePreview(preview, state, before, height, motion);
+    resizePreview(preview, state, before, height, motion, disclosure);
   } else if (!state.hasRows) {
     preview.replaceChildren();
   }
@@ -80,18 +96,22 @@ function updatePreview(preview, rows, state, previous, measured, motion) {
   if (!previous) keyInitialRows(preview, rows);
   else paintPreviewRows(preview, state.hasRows || !measured ? rows : null, measured?.paintedRows);
   if (!measured) return;
-  animatePreviewChange(preview, state, measured.before, motion);
+  animatePreviewChange(preview, state, measured, motion);
 }
 
 /** Keep the closing rows in the reconciler's preview slot until their
- * animated height reaches zero. The toggle stays in place above the rows. */
+ * animated height reaches zero. A newly added disclosure grows into place
+ * above them during the same transition. */
 export function paintActivityPreview(preview, rows, opened, motion) {
   const previous = states.get(preview);
   const signature = rows.map((row) => row.html).join("");
-  if (previewMatches(preview, previous, signature, opened, motion)) return;
-
-  const measured = previewCanAnimate(preview, previous, opened, motion) ? measurePreview(preview, previous) : null;
-  const state = { hasRows: rows.length > 0, opened, signature, resize: null };
+  const head = preview.parentElement?.querySelector(":scope > .thread-activity-group-head");
+  if (previewMatches(preview, previous, signature, opened, motion)) {
+    previous.hasDisclosure = Boolean(head);
+    return;
+  }
+  const state = { hasRows: rows.length > 0, hasDisclosure: Boolean(head), opened, signature, resize: null };
+  const measured = previewCanAnimate(preview, previous, opened, motion) ? measurePreview(preview, previous, head, state.hasRows) : null;
   states.set(preview, state);
   previous?.resize?.animation.cancel();
 
@@ -188,9 +208,11 @@ function continueResizes(resize, motion, first) {
   for (const transition of [resize, ...resize.followers]) {
     if (states.get(transition.preview)?.resize !== transition) continue;
     const before = previewFrame(transition.preview, true);
-    deltas.set(transition.preview.parentElement, parseFloat(transition.after.height) - parseFloat(before.height));
+    const disclosureHeight = transition.disclosure?.element.getBoundingClientRect().height ?? 0;
+    const disclosureDelta = (transition.disclosure?.height ?? 0) - disclosureHeight;
+    deltas.set(transition.preview.parentElement, parseFloat(transition.after.height) - parseFloat(before.height) + disclosureDelta);
     transition.motion = motion;
-    playResize(transition, before);
+    playResize(transition, before, disclosureHeight);
   }
   // A fold can grow or close within a batch. Its own rows hold their height
   // at the join, and the clip edges follow the later rows down or up as it eases.

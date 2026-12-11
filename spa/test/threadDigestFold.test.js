@@ -2,8 +2,8 @@
 // The number on a folded run.
 //
 // A run of a thousand rows ships as a hundred: the bridge caps how much of
-// one run travels and sends the run's total beside it. The toggle uses that
-// total even when only a few rows have arrived.
+// one run travels and sends the run's total beside it. The toggle subtracts
+// whatever the preview already shows.
 
 import { describe, expect, it } from "vitest";
 import { threadHtml, timelineEntries } from "../src/core/thread.js";
@@ -95,7 +95,7 @@ describe("a folded run drawn from its digest", () => {
       activityDigests: [digest(2, 100, 99, { sequence: 100, summary: "Read newest.js" })],
     });
     const group = document.querySelector(".thread-activity-group");
-    expect(labelOn(group)).toBe("See 99 recent actions");
+    expect(labelOn(group)).toBe("See 99 past actions");
     expect(group.querySelector(".thread-activity-group-head .thread-activity-preview").textContent).toBe("Read newest.js");
     expect(document.querySelectorAll(".thread-activity-group")).toHaveLength(1);
     expect(group.querySelectorAll(".thread-activity-group-list")).toHaveLength(0);
@@ -106,12 +106,12 @@ describe("a folded run drawn from its digest", () => {
       items: [toolCall(2, "Read old.js"), reasoning(100, "Thinking")],
       activityDigests: [digest(2, 100, 99, { sequence: 90, summary: "Read newest.js", outcome: "ok" })],
     });
-    expect(labelOn(group)).toBe("Show fewer actions");
+    expect(labelOn(group)).toBe("Show fewer past actions");
     expect(headOutcome(group)).toBe("ok");
     expect(rowText(group, 100)).toBe("Thinking");
   });
 
-  it("says what the bridge counted, not how many rows arrived", () => {
+  it("counts digested rows outside a partially cached preview", () => {
     const thread = {
       items: [toolCall(1529, "Read spa/src/core/thread.js"), toolCall(1530, "Bash(cargo test)", { outcome: "ok" })],
       activityDigests: [
@@ -125,7 +125,7 @@ describe("a folded run drawn from its digest", () => {
     };
     const group = paint(thread);
 
-    expect(collapsedLabel(thread)).toBe("See 1000 recent actions");
+    expect(collapsedLabel(thread)).toBe("See 998 past actions");
     expect(rowText(group, 1530)).toBe("Bash(cargo test)");
     expect(headOutcome(group)).toBe("ok");
     expect(group.querySelectorAll(".thread-activity-group-list .thread-activity")).toHaveLength(2);
@@ -137,8 +137,23 @@ describe("a folded run drawn from its digest", () => {
       activityDigests: [digest(412, 1531, 1000, { sequence: 1530, summary: "Bash(cargo test)", outcome: "ok" })],
     };
 
-    expect(collapsedLabel(thread)).toBe("See 1001 recent actions");
+    expect(collapsedLabel(thread)).toBe("See 999 past actions");
     expect(rowText(paint(thread), 1532)).toBe("Edit bridge/src/app.rs");
+  });
+
+  it("updates the disclosure as the cached preview fills in a five-row digest", () => {
+    const items = [1, 2, 3, 4, 5].map((sequence) => toolCall(sequence, `Read ${sequence}.js`));
+    const digests = [digest(1, 5, 5)];
+    const draw = (preview) => {
+      const { entries } = timelineEntries(items.slice(-3), "Agent", "thread", digests, { previewItemsOf: () => preview });
+      document.body.innerHTML = entries[0].html;
+      return document.querySelector(".thread-activity-group");
+    };
+
+    expect(labelOn(draw([]))).toBe("See 2 past actions");
+    const group = draw(items);
+    expect(group.querySelector(".thread-activity-group-toggle")).toBeNull();
+    expect(group.querySelectorAll(".thread-activity-run-preview > [data-sequence]")).toHaveLength(5);
   });
 
   it("shows the last digested call's outcome and time when the run holds none", () => {
@@ -170,15 +185,15 @@ describe("a folded run drawn from its digest", () => {
 
     expect(
       [...document.querySelectorAll(".thread-activity-group")].map(labelOn),
-    ).toEqual(["See 40 recent actions", "See 300 recent actions"]);
+    ).toEqual(["See 40 past actions", "See 299 past actions"]);
   });
 
   // A conversation shipped whole, and every run written since the page was
   // cut: nothing has a digest, so the rows in hand are the count.
   it("counts the rows in hand when no digest reaches the run", () => {
-    const thread = { items: [toolCall(1, "Read a.js"), reasoning(2, "Thinking."), toolCall(3, "Read b.js")] };
+    const thread = { items: [toolCall(1, "Read a.js"), reasoning(2, "Thinking."), toolCall(3, "Read b.js"), message(4, "Done")] };
 
-    expect(collapsedLabel(thread)).toBe("See 3 recent actions");
+    expect(collapsedLabel(thread)).toBe("See 3 past actions");
     expect(rowText(paint(thread), 3)).toBe("Read b.js");
   });
 
@@ -192,12 +207,13 @@ describe("a folded run drawn from its digest", () => {
         toolCall(3, "Read spa/src/core/thread.js", { parent_sequence: 2 }),
         toolCall(4, "Grep patchList", { parent_sequence: 2 }),
         toolCall(5, "Bash(npm test)", { parent_sequence: 2 }),
+        message(6, "Done"),
       ],
     };
     const group = paint(thread);
 
     expect(group.querySelectorAll(".thread-activity-group-list > .thread-activity")).toHaveLength(1);
-    expect(collapsedLabel(thread)).toBe("See 4 recent actions");
+    expect(collapsedLabel(thread)).toBe("See 4 past actions");
     expect(rowText(group, 5)).toBe("Bash(npm test)");
   });
 
@@ -208,22 +224,23 @@ describe("a folded run drawn from its digest", () => {
         toolCall(3, "Read spa/src/core/thread.js", { parent_sequence: 2 }),
         toolCall(4, "Grep patchList", { parent_sequence: 2 }),
         toolCall(5, "Bash(npm test)", { parent_sequence: 2 }),
+        message(6, "Done"),
       ],
       activityDigests: [
         digest(2, 2, 1, { sequence: 2, summary: "Task(review the parser)", outcome: "ok" }),
       ],
     };
 
-    expect(collapsedLabel(thread)).toBe("See 4 recent actions");
+    expect(collapsedLabel(thread)).toBe("See 4 past actions");
   });
 
   it("counts reasoning in a run that called no tool", () => {
     const thread = {
-      items: [reasoning(1, "Thinking."), reasoning(2, "Still thinking.")],
+      items: [reasoning(1, "Thinking."), reasoning(2, "Still thinking."), message(3, "Done")],
       activityDigests: [digest(1, 2, 2, null)],
     };
 
-    expect(collapsedLabel(thread)).toBe("See 2 recent actions");
+    expect(collapsedLabel(thread)).toBe("See 2 past actions");
     expect(rowText(paint(thread), 2)).toBe("Still thinking.");
   });
 });

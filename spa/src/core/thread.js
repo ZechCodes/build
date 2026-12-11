@@ -1502,19 +1502,25 @@ function rowReachesSequence(row) {
 }
 
 function activityToggleLabel(count, open) {
-  if (open) return "Show fewer actions";
-  return `See ${count} recent ${count === 1 ? "action" : "actions"}`;
+  if (open) return "Show fewer past actions";
+  return `See ${count} past ${count === 1 ? "action" : "actions"}`;
+}
+
+function activityRunHeaderHtml(summary, hiddenCount, open, rows) {
+  const metadata = `${toolOutcomeHtml(summary.outcome)}${timeHtml(summary.createdAt)}`;
+  if (hiddenCount === 0) return `<div class="thread-activity-group-meta">${metadata}</div>`;
+  const preview = !open && !rows.length ? `<span class="thread-activity-preview">${esc(summary.meat)}</span>` : "";
+  return `<div class="thread-activity-group-head">
+    <button type="button" class="thread-activity-group-toggle" aria-expanded="${open}">${activityToggleLabel(hiddenCount, open)}</button>${preview}${metadata}
+  </div>`;
 }
 
 /// The same keyed slot holds the trailing preview and the full list, so an
 /// action already in view keeps its element when the button opens the run.
-function activityRunHtml(span, summary, rows, open) {
+function activityRunHtml(span, head, rows, open) {
   const listClass = open ? "thread-activity-group-list" : "thread-activity-run-preview";
-  const preview = !open && !rows.length ? `<span class="thread-activity-preview">${esc(summary.meat)}</span>` : "";
   return `<div class="thread-activity-run thread-activity-group thread-quiet-row" ${ACTIVITY_RUN_ATTRIBUTE}="${esc(String(span.key))}" ${ACTIVITY_RUN_FROM_ATTRIBUTE}="${esc(String(span.from))}" ${ACTIVITY_RUN_THROUGH_ATTRIBUTE}="${esc(String(span.through))}" ${ACTIVITY_RUN_DIGESTS_ATTRIBUTE}="${span.digestSpans}" ${ACTIVITY_RUN_OPEN_KEYS_ATTRIBUTE}="${esc(span.openKeys.join(" "))}">
-  <div class="thread-activity-group-head">
-    <button type="button" class="thread-activity-group-toggle" aria-expanded="${open}">${activityToggleLabel(summary.count, open)}</button>${preview}${toolOutcomeHtml(summary.outcome)}${timeHtml(summary.createdAt)}
-  </div>
+  ${head}
   <div class="thread-activity-run-list ${listClass}" ${KEYED_LIST_ATTRIBUTE}>${runRowsHtml(rows)}</div>
 </div>`;
 }
@@ -1569,6 +1575,9 @@ function previewDigestsOf(run, digests, sourceItems) {
   return [...covered].filter((digest) => !heldRunComplete(digest, sourceItems));
 }
 
+// A previewed parent already carries the actions in its own detail fold.
+const actionRowCount = (rows) => rows.reduce((count, row) => count + (row.activity?.rows.length ?? 0), 0);
+
 function runEntry(run, digests, view, trailing) {
   const span = runSpan(run, digests);
   span.openKeys = run.map((row) => row.key).filter((key) => view.openRuns.has(key));
@@ -1576,10 +1585,15 @@ function runEntry(run, digests, view, trailing) {
   const previewDigests = trailing || open ? previewDigestsOf(run, digests, view.sourceItems) : [];
   const agentSequences = run.filter((row) => isAgentMessage(row.item)).map((row) => Number(row.key));
   let rows;
-  const runRows = () => rows ??= open ? openRunRows(run, span, previewDigests, view)
-    : trailing ? runPreviewRows(run, previewDigests, view) : [];
-  const entry = withLazyHtml({ key: span.key, agentSequences, open, previewDigests: open ? [] : previewDigests }, () =>
-    activityRunHtml(span, activityRunSummary(digests, run), runRows(), open));
+  const collapsedRows = () => trailing ? runPreviewRows(run, previewDigests, view) : [];
+  const runRows = () => rows ??= open ? openRunRows(run, span, previewDigests, view) : collapsedRows();
+  const entry = withLazyHtml({ key: span.key, agentSequences, open, previewDigests: open ? [] : previewDigests }, () => {
+    const summary = activityRunSummary(digests, run);
+    const preview = open ? collapsedRows() : runRows();
+    const total = Math.max(summary.count, actionRowCount(run));
+    const hiddenCount = Math.max(0, total - actionRowCount(preview));
+    return activityRunHtml(span, activityRunHeaderHtml(summary, hiddenCount, open, preview), runRows(), open);
+  });
   return Object.defineProperty(entry, "runRows", { value: runRows });
 }
 

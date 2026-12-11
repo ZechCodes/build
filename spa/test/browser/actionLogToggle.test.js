@@ -24,6 +24,7 @@ async function seedActionLog({ count, earlierRun }) {
       action(26, "created"), action(27, "assigned", { assignee: { kind: "user" } }),
       action(28, "commented_on", { comment_id: "comment-28" }), action(29, "moved", { to: "in_progress" }),
       action(30, "commented_on", { comment_id: "comment-30" }), action(31, "moved", { to: "in_review" }),
+      action(32, "commented_on", { comment_id: "comment-32" }),
     ].slice(-count),
   ];
   if (earlierRun) items[23] = action(24, "moved", { to: "in_progress" });
@@ -46,7 +47,7 @@ async function seedActionLog({ count, earlierRun }) {
     return paint();
   };
   window.appendAction = () => {
-    items.push(action(32, "moved", { to: "done" }));
+    items.push(action(33, "moved", { to: "done" }));
     return paint();
   };
 }
@@ -98,7 +99,7 @@ const viewports = [{ width: 390, height: 844 }, { width: 1280, height: 844 }];
 
 it.each(viewports)("keeps the action log inline and stable at $width px", async (viewport) => {
   await withPage(async ({ page, basePath }) => {
-    await mountActionLog(page, basePath, 6);
+    await mountActionLog(page, basePath, 7);
 
     const head = page.locator(".thread-activity-group-head");
     const preview = page.locator(".thread-activity-run-preview > [data-sequence]");
@@ -126,14 +127,14 @@ it.each(viewports)("keeps the action log inline and stable at $width px", async 
     expect(await toggle.evaluate((button) => document.activeElement === button)).toBe(true);
     await captureLayout(page, `action-log-${viewport.width}-expanded.png`);
 
-    expect(label).toBe(`See ${await full.count()} recent actions`);
+    expect(label).toBe("See 2 past actions");
     expect(closed).toBe("false");
     expect(collapsed.button).toEqual(collapsed.action);
     expect(collapsed.timestampAtRight).toBe(true);
     expect(collapsed.marker).toBe("none");
     expect(await toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(await toggle.textContent()).toBe("Show fewer actions");
-    expect(await full.evaluateAll((rows) => rows.map((row) => Number(row.dataset.sequence)))).toEqual([26, 27, 28, 29, 30, 31]);
+    expect(await toggle.textContent()).toBe("Show fewer past actions");
+    expect(await full.evaluateAll((rows) => rows.map((row) => Number(row.dataset.sequence)))).toEqual([26, 27, 28, 29, 30, 31, 32]);
     const expanded = await head.evaluate(measureToggle);
     expect(expanded.button).toEqual(expanded.action);
     expect(expanded.timestampAtRight).toBe(true);
@@ -147,10 +148,10 @@ it.each(viewports)("keeps the action log inline and stable at $width px", async 
     expect(await page.evaluate(keptState)).toMatchObject({ sameToggle: true, sameRows: true, focused: true, animations: 0 });
 
     await page.evaluate(() => window.appendAction());
-    await page.locator('.thread-activity-group-list > [data-sequence="32"]').waitFor();
+    await page.locator('.thread-activity-group-list > [data-sequence="33"]').waitFor();
     expect(await toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(await toggle.textContent()).toBe("Show fewer actions");
-    expect(await full.count()).toBe(7);
+    expect(await toggle.textContent()).toBe("Show fewer past actions");
+    expect(await full.count()).toBe(8);
     expect(await page.evaluate(keptState)).toMatchObject({ sameToggle: true, sameRows: true, focused: true, animations: 0 });
 
     await full.evaluateAll((rows) => { window.actionLogNodes.rows = rows.slice(-5); });
@@ -158,7 +159,7 @@ it.each(viewports)("keeps the action log inline and stable at $width px", async 
     await toggle.press("Space");
     await preview.last().waitFor();
     expect(await toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(await toggle.textContent()).toBe("See 7 recent actions");
+    expect(await toggle.textContent()).toBe("See 3 past actions");
     expect(await toggle.evaluate((button) => getComputedStyle(button).outlineStyle)).toBe("solid");
     expect(await page.evaluate(keptState)).toEqual(beforeCollapse);
   }, viewport);
@@ -206,35 +207,35 @@ it.each(viewports)("makes the entire action disclosure row clickable at $width p
     }
 
     await head.scrollIntoViewIfNeeded();
+    await captureLayout(page, `action-log-older-${viewport.width}-collapsed.png`);
     await expectFullTarget(true);
     await clickCenter(page, head.locator(".thread-activity-preview"));
-    await head.getByRole("button", { name: "Show fewer actions", expanded: true }).waitFor();
+    await head.getByRole("button", { expanded: true }).waitFor();
+    expect(await toggle.textContent()).toBe("Show fewer past actions");
     await expectFullTarget(null);
     await clickCenter(page, head.locator("time"));
-    await head.getByRole("button", { name: "See 1 recent action", expanded: false }).waitFor();
+    await head.getByRole("button", { expanded: false }).waitFor();
+    expect(await toggle.textContent()).toBe("See 1 past action");
     expect(await toggle.evaluate((button) => document.activeElement === button)).toBe(true);
   }, viewport);
 }, 30_000);
 
-it("opens a short run with every preview row already visible", async () => {
+it("keeps all five actions and the timestamp visible without a disclosure line", async () => {
   await withPage(async ({ page, basePath }) => {
-    await mountActionLog(page, basePath, 4);
-    const head = page.locator(".thread-activity-group-head");
-    const toggle = head.locator("button");
-    const preview = page.locator(".thread-activity-run-preview > [data-sequence]");
-    const full = page.locator(".thread-activity-group-list > [data-sequence]");
+    await mountActionLog(page, basePath, 5);
+    const run = page.locator(".thread-activity-run");
+    const preview = run.locator(".thread-activity-run-preview > [data-sequence]");
     await preview.last().waitFor();
-    const label = await toggle.textContent();
-    const rows = await preview.elementHandles();
-    await captureLayout(page, "action-log-short-390-collapsed.png");
-    await toggle.click();
-    await full.first().waitFor();
-    await page.mouse.move(0, 0);
-    await captureLayout(page, "action-log-short-390-expanded.png");
-    expect(label).toBe("See 4 recent actions");
-    expect(await toggle.textContent()).toBe("Show fewer actions");
-    expect(await toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(await full.count()).toBe(4);
-    expect(await full.evaluateAll((current, previous) => current.every((row, index) => row === previous[index]), rows)).toBe(true);
+    await captureLayout(page, "action-log-short-390.png");
+    expect(await run.locator(".thread-activity-group-head, .thread-activity-group-toggle").count()).toBe(0);
+    expect(await preview.count()).toBe(5);
+    expect(await run.locator("time").isVisible()).toBe(true);
+
+    const retained = await preview.elementHandles();
+    await page.evaluate(() => window.appendAction());
+    await run.getByRole("button", { name: "See 1 past action", expanded: false }).waitFor();
+    await run.locator('.thread-activity-run-preview > [data-sequence="33"]').waitFor();
+    expect(await preview.evaluateAll((rows, previous) =>
+      previous.slice(1).every((row) => rows.includes(row)), retained)).toBe(true);
   }, { width: 390, height: 844 });
 }, 30_000);

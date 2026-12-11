@@ -119,7 +119,7 @@ async function mountLeanThread(page, basePath, options = {}) {
     sync: "src/core/threadSync.js",
   }, basePath);
   await page.evaluate(seedLeanThread, options);
-  await page.locator(".thread-activity-group-toggle").waitFor();
+  await page.locator(".thread-activity-run").waitFor();
 }
 
 it.each([{ width: 1180, height: 840 }, { width: 390, height: 844 }])("opens a lean run behind the existing throbber at $width pixels", async (viewport) => {
@@ -127,7 +127,7 @@ it.each([{ width: 1180, height: 840 }, { width: 390, height: 844 }])("opens a le
     await mountLeanThread(page, basePath);
     const toggle = page.locator(".thread-activity-group-toggle");
     const spinner = page.locator('.thread-activity-group [role="status"] .throbber');
-    expect(await toggle.textContent()).toBe("See 99 recent actions");
+    expect(await toggle.textContent()).toBe("See 99 past actions");
     // Measure in the same DOM turn as the click, before fold persistence.
     expect(await toggle.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(true);
     await page.waitForFunction(() => window.__activityCalls.length === 1);
@@ -164,7 +164,7 @@ it("fetches missing interior rows after a warm lean catch-up closes the run", as
   await session.withPage(async ({ page, basePath }) => {
     await mountLeanThread(page, basePath, { warm: true });
     await page.evaluate(() => window.__leanCatchUp());
-    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.textContent === "See 99 recent actions");
+    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.textContent === "See 99 past actions");
     const toggle = page.locator(".thread-activity-group-toggle");
     expect(await toggle.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(true);
     await page.waitForFunction(() => window.__activityCalls.length === 1);
@@ -180,7 +180,7 @@ it("keeps an updated warm live tail window-backed and paints its later tool resu
   await session.withPage(async ({ page, basePath }) => {
     await mountLeanThread(page, basePath, { warm: true });
     await page.evaluate(() => window.__updatedLeanTail());
-    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.textContent === "See 99 recent actions");
+    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.textContent === "See 97 past actions");
     const toggle = page.locator(".thread-activity-group-toggle");
     expect(await toggle.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(false);
     await page.waitForFunction(() => document.querySelectorAll(".thread-activity-group-list > .thread-activity").length === 2);
@@ -224,7 +224,7 @@ it("fills a sparse mixed tail preview and pages the closed activity beside the n
     expect(await run.count()).toBe(1);
     expect(await run.getAttribute("data-activity-from")).toBe("2");
     expect(await run.getAttribute("data-activity-through")).toBe("200");
-    expect(await run.locator(".thread-activity-group-toggle").textContent()).toBe("See 199 recent actions");
+    expect(await run.locator(".thread-activity-group-toggle").textContent()).toBe("See 194 past actions");
     expect(await page.evaluate(() => window.__previewCalls.map(({ limit }) => limit))).toEqual([5, 5]);
     await run.locator(".thread-activity-group-toggle").click();
     await page.waitForFunction(() => window.__activityCalls.length === 1);

@@ -6,15 +6,17 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
-## Unreleased
+## Desktop [0.1.5] - 2026-12-11
 
 ### Added
 
-- Wire 3.46.0 releases Project secret attachments on task bodies and comments.
-  Device users can stage, attach, inspect and revoke from the task UI. Current
-  project agents can stage with stdin and bind by reference over MCP.
+- Connect to verified personal and hosted bridge HTTPS endpoints from the
+  desktop app, with REST calls, live SSE updates and native terminal WebSockets.
+- Recover saved HTTPS settings through signed discovery and retain the hosted
+  connection disclosure acknowledgement in desktop settings.
+- Support copying terminal selections and pasting from the system clipboard.
 
-## Desktop [0.1.4] - Unreleased
+## Desktop [0.1.4] - 2026-10-19
 
 ### Fixed
 
@@ -30,7 +32,7 @@ protocol versions; see
 - On macOS, place native window buttons inline with the app header, keeping
   inbox controls clear of them while pinning and unpinning the inbox.
 
-## Desktop [0.1.3] - Unreleased
+## Desktop [0.1.3] - 2026-10-13
 
 ### Fixed
 
@@ -42,6 +44,39 @@ protocol versions; see
 ### Added
 
 - Account → Sign Out clears saved credentials and the desktop session (#615).
+
+## [0.2.15] - 2026-12-11
+
+Wire 3.49.0.
+
+### Added
+
+- Place work under a parent task, move optional work to Later, and see
+  sub-task and dependency progress on the board (wire 3.43.0–3.44.0).
+- Run a one-time boot triage that moves eligible parentless backlog tasks
+  filed by agents into Later. Work in progress, in review, or with open
+  sub-tasks stays on the board (#1232).
+- Attach Project secrets to task bodies and comments. Device users can stage,
+  attach, inspect and revoke them from the task UI. Agents can stage values
+  from stdin through their private runtime socket and attach them by reference
+  over MCP (wire 3.45.0–3.46.0).
+- Agent status distinguishes an open turn from background work
+  (wire 3.47.0).
+- Manage Project and Agent secret grants in Settings, including inventory,
+  audit, revocation and atomic edits, over HTTP and WebRTC
+  (wire 3.48.0–3.49.0).
+
+### Security
+
+- Limit Linux bridge core dumps while preserving the inherited core policy for
+  ordinary child processes.
+- Check vault format compatibility before self-update and rollback so a
+  bridge cannot start against an incompatible edited vault.
+
+### Fixed
+
+- Let the WebRTC path resume when the hosted HTTPS supervisor stops.
+- Unblock failed review openings and make provider sign-in failures actionable.
 
 ## [0.2.14] - 2026-11-25
 

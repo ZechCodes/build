@@ -4803,7 +4803,7 @@ describe("the first message", () => {
     await mount();
     panel().querySelector("#railinput").value = "please look at this";
     panel().querySelector("#railsend").click();
-    await flush();
+    await vi.waitFor(() => expect(callsTo("agent.start")).toHaveLength(1));
     expect(callsTo("thread.post")[0].params).toMatchObject({
       entity_id: "run-3", agent_id: "ag-1", body: "please look at this",
     });
@@ -6300,14 +6300,13 @@ describe("sending to an agent that is already there", () => {
     await press("are you still on this?");
     expect(callsTo("thread.post")).toHaveLength(1);
     expect(callsTo("thread.post")[0].params.body).toBe("are you still on this?");
-    await vi.waitFor(() => expect(timeline().querySelector('[data-delivery-status="queued"]')).not.toBeNull());
-    const queued = timeline().querySelector('[data-delivery-status="queued"]');
-    expect(queued).not.toBeNull();
-    expect(queued.hasAttribute("title")).toBe(false);
+    await vi.waitFor(() => expect(timeline().querySelector('[data-delivery-status="sending"]')).not.toBeNull());
+    const sending = timeline().querySelector('[data-delivery-status="sending"]');
+    expect(sending.hasAttribute("title")).toBe(false);
 
     setUsageLimits("dev-1", []);
     expect(panel().querySelector(".usage-limit-banner")).toBeNull();
-    expect(timeline().querySelector('[data-delivery-status="queued"]').hasAttribute("title")).toBe(false);
+    expect(timeline().querySelector('[data-delivery-status="sending"]').hasAttribute("title")).toBe(false);
     release();
     await flush();
   });
@@ -6322,7 +6321,7 @@ describe("sending to an agent that is already there", () => {
     // IndexedDB publication is asynchronous; the still-held RPC is the
     // boundary this test promises to beat, rather than a fixed timer count.
     await vi.waitFor(() => expect(timeline().textContent).toContain("look at the login flow"));
-    expect(timeline().querySelector('[data-delivery-status="queued"]').textContent).toBe("Queued");
+    expect(timeline().querySelector('[data-delivery-status="sending"]').textContent).toBe("Sending");
     expect(composer().value).toBe("");
     expect(railHost().querySelector("#railsend").disabled).toBe(false);
     expect(callsTo("thread.post")).toHaveLength(1);

@@ -96,7 +96,7 @@ import { notifyError, notifySuccess } from "./notify.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
 import { contextFor, deviceContextIdentity, deviceFeedView } from "./deviceContexts.js";
 import { deviceCatalog, followDeviceCatalog } from "./inboxDevices.js";
-import { createConversationCache, withdrawProvisionalMessage, writeProvisionalMessage } from "./conversationCache.js";
+import { createConversationCache, withdrawProvisionalMessage } from "./conversationCache.js";
 import { applyConversationReset, conversationResetSupportAddress, cachedConversationThreadId } from "./conversationReset.js";
 import { syncThreadWindow, threadGenerationParam } from "./threadSync.js";
 import {
@@ -104,6 +104,7 @@ import {
   creationMessageHasArrived,
   postSubmission,
   provisionalMessageEntry,
+  stageSubmission,
   rekeyPostedMessage,
   settleProvisional,
 } from "./threadSend.js";
@@ -301,7 +302,7 @@ const legacyRecoveryAction = (recovery) => recovery.kind === "creation" ? "Retry
 
 const recoveryAction = (recovery) => {
   if (!recovery.canRetry) return "";
-  const label = recovery.durable && recovery.status === "uncertain" ? "Check again" : legacyRecoveryAction(recovery);
+  const label = recovery.retryPost ? "Retry" : recovery.durable && recovery.status === "uncertain" ? "Check again" : legacyRecoveryAction(recovery);
   return `<button type="button" data-recovery-action="retry">${label}</button>`;
 };
 
@@ -4246,14 +4247,20 @@ function mountRailOnContext(host, context, swap) {
     const wakesAgent = (entity.kind === "branch" || entity.kind === "workspace") && !agentIsUp(agent);
 
     let messageDelivered = false;
-    if (address && !submission.durable) void writeProvisionalMessage(address, submission.operationId, submission.message);
+    let preparedSubmission = submission;
+    const staged = address && !submission.durable ? stageSubmission(address, submission) : null;
 
     const call = async () => {
-      await postSubmission(controller, submission, (posted) => {
-        if (address) void settleProvisional(address, submission, posted);
+      const sent = await postSubmission(controller, submission, (posted) => address && settleProvisional(address, preparedSubmission, posted), {
+        persisted: staged?.persisted,
+        claim: async () => {
+          const prepared = staged ? await staged.claim() : submission;
+          if (prepared) preparedSubmission = prepared;
+          return prepared;
+        },
       });
       messageDelivered = true;
-      if (wakesAgent) {
+      if (sent && wakesAgent) {
         await wakeAgent(submission);
       }
     };
@@ -4265,9 +4272,9 @@ function mountRailOnContext(host, context, swap) {
       operation: () => controller.writeOperation(submission),
       failureSummary: "Message failed",
       onRevert: (error) => {
-        if (messageDelivered) return;
+        if (messageDelivered || !chatRepository.active) return;
         if (address) void withdrawProvisionalMessage(address, submission.operationId);
-        const restored = controller.restoreRejected(submission, error);
+        const restored = controller.restoreRejected(preparedSubmission, error);
         if (controllerInFocus() !== controller) return;
         if (restored === "restored") repaintComposerFromDraft();
         else syncChatRecovery();

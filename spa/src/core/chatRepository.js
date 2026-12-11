@@ -1,4 +1,4 @@
-import { readCached, subscribeCache } from "./localCache.js";
+import { readCached, readCanonicalCached, subscribeCache } from "./localCache.js";
 import { forgetConversationRevisionBodies } from "./revisionBodies.js";
 import { closeConversationAttachmentLightboxes } from "./threadAttachmentLightbox.js";
 import { createThreadCache, createThreadState } from "./thread.js";
@@ -9,6 +9,8 @@ import { uiAddress, watchUiState } from "./localUiState.js";
 import { selectAdapter } from "./bridgeApi/index.js";
 import { secretFeaturesAvailable, secretMetadataOf } from "./secretMetadataCache.js";
 import { readSecretSupport, rememberSecretSupport } from "./secretSupport.js";
+import { claimPendingPost, pendingPostOwners, prunePendingPostOwner } from "./conversationCache.js";
+import { conversationRecordAddress, deliverPreparedPost, retryPreparedPost, settleProvisional } from "./threadSend.js";
 
 const EMPTY_DRAFT = Object.freeze({ body: "", attachments: [], secrets: [] });
 export const CHAT_LOCAL_STATE_PREFIX = "build.chat.v1:";
@@ -280,6 +282,11 @@ const durableRecovery = (operation) => ({
   canDismiss: true,
 });
 
+const canRetryLocalPost = ({ retry, kind, status, submission }) => Boolean(retry)
+  || kind === "creation" || status === "rejected" || (status === "uncertain" && Boolean(submission.threadPostOperations));
+const resumableLocalPost = (row) => row.local_post && (row.delivery_status === "sending" || row.local_post.resume);
+const needsLegacyPostCheck = (row) => !row.local_post && (row.delivery_status === "queued" || row.legacy_post === "check");
+
 class ChatController {
   #repository;
   #identity;
@@ -298,6 +305,8 @@ class ChatController {
   #restoredDurableFailures = new Set();
   #draftReady = false;
   #hadDurableOperations = false;
+  #postTail = Promise.resolve();
+  #localPostIds = new Set();
 
   constructor(repository, identity) {
     this.#repository = repository;
@@ -532,6 +541,129 @@ class ChatController {
     return this.postWithCall(submission.call, submission, extra);
   }
 
+  sendInOrder(submission, send) {
+    const tracked = this.#operations.get(submission.operationId);
+    if (tracked) tracked.local = true;
+    this.#localPostIds.add(submission.operationId);
+    return this.#serializePosts(() => {
+      this.#repository.assertSubmissionActive(submission);
+      return send();
+    }).finally(() => this.#localPostIds.delete(submission.operationId));
+  }
+
+  #serializePosts(send) {
+    const posted = this.#postTail.then(() => {
+      this.#repository.assertActive();
+      return send();
+    });
+    this.#postTail = posted.catch(() => {});
+    return posted;
+  }
+
+  resumeCachedPosts(beforeOperationId, persisted) {
+    const address = this.#repository.postCacheAddress(this.identity);
+    if (!address || !this.#repository.hasGreeting()) return Promise.resolve();
+    return this.#serializePosts(async () => {
+      if (persisted && !await persisted) return;
+      const rows = await this.#readLocalPosts(address);
+      for (const row of rows) {
+        if (row.operation_id === beforeOperationId) break;
+        if (this.#localPostIds.has(row.operation_id)) continue;
+        if (resumableLocalPost(row)) await this.#sendCachedPost(address, row);
+        if (needsLegacyPostCheck(row)) await this.#checkOldPost(address, row);
+      }
+      void prunePendingPostOwner(address).catch(() => {});
+    });
+  }
+
+  retryCachedPost(operationId) {
+    const address = this.#repository.postCacheAddress(this.identity);
+    return this.#serializePosts(async () => {
+      const row = (await this.#readLocalPosts(address)).find((item) => item.operation_id === operationId);
+      if (!row) return;
+      if (row.legacy_post === "restore") return this.#copyOldPostToDraft(row);
+      if (row.legacy_post === "check") return this.#checkOldPost(address, row);
+      if (row.local_post && ["uncertain", "failed"].includes(row.delivery_status)) await this.#sendCachedPost(address, row);
+    });
+  }
+
+  async #readLocalPosts(address) {
+    if (!address) return [];
+    const window = (await readCanonicalCached(address))?.value;
+    if (window?.thread_id && window.thread_id !== address.threadId) return [];
+    return (window?.items || []).map(({ data }) => data)
+      .filter((row) => row?.provisional && row.operation_id && row.sequence == null);
+  }
+
+  #cachedSubmission(row, localPost = {}) {
+    return {
+      operationId: row.operation_id, address: localPost.address || this.identity,
+      choiceRevision: localPost.choiceRevision, message: messageSnapshot(localPost.message),
+      cachedPost: Boolean(row.local_post),
+      scopeEpoch: this.#repository.epoch, call: this.#repository.currentCall(),
+      threadPostOperations: this.#repository.threadPostOperations(),
+    };
+  }
+
+  async #sendCachedPost(address, row) {
+    let localPost = row.local_post;
+    this.#repository.assertSubmissionActive(this.#cachedSubmission(row, localPost));
+    const attempted = localPost.attempted;
+    if (!attempted) localPost = await claimPendingPost(address, row.operation_id);
+    if (!localPost) return;
+    const submission = this.#cachedSubmission(row, localPost);
+    const settle = (posted) => settleProvisional(address, submission, posted);
+    try {
+      if (attempted) await retryPreparedPost(this, submission, settle, row.delivery_status !== "failed");
+      else await deliverPreparedPost(this, submission, settle);
+    } catch {
+      await settle({ localStatus: "failed", retryable: false, legacy: "restore" });
+    }
+  }
+
+  async #checkOldPost(address, row) {
+    const submission = this.#cachedSubmission(row);
+    if (!submission.threadPostOperations) return settleProvisional(address, submission, { localStatus: "uncertain" });
+    let receipt;
+    try {
+      receipt = await this.lookupPost(submission);
+    } catch {
+      return settleProvisional(address, submission, { localStatus: "uncertain", legacy: "check" });
+    }
+    return settleProvisional(address, submission, receipt || { localStatus: "failed", legacy: "restore" });
+  }
+
+  #copyOldPostToDraft(row) {
+    if (this.#draft.body || this.#draft.attachments.length || this.#draft.secrets.length) {
+      throw new Error("Save or clear the current draft before copying this message");
+    }
+    this.writeDraft({ body: row.body, attachments: (row.attachments || []).map((descriptor) => ({
+      name: descriptor.name, size: descriptor.size, mime: descriptor.mime, status: "ready", descriptor,
+    })) });
+  }
+
+  retainLocalRetry(submission, error, retry, status = "uncertain") {
+    this.#repository.assertSubmissionActive(submission);
+    this.#operations.set(submission.operationId, {
+      submission, status, error: error?.message || "Could not confirm delivery", retry, local: true,
+    });
+    this.announce();
+  }
+
+  forgetLocalPost(submission) {
+    this.#operations.delete(submission.operationId);
+    this.announce();
+  }
+
+  async lookupPost(submission) {
+    try {
+      return await this.operationStatus(submission);
+    } catch (error) {
+      if (neverReachedTheBridge(error)) return null;
+      throw error;
+    }
+  }
+
   async retry(submission, extra = {}) {
     this.#repository.assertSubmissionActive(submission);
     return this.postWithCall(this.#repository.currentCall(), submission, extra);
@@ -665,7 +797,7 @@ class ChatController {
    *  order is submission order, which is the order they have to be settled in. */
   #uncertainPosts() {
     return [...this.#operations.values()].filter((operation) =>
-      operation.status === "uncertain" && !this.isDurableSubmission(operation.submission) && operation.submission.threadPostOperations,
+      operation.status === "uncertain" && !operation.local && !this.isDurableSubmission(operation.submission) && operation.submission.threadPostOperations,
     );
   }
 
@@ -725,6 +857,7 @@ class ChatController {
     const durableIds = new Set(this.#repository.writeOperationsFor(this.#identity).map((operation) => operation.operationId));
     return [...durable, ...[...this.#operations.values()]
       .filter((operation) => !durableIds.has(operation.submission.operationId))
+      .filter((operation) => !operation.local || !operation.submission.cachedPost)
       .filter((operation) => ["uncertain", "rejected", "execution_error"].includes(operation.status))
       .map((operation) => ({
         operationId: operation.submission.operationId,
@@ -733,8 +866,8 @@ class ChatController {
         kind: operation.kind || "message",
         body: operation.submission.message?.body || "",
         attachmentCount: operation.submission.message?.attachments?.length || 0,
-        canRetry: operation.kind === "creation" || operation.status === "rejected"
-          || (operation.status === "uncertain" && !!operation.submission.threadPostOperations),
+        retryPost: Boolean(operation.retry),
+        canRetry: canRetryLocalPost(operation),
       }))];
   }
 
@@ -747,6 +880,7 @@ class ChatController {
   async #retryLegacyOperation(operationId, retryCreation) {
     const operation = this.#operations.get(operationId);
     if (!operation) throw new Error("Unknown chat operation");
+    if (operation.retry) return operation.retry();
     if (operation.kind === "creation") {
       if (!retryCreation) throw new Error("Agent creation retry is unavailable in this view");
       return retryCreation(operation.submission);
@@ -816,7 +950,7 @@ class ChatController {
   }
 
   restoreRejected(submission, error) {
-    if (!this.#repository.isCurrentConversation(submission.address)) return "retired";
+    if (!this.#repository.active || !this.#repository.isCurrentConversation(submission.address)) return "retired";
     this.#repository.assertSubmissionActive(submission);
     const noNewerDraft = this.#draft.revision === submission.clearedDraftRevision;
     if (noNewerDraft) {
@@ -991,6 +1125,7 @@ export function createChatRepository({
   let epoch = 1;
   const retirementListeners = new Set();
   let threadPostOperations = null;
+  let greeted = false;
   let messageContext = false;
   let secretAttachments = null;
   let liveSecretAttachments = null;
@@ -1030,8 +1165,18 @@ export function createChatRepository({
     retiredGenerations.set(conversationId, retired);
   };
 
+  async function discoverCachedPostOwners() {
+    if (!scope?.address) return;
+    for (const { draftId: _draftId, ...owner } of await pendingPostOwners(scope.deviceId)) {
+      if (!active) break;
+      try { repository.controller(owner); }
+      catch { /* A stale owner does not stop recovery of the other threads. */ }
+    }
+  }
+
   const repository = {
     cacheDrafts: providedStorage === undefined,
+    postCacheAddress: (identity) => conversationRecordAddress(scope, identity),
     draftAddress(identity) {
       return uiAddress({
         deviceId: scope?.deviceId || "",
@@ -1142,6 +1287,8 @@ export function createChatRepository({
       return threadPostOperations;
     },
 
+    hasGreeting() { return greeted; },
+
     secretAttachments() {
       return secretAttachments;
     },
@@ -1175,6 +1322,7 @@ export function createChatRepository({
 
     configureCapabilities(greeting = {}) {
       repository.assertActive();
+      greeted = true;
       ({ messageContext, threadPostOperations, secretAttachments } = chatCapabilitiesOf(greeting));
       liveSecretAttachments = secretAttachments;
       void rememberSecretSupport(scope?.deviceId, { secrets: {
@@ -1201,6 +1349,7 @@ export function createChatRepository({
       }
       const controller = new ChatController(repository, identity);
       controllers.set(key, controller);
+      void controller.resumeCachedPosts().catch(() => {});
       return controller;
     },
 
@@ -1381,11 +1530,13 @@ export function createChatRepository({
     },
 
     async resolveUncertainPosts() {
-      if (!active || !threadPostOperations) return [];
+      if (!active || !greeted) return [];
+      await discoverCachedPostOwners();
       const resolved = [];
       for (const controller of [...controllers.values()]) {
         if (!active) break;
         try {
+          await controller.resumeCachedPosts();
           resolved.push(...await controller.resolveUncertain());
         } catch {
           /* One conversation's failure is not the others': the posts behind it

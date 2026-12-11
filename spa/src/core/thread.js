@@ -730,6 +730,7 @@ function messageSecretsHtml(message, secretMetadata) {
 }
 
 const DELIVERY_STATUS_META = {
+  sending: { label: "Sending", description: "Sending to Build" },
   queued: { label: "Queued", description: "Queued for the agent" },
   submitted: { label: "Queued", description: "Queued for the agent" },
   sent: { label: "Sent", description: "Sent to the agent" },

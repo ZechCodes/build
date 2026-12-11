@@ -204,7 +204,84 @@ describe("a message sent from this panel", () => {
     const items = await sentItems();
     expect(items.map((entry) => entry.data.body)).toEqual(["m-4", "ship it"]);
     expect(items[1].data.sequence).toBe(null);
-    expect(items[1].data.delivery_status).toBe("queued");
+    expect(items[1].data.delivery_status).toBe("sending");
+  });
+
+  it("uses the edited text when claiming and refuses edits or deletes that lose the claim", async () => {
+    const message = { body: "first words" };
+    await conversationCache.writeProvisionalMessage(threadAddress, "op-1", message, { message, attempted: false });
+    const edit = conversationCache.editPendingPost(threadAddress, "op-1", "edited words");
+    const claim = conversationCache.claimPendingPost(threadAddress, "op-1");
+    const lateEdit = conversationCache.editPendingPost(threadAddress, "op-1", "too late");
+    const lateDelete = conversationCache.deletePendingPost(threadAddress, "op-1");
+
+    expect(await edit).toMatchObject({ applied: true });
+    expect(await claim).toMatchObject({ attempted: true, message: { body: "edited words" } });
+    expect(await lateEdit).toMatchObject({ applied: false });
+    expect(await lateDelete).toMatchObject({ applied: false });
+    expect(await sentItems()).toMatchObject([{ data: { body: "edited words" } }]);
+  });
+
+  it("cannot claim a message Delete already removed", async () => {
+    const message = { body: "delete me" };
+    await conversationCache.writeProvisionalMessage(threadAddress, "op-1", message, { message, attempted: false });
+
+    expect(await conversationCache.deletePendingPost(threadAddress, "op-1")).toMatchObject({ applied: true });
+    expect(await conversationCache.claimPendingPost(threadAddress, "op-1")).toBeNull();
+    expect(await sentItems()).toEqual([]);
+  });
+
+  it("recovers a restarted conversation in order using its frozen post and operation ID", async () => {
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const address = { entityId: "run-3", agentId: "ag-1", conversationId: "ag-1" };
+    const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
+    for (const [n, operationId] of ["op-1", "op-2"].entries()) {
+      const message = { body: `message ${n}`, attachments: [], interrupt: n === 0 };
+      await conversationCache.writeProvisionalMessage(threadAddress, operationId, message, {
+        address, message, choiceRevision: 3, attempted: n === 0,
+      });
+    }
+    const call = vi.fn(async (method, params) => {
+      if (method === "thread.operation") throw Object.assign(new Error("unknown operation_id"), { error_code: "not_found" });
+      return { ...params, posted_sequence: Number(params.operation_id.at(-1)), operation_status: "queued" };
+    });
+    const repository = createChatRepository({ scope, call });
+    repository.configureCapabilities({ api_version: "3.24.0", capabilities: ["threads.postOperations"] });
+    await repository.resolveUncertainPosts();
+
+    expect(call.mock.calls.map(([method, params]) => [method, params.operation_id])).toEqual([
+      ["thread.operation", "op-1"], ["thread.post", "op-1"], ["thread.post", "op-2"],
+    ]);
+    expect(call.mock.calls[1][1]).toMatchObject({ body: "message 0", interrupt: true, choice_revision: 3 });
+    expect((await sentItems()).map(({ data }) => [data.sequence, data.delivery_status])).toEqual([[1, "queued"], [2, "queued"]]);
+    repository.dispose();
+  });
+
+  it("exposes Retry after a second handoff failure and checks the original operation again", async () => {
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const { postSubmission, settleProvisional, stageSubmission } = await import("../src/core/threadSend.js");
+    let attempts = 0;
+    const call = vi.fn(async (method, params) => {
+      if (method === "thread.operation") throw Object.assign(new Error("unknown operation_id"), { error_code: "not_found" });
+      if (++attempts <= 2) throw Object.assign(new Error("lost reply"), { uncertain: true, timedOut: true });
+      return { ...params, posted_sequence: 7, operation_status: "queued" };
+    });
+    const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
+    const repository = createChatRepository({ scope, call });
+    repository.configureCapabilities({ api_version: "3.24.0", capabilities: ["threads.postOperations"] });
+    const controller = repository.controller({ entityId: "run-3", agentId: "ag-1", conversationId: "ag-1" });
+    const submission = controller.captureSubmission({ body: "recover this" });
+    const staged = stageSubmission(threadAddress, submission);
+    await postSubmission(controller, submission, (receipt) => settleProvisional(threadAddress, submission, receipt), staged);
+    expect(await sentItems()).toMatchObject([{ data: { delivery_status: "uncertain", local_post: { retryable: true } } }]);
+
+    await controller.retryCachedPost(submission.operationId);
+
+    expect(call.mock.calls.every(([, params]) => params.operation_id === submission.operationId)).toBe(true);
+    expect(attempts).toBe(3);
+    expect(await sentItems()).toMatchObject([{ data: { delivery_status: "queued", sequence: 7 } }]);
+    expect((await sentItems())[0].data).not.toHaveProperty("local_post");
+    repository.dispose();
   });
 
   it("opens a record for the first thing ever said in a conversation", async () => {
@@ -224,6 +301,15 @@ describe("a message sent from this panel", () => {
     const items = await sentItems();
     expect(items[1].data.sequence).toBe(5);
     expect(items[1].data.delivery_status).toBe("sent");
+  });
+
+  it("keeps bridge acceptance when another tab reports a late failed check", async () => {
+    const message = { body: "ship it" };
+    await conversationCache.writeProvisionalMessage(threadAddress, "op-1", message, { message, attempted: true });
+    await conversationCache.acknowledgeProvisionalMessage(threadAddress, "op-1", 5, "queued");
+    await conversationCache.acknowledgeProvisionalMessage(threadAddress, "op-1", null, "uncertain");
+
+    expect(await sentItems()).toMatchObject([{ data: { sequence: 5, delivery_status: "queued" } }]);
   });
 
   it("comes back off the record when the post was refused", async () => {

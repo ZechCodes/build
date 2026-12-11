@@ -25,7 +25,7 @@ describe("conversation thread rendering", () => {
   });
 
   it("renders each persisted native delivery state on the user's message", () => {
-    const statuses = ["queued", "submitted", "sent", "seen", "uncertain", "failed"];
+    const statuses = ["sending", "queued", "submitted", "sent", "seen", "uncertain", "failed"];
     document.body.innerHTML = threadHtml({
       items: statuses.map((delivery_status, index) => ({
         type: "message",
@@ -36,9 +36,10 @@ describe("conversation thread rendering", () => {
     const markers = [...document.querySelectorAll(".delivery-status")];
     expect(markers.map((marker) => marker.dataset.deliveryStatus)).toEqual(statuses);
     expect(markers.map((marker) => marker.textContent)).toEqual([
-      "Queued", "Queued", "Sent", "Seen", "Delivery uncertain", "Failed",
+      "Sending", "Queued", "Queued", "Sent", "Seen", "Delivery uncertain", "Failed",
     ]);
     expect(markers.map((marker) => marker.getAttribute("aria-label"))).toEqual([
+      "Sending to Build",
       "Queued for the agent",
       "Queued for the agent",
       "Sent to the agent",

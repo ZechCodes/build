@@ -3,7 +3,6 @@
 import argparse
 import sys
 
-
 INSTALL_NOTES = {
     "stable": "Install:\n\n    curl -fsSL https://getbuild.ing/install.sh | sh",
     "prerelease": (

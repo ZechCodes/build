@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 
@@ -529,6 +530,10 @@ def bridge_release_job(name):
 
 def run_release_step(job, step_id, directory, **env):
     step = next(step for step in job["steps"] if step.get("id") == step_id)
+    if step_id == "notes":
+        notes_script = Path("scripts/bridge-release-install-notes.py")
+        (directory / notes_script.parent).mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / notes_script, directory / notes_script)
     return subprocess.run(
         ["/bin/bash", "-eo", "pipefail", "-c", step["run"]],
         cwd=directory, env={"PATH": "/usr/bin:/bin", **env},

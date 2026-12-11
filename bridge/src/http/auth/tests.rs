@@ -548,10 +548,8 @@ async fn cancelled_callers_cannot_expand_the_outstanding_lookup_queue() {
 }
 
 fn test_source(index: usize) -> IpAddr {
-    let documentation_prefix = 0x2001_0db8_u128 << 96;
-    IpAddr::V6(std::net::Ipv6Addr::from(
-        documentation_prefix | ((index as u128) << 64),
-    ))
+    let wide_prefix = 0x2001_0db8_u128 + index as u128;
+    IpAddr::V6(std::net::Ipv6Addr::from(wide_prefix << 96))
 }
 
 #[tokio::test]

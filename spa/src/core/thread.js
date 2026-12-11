@@ -764,6 +764,38 @@ function messageFooterHtml(message) {
   return status || time ? `<div class="thread-message-footer">${status}${time}</div>` : "";
 }
 
+function postEditorHtml(message) {
+  if (message.local_post.message?.option_reply) return "";
+  const optionalText = message.attachments?.length || message.secret_ids?.length;
+  return `<details class="thread-post-editor">
+    <summary class="thread-post-action" data-thread-post-action="edit">Edit</summary>
+    <form>
+      <textarea rows="3" aria-label="Edit message"${optionalText ? "" : " required"}>\n${esc(message.body || "")}</textarea>
+      <div class="thread-post-editor-buttons">
+        <button type="button" class="btn mini" data-thread-post-cancel>Cancel</button>
+        <button type="submit" class="btn mini primary">Save</button>
+      </div>
+    </form>
+  </details>`;
+}
+
+function localPostActionsHtml(message) {
+  if (!message.provisional || !message.operation_id) return "";
+  const actions = postButtonsHtml(message);
+  return actions ? `<div class="thread-post-actions" data-thread-local-post="${esc(message.operation_id)}">${actions}</div>` : "";
+}
+
+function postButtonsHtml(message) {
+  if (message.legacy_post === "check") return '<button type="button" class="thread-post-action" data-thread-post-action="retry">Check delivery</button>';
+  if (message.legacy_post === "restore") return '<button type="button" class="thread-post-action" data-thread-post-action="retry">Copy to draft</button>';
+  if (!message.local_post) return "";
+  if (message.delivery_status === "sending" && message.local_post.attempted === false) {
+    return `${postEditorHtml(message)}<button type="button" class="thread-post-action" data-thread-post-action="delete">Delete</button>`;
+  }
+  return message.local_post.retryable !== false && ["failed", "uncertain"].includes(message.delivery_status)
+    ? '<button type="button" class="thread-post-action" data-thread-post-action="retry">Retry</button>' : "";
+}
+
 const resolvedRevisionHtml = (message) => message.resolved_by_revision
   ? `<div class="thread-message-resolution"><button class="thread-revision-link" data-revision="${esc(message.resolved_by_revision)}">Resolved in ${esc(message.resolved_by_revision)}</button></div>`
   : "";
@@ -909,6 +941,7 @@ function messageCardHtml(message, agentLabel, context) {
       ${linksHtml(message.links)}
       ${optionsHtml(message, live, offer, threadState)}
       ${messageFooterHtml(message)}
+      ${isReaderMessage(message) ? localPostActionsHtml(message) : ""}
     `;
 }
 
@@ -2482,6 +2515,67 @@ export function wireThreadOptions(root, submit, threadState = createThreadState(
         },
       );
     };
+  });
+}
+
+async function actOnLocalPost(button, perform, payload, onError) {
+  if (button.disabled) return false;
+  button.disabled = true;
+  try {
+    return await perform(payload) !== false;
+  } catch (error) {
+    onError?.(error);
+    return false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function wireLocalPostEditor(editor, operationId, perform, onError) {
+  const summary = editor.querySelector("summary");
+  const form = editor.querySelector("form");
+  const input = form.querySelector("textarea");
+  const save = form.querySelector('[type="submit"]');
+  const close = () => {
+    editor.open = false;
+    summary.focus({ preventScroll: true });
+  };
+  editor.ontoggle = () => {
+    if (!editor.open) return;
+    input.value = input.defaultValue;
+    input.setCustomValidity("");
+    input.focus({ preventScroll: true });
+  };
+  input.oninput = () => input.setCustomValidity("");
+  form.querySelector("[data-thread-post-cancel]").onclick = close;
+  form.onkeydown = (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const body = input.value.trim();
+    if (input.required && !body) {
+      input.setCustomValidity("Enter a message.");
+      input.reportValidity();
+      return;
+    }
+    if (await actOnLocalPost(save, perform, { action: "edit", operationId, body }, onError)) close();
+  };
+}
+
+/** Wire actions for cached local posts. The caller owns the cache mutation and
+ * checks that the operation still permits the requested action. */
+export function wireThreadPostActions(root, perform, onError) {
+  root?.querySelectorAll("[data-thread-local-post]").forEach((group) => {
+    const operationId = group.dataset.threadLocalPost;
+    const editor = group.querySelector(".thread-post-editor");
+    if (editor) wireLocalPostEditor(editor, operationId, perform, onError);
+    group.querySelectorAll("button[data-thread-post-action]").forEach((button) => {
+      button.onclick = () => actOnLocalPost(button, perform, { action: button.dataset.threadPostAction, operationId }, onError);
+    });
   });
 }
 

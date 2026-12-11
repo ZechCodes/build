@@ -96,7 +96,7 @@ import { notifyError, notifySuccess } from "./notify.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
 import { contextFor, deviceContextIdentity, deviceFeedView } from "./deviceContexts.js";
 import { deviceCatalog, followDeviceCatalog } from "./inboxDevices.js";
-import { createConversationCache, withdrawProvisionalMessage } from "./conversationCache.js";
+import { createConversationCache, deletePendingPost, editPendingPost, withdrawProvisionalMessage } from "./conversationCache.js";
 import { applyConversationReset, conversationResetSupportAddress, cachedConversationThreadId } from "./conversationReset.js";
 import { syncThreadWindow, threadGenerationParam } from "./threadSync.js";
 import {
@@ -152,6 +152,7 @@ import {
   timelineEntries,
   wireThreadAttachments,
   wireThreadOptions,
+  wireThreadPostActions,
   wireThreadComposer,
   threadItemKey,
   pressIsTheBrowsers,
@@ -3552,6 +3553,8 @@ function mountRailOnContext(host, context, swap) {
     wireThreadLinks(body, openLink);
     wireThreadSentMessages(body, controller.threadState);
     wireThreadArrivals(body, controller.threadState);
+    wireThreadPostActions(body, (request) => actOnQueuedPost(controller, request),
+      (error) => notifyError("Could not update the message", error.message));
     wireThreadOptions(body, (choice) => choose(choice).catch((error) => {
       notifyError("Choice failed", error.message);
       throw error;
@@ -3577,6 +3580,16 @@ function mountRailOnContext(host, context, swap) {
       pressActivityRun(key);
     };
   };
+
+  async function actOnQueuedPost(controller, { action, operationId, body }) {
+    if (action === "retry") return controller.retryCachedPost(operationId);
+    const address = conversationRecordAddress(cacheScope, controller.identity);
+    if (!address) return false;
+    const result = action === "edit"
+      ? await editPendingPost(address, operationId, body)
+      : await deletePendingPost(address, operationId);
+    return result.applied;
+  }
 
   /// Wire the pinned box. `panel` rather than the composer row itself, so a file
   /// dropped anywhere on the conversation lands in the tray — the gesture aims

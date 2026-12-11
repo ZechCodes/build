@@ -6330,6 +6330,30 @@ describe("sending to an agent that is already there", () => {
     await flush();
   });
 
+  it("sends the edited text once and leaves a deleted waiting message off the wire", async () => {
+    payload = branchRow({ agents: [agent({ state: "live" })] });
+    await mount();
+    const release = holdThreadPost();
+    await press("first on the wire");
+    await press("edit this before sending");
+    await press("delete this before sending");
+    const rows = () => [...timeline().querySelectorAll("[data-thread-local-post]")];
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(callsTo("thread.post")).toHaveLength(1);
+
+    const editor = rows()[0].querySelector("details");
+    editor.open = true;
+    editor.querySelector("textarea").value = "edited on the wire";
+    await editor.querySelector("form").onsubmit(new Event("submit"));
+    rows()[1].querySelector('[data-thread-post-action="delete"]').click();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+
+    release();
+    await vi.waitFor(() => expect(callsTo("thread.post").map(({ params }) => params.body))
+      .toEqual(["first on the wire", "edited on the wire"]));
+    await vi.waitFor(() => expect(rows()).toHaveLength(0));
+  });
+
   it("keeps the sent message standing through a read that does not carry it yet", async () => {
     payload = branchRow({ agents: [agent({ state: "live" })] });
     await mount();

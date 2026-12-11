@@ -100,19 +100,17 @@ impl SecretReadClock {
         read(state.as_deref())
     }
 
-    pub(crate) fn snapshot(&self) -> Option<ClockSnapshot> {
-        let source = self
-            .0
+    pub(crate) fn read_source(&self) -> Option<Arc<ClockReadSource>> {
+        self.0
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .reader
-            .upgrade()?;
-        Some(source.snapshot())
+            .upgrade()
     }
 }
 
 /// The calibration lock covers only in-memory updates and snapshot copies.
-pub(super) struct ClockReadSource {
+pub(crate) struct ClockReadSource {
     clock: Arc<dyn Clock>,
     calibration: Mutex<Calibration>,
 }
@@ -122,7 +120,7 @@ impl ClockReadSource {
         self.calibration.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    pub(super) fn snapshot(&self) -> ClockSnapshot {
+    pub(crate) fn snapshot(&self) -> ClockSnapshot {
         ClockSnapshot {
             clock: Arc::clone(&self.clock),
             calibration: self.calibration().clone(),
@@ -160,7 +158,7 @@ impl ClockState {
         }
     }
 
-    pub(super) fn read_source(&self) -> Arc<ClockReadSource> {
+    pub(crate) fn read_source(&self) -> Arc<ClockReadSource> {
         Arc::clone(&self.read_source)
     }
 
@@ -317,15 +315,15 @@ impl ClockState {
         }))
     }
 
-    pub(super) fn install_deadline(&mut self, id: &str, deadline: Option<Deadline>) {
+    pub(super) fn install_deadline(
+        &mut self,
+        id: &str,
+        deadline: Option<Deadline>,
+    ) -> Option<Deadline> {
+        let mut calibration = self.read_source.calibration();
         match deadline {
-            Some(deadline) => {
-                self.read_source
-                    .calibration()
-                    .deadlines
-                    .insert(id.into(), deadline);
-            }
-            None => self.forget(id),
+            Some(deadline) => calibration.deadlines.insert(id.into(), deadline),
+            None => calibration.deadlines.remove(id),
         }
     }
 

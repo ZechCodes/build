@@ -18,8 +18,9 @@ impl SecretService {
         match connection {
             Some(connection) => {
                 check_key()?;
-                let clock = self.inner.read_clock.snapshot();
-                connection.read(|read| read.secret_inventory_with_clock(device, query, &clock))?
+                connection.read(|read| {
+                    read.secret_inventory_with_clock(device, query, &self.inner.read_clock)
+                })?
             }
             None => {
                 let clock = self.state();

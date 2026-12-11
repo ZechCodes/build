@@ -711,7 +711,7 @@ fn effective_inventory_sql_stays_bounded_after_retirement() {
         "include_environment":true, "include_task_attachments":true, "limit":4,
     }))
     .unwrap();
-    let clock = ClockState::new(std::sync::Arc::new(FixedClock), NOW).snapshot();
+    let clock = ClockState::new(std::sync::Arc::new(FixedClock), NOW).read_source();
     let db = store.writer_for_test();
     db.trace_v2(
         rusqlite::trace::TraceEventCodes::SQLITE_TRACE_PROFILE,

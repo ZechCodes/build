@@ -7,7 +7,7 @@ use crate::api::v1::secrets::{
     AuditEvent, AuditPage, AuditParams, AuditPosition, ListParams, MetadataPage, SecretMetadata,
     SecretScope,
 };
-use crate::secrets::clock::{ClockSnapshot, ClockState, SecretReadClock};
+use crate::secrets::clock::{ClockReadSource, ClockState, SecretReadClock};
 use crate::secrets::{Result, SecretError, StageContext};
 use crate::store::{ReadTransaction, StoreWriter};
 use base64::Engine;
@@ -28,14 +28,14 @@ impl ReadTransaction<'_> {
         let clock = self
             .secret_clock
             .filter(|_| params.include_environment)
-            .and_then(SecretReadClock::snapshot);
+            .and_then(SecretReadClock::read_source);
         read_page(
             self.connection(),
             self.secret_retries,
             device,
             creator,
             params,
-            clock.as_ref(),
+            clock.as_deref(),
         )
     }
     pub fn secret_metadata_audit(
@@ -79,14 +79,14 @@ impl StoreWriter {
                 return read_page(&connection, retries, device, creator, params, None);
             }
             let transaction = connection.unchecked_transaction()?;
-            let clock = clock.map(ClockState::snapshot);
+            let clock = clock.map(ClockState::read_source);
             let page = read_page(
                 &transaction,
                 retries,
                 device,
                 creator,
                 params,
-                clock.as_ref(),
+                clock.as_deref(),
             );
             transaction.commit()?;
             page
@@ -115,7 +115,7 @@ fn read_page(
     device: &str,
     creator: &str,
     params: &ListParams,
-    clock: Option<&ClockSnapshot>,
+    clock: Option<&ClockReadSource>,
 ) -> Result<MetadataPage> {
     remember_refusal(
         connection,
@@ -286,7 +286,7 @@ pub(super) fn list(
     device: &str,
     creator: &str,
     asked: &ListParams,
-    clock: Option<&ClockSnapshot>,
+    clock: Option<&ClockReadSource>,
 ) -> Result<MetadataPage> {
     let filters = filters(asked)?;
     if asked.scope.task_attachments {
@@ -301,7 +301,9 @@ pub(super) fn list(
         return Err(SecretError::Unavailable);
     }
     let (owner, conversation, generation, draft) = stage_values(asked.scope.stage.as_ref());
-    let time = ReadTime::inspect_snapshot(connection, clock, now())?;
+    // Authorization pins the SQLite view before we copy its clock calibration.
+    let clock = clock.map(ClockReadSource::snapshot);
+    let time = ReadTime::inspect_snapshot(connection, clock.as_ref(), now())?;
     let server_now = time.server_now();
     let (inherited, overridden_names) = inherited_environment(connection, device, asked, &time)?;
     let sql = format!("SELECT {} FROM secret_records WHERE stage_kind='thread' AND device_id=?1 AND creator=?2 AND id>?3 AND (

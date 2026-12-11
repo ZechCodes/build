@@ -8,7 +8,7 @@ use super::{
     metadata,
 };
 use crate::api::v1::secrets::{default_limit, SecretScope};
-use crate::secrets::clock::{ClockSnapshot, ClockState};
+use crate::secrets::clock::{ClockReadSource, ClockState};
 use crate::secrets::{Result, SecretError};
 use crate::store::{ReadTransaction, StoreWriter};
 use rusqlite::{params, Connection};
@@ -253,7 +253,7 @@ impl ReadTransaction<'_> {
         &self,
         device: &str,
         query: &InventoryQuery,
-        clock: &ClockSnapshot,
+        clock: &ClockReadSource,
     ) -> Result<InventoryPage> {
         read(
             self.connection(),
@@ -280,14 +280,14 @@ impl StoreWriter {
         query: &InventoryQuery,
         clock: &ClockState,
     ) -> Result<InventoryPage> {
-        self.inventory_snapshot(device, query, Some(&clock.snapshot()))
+        self.inventory_snapshot(device, query, Some(&clock.read_source()))
     }
 
     fn inventory_snapshot(
         &self,
         device: &str,
         query: &InventoryQuery,
-        clock: Option<&ClockSnapshot>,
+        clock: Option<&ClockReadSource>,
     ) -> Result<InventoryPage> {
         let connection = self.connection();
         let transaction = connection.unchecked_transaction()?;
@@ -315,7 +315,7 @@ fn read(
     retries: Option<&super::SecretReadRetries>,
     device: &str,
     query: &InventoryQuery,
-    clock: Option<&ClockSnapshot>,
+    clock: Option<&ClockReadSource>,
 ) -> Result<InventoryPage> {
     read_snapshot(connection, retries, device, query, clock, metadata::now())
 }
@@ -336,13 +336,15 @@ fn read_snapshot(
     retries: Option<&super::SecretReadRetries>,
     device: &str,
     query: &InventoryQuery,
-    clock: Option<&ClockSnapshot>,
+    clock: Option<&ClockReadSource>,
     now: i64,
 ) -> Result<InventoryPage> {
     let (coverage, limit, cursor) = query.parts()?;
     crate::secrets::validate_text(device)?;
     authorize_coverage(connection, retries, &coverage)?;
-    let time = ReadTime::inspect_snapshot(connection, clock, now)?;
+    // Authorization pins the SQLite view before we copy its clock calibration.
+    let calibration = clock.map(ClockReadSource::snapshot);
+    let time = ReadTime::inspect_snapshot(connection, calibration.as_ref(), now)?;
     let server_now = time.server_now();
     let (basis, secrets) = match &coverage.audience {
         InventoryAudience::Agent { .. } => {

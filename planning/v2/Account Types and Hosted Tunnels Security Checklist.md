@@ -61,6 +61,16 @@ Cloudflare terminates TLS and can read or change ordinary application traffic, b
 **Offline score: 100/100.** Row 3 moves from 9/10 to 10/10 under #1238's gating assessment with B1 implemented. This does not close the separate dev pilot/live runbook or grant production authorization.
 
 
+## REST admission hardening (#993)
+
+The affected rows retain the **100/100** offline checklist score.
+
+| Row | Offline | Targeted witness |
+| --- | ---: | --- |
+| 5 | 10/10 | Discovery bounds pre-body requests and partitions its 128 signing slots by IPv6 /32 and IPv4 /24. Each signing source, IPv6 /48 and wide prefix can spend up to four attempts per rolling minute, so those slots can spend at most 512 against the 600-attempt device cap. The three-round regression verifies that one /48 rotating /64s uses one slot and a fresh IPv4 prefix can still sign. New wide prefixes need a free slot. Replay entries survive across budget windows. |
+| 6 | 10/10 | Mounted TLS tests verify connector-only client attribution, direct-listener socket attribution, and fresh verification for a known digest after evidence expiry while its exact binding has a live Opening. Two detached renewal jobs consume their Opening's allowance and leave capacity for another Opening. Binding checks, revocation and SSE handle regressions remain covered. |
+| 9 | 10/10 | HTTP policy tests cover canonical configured allowlist origins, exact Origin matching on requests and preflights, invalid origin configuration and the terminal-ticket Origin vectors. |
+
 ## Production prep (#1462)
 
 **Offline score: 100/100.** The rows below retain 10/10 on Linux x86_64 with

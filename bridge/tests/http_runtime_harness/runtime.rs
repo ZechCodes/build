@@ -483,8 +483,7 @@ fn endpoint_epoch_survives_restart_rotates_on_policy_disable_and_tracks_registra
     );
 }
 
-#[path = "../../src/http/policy.rs"]
-mod policy;
+use build_bridge::http::policy;
 
 #[tokio::test]
 async fn native_policy_checks_authority_exact_cors_and_rejects_compression() {
@@ -496,7 +495,7 @@ async fn native_policy_checks_authority_exact_cors_and_rejects_compression() {
     let router = axum::Router::new().route("/v1/test", axum::routing::get(|| async { "secret" }));
     let router = policy::HttpPolicy::new(
         "https://bridge.example",
-        &["https://app.example".to_string()],
+        &["HTTPS://App.Example:443/".to_string()],
     )
     .unwrap()
     .apply(router);
@@ -587,27 +586,52 @@ async fn native_policy_checks_authority_exact_cors_and_rejects_compression() {
     );
 }
 
-#[path = "../../src/http/discovery_limits.rs"]
-mod discovery_limits;
+use build_bridge::http::discovery_limits;
 
 #[tokio::test(start_paused = true)]
-async fn public_discovery_rate_limit_is_source_and_device_bounded() {
+async fn public_discovery_signing_admission_is_source_and_wide_prefix_bounded() {
     let limiter = discovery_limits::DiscoveryLimiter::default();
-    let source = "127.0.0.1".parse().unwrap();
-    for _ in 0..10 {
-        assert!(limiter.admit(source));
+    let source = "192.0.2.1".parse().unwrap();
+    for index in 0..10 {
+        let bucket = limiter.admit_source(source).unwrap();
+        assert_eq!(limiter.admit_proof(bucket), index < 4);
     }
-    assert!(!limiter.admit(source));
-    for index in 2..7 {
-        for _ in 0..10 {
-            assert!(limiter.admit(std::net::IpAddr::V4(std::net::Ipv4Addr::new(
-                127, 0, 0, index
-            ))));
+    assert!(limiter.admit_source(source).is_none());
+    let same_prefix = "192.0.2.2".parse().unwrap();
+    let bucket = limiter.admit_source(same_prefix).unwrap();
+    assert!(!limiter.admit_proof(bucket));
+
+    for index in 2..=128 {
+        let source = std::net::Ipv4Addr::new(10, 0, index, 1).into();
+        for _ in 0..4 {
+            let bucket = limiter.admit_source(source).unwrap();
+            assert!(limiter.admit_proof(bucket));
         }
     }
-    assert!(!limiter.admit("127.0.0.7".parse().unwrap()));
+    let fresh = "10.0.129.1".parse().unwrap();
+    let bucket = limiter.admit_source(fresh).unwrap();
+    assert!(!limiter.admit_proof(bucket));
+
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
-    assert!(limiter.admit(source));
+    let bucket = limiter.admit_source(fresh).unwrap();
+    assert!(limiter.admit_proof(bucket));
+}
+
+#[tokio::test(start_paused = true)]
+async fn public_discovery_request_admission_bounds_ipv6_sites_and_wide_prefixes() {
+    let limiter = discovery_limits::DiscoveryLimiter::default();
+    for site in 1..=2 {
+        for leaf in 1..=20 {
+            let source = std::net::Ipv6Addr::new(0x2001, 0xdb8, site, leaf, 0, 0, 0, 1);
+            assert!(limiter.admit_source(source.into()).is_some());
+        }
+        let source = std::net::Ipv6Addr::new(0x2001, 0xdb8, site, 21, 0, 0, 0, 1);
+        assert!(limiter.admit_source(source.into()).is_none());
+    }
+    let same_wide_prefix = "2001:db8:3:1::1".parse().unwrap();
+    assert!(limiter.admit_source(same_wide_prefix).is_none());
+    let unrelated = "192.0.2.1".parse().unwrap();
+    assert!(limiter.admit_source(unrelated).is_some());
 }
 
 #[path = "../../src/http/sse_stream.rs"]

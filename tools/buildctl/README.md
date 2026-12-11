@@ -145,8 +145,10 @@ allowed_origins = ["https://dev.getbuild.ing"] # optional, 1..16 exact HTTPS ori
 `bind`, `origin`, `tls_cert` and `tls_key` are required; unknown keys are refused.
 Bind must be an explicit IPv4 address or bracketed IPv6 address and a nonzero
 port. Origins must use HTTPS with no path (including a trailing slash), query,
-fragment, credentials, wildcard or port 0. The same origin rules apply to the
-optional allowlist, passed as comma-separated `BRIDGE_HTTP_ALLOWED_ORIGINS`.
+fragment, credentials, wildcard or port 0. The optional allowlist accepts one
+trailing slash per entry and is passed as comma-separated
+`BRIDGE_HTTP_ALLOWED_ORIGINS`. The bridge canonicalizes allowlist entries by
+normalizing case, removing the default HTTPS port and removing the trailing slash.
 Origins and allowlist entries must be ASCII-only; Unicode and `xn--` punycode
 labels are refused. DNS names have at most 253 characters, with 1..63-character
 labels that start and end alphanumeric and contain only alphanumerics or hyphens. Trailing dots

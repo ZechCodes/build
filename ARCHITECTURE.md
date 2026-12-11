@@ -967,21 +967,30 @@ can have two renewal attempts in flight, including issuer work that outlives
 its request. Renewal requires fresh issuer evidence, read scope and the exact
 Opening binding before it extends authority.
 
-Unknown bearers receive 16 admissions per source per 10-second window.
 Personal listeners use the accepted socket peer. The dedicated hosted loopback
 listener uses a single valid `CF-Connecting-IP` from the connector and falls
-back to the socket peer for missing or invalid values. Both bearer and
-discovery budgets group IPv6 by /64 and canonicalize IPv4-mapped addresses.
+back to the socket peer for missing or invalid values. Bearer and discovery
+source budgets share prefix accounting. IPv4-mapped addresses use IPv4
+buckets. IPv4 sources are individual addresses within /24 prefixes. IPv6
+sources are /64s within /48 sites and /32 prefixes. Each table allocates one
+slot per wide prefix and tracks narrower shares inside that slot.
 
-Discovery charges ten requests per source per minute before reading the
-bounded body. Only schema-valid, unreplayed challenges can spend signing
-allowance. Each signing source gets four attempts per minute across at most
-128 active signing source buckets. The device signing cap is 600 attempts per
-minute, above the sum of the source shares. The configured CORS allowlist
-uses canonical HTTPS origins. Browser requests must match the serialized
-origin exactly. Personal endpoint policy
-stores the canonical list. A legacy record containing aliases can register a
-new endpoint epoch on its first startup with this policy.
+| Budget | Window | Per source | Per IPv6 /48 | Per IPv6 /32 or IPv4 /24 | Active wide prefixes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Unknown bearer | 10 seconds, fixed | 16 | 32 | 64 | 1,024 |
+| Discovery request | 60 seconds, rolling | 10 | 20 | 40 | 1,024 |
+| Discovery signing | 60 seconds, rolling | 4 | 4 | 4 | 128 |
+
+Discovery charges the request budget before reading the bounded body and the
+signing budget after schema and replay checks. The 128 signing slots can spend
+at most 512 attempts within a minute. The device cap is 600 attempts per minute.
+A fresh wide prefix needs an available slot. Admitted requests inside a wide
+prefix occupies one slot.
+
+The configured CORS allowlist uses canonical HTTPS origins. Browser requests
+must match the serialized origin exactly. Personal endpoint policy stores the
+canonical list. A legacy record containing aliases can register a new endpoint
+epoch on its first startup with this policy.
 
 The SSE events route permits GET to bind its one-use handle. HEAD returns 405
 with `Allow: GET` before opening lookup. A second GET on the consumed handle

@@ -1,4 +1,4 @@
-"""Dev deploy isolation contracts; no cluster access or workflow dispatch."""
+"""Hosted deploy isolation contracts; no cluster access or workflow dispatch."""
 from copy import deepcopy
 from html import escape
 import importlib.util
@@ -12,8 +12,11 @@ import sys
 import pytest
 import yaml
 
+from buildapp.cloudflare_tunnels import ID as CLOUDFLARE_RESOURCE_ID
+
 ROOT = Path(__file__).resolve().parents[2]
-DEV = ROOT / "deploy/k8s/dev"
+PROD = ROOT / "deploy/k8s"
+DEV = PROD / "dev"
 APP_IMAGE = "ghcr.io/zechcodes/build-app-dev@sha256:" + "a" * 64
 RELAY_IMAGE = "ghcr.io/zechcodes/build-relay-dev@sha256:" + "b" * 64
 PROVISIONER = "build-hosted-tunnel"
@@ -120,12 +123,18 @@ def test_manifests_are_namespace_local_with_no_cluster_bootstrap():
         assert ingress["metadata"]["annotations"]["traefik.ingress.kubernetes.io/router.entrypoints"] == "websecure"
 
 
-def test_hosted_tunnel_workloads_isolate_mounted_credentials_and_operator_settings():
-    workloads = {d["metadata"]["name"]: d for d in dev_resources() if d["kind"] == "Deployment"}
+@pytest.mark.parametrize("channel, prefix", [("dev", "bd"), ("prod", "b")])
+def test_hosted_tunnel_workloads_isolate_mounted_credentials_and_operator_settings(channel, prefix):
+    resources = dev_resources() if channel == "dev" else [
+        *yaml.safe_load_all((PROD / "app.yaml").read_text()),
+        yaml.safe_load((PROD / "provisioner.yaml").read_text()),
+    ]
+    workloads = {d["metadata"]["name"]: d for d in resources if d["kind"] == "Deployment"}
+    assert workloads[PROVISIONER]["metadata"]["namespace"] == ("build-dev" if channel == "dev" else "8ly")
     provisioner = workloads[PROVISIONER]["spec"]
     assert provisioner["replicas"] == 1
     assert provisioner["strategy"] == {"type": "Recreate"}
-    assert {(d["kind"], d["metadata"]["name"]) for d in dev_resources()
+    assert {(d["kind"], d["metadata"]["name"]) for d in resources
             if d["metadata"]["name"] == PROVISIONER} == {("Deployment", PROVISIONER)}
     app = workloads["build-app"]["spec"]["template"]["spec"]
     worker = provisioner["template"]["spec"]
@@ -133,28 +142,63 @@ def test_hosted_tunnel_workloads_isolate_mounted_credentials_and_operator_settin
     assert worker["securityContext"] == app["securityContext"]
     app_container, worker_container = app["containers"][0], worker["containers"][0]
     assert worker_container["securityContext"] == app_container["securityContext"]
-    assert worker_container["image"] == app_container["image"]
+    assert worker_container["image"] == (
+        app_container["image"] if channel == "dev" else "ghcr.io/zechcodes/build-app:unbuilt"
+    )
     assert worker_container["command"] == ["python", "-m", "buildapp.hosted_tunnel_worker"]
     assert "ports" not in worker_container
-    assert_tunnel_mount(app, app_container, optional=True, keys={"wrapping-key"})
-    assert_tunnel_mount(worker, worker_container, optional=False, keys={"wrapping-key", "api-token"})
+    assert_tunnel_mount(app, app_container, prefix=prefix, optional=True, keys={"wrapping-key"})
+    assert_tunnel_mount(worker, worker_container, prefix=prefix, optional=False, keys={"wrapping-key", "api-token"})
     assert_worker_settings(worker_container)
 
 
-def assert_tunnel_mount(pod, container, *, optional, keys):
+def test_production_tunnel_operator_config_has_only_placeholders_and_limit_defaults():
+    configmap = yaml.safe_load((PROD / "provisioner-config.yaml").read_text())
+    for key in ("HOSTED_TUNNEL_ACCOUNT_ID", "HOSTED_TUNNEL_ZONE_ID"):
+        assert CLOUDFLARE_RESOURCE_ID.fullmatch(configmap["data"][key]) is None
+    assert configmap == {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"namespace": "8ly", "name": PROVISIONER},
+        "data": {
+            "HOSTED_TUNNEL_ACCOUNT_ID": "<REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID>",
+            "HOSTED_TUNNEL_ZONE_ID": "<REPLACE_WITH_CLOUDFLARE_ZONE_ID>",
+            "HOSTED_TUNNEL_CAPACITY": "10",
+            "HOSTED_TUNNEL_ACCOUNT_LIMIT": "50",
+        },
+    }
+    kustomization = yaml.safe_load((PROD / "kustomization.yaml").read_text())
+    assert {"provisioner.yaml", "provisioner-config.yaml"}.isdisjoint(kustomization["resources"])
+
+
+def assert_tunnel_mount(pod, container, *, prefix, optional, keys):
     volume = next(volume for volume in pod["volumes"] if volume.get("secret", {}).get("secretName") == PROVISIONER)
     mount = next(mount for mount in container["volumeMounts"] if mount["name"] == volume["name"])
     assert mount["readOnly"] is True
     assert volume["secret"].get("optional", False) == optional
     assert volume["secret"]["items"] == [{"key": key, "path": key} for key in sorted(keys)]
     env = {entry["name"]: entry for entry in container["env"]}
-    assert env["HOSTED_TUNNEL_HOST_PREFIX"]["value"] == "bd"
-    assert env["HOSTED_TUNNEL_ACCOUNT_ID"]["value"] == "ea69a9a44466c7690e2637a692a178af"
+    assert env["HOSTED_TUNNEL_HOST_PREFIX"]["value"] == prefix
+    assert_tunnel_account_id(env, prefix=prefix, optional=optional)
     assert env["HOSTED_TUNNEL_WRAPPING_KEY_FILE"]["value"] == mount["mountPath"] + "/wrapping-key"
     if "api-token" in keys:
         assert env["HOSTED_TUNNEL_API_TOKEN_FILE"]["value"] == mount["mountPath"] + "/api-token"
     else:
         assert "HOSTED_TUNNEL_API_TOKEN_FILE" not in env
+
+
+def assert_tunnel_account_id(env, *, prefix, optional):
+    if prefix == "b":
+        assert_config_map_setting(env, "HOSTED_TUNNEL_ACCOUNT_ID", optional=optional)
+        return
+    assert env["HOSTED_TUNNEL_ACCOUNT_ID"]["value"] == "ea69a9a44466c7690e2637a692a178af"
+
+
+def assert_config_map_setting(env, setting, *, optional=False):
+    ref = {"name": PROVISIONER, "key": setting}
+    if optional:
+        ref["optional"] = True
+    assert env[setting]["valueFrom"] == {"configMapKeyRef": ref}
 
 
 def assert_worker_settings(container):
@@ -165,7 +209,7 @@ def assert_worker_settings(container):
     assert env["DATABASE_URL"]["valueFrom"] == {"secretKeyRef": {"name": "build-app", "key": "DATABASE_URL"}}
     for key in ("ZONE_ID", "CAPACITY", "ACCOUNT_LIMIT"):
         setting = "HOSTED_TUNNEL_" + key
-        assert env[setting]["valueFrom"] == {"configMapKeyRef": {"name": PROVISIONER, "key": setting}}
+        assert_config_map_setting(env, setting)
 
 
 def test_operator_ci_rbac_has_only_required_namespace_permissions():

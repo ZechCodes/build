@@ -362,7 +362,7 @@ const sourceFingerprintParts = {
   // #1111: consume the settings secret intent after the initial stand; RPC dispatch unchanged.
   // #1111: skip environment-secret observation without a metadata service; RPC dispatch unchanged.
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
-  "core/agentRail.js": ["e8a1b8ac", "34e780a1", "00f9a7b5", "43b4a2d3", "8cb1ec68", "6af5c2f0", "4048db00", "51b9bdb4"],
+  "core/agentRail.js": ["729e7d2e", "47bb7baa", "752ea9db", "e548d2d1", "c595ab7c", "27336da8", "cd1e6641", "7a52750d"],
   "core/agentRailContext.js": ["e175542d", "376171c6", "e04b61df", "847af2cf", "a3a2c56e", "8fbeb913", "9593b4cb", "50809f5c"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],
@@ -537,7 +537,7 @@ const sourceFingerprintParts = {
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
   "core/taskMetadataEdits.js": ["a926ee83", "c867a7fd", "a76a864b", "c3a7b1d4", "61bb2f5e", "9a8e6667", "dbd084ce", "0f7b7487"],
-  "core/trackerTaskPage.js": ["6c38c56a", "2e599cd6", "1767d41c", "d1a237c9", "41177edb", "a7dbe5a9", "64b21846", "07481543"],
+  "core/trackerTaskPage.js": ["60b0a1a3", "c180d8aa", "bd985aee", "836944a8", "7f6da093", "42045229", "0497a5f2", "67ed5e91"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["30752a33", "5a9bb200", "dfeeaed2", "ab4886c4", "eb530031", "1199a135", "f9f83b06", "ce979594"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.

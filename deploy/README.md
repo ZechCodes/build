@@ -37,9 +37,33 @@ prerelease predates task-secret staging.
 
    Expect a fast-forward, CI success, `migrations applied`, a successful app
    rollout and `true` from the version check. The relay rolls if
-   its source tier changed. Keep both previous revision numbers for rollback.
+   its source tier changed. Record both previous revision numbers in the
+   rollout notes for use from a fresh rollback shell.
 
-2. Install the provisioner. Set `CF_ACCOUNT_ID` and `CF_ZONE_ID` to the approved
+2. Before installing the provisioner, verify that the namespace's default
+   ServiceAccount and the running app's ServiceAccount each get `no` for reading
+   the Cloudflare credential Secret. Use an operator identity that can
+   impersonate these ServiceAccounts. An access grant or an inconclusive check
+   stops the install.
+
+   ```bash
+   APP_SERVICE_ACCOUNT=$(k get deployment build-app -o jsonpath='{.spec.template.spec.serviceAccountName}') || exit 1
+   service_accounts=(default)
+   if [[ -n "$APP_SERVICE_ACCOUNT" && "$APP_SERVICE_ACCOUNT" != default ]]; then
+     service_accounts+=("$APP_SERVICE_ACCOUNT")
+   fi
+   for service_account in "${service_accounts[@]}"; do
+     status=0
+     answer=$(k auth can-i get secret/build-hosted-tunnel --as="system:serviceaccount:8ly:$service_account") || status=$?
+     if [[ "$answer" != no || "$status" -ne 1 ]]; then
+       printf 'Stop: expected a confirmed denial for ServiceAccount %s\n' "$service_account" >&2
+       exit 1
+     fi
+     printf '%s: no\n' "$service_account"
+   done
+   ```
+
+   Set `CF_ACCOUNT_ID` and `CF_ZONE_ID` to the approved
    IDs and `TUNNEL_CAPACITY` and `TUNNEL_ACCOUNT_LIMIT` to the approved ceilings
    (the template defaults are 10 and 50). Use a distinct production Cloudflare
    token with Tunnel Write and DNS Edit scoped to `builduser.net`. Use the
@@ -106,9 +130,9 @@ prerelease predates task-secret staging.
 
 4. Use a checkout at `PROD_SHA` for the account change. Compare the lookup's
    `active: true` and `user_id` with the approved production identity. Enter
-   the verified UUID twice, inspect the dry-run JSON and retain the old policy
-   fields for rollback. Apply only after confirming the target and proposed
-   `admin` / `true` policy.
+   the verified UUID twice, inspect the dry-run JSON and record the old policy
+   fields in the rollout notes. Apply only after confirming the target and
+   proposed `admin` / `true` policy.
 
    ```bash
    read -rsp 'Approved production account email: ' PROD_EMAIL; printf '\n'
@@ -132,29 +156,40 @@ prerelease predates task-secret staging.
    Check the wildcard certificate, authenticated REST/SSE/WSS and free-account
    WebRTC. Keep account identifiers out of rollout notes.
 
-To roll back, turn off tunnel access while the issuer and worker are still
-running. Confirm `tunnel_access: false`, then verify that access is withdrawn
-and the worker removes the CNAME before removing the tunnel. Restore the saved
-account type. If the app or relay needs to roll back, use the captured
-revisions with `rollout undo` and leave the database migrations applied.
+To roll back, start a fresh private Bash shell in the checkout used for the
+promotion. Use the approved production UUID and the old account type and
+revision numbers from the rollout notes. Keep the issuer and worker running
+until you confirm `tunnel_access: false`, access is withdrawn and the worker
+has removed the CNAME before removing the tunnel. Enter a saved revision only
+for a deployment that needs image rollback. Leave the database migrations applied.
 
 ```bash
-policy --tunnel-access off
-# Verify withdrawal and provider cleanup before continuing.
-policy --type "$PREVIOUS_ACCOUNT_TYPE"
-k scale deployment/build-hosted-tunnel --replicas=0
-```
-
-Run the following image rollback for each affected deployment.
-
-```bash
-k rollout undo deployment/build-app --to-revision="$APP_PREVIOUS"
-k rollout status deployment/build-app --timeout=300s
-```
-
-```bash
-k rollout undo deployment/build-relay --to-revision="$RELAY_PREVIOUS"
-k rollout status deployment/build-relay --timeout=300s
+(
+  set +x
+  set -euo pipefail
+  PROD_CONTEXT=do-nyc1-production-hosting
+  k() { kubectl --context "$PROD_CONTEXT" --namespace 8ly "$@"; }
+  read -rsp 'Verified production UUID: ' PROD_USER_ID; printf '\n'
+  read -rsp 'Confirm the verified UUID: ' PROD_CONFIRM_ID; printf '\n'
+  read -rp 'Saved account type (free or admin): ' PREVIOUS_ACCOUNT_TYPE
+  [[ "$PREVIOUS_ACCOUNT_TYPE" == free || "$PREVIOUS_ACCOUNT_TYPE" == admin ]]
+  policy() {
+    scripts/buildctl --env prod account set --context "$PROD_CONTEXT" --authorize-prod \
+      --user-id "$PROD_USER_ID" --confirm-user-id "$PROD_CONFIRM_ID" "$@"
+  }
+  policy --tunnel-access off
+  read -rp 'Type cleaned after verifying withdrawal and provider cleanup: ' cleanup
+  [[ "$cleanup" == cleaned ]]
+  policy --type "$PREVIOUS_ACCOUNT_TYPE"
+  k scale deployment/build-hosted-tunnel --replicas=0
+  for deployment in build-app build-relay; do
+    read -rp "Saved revision for $deployment (Enter to skip): " previous_revision
+    [[ -n "$previous_revision" ]] || continue
+    [[ "$previous_revision" =~ ^[1-9][0-9]*$ ]]
+    k rollout undo "deployment/$deployment" --to-revision="$previous_revision"
+    k rollout status "deployment/$deployment" --timeout=300s
+  done
+)
 ```
 
 Expect each requested Kubernetes rollback to finish successfully. Keep the new

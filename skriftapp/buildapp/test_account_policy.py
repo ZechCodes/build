@@ -132,6 +132,7 @@ def test_account_policy_dry_run_and_default_noop_do_not_persist(policy_db, capsy
     ("not-a-uuid", ("--type", "admin"), "dev"),
     (uuid4(), ("--type", "admin"), "prod"),
     (uuid4(), (), "dev"),
+    pytest.param(uuid4(), ("--type", "admin", "--authorize-prod"), "dev", id="dev-prod-authorization"),
 ])
 def test_account_policy_rejects_bad_cli_input_before_consulting_config(
     monkeypatch, user, options, env,
@@ -142,6 +143,19 @@ def test_account_policy_rejects_bad_cli_input_before_consulting_config(
     monkeypatch.setattr("skrift.config.get_settings", unexpected_config)
     with pytest.raises(SystemExit) as exit_info:
         run_set(user, *options, env=env)
+    assert exit_info.value.code == 2
+
+
+def test_account_lookup_refuses_dev_before_consulting_config(monkeypatch):
+    from buildapp.account_policy import main
+
+    def unexpected_config():
+        pytest.fail("dev lookup reached database configuration")
+
+    monkeypatch.setattr("skrift.config.get_settings", unexpected_config)
+    monkeypatch.setattr("sys.stdin", StringIO("fixture@example.com\n"))
+    with pytest.raises(SystemExit) as exit_info:
+        main(["lookup", "--env", "dev"])
     assert exit_info.value.code == 2
 
 

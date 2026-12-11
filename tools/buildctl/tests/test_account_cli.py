@@ -82,12 +82,31 @@ def test_account_set_requires_context_and_valid_identity_before_exec(tmp_path, m
     runner.run.assert_called_once_with(WHOAMI)
 
 
-@pytest.mark.parametrize("options", [[], ["--tunnel-access", "maybe"], ["--user-id", "broken"]])
+@pytest.mark.parametrize("options", [
+    [],
+    ["--tunnel-access", "maybe"],
+    ["--user-id", "broken"],
+    pytest.param(
+        ["--context", "dev-operator", "--type", "admin", "--authorize-prod", *PROD_CONFIRM],
+        id="dev-prod-confirmation",
+    ),
+])
 def test_account_set_rejects_invalid_arguments(tmp_path, options):
     runner = Mock()
+    runner.run.side_effect = AssertionError("invalid arguments reached the subprocess runner")
     with pytest.raises(SystemExit) as exit_info:
         main(["--env", "dev", *ARGS, *options], home=tmp_path, runner=runner)
     assert exit_info.value.code == 2
+    runner.run.assert_not_called()
+
+
+def test_account_lookup_refuses_dev_before_contacting_cluster(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", StringIO("fixture@example.com\n"))
+    runner = Mock()
+    runner.run.side_effect = AssertionError("dev lookup reached the subprocess runner")
+    args = ["--env", "dev", "account", "lookup", "--context", "dev-operator"]
+    assert main(args, home=tmp_path, runner=runner) == 1
+    assert "account lookup requires --env prod" in capsys.readouterr().err
     runner.run.assert_not_called()
 
 

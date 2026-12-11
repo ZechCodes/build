@@ -6,6 +6,164 @@ These manifests deploy the maintainers' instance; adapt the namespace, context a
 > `8ly` namespace (app + Rust relay + Postgres), `bootstrap-secrets.sh`, and the
 > [`k8s/CUTOVER.md`](k8s/CUTOVER.md) runbook.
 
+## Production hosted tunnels
+
+Run in the window Zech authorizes, with the approved production account,
+Cloudflare settings and ceilings. Use a private Bash session with tracing and
+session recording off. Start from the reviewed `dev` tip, including a **fresh**
+bridge version and dated changelog prepared as described in
+[Releasing the bridge](#releasing-the-bridge). The existing `bridge-v0.2.14`
+prerelease predates task-secret staging.
+
+1. Capture rollback revisions, fast-forward `main`, and watch production CI.
+
+   ```bash
+   set +x
+   set -euo pipefail
+   PROD_CONTEXT=do-nyc1-production-hosting
+   k() { kubectl --context "$PROD_CONTEXT" --namespace 8ly "$@"; }
+   revision() { k get deployment "$1" -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'; }
+   APP_PREVIOUS=$(revision build-app)
+   RELAY_PREVIOUS=$(revision build-relay)
+   git fetch origin
+   PROD_SHA=$(git rev-parse origin/dev)
+   git merge-base --is-ancestor origin/main "$PROD_SHA"
+   git push origin "$PROD_SHA:refs/heads/main"
+   gh run list --workflow ci.yml --branch main --commit "$PROD_SHA" --json databaseId,status,conclusion
+   read -rp 'CI run ID for the promoted commit: ' CI_RUN
+   gh run watch "$CI_RUN" --exit-status
+   curl -fsS https://getbuild.ing/app/static/version.json | jq -e --arg sha "$PROD_SHA" '.version == $sha'
+   ```
+
+   Expect a fast-forward, CI success, `migrations applied`, a successful app
+   rollout and `true` from the version check. The relay rolls if
+   its source tier changed. Keep both previous revision numbers for rollback.
+
+2. Install the provisioner. Set `CF_ACCOUNT_ID` and `CF_ZONE_ID` to the approved
+   IDs and `TUNNEL_CAPACITY` and `TUNNEL_ACCOUNT_LIMIT` to the approved ceilings
+   (the template defaults are 10 and 50). Use a distinct production Cloudflare
+   token with Tunnel Write and DNS Edit scoped to `builduser.net`. Use the
+   [dev secret procedure](k8s/dev/README.md#hosted-tunnel-provisioner) for the
+   private file format. Point `PROD_CREDENTIALS_DIR` at the private directory
+   holding `api-token` and `wrapping-key`. On retry, reuse the existing verified
+   Secret and its key. Keep the key available while assignments use it.
+
+   ```bash
+   [[ "$CF_ACCOUNT_ID" =~ ^[[:xdigit:]]{32}$ && "$CF_ZONE_ID" =~ ^[[:xdigit:]]{32}$ ]]
+   [[ "$TUNNEL_CAPACITY" =~ ^[1-9][0-9]*$ && "$TUNNEL_ACCOUNT_LIMIT" =~ ^[1-9][0-9]*$ ]]
+   k create secret generic build-hosted-tunnel \
+     --from-file="api-token=$PROD_CREDENTIALS_DIR/api-token" \
+     --from-file="wrapping-key=$PROD_CREDENTIALS_DIR/wrapping-key"
+   git show "$PROD_SHA:deploy/k8s/provisioner-config.yaml" | sed \
+     -e "s|<REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID>|$CF_ACCOUNT_ID|" \
+     -e "s|<REPLACE_WITH_CLOUDFLARE_ZONE_ID>|$CF_ZONE_ID|" \
+     -e "s|^  HOSTED_TUNNEL_CAPACITY:.*|  HOSTED_TUNNEL_CAPACITY: \"$TUNNEL_CAPACITY\"|" \
+     -e "s|^  HOSTED_TUNNEL_ACCOUNT_LIMIT:.*|  HOSTED_TUNNEL_ACCOUNT_LIMIT: \"$TUNNEL_ACCOUNT_LIMIT\"|" | k apply -f -
+   APP_REPO=ghcr.io/zechcodes/build-app
+   APP_DIGEST=$(docker buildx imagetools inspect "$APP_REPO:$PROD_SHA" --format '{{json .Manifest}}' | jq -er .digest)
+   [[ "$APP_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+   git show "$PROD_SHA:deploy/k8s/provisioner.yaml" |
+     kubectl --kubeconfig=/dev/null set image --local -f - "provisioner=$APP_REPO@$APP_DIGEST" -o yaml | k apply -f -
+   k rollout status deployment/build-hosted-tunnel --timeout=300s
+   k rollout restart deployment/build-app
+   k rollout status deployment/build-app --timeout=300s
+   k logs deployment/build-hosted-tunnel --since=5m
+   ```
+
+   Expect the Secret and ConfigMap to be created, the provisioner to roll
+   out, and the app to restart successfully with the account ID and key mount.
+   A healthy worker is usually quiet. Investigate startup or reconcile errors
+   before promotion. Cloudflare access is verified by the first assignment.
+
+3. Publish and roll the bridge. Set `BRIDGE_VERSION` to the reviewed fresh
+   version in `bridge/Cargo.toml` at `PROD_SHA`, then tag that commit.
+
+   ```bash
+   BRIDGE_TAG=bridge-v$BRIDGE_VERSION
+   git tag "$BRIDGE_TAG" "$PROD_SHA"
+   git push origin "refs/tags/$BRIDGE_TAG"
+   gh run list --workflow release.yml --commit "$PROD_SHA" --json databaseId,headBranch,status,conclusion
+   read -rp 'Release run ID for the new tag: ' RELEASE_RUN
+   gh run watch "$RELEASE_RUN" --exit-status
+   gh release view "$BRIDGE_TAG" -R ZechCodes/build-releases --json tagName,isDraft,isPrerelease
+   ```
+
+   Expect `isDraft: false` and `isPrerelease: false`. Use the
+   [release verification commands](#what-a-user-does) on `SHA256SUMS` and compare
+   both Linux `cloudflared` entries with `bridge/cloudflared.SHA256SUMS` at
+   `PROD_SHA`. In Device Settings, check for the update, install when idle, and
+   confirm the new running version after reconnecting. If the device needs the
+   published installer, require `cosign` and expect `installed build-bridge`.
+
+   ```bash
+   command -v cosign >/dev/null
+   curl -fsSL https://getbuild.ing/install.sh | BUILD_BRIDGE_VERSION="$BRIDGE_VERSION" sh
+   ```
+
+   Start a fresh agent session for task-secret staging. Use an updated native
+   [desktop build](#releasing-and-installing-the-desktop-app) for the desktop
+   pilot. `desktop-v0.1.4` predates native bridge HTTPS and WSS.
+
+4. Use a checkout at `PROD_SHA` for the account change. Compare the lookup's
+   `active: true` and `user_id` with the approved production identity. Enter
+   the verified UUID twice, inspect the dry-run JSON and retain the old policy
+   fields for rollback. Apply only after confirming the target and proposed
+   `admin` / `true` policy.
+
+   ```bash
+   read -rsp 'Approved production account email: ' PROD_EMAIL; printf '\n'
+   printf '%s\n' "$PROD_EMAIL" | scripts/buildctl --env prod account lookup --context "$PROD_CONTEXT"
+   unset PROD_EMAIL
+   read -rsp 'Verified production UUID: ' PROD_USER_ID; printf '\n'
+   read -rsp 'Confirm the verified UUID: ' PROD_CONFIRM_ID; printf '\n'
+   policy() {
+     scripts/buildctl --env prod account set --context "$PROD_CONTEXT" --authorize-prod \
+       --user-id "$PROD_USER_ID" --confirm-user-id "$PROD_CONFIRM_ID" "$@"
+   }
+   policy --type admin --tunnel-access on --dry-run
+   read -rp 'Old account type from the verified dry run (free or admin): ' PREVIOUS_ACCOUNT_TYPE
+   [[ "$PREVIOUS_ACCOUNT_TYPE" == free || "$PREVIOUS_ACCOUNT_TYPE" == admin ]]
+   policy --type admin --tunnel-access on
+   ```
+
+   Expect `environment: prod`, `dry_run: false` for the applied update and the
+   new policy `admin` / `true`. Confirm an authorized Linux device without a
+   personal origin gets a `b-….builduser.net` endpoint and `hosted-ready`.
+   Check the wildcard certificate, authenticated REST/SSE/WSS and free-account
+   WebRTC. Keep account identifiers out of rollout notes.
+
+To roll back, turn off tunnel access while the issuer and worker are still
+running. Confirm `tunnel_access: false`, then verify that access is withdrawn
+and the worker removes the CNAME before removing the tunnel. Restore the saved
+account type. If the app or relay needs to roll back, use the captured
+revisions with `rollout undo` and leave the database migrations applied.
+
+```bash
+policy --tunnel-access off
+# Verify withdrawal and provider cleanup before continuing.
+policy --type "$PREVIOUS_ACCOUNT_TYPE"
+k scale deployment/build-hosted-tunnel --replicas=0
+```
+
+Run the following image rollback for each affected deployment.
+
+```bash
+k rollout undo deployment/build-app --to-revision="$APP_PREVIOUS"
+k rollout status deployment/build-app --timeout=300s
+```
+
+```bash
+k rollout undo deployment/build-relay --to-revision="$RELAY_PREVIOUS"
+k rollout status deployment/build-relay --timeout=300s
+```
+
+Expect each requested Kubernetes rollback to finish successfully. Keep the new
+bridge with access off unless a bridge downgrade is required. The managed
+updater restores the previous binary and matching store on startup failure.
+After a successful update, an explicit downgrade requires a compatible saved
+store and verification of the device's vault format floor. See
+[Bridge updates](bridge-updates.md#installation-boundary).
+
 ## Local stack (compose)
 
 App and QA builds use the repository root as their context, with recipes

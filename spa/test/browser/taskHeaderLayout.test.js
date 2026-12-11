@@ -50,6 +50,26 @@ async function checkReviewRequest(page, width) {
   });
 }
 
+async function checkMoreMenuPlacement(page, width, state) {
+  const more = page.getByRole("button", { name: moreName });
+  const menu = page.getByRole("menu", { name: moreName });
+  await more.click();
+  await menu.waitFor();
+  const geometry = await menu.evaluate(async (node) => {
+    await Promise.all(node.getAnimations().map((animation) => animation.finished));
+    const button = node.parentElement.querySelector(".caret").getBoundingClientRect();
+    const { top, right, bottom, left } = node.getBoundingClientRect();
+    return { top, right, bottom, left, anchorBottom: button.bottom, width: innerWidth, height: innerHeight };
+  });
+  expect(geometry.top).toBeGreaterThanOrEqual(geometry.anchorBottom);
+  expect(geometry.left).toBeGreaterThanOrEqual(0);
+  expect(geometry.right).toBeLessThanOrEqual(geometry.width);
+  expect(geometry.bottom).toBeLessThanOrEqual(geometry.height);
+  await captureLayout(page, `task-header-menu-${state}-${width}.png`);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+}
+
 async function armHeaderScroll(page) {
   await page.getByRole("button", { name: moreName }).focus();
   await page.locator(headerSelector).evaluate((header) => {
@@ -89,6 +109,23 @@ it.each([390, 1280])("moves the review request to the appropriate header action 
     await mountTaskHeaderFixture(page, basePath);
     await checkStatusRow(page);
     await checkReviewRequest(page, width);
+  }, headerViewport(width));
+}, 30_000);
+
+it.each([390, 1280])("opens More below the button in both header states at %spx", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await mountTaskHeaderFixture(page, basePath, { longTimeline: true });
+    await checkMoreMenuPlacement(page, width, "expanded");
+
+    await page.mouse.move(160, 490);
+    await page.mouse.wheel(0, 720);
+    const compactHead = page.locator(`${headerSelector}[data-collapsed]`);
+    await compactHead.waitFor();
+    await compactHead.evaluate(async (head) => {
+      await Promise.all(head.getAnimations().map((animation) => animation.finished));
+    });
+    await checkMoreMenuPlacement(page, width, "collapsed");
   }, headerViewport(width));
 }, 30_000);
 

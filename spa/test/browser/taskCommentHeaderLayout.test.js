@@ -31,6 +31,28 @@ function expectPinned(geometry) {
   expect(geometry.button.bottom, "reply remains in the viewport").toBeLessThanOrEqual(geometry.viewport.height);
 }
 
+async function expectTaskHeaderRow(page, collapsed) {
+  const row = page.locator(".task-head-row");
+  for (const control of [".task-page-state", ".task-number", ".rail-watch", "[data-task-more]"]) {
+    expect(await row.locator(control).count()).toBe(1);
+  }
+  const state = await row.evaluate((node) => {
+    const marks = node.querySelector("[data-task-head-marks]");
+    const title = node.querySelector(".task-head-short-title");
+    const actions = node.querySelector(".task-meta-actions");
+    const fullTitle = node.closest(".task-page-head").querySelector(".task-page-title");
+    return {
+      marksVisible: getComputedStyle(marks).opacity === "1",
+      inlineTitleVisible: getComputedStyle(title).opacity === "1",
+      titleMatches: title.textContent === fullTitle.textContent,
+      actionsVisible: getComputedStyle(actions).opacity === "1" && actions.getBoundingClientRect().height > 0,
+    };
+  });
+  expect(state).toEqual({
+    marksVisible: !collapsed, inlineTitleVisible: collapsed, titleMatches: true, actionsVisible: true,
+  });
+}
+
 async function expandTaskHeader(page) {
   const { width, height } = page.viewportSize();
   await page.mouse.move(width / 2, height / 2);
@@ -45,6 +67,7 @@ for (const mode of modes) {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await mountCommentHeaderPage(page, basePath, mode.theme);
+      await expectTaskHeaderRow(page, false);
       expect(await page.locator("[data-review-reply]").count(), "only today's eligible comments have reply").toBe(2);
       expect(await page.locator('[data-comment-id="tc-sticky-before"] [data-review-reply]').count()).toBe(0);
 
@@ -58,6 +81,7 @@ for (const mode of modes) {
       await parkComment(page, LONG, 500);
       const middle = await commentGeometry(page, LONG);
       expect(middle.pageHeadCollapsed).toBe(true);
+      await expectTaskHeaderRow(page, true);
       expect(middle.row.top).toBeLessThan(middle.pageHead.bottom - 400);
       expectPinned(middle);
       await captureLayout(page, `task557-${mode.label}-${mode.theme}-middle.png`);

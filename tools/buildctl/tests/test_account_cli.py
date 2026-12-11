@@ -1,9 +1,10 @@
-"""Use a fake runner to verify the dev-only account operator entry point."""
+"""Use a fake runner to verify the account operator entry point."""
 
+from io import StringIO
 import json
 import subprocess
 from unittest.mock import Mock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -14,6 +15,11 @@ USER = UUID("81dc4b8d-7551-44e0-a39b-117c5241d412")
 ARGS = ["account", "set", "--user-id", str(USER)]
 KUBE = ["kubectl", "--context", "dev-operator", "--namespace", "build-dev"]
 WHOAMI = [*KUBE, "auth", "whoami", "-o", "json"]
+PROD_CONTEXT = "do-nyc1-production-hosting"
+PROD_KUBE = ["kubectl", "--context", PROD_CONTEXT, "--namespace", "8ly"]
+PROD_WHOAMI = [*PROD_KUBE, "auth", "whoami", "-o", "json"]
+PROD_SET = ["--env", "prod", *ARGS, "--type", "admin", "--context", PROD_CONTEXT]
+PROD_CONFIRM = ["--confirm-user-id", str(USER)]
 
 
 def test_account_set_uses_explicit_dev_context_and_authenticated_actor(tmp_path, capsys):
@@ -82,4 +88,71 @@ def test_account_set_rejects_invalid_arguments(tmp_path, options):
     with pytest.raises(SystemExit) as exit_info:
         main(["--env", "dev", *ARGS, *options], home=tmp_path, runner=runner)
     assert exit_info.value.code == 2
+    runner.run.assert_not_called()
+
+
+@pytest.mark.parametrize(("extra", "message"), [
+    (PROD_CONFIRM, "--authorize-prod"),
+    (["--authorize-prod"], "--confirm-user-id"),
+    (["--authorize-prod", "--confirm-user-id", str(uuid4())], "--confirm-user-id"),
+    (["--authorize-prod", *PROD_CONFIRM, "--context", "dev-operator"], "context"),
+])
+def test_prod_set_refuses_before_contacting_cluster(tmp_path, capsys, extra, message):
+    runner = Mock()
+    assert main([*PROD_SET, *extra], home=tmp_path, runner=runner) == 1
+    assert message in capsys.readouterr().err
+    runner.run.assert_not_called()
+
+
+def test_prod_set_refuses_implicit_context(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DEV_CONTEXT", PROD_CONTEXT)
+    runner = Mock()
+    assert main([*PROD_SET[:-2], "--authorize-prod", *PROD_CONFIRM], home=tmp_path, runner=runner) == 1
+    assert "context" in capsys.readouterr().err
+    runner.run.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", [[], ["--dry-run"]])
+def test_prod_set_forwards_confirmation_and_authenticated_actor(tmp_path, capsys, mode):
+    runner = Mock()
+    payload = {"changed": True, "environment": "prod", "dry_run": bool(mode)}
+    runner.run.side_effect = [
+        Mock(stdout='{"status":{"userInfo":{"username":"fixture-operator"}}}'),
+        Mock(stdout=json.dumps(payload)),
+    ]
+    assert main([*PROD_SET, "--authorize-prod", *PROD_CONFIRM, *mode], home=tmp_path, runner=runner) == 0
+    assert [call.args[0] for call in runner.run.call_args_list] == [
+        PROD_WHOAMI,
+        [*PROD_KUBE, "exec", "deployment/build-app", "--container", "app", "--",
+         "python", "-m", "buildapp.account_policy", "set", "--env", "prod", "--user-id", str(USER),
+         "--actor", "kubernetes:fixture-operator", "--authorize-prod", *PROD_CONFIRM, "--type", "admin", *mode],
+    ]
+    assert json.loads(capsys.readouterr().out) == payload
+
+
+def test_prod_lookup_passes_email_only_on_exec_stdin(tmp_path, monkeypatch, capsys, caplog):
+    email = "fixture@example.com"
+    monkeypatch.setattr("sys.stdin", StringIO(email + "\n"))
+    payload = {"environment": "prod", "user_id": str(USER), "active": True}
+    runner = Mock()
+    runner.run.return_value = Mock(stdout=json.dumps(payload))
+    args = ["--env", "prod", "account", "lookup", "--context", PROD_CONTEXT]
+    assert main(args, home=tmp_path, runner=runner) == 0
+    runner.run.assert_called_once_with(
+        [*PROD_KUBE, "exec", "-i", "deployment/build-app", "--container", "app", "--",
+         "python", "-m", "buildapp.account_policy", "lookup", "--env", "prod"],
+        input_text=email + "\n",
+    )
+    out = capsys.readouterr()
+    assert json.loads(out.out) == payload
+    assert email not in out.out + out.err + caplog.text
+    assert str(USER) not in out.err + caplog.text
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_prod_lookup_refuses_wrong_context(tmp_path, capsys):
+    runner = Mock()
+    assert main(["--env", "prod", "account", "lookup", "--context", "dev-operator"],
+                home=tmp_path, runner=runner) == 1
+    assert "context" in capsys.readouterr().err
     runner.run.assert_not_called()

@@ -15,18 +15,48 @@ bridge version and dated changelog prepared as described in
 [Releasing the bridge](#releasing-the-bridge). The existing `bridge-v0.2.14`
 prerelease predates task-secret staging.
 
+Publish the bridge pilot release **before step 1**, while the reviewed commit
+is still outside `origin/main`. The release workflow uses the usual
+`bridge-vX.Y.Z` tag and classifies it by commit ancestry. Wait for the
+prerelease to publish before fast-forwarding `main`.
+
+```bash
+set +x
+set -euo pipefail
+git fetch origin
+PROD_SHA=$(git rev-parse origin/dev)
+BRIDGE_VERSION=$(git show "$PROD_SHA:bridge/Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p')
+[[ "$BRIDGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+git merge-base --is-ancestor origin/main "$PROD_SHA"
+ancestry_status=0
+git merge-base --is-ancestor "$PROD_SHA" origin/main || ancestry_status=$?
+[[ "$ancestry_status" -eq 1 ]]
+BRIDGE_TAG=bridge-v$BRIDGE_VERSION
+RELEASES_REPO=ZechCodes/build-releases
+PREVIOUS_BRIDGE_LATEST=$(gh api "repos/$RELEASES_REPO/releases/latest" --jq .tag_name)
+git tag "$BRIDGE_TAG" "$PROD_SHA"
+git push origin "refs/tags/$BRIDGE_TAG"
+gh run list --workflow release.yml --commit "$PROD_SHA" --json databaseId,headBranch,status,conclusion
+read -rp "Release run ID for $BRIDGE_TAG: " RELEASE_RUN
+gh run watch "$RELEASE_RUN" --exit-status
+gh release view "$BRIDGE_TAG" -R "$RELEASES_REPO" --json tagName,isDraft,isPrerelease |
+  jq -e --arg tag "$BRIDGE_TAG" '.tagName == $tag and .isDraft == false and .isPrerelease == true'
+[[ "$(gh api "repos/$RELEASES_REPO/releases/latest" --jq .tag_name)" == "$PREVIOUS_BRIDGE_LATEST" ]]
+```
+
+Expect the release run for `BRIDGE_TAG` to succeed, the flag check to print
+`true` (published with `isDraft: false` and `isPrerelease: true`), and the latest
+tag check to exit 0. Keep this `PROD_SHA` for step 1.
+
 1. Capture rollback revisions, fast-forward `main`, and watch production CI.
 
    ```bash
-   set +x
-   set -euo pipefail
    PROD_CONTEXT=do-nyc1-production-hosting
    k() { kubectl --context "$PROD_CONTEXT" --namespace 8ly "$@"; }
    revision() { k get deployment "$1" -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'; }
    APP_PREVIOUS=$(revision build-app)
    RELAY_PREVIOUS=$(revision build-relay)
    git fetch origin
-   PROD_SHA=$(git rev-parse origin/dev)
    git merge-base --is-ancestor origin/main "$PROD_SHA"
    git push origin "$PROD_SHA:refs/heads/main"
    gh run list --workflow ci.yml --branch main --commit "$PROD_SHA" --json databaseId,status,conclusion
@@ -99,34 +129,44 @@ prerelease predates task-secret staging.
    A healthy worker is usually quiet. Investigate startup or reconcile errors
    before promotion. Cloudflare access is verified by the first assignment.
 
-3. Publish and roll the bridge. Set `BRIDGE_VERSION` to the reviewed fresh
-   version in `bridge/Cargo.toml` at `PROD_SHA`, then tag that commit.
-
-   ```bash
-   BRIDGE_TAG=bridge-v$BRIDGE_VERSION
-   git tag "$BRIDGE_TAG" "$PROD_SHA"
-   git push origin "refs/tags/$BRIDGE_TAG"
-   gh run list --workflow release.yml --commit "$PROD_SHA" --json databaseId,headBranch,status,conclusion
-   read -rp 'Release run ID for the new tag: ' RELEASE_RUN
-   gh run watch "$RELEASE_RUN" --exit-status
-   gh release view "$BRIDGE_TAG" -R ZechCodes/build-releases --json tagName,isDraft,isPrerelease
-   ```
-
-   Expect `isDraft: false` and `isPrerelease: false`. Use the
+3. Roll the prerelease to the pilot device when it is idle. Use the
    [release verification commands](#what-a-user-does) on `SHA256SUMS` and compare
    both Linux `cloudflared` entries with `bridge/cloudflared.SHA256SUMS` at
-   `PROD_SHA`. In Device Settings, check for the update, install when idle, and
-   confirm the new running version after reconnecting. If the device needs the
-   published installer, require `cosign` and expect `installed build-bridge`.
+   `PROD_SHA`. Device Settings and the unpinned installer follow GitHub's latest
+   release. The prerelease is publicly downloadable by tag. On the pilot Linux
+   device, set `BRIDGE_VERSION` to the reviewed version and run the pinned
+   installer with `cosign` available. Restart the running systemd user unit so
+   it loads the new binary.
 
    ```bash
+   set -euo pipefail
    command -v cosign >/dev/null
    curl -fsSL https://getbuild.ing/install.sh | BUILD_BRIDGE_VERSION="$BRIDGE_VERSION" sh
+   systemctl --user restart build-bridge.service
+   systemctl --user is-active build-bridge.service
    ```
 
-   Start a fresh agent session for task-secret staging. Use an updated native
-   [desktop build](#releasing-and-installing-the-desktop-app) for the desktop
-   pilot. `desktop-v0.1.4` predates native bridge HTTPS and WSS.
+   Expect a verified release signature and `active` from systemd. With stdout
+   redirected, the installer also prints `installed build-bridge <path>`.
+   Confirm the running version in Device Settings after reconnecting and record
+   that time as the start of the 48-hour hold. Start a fresh agent session for
+   task-secret staging. Use [desktop 0.1.5 or later](#releasing-and-installing-the-desktop-app)
+   for the native HTTPS and WSS pilot.
+
+   Continue to step 4 during the hold. After 48 hours and successful pilot
+   verification, edit the existing release in the public releases repo from the
+   operator shell. GitHub applies the new flags to the existing signed assets.
+
+   ```bash
+   gh release edit "$BRIDGE_TAG" -R "$RELEASES_REPO" --prerelease=false --latest
+   gh release view "$BRIDGE_TAG" -R "$RELEASES_REPO" --json tagName,isDraft,isPrerelease |
+     jq -e --arg tag "$BRIDGE_TAG" '.tagName == $tag and .isDraft == false and .isPrerelease == false'
+   gh api "repos/$RELEASES_REPO/releases/latest" --jq .tag_name
+   ```
+
+   Expect `true` from the flag check and `BRIDGE_TAG` from the latest endpoint.
+   Those flags make the same build available to Device Settings and unpinned
+   installs.
 
 4. Use a checkout at `PROD_SHA` for the account change. Compare the lookup's
    `active: true` and `user_id` with the approved production identity. Enter

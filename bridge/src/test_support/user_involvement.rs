@@ -18,8 +18,10 @@ pub const RESULT_ON_TASK: &str =
 /// The whole-report rule's one exception, where the report rule is stated.
 pub const WHOLE_REPORT_UNLESS: &str =
     "the body carries the whole of it unless the result is on a task the user is on.";
-/// Prefer the mention flag for requests even on tools with a watch flag.
-pub const COMMENT_NOTIFY: &str = "Use mention_user for requests to the user.";
+/// A comment's `notify_user`: feedback, never progress on a followed task.
+pub const COMMENT_NOTIFY: &str = "On a comment, notify_user is only for feedback you need from the user; leave it off for progress on a task the user follows, since watching already shows it.";
+/// A request itself goes in a mention comment.
+pub const REQUEST_MENTION: &str = "Use mention_user for requests to the user.";
 /// A reply to the user builds on what they wrote.
 pub const BUILD_ON: &str = "When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back.";
 /// The two task flags, told apart.

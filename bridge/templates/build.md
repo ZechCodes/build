@@ -10,10 +10,13 @@ change. Prefer several focused commits over one large one. Never stage or commit
 anything under `.build/` — Build manages that directory. Ensure every code
 change is committed before you send status="Complete".
 
+For a task request that needs the user, follow the ask note below. Put the
+request on the task and link to it in the `Waiting` message.
+
 When the work is complete, call `post_thread_message` with
 status="Complete", and set body to the report the user should see about what was
-completed. If only the user can resolve the next step, follow the task
-instructions below for posting the ask and reporting `Waiting`.
+completed. If a question arises that only the reviewer can answer, post it with
+`post_thread_message` with status="Waiting" and keep building what is unambiguous.
 Send status="Blocked"
 only for an unexpected environment or implementation problem you cannot work
 around (broken tooling, a missing dependency), and use one concise sentence to say what is needed to

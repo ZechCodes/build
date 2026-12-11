@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use crate::renamed_ids::current_id;
 use crate::templates::USER_ASK_NOTE;
 
-const THREAD_TASK_GUIDANCE: &str = "The user sees messages sent with this tool and the tasks they are on. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. A question asked in your thread is answered in your thread, even when it is about a task. A Waiting message links to the task that carries the ask. Put the ask in a task comment with `mention_user: true`. When the result is on a task the user is on, the Complete in your thread is one line that points to it.";
+const THREAD_WAITING_GUIDANCE: &str = "A Waiting message links to the task that carries the ask. Put the ask in a task comment with `mention_user: true`.";
 
 const TITLE_GUIDANCE: &str = "Keep the title short and glanceable, aiming for roughly 3–7 words. Lead with the overall idea; add brief context only where necessary. Put details in the body. For example, replace \"Project settings as a full settings view with secrets management (project + agent secrets), per-agent secrets view, editable secrets\" with \"Project Settings Refactor w/ Secrets Editor\".";
 
@@ -989,7 +989,7 @@ impl DoneServer {
             json!({
                 "name": "post_thread_message",
                 // MUST agree with the "Build conversation protocol"
-                // block in `conversation_prompt` (orchestrator/workspace.rs),
+                // block in `conversation_prompt` (orchestrator.rs),
                 // which is canonical — change both together.
                 //
                 // Deliberately self-contained rather than a pointer at
@@ -998,7 +998,7 @@ impl DoneServer {
                 // means it is the ONE statement guaranteed to still be
                 // in context when an ambiguous message actually arrives.
                 // A pointer would resolve to nothing exactly then.
-                "description": format!("Send a message in this thread. {THREAD_TASK_GUIDANCE} Use Complete for the result, Blocked for a problem you cannot work around, Waiting for a user response, and Working for progress while continuing. Finish with Complete or Blocked."),
+                "description": format!("Send a message in this thread. The user reads this thread and the Build tasks they are on. In this thread, this tool is the only way they see what you say; terminal output and ordinary assistant responses are not visible to them. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. Every call needs a status: Complete when the objective is met, Blocked when an environment or implementation problem prevents progress, Waiting when you need a user response, or Working for a progress update while you continue. Always call it once with Complete or Blocked as the final outcome. {THREAD_WAITING_GUIDANCE}"),
                 "inputSchema": Self::message_input_schema()
             }),
             json!({
@@ -1263,7 +1263,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "create_task",
-                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. A top-level task is one direct ask from the user. Work that serves an existing ask is a sub-task: pass `parent_task_id`. For non-essential work, pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn. With no parent, a task filed by the project's coordinator is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. Assign it to start work. On a sub-task, notify_user watches the top-level task instead, unless that task is finished. For user input, post the ask in a comment with `mention_user: true` after filing. If the user must do only part of the work, file a sub-task for that work and assign it to them.",
+                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Choose where it goes. A top-level task is one direct ask from the user: file one when the user asked for something and no task holds it yet. Work that serves an existing ask is a sub-task: pass `parent_task_id`. Something you noticed that nobody needs now is a later item: pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn; your own todo list is for that. With no parent, a task filed by the project's coordinator is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. It is filed, not started; assign it to start anyone on it, yourself included. On a sub-task, notify_user watches the top-level task instead, unless that task is finished. A question in the body alone does not ask the user; pass mention_user: true. For user input, post the ask in a comment with `mention_user: true` after filing. If the user must do only part of the work, file a sub-task for that work and assign it to them.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1279,11 +1279,11 @@ impl DoneServer {
                         },
                         "notify_user": {
                             "type": "boolean",
-                            "description": "Watch this task for the user. Off by default: pass true only when the user asked to follow it. A task filed from something the user reported is not one they asked to follow. Watching alone does not put it in Needs you or ask them for an answer. Put an ask in a `comment_task` comment with `mention_user: true`.",
+                            "description": "Watch this task for the user. Off by default: pass true only when the user asked to follow it. A task filed from something the user reported is not one they asked to follow. Watching alone does not put it in Needs you or ask them for an answer. To ask, pass mention_user: true when filing, comment later with mention_user: true, or assign the task to the user. Always put the request itself in a task comment with `mention_user: true`."
                         },
                         "mention_user": {
                             "type": "boolean",
-                            "description": "Put this new task in the user's Needs you until they read the creation event, and watch it for them. For a request the user needs to act on, post a separate `comment_task` comment with `mention_user: true`.",
+                            "description": "Put this new task in the user's Needs you until they read it, and watch it for them. Off by default: use it only when the body asks the user for a decision or feedback; leave it off for bookkeeping. The creation mention lasts until the user reads the creation event. Post the actual request in a separate task comment with `mention_user: true`."
                         },
                         "parent_task_id": {
                             "type": "string",
@@ -1296,7 +1296,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "comment_task",
-                "description": format!("When the user comments on a task an agent holds, that agent answers. Other trackers get a short notice that the comment is not for them. Leave the answer to the holder unless the user replied to your comment. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Share decisions or findings that change the plan, questions, handoffs and final evidence. Ask about a task there so the assigner and user can both see the request. When they write on it, reply there. A question asked in your thread is answered in your thread, even when it is about a task. When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back. On a sub-task, notify_user watches the top-level task instead, unless that task is finished.\n\n{}", USER_ASK_NOTE.trim()),
+                "description": format!("Say something on a task. When the user comments on a task an agent holds, that agent answers. If you only track it, you are woken with a short notice that the comment is not for you; leave the answer to the holder unless the user replied to your comment. The task is where the user and the other agents look. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. When they write on it, reply there. A question asked in your thread is answered in your thread, even when it is about a task. The task is also where you ANSWER: a comment on a task you hold is a question, and it is answered here rather than in your own thread. The same goes for asking: a question about a task that came from outside your conversation goes here, because the assigner and the user both read the task and the answer comes back to you. When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back. Pass mention_user: true for a decision or feedback you need from the user now; it puts the task in Needs you until they read it. On a comment, notify_user is only for feedback you need from the user; leave it off for progress on a task the user follows, since watching already shows it. Use `mention_user` for requests to the user. On a sub-task, notify_user watches the top-level task instead, unless that task is finished. A question left only in the task body does not ask them.\n\n{}", USER_ASK_NOTE.trim()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1316,11 +1316,11 @@ impl DoneServer {
                         "attachments": attachments,
                         "notify_user": {
                             "type": "boolean",
-                            "description": "Watch this task for the user and mark this comment as needing their attention. The unread comment puts it in Needs you until they read it. Off by default. Use `mention_user` for requests to the user.",
+                            "description": "Watch this task for the user and mark this comment as needing their attention; the unread comment puts it in Needs you until they read it. Off by default. On a comment, notify_user is only for feedback you need from the user; leave it off for progress on a task the user follows, since watching already shows it. Use mention_user: true for a question or decision addressed to the user. Use `mention_user` for requests to the user."
                         },
                         "mention_user": {
                             "type": "boolean",
-                            "description": "Put this task in the user's Needs you until they read this comment, and watch it for them. Use it for each request the user must answer, approve or carry out.",
+                            "description": "Put this task in the user's Needs you until they read this comment, and watch it for them. Use it for a decision or feedback the user must give; leave it off for progress and bookkeeping. Use it for each request the user must answer, approve or carry out."
                         },
                         "refs": {
                             "type": "array",
@@ -1341,7 +1341,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "assign_task",
-                "description": "Assigning an agent dispatches the task and starts the agent. Assigning a sub-task to an agent does not put it in front of the user. To hand off work, anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message. Assign work to yourself to record where you are doing it. For hands-on work the user must do, post a comment with `mention_user: true` and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone. The assignee of a review task becomes its deciding reviewer. For a new agent, provide `agent_name`. `new_project_agent` works in the original sources. `new_workspace` gets its own checkout.",
+                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own. For hands-on work the user must do, post a comment with `mention_user: true` and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1372,7 +1372,7 @@ impl DoneServer {
                         "track": track,
                         "notify_user": {
                             "type": "boolean",
-                            "description": "Watch this task for the user. Off by default: pass true only when the user asked to follow it. A task filed from something the user reported is not one they asked to follow. Watching alone does not put it in Needs you or ask them for an answer. On a sub-task it watches the top-level task instead, unless that task is finished.",
+                            "description": "Watch this task for the user. Off by default: pass true only when the user asked to follow it. A task filed from something the user reported is not one they asked to follow. Watching alone does not put it in Needs you or ask them for an answer. Assign it to kind=user to ask them directly, or use mention_user on create_task or comment_task. On a sub-task it watches the top-level task instead, unless that task is finished. Put the request in a task comment with `mention_user: true`. Also assign hands-on work to the user."
                         }
                     },
                     "required": ["task_id", "assignee"]
@@ -1380,7 +1380,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "move_task",
-                "description": "Move a task to another column. Move it to In review when you report Complete and it is ready for review. When the next step needs the user, post a comment with `mention_user: true` as soon as you start waiting. Assign hands-on work to the user before you stop. Moving a task with an open review to Done also records review completion as 'Marked done', attributed to the mover.",
+                "description": "Move a task to another column. Move it to In review when you report Complete: that says the work is ready to be looked at, not that it is accepted. Moving a task with an open review to Done also records review completion as 'Marked done', attributed to the mover. When the next step needs the user, post a comment with `mention_user: true` as soon as you start waiting. Assign hands-on work to the user before you stop.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id, "status": status, "track": track },
@@ -1871,7 +1871,7 @@ impl DoneServer {
             }
         }), compaction::compact_agent_tool(), model_tools::set_agent_model_tool(), json!({
             "name": "post_thread_message",
-            "description": format!("Send a message in your thread with the user. {THREAD_TASK_GUIDANCE} Use Complete for an outcome or answer, Waiting when the next step is the user's call, Blocked when you cannot proceed, and Working while gathering a long answer."),
+            "description": format!("Send a message in your thread with the user. In this thread it is the only way they see what you say. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. Use status=Complete for an outcome or an answer, Waiting when the next step is the user's call, Blocked when you cannot proceed without them, or Working only while a long read on their question is still going, never as a progress report. {THREAD_WAITING_GUIDANCE}"),
             "inputSchema": Self::project_message_input_schema()
         }), json!({
             "name": "message_agent",
@@ -4204,6 +4204,7 @@ mod tests {
                     thread,
                     &[
                         ON_A_TASK,
+                        TASK_COMMENT_EVENTS,
                         ASKED_IN_THREAD,
                         RESULT_ON_TASK,
                         "A Waiting message links to the task that carries the ask.",
@@ -4226,6 +4227,8 @@ mod tests {
                 (
                     "create_task",
                     text(&create["description"]),
+                    // Each flag says its own rule: FLAG_SPLIT is on the
+                    // templates, REPORTED on create_task.notify_user.
                     &[
                         "post the ask in a comment with mention_user: true after filing",
                         "file a sub-task for that work",
@@ -4241,10 +4244,13 @@ mod tests {
                     text(&comment["description"]),
                     &[
                         ON_A_TASK,
+                        TASK_COMMENT_EVENTS,
                         REPLY_THERE,
                         ASKED_IN_THREAD,
+                        "The task is also where you ANSWER",
                         BUILD_ON,
-                        "Share decisions or findings that change the plan, questions, handoffs and final evidence.",
+                        COMMENT_NOTIFY,
+                        REQUEST_MENTION,
                         "one self-contained ask per comment",
                         "the exact URL or screen",
                         "the exact command or action and what it touches",
@@ -4253,7 +4259,7 @@ mod tests {
                 (
                     "comment_task.notify_user",
                     text(&comment["inputSchema"]["properties"]["notify_user"]["description"]),
-                    &[COMMENT_NOTIFY],
+                    &[COMMENT_NOTIFY, REQUEST_MENTION],
                 ),
                 (
                     "assign_task",
@@ -4470,7 +4476,7 @@ mod tests {
                     text(&tool("comment_task")["description"]),
                     &[
                         "When the user comments on a task an agent holds, that agent answers.",
-                        "Leave the answer to the holder unless the user replied to your comment.",
+                        "a short notice that the comment is not for you; leave the answer to the holder unless the user replied to your comment.",
                         "On a sub-task, notify_user watches the top-level task instead",
                     ],
                 ),
@@ -4859,7 +4865,7 @@ mod tests {
                 // Rule 3: the task is where you ask, not only where you report.
                 (
                     "comment_task",
-                    "Ask about a task there so the assigner and user can both see the request.",
+                    "a question about a task that came from outside your conversation goes here",
                 ),
             ] {
                 let description = described(tool);

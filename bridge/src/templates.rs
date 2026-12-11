@@ -653,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn plan_template_records_assumptions_and_routes_required_decisions_to_the_task() {
+    fn plan_template_asks_questions_without_blocking_on_them() {
         let t = Templates::default();
         let converse = t
             .plan
@@ -665,19 +665,12 @@ mod tests {
             .expect("the stage-writing instructions");
         assert!(
             converse < write_stages,
-            "the conversation is settled before any stage doc is written: {}",
+            "questions are posted before any stage doc is written: {}",
             t.plan
         );
         assert!(
             t.plan.contains("Assumptions"),
-            "choices the agent can make become recorded assumptions: {}",
-            t.plan
-        );
-        assert!(
-            collapse_whitespace(&t.plan).contains(
-                "If planning requires a decision only the user can make, follow the task instructions below for posting the ask and reporting `Waiting`."
-            ),
-            "{}",
+            "open questions become recorded assumptions, not a parked plan: {}",
             t.plan
         );
         assert!(
@@ -690,6 +683,31 @@ mod tests {
             "the escape hatch for a genuinely broken environment remains: {}",
             t.plan
         );
+    }
+
+    #[test]
+    fn ask_note_pointers_preserve_unambiguous_phase_work() {
+        let t = Templates::default();
+        for (phase, template, guidance) in [
+            ("build", &t.build, "and keep building what is unambiguous"),
+            (
+                "build_stage",
+                &t.build_stage,
+                "and keep building what is unambiguous",
+            ),
+            ("message", &t.message, "and keep going on what is unambiguous"),
+            (
+                "plan",
+                &t.plan,
+                "do not stop and do not wait for answers. Waiting on the reviewer is a conversation, never a blocker.",
+            ),
+        ] {
+            let text = collapse_whitespace(template);
+            let (_, after_pointer) = text
+                .split_once("follow the ask note below.")
+                .unwrap_or_else(|| panic!("{phase} is missing the ask note pointer"));
+            assert!(after_pointer.contains(guidance), "{phase}: {guidance}");
+        }
     }
 
     #[test]
@@ -1155,9 +1173,10 @@ mod tests {
             "only outcomes and the calls that are theirs",
             "one briefing as `Complete`",
             "Report outcomes as `Complete`",
-            "Bring unresolved choices about irreversible actions, user-facing behavior or taste to the user on the task.",
-            "Include the options and your recommendation in the ask.",
-            "Use `Waiting` in your thread to point to that task.",
+            "Bring unresolved choices about irreversible actions, user-facing behavior or taste to the user as `Waiting`",
+            "one question with the options and your recommendation",
+            "Everything else stays on the task.",
+            "A `Waiting` thread message points to the task carrying the ask.",
             "`Working` is only for",
             "`Blocked` for when you cannot proceed",
         ] {
@@ -1351,6 +1370,7 @@ mod tests {
                 RESULT_ON_TASK,
                 BUILD_ON,
                 COMMENT_NOTIFY,
+                REQUEST_MENTION,
                 "Put every task request for the user in a comment_task comment addressed to them with mention_user: true.",
                 "Use a mention for a question, decision or approval.",
                 "If the user must do the work themselves, also assign the task to kind: user.",

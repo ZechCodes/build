@@ -185,6 +185,7 @@ impl AppState {
             choice_revision,
             session,
             instructions: Some(instructions),
+            maintenance: false,
         })
     }
 }

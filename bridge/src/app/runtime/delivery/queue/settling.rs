@@ -136,7 +136,7 @@ impl SettlingTurns {
     pub(super) fn has_pending_wake(&self, key: &TabKey) -> bool {
         self.waiting.iter().any(|waiting| {
             waiting.until.is_some()
-                && !waiting.turn.is_stall_nudge()
+                && !waiting.turn.is_stall_maintenance()
                 && waiting.turn.tab_key() == *key
         })
     }

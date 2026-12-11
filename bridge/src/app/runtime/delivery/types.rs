@@ -1,8 +1,9 @@
+use super::super::stall_activity::is_stall_maintenance_message;
 use super::compaction::has_qualified_compaction_command;
 use crate::app::workspaces::reserved_holds;
 use crate::app::{AppState, SettlingHandle, Spawned, TabKey};
 use crate::models::ModelChoice;
-use crate::operation::OperationReceipt;
+use crate::operation::{OperationPayload, OperationReceipt};
 use crate::orchestrator::{ActivePlan, ActiveRun, AgentTurn};
 use crate::store::now_rfc3339;
 use crate::timing::FrameClock;
@@ -106,8 +107,24 @@ impl PendingAgentTurn {
         self.operation_id.is_none() && self.wants_catch_up
     }
 
-    pub(in crate::app) fn is_stall_nudge(&self) -> bool {
+    /// An automatic wake that does not itself advance the stalled-task clock.
+    pub(in crate::app) fn is_stall_maintenance(&self) -> bool {
         self.phase == "stalled_tasks"
+            || self
+                .say
+                .as_ref()
+                .is_some_and(|say| say.kind == Some(crate::agent_message::MessageKind::Restarted))
+    }
+
+    /// A maintenance wake can coalesce with unread work. Classify the input
+    /// that actually travels instead of suppressing activity by phase alone.
+    pub(in crate::app) fn only_stall_maintenance(
+        &self,
+        payload: Option<&OperationPayload>,
+    ) -> bool {
+        self.is_stall_maintenance()
+            && payload
+                .is_none_or(|payload| payload.messages.iter().all(is_stall_maintenance_message))
     }
 
     /// Whether sending this turn also delivers what `other` was queued to
@@ -115,7 +132,7 @@ impl PendingAgentTurn {
     pub(in crate::app) fn carries(&self, other: &PendingAgentTurn) -> bool {
         self.reads_unread_thread()
             && other.reads_unread_thread()
-            && (!self.is_stall_nudge() || other.is_stall_nudge())
+            && (!self.is_stall_maintenance() || other.is_stall_maintenance())
             && self.owner == other.owner
             && self.tab_key() == other.tab_key()
     }

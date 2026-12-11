@@ -251,6 +251,8 @@ impl AppState {
             thread.post_user_from_build(notice, &now);
             Ok(serde_json::Value::Null)
         })?;
+        let mut say = TurnText::reading_unread(addressed.model_choice.provider);
+        say.kind = Some(crate::agent_message::MessageKind::Restarted);
         self.delivery_queue.enqueue(PendingAgentTurn {
             operation_id: None,
             root: addressed.root.clone(),
@@ -265,7 +267,7 @@ impl AppState {
             // resumed session is a new process with no memory of the turn that
             // died, so it gets the cold form — the protocol and the catch-up
             // packet — exactly as a hand-started agent does.
-            say: Some(TurnText::reading_unread(addressed.model_choice.provider)),
+            say: Some(say),
             phase: "resume",
             wants_catch_up: true,
             survives_refusal: false,

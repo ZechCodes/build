@@ -731,6 +731,66 @@ fn a_warm_policy_keeps_its_threshold_when_settings_are_raised() {
 }
 
 #[test]
+fn stall_activity_ignores_only_automatic_compaction_before_restart_notices() {
+    for (explicit, real_input) in [(false, false), (true, false), (false, true)] {
+        let fixture = CompactingAgent::new().with_context(200_000);
+        let mut turn = fixture.turn(false);
+        turn.phase = "resume";
+        turn.wants_catch_up = true;
+        turn.say.as_mut().unwrap().kind = Some(crate::agent_message::MessageKind::Restarted);
+        let last_worked = "2026-01-01T11:00:00Z";
+        {
+            let mut app = fixture.state.lock().unwrap();
+            let mut previous = SessionStatusSnapshot::new(AgentStatus::Waiting);
+            previous.last_worked_at = Some(last_worked.into());
+            app.record_agent_status_snapshot(RUN, &fixture.agent_id, &previous);
+            app.edit_agent_conversation(RUN, &fixture.agent_id, |thread, _| {
+                thread.post_user_from_build(
+                    crate::resume::restart_notice(last_worked, "current", false, false),
+                    last_worked,
+                );
+                if real_input {
+                    thread.post_user("Please continue the work.", None, last_worked);
+                }
+                Ok(())
+            })
+            .unwrap();
+            if explicit {
+                app.compactions
+                    .request(RUN, &fixture.agent_id, "keep the plan", false);
+            }
+        }
+        let timer = a_frame(&fixture.state);
+        assert!(
+            crate::app::runtime::delivery::compaction::compact_before_turn(
+                &fixture.state,
+                &turn,
+                Spawned::Warm,
+                "read your conversation",
+                &timer,
+            )
+        );
+        assert!(fixture.log.turns()[0].starts_with("/compact"));
+
+        let mut app = fixture.state.lock().unwrap();
+        let started_at = "2026-01-01T12:00:00Z";
+        let mut started = SessionStatusSnapshot::new(AgentStatus::Working);
+        started.working_since = Some(started_at.into());
+        started.turn_open = Some(true);
+        app.record_agent_status_snapshot(RUN, &fixture.agent_id, &started);
+        let ids = [fixture.agent_id.clone()].into_iter().collect();
+        assert_eq!(
+            app.stall_agent_activity(&ids)[&fixture.agent_id].last_activity_ms,
+            crate::session_summary::message_millis(if explicit || real_input {
+                started_at
+            } else {
+                last_worked
+            }),
+        );
+    }
+}
+
+#[test]
 fn native_policy_does_not_schedule_automatic_compaction_but_manual_commands_still_work() {
     let agent = CompactingAgent::new().with_context(900_000);
     {

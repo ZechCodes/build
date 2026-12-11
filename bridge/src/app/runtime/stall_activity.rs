@@ -156,6 +156,19 @@ impl AppState {
         self.session_registry
             .remember_stall_nudge(owner, agent_id, snapshot.as_ref());
     }
+
+    /// A genuine input accepted during or after a maintenance wake makes the
+    /// interval genuine again, even if the provider has no turn counters.
+    pub(in crate::app) fn record_work_after_stall_maintenance(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        at: &str,
+    ) {
+        if self.session_registry.forget_stall_nudge(owner, agent_id) {
+            self.record_agent_stall_activity_at(owner, agent_id, at);
+        }
+    }
 }
 
 struct LiveActivity {
@@ -179,7 +192,7 @@ fn live_activity(
             active: false,
             last_activity_ms: None,
             state: if status == AgentStatus::Working {
-                "reading stalled task report"
+                "reading Build notice"
             } else {
                 "waiting"
             },
@@ -244,15 +257,18 @@ fn legacy_message_activity(agent: &Agent) -> Option<i64> {
         ThreadItem::Message(message) if message.role == MessageRole::Agent => {
             message_millis(&message.created_at)
         }
-        ThreadItem::Message(message) if is_stall_nudge_message(message) => None,
+        ThreadItem::Message(message) if is_stall_maintenance_message(message) => None,
         ThreadItem::Message(message) => message.seen_at.as_deref().and_then(message_millis),
         ThreadItem::Event(_) => None,
     })
 }
 
-pub(in crate::app) fn is_stall_nudge_message(message: &ThreadMessage) -> bool {
+pub(in crate::app) fn is_stall_maintenance_message(message: &ThreadMessage) -> bool {
     message.from_build
-        && message
+        && (message
             .body
             .starts_with(crate::templates::STALLED_TASKS_MESSAGE_PREFIX)
+            || message
+                .body
+                .starts_with(crate::templates::RESTART_MESSAGE_PREFIX))
 }

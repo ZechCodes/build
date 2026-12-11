@@ -193,7 +193,7 @@ impl DeliveryQueue {
             owner: turn.owner.clone(),
             told_agent: turn.says_something().then(|| turn.tab_key()),
             execution: turn.tab_key(),
-            wakes_for_work: !turn.is_stall_nudge(),
+            wakes_for_work: !turn.is_stall_maintenance(),
         };
         self.executions_in_flight
             .entry(ticket.execution.clone())
@@ -262,7 +262,7 @@ impl DeliveryQueue {
             || self
                 .queued
                 .iter()
-                .any(|turn| !turn.is_stall_nudge() && turn.tab_key() == *key)
+                .any(|turn| !turn.is_stall_maintenance() && turn.tab_key() == *key)
             || self.settling.has_pending_wake(key)
     }
 

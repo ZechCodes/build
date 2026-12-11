@@ -37,6 +37,7 @@ pub(in crate::app) struct CompactionSend {
     choice_revision: u64,
     session: Arc<dyn AgentSession>,
     instructions: Option<String>,
+    maintenance: bool,
 }
 
 const BLOCKED_COMPACTION: &str = "Automatic compaction unavailable: ";
@@ -176,6 +177,7 @@ impl AppState {
     ) -> Option<CompactionSend> {
         let instructions = self.compaction_before(turn, spawned, prompt)?;
         let session = self.session_for_turn(turn)?;
+        let maintenance = instructions.is_none() && self.compaction_precedes_only_maintenance(turn);
         if instructions.is_some() {
             self.compactions.withdraw(&turn.owner, &turn.agent_id);
         }
@@ -191,7 +193,18 @@ impl AppState {
             choice_revision: turn.choice_revision,
             session,
             instructions,
+            maintenance,
         })
+    }
+
+    fn compaction_precedes_only_maintenance(&self, turn: &PendingAgentTurn) -> bool {
+        turn.is_stall_maintenance()
+            && (!turn.reads_unread_thread()
+                || self
+                    .freeze_legacy_delivery(&turn.owner, &turn.agent_id)
+                    .is_ok_and(|legacy| {
+                        turn.only_stall_maintenance(legacy.as_ref().map(|legacy| &legacy.payload))
+                    }))
     }
 
     /// What Build knows as `command` goes to the session: the sequence its
@@ -307,6 +320,14 @@ pub(in crate::app) fn send_compaction(
         if !app.compaction_generation_is_current(send) {
             return false;
         }
+        if send.maintenance {
+            app.begin_stall_nudge(
+                &send.owner,
+                &send.agent_id,
+                send.session.as_ref(),
+                Spawned::Warm,
+            );
+        }
         app.compaction_about_to_send(send, &command)
     };
     let compaction = Turn::with_choice(
@@ -321,6 +342,13 @@ pub(in crate::app) fn send_compaction(
     let mut app = timer.lock(state);
     if !app.compaction_generation_is_current(send) {
         return false;
+    }
+    if !send.maintenance {
+        app.record_work_after_stall_maintenance(
+            &send.owner,
+            &send.agent_id,
+            &crate::store::now_rfc3339(),
+        );
     }
     if send.session.terminal().is_some() && !send.session.observes_compaction_start() {
         app.record_agent_activity(

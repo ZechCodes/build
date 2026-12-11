@@ -22,6 +22,8 @@ struct Branch {
     working: bool,
     pending: bool,
     has_stalled_descendant: bool,
+    has_user_held_child: bool,
+    has_other_child: bool,
 }
 
 pub(super) fn decide<'a>(
@@ -52,7 +54,11 @@ pub(super) fn decide<'a>(
             .as_deref()
             .and_then(|id| branches.get_mut(id))
         {
-            parent.include_child(&branch, idle_secs.is_some() && !branch.pending);
+            parent.include_child(
+                &branch,
+                fact.assignee.as_ref(),
+                idle_secs.is_some() && !branch.pending,
+            );
             if parent.pending_children == 0 {
                 ready.push_back(fact.parent_id.as_deref().expect("parent in task tree"));
             }
@@ -72,7 +78,11 @@ fn initialize<'a>(
     let mut branches: HashMap<_, _> = facts
         .iter()
         .map(|fact| {
-            let agent = assignee_id(fact, coordinator).and_then(|id| agents.get(id));
+            // The coordinator works across the project. A global turn cannot
+            // establish progress on one of its tasks without a task action.
+            let agent = assignee_id(fact, coordinator)
+                .filter(|id| Some(*id) != coordinator)
+                .and_then(|id| agents.get(id));
             let branch = Branch {
                 working: agent.is_some_and(|agent| agent.working),
                 pending: agent.is_some_and(|agent| agent.active && !agent.working),
@@ -121,6 +131,7 @@ impl Branch {
         (!self.working
             && !fact.blocked
             && fact.assignee != Some(Assignee::User)
+            && (!self.has_user_held_child || self.has_other_child)
             && idle >= threshold
             && !self.acted_since_mark(fact))
         .then_some(idle)
@@ -133,8 +144,11 @@ impl Branch {
             .is_some_and(|marked| self.latest_ms > marked)
     }
 
-    fn include_child(&mut self, child: &Self, child_stalled: bool) {
+    fn include_child(&mut self, child: &Self, assignee: Option<&Assignee>, child_stalled: bool) {
         self.pending_children -= 1;
+        let user_held = assignee == Some(&Assignee::User);
+        self.has_user_held_child |= user_held;
+        self.has_other_child |= !user_held;
         self.working |= child.working;
         self.pending |= child.pending;
         self.latest_ms = self.latest_ms.max(child.latest_ms);

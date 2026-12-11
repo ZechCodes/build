@@ -3,8 +3,10 @@ use super::runtime::frame_locks::{gated_tab, GatedHarness};
 use super::tracker::{filed, tracked};
 use super::workspace_reclaim::{call, daily, now_ms};
 use super::*;
+use crate::harness::{AgentStatus, SessionStatusSnapshot};
 use crate::mcp::BridgeAction;
 use crate::tracker::Assignee;
+use tokio::sync::watch;
 
 const HOUR: i64 = 3_600_000;
 
@@ -32,6 +34,8 @@ fn stall_service_delivers_to_a_coordinator_holding_the_task_until_they_act() {
     );
     tab.session_instance =
         app.record_agent_session_start(&owner, &coordinator, &root, &choice, "test");
+    let (status, _) = watch::channel(SessionStatusSnapshot::new(AgentStatus::Waiting));
+    tab.session = Arc::new(ReportSession(status.clone()));
     app.session_registry.test_insert_tab(key.clone(), tab);
     app.delivery_queue
         .set_notice_settle_window_for_test(Duration::ZERO);
@@ -50,6 +54,7 @@ fn stall_service_delivers_to_a_coordinator_holding_the_task_until_they_act() {
         .unwrap()
         .last_delivered_at
         .is_some());
+    assert_running_report_excluded(&state, &coordinator, &status);
     assert!(detail(&state, &epic)["task"]["stalled"].is_string());
     let child_detail = detail(&state, &child);
     assert!(child_detail["task"]["stalled"].is_string());
@@ -67,6 +72,12 @@ fn stall_service_delivers_to_a_coordinator_holding_the_task_until_they_act() {
         detail(&state, &child)["task"]["stalled"],
         child_detail["task"]["stalled"]
     );
+    status.send_modify(|snapshot| {
+        snapshot.status = AgentStatus::Waiting;
+        snapshot.turn_open = Some(false);
+        snapshot.ended_turn_count += 1;
+        snapshot.working_since = None;
+    });
     AppState::sweep_task_stalls_at(&state, idle_at + 24 * HOUR);
     assert_eq!(seen_reports(&state, &owner, &coordinator).len(), 2);
 
@@ -94,6 +105,59 @@ fn stall_service_delivers_to_a_coordinator_holding_the_task_until_they_act() {
             entry["kind"] == "stall_cleared" && entry["actor"] == json!({"kind":"build"})
         }));
     }
+}
+
+fn assert_running_report_excluded(
+    state: &Arc<Mutex<AppState>>,
+    coordinator: &str,
+    status: &watch::Sender<SessionStatusSnapshot>,
+) {
+    let snapshot = status.borrow().clone();
+    assert_eq!(snapshot.status, AgentStatus::Working);
+    assert_eq!(snapshot.turn_open, Some(true));
+    let activity = state
+        .lock()
+        .unwrap()
+        .stall_agent_activity(&[coordinator.to_owned()].into());
+    let activity = &activity[coordinator];
+    assert!(!activity.working, "a live report turn counts as task work");
+    assert!(
+        !activity.active,
+        "a live report turn blocks a stalled-task sweep"
+    );
+}
+
+struct ReportSession(watch::Sender<SessionStatusSnapshot>);
+
+impl AgentSession for ReportSession {
+    fn send_turn(&self, _turn: &Turn) -> Result<(), HarnessError> {
+        self.0.send_modify(|snapshot| {
+            snapshot.status = AgentStatus::Working;
+            snapshot.turn_open = Some(true);
+            snapshot.working_since = Some(crate::store::now_rfc3339());
+        });
+        Ok(())
+    }
+
+    fn status(&self) -> AgentStatus {
+        self.0.borrow().status
+    }
+
+    fn status_changed(&self) -> Option<watch::Receiver<SessionStatusSnapshot>> {
+        Some(self.0.subscribe())
+    }
+
+    fn quiet_for(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn exited_within(&self, _: Duration) -> bool {
+        false
+    }
+
+    fn end(&self) {}
+
+    fn backdate_last_output(&self, _: Duration) {}
 }
 
 fn seed_task(app: &mut AppState, project: &str, title: &str, parent: Option<&str>) -> String {

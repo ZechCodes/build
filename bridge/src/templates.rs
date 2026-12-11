@@ -182,6 +182,7 @@ pub(crate) const MESSAGE_REVIEW_VERDICT_UNRECEIVED: &str =
 
 /// What an agent hears when Build restarted and brought its session back.
 pub(crate) const MESSAGE_RESTART: &str = template!("messages/restart.md");
+pub(crate) const RESTART_MESSAGE_PREFIX: &str = "Build restarted at ";
 
 /// The restart notice's sentence on the task rename (#190), with its leading space.
 pub(crate) const MESSAGE_RESTART_TASKS_RENAMED: &str =

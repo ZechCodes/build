@@ -300,8 +300,8 @@ impl SessionRegistry {
         }
     }
 
-    /// Remember which otherwise ordinary provider interval was started by the
-    /// stalled-task service. The caller fences this to the current session.
+    /// Remember which provider interval came from a stalled-task report or
+    /// restart notice. The caller fences this to the current session.
     pub(in crate::app) fn remember_stall_nudge(
         &mut self,
         owner: &str,

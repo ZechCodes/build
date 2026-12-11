@@ -257,14 +257,14 @@ describe("a message sent from this panel", () => {
     repository.dispose();
   });
 
-  it("exposes Retry after a second handoff failure and checks the original operation again", async () => {
+  it.each(["Retry", "a later send on the same opening"])("checks the original operation again via %s", async (trigger) => {
     const { createChatRepository } = await import("../src/core/chatRepository.js");
     const { postSubmission, settleProvisional, stageSubmission } = await import("../src/core/threadSend.js");
     let attempts = 0;
     const call = vi.fn(async (method, params) => {
       if (method === "thread.operation") throw Object.assign(new Error("unknown operation_id"), { error_code: "not_found" });
       if (++attempts <= 2) throw Object.assign(new Error("lost reply"), { uncertain: true, timedOut: true });
-      return { ...params, posted_sequence: 7, operation_status: "queued" };
+      return { ...params, posted_sequence: 4 + attempts, operation_status: "queued" };
     });
     const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
     const repository = createChatRepository({ scope, call });
@@ -275,12 +275,41 @@ describe("a message sent from this panel", () => {
     await postSubmission(controller, submission, (receipt) => settleProvisional(threadAddress, submission, receipt), staged);
     expect(await sentItems()).toMatchObject([{ data: { delivery_status: "uncertain", local_post: { retryable: true } } }]);
 
-    await controller.retryCachedPost(submission.operationId);
+    let later;
+    if (trigger === "Retry") {
+      await controller.retryCachedPost(submission.operationId);
+    } else {
+      later = controller.captureSubmission({ body: "next message" });
+      await postSubmission(controller, later, (receipt) => settleProvisional(threadAddress, later, receipt), stageSubmission(threadAddress, later));
+    }
 
-    expect(call.mock.calls.every(([, params]) => params.operation_id === submission.operationId)).toBe(true);
-    expect(attempts).toBe(3);
-    expect(await sentItems()).toMatchObject([{ data: { delivery_status: "queued", sequence: 7 } }]);
-    expect((await sentItems())[0].data).not.toHaveProperty("local_post");
+    const posts = call.mock.calls.filter(([method]) => method === "thread.post");
+    expect(posts.map(([, params]) => params.operation_id)).toEqual([
+      submission.operationId, submission.operationId, submission.operationId, ...(later ? [later.operationId] : []),
+    ]);
+    const items = await sentItems();
+    expect(items[0]).toMatchObject({ data: { delivery_status: "queued", sequence: 7 } });
+    expect(items[0].data).not.toHaveProperty("local_post");
+    repository.dispose();
+  });
+
+  it("checks an unindexed legacy stand-in when its controller opens after greeting", async () => {
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const address = { entityId: "run-3", agentId: "ag-1", conversationId: "ag-1" };
+    const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
+    await cache.writeCached(threadAddress, { items: [{ type: "message", data: {
+      role: "user", provisional: true, operation_id: "legacy", body: "older pending text", delivery_status: "queued",
+    } }] });
+    const call = vi.fn(async () => { throw Object.assign(new Error("unknown operation_id"), { error_code: "not_found" }); });
+    const repository = createChatRepository({ scope, call });
+    repository.configureCapabilities({ api_version: "3.24.0", capabilities: ["threads.postOperations"] });
+    await repository.resolveUncertainPosts();
+    expect(call).not.toHaveBeenCalled();
+
+    repository.controller(address);
+
+    await vi.waitFor(async () => expect(await sentItems()).toMatchObject([{ data: { legacy_post: "restore" } }]));
+    expect(call).toHaveBeenCalledExactlyOnceWith("thread.operation", expect.objectContaining({ operation_id: "legacy" }));
     repository.dispose();
   });
 

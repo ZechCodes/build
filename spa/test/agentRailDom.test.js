@@ -6255,8 +6255,9 @@ describe("sending to an agent that is already there", () => {
     bridge.call = vi.fn(async (method, params) => {
       if (method !== "thread.post") return answer(method, params);
       calls.push({ method, params });
+      const posted_sequence = 6 + callsTo("thread.post").length;
       await held;
-      return { posted_sequence: 7 };
+      return { posted_sequence };
     });
     return release;
   };
@@ -6351,6 +6352,51 @@ describe("sending to an agent that is already there", () => {
     await vi.waitFor(() => expect(callsTo("thread.post").map(({ params }) => params.body))
       .toEqual(["first on the wire", "edited on the wire"]));
     await vi.waitFor(() => expect(rows()).toHaveLength(0));
+  });
+
+  it.each([
+    ["an open editor and an empty draft", "", false],
+    ["an open editor and a newer draft", "a newer draft", false],
+    ["a stale Save and a newer draft", "a newer draft", true],
+  ])("keeps a losing inline edit with %s", async (_scenario, existingDraft, staleSave) => {
+    payload = branchRow({ agents: [agent({ state: "live" })] });
+    await mount();
+    const release = holdThreadPost();
+    await press("first on the wire");
+    await press("original message");
+    const editorOf = () => timeline().querySelector(".thread-post-editor");
+    await vi.waitFor(() => expect(editorOf()).not.toBeNull());
+    const editor = editorOf();
+    editor.querySelector("summary").click();
+    const input = editor.querySelector("textarea");
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    const typeEdit = () => {
+      input.value = "late revision";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    if (!staleSave) typeEdit();
+    composer().value = existingDraft;
+    composer().dispatchEvent(new Event("input", { bubbles: true }));
+
+    release();
+    await vi.waitFor(() => expect(callsTo("thread.post").map(({ params }) => params.body))
+      .toEqual(["first on the wire", "original message"]));
+    if (staleSave) {
+      await vi.waitFor(() => expect(editorOf()).toBeNull());
+      typeEdit();
+      await editor.querySelector("form").onsubmit(new Event("submit"));
+    }
+    await vi.waitFor(() => expect(timeline().textContent).toContain("Sent with the original text."));
+    const copy = () => timeline().querySelector('[data-thread-post-action="copy-edit"]');
+    if (existingDraft) {
+      expect(composer().value).toBe(existingDraft);
+      expect(copy().textContent).toBe("Copy to draft");
+      composer().value = "";
+      composer().dispatchEvent(new Event("input", { bubbles: true }));
+      copy().click();
+    }
+    await vi.waitFor(() => expect(composer().value).toBe("late revision"));
+    expect(copy()).toBeNull();
   });
 
   it("keeps the sent message standing through a read that does not carry it yet", async () => {

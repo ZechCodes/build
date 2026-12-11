@@ -153,6 +153,7 @@ import {
   wireThreadAttachments,
   wireThreadOptions,
   wireThreadPostActions,
+  displacedPostEdits,
   wireThreadComposer,
   threadItemKey,
   pressIsTheBrowsers,
@@ -3226,9 +3227,11 @@ function mountRailOnContext(host, context, swap) {
     const digests = digestsOf(thread);
     // The conversation an option reply is keyed under: the controller's, since
     // the record holds the window and not the name of the thread it is over.
-    const conversationId = controllerInFocus().identity.conversationId || null;
+    const controller = controllerInFocus();
+    const conversationId = controller.identity.conversationId;
     // The level reads the cached thread; it never changes what was cached.
     const held = threadItems(thread);
+    for (const edit of displacedPostEdits(body, held)) controller.preserveLostPostEdit(edit.operationId, edit.body);
     const newest = newestRowSequence(held);
     const activityChanged = newest !== newestRowSequence(paintedThreadItems);
     const shown = itemsAtDetailLevel(held, detailLevel());
@@ -3237,7 +3240,7 @@ function mountRailOnContext(host, context, swap) {
       runItemsOf: fetchedRunItems,
       runStateOf: (key, digestStarts) => runs.stateOf(key, digestStarts),
       previewItemsOf: (digests) => runs.previewItems(digests),
-      threadState: controllerInFocus().threadState,
+      threadState: controller.threadState,
       unreadFrom,
       place: conversationPlace(),
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
@@ -3583,12 +3586,27 @@ function mountRailOnContext(host, context, swap) {
 
   async function actOnQueuedPost(controller, { action, operationId, body }) {
     if (action === "retry") return controller.retryCachedPost(operationId);
+    if (action === "copy-edit") {
+      if (!controller.copyLostPostEditToDraft(operationId)) throw new Error("Clear the composer draft before copying the edit.");
+      repaintLostPostEdit(controller);
+      return true;
+    }
     const address = conversationRecordAddress(cacheScope, controller.identity);
     if (!address) return false;
     const result = action === "edit"
       ? await editPendingPost(address, operationId, body)
       : await deletePendingPost(address, operationId);
+    if (action === "edit" && !result.applied) {
+      controller.preserveLostPostEdit(operationId, body);
+      repaintLostPostEdit(controller);
+    }
     return result.applied;
+  }
+
+  function repaintLostPostEdit(controller) {
+    if (controllerInFocus() !== controller) return;
+    paintedChat = null;
+    paintChat();
   }
 
   /// Wire the pinned box. `panel` rather than the composer row itself, so a file

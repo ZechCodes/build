@@ -508,6 +508,7 @@ export function createThreadState({ ownerId = "" } = {}) {
   const sendingChoices = new Set();
   const openSentMessages = new Set();
   const openArrivals = new Set();
+  const lostPostEdits = new Map();
   let live = true;
 
   return Object.freeze({
@@ -571,6 +572,10 @@ export function createThreadState({ ownerId = "" } = {}) {
       if (open) openArrivals.add(key);
       else openArrivals.delete(key);
     },
+    lostPostEdit: (operationId) => lostPostEdits.get(operationId),
+    rememberLostPostEdit(operationId, body) {
+      if (live) lostPostEdits.set(operationId, body);
+    },
     choice: (key) => pendingChoices.get(key) || new Set(),
     choose(key, optionIds) {
       if (live) pendingChoices.set(key, new Set(optionIds));
@@ -598,6 +603,7 @@ export function createThreadState({ ownerId = "" } = {}) {
       sendingChoices.clear();
       openSentMessages.clear();
       openArrivals.clear();
+      lostPostEdits.clear();
     },
   });
 }
@@ -779,17 +785,28 @@ function postEditorHtml(message) {
   </details>`;
 }
 
-function localPostActionsHtml(message) {
-  if (!message.provisional || !message.operation_id) return "";
-  const actions = postButtonsHtml(message);
-  return actions ? `<div class="thread-post-actions" data-thread-local-post="${esc(message.operation_id)}">${actions}</div>` : "";
+function localPostActionsHtml(message, threadState) {
+  if (!message.operation_id) return "";
+  const lostEdit = threadState.lostPostEdit(message.operation_id);
+  const actions = message.provisional ? postButtonsHtml(message) : "";
+  const contents = actions + lostPostEditHtml(message, lostEdit);
+  return contents ? `<div class="thread-post-actions" data-thread-local-post="${esc(message.operation_id)}">${contents}</div>` : "";
 }
+
+function lostPostEditHtml(message, body) {
+  if (body === undefined) return "";
+  const note = message.sequence == null ? "Sending started with the original text." : "Sent with the original text.";
+  const copy = body ? '<button type="button" class="thread-post-action" data-thread-post-action="copy-edit">Copy to draft</button>' : "";
+  return `<span class="thread-post-note" role="status">${note}</span>${copy}`;
+}
+
+const editablePost = (message) => message.delivery_status === "sending" && message.local_post?.attempted === false;
 
 function postButtonsHtml(message) {
   if (message.legacy_post === "check") return '<button type="button" class="thread-post-action" data-thread-post-action="retry">Check delivery</button>';
   if (message.legacy_post === "restore") return '<button type="button" class="thread-post-action" data-thread-post-action="retry">Copy to draft</button>';
   if (!message.local_post) return "";
-  if (message.delivery_status === "sending" && message.local_post.attempted === false) {
+  if (editablePost(message)) {
     return `${postEditorHtml(message)}<button type="button" class="thread-post-action" data-thread-post-action="delete">Delete</button>`;
   }
   return message.local_post.retryable !== false && ["failed", "uncertain"].includes(message.delivery_status)
@@ -941,7 +958,7 @@ function messageCardHtml(message, agentLabel, context) {
       ${linksHtml(message.links)}
       ${optionsHtml(message, live, offer, threadState)}
       ${messageFooterHtml(message)}
-      ${isReaderMessage(message) ? localPostActionsHtml(message) : ""}
+      ${isReaderMessage(message) ? localPostActionsHtml(message, threadState) : ""}
     `;
 }
 
@@ -2529,6 +2546,19 @@ async function actOnLocalPost(button, perform, payload, onError) {
   } finally {
     button.disabled = false;
   }
+}
+
+/** Read dirty editors before a cache paint removes their controls. An edit
+ * already submitted is handled by its transaction result. */
+export function displacedPostEdits(root, items) {
+  const displaced = [];
+  for (const input of root.querySelectorAll(".thread-post-editor[open] textarea")) {
+    if (input.value === input.defaultValue || input.form.querySelector('[type="submit"]').disabled) continue;
+    const { threadLocalPost: operationId } = input.closest("[data-thread-local-post]").dataset;
+    const message = items.find((item) => item.data?.operation_id === operationId)?.data;
+    if (message && !editablePost(message)) displaced.push({ operationId, body: input.value });
+  }
+  return displaced;
 }
 
 function wireLocalPostEditor(editor, operationId, perform, onError) {

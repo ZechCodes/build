@@ -56,6 +56,11 @@ describe("the first message projected while an agent is created", () => {
     const { projected } = await creation({ receipt: { posted_sequence: 7 } });
     expect(projected[0].data.delivery_status).toBe("queued");
   });
+
+  it("shows Sent from a delivered receipt before the canonical message arrives", async () => {
+    const { projected } = await creation({ receipt: { posted_sequence: 7, operation_status: "delivered" } });
+    expect(projected[0].data.delivery_status).toBe("sent");
+  });
 });
 
 describe("durable thread acknowledgement", () => {

@@ -23,12 +23,13 @@ import {
 import { MUTATION_THREAD_PAGE } from "./thread.js";
 import { isTransientTransportError } from "./transientRead.js";
 
-/** A post receipt establishes bridge acceptance. The canonical cached
- *  message carries the separate Sent or Seen evidence from its provider. */
+/** The bridge can confirm acceptance or delivery in the receipt. The
+ * canonical cached message continues tracking later delivery evidence. */
 const provisionalDeliveryStatus = (posted) => {
   const status = posted.operation_status || posted.status;
   if (status === "uncertain") return "uncertain";
   if (posted.operation_error) return "failed";
+  if (status === "delivered") return "sent";
   return "queued";
 };
 
@@ -181,6 +182,8 @@ export async function deliverPreparedPost(controller, submission, settle) {
 /** A post and any same-ID recovery own the thread until the bridge accepts it
  * or the cached row carries a failure the user can act on. */
 export function postSubmission(controller, submission, settle, { persisted, claim = () => submission } = {}) {
+  // Resume a stranded predecessor even if another send is the first sign
+  // that this opening can carry requests again.
   void controller.resumeCachedPosts(submission.operationId, persisted).catch(() => {});
   return controller.sendInOrder(submission, async () => {
     const ready = await claim();

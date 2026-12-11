@@ -642,6 +642,19 @@ class ChatController {
     })) });
   }
 
+  preserveLostPostEdit(operationId, body) {
+    this.#threadState.rememberLostPostEdit(operationId, body);
+    this.copyLostPostEditToDraft(operationId);
+  }
+
+  copyLostPostEditToDraft(operationId) {
+    const body = this.#threadState.lostPostEdit(operationId);
+    if (!body || !this.#draftReady || this.#draft.body || this.#draft.attachments.length || this.#draft.secrets.length) return false;
+    this.writeDraft({ body });
+    this.#threadState.rememberLostPostEdit(operationId, "");
+    return true;
+  }
+
   retainLocalRetry(submission, error, retry, status = "uncertain") {
     this.#repository.assertSubmissionActive(submission);
     this.#operations.set(submission.operationId, {
@@ -1358,6 +1371,8 @@ export function createChatRepository({
       }
       const controller = new ChatController(repository, identity);
       controllers.set(key, controller);
+      // Legacy stand-ins have no device index entry and can first surface
+      // when their conversation is opened after greeting.
       void controller.resumeCachedPosts().catch(() => {});
       return controller;
     },

@@ -5532,8 +5532,10 @@ text for transport and arbitrates concurrent edits or deletion. After a lost
 reply the sender checks `thread.operation` and may retry the same operation ID
 when the bridge reports it missing. A post that cannot be settled shows an
 actionable delivery state. The local stand-in reads Sending before acceptance,
-Queued after the bridge accepts it, and gives way to the bridge's recorded
-Sent or Seen status. Older stand-ins without a complete saved intent can be
+Queued after the bridge accepts it, and Sent when a receipt or canonical row
+reports delivery. If transport claims a message while its editor is open, the
+rail preserves the edit in the composer draft or offers it for copying beside
+the original. Older stand-ins without a complete saved intent can be
 checked against the bridge but cannot be replayed automatically.
 
 Secret attachments follow the same cache rule without sharing the file path.

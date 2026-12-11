@@ -79,6 +79,7 @@ globalThis.IDBKeyRange = IDBKeyRange;
 const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const shellCss = readFileSync(resolve("src/styles/shell.css"), "utf8");
+const sharedCss = readFileSync(resolve("src/styles.css"), "utf8");
 
 const refreshFeed = vi.fn(async () => []);
 // A Set, matching the real module (core/taskFeed.js) — more than one
@@ -724,15 +725,20 @@ describe("the conversation panel's pin", () => {
   });
 
   it("keeps the attachment drop target over the full glass composer", () => {
-    expect(shellCss).toMatch(/\.rail-composer \.composer > :not\(\.composer-dropmask\) \{ position:relative; z-index:1; \}/);
-    expect(shellCss).toMatch(/\.rail-composer \.composer > \.composer-dropmask \{ position:absolute; inset:0; z-index:2; \}/);
+    expect(sharedCss).toMatch(/\.composer-glass > :not\(\.composer-dropmask\) \{ position:relative; z-index:1; \}/);
+    expect(sharedCss).toMatch(/\.composer-glass > \.composer-dropmask \{ position:absolute; inset:0; z-index:2; \}/);
   });
 
   it("shares the clearer glass values across the header, composer, and activity viewer", () => {
     expect(shellCss).toMatch(/--chat-glass-opacity:72%;/);
     expect(shellCss).toMatch(/--chat-glass-blur:6px;/);
-    expect(shellCss.match(/color-mix\(in srgb, var\(--panel\) var\(--chat-glass-opacity\), transparent\)/g)).toHaveLength(3);
-    expect(shellCss.match(/backdrop-filter:blur\(var\(--chat-glass-blur\)\)/g)).toHaveLength(6);
+    const glassTint = /color-mix\(in srgb, var\(--panel\) var\(--chat-glass-opacity\), transparent\)/g;
+    const glassBlur = /backdrop-filter:blur\(var\(--chat-glass-blur\)\)/g;
+    expect(shellCss.match(glassTint)).toHaveLength(2);
+    expect(shellCss.match(glassBlur)).toHaveLength(4);
+    const composerSurface = sharedCss.match(/\.composer-glass::before \{[^}]*\}/)?.[0];
+    expect(composerSurface?.match(glassTint)).toHaveLength(1);
+    expect(composerSurface?.match(glassBlur)).toHaveLength(2);
   });
 
   it("says what pressing it does, in the inbox's words", async () => {

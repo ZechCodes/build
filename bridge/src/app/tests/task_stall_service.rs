@@ -15,24 +15,24 @@ fn stall_service_delivers_to_a_coordinator_holding_the_task_until_they_act() {
     let (owner, coordinator) = project_agent(&mut app, &project);
     let root = AppState::canonical_root(&app.runs[&owner].worktree.path);
     let key = TabKey::agent(&root, &coordinator);
-    let provider = app.runs[&owner]
+    let choice = app.runs[&owner]
         .agents
         .by_id(&coordinator)
         .unwrap()
         .choice
-        .provider;
-    app.session_registry.test_insert_tab(
-        key.clone(),
-        gated_tab(
-            &root,
-            TabRole::Agent {
-                owner: owner.clone(),
-                agent_id: coordinator.clone(),
-                provider,
-            },
-            GatedHarness::new(),
-        ),
+        .clone();
+    let mut tab = gated_tab(
+        &root,
+        TabRole::Agent {
+            owner: owner.clone(),
+            agent_id: coordinator.clone(),
+            provider: choice.provider,
+        },
+        GatedHarness::new(),
     );
+    tab.session_instance =
+        app.record_agent_session_start(&owner, &coordinator, &root, &choice, "test");
+    app.session_registry.test_insert_tab(key.clone(), tab);
     app.delivery_queue
         .set_notice_settle_window_for_test(Duration::ZERO);
     app.reclaim_policy = daily();

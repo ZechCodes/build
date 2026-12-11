@@ -2893,13 +2893,13 @@ fn agent_turn_open_is_optional_on_the_digest() {
 fn secret_management_is_advertised_in_its_feature_minor() {
     let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
     assert_eq!(API_VERSION, "3.50.0");
-    assert_eq!(greeting["secret_management"]["since"], API_VERSION);
+    assert_eq!(greeting["secret_management"]["since"], "3.49.0");
     assert_eq!(
         greeting["secret_management"]["capabilities"],
         serde_json::json!(["secrets.management"])
     );
 
-    let predecessor = read_json(&fixtures_root().join("verbs-3.48.json"));
+    let predecessor = read_json(&fixtures_root().join("history/verbs-3.48.json"));
     assert_eq!(predecessor["api_version"], "3.48.0");
     let older = predecessor["capabilities"].as_array().unwrap();
     for name in ["secrets.edit", "secrets.inventory"] {

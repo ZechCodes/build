@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createBridgeEpoch } from "../src/core/bridgeEpoch.js";
 import epochGreeting from "../../fixtures/api/v1/writes/epoch-greeting.json";
 import secretsGreeting from "../../fixtures/api/v1/session.hello.json";
-import previousWire from "../../fixtures/api/verbs-3.48.json";
+import previousWire from "../../fixtures/api/history/verbs-3.48.json";
 
 vi.mock("../src/api.js", () => ({
   fetchGatewayToken: async () => "tok",

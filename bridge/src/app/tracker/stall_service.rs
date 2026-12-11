@@ -21,7 +21,10 @@ impl Drop for TaskStallService {
 }
 
 impl AppState {
-    pub async fn spawn_task_stall_service(state: Arc<Mutex<Self>>) -> Option<TaskStallService> {
+    pub async fn spawn_task_stall_service(
+        state: Arc<Mutex<Self>>,
+        startup_resume: tokio::task::JoinHandle<()>,
+    ) -> Option<TaskStallService> {
         let weak = Arc::downgrade(&state);
         let (store, wake) = off_the_workers(move || {
             let app = state.lock().unwrap();
@@ -30,6 +33,9 @@ impl AppState {
         .await;
         let store = store?;
         Some(TaskStallService(tokio::spawn(async move {
+            // The saved restart roster owns pending wakes until startup
+            // queues them. Afterward the ordinary delivery queue owns them.
+            let _ = startup_resume.await;
             loop {
                 let Some(state) = weak.upgrade() else {
                     return;

@@ -302,7 +302,7 @@ def test_origin_canonicalizes_without_fetching():
 
 
 @pytest.mark.asyncio
-async def test_logout_endpoint_change_and_membership_revoke_invalidate_tokens(db):
+async def test_browser_logout_invalidates_issued_token_and_family(db):
     user, device, key = await registered(db)
     challenge = await auth.create_discovery(
         db, user, "browser:s", ORIGIN, ISSUER, utc_now()
@@ -595,6 +595,74 @@ async def mint_for_client(db, user, device, key, binding):
     return await auth.complete_discovery(
         db, user, binding, pending["challenge_id"], proof, ISSUER, utc_now()
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authority_change", ["account-suspension", "membership-revoke"])
+async def test_issued_token_and_family_refused_after_authority_change(db, authority_change):
+    from skrift.db.models.user import User
+    from sqlalchemy import select
+
+    from buildapp.models import Invite
+
+    user, device, key = await registered(db)
+    binding = "browser:session-one"
+    minted = await mint_for_client(db, user, device, key, binding)
+    token = minted["access_token"]
+
+    async def introspect(now):
+        assertion = signed(key, device, "introspection", token_hash=auth.hash_token(token))
+        return await auth.introspect(db, token, assertion, ISSUER, now)
+
+    assert (await introspect(utc_now()))["active"] is True
+
+    if authority_change == "account-suspension":
+        (await db.get(User, user)).is_active = False
+    else:
+        invite = await db.scalar(select(Invite).where(Invite.redeemed_by == user))
+        invite.revoked_at = utc_now()
+    await db.commit()
+
+    now = utc_now()
+    assert now.timestamp() < minted["expires_at"]
+    with pytest.raises(NotAuthorizedException):
+        await introspect(now)
+    with pytest.raises(NotAuthorizedException):
+        await auth.renew(
+            db, user, binding, device.id, minted["family_id"], "epoch-one", ISSUER, now
+        )
+
+
+@pytest.mark.asyncio
+async def test_discovery_completion_refuses_a_different_live_browser_binding(db):
+    user, device, key = await registered(db)
+    binding = "browser:session-one"
+    pending = await auth.create_discovery(db, user, binding, ORIGIN, ISSUER, utc_now())
+    proof = signed(
+        key,
+        device,
+        "discovery",
+        challenge_id=pending["challenge_id"],
+        nonce=pending["nonce"],
+        origin=ORIGIN,
+        endpoint_epoch="epoch-one",
+        issuer=ISSUER,
+    )
+
+    with pytest.raises(NotAuthorizedException):
+        await auth.complete_discovery(
+            db,
+            user,
+            "browser:another-session",
+            pending["challenge_id"],
+            proof,
+            ISSUER,
+            utc_now(),
+        )
+    minted = await auth.complete_discovery(
+        db, user, binding, pending["challenge_id"], proof, ISSUER, utc_now()
+    )
+    assert minted["account_id"] == str(user)
 
 
 @pytest.mark.asyncio

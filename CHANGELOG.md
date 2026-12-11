@@ -16,7 +16,7 @@ protocol versions; see
   connection disclosure acknowledgement in desktop settings.
 - Support copying terminal selections and pasting from the system clipboard.
 
-## Desktop [0.1.4] - Unreleased
+## Desktop [0.1.4] - 2026-10-19
 
 ### Fixed
 
@@ -32,7 +32,7 @@ protocol versions; see
 - On macOS, place native window buttons inline with the app header, keeping
   inbox controls clear of them while pinning and unpinning the inbox.
 
-## Desktop [0.1.3] - Unreleased
+## Desktop [0.1.3] - 2026-10-13
 
 ### Fixed
 
@@ -53,6 +53,9 @@ Wire 3.49.0.
 
 - Place work under a parent task, move optional work to Later, and see
   sub-task and dependency progress on the board (wire 3.43.0–3.44.0).
+- Run a one-time boot triage that moves eligible parentless backlog tasks
+  filed by agents into Later. Work in progress, in review, or with open
+  sub-tasks stays on the board (#1232).
 - Attach Project secrets to task bodies and comments. Device users can stage,
   attach, inspect and revoke them from the task UI. Agents can stage values
   from stdin through their private runtime socket and attach them by reference

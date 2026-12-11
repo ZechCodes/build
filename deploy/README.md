@@ -19,6 +19,7 @@ Publish the bridge pilot release **before step 1**, while the reviewed commit
 is still outside `origin/main`. The release workflow uses the usual
 `bridge-vX.Y.Z` tag and classifies it by commit ancestry. Wait for the
 prerelease to publish before fast-forwarding `main`.
+If notarization times out, [resume it on the same tag](#resuming-macos-notarization) before fast-forwarding `main`, since the resumed run checks ancestry again.
 
 ```bash
 set +x
@@ -46,7 +47,8 @@ gh release view "$BRIDGE_TAG" -R "$RELEASES_REPO" --json tagName,isDraft,isPrere
 
 Expect the release run for `BRIDGE_TAG` to succeed, the flag check to print
 `true` (published with `isDraft: false` and `isPrerelease: true`), and the latest
-tag check to exit 0. Keep this `PROD_SHA` for step 1.
+tag check to exit 0. Keep this `PROD_SHA` for step 1 and record `BRIDGE_TAG`
+in the rollout notes for step 5.
 
 1. Capture rollback revisions, fast-forward `main`, and watch production CI.
 
@@ -149,24 +151,11 @@ tag check to exit 0. Keep this `PROD_SHA` for step 1.
    Expect a verified release signature and `active` from systemd. With stdout
    redirected, the installer also prints `installed build-bridge <path>`.
    Confirm the running version in Device Settings after reconnecting and record
-   that time as the start of the 48-hour hold. Start a fresh agent session for
-   task-secret staging. Use [desktop 0.1.5 or later](#releasing-and-installing-the-desktop-app)
-   for the native HTTPS and WSS pilot.
-
-   Continue to step 4 during the hold. After 48 hours and successful pilot
-   verification, edit the existing release in the public releases repo from the
-   operator shell. GitHub applies the new flags to the existing signed assets.
-
-   ```bash
-   gh release edit "$BRIDGE_TAG" -R "$RELEASES_REPO" --prerelease=false --latest
-   gh release view "$BRIDGE_TAG" -R "$RELEASES_REPO" --json tagName,isDraft,isPrerelease |
-     jq -e --arg tag "$BRIDGE_TAG" '.tagName == $tag and .isDraft == false and .isPrerelease == false'
-   gh api "repos/$RELEASES_REPO/releases/latest" --jq .tag_name
-   ```
-
-   Expect `true` from the flag check and `BRIDGE_TAG` from the latest endpoint.
-   Those flags make the same build available to Device Settings and unpinned
-   installs.
+   that time as the start of the 48-hour hold. Validate the pilot from a browser
+   on production and start a fresh agent session for task-secret staging.
+   For a desktop check during the hold, build locally from `PROD_SHA` with
+   `node scripts/build-desktop.mjs` at the repository root. See
+   [Build Desktop packaging](../desktop/README.md#package).
 
 4. Use a checkout at `PROD_SHA` for the account change. Compare the lookup's
    `active: true` and `user_id` with the approved production identity. Enter
@@ -195,6 +184,42 @@ tag check to exit 0. Keep this `PROD_SHA` for step 1.
    personal origin gets a `b-….builduser.net` endpoint and `hosted-ready`.
    Check the wildcard certificate, authenticated REST/SSE/WSS and free-account
    WebRTC. Keep account identifiers out of rollout notes.
+
+5. After step 4, a successful pilot and the full 48-hour hold, promote the
+   existing bridge release from a fresh shell at the root of the pilot's source
+   checkout. Promotion replaces the install section using the same renderer as
+   the release workflow and keeps the existing signed assets.
+
+   ```bash
+   (
+     set -euo pipefail
+     git fetch origin
+     read -rp 'Source tag recorded for the pilot: ' PILOT_TAG
+     [[ "$PILOT_TAG" =~ ^bridge-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+     git fetch origin "refs/tags/$PILOT_TAG:refs/tags/$PILOT_TAG"
+     PROD_SHA=$(git rev-parse --verify "refs/tags/$PILOT_TAG^{commit}")
+     BRIDGE_VERSION=$(git show "$PROD_SHA:bridge/Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p')
+     BRIDGE_TAG=bridge-v$BRIDGE_VERSION
+     [[ "$BRIDGE_TAG" == "$PILOT_TAG" ]]
+     RELEASES_REPO=ZechCodes/build-releases
+     git merge-base --is-ancestor "$PROD_SHA" origin/main
+
+     NOTES_FILE=$(mktemp)
+     trap 'rm -f "$NOTES_FILE"' EXIT
+     gh release view "$BRIDGE_TAG" -R "$RELEASES_REPO" --json body --jq .body |
+       python3 scripts/bridge-release-install-notes.py promote > "$NOTES_FILE"
+     gh release edit "$BRIDGE_TAG" -R "$RELEASES_REPO" \
+       --prerelease=false --latest --notes-file "$NOTES_FILE"
+     gh release view "$BRIDGE_TAG" -R "$RELEASES_REPO" --json tagName,isDraft,isPrerelease |
+       jq -e --arg tag "$BRIDGE_TAG" '.tagName == $tag and .isDraft == false and .isPrerelease == false'
+     [[ "$(gh api "repos/$RELEASES_REPO/releases/latest" --jq .tag_name)" == "$BRIDGE_TAG" ]]
+   )
+   ```
+
+   Expect `true` from the flag check and exit 0 from the latest-tag assertion.
+   Device Settings and unpinned installs now pick up the same build.
+
+If the pilot fails during the hold, skip step 5 so the prerelease stays off latest. Follow the [installation boundary](bridge-updates.md#installation-boundary) if the pilot device needs a downgrade.
 
 To roll back, start a fresh private Bash shell in the checkout used for the
 promotion. Use the approved production UUID and the old account type and
@@ -639,6 +664,25 @@ provided by your distribution (GTK, NSS, X11/Wayland, and audio libraries).
 Run the installer again to update. Publishing a release and deploying the
 website image are separate operations: both must complete before the new
 desktop one-liner works on the production site.
+
+### Publishing desktop 0.1.5
+
+Publish desktop 0.1.5 separately from the hosted-tunnel pilot and only on Zech's
+explicit go. Tagging `desktop-v0.1.5` triggers the workflow and moves
+`desktop-latest` for every user as soon as that release publishes. There is no hold.
+
+From the source repository, set `DESKTOP_SHA` to the approved desktop release
+commit and run:
+
+```bash
+(
+  set -euo pipefail
+  git fetch origin
+  git show "$DESKTOP_SHA:desktop/package.json" | jq -e '.version == "0.1.5"'
+  git tag desktop-v0.1.5 "$DESKTOP_SHA"
+  git push origin refs/tags/desktop-v0.1.5
+)
+```
 
 ## Known-stale harnesses
 

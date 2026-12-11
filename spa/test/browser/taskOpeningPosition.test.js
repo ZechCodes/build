@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import reviewFixture from "../../../fixtures/api/v1/tasks.review.get.json";
 import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
-import { mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const shell = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const projectHash = "#/device/task-opening-device/project/task-opening-project";
@@ -250,6 +250,10 @@ it.each([
     const first = await page.evaluate(() => window.__firstTaskFrame);
     expectLanding(first, unread);
     expect(await page.evaluate(() => window.__layoutModules.contexts.liveContexts().length)).toBe(0);
+    if (route === "inbox" && unread) {
+      await page.getByRole("button", { name: /^Jump to unread/ }).waitFor();
+      await captureLayout(page, "task-unread-desktop.png");
+    }
 
     await growImage(page, basePath, unread);
     expectLanding(await position(page), unread);
@@ -540,6 +544,7 @@ it("lands at comment 11 and only advances through comments shown above the float
       }, firstRead);
       expect(Number(pill.match(/\d+/)[0])).toBe(belowCount);
       expect(belowCount).toBeGreaterThan(0);
+      await captureLayout(page, "task-unread-phone.png");
       if (process.env.BUILD_TASK_OPENING_RECORDINGS) await page.waitForTimeout(1_200);
       await page.locator(".task-unread-line").evaluate((node) => { window.__originalDivider = node; });
       await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop += 420; });

@@ -57,25 +57,26 @@ stays on skriftapp and never reaches a browser or a bridge.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.
 - For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.
-- Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. This option is planned.
+- Hosted HTTPS passes through Cloudflare. Cloudflare can read your code,
+  prompts and terminal traffic on this connection.
 
 A device connected by personal URL uses its verified HTTPS endpoint.
 Application calls use REST and changes arrive over SSE. When terminal WSS is
 available, the same endpoint carries terminal traffic on a separate socket.
 Electron main makes native HTTPS and WSS connections for the hosted SPA.
 
-In the [hosted tunnels plan](<planning/v2/Account Types and Hosted Tunnels Plan.md>),
 Cloudflare terminates public TLS and forwards REST, SSE and WSS through the
-connector to the bridge's local ingress. Both HTTPS paths use the bridge HTTP
-API. Hosted bridge names share the tunnel-only `builduser.net` zone and its
+[hosted connector](bridge/src/http/hosted/session.rs) to the bridge's local
+ingress. Both HTTPS paths use the bridge HTTP API. Hosted bridge names share
+the tunnel-only `builduser.net` zone and its
 `*.builduser.net` edge certificate. Prod uses `b-<32 lowercase hex digits>`
 and dev uses `bd-<32 lowercase hex digits>`. The app, issuer and relay use
 `getbuild.ing`. The provisioner scopes tunnel names and DNS
 ownership by zone and prefix. The issuer validates the exact assigned origin,
 and the bridge accepts only those two prefixes in an assigned hostname.
-See [Connection state machine](#connection-state-machine) for the planned
-selection policy and [Terminal WebSockets](#terminal-websockets) for the
-terminal route.
+See [Connection state machine](#connection-state-machine) for selection policy,
+[REST and Application SSE](#rest-and-application-sse) for the HTTP lifecycle
+and [Terminal WebSockets](#terminal-websockets) for the terminal route.
 
 ---
 
@@ -277,8 +278,9 @@ without a pinned commit. Worker source-location holds remain independent.
 
 **Frames.** A request is `{id, method, params}`, with optional typed `write`
 metadata (`operation_id`, optional `after`) for journaled commands; a reply is
-`{id, ok: true, result}` or `{id, ok: false, error, error_code, retryable, details}`.
-A push is a frame with a `type` that answers no pending request. The SPA's
+`{id, ok: true, result}` or
+`{id, ok: false, error, error_code, retryable, details}`. A push is a frame
+with a `type` that answers no pending request. The SPA's
 `spa/src/core/sessionRpc.js` first matches `id` against its pending calls
 (replies and admission receipts), and treats a frame with a `type` that
 matches none as a push. Contract fixtures for
@@ -405,15 +407,15 @@ Session expiry/revocation retires the exact opening; the daemon's coalesced
 cleanup pass releases dead producer resources without per-close task spawning.
 
 The HTTP adapter reserves buffers from two pools in `bridge/src/http/limits.rs`.
-RPCs reserve their full request and response maxima before execution from the 288 MiB
-`TOTAL_BUFFER_BYTES` budget. Each authenticated credential family and each opening
-is capped at 144 MiB: sixteen default 1 MiB-in/8 MiB-out calls, leaving half the
-pool for other clients. The higher worst-case allowance guarantees reply capacity
-after execution, including mutations. Desktop mirrors these limits. Each SSE stream reserves its 1 MiB queue
-(`MAX_QUEUED_BYTES`) from the separate 32 MiB `STREAM_BUFFER_BYTES` pool, so at
-most thirty-two streams are open at once. Queued adapter bytes are therefore
-bounded by 288 MiB of RPC plus 32 MiB of stream buffers, before parse and encode
-copies. One credential family holds at most eight live streams
+RPCs reserve their full request and response maxima before execution from the
+288 MiB `TOTAL_BUFFER_BYTES` budget. Each authenticated credential family and
+each opening is capped at 144 MiB, enough for sixteen default 1 MiB-in/8 MiB-out
+calls. The reservation holds reply capacity through execution and socket flush,
+including for mutations. Desktop mirrors these limits. Each SSE stream
+reserves its 1 MiB queue (`MAX_QUEUED_BYTES`) from the separate 32 MiB
+`STREAM_BUFFER_BYTES` pool, allowing 32 streams at once. The 288 MiB of RPC
+and 32 MiB of stream buffers bound reserved wire bytes before parse and
+encode copies. One credential family holds at most eight live streams
 (`MAX_FAMILY_STREAMS`), so no family can fill more than a quarter of the pool. The
 stream reservation, and the family's count, are held until the stream's body
 drops: a replaced stream whose socket write is stalled keeps counting against
@@ -956,16 +958,51 @@ runtime that starts them.
   `BRIDGE_ICE_POLICY`, `BRIDGE_ICE_RELAY_MIN_WAIT_MS` and `BRIDGE_ICE_INTERFACES`.
   Large messages are split and reassembled by `bridge/src/rtc/chunk.rs`.
 
+### REST and Application SSE
+
+`bridge/src/http/runtime.rs` mounts the account-authenticated bridge service
+on both HTTPS paths. Signed registration and discovery at the approving
+issuer bind a paired device to the exact endpoint. The client sends an opaque
+device bearer over HTTPS. The bridge verifies it with its approving issuer
+and uses the verified family and endpoint epochs to fence admission and
+output (`http/discovery.rs`, `http/auth.rs` under `bridge/src/`).
+
+`POST /v1/sessions` negotiates the wire version and returns an Opening,
+greeting and mounted operation IDs. `PATCH /v1/sessions/{session_id}`
+forces fresh verification of the bearer for the same binding, extends the
+live Opening when authorized and leaves its generation in place. An expired
+Opening stays ended. `DELETE` retires it. Explicit REST resources use
+`X-Build-Session` and the shared reply frame, including for journaled writes.
+The catalogue and generated resource contract live under
+[`http/routes/`](bridge/src/http/routes/README.md).
+
+`POST /v1/subscriptions` issues one Application handle for that Opening.
+The client uses `X-Build-Subscription` to replace the last-issued handle or
+to bind a resource request to the current stream. The one-use events GET
+first sends `event: hello` with `durable: false`, then wraps shared pushes
+in `event: event` with their original JSON `type`. The heartbeat is the
+comment `: keepalive` followed by two line feeds every 15 s. There are no
+durable event IDs. `Last-Event-ID` returns `400 cursor_unsupported`, and
+reconnection refreshes current state with the client sync and epoch fences.
+`http/sse_stream.rs` and `http/listener.rs` recheck local authority every
+25 ms while idle or waiting for output. A stalled write is cut at 10 s.
+
+HEAD returns an empty 405 with `Allow: GET` before Opening lookup. A
+second GET on a consumed handle returns 409 while the original stream
+can still deliver events. See the
+[lifecycle contract](planning/v2/bridge-http-905/PROPOSAL.md) and
+[#977 acceptance evidence](scripts/bridge-http-qualification/CROSS_TRANSPORT.md).
+
 ### HTTP ingress admission
 
 The HTTP verifier caches bearer digests and short-lived hosted evidence. It
 reserves 16 of 64 waiter and lookup-job slots and three of eight concurrent
 issuer lookups for established credentials and live-Opening renewals. A
 previously verified digest can qualify while its exact verified binding has a
-live Opening. Expired evidence triggers fresh issuer verification. An Opening
-can have two renewal attempts in flight, including issuer work that outlives
-its request. Renewal requires fresh issuer evidence, read scope and the exact
-Opening binding before it extends authority.
+live Opening. Expired evidence still requires fresh issuer verification.
+An Opening can have two renewal attempts in flight, including issuer work
+that outlives its request. Renewal requires fresh issuer evidence, read scope
+and the exact Opening binding before it extends authority.
 
 Personal listeners use the accepted socket peer. The dedicated hosted loopback
 listener uses a single valid `CF-Connecting-IP` from the connector and falls
@@ -984,17 +1021,19 @@ slot per wide prefix and tracks narrower shares inside that slot.
 Discovery charges the request budget before reading the bounded body and the
 signing budget after schema and replay checks. The 128 signing slots can spend
 at most 512 attempts within a minute. The device cap is 600 attempts per minute.
-A fresh wide prefix needs an available slot. Admitted requests inside a wide
-prefix occupies one slot.
+A fresh wide prefix needs an available slot. Each active wide prefix occupies
+one slot regardless of its narrower shares.
 
 The configured CORS allowlist uses canonical HTTPS origins. Browser requests
 must match the serialized origin exactly. Personal endpoint policy stores the
 canonical list. A legacy record containing aliases can register a new endpoint
 epoch on its first startup with this policy.
 
-The SSE events route permits GET to bind its one-use handle. HEAD returns 405
-with `Allow: GET` before opening lookup. A second GET on the consumed handle
-returns 409 and the original stream can still deliver events.
+See the [verifier admission](bridge/src/http/auth/admission.rs),
+[renewal handler](bridge/src/http/runtime/renewal.rs),
+[client attribution](bridge/src/http/listener/client_source.rs),
+[discovery limits](bridge/src/http/discovery_limits.rs) and
+[CORS policy](bridge/src/http/policy.rs).
 
 ### Terminal WebSockets
 
@@ -1022,8 +1061,8 @@ Origin. The upgrade checks Origin before handshake syntax and redemption, and
 requires the same Origin that minted the ticket. The client offers
 `build.term.v1` and `ticket.<token>` as subprotocols. The server selects only
 `build.term.v1`. The ticket authenticates the upgrade. On personal HTTPS,
-TLS protects the connection to the configured TLS endpoint. On planned hosted
-HTTPS, Cloudflare terminates TLS and can read the upgrade ticket and terminal
+TLS protects the connection to the configured TLS endpoint. On hosted HTTPS,
+Cloudflare terminates TLS and can read the upgrade ticket and terminal
 traffic. The browser uses a different hostname from the hosted app even when
 the ports differ, keeping the app cookie out of the handshake. The hosted CSP
 allows exact HTTPS and WSS authorities for eligible endpoints and the live
@@ -1477,9 +1516,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   field is still ignored, and its unknown kind refused.
 - `PROTOCOL_VERSION` in `bridge/src/transport.rs` is a different number: the
   version of the WebRTC E2EE envelope.
-- Planned hosted HTTPS uses a signed bridge claim capability independent of
-  the application wire version. The issuer uses it to determine whether the
-  device can claim a hosted address before an application session opens.
+- Hosted HTTPS uses a signed bridge claim capability independent of the
+  application wire version (`bridge/src/http/hosted/claim.rs`). The issuer
+  uses it to determine whether the device can claim a hosted address before
+  an application session opens.
 
 ### Sealed push content
 
@@ -1519,7 +1559,7 @@ and its controls are
   other chat opening (including switches, reloads and background resumes).
 - The browser registers the notification public key over an authenticated
   bridge connection. A TLS terminator can see the registered public key,
-  including Cloudflare on planned hosted HTTPS. The non-extractable private
+  including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
 
 ### Stores and persistence
@@ -6521,8 +6561,9 @@ mints a separate E2EE session through the device's rendezvous
 `spa/src/core/httpDeviceConnection.js` and an HTTP Opening with REST and SSE.
 Terminal ownership for HTTPS devices is negotiated separately below.
 
-The [hosted tunnels plan](<planning/v2/Account Types and Hosted Tunnels Plan.md#account-policy-and-rtc-eligibility>)
-defines the policy for selecting a new connection.
+`spa/src/core/deviceTransportSelection.js` uses issuer policy to select a
+new connection. See the
+[hosted tunnel policy](<planning/v2/Account Types and Hosted Tunnels Plan.md#account-policy-and-rtc-eligibility>).
 
 | Policy at the issuer | Client behavior for a new connection |
 | --- | --- |

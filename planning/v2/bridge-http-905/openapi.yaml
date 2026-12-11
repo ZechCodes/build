@@ -1,27 +1,92 @@
 openapi: 3.1.0
 info:
-  title: Build optional HTTPS lifecycle contract proposal
-  version: 0.1.0-proposed
+  title: Build bridge HTTPS lifecycle
+  version: 1.0.0
   description: >-
-    Design skeleton for #905, not an implemented API. This document specifies
-    direct bridge discovery and session/subscription lifecycle only. Domain
-    resource schemas must be generated from the shared typed registry and
-    reviewed route manifest described in PROPOSAL.md and client-coverage.md.
-    Lifecycle plus a task subset does not qualify as a usable Build connection.
+    Lifecycle endpoints on the verified personal HTTPS origin or the assigned
+    hosted HTTPS tunnel origin. Direct endpoint discovery uses the public proof
+    route below. Hosted claim and connector provisioning happen separately.
+    See PROPOSAL.md for the authority and transport boundary. The generated
+    resource OpenAPI covers domain resources; the Rust registry and wire
+    fixtures define their operation parameters and results.
+  x-build-source: ../../../bridge/src/http/runtime.rs
+  x-build-resource-openapi: ../../../fixtures/api/http/openapi.json
+  x-build-resource-manifest: ../../../fixtures/api/http/resource-manifest.json
 servers:
   - url: https://bridge.example:8443
-    description: Exact configured and account-verified device origin
+    description: Configured and account-verified personal origin (example)
+  - url: https://bridge-tunnel.example
+    description: Assigned account-verified hosted tunnel origin (example)
 security:
   - deviceBearer: []
+x-build-listener-policy:
+  source:
+    - ../../../bridge/src/http/listener.rs
+    - ../../../bridge/src/http/policy.rs
+  description: >-
+    The HTTP/1.1 parser can return an empty 431 before the router. The
+    request policy then checks header size and configured HTTPS authority.
+    A supplied Origin must match a serialized canonical HTTPS allowlist entry.
+    Browser CORS preflight is handled before endpoint dispatch. Responses
+    through the policy layer carry Cache-Control
+    no-store, Referrer-Policy no-referrer and X-Content-Type-Options nosniff.
+  refusals:
+    '403': origin_forbidden or preflight_forbidden
+    '415': content_encoding_unsupported
+    '421': authority_mismatch
+    '431': Empty parser refusal or JSON headers_too_large from the request policy.
+x-build-method-routing:
+  source: ../../../bridge/src/http/runtime.rs
+  description: >-
+    Unsupported methods reaching a matched lifecycle route's Axum method
+    router return 405 with Allow and an empty body. The terminal upgrade
+    route handles methods itself and returns 400 for a non-GET handshake
+    that passes policy and Origin checks. The authenticated application
+    resource matcher returns its own 405 JSON method_not_allowed with Allow.
+x-build-limits:
+  source:
+    - ../../../bridge/src/http/limits.rs
+    - ../../../bridge/src/http/runtime.rs
+    - ../../../bridge/src/http/listener.rs
+    - ../../../bridge/src/http/sse.rs
+  headerBytes: 16384
+  parserHeaderCount: 64
+  headerReadSeconds: 5
+  sockets: 128
+  lifecycleRequestBytes: 65536
+  bodyIdleSeconds: 10
+  openingLimit: 1024
+  familyOpeningLimit: 16
+  rpcBufferBytes: 301989888
+  familyRpcBufferBytes: 150994944
+  openingRpcBufferBytes: 150994944
+  streamBufferBytes: 33554432
+  familyStreams: 8
+  streamBytes: 1048576
+  streamItems: 128
+  stalledWriteSeconds: 10
+  authorityRecheckMilliseconds: 25
+  heartbeatSeconds: 15
 paths:
   /.well-known/build-bridge:
     post:
       operationId: createEndpointIdentityProof
       security: []
+      x-build-source: ../../../bridge/src/http/runtime/discovery.rs
       description: >-
-        Public rate-limited endpoint proof. No account credentials are sent.
-        Bridge signs its configured origin and fixed approving issuer, never
-        an origin supplied by the caller or Host/Forwarded headers.
+        Public endpoint proof used for personal Add by URL. Send no account
+        credentials. The bridge signs its configured origin and approving
+        issuer with its paired device key. Submit the compact JWS to the
+        hosted verifier to complete account-bound discovery. The bridge
+        allows 4 KiB and 5 s per request. The request budget is charged
+        before parsing the body. The separate proof-signing budget is charged
+        after validation and replay checks. Source buckets are IPv4 addresses
+        or IPv6 /64s. Hosted loopback ingress can use the connector's valid
+        client IP. In a rolling minute, the request budget permits 10 per
+        source and the signing budget permits four per source and wide
+        prefix. The 128 signing slots can spend up to 512 attempts within
+        the 600-attempt device ceiling. The bridge tracks up to 1,200 spent
+        challenge IDs for 65 s.
       requestBody:
         required: true
         content:
@@ -35,13 +100,18 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 128
+                  description: 1 to 128 UTF-8 bytes without control characters.
                 nonce:
                   type: string
                   minLength: 32
                   maxLength: 128
+                  description: 32 to 128 UTF-8 bytes without control characters.
       responses:
         '200':
-          description: Proof to submit to the authenticated hosted verifier
+          description: Signed endpoint proof for the authenticated hosted verifier.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -51,16 +121,39 @@ paths:
                 properties:
                   proof:
                     type: string
-                    maxLength: 16000
-                    description: Standard compact JWS; not an access token
-        default:
-          $ref: '#/components/responses/Error'
+                    description: >-
+                      Compact EdDSA JWS of type build-http-discovery+jwt,
+                      with a 30 s lifetime and the fixed hosted verifier audience.
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '409':
+          description: replayed_challenge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
+        '429':
+          $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /v1/sessions:
     post:
       operationId: createClientSession
       description: >-
-        Opens ClientSessions using a verifier-created OnlineAccountGrant.
-        Request body never supplies account, device or credential authority.
+        Verify the bearer and bridge:read scope and negotiate api_range against
+        the shared API version. Derive all authority from verified evidence.
       requestBody:
         required: true
         content:
@@ -73,46 +166,123 @@ paths:
                 api_range:
                   type: string
                   maxLength: 128
-                  description: Same supported-version negotiation as session.hello
+                  description: SemVer range, up to 128 UTF-8 bytes without control characters.
+                  examples: ['>=3.0.0 <4.0.0']
       responses:
         '201':
-          description: Authenticated opening and greeting
+          description: Authenticated Opening.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Opening'
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/sessions/{session}:
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/InvalidCredential'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
+        '426':
+          description: unsupported_version
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
+        '500':
+          $ref: '#/components/responses/InvalidConfiguration'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/sessions/{session_id}:
     parameters:
       - $ref: '#/components/parameters/SessionPath'
     patch:
       operationId: refreshClientSessionGrant
+      x-build-source: ../../../bridge/src/http/runtime/renewal.rs
       description: >-
-        New bearer must verify as the same account/device/stable family/origin
-        and endpoint/authorization epochs. No authority fields in body.
+        Send the current device bearer and no body. Forces hosted
+        revalidation and requires the same issuer, account, device, family,
+        origin, endpoint epoch and authorization epoch. The bearer must have
+        bridge:read. A live Opening qualifies for reserved lookup capacity
+        and has at most two concurrent renewals, including detached jobs.
+        Exceeding the cap returns 429 overloaded. An accepted renewal keeps
+        the Opening identity. Its live SSE stream follows the deadline in
+        force. In-flight resource requests keep their exact authority.
+        A failed renewal does not extend authority. Verified revocation can
+        end the stream. An ended lifecycle cannot be revived.
       responses:
         '200':
-          description: Refreshed hard deadline and unchanged opening identity
+          description: Same Opening with its effective grant deadline.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Opening'
-        default:
-          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/InvalidCredential'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/OpeningNotFound'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
+        '429':
+          $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
+        '500':
+          $ref: '#/components/responses/InvalidConfiguration'
+        '503':
+          $ref: '#/components/responses/Unavailable'
     delete:
       operationId: closeClientSession
-      description: Fences opening and outputs; does not roll back accepted commands
+      description: >-
+        Close the exact authenticated Opening and retire its output bindings.
+        Accepted commands retain their own settlement semantics.
       responses:
         '204':
-          description: Opening closed
-        default:
-          $ref: '#/components/responses/Error'
+          description: Opening closed.
+        '401':
+          $ref: '#/components/responses/InvalidCredential'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/OpeningNotFound'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
+        '429':
+          $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
+        '500':
+          $ref: '#/components/responses/InvalidConfiguration'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /v1/subscriptions:
     post:
-      operationId: createLiveSubscription
+      operationId: createApplicationSubscription
+      x-build-source: ../../../bridge/src/http/runtime/subscriptions.rs
+      description: >-
+        Issue a single-use stream handle for the Opening's one application
+        stream. Omit X-Build-Subscription on first issue. On replacement,
+        provide the most recently issued handle, including after it ended or
+        was deleted. A successful replacement retires the previous binding.
       parameters:
         - $ref: '#/components/parameters/SessionHeader'
+        - $ref: '#/components/parameters/PredecessorHeader'
       requestBody:
         required: true
         content:
@@ -120,93 +290,308 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [kind, scope]
+              required: [kind]
               properties:
                 kind:
                   type: string
-                  const: live
-                scope:
-                  type: object
-                  description: >-
-                    Existing typed changes.subscribe selectors. A complete
-                    generated schema replaces this skeleton before export;
-                    arbitrary filter JSON is not an allowed runtime contract.
-                  x-build-schema-source: bridge/src/api/v1/changes.rs
+                  const: application
       responses:
         '201':
-          description: Authorized immutable live subscription
+          description: Issued transient application subscription.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/InvalidCredential'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '409':
+          $ref: '#/components/responses/StreamReplaced'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
+        '429':
+          $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
+        '500':
+          $ref: '#/components/responses/InvalidConfiguration'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/subscriptions/{subscription_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/SubscriptionPath'
+    head:
+      operationId: refuseApplicationSubscriptionHead
+      security: []
+      description: >-
+        Refused before authentication or Opening lookup. A fresh handle stays
+        available for GET.
+      responses:
+        '405':
+          description: Method not allowed, with an empty response body.
+          headers:
+            Allow:
+              required: true
+              schema:
+                type: string
+                const: GET
+    get:
+      operationId: streamApplicationSubscription
+      parameters:
+        - $ref: '#/components/parameters/SessionHeader'
+      x-build-source: ../../../bridge/src/http/runtime/subscriptions.rs
+      x-build-wire-fixture: ../../../fixtures/api/http/subscription-contract.json
+      description: |
+        Fetch-based SSE consumes the current handle and installs an exact
+        binding. Use the returned events_path with the same authenticated
+        Opening. A second GET on a consumed handle returns 409 while the
+        original stream can still deliver events.
+
+        The first frame is named hello and carries the subscription ID,
+        opening generation, bridge boot epoch, durable=false and
+        recovery=current_state_refresh. Each shared application push is an
+        event frame whose JSON data has its own type. Queue overflow can emit
+        reset_required with reason=output_overflow, durable=false and
+        recovery=current_state_refresh before the stream ends. On reconnect,
+        replace the stream and refetch current state. There are no event IDs,
+        resume cursors or replay.
+
+        The bridge emits a 15 s comment heartbeat, bounds a stream to 128
+        items and 1 MiB, cuts stalled writes at 10 s, and rechecks local
+        authority at 25 ms for idle bodies and pending socket writes.
+        Per-family admission is eight live reservations across Openings and
+        the separate 32 MiB stream pool holds at most 32 reservations.
+        A retiring stream can still hold its reservation through output cleanup.
+      responses:
+        '200':
+          description: Transient application event stream with UTF-8 encoding.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |+
+                event: hello
+                data: {"bridge_epoch":"00000000-0000-4000-8000-000000000001","durable":false,"opening_generation":"00000000-0000-4000-8000-000000000002","recovery":"current_state_refresh","subscription_id":"00000000-0000-4000-8000-000000000003"}
+
+                event: event
+                data: {"bridge_epoch":"00000000-0000-4000-8000-000000000001","type":"probe.pushed"}
+
+                : keepalive
+
+        '400':
+          description: cursor_unsupported when Last-Event-ID is present, including an empty value.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/InvalidCredential'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StreamReplaced'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
+        '429':
+          $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
+        '500':
+          description: internal or invalid_configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/subscriptions/{subscription_id}:
+    parameters:
+      - $ref: '#/components/parameters/SubscriptionPath'
+      - $ref: '#/components/parameters/SessionHeader'
+    delete:
+      operationId: deleteApplicationSubscription
+      x-build-source: ../../../bridge/src/http/runtime/subscriptions.rs
+      responses:
+        '204':
+          description: Current handle retired, including repeated deletion of that handle.
+        '401':
+          $ref: '#/components/responses/InvalidCredential'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StreamReplaced'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
+        '429':
+          $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
+        '500':
+          $ref: '#/components/responses/InvalidConfiguration'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/terminal-tickets:
+    post:
+      operationId: createTerminalTicket
+      x-build-source: ../../../bridge/src/http/runtime/terminal_tickets.rs
+      x-build-wire-fixture: ../../../fixtures/api/http/terminal-websocket-v1.json
+      description: >-
+        Issue a single-use terminal upgrade ticket for the current Opening,
+        exact allowed caller Origin, and the bridge:read and bridge:write
+        scopes. Use the fixed path without query parameters. It expires at
+        the earlier of 15 s after issuance or the verified proof deadline.
+        A new ticket supersedes the Opening's previous pending one. The
+        pending limit is 8 per family and 128 total. Each family's issue
+        bucket allows a burst of 8 and replenishes one per second.
+      parameters:
+        - $ref: '#/components/parameters/SessionHeader'
+        - $ref: '#/components/parameters/TerminalOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [opening_generation]
+              properties:
+                opening_generation:
+                  $ref: '#/components/schemas/Handle'
+                retry:
+                  type: boolean
+                  default: false
+                  description: Explicit retry after a terminal snapshot write timeout.
+      responses:
+        '201':
+          description: Terminal upgrade ticket.
           content:
             application/json:
               schema:
                 type: object
                 additionalProperties: false
-                required: [subscription_id, durable]
+                required: [ticket, expires_at, opening_generation]
                 properties:
-                  subscription_id:
+                  ticket:
+                    type: string
+                    pattern: '^[A-Za-z0-9_-]{43}$'
+                    description: 32 random bytes encoded as unpadded base64url.
+                  expires_at:
+                    type: string
+                    format: date-time
+                  opening_generation:
                     $ref: '#/components/schemas/Handle'
-                  durable:
-                    type: boolean
-                    const: false
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/subscriptions/{subscription}/events:
-    parameters:
-      - $ref: '#/components/parameters/SubscriptionPath'
-      - $ref: '#/components/parameters/SessionHeader'
-    get:
-      operationId: streamLiveSubscription
-      description: >-
-        Fetch-based SSE. One generation-fenced binding per subscription.
-        Emits hello/changes/operation/reset_required/closing and 15s comment
-        heartbeat, no durable id. Last-Event-ID is refused until a future
-        independently negotiated #887 capability exists. Token checks and
-        independent hard expiry continue after response headers are sent.
-      responses:
-        '200':
-          description: >-
-            Live event stream with no-store and no compression/buffering;
-            bounded 128-event AND 1MiB queue, 10s stalled-write timeout.
-          content:
-            text/event-stream:
-              schema:
-                type: string
         '400':
-          description: Invalid selector or unsupported resume cursor
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/InvalidCredential'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '409':
+          description: snapshot_write_timeout
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/subscriptions/{subscription}:
-    parameters:
-      - $ref: '#/components/parameters/SubscriptionPath'
-      - $ref: '#/components/parameters/SessionHeader'
-    delete:
-      operationId: deleteLiveSubscription
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
+        '429':
+          $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
+        '500':
+          $ref: '#/components/responses/InvalidConfiguration'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/terminal:
+    get:
+      operationId: upgradeTerminal
+      security: []
+      x-build-source: ../../../bridge/src/http/terminal_upgrade.rs
+      x-build-wire-fixture: ../../../fixtures/api/http/terminal-websocket-v1.json
+      description: >-
+        HTTP/1.1 WebSocket upgrade over TLS (WSS). Offer build.term.v1 and
+        ticket.<ticket> as the two subprotocol values. Use the exact caller
+        Origin bound at issuance and the fixed path without query parameters.
+        The upgrade spends the ticket and selects build.term.v1. Capacity
+        is checked again at upgrade (8 family sockets and 16 total).
+      parameters:
+        - $ref: '#/components/parameters/TerminalOrigin'
+        - name: Sec-WebSocket-Protocol
+          in: header
+          required: true
+          schema:
+            type: string
+          description: The build.term.v1 and ticket.<ticket> subprotocol offers.
       responses:
-        '204':
-          description: Subscription released without cancelling durable commands
-        default:
-          $ref: '#/components/responses/Error'
+        '101':
+          description: Switched to terminal WebSocket v1.
+          headers:
+            Sec-WebSocket-Protocol:
+              schema:
+                type: string
+                const: build.term.v1
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/InvalidCredential'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
+        '429':
+          $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     deviceBearer:
       type: http
       scheme: bearer
-      bearerFormat: Opaque device/endpoint-scoped access token
+      bearerFormat: Opaque device-and-endpoint access token
       description: >-
-        Not a gateway or desktop OAuth token. Online authorization freshness
-        at most 30s, access-token lifetime 5min; no bearer in query or cookies.
+        Send the device token only in Authorization. Hosted access tokens
+        live at most 5 minutes and bridge authorization evidence stays
+        fresh for at most 30 s, subject to any earlier expiry.
+  headers:
+    NoStore:
+      schema:
+        type: string
+        const: no-store
   parameters:
     SessionPath:
-      name: session
+      name: session_id
       in: path
       required: true
       schema:
         $ref: '#/components/schemas/Handle'
     SubscriptionPath:
-      name: subscription
+      name: subscription_id
       in: path
       required: true
       schema:
@@ -215,15 +600,102 @@ components:
       name: X-Build-Session
       in: header
       required: true
-      description: Bound to the verified family/principal; never authority alone
+      description: Locator bound to the verified authorization identity.
       schema:
         $ref: '#/components/schemas/Handle'
+    PredecessorHeader:
+      name: X-Build-Subscription
+      in: header
+      required: false
+      description: Most recently issued subscription handle when replacing a stream.
+      schema:
+        $ref: '#/components/schemas/Handle'
+    TerminalOrigin:
+      name: Origin
+      in: header
+      required: true
+      description: A single exact allowed HTTPS caller origin.
+      schema:
+        type: string
+        format: uri
   responses:
-    Error:
+    ContentEncodingUnsupported:
+      description: content_encoding_unsupported
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AuthorityMismatch:
+      description: authority_mismatch
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    HeaderLimit:
       description: >-
-        Typed domain or HTTP transport refusal. 401 invalid bearer, 403 scope,
-        404 missing, 409 stale/conflict, 413 oversized, 426 incompatible,
-        429 adapter quota, 503 unavailable authority/service, 500 internal.
+        The HTTP/1.1 parser can emit an empty response when its buffer or
+        header-count limit is exceeded. A decoded request refused by the
+        policy's header byte check carries JSON headers_too_large.
+      x-build-policy-body-schema:
+        $ref: '#/components/schemas/Error'
+    InvalidRequest:
+      description: invalid_request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidCredential:
+      description: invalid_credential
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: >-
+        forbidden_scope or origin_forbidden. The policy returns
+        preflight_forbidden for rejected CORS preflight.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RequestTimeout:
+      description: timeout
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    OpeningNotFound:
+      description: not_found for an absent Opening or one with a different authorization binding.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    StreamReplaced:
+      description: stream_replaced for a stale, missing or already-consumed handle, as applicable.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RequestTooLarge:
+      description: request_too_large
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Overloaded:
+      description: overloaded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidConfiguration:
+      description: invalid_configuration
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unavailable:
+      description: unavailable
       content:
         application/json:
           schema:
@@ -233,11 +705,11 @@ components:
       type: string
       minLength: 1
       maxLength: 128
-      description: Unguessable server handle, not an authentication credential
+      description: Server-issued locator. Authorization is checked independently.
     Opening:
       type: object
       additionalProperties: false
-      required: [session_id, opening_generation, grant_expires_at, greeting]
+      required: [session_id, opening_generation, grant_expires_at, greeting, transport]
       properties:
         session_id:
           $ref: '#/components/schemas/Handle'
@@ -246,28 +718,74 @@ components:
         grant_expires_at:
           type: string
           format: date-time
-          description: Hard authorization deadline, not access-token lifetime
+          description: Current hard authorization deadline.
         greeting:
           type: object
-          description: >-
-            Same authenticated shared session.hello result; generated domain
-            schema and fixture required before implemented export.
-          x-build-schema-source: session.hello
+          description: Shared execution greeting and runtime capability advertisement.
+          x-build-source: ../../../bridge/src/app/runtime/terminals.rs
+        transport:
+          $ref: '#/components/schemas/Transport'
+    Transport:
+      type: object
+      additionalProperties: false
+      required: [resource_manifest_version, operation_ids, terminal, durable_events]
+      properties:
+        resource_manifest_version:
+          type: integer
+          const: 1
+        operation_ids:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+          description: Supported domain resource operation IDs from the route manifest.
+        terminal:
+          type: string
+          const: webrtc
+          description: Legacy terminal field. Select WSS using terminal_websocket when supported.
+        durable_events:
+          type: boolean
+          const: false
+        terminal_websocket:
+          type: object
+          additionalProperties: false
+          required: [version, protocol]
+          properties:
+            version:
+              type: integer
+              const: 1
+            protocol:
+              type: string
+              const: build.term.v1
+    Subscription:
+      type: object
+      additionalProperties: false
+      required: [subscription_id, opening_generation, events_path, durable]
+      properties:
+        subscription_id:
+          $ref: '#/components/schemas/Handle'
+        opening_generation:
+          $ref: '#/components/schemas/Handle'
+        events_path:
+          type: string
+          pattern: '^/v1/subscriptions/[^/]+/events$'
+        durable:
+          type: boolean
+          const: false
     Error:
       type: object
       additionalProperties: false
-      required: [error, error_code, retryable, request_id]
+      required: [error, error_code, retryable]
       properties:
         error:
           type: string
         error_code:
           type: string
-          description: Preserve domain ApiError code or separate transport code
+          description: Stable lifecycle or listener policy refusal code.
         retryable:
           type: boolean
-          description: Never authorizes blind retry of an uncertain mutation
-        details:
-          description: Existing method-specific typed error details
+          description: Advises on the refusal. Settling uncertain mutations requires the operation contract.
         request_id:
           type: string
-          maxLength: 128
+          format: uuid
+          description: Diagnostic ID on listener policy and public discovery refusals.

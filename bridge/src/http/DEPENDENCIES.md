@@ -1,10 +1,9 @@
 # HTTP runtime dependency review
 
-The runtime harness is isolated from the daemon until the reviewed shared-file
-handoff. Its lock starts from the frozen source lock at
-`12b8f869bd94e259666df69f1a8c0cde5c695982` and retains common package versions.
-This file records the proposed production additions/promotions; production
-Cargo/main/lib integration remains a separate reviewed change.
+The HTTP adapter is part of the bridge daemon.
+[The production manifest](../../Cargo.toml) and [lockfile](../../Cargo.lock)
+pin the graph below. The standalone runtime harness exercises the same
+listener and endpoint-state code in isolation.
 
 | Package | Exact version / features | Reason and existing graph |
 | --- | --- | --- |
@@ -12,12 +11,12 @@ Cargo/main/lib integration remains a separate reviewed change.
 | hyper | 1.10.1; server, http1 | Already locked via reqwest; server configuration supplies header deadline/byte bounds. |
 | hyper-util | 0.1.20; server, http1, tokio, service | Already locked; adapts the Router to native TLS sockets with Tokio timers. |
 | tower-http | 0.6.11; no defaults; cors, limit | Already locked; explicit CORS allowlists. Streaming byte validation remains in the adapter, including chunked bodies. |
-| tokio-rustls | 0.26.4; no defaults; aws-lc-rs, tls12 | Promote existing dev dependency; use the existing process provider and certificate validation. |
-| bytes | 1.12.1 | Promote existing dev/transitive dependency; Bytes::from_owner retains exact delivery and reservation guards through downstream buffering. |
+| tokio-rustls | 0.26.4; no defaults; aws-lc-rs, tls12 | Use the existing process provider and certificate validation. |
+| bytes | 1.12.1 | Bytes::from_owner retains exact delivery and reservation guards through downstream buffering. |
 | percent-encoding | 2.3.2 | Already locked; requested by resource-route owner for path segment decoding. |
-| jsonwebtoken | 10.3.0; no defaults; aws_lc_rs | Authorization owner selects standard compact EdDSA JWS; no PEM/ASN.1 convenience stack. Its separate review owns proof validation evidence. |
+| jsonwebtoken | 10.3.0; no defaults; aws_lc_rs | Standard compact EdDSA JWS, with proof validation covered by the account HTTP checklist. |
 | aws-lc-rs | 1.17.0 | Existing provider version, also used directly to import the paired Ed25519 seed. See feature expansion below. |
-| rustix | 1.1.4; fs | Already a direct production dependency with these features. The harness now declares it directly for nonblocking OS endpoint-state transaction locks; no additional locked package. |
+| rustix | 1.1.4; fs | Direct dependency for nonblocking OS endpoint-state transaction locks. |
 
 Tokio stays at 1.52.3, rustls at 0.23.41, reqwest at 0.13.4 and
 rustls-pki-types at 1.14.1. The standalone harness pins the same Tokio/provider
@@ -59,10 +58,9 @@ are rejected explicitly. This assumes a trusted state directory and a filesystem
 that supports OS advisory locking; every writer must use this transaction API.
 Contention fails with `HTTP endpoint state is busy`, without reading or writing
 the record. File close, error unwinding and process exit release ownership.
-These synchronous filesystem APIs must run in blocking work, with any caller
-retry bounded there; there is no retry or wait inside lock acquisition. The
-production lifecycle caller remains held with the shared wiring, so its actual
-off-executor behavior is a later integration requirement.
+[The production supervisor](supervisor.rs) runs prepare and acknowledgment
+transactions in blocking workers with bounded retries. The filesystem lock
+acquisition itself is nonblocking.
 
 Terminal WSS uses the existing Hyper 1.10.1 HTTP/1 server upgrade and
 tokio-tungstenite 0.24.0. The codec and handshake helper use the existing

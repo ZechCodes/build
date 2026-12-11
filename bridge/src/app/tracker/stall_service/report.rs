@@ -140,7 +140,8 @@ fn idle_duration(seconds: u64) -> String {
             *remaining %= unit;
             Some((count, suffix))
         })
-        .filter_map(|(count, suffix)| (count != 0).then(|| format!("{count}{suffix}")))
+        .filter(|(count, _)| *count != 0)
+        .map(|(count, suffix)| format!("{count}{suffix}"))
         .reduce(|value, part| format!("{value} {part}"))
         .unwrap_or_else(|| "0s".into())
 }

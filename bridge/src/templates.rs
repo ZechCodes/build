@@ -217,6 +217,10 @@ pub(crate) const MESSAGE_REMINDER_HELD_MANY: &str = template!("messages/reminder
 /// One held task in the reminder's list.
 pub(crate) const MESSAGE_REMINDER_TASK: &str = template!("messages/reminder_task.md");
 
+/// The coordinator's notice for new or continuing stalls.
+pub(crate) const MESSAGE_STALLED_TASKS: &str = template!("messages/stalled_tasks.md");
+pub(crate) const STALLED_TASKS_MESSAGE_PREFIX: &str = "Build's stalled task report\n";
+
 /// The project agent's daily list of its quiet workspaces (#958).
 pub(crate) const MESSAGE_WORKSPACES_QUIET: &str = template!("messages/workspaces_quiet.md");
 
@@ -1529,6 +1533,3 @@ mod tests {
         files
     }
 }
-pub(crate) const STALLED_TASKS_MESSAGE_PREFIX: &str = "Build's stalled task report\n";
-pub(crate) const MESSAGE_STALLED_TASKS: &str =
-    include_str!("../templates/messages/stalled_tasks.md");

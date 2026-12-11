@@ -38,28 +38,7 @@ fn stored_task_stall_is_quiet_and_descendant_activity_clears_it() {
     let marked = store.load_tracker_task(&grandparent.id).unwrap().unwrap();
     assert_eq!(marked.stalled.as_deref(), Some(MARKED_AT));
     assert_eq!(marked.updated_at, MARKED_AT);
-    let rows = store
-        .read_task_projection(|read| {
-            read.list_task_summary_candidates(PROJECT, None, 10)
-                .map_err(|error| error.to_string())
-        })
-        .unwrap();
-    assert_eq!(rows[2].row["stalled"], MARKED_AT);
-    assert!(rows[0].row.get("stalled").is_none());
-    let timeline = store.load_tracker_timeline(&marked.id).unwrap();
-    let event = timeline
-        .iter()
-        .find_map(|entry| match entry {
-            TimelineEntry::Event(event) if event.kind == TaskEventKind::Stalled => Some(event),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(event.actor, Actor::Build);
-    assert_eq!(event.payload["idle_secs"], 7_500);
-    assert_eq!(
-        crate::tracker::summary::unread_since_mark(&marked, &timeline),
-        0
-    );
+    assert_quiet_stall_mark(&store, &marked);
 
     let said = comment(&child, "I picked this up", COMMENTED_AT);
     let (publication, _) = store
@@ -99,6 +78,31 @@ fn stored_task_stall_is_quiet_and_descendant_activity_clears_it() {
         TimelineEntry::Event(event) if event.kind == TaskEventKind::StallCleared && event.actor == Actor::Build)));
     assert_eq!(
         crate::tracker::summary::unread_since_mark(&marked, &timeline),
+        0
+    );
+}
+
+fn assert_quiet_stall_mark(store: &Store, marked: &Task) {
+    let rows = store
+        .read_task_projection(|read| {
+            read.list_task_summary_candidates(PROJECT, None, 10)
+                .map_err(|error| error.to_string())
+        })
+        .unwrap();
+    assert_eq!(rows[2].row["stalled"], MARKED_AT);
+    assert!(rows[0].row.get("stalled").is_none());
+    let timeline = store.load_tracker_timeline(&marked.id).unwrap();
+    let event = timeline
+        .iter()
+        .find_map(|entry| match entry {
+            TimelineEntry::Event(event) if event.kind == TaskEventKind::Stalled => Some(event),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(event.actor, Actor::Build);
+    assert_eq!(event.payload["idle_secs"], 7_500);
+    assert_eq!(
+        crate::tracker::summary::unread_since_mark(marked, &timeline),
         0
     );
 }

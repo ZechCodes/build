@@ -124,7 +124,8 @@ export const clearTaskTimelineLanding = (host) => host.style.removeProperty(land
 export function taskTimelineLandingTop(host, element) {
   // The CSS scroll inset can lag a header resize until its observer runs.
   const shift = element.getBoundingClientRect().top - readingTop(host, host.getBoundingClientRect().top);
-  const top = Math.max(0, Math.round(host.scrollTop + shift));
+  // Round down so the sticky header cannot cover the top of the divider.
+  const top = Math.max(0, Math.floor(host.scrollTop + shift));
   // A short final comment still needs to be able to meet the reading area's
   // top. Extra padding only supplies the scroll range for that landing.
   const maximum = host.scrollHeight - host.clientHeight;

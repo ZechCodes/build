@@ -211,7 +211,7 @@ async function growImage(page, basePath, unread) {
 function expectLanding(current, unread) {
   expect(current.scrollTop).toBeGreaterThan(0);
   if (unread) {
-    expect(current.lineVisible).toBe(true);
+    expect(current.lineVisible, JSON.stringify(current)).toBe(true);
     expect(current.nextId).toBe(firstUnreadId);
   } else {
     expect(current.composerVisible).toBe(true);

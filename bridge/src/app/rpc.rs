@@ -100,6 +100,7 @@ pub(in crate::app) const USER_ACTIVITY_VERBS: &[&str] = &[
     "tasks.close",
     "tasks.comment",
     "tasks.create",
+    "tasks.dismiss_ask",
     "tasks.read_through",
     "tasks.reopen",
     "tasks.unwatch",

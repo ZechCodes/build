@@ -1443,7 +1443,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /175 explicit resource routes; generated artifacts current/);
+  assert.match(output, /176 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1470,5 +1470,16 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 175);
+  assert.equal(manifest.operations.length, 176);
+});
+
+test("task ask dismissal targets a comment and returns an immediate result", async () => {
+  const manifest = JSON.parse(await readFile(new URL("fixtures/api/http/resource-manifest.json", root), "utf8"));
+  const route = manifest.operations.find(({ method }) => method === "tasks.dismiss_ask");
+  assert.ok(route, "task ask dismissal has a mapped resource");
+  assert.equal(route.operationId, "tasks_dismiss_ask");
+  assert.equal(route.verb, "PUT");
+  assert.equal(route.path, "/v1/tasks/{task_id}/comments/{comment_id}/dismissal");
+  assert.deepEqual(route.pathParams, ["task_id", "comment_id"]);
+  assert.equal(route.requires_events, false);
 });

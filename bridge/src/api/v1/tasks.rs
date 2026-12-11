@@ -85,6 +85,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         v1_method!("tasks.watch", tasks_watch, TaskIdParams, TaskAnswer),
         v1_method!("tasks.unwatch", tasks_unwatch, TaskIdParams, TaskAnswer),
         v1_method!(
+            "tasks.dismiss_ask",
+            tasks_dismiss_ask,
+            TasksDismissAskParams,
+            TaskAskDismissed
+        ),
+        v1_method!(
             "tasks.read_through",
             tasks_read_through,
             TasksReadThroughParams,
@@ -825,6 +831,15 @@ impl Serialize for TasksAssignParams {
     }
 }
 
+/// One ask comment selected by a device user.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TasksDismissAskParams {
+    #[serde(deserialize_with = "crate::renamed_ids::current")]
+    pub task_id: String,
+    #[serde(deserialize_with = "crate::renamed_ids::current")]
+    pub comment_id: String,
+}
+
 /// How far the user has read one task.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TasksReadThroughParams {
@@ -1320,6 +1335,13 @@ pub struct UserSessionView {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskAnswer {
     pub task: TaskView,
+}
+
+/// The committed task and the ask acknowledged by dismissal.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskAskDismissed {
+    pub task: TaskView,
+    pub comment_id: String,
 }
 
 /// One comment on one task.
@@ -1884,6 +1906,13 @@ fn tasks_watch(app: &mut AppState, params: TaskIdParams) -> Result<Answer<TaskAn
 
 fn tasks_unwatch(app: &mut AppState, params: TaskIdParams) -> Result<Answer<TaskAnswer>, ApiError> {
     answer(app.tasks_unwatch(&params.wire())).map_err(refine)
+}
+
+fn tasks_dismiss_ask(
+    app: &mut AppState,
+    params: TasksDismissAskParams,
+) -> Result<Answer<TaskAskDismissed>, ApiError> {
+    answer(Ok(app.tasks_dismiss_ask(&params.task_id, &params.comment_id)?))
 }
 
 fn tasks_read_through(

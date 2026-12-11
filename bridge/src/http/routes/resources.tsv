@@ -111,6 +111,7 @@ tasks.columns	GET	/v1/projects/{project_id}/task-columns
 tasks.comment	POST	/v1/tasks/{task_id}/comments
 tasks.counts	POST	/v1/projects/{project_id}/task-count-queries
 tasks.create	POST	/v1/projects/{project_id}/tasks
+tasks.dismiss_ask	PUT	/v1/tasks/{task_id}/comments/{comment_id}/dismissal
 tasks.filterChoices	POST	/v1/projects/{project_id}/task-filter-queries
 tasks.get	GET	/v1/tasks/{task_id}
 tasks.secretDetail	POST	/v1/tasks/{task_id}/secret-detail-queries

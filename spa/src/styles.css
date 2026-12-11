@@ -424,14 +424,13 @@ input.mini {
 }
 .task-compose-title { font-weight:550; }
 .task-compose-title::placeholder { font-weight:400; }
-/* A message field can grow as before, while its ordinary frame now matches
-   other fields. Only the rail's glass composer wears its frame on the parent. */
-.composer textarea { --input-field-bg:var(--bg); padding:var(--composer-field-padding, 13px 14px); }
-.rail-composer .composer textarea {
+/* The glass composer wears the field frame on its panel. */
+.composer textarea { --input-field-bg:var(--bg); padding:13px 14px; }
+.composer-glass textarea {
   border:0; border-radius:12px 12px 0 0; padding:9px 11px 1px;
   background:transparent; box-shadow:none;
 }
-.rail-composer .composer textarea:focus { outline:none; border-color:transparent; box-shadow:none; }
+.composer-glass textarea:focus { outline:none; border-color:transparent; box-shadow:none; }
 .csbox .csinput { line-height:1.45; }
 .comment-pop.cp-armed .cp-input { box-shadow:0 0 0 2px var(--pop-warn); }
 /* The source editor is a document canvas, with its existing monospace type
@@ -2236,6 +2235,27 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .composer-attach .caret:hover, .composer-attach .caret[aria-expanded="true"] { background:var(--panel); color:var(--ink2); }
 .composer-attach .caret svg { width:16px; height:16px; }
 .composer-attach .splitmenu { min-width:230px; }
+
+/* Give chat and task comments the same glass, field and action chrome. The
+   pseudo-element blurs only the surface, leaving menus free to open above it. */
+.composer.composer-glass {
+  --composer-control-size:30px;
+  --composer-toolbar-pad-top:2px;
+  --composer-toolbar-pad-bottom:5px;
+  border:1px solid var(--line); border-radius:12px; background:transparent;
+}
+.composer-glass::before { content:""; position:absolute; z-index:0; inset:0; border-radius:inherit;
+  background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
+  -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur)); pointer-events:none; }
+.composer-glass > :not(.composer-dropmask) { position:relative; z-index:1; }
+.composer-glass > .composer-dropmask { position:absolute; inset:0; z-index:2; }
+.composer.composer-glass:focus-within { border-color:var(--accent);
+  box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.composer-glass .composer-bar { padding:var(--composer-toolbar-pad-top) 5px var(--composer-toolbar-pad-bottom); }
+.composer-glass .composer-send, .composer-glass .composer-attach .caret {
+  width:var(--composer-control-size); height:var(--composer-control-size);
+}
+.composer-glass .composer-send-label { width:auto; padding:0 9px; white-space:nowrap; }
 /* How full the agent's context is, beside the paperclip: dim while there is
    room, the accent past half, amber past 80% where compaction is near. */
 .composer-gauge { flex:0 0 auto; font-size:11px; line-height:1; font-variant-numeric:tabular-nums;

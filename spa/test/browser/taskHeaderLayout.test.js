@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { useLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { headerViewport, mountTaskHeaderFixture } from "./taskHeaderFixture.mjs";
 
@@ -9,6 +9,118 @@ const priorityName = "Priority: High";
 const dialogSelector = "#task-info-scrim [role=dialog]";
 const tabTargets = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]';
 const focusedField = (page, id) => page.waitForFunction((field) => document.activeElement?.id === field, id, { timeout: 3000 });
+const headerSelector = ".task-page-head";
+const moreName = "More task actions";
+
+async function checkStatusRow(page) {
+  const alignment = await page.locator(headerSelector).evaluate((header) => {
+    const center = (node) => {
+      const box = node.getBoundingClientRect();
+      return (box.top + box.bottom) / 2;
+    };
+    const status = center(header.querySelector(".task-page-state"));
+    return [".task-number", ".rail-watch", "[data-task-more]"].map((selector) =>
+      Math.abs(center(header.querySelector(selector)) - status));
+  });
+  for (const distance of alignment) expect(distance).toBeLessThan(2);
+}
+
+async function checkReviewRequest(page, width) {
+  const action = page.getByRole("button", { name: "Request review from @Task header" });
+  const more = page.getByRole("button", { name: moreName });
+  if (width <= 640) {
+    expect(await action.count()).toBe(0);
+    await more.click();
+    const request = page.getByRole("menuitem", { name: /Request review.*@Task header/ });
+    await request.waitFor();
+    await more.locator("..").locator(".splitmenu").evaluate(async (menu) => {
+      await Promise.all(menu.getAnimations().map((animation) => animation.finished));
+    });
+    await captureLayout(page, "task-header-request-review-390.png");
+    await request.click();
+  } else {
+    await more.click();
+    expect(await page.getByRole("menuitem", { name: /Request review/ }).count()).toBe(0);
+    await page.keyboard.press("Escape");
+    expect(await action.textContent()).toBe("Request review");
+    await action.click();
+  }
+  expect(await page.evaluate(() => window.__taskHeader.destination)).toMatchObject({
+    name: "workspace", workspaceId: "ws-3f2a91c4", tab: "changes",
+  });
+}
+
+async function armHeaderScroll(page) {
+  await page.getByRole("button", { name: moreName }).focus();
+  await page.locator(headerSelector).evaluate((header) => {
+    Object.assign(window.__taskHeader, {
+      watch: header.querySelector(".rail-watch"), more: document.activeElement,
+    });
+  });
+  await page.mouse.move(160, 490);
+}
+
+async function checkStableHeaderScroll(page, delta, collapsed) {
+  const pane = page.locator("#task-header-fixture");
+  const geometry = () => pane.evaluate((node) => ({
+    scroll: node.scrollTop,
+    rowTop: node.querySelector("#comment-header-comment-10").getBoundingClientRect().top,
+    extent: node.scrollHeight,
+  }));
+  const before = await geometry();
+  await page.mouse.wheel(0, delta);
+  await expect.poll(async () => (await page.locator(headerSelector).getAttribute("data-collapsed")) !== null).toBe(collapsed);
+  await page.locator(headerSelector).evaluate(async (header) => {
+    await Promise.all(header.getAnimations().map((animation) => animation.finished));
+  });
+  const after = await geometry();
+  expect(after.scroll - before.scroll).toBe(delta);
+  expect(after.rowTop - before.rowTop).toBeCloseTo(-delta, 0);
+  expect(after.extent).toBe(before.extent);
+  expect(await page.locator(headerSelector).evaluate((header) =>
+    header.querySelector(".rail-watch") === window.__taskHeader.watch &&
+    header.querySelector("[data-task-more]") === window.__taskHeader.more &&
+    document.activeElement === window.__taskHeader.more)).toBe(true);
+}
+
+it.each([390, 1280])("moves the review request to the appropriate header action at %spx", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await mountTaskHeaderFixture(page, basePath);
+    await checkStatusRow(page);
+    await checkReviewRequest(page, width);
+  }, headerViewport(width));
+}, 30_000);
+
+it.each([390, 1280])("collapses and reveals a stable overlay header at %spx", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountTaskHeaderFixture(page, basePath, { longTimeline: true });
+    await captureLayout(page, `task-header-expanded-${width}.png`);
+    await armHeaderScroll(page);
+    await checkStableHeaderScroll(page, 720, true);
+    await captureLayout(page, `task-header-collapsed-${width}.png`);
+    await page.mouse.wheel(0, -2);
+    await page.waitForFunction(() => document.querySelector("#task-header-fixture").scrollTop === 718);
+    expect(await page.locator(headerSelector).getAttribute("data-collapsed")).not.toBeNull();
+    await checkStableHeaderScroll(page, -26, false);
+    const after = await page.locator("#task-header-fixture").evaluate((pane) => pane.scrollTop);
+    expect(after).toBeGreaterThan(500);
+  }, headerViewport(width));
+}, 30_000);
+
+it("opens a deep comment with a compact header and ignores a programmatic upward scroll", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountTaskHeaderFixture(page, basePath, { longTimeline: true, commentId: "header-comment-17" });
+    const header = page.locator(headerSelector);
+    await page.locator("#comment-header-comment-17.task-comment-target").waitFor();
+    expect(await header.getAttribute("data-collapsed")).not.toBeNull();
+    await page.locator("#task-header-fixture").evaluate((pane) => { pane.scrollTop -= 80; });
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await header.getAttribute("data-collapsed")).not.toBeNull();
+    expect(await header.evaluate((node) => node.getAnimations().length)).toBe(0);
+  }, headerViewport(390));
+}, 30_000);
 
 async function overwriteCachedTask(page, patch) {
   await page.evaluate((patch) => window.__taskHeader.update(patch), patch);

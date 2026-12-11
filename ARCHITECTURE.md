@@ -3200,11 +3200,14 @@ review view, revision or commit. That temporary width is bounded by the
 viewport; a cold review still opens with the usual responsive columns or tabs.
 
 The comment bar mounts once beside the task page frame and stays aligned to
-the reading column as the page switches layouts. It measures its height for
-the scroller's bottom padding and uses `visualViewport` to lift above the phone
+the reading column as the page switches layouts. It shares the chat composer
+surface and controls. An empty draft keeps the field inline, and text moves
+the same field above the actions. The bar measures its height for the
+scroller's bottom padding and uses `visualViewport` to lift above the phone
 keyboard. The padding also accounts for any part of the pane that the keyboard
-covers. The bar's Approve button and phone menu mirror the available
-verdicts and their state from the review header, invoking the same controls.
+covers. The jump pill floats above the bar without taking up room inside it.
+The bar's Approve button and phone menu mirror the available verdicts and their
+state from the review header, invoking the same controls.
 
 **Review comment batches (#970).** A batch is the reviewer's anchored task
 comments on one saved revision, posted since their previous verdict on that
@@ -5803,10 +5806,13 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   cached `tasks.subtasks` support, the section, the breadcrumb and
   the Later tab are not drawn, and a saved Later view paints the List.
 - **Task header and Task info** (#1432). `trackerTaskPage.js` mounts the
-  shared header (`trackerTaskHeader.js`) on task and review pages. Its
-  wrapping row shows status, priority when set, labels, assignee, watch and
-  the task actions menu. Status opens an anchored menu and assignee opens the
-  shared picker. `trackerTaskLinks.js` adds a line only when cached task links
+  shared header (`trackerTaskHeader.js`) on task and review pages. The
+  issue number and status share a row with Watch and More task actions.
+  Request review joins those controls when eligible and appears in the menu
+  on phones. A downward scroll past the header collapses it to the title and
+  actions. A short upward scroll reveals the full header over the timeline.
+  The kept action controls retain focus across both layouts. Status opens an
+  anchored menu and assignee opens the shared picker. `trackerTaskLinks.js` adds a line only when cached task links
   or dependencies exist. `trackerTaskInfo.js` keeps a mounted dialog while
   open and updates its metadata from cached task records. The header and
   dialog use the same task actions, and cache paints preserve open controls

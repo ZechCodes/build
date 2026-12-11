@@ -36,6 +36,7 @@ async function mountTask(page, basePath, savedDraft = "") {
   });
   await loadBrowserModules(page, {
     cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", ui: "src/core/localUiState.js",
+    reading: "src/core/taskTimelineReading.js",
   }, basePath);
   await page.evaluate(async ({ record, savedDraft }) => {
     const { cache, taskPage, ui } = window.__layoutModules;
@@ -86,6 +87,9 @@ function measure(page) {
   }, { bar, field, last });
 }
 
+const settleMotion = (locator) => locator.evaluate((node) =>
+  Promise.all(node.getAnimations().map((animation) => animation.finished.catch(() => {}))));
+
 async function parkAtTail(page) {
   await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
   await page.getByRole("button", { name: "Jump to bottom" }).click();
@@ -103,11 +107,19 @@ for (const width of [390, 1280]) {
       expect(resting.bar.left).toBeCloseTo(resting.timeline.left, 0);
       expect(resting.bar.right).toBeCloseTo(resting.timeline.right, 0);
       expect(resting.last.bottom).toBeLessThanOrEqual(resting.bar.top + 1);
+      await settleMotion(page.locator(".task-page-head"));
       await captureLayout(page, `task-floating-bar-${width}-rest.png`);
 
       await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
       const jump = page.getByRole("button", { name: "Jump to bottom" });
-      expect(await jump.evaluate((button, bar) => !!button.closest(bar), bar)).toBe(true);
+      expect(await jump.evaluate((button, bar) => {
+        const panel = document.querySelector(bar);
+        return !panel.contains(button)
+          && button.getBoundingClientRect().bottom <= panel.getBoundingClientRect().top - 6;
+      }, bar)).toBe(true);
+      const withJump = await measure(page);
+      expect(withJump.bar).toEqual(resting.bar);
+      expect(withJump.field).toEqual(resting.field);
       await captureLayout(page, `task-floating-bar-${width}-jump.png`);
       await jump.click();
       await page.getByRole("button", { name: "Jump to bottom" }).waitFor({ state: "hidden" });
@@ -117,6 +129,7 @@ for (const width of [390, 1280]) {
       await expect.poll(async () => (await measure(page)).top).toBeGreaterThan(resting.top);
       const focused = await measure(page);
       expect(focused.last.bottom).toBeLessThanOrEqual(focused.bar.top + 1);
+      await settleMotion(page.locator(".task-composer .composer-inline"));
       await captureLayout(page, `task-floating-bar-${width}-focused.png`);
       await text.fill("Line\n".repeat(100));
       // At 844px the shared 320px composer ceiling would be too short.
@@ -127,7 +140,7 @@ for (const width of [390, 1280]) {
       expect((await measure(page)).field.height).toBeGreaterThan(resting.field.height + 20);
       await text.fill("");
       await text.blur();
-      expect((await measure(page)).bar.height).toBeCloseTo(resting.bar.height, 0);
+      await expect.poll(async () => (await measure(page)).bar.height).toBeCloseTo(resting.bar.height, 0);
 
       const reading = await page.locator("#task-pane").evaluate((pane) => {
         pane.scrollTop = pane.scrollTop / 2;
@@ -195,10 +208,11 @@ it("lifts above the visual viewport without moving the task's scroll position", 
     await mountTask(page, basePath);
     await parkAtTail(page);
     await page.locator(field).fill("Line\n".repeat(100));
-    await expect.poll(async () => {
-      const { last, bar } = await measure(page);
-      return last.bottom - bar.top;
-    }).toBeLessThanOrEqual(1);
+    await settleMotion(page.locator(".task-composer .composer-inline"));
+    await page.waitForFunction(() => {
+      const pane = document.querySelector("#task-pane");
+      return Math.abs(pane.scrollHeight - pane.clientHeight - pane.scrollTop) <= 1;
+    });
     const before = await measure(page);
     const changeViewport = (height) => page.evaluate((height) => {
       const viewport = window.visualViewport;
@@ -210,6 +224,9 @@ it("lifts above the visual viewport without moving the task's scroll position", 
     await expect.poll(async () => (await measure(page)).bar.bottom).toBeCloseTo(530, 0);
     const lifted = await measure(page);
     expect(lifted.field.height).toBeCloseTo(530 * 0.4, 0);
+    const readingBottom = await page.locator("#task-pane").evaluate((pane) =>
+      window.__layoutModules.reading.taskReadingViewport(pane).bottom);
+    expect(readingBottom).toBeCloseTo(lifted.bar.top, 0);
     expect(lifted.top).toBe(before.top);
     await changeViewport(844);
     await expect.poll(async () => (await measure(page)).bar.bottom).toBeCloseTo(before.bar.bottom, 0);
@@ -228,10 +245,10 @@ it("coalesces window and visual viewport events into one placement per frame", a
     await mountTask(page, basePath);
     await parkAtTail(page);
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const reads = await page.locator(bar).evaluate(async (bar) => {
-      const measure = bar.getBoundingClientRect;
+    const reads = await page.locator(".task-timeline").evaluate(async (column) => {
+      const measure = column.getBoundingClientRect;
       let calls = 0;
-      bar.getBoundingClientRect = function () { calls++; return measure.call(this); };
+      column.getBoundingClientRect = function () { calls++; return measure.call(this); };
       try {
         const viewport = window.visualViewport;
         Object.defineProperty(viewport, "height", { value: 550, configurable: true });
@@ -244,7 +261,7 @@ it("coalesces window and visual viewport events into one placement per frame", a
         await new Promise((resolve) => requestAnimationFrame(resolve));
         return { immediate, afterFrame: calls };
       } finally {
-        bar.getBoundingClientRect = measure;
+        column.getBoundingClientRect = measure;
       }
     });
     expect(reads).toEqual({ immediate: 0, afterFrame: 1 });

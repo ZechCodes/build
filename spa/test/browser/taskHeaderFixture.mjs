@@ -6,7 +6,7 @@ const answer = JSON.parse(await readFile(new URL("../../../fixtures/api/v1/tasks
 export const headerWidths = [390, 1280];
 export const headerViewport = (width) => ({ width, height: width === 1280 ? 800 : 844 });
 
-function headerRecord() {
+function headerRecord({ longTimeline = false } = {}) {
   const { task, timeline } = structuredClone(answer.result);
   task.number = 1432;
   task.read_through = timeline[2].id;
@@ -16,15 +16,22 @@ function headerRecord() {
   task.dependencies = { blocked: false, waiting_on: [], blocks: [], blocks_count: 0 };
   task.links.branches = [];
   task.links.commits = [];
+  task.linked_reviews = [];
   const identity = task.identities[task.assignee.agent_id];
   identity.name = "Header builder";
   identity.workspace_name = "Task header";
-  return { task, timeline: [timeline[0], {
+  const comment = {
     ...timeline[2], body: "The metadata is now easy to find on the phone. I'll check that the task controls stay open when fresh updates arrive.",
-  }] };
+  };
+  if (!longTimeline) return { task, timeline: [timeline[0], comment] };
+  task.title = "Keep the task header and its actions together while reading a long activity timeline";
+  task.read_through = null;
+  return { task, timeline: [timeline[0], ...Array.from({ length: 24 }, (_, index) => ({
+    ...comment, id: `header-comment-${index.toString().padStart(2, "0")}`,
+  }))] };
 }
 
-export async function mountTaskHeaderFixture(page, basePath) {
+export async function mountTaskHeaderFixture(page, basePath, options = {}) {
   await mountLayout(page, '<div id="tabbody" class="flush"><main id="task-header-fixture" class="task-surface"></main></div>', {
     basePath, styles: `@import url("${basePath}src/styles/tasks.css");
       @import url("${basePath}src/styles/surfaces.css");
@@ -32,9 +39,10 @@ export async function mountTaskHeaderFixture(page, basePath) {
   });
   await loadBrowserModules(page, {
     cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", waitingOn: "src/core/taskWaitingOnSupport.js",
+    reviewSupport: "src/core/taskReviewSupport.js",
   }, basePath);
-  await page.evaluate(async (record) => {
-    const { cache, taskPage, waitingOn } = window.__layoutModules;
+  await page.evaluate(async ({ record, commentId }) => {
+    const { cache, taskPage, waitingOn, reviewSupport } = window.__layoutModules;
     const { task } = record;
     const deviceId = "header-device";
     const projectId = task.project_id;
@@ -51,15 +59,17 @@ export async function mountTaskHeaderFixture(page, basePath) {
       ...task, id: "task-other-labels", number: 1431, labels: ["accessibility", "layout"],
     }], columns: [] });
     await waitingOn.rememberTaskWaitingOnSupport(deviceId, { tasks: { waitingOn: true } });
+    await reviewSupport.rememberReviewSupport(deviceId, { reviews: { forTask: true } });
     await writeTask(record);
     window.__taskHeader = {
       update(patch) { Object.assign(task, patch); return writeTask(record); },
       view: taskPage.mountTaskPage(document.querySelector("#task-header-fixture"), {
-        deviceId, projectId, projectKey, taskId: task.id, callRpc: () => new Promise(() => {}),
-        feed: () => feed, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
+        deviceId, projectId, projectKey, taskId: task.id, commentId, callRpc: () => new Promise(() => {}),
+        feed: () => feed, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
+        navigate: (route) => { window.__taskHeader.destination = route; },
       }),
     };
-  }, headerRecord());
+  }, { record: headerRecord(options), commentId: options.commentId });
   await page.locator(".task-page-title").waitFor({ timeout: 5000 });
   await page.evaluate(async () => { await document.fonts.ready; });
 }

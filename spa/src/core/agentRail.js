@@ -3412,6 +3412,7 @@ function mountRailOnContext(host, context, swap) {
         sendId: COMPOSER_IDS.send,
         hintId: COMPOSER_IDS.hint,
         placeholder: composerPlaceholder(),
+        glassy: true,
         attachable: true,
         secretAttachable: canAttachSecret(),
         modelMenu: true,

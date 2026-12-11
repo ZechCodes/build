@@ -49,7 +49,7 @@ import {
   COMMENT_INPUT_ID,
   commentSendLabel,
   taskPageFrame,
-  taskHeadingHtml,
+  taskHeadingMarksHtml,
   taskHeadWorkHtml,
   TASK_COMMENT_BAR,
   REVIEW_COMMENTS_FRAME,
@@ -79,6 +79,8 @@ import { summaryAddress } from "./taskSummaryCache.js";
 import { syncWatchButton, WATCH_BUTTON_SELECTOR } from "./watchToggle.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { createTaskHeader } from "./trackerTaskHeader.js";
+import { createTaskHeaderScroll } from "./taskHeaderScroll.js";
+import { parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
 import { enqueueTaskMetadataEdit, taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
@@ -96,7 +98,6 @@ import { readTaskChecklistSupport, taskChecklistSupportAddress } from "./taskChe
 import { createTaskReplyNavigation } from "./taskCommentReplies.js";
 import { createTaskSubtaskRegion } from "./taskSubtasksPage.js";
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
-import { mountMeasuredHeight } from "./measuredInset.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
 import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
@@ -249,7 +250,6 @@ export function mountTaskPage(host, options) {
   let selectedAnchorPage = null;
   let anchorIncarnation = null;
   let anchorSelection = 0;
-  let stopHeadMeasurement = () => {};
   let reviewPage = null;
   let commentRecovery = null;
   let consumingCommentDraft = null;
@@ -346,6 +346,7 @@ export function mountTaskPage(host, options) {
   const header = createTaskHeader({
     scope: { ...secretFormScope, onEdgesChanged: () => void refresh() },
     catalog: state.catalog, refreshCatalog: state.refreshCatalog,
+    navigate: state.navigate,
     actions: {
       status: update("status", "Could not move this task"),
       priority: update("priority", "Could not set the priority"),
@@ -354,6 +355,10 @@ export function mountTaskPage(host, options) {
       subtasks: subtasks.open,
       editBody: (opener) => { if (!archiveView.readOnly()) bodyEditor.open(opener); },
     },
+  });
+  const headerScroll = createTaskHeaderScroll(host, header.hideDetails, () => {
+    header.reposition();
+    scheduleRead();
   });
   const commentDraft = watchUiState(uiAddress({
     deviceId: state.deviceId,
@@ -538,13 +543,13 @@ export function mountTaskPage(host, options) {
     unframed = html;
     Object.values(held).forEach((parts) => parts.clear());
     header.dispose();
+    headerScroll.unmount();
     bodyDisclosure.dispose();
     commentReviewActions?.dispose();
     commentReviewActions = null;
     commentBar?.dispose();
     commentBar = null;
     host.innerHTML = html;
-    stopHeadMeasurement();
     timelineOpening?.reset();
     canKeepOpeningPosition = null;
     host.classList.remove("task-opening-position");
@@ -564,6 +569,7 @@ export function mountTaskPage(host, options) {
       return;
     }
     header.dispose();
+    headerScroll.unmount();
     if (!framed) host.replaceChildren();
     reviewTemplate = nextTemplate;
     framed = true;
@@ -670,6 +676,7 @@ export function mountTaskPage(host, options) {
         ...landing, unreadSelector: atTop ? null : ".task-unread-line", fallbackToStart: atTop,
         scrollEnd: timelineEnd, unreadTop: taskTimelineLandingTop,
         onLand(settled, restore) {
+          if (headerScroll.land()) restore();
           syncCommentBar();
           landing.onLand(settled, restore);
         },
@@ -738,16 +745,22 @@ export function mountTaskPage(host, options) {
 
   function syncHeader(head, context, mounted) {
     if (mounted) {
-      stopHeadMeasurement();
-      stopHeadMeasurement = mountMeasuredHeight(head, host, "--task-page-head-height");
       header.mount(head);
       wireWatch();
     }
-    const title = head.querySelector("[data-task-heading]");
-    title.classList.toggle("task-review-title", reviewTemplate);
-    patchInnerHtml(title, taskHeadingHtml(state.task, context));
+    head.querySelector(".task-head-content").classList.toggle("task-review-title", reviewTemplate);
+    patchInnerHtml(head.querySelector("[data-task-head-marks]"), taskHeadingMarksHtml(state.task, context));
+    patchInnerHtml(head.querySelector("[data-task-head-parent]"), parentBreadcrumbHtml(state.task, context));
+    syncHeaderTitles(head, state.task.title);
     patchInnerHtml(head.querySelector("[data-task-head-work]"), taskHeadWorkHtml(state.task, context));
     header.sync(state.task, context);
+    if (mounted) headerScroll.mount(head);
+  }
+
+  function syncHeaderTitles(head, value) {
+    for (const title of head.querySelectorAll(".task-page-title, .task-head-short-title")) {
+      if (title.textContent !== value) title.textContent = value;
+    }
   }
 
   /** The timeline's rows, patched inside the list the `timeline` part stood
@@ -811,7 +824,10 @@ export function mountTaskPage(host, options) {
     openRoutedReviewAnchor();
     if (!reviewCommentsVisible()) return;
     const found = focusTaskComment(host, state.commentId, { scroll: !commentFocused });
-    if (found) commentFocused = true;
+    if (found) {
+      if (!commentFocused) headerScroll.land();
+      commentFocused = true;
+    }
     else if (!commentFocused && !openedAtTop) host.scrollTop = 0;
     openedAtTop = true;
   }
@@ -1699,12 +1715,12 @@ export function mountTaskPage(host, options) {
       bodySecrets.dispose();
       commentSecretsForm.dispose();
       releaseSyncTask();
-      stopHeadMeasurement();
       replyNavigation.dispose();
       bodyWrites.dispose();
       bodyEditor.dispose();
       bodyDisclosure.dispose();
       header.dispose();
+      headerScroll.dispose();
       subtasks.dispose();
       reviewPage?.dispose();
       commentDraft.dispose();

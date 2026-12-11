@@ -438,6 +438,10 @@ jobs:
     needs: [version, apple-creds, checksums, liveness]
     runs-on: ubuntu-22.04
     steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-assets
@@ -482,11 +486,11 @@ jobs:
           else
             macos_line="macOS binaries are **unsigned and not notarized**. macOS will warn on first run; open System Settings → Privacy & Security and allow it."
           fi
+          notes_kind=stable
           if [ "$PRERELEASE" = "true" ]; then
-            install_notes=$'This is a pre-release cut from `dev`.\n\nDownload this build from the assets below.'
-          else
-            install_notes=$'Install:\n\n    curl -fsSL https://getbuild.ing/install.sh | sh'
+            notes_kind=prerelease
           fi
+          install_notes="$(python3 scripts/bridge-release-install-notes.py "$notes_kind")"
           cat >> notes.md <<NOTES
           build-bridge ${VERSION}, built from ${SOURCE_REPO}@${COMMIT}.
 

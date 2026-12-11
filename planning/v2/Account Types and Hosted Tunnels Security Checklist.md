@@ -71,6 +71,31 @@ The affected rows retain the **100/100** offline checklist score.
 | 6 | 10/10 | Mounted TLS tests verify connector-only client attribution, direct-listener socket attribution, and fresh verification for a known digest after evidence expiry while its exact binding has a live Opening. Two detached renewal jobs consume their Opening's allowance and leave capacity for another Opening. Binding checks, revocation and SSE handle regressions remain covered. |
 | 9 | 10/10 | HTTP policy tests cover canonical configured allowlist origins, exact Origin matching on requests and preflights, invalid origin configuration and the terminal-ticket Origin vectors. |
 
+## Production prep (#1462)
+
+**Offline score: 100/100.** The rows below retain 10/10 on Linux x86_64 with
+the #1181 and #1235 evidence above and these production-prep checks. The app
+policy changes are in `d2703864f` and the manifests are in `7fd768374`. The
+[production rollout](../../deploy/README.md#production-hosted-tunnels) records
+the live checks under #1182, including production database identity, scoped
+Cloudflare access, the signed release, REST/SSE/WSS and cleanup.
+
+| # | Offline | Production-prep evidence |
+| --- | --- | --- |
+| 1 | 10/10 | P5/P6 exercise exact Kubernetes context and matching UUID, refusal before initiating subprocesses, production issuer/URL checks before connecting, effective identity refusal before reading account data, dry-run preview, idempotence and a single audited promotion with the bridge offline. The production connection is simulated. |
+| 2 | 10/10 | P5 checks the `b` worker config and `10`/`50` defaults. P7 verifies capacity, ownership and cleanup controls. The operator fills the account and zone IDs with approved values. |
+| 3 | 10/10 | P5 inspects the worker's two file mounts and the issuer's wrapping-key-only mount. P5/P6 verify that lookup uses stdin and returns only the UUID and account state over the exec output, with no new files, audit rows or log output. |
+| 4 | 10/10 | The release workflow builds the bridge from the approved tag and signs the two unchanged Linux connector pins. The existing connector qualification applies to those pins. The operator verifies the fresh manifest and device version at rollout. |
+| 6 | 10/10 | The rollback procedure withdraws entitlement with the issuer and worker running, checks DNS deletion before tunnel deletion, and restores the prior account type. P7 covers scoped provider operations. |
+| 9 | 10/10 | P5 checks that only the `b` prefix is configured for the production issuer and worker and that the dev configuration still uses `bd`. The operator verifies the wildcard TLS and hosted origin at rollout. |
+| 10 | 10/10 | The runbook captures prior app and relay revisions and uses explicit image rollback targets. It records managed bridge rollback and the matching-store requirement. The rollout calls for a fresh desktop build for native HTTPS/WSS. |
+
+| Run | Targeted check from the repository root | Exit | Result |
+| --- | --- | --- | --- |
+| P5 | `nice -n 10 uv run --frozen --project skriftapp pytest -q` on `test_account_policy.py`, `test_account_policy_migration.py` and `test_dev_deploy.py`, with `-k 'account_policy or hosted_tunnel_workloads or production_tunnel_operator_config or renderer_'` | 0 | 43 passed. |
+| P6 | `nice -n 10 uv run --frozen --project tools/buildctl pytest -q` on `test_account_cli.py`, `test_cli_registry.py` and `test_runtime.py` | 0 | 43 passed with fake subprocess runners and temporary homes. |
+| P7 | `nice -n 10 uv run --frozen --project skriftapp pytest -q` on `test_hosted_tunnel_provisioner.py`, `test_hosted_tunnel_worker.py` and `test_hosted_tunnel_claim.py`, with `-k 'scope or ownership or capacity or limit or credential or prefix or environment'` | 0 | 22 passed with synthetic provider inputs. |
+
 ## Core-dump amendment (#1235)
 
 Implementation commit: `dbb0fca0b634ffa7b99027b88e0c51aec5a268fa`. Evidence platform: Linux

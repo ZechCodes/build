@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { acknowledgeProvisionalItem, createThreadCache, createThreadState, currentRevisionId, formatRelativeDate, mergeThreadItems, provisionalThreadItem, threadHtml, threadItemKey, windowFromThreadPayload, wireThreadAttachments, wireThreadComposer, wireThreadLinks, wireThreadRevisionLinks, withoutProvisionalItem } from "../src/core/thread.js";
+import { acknowledgeProvisionalItem, createThreadCache, createThreadState, currentRevisionId, formatRelativeDate, mergeThreadItems, paintThreadEntries, provisionalThreadItem, threadHtml, threadItemKey, timelineEntries, windowFromThreadPayload, wireThreadAttachments, wireThreadComposer, wireThreadLinks, wireThreadPostActions, wireThreadRevisionLinks, withoutProvisionalItem } from "../src/core/thread.js";
 import { composerHtml } from "../src/core/composer.js";
 import { diffThreadMessages } from "../src/core/notes.js";
 import { fetchThreadAttachment } from "../src/core/threadAttachmentPages.js";
@@ -25,7 +25,7 @@ describe("conversation thread rendering", () => {
   });
 
   it("renders each persisted native delivery state on the user's message", () => {
-    const statuses = ["queued", "submitted", "sent", "seen", "uncertain", "failed"];
+    const statuses = ["sending", "queued", "submitted", "sent", "seen", "uncertain", "failed"];
     document.body.innerHTML = threadHtml({
       items: statuses.map((delivery_status, index) => ({
         type: "message",
@@ -36,9 +36,10 @@ describe("conversation thread rendering", () => {
     const markers = [...document.querySelectorAll(".delivery-status")];
     expect(markers.map((marker) => marker.dataset.deliveryStatus)).toEqual(statuses);
     expect(markers.map((marker) => marker.textContent)).toEqual([
-      "Queued", "Queued", "Sent", "Seen", "Delivery uncertain", "Failed",
+      "Sending", "Queued", "Queued", "Sent", "Seen", "Delivery uncertain", "Failed",
     ]);
     expect(markers.map((marker) => marker.getAttribute("aria-label"))).toEqual([
+      "Sending to Build",
       "Queued for the agent",
       "Queued for the agent",
       "Sent to the agent",
@@ -298,6 +299,77 @@ describe("conversation thread rendering", () => {
     expect(shown).toContain("Claude Code session ended");
     expect(shown).not.toMatch(/claude_adk/);
     expect(shown).not.toMatch(/headless/i);
+  });
+});
+
+describe("local thread post actions", () => {
+  const post = (operationId, deliveryStatus, localPost) => {
+    const item = provisionalThreadItem({ operationId, deliveryStatus, message: { body: "Original <text>" } });
+    if (localPost) item.data.local_post = localPost;
+    return item;
+  };
+
+  const actOn = (operationId, action) => document.querySelector(
+    `[data-thread-local-post="${operationId}"] [data-thread-post-action="${action}"]`,
+  );
+
+  it("shows actions from cached local post state", () => {
+    document.body.innerHTML = threadHtml({ items: [
+      post("waiting", "sending", { attempted: false }),
+      post("in-flight", "sending", { attempted: true }),
+      post("failed", "failed", { attempted: true }),
+      post("uncertain", "uncertain", { attempted: true }),
+      post("accepted", "queued"),
+      post("option", "sending", { attempted: false, message: { option_reply: {} } }),
+    ] });
+    expect(actOn("waiting", "edit")).not.toBeNull();
+    expect(actOn("waiting", "delete")).not.toBeNull();
+    expect(actOn("waiting", "retry")).toBeNull();
+    expect(document.querySelector('[data-thread-local-post="in-flight"]')).toBeNull();
+    expect(actOn("failed", "retry")).not.toBeNull();
+    expect(actOn("uncertain", "retry")).not.toBeNull();
+    expect(actOn("uncertain", "delete")).toBeNull();
+    expect(document.querySelector('[data-thread-local-post="accepted"]')).toBeNull();
+    expect(actOn("option", "edit")).toBeNull();
+    expect(actOn("option", "delete")).not.toBeNull();
+  });
+
+  it("keeps inline edits through a cache repaint and submits the operation and text", async () => {
+    const waiting = post("waiting", "sending", { attempted: false });
+    const perform = vi.fn();
+    document.body.replaceChildren();
+    const paint = (items) => {
+      paintThreadEntries(document.body, timelineEntries(items, "Agent", "conversation", []));
+      wireThreadPostActions(document.body, perform);
+    };
+    paint([waiting]);
+    actOn("waiting", "edit").click();
+    const input = document.querySelector(".thread-post-editor textarea");
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    expect(input.value).toBe("Original <text>");
+    input.value = "Revised <text>";
+    paint([waiting, post("other", "uncertain", { attempted: true })]);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("Revised <text>");
+
+    input.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(input.closest("details").open).toBe(false));
+    expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "edit", operationId: "waiting", body: "Revised <text>" });
+  });
+
+  it("dispatches delete and retry on their own operations", async () => {
+    document.body.innerHTML = threadHtml({ items: [
+      post("waiting", "sending", { attempted: false }),
+      post("failed", "failed", { attempted: true }),
+    ] });
+    const perform = vi.fn();
+    wireThreadPostActions(document.body, perform);
+    actOn("waiting", "delete").click();
+    actOn("failed", "retry").click();
+    await vi.waitFor(() => expect(perform.mock.calls).toEqual([
+      [{ action: "delete", operationId: "waiting" }],
+      [{ action: "retry", operationId: "failed" }],
+    ]));
   });
 });
 

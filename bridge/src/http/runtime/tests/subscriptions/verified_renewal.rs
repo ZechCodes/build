@@ -1,9 +1,10 @@
 //! Renewal end to end: the production verifier, a hosted introspection
 //! endpoint and the production TLS listener. Evidence here is fresh for
-//! `WINDOW` instead of production's 30 s, so real time crosses a grant.
+//! `WINDOW` instead of production's 30 s, with grant time advanced explicitly.
 use super::*;
+use std::future::Future;
 use std::time::Duration;
-use tokio::time::Instant;
+use tokio::time::{advance, Instant};
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -13,6 +14,20 @@ const WINDOW: Duration = Duration::from_secs(6);
 const OPENING_BEARER: &str = "account-bound-token";
 const OTHER_BEARER: &str = "other-family-token";
 const INTROSPECT: &str = "/api/bridge-http/introspect";
+
+async fn with_manual_time(test: impl Future<Output = ()>) {
+    // A pending blocking task inhibits Tokio's automatic clock advances while
+    // the test awaits real socket I/O. Its wall-clock bound only catches hangs.
+    let (finished, completion) = std::sync::mpsc::channel();
+    let mut watchdog =
+        tokio::task::spawn_blocking(move || completion.recv_timeout(Duration::from_secs(30)));
+    tokio::select! {
+        () = test => {}
+        _ = &mut watchdog => panic!("hosted renewal fixture timed out waiting for I/O"),
+    }
+    finished.send(()).unwrap();
+    watchdog.await.unwrap().unwrap();
+}
 
 fn active(family: &str) -> ResponseTemplate {
     let exp = std::time::SystemTime::now()
@@ -59,7 +74,13 @@ struct HostedOpening {
 }
 
 async fn hosted_opening(renewal: ResponseTemplate) -> HostedOpening {
-    hosted_opening_on_ingress(renewal, MountedIngress::Personal).await
+    let opening = hosted_opening_on_ingress(renewal, MountedIngress::Personal).await;
+    assert_eq!(
+        Instant::now(),
+        opening.opened_at,
+        "I/O preserves the grant clock"
+    );
+    opening
 }
 
 async fn hosted_opening_on_ingress(
@@ -173,80 +194,96 @@ impl HostedOpening {
         Instant::now()
     }
 
-    async fn sleep_past_first_grant(&self) {
-        tokio::time::sleep_until(self.opened_at + WINDOW + Duration::from_secs(1)).await;
+    async fn advance_to_age(&self, age: Duration) {
+        advance((self.opened_at + age).duration_since(Instant::now())).await;
+    }
+
+    async fn assert_ends_at_first_deadline(&mut self, why: &str) {
+        let tick = Duration::from_millis(1);
+        self.advance_to_age(WINDOW - tick).await;
+        self.assert_delivers(why).await;
+        self.advance_to_age(WINDOW + tick).await;
+        self.ended_at().await;
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_hosted_renewal_carries_the_tls_stream_past_its_first_grant() {
-    let mut opening = hosted_opening(active("family-a")).await;
-    tokio::time::sleep_until(opening.opened_at + WINDOW * 2 / 3).await;
+    with_manual_time(async {
+        let mut opening = hosted_opening(active("family-a")).await;
+        opening.advance_to_age(WINDOW * 2 / 3).await;
 
-    let (status, renewed) = opening.renew_as(OPENING_BEARER).await;
+        let (status, renewed) = opening.renew_as(OPENING_BEARER).await;
 
-    assert_eq!(status, StatusCode::OK, "{}", renewed["error_code"]);
-    assert_eq!(
-        opening.introspections().await,
-        2,
-        "renewal asks hosted afresh, never the cache"
-    );
-    opening.sleep_past_first_grant().await;
-    opening
-        .assert_delivers("the renewed stream outlives its first grant")
-        .await;
-    opening.mounted.shutdown().await;
-}
-
-#[tokio::test]
-async fn hosted_inactive_at_renewal_ends_the_tls_stream_at_once() {
-    let mut opening = hosted_opening(ResponseTemplate::new(200).set_body_json(json!({
-        "active": false
-    })))
+        assert_eq!(status, StatusCode::OK, "{}", renewed["error_code"]);
+        assert_eq!(
+            opening.introspections().await,
+            2,
+            "renewal asks hosted afresh, never the cache"
+        );
+        opening
+            .advance_to_age(WINDOW + Duration::from_secs(1))
+            .await;
+        opening
+            .assert_delivers("the renewed stream outlives its first grant")
+            .await;
+        opening.mounted.shutdown().await;
+    })
     .await;
-
-    let (status, refused) = opening.renew_as(OPENING_BEARER).await;
-
-    assert_eq!(
-        status,
-        StatusCode::UNAUTHORIZED,
-        "{}",
-        refused["error_code"]
-    );
-    assert_eq!(refused["error_code"], "invalid_credential");
-    let ended_at = opening.ended_at().await;
-    assert!(
-        ended_at < opening.opened_at + WINDOW,
-        "revocation, not the grant deadline, ended the stream"
-    );
-    assert_eq!(opening.push().await, StatusCode::UNAUTHORIZED);
-    opening.mounted.shutdown().await;
 }
 
-#[tokio::test]
-async fn hosted_unavailable_at_renewal_leaves_only_the_first_deadline() {
-    let mut opening = hosted_opening(ResponseTemplate::new(503)).await;
-    tokio::time::sleep_until(opening.opened_at + WINDOW * 2 / 3).await;
-
-    let (status, refused) = opening.renew_as(OPENING_BEARER).await;
-
-    assert_eq!(
-        status,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "{}",
-        refused["error_code"]
-    );
-    assert_eq!(refused["retryable"], true);
-    assert_eq!(opening.introspections().await, 2);
-    opening
-        .assert_delivers("open until the first grant's deadline")
+#[tokio::test(start_paused = true)]
+async fn hosted_inactive_at_renewal_ends_the_tls_stream_at_once() {
+    with_manual_time(async {
+        let mut opening = hosted_opening(ResponseTemplate::new(200).set_body_json(json!({
+            "active": false
+        })))
         .await;
-    let ended_at = opening.ended_at().await;
-    assert!(
-        ended_at >= opening.opened_at + WINDOW,
-        "the stream ran to its first deadline"
-    );
-    opening.mounted.shutdown().await;
+
+        let (status, refused) = opening.renew_as(OPENING_BEARER).await;
+
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{}",
+            refused["error_code"]
+        );
+        assert_eq!(refused["error_code"], "invalid_credential");
+        // Let the idle stream observe the revoked grant on its next recheck.
+        advance(crate::http::listener::AUTHORITY_RECHECK + Duration::from_millis(1)).await;
+        let ended_at = opening.ended_at().await;
+        assert!(
+            ended_at < opening.opened_at + WINDOW,
+            "revocation ended the stream before the grant deadline"
+        );
+        assert_eq!(opening.push().await, StatusCode::UNAUTHORIZED);
+        opening.mounted.shutdown().await;
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn hosted_unavailable_at_renewal_leaves_only_the_first_deadline() {
+    with_manual_time(async {
+        let mut opening = hosted_opening(ResponseTemplate::new(503)).await;
+        opening.advance_to_age(WINDOW * 2 / 3).await;
+
+        let (status, refused) = opening.renew_as(OPENING_BEARER).await;
+
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{}",
+            refused["error_code"]
+        );
+        assert_eq!(refused["retryable"], true);
+        assert_eq!(opening.introspections().await, 2);
+        opening
+            .assert_ends_at_first_deadline("open until the first grant's deadline")
+            .await;
+        opening.mounted.shutdown().await;
+    })
+    .await;
 }
 
 async fn renewal_status(app: &Router, session_id: &str, bearer: &str) -> StatusCode {
@@ -306,30 +343,28 @@ async fn opening_renewal_capacity_counts_detached_verification_jobs() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn another_bindings_bearer_cannot_renew_the_tls_opening() {
-    let mut opening = hosted_opening(active("family-a")).await;
-    hosted_answers(&opening.hosted, OTHER_BEARER, active("family-b"), None).await;
-    tokio::time::sleep_until(opening.opened_at + WINDOW * 2 / 3).await;
+    with_manual_time(async {
+        let mut opening = hosted_opening(active("family-a")).await;
+        hosted_answers(&opening.hosted, OTHER_BEARER, active("family-b"), None).await;
+        opening.advance_to_age(WINDOW * 2 / 3).await;
 
-    let (status, refused) = opening.renew_as(OTHER_BEARER).await;
+        let (status, refused) = opening.renew_as(OTHER_BEARER).await;
 
-    assert_eq!(status, StatusCode::NOT_FOUND, "{}", refused["error_code"]);
-    assert_eq!(refused["error_code"], "not_found");
-    opening
-        .assert_delivers("the 404 leaves the original stream untouched")
-        .await;
-    let ended_at = opening.ended_at().await;
-    assert!(
-        ended_at >= opening.opened_at + WINDOW,
-        "the stream kept its own deadline"
-    );
-    opening.mounted.shutdown().await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{}", refused["error_code"]);
+        assert_eq!(refused["error_code"], "not_found");
+        opening
+            .assert_ends_at_first_deadline("the 404 leaves the original stream untouched")
+            .await;
+        opening.mounted.shutdown().await;
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn only_a_live_opening_can_reserve_renewal_capacity_after_peer_throttling() {
-    let opening = hosted_opening(active("family-a")).await;
+    let opening = hosted_opening_on_ingress(active("family-a"), MountedIngress::Personal).await;
     let rotated = "rotated-family-token";
     let unknown = "unknown-test-bearer";
     hosted_answers(&opening.hosted, rotated, active("family-a"), None).await;

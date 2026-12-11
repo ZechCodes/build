@@ -3,6 +3,7 @@ use crate::http::discovery::{CanonicalOrigin, DeviceProofSigner};
 use crate::http::listener::PeerAddress;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use std::net::IpAddr;
 
 fn fixture() -> (HttpRuntime, Vec<u8>, Arc<AtomicUsize>) {
     let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
@@ -39,13 +40,15 @@ fn request(body: Body) -> Request<Body> {
 }
 
 fn request_from(source: u8, body: Body) -> Request<Body> {
+    request_from_ip([192, 0, 2, source].into(), body)
+}
+
+fn request_from_ip(source: IpAddr, body: Body) -> Request<Body> {
     let mut request = Request::post("/.well-known/build-bridge")
         .header(CONTENT_TYPE, "application/json")
         .body(body)
         .unwrap();
-    request
-        .extensions_mut()
-        .insert(PeerAddress([192, 0, 2, source].into()));
+    request.extensions_mut().insert(PeerAddress(source));
     request
 }
 
@@ -167,12 +170,16 @@ async fn discovery_refuses_malformed_oversized_and_replayed_bodies() {
 async fn discovery_rate_limit_uses_socket_peer_and_shutdown_fences_signing() {
     let (runtime, _, _) = fixture();
     for index in 0..10 {
-        let mut req = request(challenge(&format!("challenge-{index}")));
+        let mut req = request(Body::from("{invalid-json"));
         req.headers_mut().insert(
             "x-forwarded-for",
             HeaderValue::from_str(&format!("192.0.2.{index}")).unwrap(),
         );
-        response_json(runtime.router().oneshot(req).await.unwrap(), StatusCode::OK).await;
+        response_json(
+            runtime.router().oneshot(req).await.unwrap(),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
     }
     response_json(
         runtime
@@ -345,56 +352,106 @@ async fn discovery_invalid_requests_only_spend_the_source_budget() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn discovery_device_limit_and_replay_window_are_bounded() {
+async fn discovery_repeated_sources_leave_signing_capacity_for_a_fresh_peer() {
     let (runtime, _, _) = fixture();
-    for index in 0..59 {
-        let req = request_from(index + 1, challenge(&format!("challenge-{index}")));
-        response_json(runtime.router().oneshot(req).await.unwrap(), StatusCode::OK).await;
+    let app = runtime.router();
+    let mut proofs = 0;
+    for source in 1..=6 {
+        for index in 0..10 {
+            let request = request_from(source, challenge(&format!("valid-{source}-{index}")));
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert!(matches!(
+                response.status(),
+                StatusCode::OK | StatusCode::TOO_MANY_REQUESTS
+            ));
+            if response.status() == StatusCode::OK {
+                proofs += 1;
+            }
+        }
     }
     response_json(
-        runtime
-            .router()
-            .oneshot(request_from(60, challenge("challenge-0")))
-            .await
-            .unwrap(),
-        StatusCode::CONFLICT,
-    )
-    .await;
-    response_json(
-        runtime
-            .router()
-            .oneshot(request_from(60, challenge("last-admitted")))
+        app.oneshot(request_from(7, challenge("first-proof")))
             .await
             .unwrap(),
         StatusCode::OK,
     )
     .await;
-    let req = request_from(100, challenge("device-limited"));
+    assert_eq!(proofs, 6 * 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn discovery_source_budget_groups_ipv6_prefixes_and_ipv4_aliases() {
+    for [source, same_bucket, separate_bucket] in [
+        ["2001:db8:1:1::1", "2001:db8:1:1:abcd::1", "2001:db8:1:2::1"],
+        ["192.0.2.1", "::ffff:192.0.2.1", "192.0.2.2"],
+    ] {
+        let (runtime, _, _) = fixture();
+        let app = runtime.router();
+        let source = source.parse().unwrap();
+        let same_bucket = same_bucket.parse().unwrap();
+        let separate_bucket = separate_bucket.parse().unwrap();
+        for _ in 0..10 {
+            let request = request_from_ip(source, Body::from("{invalid-json"));
+            response_json(
+                app.clone().oneshot(request).await.unwrap(),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        }
+        let request = request_from_ip(same_bucket, challenge("shared-source-budget"));
+        response_json(
+            app.clone().oneshot(request).await.unwrap(),
+            StatusCode::TOO_MANY_REQUESTS,
+        )
+        .await;
+        let request = request_from_ip(separate_bucket, challenge("separate-source-budget"));
+        response_json(app.oneshot(request).await.unwrap(), StatusCode::OK).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn discovery_signing_sources_are_bounded_and_replays_live_through_two_windows() {
+    let (runtime, _, _) = fixture();
+    let app = runtime.router();
+    for window in 0..=1 {
+        for source in 1..=128 {
+            for index in 0..4 {
+                let req = request_from(
+                    source,
+                    challenge(&format!("proof-{window}-{source}-{index}")),
+                );
+                assert_eq!(
+                    app.clone().oneshot(req).await.unwrap().status(),
+                    StatusCode::OK
+                );
+            }
+        }
+        response_json(
+            app.clone()
+                .oneshot(request_from(129, challenge("source-table-full")))
+                .await
+                .unwrap(),
+            StatusCode::TOO_MANY_REQUESTS,
+        )
+        .await;
+        if window == 0 {
+            tokio::time::advance(std::time::Duration::from_secs(61)).await;
+        }
+    }
+    let replay = || request(challenge("proof-0-1-0"));
     response_json(
-        runtime.router().oneshot(req).await.unwrap(),
-        StatusCode::TOO_MANY_REQUESTS,
-    )
-    .await;
-    tokio::time::advance(std::time::Duration::from_secs(61)).await;
-    response_json(
-        runtime
-            .router()
-            .oneshot(request(challenge("challenge-0")))
-            .await
-            .unwrap(),
+        app.clone().oneshot(replay()).await.unwrap(),
         StatusCode::CONFLICT,
     )
     .await;
     tokio::time::advance(std::time::Duration::from_secs(5)).await;
     response_json(
-        runtime
-            .router()
-            .oneshot(request(challenge("challenge-0")))
-            .await
-            .unwrap(),
-        StatusCode::OK,
+        app.clone().oneshot(replay()).await.unwrap(),
+        StatusCode::TOO_MANY_REQUESTS,
     )
     .await;
+    tokio::time::advance(std::time::Duration::from_secs(55)).await;
+    response_json(app.oneshot(replay()).await.unwrap(), StatusCode::OK).await;
 }
 
 #[tokio::test(start_paused = true)]

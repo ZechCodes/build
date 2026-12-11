@@ -47,6 +47,10 @@ pub(in crate::app) struct CompactionLedger {
 }
 
 impl CompactionLedger {
+    pub(in crate::app) fn has_pending_request(&self, owner: &str, agent_id: &str) -> bool {
+        self.requested.contains_key(&key(owner, agent_id))
+    }
+
     pub(in crate::app) fn forget(&mut self, owner: &str, agent_id: &str) {
         self.requested.remove(&key(owner, agent_id));
         self.sent.remove(&key(owner, agent_id));

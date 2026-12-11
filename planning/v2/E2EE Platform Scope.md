@@ -147,6 +147,13 @@ That's the whole contract. Claude Code, Codex, and OpenCode all fit.
 
 ## 4. Task Model & Lifecycle
 
+On the project task board, Build marks an open In progress or In review task
+stalled when its task tree and the agents assigned to it have no activity
+for the project's threshold. The defaults are two hours in progress and one
+day in review. Tasks assigned to the user or held by unresolved prerequisites
+are excluded. Build records the marker on the task, clears it when work
+resumes, and reports the deepest stalled tasks to the project coordinator.
+
 A **task** is: a goal, a worktree + branch, a sequence of phase sessions, and a state.
 
 ```

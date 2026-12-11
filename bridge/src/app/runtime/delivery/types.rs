@@ -106,11 +106,16 @@ impl PendingAgentTurn {
         self.operation_id.is_none() && self.wants_catch_up
     }
 
+    pub(in crate::app) fn is_stall_nudge(&self) -> bool {
+        self.phase == "stalled_tasks"
+    }
+
     /// Whether sending this turn also delivers what `other` was queued to
     /// say: both read the same agent's unread thread, so one is enough.
     pub(in crate::app) fn carries(&self, other: &PendingAgentTurn) -> bool {
         self.reads_unread_thread()
             && other.reads_unread_thread()
+            && (!self.is_stall_nudge() || other.is_stall_nudge())
             && self.owner == other.owner
             && self.tab_key() == other.tab_key()
     }

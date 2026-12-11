@@ -906,6 +906,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         build_bridge::reclaim::ReclaimPolicy::from_env(),
     )
     .await;
+    let stall_service = AppState::spawn_task_stall_service(app.clone()).await;
     // Keeps each source's base branch in step with its remote, fast-forward
     // only, for the sources that have it on (#267).
     let source_sync_stop =
@@ -940,6 +941,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     // kills every session on the device at once, and nothing but this says so.
     // Cancellation is a held atomic handle: shutdown never waits on the app mutex.
     drop(review_sync);
+    drop(stall_service);
     drop(retention);
     drop(receiver_maintenance);
     daemon_secrets::stop_sweeper(secret_sweeper).await;

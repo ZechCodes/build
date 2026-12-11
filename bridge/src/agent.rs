@@ -193,6 +193,10 @@ pub struct Agent {
     /// When the agent's current working interval began, if it is working now.
     #[serde(default)]
     pub working_since: Option<String>,
+    /// Last turn or background-work boundary observed for this exact agent.
+    /// Remains after the working clock clears and after the bridge restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_turn_activity_ms: Option<i64>,
     /// Why the last turn queued for this agent never reached a harness.
     ///
     /// A start is answered before the harness exists, so the client lays a
@@ -364,6 +368,7 @@ impl Agent {
             active_model: None,
             active_effort: None,
             working_since: None,
+            last_turn_activity_ms: None,
             start_error: None,
             topic: None,
             name: None,

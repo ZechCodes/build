@@ -12,6 +12,7 @@ pub(in crate::app) mod retention;
 pub(in crate::app) mod review_sync;
 pub(in crate::app) mod sessions;
 pub(in crate::app) mod spawning;
+pub(in crate::app) mod stall_activity;
 pub(in crate::app) mod storage_maintenance;
 pub(in crate::app) mod terminals;
 pub(in crate::app) mod turn_failures;

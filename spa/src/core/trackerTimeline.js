@@ -145,6 +145,19 @@ const reclaimedSentence = (payload) => {
   return `reclaimed ${workspaceNamed(payload)}${size}`;
 };
 
+const IDLE_DURATION_UNITS = [[86_400, "d"], [3600, "h"], [60, "m"], [1, "s"]];
+
+function stalledSentence({ idle_secs: seconds }) {
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return "recorded no agent activity";
+  const duration = [];
+  for (const [unit, suffix] of IDLE_DURATION_UNITS) {
+    const count = Math.floor(seconds / unit);
+    if (count) duration.push(`${count}${suffix}`);
+    seconds %= unit;
+  }
+  return `recorded no agent activity for ${duration.join(" ")}`;
+}
+
 /** An agent stopped tracking, or Build stopped it because the task finished
  *  (#444): then Build is the actor, and the sentence names who stopped hearing. */
 const untrackedSentence = (payload, _columns, reading) => {
@@ -163,6 +176,8 @@ const SENTENCES = Object.freeze({
   closed: (payload) => closedSentence(payload),
   reopened: () => "reopened this",
   dispatched: () => "started an agent on this",
+  stalled: stalledSentence,
+  stall_cleared: () => "cleared the stalled marker",
   branch_deleted: (payload) => branchDeletedSentence(payload),
   branch_kept: branchKeptSentence,
   workspace_idle: (payload) =>

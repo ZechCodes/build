@@ -2,12 +2,15 @@ use super::source_directory_claims::SourceDirectoryLease;
 use super::{
     canonical_source_path, repo_name_from_url, safe_mount_name, usable_project_name, ProjectSource,
 };
+use crate::api::v1::board::ProjectSetTaskStallThresholdsParams;
+use crate::api::ApiError;
 use crate::app::config::accept_isolation;
 use crate::app::{expand_tilde, require_str, AppState};
 use crate::lifecycle::{
     CloneRepo, CreateRepo, InitializeRepo, OpenRepo, PendingRow, PendingState, Performed,
     WorktreeChange, WorktreeMutation,
 };
+use crate::reclaim::TaskStallThresholds;
 use crate::remote_url::usable_remote_url;
 use serde_json::Value;
 
@@ -809,6 +812,50 @@ impl AppState {
         })?;
         self.note_board_lists_changed(crate::changes::BoardLists::PROJECTS);
         Ok(value)
+    }
+
+    pub(crate) fn project_set_task_stall_thresholds(
+        &mut self,
+        params: ProjectSetTaskStallThresholdsParams,
+    ) -> Result<Value, ApiError> {
+        let ProjectSetTaskStallThresholdsParams {
+            project_id,
+            in_progress_secs,
+            in_review_secs,
+        } = params;
+        self.refuse_archived_project(&project_id)?;
+        if in_progress_secs.is_none() && in_review_secs.is_none() {
+            return Err(ApiError::invalid_params(
+                "Provide an idle duration for In progress or In review.",
+            ));
+        }
+        let current = self.project_for(&project_id)?.task_stall_thresholds;
+        let thresholds = TaskStallThresholds {
+            in_progress_secs: stall_threshold(in_progress_secs, current.in_progress_secs)?,
+            in_review_secs: stall_threshold(in_review_secs, current.in_review_secs)?,
+        };
+        let row = self.commit_project_configuration_with_observation(
+            &project_id,
+            |projects| {
+                projects.set_task_stall_thresholds(&project_id, thresholds);
+                Ok(())
+            },
+            None,
+        )?;
+        self.note_board_lists_changed(crate::changes::BoardLists::PROJECTS);
+        self.nudge_stall_sweep();
+        Ok(row)
+    }
+}
+
+fn stall_threshold(seconds: Option<u64>, current: u64) -> Result<u64, ApiError> {
+    let value = seconds.unwrap_or(current);
+    if TaskStallThresholds::is_supported_seconds(value) {
+        Ok(value)
+    } else {
+        Err(ApiError::invalid_params(
+            "Idle durations must be positive whole numbers of seconds up to 9,007,199,254,740,991.",
+        ))
     }
 }
 

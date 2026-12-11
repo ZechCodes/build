@@ -16,6 +16,7 @@ impl ActivityProbe {
             session: Arc::downgrade(session),
             instance,
             frame_clock: Arc::clone(&state.lock().unwrap().frame_clock),
+            background_work: AtomicBool::new(false),
         }))
     }
 

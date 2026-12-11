@@ -20,6 +20,7 @@
 use std::time::{Duration, Instant};
 
 use super::super::types::PendingAgentTurn;
+use crate::app::TabKey;
 
 /// How long an idle tracker's notice waits for the rest of its burst.
 pub(in crate::app) const NOTICE_SETTLE_WINDOW: Duration = Duration::from_secs(30);
@@ -130,6 +131,14 @@ impl SettlingTurns {
         self.waiting
             .iter()
             .any(|waiting| waiting.turn.owner == owner)
+    }
+
+    pub(super) fn has_pending_wake(&self, key: &TabKey) -> bool {
+        self.waiting.iter().any(|waiting| {
+            waiting.until.is_some()
+                && !waiting.turn.is_stall_nudge()
+                && waiting.turn.tab_key() == *key
+        })
     }
 
     pub(super) fn len(&self) -> usize {

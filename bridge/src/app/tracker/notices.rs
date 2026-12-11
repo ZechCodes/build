@@ -273,6 +273,16 @@ impl AppState {
             write(thread, &now);
             Ok(serde_json::Value::Null)
         })?;
+        self.enqueue_build_notice(addressed, phase, kind);
+        Ok(())
+    }
+
+    pub(super) fn enqueue_build_notice(
+        &mut self,
+        addressed: AddressedAgent,
+        phase: &'static str,
+        kind: Option<crate::agent_message::MessageKind>,
+    ) {
         self.delivery_queue
             .enqueue_after_settle_window(PendingAgentTurn {
                 operation_id: None,
@@ -293,7 +303,6 @@ impl AppState {
                 wants_catch_up: true,
                 survives_refusal: false,
             });
-        Ok(())
     }
 }
 
@@ -414,6 +423,8 @@ fn notice_of(write: &TaskWrite, actor_name: Option<String>) -> Option<TaskNotice
         | TaskEventKind::WorkspaceIdle
         | TaskEventKind::WorkspacePruned
         | TaskEventKind::WorkspaceReclaimed
+        | TaskEventKind::Stalled
+        | TaskEventKind::StallCleared
         | TaskEventKind::SubtaskAdded
         | TaskEventKind::SubtaskFinished => None,
         TaskEventKind::ReviewCompleted => Some(plain("completed the review")),
@@ -512,6 +523,8 @@ pub(in crate::app) fn notice_of_entry(entry: &crate::tracker::TimelineEntry) -> 
                 | TaskEventKind::WorkspaceIdle
                 | TaskEventKind::WorkspacePruned
                 | TaskEventKind::WorkspaceReclaimed
+                | TaskEventKind::Stalled
+                | TaskEventKind::StallCleared
                 | TaskEventKind::SubtaskAdded
                 | TaskEventKind::SubtaskFinished => None,
                 TaskEventKind::ReviewCompleted => Some(plain("completed the review")),

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
-use crate::harness::{AgentSession, AgentStatus, SessionOutput};
+use crate::harness::{AgentSession, AgentStatus, SessionOutput, SessionStatusSnapshot};
 use crate::reaper::Retirement;
 use crate::screen::{ScreenHandle, ScreenIdentity, TerminalHandle};
 use crate::thread::SessionInstance;
@@ -56,10 +56,39 @@ pub(in crate::app) struct SessionRegistry {
     /// A failed roster save cannot undo an agent binding's actual retirement.
     /// Agent IDs are shared by aliases; owner IDs only support deletion cleanup.
     retired_bindings: HashMap<String, String>,
+    stall_nudges: HashMap<String, StallNudge>,
     next_terminal: u64,
     /// Where the tabs' byte pumps paint: the daemon's push runtime, or — with
     /// none set, as in the tests — whatever runtime starts them.
     push_runtime: Option<tokio::runtime::Handle>,
+}
+
+struct StallNudge {
+    owner: String,
+    before: Option<StallNudgeBoundary>,
+}
+
+struct StallNudgeBoundary {
+    ended_turns: u64,
+    last_worked_at: Option<String>,
+}
+
+impl StallNudge {
+    fn covers(&self, snapshot: Option<&SessionStatusSnapshot>) -> bool {
+        let Some((before, snapshot)) = self.before.as_ref().zip(snapshot) else {
+            return true;
+        };
+        // ADK counts parent turns even while background activity keeps its
+        // state Working. Codex and Pi also carry the previous departure from
+        // Working, which identifies a subsequent execution interval.
+        if snapshot.ended_turn_count > before.ended_turns {
+            snapshot.ended_turn_count == before.ended_turns.saturating_add(1)
+                && snapshot.turn_open != Some(true)
+        } else {
+            snapshot.status != AgentStatus::Working
+                || snapshot.last_worked_at == before.last_worked_at
+        }
+    }
 }
 
 struct SecretLaunchContext {
@@ -265,9 +294,45 @@ impl SessionRegistry {
             secret_authority: super::SecretSessionAuthority::new(),
             secret_launch: None,
             retired_bindings: HashMap::new(),
+            stall_nudges: HashMap::new(),
             next_terminal: 1,
             push_runtime: None,
         }
+    }
+
+    /// Remember which otherwise ordinary provider interval was started by the
+    /// stalled-task service. The caller fences this to the current session.
+    pub(in crate::app) fn remember_stall_nudge(
+        &mut self,
+        owner: &str,
+        agent: &str,
+        before: Option<&SessionStatusSnapshot>,
+    ) {
+        self.stall_nudges.insert(
+            agent.to_owned(),
+            StallNudge {
+                owner: owner.to_owned(),
+                before: before.map(|snapshot| StallNudgeBoundary {
+                    ended_turns: snapshot.ended_turn_count,
+                    last_worked_at: snapshot.last_worked_at.clone(),
+                }),
+            },
+        );
+    }
+
+    pub(in crate::app) fn stall_nudge_only(
+        &self,
+        owner: &str,
+        agent: &str,
+        snapshot: Option<&SessionStatusSnapshot>,
+    ) -> bool {
+        self.stall_nudges
+            .get(agent)
+            .is_some_and(|notice| notice.owner == owner && notice.covers(snapshot))
+    }
+
+    pub(in crate::app) fn forget_stall_nudge(&mut self, owner: &str, agent: &str) -> bool {
+        self.stall_nudge_only(owner, agent, None) && self.stall_nudges.remove(agent).is_some()
     }
 
     fn insert_tab(&mut self, key: TabKey, tab: Tab) -> Option<Tab> {

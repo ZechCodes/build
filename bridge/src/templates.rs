@@ -1529,3 +1529,6 @@ mod tests {
         files
     }
 }
+pub(crate) const STALLED_TASKS_MESSAGE_PREFIX: &str = "Build's stalled task report\n";
+pub(crate) const MESSAGE_STALLED_TASKS: &str =
+    include_str!("../templates/messages/stalled_tasks.md");

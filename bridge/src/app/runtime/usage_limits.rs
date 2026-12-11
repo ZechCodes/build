@@ -155,6 +155,19 @@ impl UsageLimits {
             .contains_key(&(owner.to_string(), agent_id.to_string()))
     }
 
+    pub(in crate::app) fn has_pending_retry(&self, owner: &str, agent_id: &str) -> bool {
+        self.stopped
+            .get(&(owner.to_string(), agent_id.to_string()))
+            .is_some_and(|stopped| {
+                !stopped.resumed
+                    && (stopped.retry_owed
+                        || self
+                            .by_harness
+                            .get(stopped.harness.wire_id())
+                            .is_some_and(|limit| !limit.reset_retry_done))
+            })
+    }
+
     /// Retry stopped agents once when their reported reset has passed.
     pub(in crate::app) fn release_due(
         &mut self,

@@ -1087,7 +1087,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.49.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.50.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.50.0 advertises `tasks.stalled` and `project.set_task_stall_thresholds`.
+  Task details, summary pages and watched rows carry an optional UTC
+  `stalled` timestamp. The task timeline carries Build-authored `stalled`
+  and `stall_cleared` entries. The existing task invalidations and durable
+  sync scopes publish both transitions.
   3.49.0 enables `secrets.management` on HTTP and WebRTC (#1339).
   3.48.0 registered `secrets.inventory`, `secrets.edit` and the tagged
   management selectors on `secrets.audit` and `secrets.revoke` behind the
@@ -3032,6 +3037,30 @@ once on a greeted machine that names the verb, else at its next greeting), and
 paints from the cache: the greeting writes whether the machine measures
 (`spa/src/core/workspaceSizeSupport.js`), and a row with no size yet shows a
 dim dash there rather than a spinner.
+
+### Stalled tasks (#1460)
+
+`app/tracker/stall_service.rs` sweeps open tasks every minute without a
+connected client. Agent turn activity and threshold changes can request an
+earlier sweep. The service reads the open task graph and relevant activity
+from SQLite outside the app lock. It reduces activity from descendants,
+checks the exact assigned agents and their pending or background work, then
+revalidates the task facts before committing marker changes. In progress and
+In review default to two hours and one day respectively. The project can
+change either threshold in Lifecycle settings.
+
+Build's quiet timeline entries accompany marker transitions. Task activity
+clears existing markers on the affected task and its open ancestors within
+the task write. A real turn on an assigned agent also clears the marker.
+The board, task lines and page headers read the marker from their existing
+caches. It has no effect on the task column or unread state.
+
+Each project's coordinator gets one notice per sweep with the deepest
+newly stalled tasks, and a daily digest at the quiet-workspace digest time
+while tasks remain stalled. The delivery receipt and coordinator message
+land in one transaction. A notice wakes the coordinator even if it holds
+the stalled task. A turn devoted solely to this notice is excluded from
+stall activity. Ordinary deliveries and task actions still count.
 
 ### Task reviews
 

@@ -117,6 +117,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             ProjectRow
         ),
         v1_method!(
+            "project.set_task_stall_thresholds",
+            project_set_task_stall_thresholds,
+            ProjectSetTaskStallThresholdsParams,
+            ProjectRow
+        ),
+        v1_method!(
             "project.ensure_conversation",
             project_ensure_conversation,
             ProjectEnsureConversationParams,
@@ -200,6 +206,15 @@ pub struct ProjectDeleteResult {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ProjectParams {
     pub project_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ProjectSetTaskStallThresholdsParams {
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_progress_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_review_secs: Option<u64>,
 }
 
 /// Give this project a conversation owner, and name what the agents on it run.
@@ -624,6 +639,8 @@ pub struct ProjectRow {
     pub compaction_thresholds: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_stall_thresholds: Option<crate::reclaim::TaskStallThresholds>,
 
     pub project_id: String,
     pub name: String,
@@ -801,6 +818,8 @@ pub struct FeedItemRow {
 /// rather than reach the client.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TrackerTaskRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalled: Option<String>,
     /// Always `tracker_task`. Not `task`, which the feed already spends on
     /// the multi-stage kind and routes to another page.
     pub kind: String,
@@ -1334,6 +1353,13 @@ fn project_set_isolation(
     params: ProjectSetIsolationParams,
 ) -> Result<Answer<ProjectRow>, ApiError> {
     answer(app.project_set_isolation(&params.wire())).map_err(refine)
+}
+
+fn project_set_task_stall_thresholds(
+    app: &mut AppState,
+    params: ProjectSetTaskStallThresholdsParams,
+) -> Result<Answer<ProjectRow>, ApiError> {
+    answer(Ok(app.project_set_task_stall_thresholds(params)?))
 }
 
 fn project_ensure_conversation(

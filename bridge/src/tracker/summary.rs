@@ -48,6 +48,8 @@ pub(crate) fn attention_bookkeeping(entry: &TimelineEntry) -> bool {
         | Kind::DispatchDeferred
         | Kind::DispatchFailed
         | Kind::Dispatched
+        | Kind::Stalled
+        | Kind::StallCleared
         | Kind::SubtaskAdded
         | Kind::SubtaskFinished => true,
         Kind::Linked | Kind::Unlinked => event.payload.get("waiting_on").is_some(),
@@ -154,6 +156,8 @@ pub(crate) fn event_counts_as_unread(event: &crate::tracker::TaskEvent) -> bool 
         | Kind::WorkspaceIdle
         | Kind::WorkspacePruned
         | Kind::WorkspaceReclaimed
+        | Kind::Stalled
+        | Kind::StallCleared
         | Kind::SubtaskAdded
         | Kind::SubtaskFinished => false,
     }

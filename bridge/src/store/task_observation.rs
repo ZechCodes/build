@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 pub(crate) struct TrackerTaskPublication {
     pub current: TrackerTaskObservation,
     pub related: Vec<TrackerTaskObservation>,
+    /// A descendant's activity cleared these markers in the same transaction.
+    pub stall_cleared_ancestors: Vec<String>,
 }
 
 pub(crate) struct TrackerTaskObservation {
@@ -38,6 +40,8 @@ impl ReadTransaction<'_> {
         removed_dependencies: &[String],
     ) -> Result<TrackerTaskPublication, StoreError> {
         let mut related_ids = self.tracker_task_neighbors(&task.id)?;
+        let stall_cleared_ancestors = super::sync::task_stall_clears(self.connection(), &task.id)?;
+        related_ids.extend(stall_cleared_ancestors.iter().cloned());
         related_ids.extend(removed_dependencies.iter().cloned());
         related_ids.remove(&task.id);
         let mut related = Vec::new();
@@ -57,6 +61,7 @@ impl ReadTransaction<'_> {
         Ok(TrackerTaskPublication {
             current: self.tracker_task_observation(task)?,
             related,
+            stall_cleared_ancestors,
         })
     }
 

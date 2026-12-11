@@ -65,6 +65,7 @@ mod secret_create;
 mod secret_receipts;
 mod secret_update;
 mod selections;
+mod stall_service;
 mod subtask_notices;
 mod summaries;
 mod tools;
@@ -469,7 +470,7 @@ impl AppState {
     ) {
         let counts_changed = self.refresh_project_list_counts(project);
         let observations = std::iter::once(&publication.current).chain(publication.related.iter());
-        let mut changed = Vec::new();
+        let mut changed = publication.stall_cleared_ancestors.clone();
         for observation in observations {
             self.task_admission_keys.borrow_mut().insert(
                 observation.task.id.clone(),
@@ -720,10 +721,17 @@ impl AppState {
     /// Called after the write lands, never before: a subscriber told to refetch
     /// ahead of the commit would read the state the write is about to replace.
     pub(in crate::app) fn note_tasks_changed(&self, project_id: &str, task_id: &str) {
+        let mut changed = vec![task_id.to_string()];
         if let Some(project) = self.projects.get(project_id) {
             self.task_admission_keys
                 .borrow_mut()
                 .insert(task_id.into(), project.project_key.clone());
+            if let Some(store) = &self.store {
+                match store.task_stall_ancestor_ids(&project.project_key, task_id) {
+                    Ok(ancestors) => changed.extend(ancestors),
+                    Err(error) => eprintln!("stalled task ancestors {project_id}: {error}"),
+                }
+            }
         }
         let counts_changed = self.refresh_project_list_counts(project_id);
         if self.snapshot_projection_initialized() {
@@ -732,7 +740,7 @@ impl AppState {
             }
             self.publish_snapshot_projection();
         }
-        self.changes.note_tasks(project_id, &[task_id.to_string()]);
+        self.changes.note_tasks(project_id, &changed);
         self.note_project_list_counts(counts_changed);
     }
 

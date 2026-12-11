@@ -291,7 +291,7 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   assert.ok(release.capabilities.includes("secrets.inventory"));
   assert.ok(release.capabilities.includes("secrets.edit"));
   assert.ok(!release.capabilities.includes("secrets.management"));
-  assert.equal(greeting.api_version, "3.49.0");
+  assert.equal(greeting.api_version, "3.50.0");
   assert.ok(greeting.capabilities.includes("secrets.management"));
   assert.ok(release.capabilities.includes("tasks.secretDetail"));
   assert.ok(release.capabilities.includes("tasks.secretAttachments"));

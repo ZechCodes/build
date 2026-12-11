@@ -115,6 +115,7 @@ pub(in crate::app) const USER_ACTIVITY_VERBS: &[&str] = &[
     "project.remove_source",
     "project.set_isolation",
     "project.set_remote",
+    "project.set_task_stall_thresholds",
     "project.update_source",
     "run.abandon",
     "run.adopt",

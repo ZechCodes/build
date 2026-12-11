@@ -58,6 +58,86 @@ pub(super) fn workspace(state: &mut AppState, project_id: &str, name: &str) -> S
 }
 
 #[test]
+fn stall_activity_retains_the_project_agents_exact_turn_after_restart() {
+    let (_home, repo) = init_repo();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = rooted(tmp.path());
+    let project = added_project(&mut app, &repo);
+    let (owner, agent) = project_agent(&mut app, &project);
+    let missing = "project-unavailable".to_string();
+    let agents = [agent.clone(), missing.clone()].into_iter().collect();
+
+    // The status watch can publish a completed turn without the pump seeing
+    // its Working snapshot first.
+    let at = "2026-12-11T12:34:56Z";
+    let mut status =
+        crate::harness::SessionStatusSnapshot::new(crate::harness::AgentStatus::Waiting);
+    status.last_worked_at = Some(at.into());
+    app.record_agent_status_snapshot(&owner, &agent, &status);
+    let facts = app.stall_agent_activity(&agents);
+    assert!(!facts[&agent].active);
+    assert!(!facts.contains_key(&missing));
+    assert_eq!(
+        facts[&agent].last_activity_ms,
+        crate::session_summary::message_millis(at)
+    );
+
+    drop(app);
+    let reopened = rooted(tmp.path());
+    assert_eq!(
+        reopened.stall_agent_activity(&agents)[&agent].last_activity_ms,
+        crate::session_summary::message_millis(at)
+    );
+}
+
+#[test]
+fn stall_activity_ignores_the_stall_report_turn_and_counts_the_next_native_turn() {
+    use crate::harness::{AgentStatus, SessionStatusSnapshot};
+
+    let (_home, repo) = init_repo();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = rooted(tmp.path());
+    let project = added_project(&mut app, &repo);
+    let (owner, agent) = project_agent(&mut app, &project);
+    let agents = [agent.clone()].into_iter().collect();
+    let initial = "2026-12-11T12:34:56Z";
+    let mut status = SessionStatusSnapshot::new(AgentStatus::Waiting);
+    status.last_worked_at = Some(initial.into());
+    status.ended_turn_count = 5;
+    app.record_agent_status_snapshot(&owner, &agent, &status);
+
+    app.session_registry
+        .remember_stall_nudge(&owner, &agent, Some(&status));
+    status.status = AgentStatus::Working;
+    status.turn_open = Some(true);
+    status.working_since = Some("2026-12-11T13:00:00Z".into());
+    app.record_agent_status_snapshot(&owner, &agent, &status);
+    assert_eq!(
+        app.stall_agent_activity(&agents)[&agent].last_activity_ms,
+        crate::session_summary::message_millis(initial)
+    );
+    status.status = AgentStatus::Waiting;
+    status.last_worked_at = Some("2026-12-11T13:00:05Z".into());
+    status.turn_open = Some(false);
+    status.working_since = None;
+    status.ended_turn_count = 6;
+    app.record_agent_status_snapshot(&owner, &agent, &status);
+    assert_eq!(
+        app.stall_agent_activity(&agents)[&agent].last_activity_ms,
+        crate::session_summary::message_millis(initial)
+    );
+    let real = "2026-12-11T13:04:00Z";
+    status.status = AgentStatus::Working;
+    status.turn_open = Some(true);
+    status.working_since = Some(real.into());
+    app.record_agent_status_snapshot(&owner, &agent, &status);
+    assert_eq!(
+        app.stall_agent_activity(&agents)[&agent].last_activity_ms,
+        crate::session_summary::message_millis(real)
+    );
+}
+
+#[test]
 fn project_and_workspace_lists_publish_pooled_session_summaries() {
     let (_home, repo) = init_repo();
     let tmp = tempfile::tempdir().unwrap();

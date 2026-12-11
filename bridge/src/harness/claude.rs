@@ -191,6 +191,7 @@ impl Harness for ClaudeHarness {
             | MessageKind::DependencyNotice
             | MessageKind::TaskReminder
             | MessageKind::IdleWorkspaces
+            | MessageKind::StalledTasks
             | MessageKind::Restarted
             | MessageKind::UsageLimitResume
             | MessageKind::AgentFailure

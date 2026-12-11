@@ -1,0 +1,143 @@
+use super::project_agent::project_agent;
+use super::runtime::frame_locks::{gated_tab, GatedHarness};
+use super::tracker::{filed, tracked};
+use super::workspace_reclaim::{call, daily, now_ms};
+use super::*;
+use crate::mcp::BridgeAction;
+use crate::tracker::Assignee;
+
+const HOUR: i64 = 3_600_000;
+
+#[test]
+fn stall_service_delivers_to_a_coordinator_holding_the_task_until_they_act() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let root = AppState::canonical_root(&app.runs[&owner].worktree.path);
+    let key = TabKey::agent(&root, &coordinator);
+    let provider = app.runs[&owner]
+        .agents
+        .by_id(&coordinator)
+        .unwrap()
+        .choice
+        .provider;
+    app.session_registry.test_insert_tab(
+        key.clone(),
+        gated_tab(
+            &root,
+            TabRole::Agent {
+                owner: owner.clone(),
+                agent_id: coordinator.clone(),
+                provider,
+            },
+            GatedHarness::new(),
+        ),
+    );
+    app.delivery_queue
+        .set_notice_settle_window_for_test(Duration::ZERO);
+    app.reclaim_policy = daily();
+    let epic = seed_task(&mut app, &project, "Epic", None);
+    let child = seed_task(&mut app, &project, "Coordinator action", Some(&epic));
+    let state = app.shared();
+    let idle_at = now_ms() + 3 * HOUR;
+
+    AppState::sweep_task_stalls_at(&state, idle_at);
+    assert!(state
+        .lock()
+        .unwrap()
+        .session_registry
+        .test_tab(&key)
+        .unwrap()
+        .last_delivered_at
+        .is_some());
+    assert!(detail(&state, &epic)["task"]["stalled"].is_string());
+    let child_detail = detail(&state, &child);
+    assert!(child_detail["task"]["stalled"].is_string());
+    let stall = child_detail["timeline"].as_array().unwrap().last().unwrap();
+    assert_eq!(stall["kind"], "stalled");
+    assert_eq!(stall["actor"], json!({"kind":"build"}));
+    assert_eq!(seen_reports(&state, &owner, &coordinator).len(), 1);
+    let first = &seen_reports(&state, &owner, &coordinator)[0];
+    assert!(first.contains("#2 \"Coordinator action\""), "{first}");
+    assert!(!first.contains("#1 \"Epic\""), "{first}");
+
+    AppState::sweep_task_stalls_at(&state, idle_at + 1_000);
+    assert_eq!(seen_reports(&state, &owner, &coordinator).len(), 1);
+    assert_eq!(
+        detail(&state, &child)["task"]["stalled"],
+        child_detail["task"]["stalled"]
+    );
+    AppState::sweep_task_stalls_at(&state, idle_at + 24 * HOUR);
+    assert_eq!(seen_reports(&state, &owner, &coordinator).len(), 2);
+
+    state
+        .lock()
+        .unwrap()
+        .on_agent_mcp_action(
+            &owner,
+            &coordinator,
+            BridgeAction::TrackerCommentTask {
+                task_id: child.clone(),
+                body: "Resuming this task.".into(),
+                refs: Vec::new(),
+                track: None,
+                attachments: Vec::new(),
+                notify_user: None,
+                mention_user: None,
+            },
+        )
+        .unwrap();
+    for id in [epic, child] {
+        let detail = detail(&state, &id);
+        assert!(detail["task"]["stalled"].is_null());
+        assert!(detail["timeline"].as_array().unwrap().iter().any(|entry| {
+            entry["kind"] == "stall_cleared" && entry["actor"] == json!({"kind":"build"})
+        }));
+    }
+}
+
+fn seed_task(app: &mut AppState, project: &str, title: &str, parent: Option<&str>) -> String {
+    let id = filed(app, project, title)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let store = app.store.as_ref().unwrap();
+    let mut task = store.load_tracker_task(&id).unwrap().unwrap();
+    task.status = "in_progress".into();
+    task.links.parent_task_id = parent.map(str::to_owned);
+    task.assignee = parent.map(|_| Assignee::ProjectAgent);
+    store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    id
+}
+
+fn seen_reports(state: &Arc<Mutex<AppState>>, owner: &str, coordinator: &str) -> Vec<String> {
+    let app = state.lock().unwrap();
+    app.runs[owner]
+        .agents
+        .by_id(coordinator)
+        .unwrap()
+        .thread
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            crate::thread::ThreadItem::Message(message)
+                if message.from_build
+                    && message
+                        .body
+                        .starts_with(crate::templates::STALLED_TASKS_MESSAGE_PREFIX) =>
+            {
+                assert_eq!(
+                    message.delivery_status,
+                    Some(crate::thread::MessageDeliveryStatus::Sent),
+                    "the provider accepted the digest turn"
+                );
+                Some(message.body.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn detail(state: &Arc<Mutex<AppState>>, id: &str) -> Value {
+    call(state, "tasks.get", json!({"task_id":id}))["result"].clone()
+}

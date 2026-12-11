@@ -1,3 +1,4 @@
+use super::super::stall_activity::is_stall_nudge_message;
 use super::compaction::compact_before_turn;
 use crate::agent_message::MessageKind;
 use crate::app::conversations::FrozenLegacyDelivery;
@@ -381,7 +382,7 @@ pub(in crate::app) fn deliver(
     // sweep wait on that lock, and how long a session takes to accept a turn is
     // its own business — a protocol write to a full pipe, an ack a harness
     // answers late, the exit-race wait below.
-    let (session, instance, legacy_payload, (kind, names)) = {
+    let (session, instance, legacy_payload, (kind, names), stall_nudge) = {
         let mut s = timer.lock(state);
         if !s.queued_agent_target_exists(turn) {
             return Ok(DeliveryOutcome::Delivered(None));
@@ -449,11 +450,19 @@ pub(in crate::app) fn deliver(
                 return Err(error);
             }
         }
+        let stall_nudge = turn.is_stall_nudge()
+            && legacy_payload
+                .as_ref()
+                .is_none_or(|payload| payload.payload.messages.iter().all(is_stall_nudge_message));
+        if stall_nudge && tab.instance.is_some() {
+            s.begin_stall_nudge(owner, agent_id, tab.session.as_ref(), spawned);
+        }
         (
             Arc::clone(&tab.session),
             tab.instance.clone(),
             legacy_payload,
             (kind, names),
+            stall_nudge,
         )
     };
     if *interrupt && spawned == Spawned::Warm {
@@ -546,9 +555,16 @@ pub(in crate::app) fn deliver(
             instance,
             std::time::Instant::now(),
         );
-        if !reports_turn_boundaries && !was_working {
-            app.record_agent_working_since(owner, &turn.agent_id, Some(now.clone()));
-            app.observe_working_state(owner, true, &now);
+        if !stall_nudge && app.session_registry.forget_stall_nudge(owner, agent_id) {
+            app.record_agent_stall_activity_at(owner, agent_id, &now);
+        }
+        if !reports_turn_boundaries {
+            if was_working {
+                app.record_agent_stall_activity_at(owner, agent_id, &now);
+            } else {
+                app.record_agent_working_since(owner, agent_id, Some(now.clone()));
+                app.observe_working_state(owner, true, &now);
+            }
         }
     } else if instance.is_none() && crate::router::is_router_agent(agent_id) {
         app.session_registry.mark_router_delivered_if_current(

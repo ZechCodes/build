@@ -174,6 +174,7 @@ impl Harness for CodexHarness {
             | MessageKind::DependencyNotice
             | MessageKind::TaskReminder
             | MessageKind::IdleWorkspaces
+            | MessageKind::StalledTasks
             | MessageKind::Restarted
             | MessageKind::UsageLimitResume
             | MessageKind::AgentFailure

@@ -180,6 +180,7 @@ const WRITE_METHODS: &[&str] = &[
     "project.set_compaction",
     "project.set_isolation",
     "project.set_remote",
+    "project.set_task_stall_thresholds",
     "project.sync_source",
     "project.update_source",
     "push.registerKey",

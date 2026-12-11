@@ -28,6 +28,7 @@ pub(in crate::app) struct DeliveryQueue {
     /// Includes silent starts: reset must not pass a drained start that has
     /// not yet acquired its process-spawn claim.
     executions_in_flight: HashMap<TabKey, DeliveryCompletion>,
+    regular_wakes_in_flight: HashMap<TabKey, usize>,
 }
 
 /// A snapshot of an agent's accepted executions. Reset waits for their final
@@ -81,6 +82,7 @@ pub(in crate::app) struct DeliveryTicket {
     owner: String,
     told_agent: Option<TabKey>,
     execution: TabKey,
+    wakes_for_work: bool,
 }
 
 impl DeliveryQueue {
@@ -191,6 +193,7 @@ impl DeliveryQueue {
             owner: turn.owner.clone(),
             told_agent: turn.says_something().then(|| turn.tab_key()),
             execution: turn.tab_key(),
+            wakes_for_work: !turn.is_stall_nudge(),
         };
         self.executions_in_flight
             .entry(ticket.execution.clone())
@@ -202,6 +205,12 @@ impl DeliveryQueue {
             .or_default() += 1;
         if let Some(agent) = &ticket.told_agent {
             *self.agents_in_flight.entry(agent.clone()).or_default() += 1;
+        }
+        if ticket.wakes_for_work {
+            *self
+                .regular_wakes_in_flight
+                .entry(ticket.execution.clone())
+                .or_default() += 1;
         }
         ticket
     }
@@ -217,6 +226,9 @@ impl DeliveryQueue {
         Self::drop_one(&mut self.owners_in_flight, &ticket.owner);
         if let Some(agent) = &ticket.told_agent {
             Self::drop_one(&mut self.agents_in_flight, agent);
+        }
+        if ticket.wakes_for_work {
+            Self::drop_one(&mut self.regular_wakes_in_flight, &ticket.execution);
         }
     }
 
@@ -241,6 +253,17 @@ impl DeliveryQueue {
                 .queued
                 .iter()
                 .any(|turn| turn.says_something() && turn.tab_key() == *key)
+    }
+
+    /// A queued or in-flight delivery or timer can still start this exact
+    /// agent. A reminder that rides the next delivery has no wake of its own.
+    pub(in crate::app) fn has_pending_wake(&self, key: &TabKey) -> bool {
+        self.regular_wakes_in_flight.contains_key(key)
+            || self
+                .queued
+                .iter()
+                .any(|turn| !turn.is_stall_nudge() && turn.tab_key() == *key)
+            || self.settling.has_pending_wake(key)
     }
 
     pub(in crate::app) fn agent_in_flight(&self, key: &TabKey) -> bool {

@@ -488,7 +488,7 @@ it("stores a viewport read mark on the first visit to a long unwatched task", as
     const next = Number(mark.slice(3)) + 1;
     await page.waitForFunction((id) => document.querySelector(".task-unread-line")?.nextElementSibling?.id === id, `comment-tc-${next}`);
     await frames(page);
-    expect(Math.abs((await readingPosition(page, next)).offset)).toBeLessThanOrEqual(8);
+    expect(Math.abs((await readingPosition(page, next)).dividerOffset)).toBeLessThanOrEqual(8);
   }, phone);
 }, 30_000);
 
@@ -501,7 +501,7 @@ it("stops paging an unwatched revisit once the window contains its read mark", a
     await page.evaluate(startCachedShell, taskHash);
     await page.waitForFunction(() => document.querySelector(".task-unread-line")?.nextElementSibling?.id === "comment-tc-101");
     await frames(page);
-    expect(Math.abs((await readingPosition(page, 101)).offset)).toBeLessThanOrEqual(8);
+    expect(Math.abs((await readingPosition(page, 101)).dividerOffset)).toBeLessThanOrEqual(8);
     expect(await page.evaluate(() => window.__pageReads)).toEqual(["before-151", "before-101"]);
   }, phone);
 }, 30_000);
@@ -516,9 +516,9 @@ it("lands at comment 11 and only advances through comments shown above the float
       await page.evaluate(startCachedShell, taskHash);
       await page.locator(row(40)).waitFor({ state: "attached" });
       await frames(page);
-      const { offset, next, dividerOffset } = await readingPosition(page, 11);
-      expect(Math.abs(offset)).toBeLessThanOrEqual(8);
+      const { next, dividerOffset } = await readingPosition(page, 11);
       expect(dividerOffset).toBeGreaterThanOrEqual(-1);
+      expect(dividerOffset).toBeLessThanOrEqual(8);
       expect(next).toBe("comment-tc-11");
       expect(await page.locator(".task-unread-line span").evaluate((label) =>
         parseFloat(getComputedStyle(label).fontSize))).toBeGreaterThanOrEqual(11);
@@ -597,7 +597,7 @@ it("loads the page across the cached window without a visible trip to the end", 
     await page.evaluate(() => window.__releaseOlder());
     await page.locator(row(11)).waitFor({ state: "attached" });
     await frames(page);
-    expect(Math.abs((await readingPosition(page, 11)).offset)).toBeLessThanOrEqual(8);
+    expect(Math.abs((await readingPosition(page, 11)).dividerOffset)).toBeLessThanOrEqual(8);
     const samples = await page.evaluate(() => window.__openingSamples);
     expect(samples.length).toBeGreaterThan(1);
     expect(samples.every(({ bottomGap }) => bottomGap > 8)).toBe(true);

@@ -36,6 +36,7 @@ async function mountTask(page, basePath, savedDraft = "") {
   });
   await loadBrowserModules(page, {
     cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", ui: "src/core/localUiState.js",
+    reading: "src/core/taskTimelineReading.js",
   }, basePath);
   await page.evaluate(async ({ record, savedDraft }) => {
     const { cache, taskPage, ui } = window.__layoutModules;
@@ -217,6 +218,9 @@ it("lifts above the visual viewport without moving the task's scroll position", 
     await expect.poll(async () => (await measure(page)).bar.bottom).toBeCloseTo(530, 0);
     const lifted = await measure(page);
     expect(lifted.field.height).toBeCloseTo(530 * 0.4, 0);
+    const readingBottom = await page.locator("#task-pane").evaluate((pane) =>
+      window.__layoutModules.reading.taskReadingViewport(pane).bottom);
+    expect(readingBottom).toBeCloseTo(lifted.bar.top, 0);
     expect(lifted.top).toBe(before.top);
     await changeViewport(844);
     await expect.poll(async () => (await measure(page)).bar.bottom).toBeCloseTo(before.bar.bottom, 0);

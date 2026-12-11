@@ -352,6 +352,29 @@ describe("a message sent from this panel", () => {
     reopened.dispose();
   });
 
+  it("dismisses a bridge-owned failure at its exact generation and caches the reply", async () => {
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
+    const threadId = "thread-generation";
+    const failed = { type: "message", data: { sequence: 8, role: "user", body: "failed", delivery_status: "failed" } };
+    const dismissed = { type: "message", data: { sequence: 8, updated_sequence: 10, role: "user", delivery_status: "dismissed" } };
+    const call = vi.fn(async () => ({ item: dismissed, thread_id: threadId }));
+    await cache.writeCached(threadAddress, { ...savedWindow, thread_id: threadId, items: [failed], deliveredSequence: 8 });
+    const repository = createChatRepository({ scope, call });
+    repository.configureCapabilities({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] });
+    const controller = repository.controller({ entityId: "run-3", agentId: "ag-1", conversationId: "ag-1", threadId });
+
+    await expect(controller.resolveFailedPost({ sequence: 8, edit: false })).resolves.toBe(true);
+    expect(call).toHaveBeenCalledExactlyOnceWith("thread.dismiss_failed", {
+      entity_id: "run-3", agent_id: "ag-1", conversation_id: "ag-1", thread_id: threadId, sequence: 8,
+    });
+    expect(await sentItems()).toEqual([dismissed]);
+    expect((await cache.readCached(threadAddress)).value.deliveredSequence).toBe(8);
+    await expect(controller.resolveFailedPost({ sequence: 8, edit: false })).resolves.toBe(false);
+    expect(call).toHaveBeenCalledTimes(1);
+    repository.dispose();
+  });
+
   it("opens a record for the first thing ever said in a conversation", async () => {
     await conversationCache.writeProvisionalMessage(threadAddress, "op-1", { body: "first words" });
 

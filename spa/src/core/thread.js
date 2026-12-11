@@ -161,7 +161,9 @@ export const provisionalItemKey = (operationId) => `${PROVISIONAL_KEY_PREFIX}${o
 export const isProvisionalItem = (item) => item?.data?.provisional === true && !!item?.data?.operation_id;
 
 export const isFailedUserPost = (message) => message?.delivery_status === "failed"
-  && message.role === "user" && !message.from_agent && !message.from_build;
+  && isReaderMessage(message);
+
+export const isDismissedPost = (item) => item.type === "message" && item.data?.delivery_status === "dismissed";
 
 /** The key an item is held under: its sequence, or the operation standing in
  *  for one. */
@@ -789,7 +791,8 @@ function postEditorHtml(message) {
   </details>`;
 }
 
-function localPostActionsHtml(message, threadState) {
+function localPostActionsHtml(message, { threadState, canDismissFailed }) {
+  if (isFailedUserPost(message)) return failedPostActionsHtml(message, canDismissFailed);
   if (!message.operation_id) return "";
   const lostEdit = threadState.lostPostEdit(message.operation_id);
   const actions = message.provisional ? postButtonsHtml(message) : "";
@@ -809,8 +812,14 @@ const editablePost = (message) => message.delivery_status === "sending" && messa
 const FAILED_POST_BUTTONS = '<button type="button" class="thread-post-action" data-thread-post-action="edit-failed">Edit</button>'
   + '<button type="button" class="thread-post-action" data-thread-post-action="cancel-failed">Cancel</button>';
 
+function failedPostActionsHtml(message, canDismissFailed) {
+  if (message.sequence != null && !canDismissFailed) return "";
+  if (message.sequence == null && !(message.provisional && message.operation_id)) return "";
+  const sequence = message.sequence == null ? "" : ` data-thread-failed-sequence="${esc(message.sequence)}"`;
+  return `<div class="thread-post-actions" data-thread-local-post="${esc(message.operation_id || "")}"${sequence}>${FAILED_POST_BUTTONS}</div>`;
+}
+
 function postButtonsHtml(message) {
-  if (isFailedUserPost(message) && message.sequence == null) return FAILED_POST_BUTTONS;
   if (message.legacy_post === "check") return '<button type="button" class="thread-post-action" data-thread-post-action="retry">Check delivery</button>';
   if (!message.local_post) return "";
   if (editablePost(message)) {
@@ -964,7 +973,7 @@ function messageCardHtml(message, agentLabel, context) {
       ${attachmentsHtml(message.attachments, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
       ${linksHtml(message.links)}
       ${optionsHtml(message, live, offer, threadState)}
-      ${messageFooterHtml(message)}${isReaderMessage(message) ? localPostActionsHtml(message, threadState) : ""}
+      ${messageFooterHtml(message)}${isReaderMessage(message) ? localPostActionsHtml(message, context) : ""}
     `;
 }
 
@@ -1860,12 +1869,12 @@ function taskMessageActivity(message, { place, agentLabels }) {
   };
 }
 
-function messageRow(item, index, agentLabel, { threadId, spoken, threadState, place, agentLabels, agentModels, secretMetadata }) {
+function messageRow(item, index, agentLabel, { threadId, spoken, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed }) {
   const message = item.data || {};
   if (drawsNoRow(message)) return [];
   const offer = offerKey(threadId, message.id);
   const live = spoken && !threadState.isSending(offer);
-  const context = { live, offer, threadState, place, agentLabels, agentModels, secretMetadata };
+  const context = { live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed };
   const row = withLazyHtml({ key: rowKey(message, index), item }, () => messageHtml(message, agentLabel, context));
   if (foldableTaskMessage(message)) row.activity = taskMessageActivity(message, context);
   return [row];
@@ -1886,7 +1895,7 @@ function timelineRowsOf(sourceItems, agentLabel, threadId, view) {
 /// is left once startup noise is dropped and the rows folded under the call
 /// that spawned them are taken out.
 function timelineOf(sourceItems, agentLabel, place) {
-  const items = sourceItems.filter((item) => !isStartupEvent(item));
+  const items = sourceItems.filter((item) => !isStartupEvent(item) && !isDismissedPost(item));
   const folding = threadFolding(items, agentLabel, place);
   const topLevelItems = items.filter((item) => !folding.foldedItems.has(item));
   // Which message may still be answered with a chip: the last one said, and
@@ -1900,12 +1909,12 @@ function timelineOf(sourceItems, agentLabel, place) {
 /// each item sits in the whole timeline, so a row drawn from a slice is the row
 /// the whole would have drawn.
 function rowsOfTimeline({ agentLabel, folding, topLevelItems, lastSpoken }, from, threadId, view) {
-  const { threadState, place, agentLabels, agentModels, secretMetadata } = view;
+  const { threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed } = view;
   return topLevelItems.slice(from).flatMap((item, offset) => {
     const index = from + offset;
     return item.type === "message"
       ? messageRow(item, index, agentLabel, {
-          threadId, spoken: index === lastSpoken, threadState, place, agentLabels, agentModels, secretMetadata,
+          threadId, spoken: index === lastSpoken, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed,
         })
       : [activityRow(item, index, agentLabel, folding)];
   });
@@ -2010,6 +2019,7 @@ export function timelineEntries(
     agentModels = {},
     secretMetadata,
     workspaces,
+    canDismissFailed,
     hiddenByLevel = 0,
     // How much of the conversation to draw (core/timelineSlice.js): none draws
     // all of it, which is what every surface but the agent panel asks for.
@@ -2026,6 +2036,7 @@ export function timelineEntries(
     agentModels,
     secretMetadata,
     workspaces,
+    canDismissFailed,
     threadId,
     threadState,
     place,
@@ -2607,10 +2618,12 @@ function wireLocalPostEditor(editor, operationId, perform, onError) {
 export function wireThreadPostActions(root, perform, onError) {
   root?.querySelectorAll("[data-thread-local-post]").forEach((group) => {
     const operationId = group.dataset.threadLocalPost;
+    const sequence = group.dataset.threadFailedSequence;
+    const identity = sequence === undefined ? { operationId } : { operationId, sequence: Number(sequence) };
     const editor = group.querySelector(".thread-post-editor");
     if (editor) wireLocalPostEditor(editor, operationId, perform, onError);
     group.querySelectorAll("button[data-thread-post-action]").forEach((button) => {
-      button.onclick = () => actOnLocalPost(button, perform, { action: button.dataset.threadPostAction, operationId }, onError);
+      button.onclick = () => actOnLocalPost(button, perform, { action: button.dataset.threadPostAction, ...identity }, onError);
     });
   });
 }

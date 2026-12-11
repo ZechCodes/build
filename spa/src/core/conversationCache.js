@@ -167,6 +167,13 @@ export async function removeFailedPost(address, operationId) {
   return removed;
 }
 
+export function cacheDismissedPost(address, item) {
+  return mergeCachedAtomically(address, (held) => {
+    if (!held || !acceptsProvisionalWrite(address, held)) return null;
+    return withItems(held, mergeThreadItems(held.items, [item]));
+  }, { reportCommit: true });
+}
+
 /** The post was taken: stamp the sequence it was written at onto the message
  *  waiting for it, so it sits where the conversation will put it. */
 export const acknowledgeProvisionalMessage = (address, operationId, sequence, deliveryStatus, recovery) =>

@@ -3175,7 +3175,7 @@ function mountRailOnContext(host, context, swap) {
 
   const chatFingerprintOf = (thread, agentLabel) => {
     const openRuns = conversationRuns().openKeys();
-    const threadState = controllerInFocus().threadState;
+    const controller = controllerInFocus();
     return chatPaintFingerprint({
       deliveredSequence: deliveredSequenceOf(),
       itemCount: threadItems(thread).length,
@@ -3189,8 +3189,8 @@ function mountRailOnContext(host, context, swap) {
       agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}`,
       secretMetadata: secretMetadataSignature(),
       slice: `${timelineSlice.signature()}:${threadCache.hasOlderItems()}`,
-      ...threadOfferState(threadState),
-    });
+      ...threadOfferState(controller.threadState),
+    }) + `|${controller.canDismissFailed()}`;
   };
 
   /// The conversation, unless nothing it is drawn from has moved.
@@ -3241,6 +3241,7 @@ function mountRailOnContext(host, context, swap) {
       runStateOf: (key, digestStarts) => runs.stateOf(key, digestStarts),
       previewItemsOf: (digests) => runs.previewItems(digests),
       threadState: controller.threadState,
+      canDismissFailed: controller.canDismissFailed(),
       unreadFrom,
       place: conversationPlace(),
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
@@ -3585,10 +3586,10 @@ function mountRailOnContext(host, context, swap) {
     };
   };
 
-  async function actOnQueuedPost(controller, { action, operationId, body }) {
+  async function actOnQueuedPost(controller, { action, operationId, body, sequence }) {
     if (action === "retry") return controller.retryCachedPost(operationId);
     if (action === "edit-failed" || action === "cancel-failed") {
-      return controller.resolveFailedPost({ operationId, edit: action === "edit-failed" });
+      return controller.resolveFailedPost({ operationId, sequence, edit: action === "edit-failed" });
     }
     if (action === "copy-edit") {
       if (!controller.copyLostPostEditToDraft(operationId)) throw new Error("Clear the composer draft before copying the edit.");

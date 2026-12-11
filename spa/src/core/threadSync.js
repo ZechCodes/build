@@ -7,12 +7,9 @@
 // # What a forward read cannot see (#120)
 //
 // A forward read walks the conversation's own order: the items made after the
-// cursor. An item under the cursor that changed in place — a delivery status,
-// a settled message, a tool call's answer — is carried by a push while a
-// subscription is held, and by nothing while none is. So when the forward
-// page says the conversation's counter moved on something the page does not
-// carry, the recent items the record holds are read again and the changed
-// ones taken.
+// cursor. Updates under the cursor travel by push. Forward pages also carry
+// an opt-in dismissal delta for changes missed while away. If the counter
+// moved on something the page omits, the recent held items are read again.
 //
 // The forward read moves the cursor past the evidence, so the debt is written
 // down in the same write: `repairThrough`, the counter a repair must read at or
@@ -25,9 +22,11 @@ import { requestPriorityFields } from "./readRequests.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import {
   THREAD_RECORD_KIND,
+  isDismissedPost,
   isProvisionalItem,
   latestItemSequence,
   mergeThreadItems,
+  provisionalItemKey,
   threadItemKey,
   windowFromThreadPayload,
 } from "./thread.js";
@@ -62,6 +61,15 @@ async function requestThreadPage(request, params, cold = false) {
 export const threadActivityParam = (deviceId) =>
   bridgeCapabilities(deviceId)?.threads?.leanActivity === true ? { activity: "newest" } : {};
 
+const dismissalsParam = (deviceId, after) =>
+  after > 0 && bridgeCapabilities(deviceId).threads.dismissFailed ? { include_dismissals: true } : {};
+
+const requestForwardPage = (request, held, after) => requestThreadPage(request, {
+  ...threadPageParams(request.entityId, request.agentId || "", after),
+  ...threadGenerationParam(threadIdFor(request, held)),
+  ...dismissalsParam(request.deviceId, after),
+}, !after);
+
 /** One conversation, read forward from the sequence the cache holds — or the
  *  latest page where it holds none — and its recent items read again where
  *  that read says one of them changed. */
@@ -70,15 +78,30 @@ export async function syncThreadWindow(request) {
   const target = threadTarget(request);
   const held = (await readCached(target))?.value;
   const after = Number(held?.deliveredSequence || 0);
-  const response = await requestThreadPage(request, { ...threadPageParams(request.entityId, request.agentId || "", after), ...threadGenerationParam(threadIdFor(request, held)) }, !after);
+  const response = await requestForwardPage(request, held, after);
   if (!response) return false;
   const { page, lean } = response;
   if (!requestIsActive(request)) return false;
+  if (after > 0 && page.dismissals_truncated === true) return refreshTruncatedDismissals(request, target, page);
   const owed = changedUnderCursor(page, after, lean) ? Number(page.thread_last_sequence) : 0;
   await mergeCachedAtomically(target, (current) =>
     mergedThreadPage(request, current, page, after, owed, lean));
   await repairRecentItems(request, target);
   return true;
+}
+
+async function refreshTruncatedDismissals(request, target, page) {
+  let dropped = false;
+  const committed = await mergeCachedAtomically(target, (current) => {
+    dropped = false;
+    if (!requestIsActive(request) || !current || differentThreadGeneration(current, page)) return null;
+    if (Number(current.deliveredSequence || 0) > Number(page.thread_last_sequence || 0)) return null;
+    dropped = true;
+    const { repairThrough: _repair, ...held } = current;
+    const items = held.items.filter((item) => isProvisionalItem(item) || latestItemSequence(item) > page.thread_last_sequence);
+    return { ...held, items, activityDigests: [], deliveredSequence: 0 };
+  }, { reportCommit: true });
+  return committed && dropped && syncThreadWindow(request);
 }
 
 /** The window the forward merge leaves, with the repair it owes written into
@@ -104,7 +127,8 @@ function owingRepair(current, next, owed) {
 function changedUnderCursor(page, after, lean) {
   if (!after || after < threadHistoryStart(page) || pageSkipsWindow(page, lean)) return false;
   const omitted = lean ? omittedNewActivity(page, after) : 0;
-  return Number(page.thread_last_sequence || 0) - after > valuesWornPast(page.items, after).size + omitted;
+  const worn = valuesWornPast([...(page.items || []), ...(page.dismissed_items || [])], after);
+  return Number(page.thread_last_sequence || 0) - after > worn.size + omitted;
 }
 
 /** A wholly new run's census accounts for creations intentionally omitted
@@ -388,7 +412,16 @@ const threadIdFor = (request, held) => request.threadId || held?.thread_id;
 function mergedThreadPage(request, current, page, after, owed, lean) {
   if (!requestIsActive(request) || differentThreadGeneration(current, page)) return null;
   const next = threadWindow(current, page, { newest: after > 0, lean });
-  return owingRepair(current, forwardCoveredWindow(current, next, page), owed);
+  const dismissed = withDismissedItems(next || current, page.dismissed_items);
+  return owingRepair(current, forwardCoveredWindow(current, dismissed || next, page), owed);
+}
+
+function withDismissedItems(window, dismissedItems) {
+  if (!window || !dismissedItems?.length) return null;
+  const keys = new Set(window.items.map(threadItemKey));
+  const matching = dismissedItems.filter((item) => isDismissedPost(item) && (keys.has(threadItemKey(item))
+    || keys.has(provisionalItemKey(item.data.operation_id))));
+  return matching.length ? { ...window, items: mergeThreadItems(window.items, matching) } : null;
 }
 
 /** Only the forward RPC owns creation coverage. Its newest window reaches

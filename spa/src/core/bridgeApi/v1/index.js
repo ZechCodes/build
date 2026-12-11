@@ -269,7 +269,12 @@ function baseCapabilitiesOf(greeting, names, version) {
     conversations: { settings: names.has("conversations.settings"), reset: names.has("conversation.reset") },
     github: { repos: names.has("github.repos") },
     messages: { context: names.has("messages.context") },
-    threads: { postOperations: names.has("threads.postOperations"), attachmentChunks: names.has("thread.attachmentChunks"), leanActivity: names.has("threads.leanActivity") },
+    threads: {
+      postOperations: names.has("threads.postOperations"),
+      attachmentChunks: names.has("thread.attachmentChunks"),
+      leanActivity: names.has("threads.leanActivity"),
+      dismissFailed: names.has("threads.dismissFailed"),
+    },
     branches: { finishDelete: names.has("branches.finishDelete") },
     push: { registerKey: names.has("push.registerKey"), revokeKey: names.has("push.revokeKey") },
     agents: { createdBy: names.has("agents.createdBy"), projectWorkers: names.has("agents.projectWorkers") },

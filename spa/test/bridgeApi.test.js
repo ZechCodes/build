@@ -131,7 +131,7 @@ describe("adapter selection", () => {
       conversations: { settings: true, reset: false },
       github: { repos: false },
       messages: { context: false },
-      threads: { postOperations: false, attachmentChunks: false, leanActivity: false },
+      threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: false },
       branches: { finishDelete: false },
       push: { registerKey: false, revokeKey: false },
       agents: { createdBy: false, projectWorkers: false },

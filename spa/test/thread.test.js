@@ -378,6 +378,20 @@ describe("local thread post actions", () => {
       [{ action: "retry", operationId: "uncertain" }],
     ]));
   });
+
+  it("offers the same actions on an accepted failure and hides its dismissal", async () => {
+    const failed = { type: "message", data: { sequence: 9, role: "user", body: "Failed body", delivery_status: "failed" } };
+    const dismissed = { type: "message", data: { sequence: 8, role: "user", body: "Dismissed body", delivery_status: "dismissed" } };
+    document.body.innerHTML = threadHtml({ items: [dismissed, failed] }, { canDismissFailed: true });
+    const actions = [...document.querySelectorAll(".thread-post-actions button")];
+    expect(actions.map((button) => button.textContent)).toEqual(["Edit", "Cancel"]);
+    expect(document.body.textContent).not.toContain("Dismissed body");
+    expect(document.querySelectorAll(".thread-user-tick")).toHaveLength(1);
+    const perform = vi.fn();
+    wireThreadPostActions(document.body, perform);
+    actions[1].click();
+    expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "cancel-failed", operationId: "", sequence: 9 });
+  });
 });
 
 describe("the startup events the status line has taken over", () => {

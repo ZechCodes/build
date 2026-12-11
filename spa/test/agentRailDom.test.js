@@ -164,7 +164,7 @@ const { SURFACE_PILL_GRACE_MS } = await import("../src/core/agentSurfacesModel.j
 const { surfacesCacheAddress, surfacesRecord } = await import("../src/core/surfacesCache.js");
 const { createAgentSelection } = await import("../src/core/agentSelection.js");
 const { createAdoptingCall } = await import("../src/core/adoption.js");
-const { FIRST_PAGE_ITEMS, timelineEntries } = await import("../src/core/thread.js");
+const { FIRST_PAGE_ITEMS, provisionalThreadItem, timelineEntries } = await import("../src/core/thread.js");
 const { LATEST_THREAD_ITEMS } = await import("../src/core/cacheThresholds.js");
 const { resetUsageLimits, setUsageLimitsForTest: setUsageLimits } = await import("../src/core/usageLimits.js");
 const { ACTIVITY_RECORD_KIND } = await import("../src/core/activityRuns.js");
@@ -5894,14 +5894,13 @@ describe("a workspace's conversation", () => {
     expect(input).not.toBeNull();
     input.value = "fix the deployed workspace";
     railHost().querySelector("#railsend").click();
-    await flush();
 
-    expect(callsTo("thread.post")[0].params).toMatchObject({
+    await vi.waitFor(() => expect(callsTo("thread.post")[0]?.params).toMatchObject({
       entity_id: "run-3",
       agent_id: "ag-workspace",
       conversation_id: "conversation-workspace",
       body: "fix the deployed workspace",
-    });
+    }));
   });
 
   it("shows the shared new-conversation composer without creating storage on open", async () => {
@@ -6334,6 +6333,26 @@ describe("sending to an agent that is already there", () => {
 
     release();
     await flush();
+  });
+
+  it("moves the failed message and its task chip from the timeline to the composer", async () => {
+    const viewing_context = { version: 1, items: [{ kind: "task", task_id: "task-12", number: 12, title: "Login" }] };
+    const failed = provisionalThreadItem({ operationId: "failed-post", deliveryStatus: "failed",
+      message: { body: "tighten the login flow", viewing_context } });
+    payload = branchRow();
+    await mount();
+    await writeRailThread("run-3", "ag-1", { items: [failed] });
+    const action = () => timeline().querySelector('[data-thread-post-action="edit-failed"]');
+    await vi.waitFor(() => expect(action()?.textContent).toBe("Edit"));
+    action().click();
+
+    await vi.waitFor(() => {
+      expect(action()).toBeNull();
+      expect(timeline().textContent).not.toContain("tighten the login flow");
+      expect(composer().value).toBe("tighten the login flow");
+      expect(railHost().querySelector('#railinputcontext [data-context-kind="task"]')?.textContent).toContain("#12");
+    });
+    expect(callsTo("thread.post")).toHaveLength(0);
   });
 
   it("sends the edited text once and leaves a deleted waiting message off the wire", async () => {

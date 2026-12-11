@@ -14,6 +14,16 @@ protocol versions; see
   Device users can stage, attach, inspect and revoke from the task UI. Current
   project agents can stage with stdin and bind by reference over MCP.
 
+## Desktop [0.1.5] - 2026-12-11
+
+### Added
+
+- Connect to verified personal and hosted bridge HTTPS endpoints from the
+  desktop app, with REST calls, live SSE updates and native terminal WebSockets.
+- Recover saved HTTPS settings through signed discovery and retain the hosted
+  connection disclosure acknowledgement in desktop settings.
+- Support copying terminal selections and pasting from the system clipboard.
+
 ## Desktop [0.1.4] - Unreleased
 
 ### Fixed

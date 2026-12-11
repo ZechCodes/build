@@ -3988,9 +3988,8 @@ describe("the conversation panel", () => {
 
     panel().querySelector("#railinput").value = "and carry on";
     panel().querySelector("#railsend").click();
-    await flush();
 
-    expect(callsTo("thread.post")).toHaveLength(2);
+    await vi.waitFor(() => expect(callsTo("thread.post")).toHaveLength(2));
     expect(callsTo("agent.start")).toHaveLength(1);
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
   });
@@ -6404,7 +6403,7 @@ describe("sending to an agent that is already there", () => {
     expect(callsTo("thread.post")).toHaveLength(1);
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
     expect(composer().value).toBe("");
-    expect(notifyError).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledTimes(1));
   });
 
   // The post landed. A start behind it that outlives the timer says nothing
@@ -6427,6 +6426,7 @@ describe("sending to an agent that is already there", () => {
 
     expect(callsTo("thread.post")).toHaveLength(1);
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
+    await vi.waitFor(() => expect(callsTo("agent.start")).toHaveLength(1));
     expect(composer().value).toBe("");
     expect(notifyError).not.toHaveBeenCalled();
   });

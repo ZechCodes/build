@@ -135,7 +135,7 @@ for (const width of [390, 1280]) {
       expect((await measure(page)).field.height).toBeGreaterThan(resting.field.height + 20);
       await text.fill("");
       await text.blur();
-      expect((await measure(page)).bar.height).toBeCloseTo(resting.bar.height, 0);
+      await expect.poll(async () => (await measure(page)).bar.height).toBeCloseTo(resting.bar.height, 0);
 
       const reading = await page.locator("#task-pane").evaluate((pane) => {
         pane.scrollTop = pane.scrollTop / 2;
@@ -203,10 +203,12 @@ it("lifts above the visual viewport without moving the task's scroll position", 
     await mountTask(page, basePath);
     await parkAtTail(page);
     await page.locator(field).fill("Line\n".repeat(100));
-    await expect.poll(async () => {
-      const { last, bar } = await measure(page);
-      return last.bottom - bar.top;
-    }).toBeLessThanOrEqual(1);
+    await page.locator(".task-composer .composer-inline").evaluate((composer) =>
+      Promise.all(composer.getAnimations().map((animation) => animation.finished)));
+    await page.waitForFunction(() => {
+      const pane = document.querySelector("#task-pane");
+      return Math.abs(pane.scrollHeight - pane.clientHeight - pane.scrollTop) <= 1;
+    });
     const before = await measure(page);
     const changeViewport = (height) => page.evaluate((height) => {
       const viewport = window.visualViewport;
@@ -239,10 +241,10 @@ it("coalesces window and visual viewport events into one placement per frame", a
     await mountTask(page, basePath);
     await parkAtTail(page);
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const reads = await page.locator(bar).evaluate(async (bar) => {
-      const measure = bar.getBoundingClientRect;
+    const reads = await page.locator(".task-timeline").evaluate(async (column) => {
+      const measure = column.getBoundingClientRect;
       let calls = 0;
-      bar.getBoundingClientRect = function () { calls++; return measure.call(this); };
+      column.getBoundingClientRect = function () { calls++; return measure.call(this); };
       try {
         const viewport = window.visualViewport;
         Object.defineProperty(viewport, "height", { value: 550, configurable: true });
@@ -255,7 +257,7 @@ it("coalesces window and visual viewport events into one placement per frame", a
         await new Promise((resolve) => requestAnimationFrame(resolve));
         return { immediate, afterFrame: calls };
       } finally {
-        bar.getBoundingClientRect = measure;
+        column.getBoundingClientRect = measure;
       }
     });
     expect(reads).toEqual({ immediate: 0, afterFrame: 1 });

@@ -277,6 +277,44 @@ it.each([
   }, route === "direct reload" ? { width: 430, height: 900, hasTouch: true } : {});
 }, 30_000);
 
+async function checkHeaderMenu(page, state, width, height) {
+  const head = page.locator("#task-pane .task-page-head");
+  const opener = head.getByRole("button", { name: "More task actions" });
+  const menu = head.getByRole("menu", { name: "More task actions" });
+  await opener.click();
+  await menu.getByRole("menuitem", { name: "Task info" }).click({ trial: true });
+  const button = await opener.boundingBox();
+  const popup = await menu.boundingBox();
+  expect(popup.y).toBeGreaterThanOrEqual(button.y + button.height);
+  expect(popup.x).toBeGreaterThanOrEqual(0);
+  expect(popup.x + popup.width).toBeLessThanOrEqual(width);
+  expect(popup.y + popup.height).toBeLessThanOrEqual(height);
+  await captureLayout(page, `task-route-menu-${state}-${width}.png`);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+}
+
+it.each([390, 1280])("opens More below the header row on the routed task at %spx", async (width) => {
+  const height = 844;
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { firstVisit: true, forty: true, longBody: true });
+    await page.evaluate(startCachedShell, taskHash);
+    const pane = page.locator("#task-pane");
+    const head = pane.locator(".task-page-head");
+    await head.waitFor();
+    expect(await head.getAttribute("data-collapsed")).toBeNull();
+    await checkHeaderMenu(page, "expanded", width, height);
+
+    const { x, y, width: paneWidth, height: paneHeight } = await pane.boundingBox();
+    await page.mouse.move(x + paneWidth / 2, y + paneHeight / 2);
+    await page.mouse.wheel(0, 720);
+    await pane.locator(".task-page-head[data-collapsed]").waitFor();
+    await checkHeaderMenu(page, "collapsed", width, height);
+  }, { width, height });
+}, 30_000);
+
 it.each([false, true])("opens on the cached unread boundary and handles earlier unread history (reader moved: %s)", async (moved) => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);

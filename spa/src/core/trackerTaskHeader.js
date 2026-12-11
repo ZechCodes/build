@@ -79,11 +79,11 @@ function syncPriority(button, before, task) {
   button.setAttribute("aria-label", `Priority: ${label}`);
 }
 
-function keepTaskMenu(slot, buttonMarker, onChoose) {
+function keepTaskMenu(slot, buttonMarker, onChoose, { liftFromScroller = true } = {}) {
   let markup = slot.innerHTML;
   const button = slot.querySelector(".caret");
   button.setAttribute(buttonMarker, "");
-  const menu = mountSplitMenu(slot, { followAnchor: true, onChoose: (action) => onChoose(action, button) });
+  const menu = mountSplitMenu(slot, { followAnchor: true, liftFromScroller, onChoose: (action) => onChoose(action, button) });
   return {
     button,
     update(next) {
@@ -101,7 +101,7 @@ function keepTaskMenu(slot, buttonMarker, onChoose) {
 
 export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, chooseAction }) {
   const status = keepTaskMenu(host.querySelector("[data-task-status-menu]"), "data-task-status-chip", changeStatus);
-  const more = keepTaskMenu(host.querySelector("[data-task-more-menu]"), "data-task-more", chooseAction);
+  const more = keepTaskMenu(host.querySelector("[data-task-more-menu]"), "data-task-more", chooseAction, { liftFromScroller: false });
   const priority = host.querySelector("[data-task-priority-chip]");
   const labels = host.querySelector("[data-task-label-chips]");
   const assignee = host.querySelector("[data-task-assign]");

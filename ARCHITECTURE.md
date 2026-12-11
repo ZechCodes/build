@@ -1166,7 +1166,13 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.49.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.50.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.50.0 advertises `tasks.asks` and registers the immediate user write
+  `tasks.dismiss_ask {task_id, comment_id}`, mounted at
+  `PUT /v1/tasks/{task_id}/comments/{comment_id}/dismissal`. The reply
+  carries the current task and confirmed comment ID. Older bridges retain
+  read-scoped mentions and the client leaves Dismiss out of their comment
+  controls.
   3.49.0 enables `secrets.management` on HTTP and WebRTC (#1339).
   3.48.0 registered `secrets.inventory`, `secrets.edit` and the tagged
   management selectors on `secrets.audit` and `secrets.revoke` behind the
@@ -7034,6 +7040,19 @@ same unread calculation as Inbox, so an accepted task-page read clears both
 before the next list refresh. The task page's New divider also starts after
 the watch baseline (`watch_started_after`, or the legacy watch event).
 
+Explicit agent asks (#1464) keep their task in Needs you until the user
+posts a later comment on the task or dismisses the individual ask. Reading
+updates the unread counters independently. The bridge stores `ask_pending`
+on the comment and matches replies by timeline order (`created_at,id`). The
+one-time upgrade carries forward unanswered agent asks beyond the saved read
+cursor. The same transactions publish the task, its timeline and the parent
+task's ask count. Task rows carry `has_pending_asks` and
+`has_unread_transient_mentions` separately. The latter covers read-scoped
+creation mentions, notifications and review service mentions. A task's
+`ask_resolution` changes when an answer or dismissal resolves an ask, letting
+the cache refresh earlier timeline windows. The task page draws Dismiss from
+the cached comment and applies the acknowledgment to the cache.
+
 Review service attention (wire 3.30.0, `tasks.review.verdictDelivery`) uses a
 bridge-only `review_notice` field on task comments. `revision_ready`, `verdict_undelivered` and
 `revision_undelivered` are the only marked Build notices that can raise Needs you
@@ -7041,8 +7060,8 @@ when `mentions_user` is true. Ordinary Build-authored mentions stay ignored.
 Summary rows carry `unread_service_mentions`; those unread marked asks remain
 visible even on a Done review and clear when read. For PRs in Changes requested
 or Approved, the user assignment alone stops raising attention because action
-is with the author. Explicit unread asks still count; publishing a new Open
-revision restores user review attention. Ordinary task assignment keeps its
+is with the author. Pending agent asks and unread service asks still count.
+Publishing a new Open revision restores user review attention. Ordinary task assignment keeps its
 existing behavior. The cached SPA mirror in `trackerAttentionModel.js` applies the same marked-notice
 and assignment rules, including compact summary `unread_service_mentions`.
 

@@ -14,7 +14,8 @@ use axum::{
 use tokio::time::Instant;
 
 use super::{
-    auth_refusal, bearer, opening_body, refusal, HttpResult, HttpState, VerifiedAuthority,
+    auth_refusal, bearer, opening_body, refusal, request_source, HttpResult, HttpState,
+    VerifiedAuthority,
 };
 use crate::execution::session::SessionLease;
 use crate::http::listener::OutputAuthority;
@@ -56,7 +57,11 @@ async fn renewed(
     // opening through the revoked token's own grants, not through this reply.
     let authority = state
         .verifier
-        .revalidate(bearer)
+        .revalidate(
+            bearer,
+            request_source(request.extensions()),
+            has_live_opening(state, session_id),
+        )
         .await
         .map_err(auth_refusal)?;
     authority
@@ -97,6 +102,18 @@ async fn renewed(
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     Ok(response)
+}
+
+fn has_live_opening(state: &HttpState, session_id: &str) -> bool {
+    // The random session ID is issued only to a verified caller. It qualifies
+    // a rotated bearer for verification capacity; it grants no authority.
+    let session = state
+        .openings
+        .lock()
+        .unwrap()
+        .get(session_id)
+        .map(|opening| opening.session.clone());
+    session.is_some_and(|session| session.authorization().is_valid())
 }
 
 fn resume(

@@ -4,15 +4,18 @@
 //! SHA-256 digests and verified evidence; domain handlers receive neither.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::{watch, Notify, Semaphore};
+use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
 use super::discovery::DeviceProofSigner;
 
+#[path = "auth/admission.rs"]
+mod admission;
 #[path = "auth/cache.rs"]
 mod cache;
 #[path = "auth/client.rs"]
@@ -20,11 +23,22 @@ mod client;
 #[path = "auth/grant.rs"]
 mod grant;
 
+use admission::{
+    AdmissionLimit, AdmissionPermit, Lane, UnknownSources, UNKNOWN_NETWORK_LIMIT,
+    UNKNOWN_QUEUE_LIMIT,
+};
 #[cfg(test)]
 use client::hex_digest;
 use client::{token_digest, validate_destination};
 use grant::{Evidence, TokenState};
 pub use grant::{HttpGrantBinding, VerifiedHttpGrant};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum VerificationMode {
+    Cached,
+    Fresh,
+    OpeningRenewal,
+}
 
 const CACHE_LIMIT: usize = 1024;
 const NETWORK_LIMIT: usize = 8;
@@ -128,9 +142,10 @@ struct VerifierInner {
     signer: Arc<dyn AssertionSigner>,
     client: reqwest::Client,
     cache: Mutex<HashMap<TokenDigest, CacheEntry>>,
-    network: Arc<Semaphore>,
-    waiters: Arc<Semaphore>,
-    jobs: Arc<Semaphore>,
+    network: AdmissionLimit,
+    waiters: AdmissionLimit,
+    jobs: AdmissionLimit,
+    unknown_sources: Mutex<UnknownSources>,
     freshness: Freshness,
 }
 
@@ -142,7 +157,7 @@ struct CacheEntry {
 
 enum Prepared {
     Ready(Arc<Evidence>),
-    Pending(Pending, tokio::sync::OwnedSemaphorePermit),
+    Pending(Pending, AdmissionPermit),
 }
 
 impl HttpAuthVerifier {
@@ -168,9 +183,10 @@ impl HttpAuthVerifier {
                 signer,
                 client,
                 cache: Mutex::new(HashMap::new()),
-                network: Arc::new(Semaphore::new(NETWORK_LIMIT)),
-                waiters: Arc::new(Semaphore::new(WAITER_LIMIT)),
-                jobs: Arc::new(Semaphore::new(WAITER_LIMIT)),
+                network: AdmissionLimit::new(NETWORK_LIMIT, UNKNOWN_NETWORK_LIMIT),
+                waiters: AdmissionLimit::new(WAITER_LIMIT, UNKNOWN_QUEUE_LIMIT),
+                jobs: AdmissionLimit::new(WAITER_LIMIT, UNKNOWN_QUEUE_LIMIT),
+                unknown_sources: Mutex::default(),
                 freshness: Freshness::PRODUCTION,
             }),
         }
@@ -184,13 +200,23 @@ impl HttpAuthVerifier {
     }
 
     pub async fn verify(&self, token: &str) -> Result<VerifiedHttpGrant, AuthError> {
-        VerifiedHttpGrant::mint(self.evidence(token, false).await?)
+        self.verify_from(token, None, VerificationMode::Cached)
+            .await
     }
 
     /// Verifies afresh with hosted, never from cached evidence: how a live
     /// opening renews. A hosted refusal revokes every grant from this token.
     pub async fn revalidate(&self, token: &str) -> Result<VerifiedHttpGrant, AuthError> {
-        VerifiedHttpGrant::mint(self.evidence(token, true).await?)
+        self.verify_from(token, None, VerificationMode::Fresh).await
+    }
+
+    pub(super) async fn verify_from(
+        &self,
+        token: &str,
+        source: Option<IpAddr>,
+        mode: VerificationMode,
+    ) -> Result<VerifiedHttpGrant, AuthError> {
+        VerifiedHttpGrant::mint(self.evidence(token, source, mode).await?)
     }
 
     /// Proactively call at `refresh_at()`, including with a rotated family token.
@@ -211,7 +237,9 @@ impl HttpAuthVerifier {
                 return Err(AuthError::BindingMismatch);
             }
         }
-        let evidence = self.evidence(token, true).await?;
+        let evidence = self
+            .evidence(token, None, VerificationMode::OpeningRenewal)
+            .await?;
         if evidence.binding != grant.binding {
             grant.close();
             return Err(AuthError::BindingMismatch);

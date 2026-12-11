@@ -28,11 +28,20 @@ struct MintingVerifier {
 
 #[async_trait]
 impl GrantVerifier for MintingVerifier {
-    async fn verify(&self, _bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+    async fn verify(
+        &self,
+        _bearer: &str,
+        _source: Option<std::net::IpAddr>,
+    ) -> Result<VerifiedAuthority, AuthError> {
         Ok(authority_with(self.token_live.clone(), GRANT))
     }
 
-    async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+    async fn revalidate(
+        &self,
+        bearer: &str,
+        _source: Option<std::net::IpAddr>,
+        _live_opening: bool,
+    ) -> Result<VerifiedAuthority, AuthError> {
         let mut authority = authority_with(self.token_live.clone(), GRANT);
         let held = self.hold.lock().unwrap().take();
         if let Some((minted, release)) = held {

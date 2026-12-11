@@ -409,12 +409,15 @@ async fn closing_while_introspection_is_in_flight_cannot_be_reversed() {
 async fn exhausted_waiting_and_cache_capacity_refuse_without_a_network_request() {
     let server = MockServer::start().await;
     let verifier = test_verifier(&server);
-    let waiting = verifier
-        .inner
-        .waiters
-        .acquire_many(WAITER_LIMIT as u32)
-        .await
-        .unwrap();
+    let waiting: Vec<_> = (0..WAITER_LIMIT)
+        .map(|_| {
+            verifier
+                .inner
+                .waiters
+                .try_acquire(Lane::Established)
+                .unwrap()
+        })
+        .collect();
     assert_eq!(
         verifier.verify("device-token").await.err(),
         Some(AuthError::Overloaded)
@@ -520,9 +523,10 @@ async fn cancelled_callers_cannot_expand_the_outstanding_lookup_queue() {
         .mount(&server)
         .await;
     // Poll each future once to launch its lookup, then abandon its receiver.
-    for index in 0..WAITER_LIMIT {
+    for index in 0..UNKNOWN_QUEUE_LIMIT {
         let token = format!("cancelled-token-{index}");
-        let request = verifier.verify(&token);
+        let request =
+            verifier.verify_from(&token, Some(test_source(index)), VerificationMode::Cached);
         tokio::pin!(request);
         tokio::select! {
             biased;
@@ -536,7 +540,55 @@ async fn cancelled_callers_cannot_expand_the_outstanding_lookup_queue() {
             .map(|result| result.err()),
         Ok(Some(AuthError::Overloaded))
     );
-    assert_eq!(verifier.inner.cache.lock().unwrap().len(), WAITER_LIMIT);
+    assert_eq!(
+        verifier.inner.cache.lock().unwrap().len(),
+        UNKNOWN_QUEUE_LIMIT
+    );
+}
+
+fn test_source(index: usize) -> IpAddr {
+    let documentation_prefix = 0x2001_0db8_u128 << 96;
+    IpAddr::V6(std::net::Ipv6Addr::from(
+        documentation_prefix | index as u128,
+    ))
+}
+
+#[tokio::test]
+async fn unknown_lookups_leave_capacity_for_verified_authority_and_rotation() {
+    let server = MockServer::start().await;
+    let verifier = test_verifier(&server);
+    let (known, rotated) = ("known-bearer", "rotated-bearer");
+    let response = valid_response();
+    Mock::given(method("POST"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if body["token"] == known || body["token"] == rotated {
+                ResponseTemplate::new(200).set_body_json(response.clone())
+            } else {
+                ResponseTemplate::new(401).set_delay(Duration::from_secs(2))
+            }
+        })
+        .mount(&server)
+        .await;
+    let grant = verifier.verify(known).await.unwrap();
+    let tokens: Vec<_> = (0..WAITER_LIMIT)
+        .map(|index| format!("unverified-{index}"))
+        .collect();
+    let mut requests = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let mut request = Box::pin(verifier.verify_from(
+            token,
+            Some(test_source(index)),
+            VerificationMode::Cached,
+        ));
+        match futures_util::poll!(&mut request) {
+            std::task::Poll::Pending => requests.push(request),
+            std::task::Poll::Ready(result) => assert_eq!(result.err(), Some(AuthError::Overloaded)),
+        }
+    }
+    assert_eq!(requests.len(), UNKNOWN_QUEUE_LIMIT);
+    assert_eq!(verifier.revalidate(known).await.err(), None);
+    assert_eq!(verifier.refresh(&grant, rotated).await.err(), None);
 }
 
 #[tokio::test]
@@ -589,7 +641,14 @@ async fn no_more_than_eight_real_network_lookups_can_be_in_flight() {
     for index in 0..NETWORK_LIMIT + 4 {
         let verifier = verifier.clone();
         calls.push(tokio::spawn(async move {
-            verifier.verify(&format!("network-token-{index}")).await
+            let mode = if index < NETWORK_LIMIT - UNKNOWN_NETWORK_LIMIT {
+                VerificationMode::OpeningRenewal
+            } else {
+                VerificationMode::Cached
+            };
+            verifier
+                .verify_from(&format!("network-token-{index}"), None, mode)
+                .await
         }));
     }
     tokio::time::timeout(
@@ -600,7 +659,7 @@ async fn no_more_than_eight_real_network_lookups_can_be_in_flight() {
     .unwrap()
     .unwrap();
     assert_eq!(*observed.borrow(), NETWORK_LIMIT);
-    assert_eq!(verifier.inner.network.available_permits(), 0);
+    assert_eq!(verifier.inner.network.available(), 0);
     for call in calls {
         call.abort();
     }

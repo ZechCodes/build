@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    net::IpAddr,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -14,7 +15,7 @@ use axum::{
     extract::{Path, State},
     http::{
         header::{ALLOW, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE},
-        HeaderMap, HeaderValue, Request, StatusCode,
+        Extensions, HeaderMap, HeaderValue, Request, StatusCode,
     },
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post},
@@ -24,7 +25,10 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::time::Instant;
 
-use super::auth::{AuthError, HttpAuthVerifier, VerifiedHttpGrant};
+use super::{
+    auth::{AuthError, HttpAuthVerifier, VerificationMode, VerifiedHttpGrant},
+    listener::PeerAddress,
+};
 use crate::execution::{
     session::{
         DeliveryError, EncodedEvent, EventBinding, HttpIdentity, ReplySink, RequestAuthorization,
@@ -102,21 +106,46 @@ impl VerifiedAuthority {
 
 #[async_trait]
 trait GrantVerifier: Send + Sync {
-    async fn verify(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError>;
+    async fn verify(
+        &self,
+        bearer: &str,
+        source: Option<IpAddr>,
+    ) -> Result<VerifiedAuthority, AuthError>;
     /// Verifies with hosted afresh, never from cached evidence. Required, so
     /// no verifier can renew an opening from a cache by default.
-    async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError>;
+    async fn revalidate(
+        &self,
+        bearer: &str,
+        source: Option<IpAddr>,
+        live_opening: bool,
+    ) -> Result<VerifiedAuthority, AuthError>;
     fn close(&self) {}
 }
 
 #[async_trait]
 impl GrantVerifier for HttpAuthVerifier {
-    async fn verify(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-        self.verify(bearer).await.map(VerifiedAuthority::from_grant)
+    async fn verify(
+        &self,
+        bearer: &str,
+        source: Option<IpAddr>,
+    ) -> Result<VerifiedAuthority, AuthError> {
+        self.verify_from(bearer, source, VerificationMode::Cached)
+            .await
+            .map(VerifiedAuthority::from_grant)
     }
 
-    async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-        HttpAuthVerifier::revalidate(self, bearer)
+    async fn revalidate(
+        &self,
+        bearer: &str,
+        source: Option<IpAddr>,
+        live_opening: bool,
+    ) -> Result<VerifiedAuthority, AuthError> {
+        let mode = if live_opening {
+            VerificationMode::OpeningRenewal
+        } else {
+            VerificationMode::Fresh
+        };
+        self.verify_from(bearer, source, mode)
             .await
             .map(VerifiedAuthority::from_grant)
     }
@@ -185,7 +214,21 @@ impl ReplySink for ResourceReplySink {
     }
 }
 
+fn request_source(extensions: &Extensions) -> Option<IpAddr> {
+    extensions.get::<PeerAddress>().map(|peer| peer.0)
+}
+
 impl HttpState {
+    async fn verify_bearer(
+        &self,
+        bearer: &str,
+        extensions: &Extensions,
+    ) -> Result<VerifiedAuthority, AuthError> {
+        self.verifier
+            .verify(bearer, request_source(extensions))
+            .await
+    }
+
     fn reap_ended(&self) -> usize {
         #[cfg(test)]
         if let Some(observer) = self.reap_observer.lock().unwrap().clone() {
@@ -352,7 +395,10 @@ type HttpResult<T> = Result<T, Box<Response>>;
 async fn resource_response(state: &HttpState, request: Request<Body>) -> HttpResult<Response> {
     let bearer = bearer(request.headers())
         .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
-    let authority = state.verifier.verify(bearer).await.map_err(auth_refusal)?;
+    let authority = state
+        .verify_bearer(bearer, request.extensions())
+        .await
+        .map_err(auth_refusal)?;
     authority
         .ensure_scope("bridge:read")
         .map_err(auth_refusal)?;
@@ -665,7 +711,7 @@ async fn close_session(
         Some(bearer) => bearer,
         None => return refusal(StatusCode::UNAUTHORIZED, "invalid_credential"),
     };
-    let authority = match state.verifier.verify(bearer).await {
+    let authority = match state.verify_bearer(bearer, request.extensions()).await {
         Ok(authority) => authority,
         Err(error) => return auth_refusal(error),
     };
@@ -715,7 +761,7 @@ async fn open_session(
         Some(bearer) => bearer,
         None => return refusal(StatusCode::UNAUTHORIZED, "invalid_credential"),
     };
-    let authority = match state.verifier.verify(bearer).await {
+    let authority = match state.verify_bearer(bearer, request.extensions()).await {
         Ok(authority) => authority,
         Err(error) => return auth_refusal(error),
     };
@@ -1165,11 +1211,20 @@ mod tests {
     #[async_trait]
     impl GrantVerifier for WitnessVerifier {
         /// Scripted, with no cache: every lookup is already fresh.
-        async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-            self.verify(bearer).await
+        async fn revalidate(
+            &self,
+            bearer: &str,
+            _source: Option<std::net::IpAddr>,
+            _live_opening: bool,
+        ) -> Result<VerifiedAuthority, AuthError> {
+            self.verify(bearer, None).await
         }
 
-        async fn verify(&self, _bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+        async fn verify(
+            &self,
+            _bearer: &str,
+            _source: Option<std::net::IpAddr>,
+        ) -> Result<VerifiedAuthority, AuthError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.authority.clone().ok_or(AuthError::InvalidCredential)
         }
@@ -1188,11 +1243,20 @@ mod tests {
     #[async_trait]
     impl GrantVerifier for PairVerifier {
         /// Scripted, with no cache: every lookup is already fresh.
-        async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-            self.verify(bearer).await
+        async fn revalidate(
+            &self,
+            bearer: &str,
+            _source: Option<std::net::IpAddr>,
+            _live_opening: bool,
+        ) -> Result<VerifiedAuthority, AuthError> {
+            self.verify(bearer, None).await
         }
 
-        async fn verify(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+        async fn verify(
+            &self,
+            bearer: &str,
+            _source: Option<std::net::IpAddr>,
+        ) -> Result<VerifiedAuthority, AuthError> {
             match bearer {
                 "grant-a" => Ok(pair_authority(
                     self.a_live.clone(),
@@ -1601,11 +1665,20 @@ mod tests {
         #[async_trait]
         impl GrantVerifier for ReplacingVerifier {
             /// Scripted, with no cache: every lookup is already fresh.
-            async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-                self.verify(bearer).await
+            async fn revalidate(
+                &self,
+                bearer: &str,
+                _source: Option<std::net::IpAddr>,
+                _live_opening: bool,
+            ) -> Result<VerifiedAuthority, AuthError> {
+                self.verify(bearer, None).await
             }
 
-            async fn verify(&self, _bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+            async fn verify(
+                &self,
+                _bearer: &str,
+                _source: Option<std::net::IpAddr>,
+            ) -> Result<VerifiedAuthority, AuthError> {
                 let call = self.calls.fetch_add(1, Ordering::SeqCst);
                 let live = if call < MAX_FAMILY_OPENINGS {
                     self.old_live.clone()
@@ -1954,13 +2027,22 @@ mod tests {
         struct FamilyVerifier;
         #[async_trait]
         impl GrantVerifier for FamilyVerifier {
-            async fn verify(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+            async fn verify(
+                &self,
+                bearer: &str,
+                _source: Option<std::net::IpAddr>,
+            ) -> Result<VerifiedAuthority, AuthError> {
                 let mut verified = authority();
                 verified.identity.family_id = bearer.to_owned();
                 Ok(verified)
             }
-            async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-                self.verify(bearer).await
+            async fn revalidate(
+                &self,
+                bearer: &str,
+                _source: Option<std::net::IpAddr>,
+                _live_opening: bool,
+            ) -> Result<VerifiedAuthority, AuthError> {
+                self.verify(bearer, None).await
             }
         }
         let runtime = runtime_with(execution(), Arc::new(FamilyVerifier));
@@ -3370,11 +3452,20 @@ mod tests {
         #[async_trait]
         impl GrantVerifier for UniqueFamilyVerifier {
             /// Scripted, with no cache: every lookup is already fresh.
-            async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-                self.verify(bearer).await
+            async fn revalidate(
+                &self,
+                bearer: &str,
+                _source: Option<std::net::IpAddr>,
+                _live_opening: bool,
+            ) -> Result<VerifiedAuthority, AuthError> {
+                self.verify(bearer, None).await
             }
 
-            async fn verify(&self, _bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+            async fn verify(
+                &self,
+                _bearer: &str,
+                _source: Option<std::net::IpAddr>,
+            ) -> Result<VerifiedAuthority, AuthError> {
                 let call = self.calls.fetch_add(1, Ordering::SeqCst);
                 let live = if call <= MAX_OPENINGS {
                     self.old_live.clone()
@@ -3428,11 +3519,20 @@ mod tests {
         #[async_trait]
         impl GrantVerifier for IssuingVerifier {
             /// Scripted, with no cache: every lookup is already fresh.
-            async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-                self.verify(bearer).await
+            async fn revalidate(
+                &self,
+                bearer: &str,
+                _source: Option<std::net::IpAddr>,
+                _live_opening: bool,
+            ) -> Result<VerifiedAuthority, AuthError> {
+                self.verify(bearer, None).await
             }
 
-            async fn verify(&self, _bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+            async fn verify(
+                &self,
+                _bearer: &str,
+                _source: Option<std::net::IpAddr>,
+            ) -> Result<VerifiedAuthority, AuthError> {
                 Ok(authority_with(
                     Arc::new(AtomicBool::new(true)),
                     std::time::Duration::from_millis(300),

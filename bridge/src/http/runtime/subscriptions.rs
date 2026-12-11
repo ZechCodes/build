@@ -98,7 +98,10 @@ struct StreamOpening {
 async fn stream_opening(state: &HttpState, request: &Parts) -> HttpResult<StreamOpening> {
     let bearer = bearer(&request.headers)
         .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
-    let authority = state.verifier.verify(bearer).await.map_err(auth_refusal)?;
+    let authority = state
+        .verify_bearer(bearer, &request.extensions)
+        .await
+        .map_err(auth_refusal)?;
     authority
         .ensure_scope("bridge:read")
         .map_err(auth_refusal)?;

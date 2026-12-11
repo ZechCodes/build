@@ -85,6 +85,7 @@ impl GrantVerifier for Verifier {
     async fn verify(
         &self,
         bearer: &str,
+        _source: Option<std::net::IpAddr>,
     ) -> Result<VerifiedAuthority, crate::http::auth::AuthError> {
         let writer = bearer != "opening";
         let revoked = self.revoked.clone();
@@ -114,8 +115,10 @@ impl GrantVerifier for Verifier {
     async fn revalidate(
         &self,
         bearer: &str,
+        _source: Option<std::net::IpAddr>,
+        _live_opening: bool,
     ) -> Result<VerifiedAuthority, crate::http::auth::AuthError> {
-        self.verify(bearer).await
+        self.verify(bearer, None).await
     }
 }
 

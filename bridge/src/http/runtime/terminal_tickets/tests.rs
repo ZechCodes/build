@@ -127,12 +127,21 @@ impl Auth {
 
 #[async_trait::async_trait]
 impl super::super::GrantVerifier for Auth {
-    async fn verify(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
+    async fn verify(
+        &self,
+        bearer: &str,
+        _source: Option<std::net::IpAddr>,
+    ) -> Result<VerifiedAuthority, AuthError> {
         Ok(self.authority(bearer))
     }
 
-    async fn revalidate(&self, bearer: &str) -> Result<VerifiedAuthority, AuthError> {
-        self.verify(bearer).await
+    async fn revalidate(
+        &self,
+        bearer: &str,
+        _source: Option<std::net::IpAddr>,
+        _live_opening: bool,
+    ) -> Result<VerifiedAuthority, AuthError> {
+        self.verify(bearer, None).await
     }
 }
 

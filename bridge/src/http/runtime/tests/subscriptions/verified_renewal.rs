@@ -259,3 +259,50 @@ async fn another_bindings_bearer_cannot_renew_the_tls_opening() {
     );
     opening.mounted.shutdown().await;
 }
+
+#[tokio::test]
+async fn only_a_live_opening_can_reserve_renewal_capacity_after_peer_throttling() {
+    let opening = hosted_opening(active("family-a")).await;
+    let rotated = "rotated-family-token";
+    hosted_answers(&opening.hosted, rotated, active("family-a"), None).await;
+
+    // Opening the fixture already spent one unknown admission for this peer.
+    for index in 1..16 {
+        let response = opening
+            .mounted
+            .client
+            .patch(format!(
+                "{}/v1/sessions/no-such-opening",
+                opening.mounted.base
+            ))
+            .header("origin", "https://app.example")
+            .header("cf-connecting-ip", format!("192.0.2.{index}"))
+            .bearer_auth("unknown-test-bearer")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let response = opening
+        .mounted
+        .client
+        .patch(format!(
+            "{}/v1/sessions/no-such-opening",
+            opening.mounted.base
+        ))
+        .header("origin", "https://app.example")
+        .header("cf-connecting-ip", "192.0.2.200")
+        .bearer_auth(rotated)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(opening.introspections().await, 16);
+    assert_eq!(opening.push().await, StatusCode::OK);
+
+    let (status, renewed) = opening.renew_as(rotated).await;
+    assert_eq!(status, StatusCode::OK, "{renewed}");
+    assert_eq!(renewed["session_id"], opening.session_id);
+    assert_eq!(opening.introspections().await, 17);
+    opening.mounted.shutdown().await;
+}

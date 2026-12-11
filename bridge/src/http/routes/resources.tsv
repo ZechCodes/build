@@ -1,4 +1,4 @@
-# Wire 3.49.0. 175 explicit operations including optional settings management.
+# Wire 3.50.0. 176 explicit operations including optional task ask dismissal.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model

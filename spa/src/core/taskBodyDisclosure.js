@@ -8,7 +8,7 @@ function previewHeight(body) {
   return previewLines * parseFloat(lineHeight) + parseFloat(paddingTop) + parseFloat(paddingBottom);
 }
 
-export function createTaskBodyDisclosure(host, { deviceId, projectId, taskId, forceBodyExpanded }) {
+export function createTaskBodyDisclosure(host, { deviceId, projectId, taskId, forceBodyExpanded }, keepPlace) {
   const { ownerDocument } = host;
   const view = ownerDocument.defaultView;
   const key = JSON.stringify([deviceId, projectId, taskId]);
@@ -34,9 +34,23 @@ export function createTaskBodyDisclosure(host, { deviceId, projectId, taskId, fo
   function toggle() {
     expanded = !expanded;
     choices.set(key, expanded);
-    const before = controls.clip.getBoundingClientRect().top;
-    paint();
-    if (!expanded) keepBodyPosition(before);
+    keepPlace(repaintToggle, controls.button);
+  }
+
+  function repaintToggle() {
+    const { clip } = controls;
+    const previous = host.style.overflowAnchor;
+    // The disclosure already preserves the body or the visible comment.
+    // Prevent native anchoring from adding a second correction for the toggle.
+    host.style.overflowAnchor = "none";
+    try {
+      const before = clip.getBoundingClientRect().top;
+      paint();
+      if (expanded) clip.getBoundingClientRect();
+      else keepBodyPosition(before);
+    } finally {
+      host.style.overflowAnchor = previous;
+    }
   }
 
   function keepBodyPosition(before) {
@@ -120,6 +134,7 @@ export function createTaskBodyDisclosure(host, { deviceId, projectId, taskId, fo
       hold(region);
       paint();
     },
+    expandForVisit() { expanded = true; },
     setEditing(value) {
       if (editing === value) return;
       editing = value;

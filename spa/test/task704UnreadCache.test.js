@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 // Real cache and task followers, with only the task page's wire boundary
 // scripted. No session, polling, or server read is needed to paint unread.
+import { mockTaskViewport, useTaskViewport } from "./taskViewportFixture.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { columns, comment, event, task, taskDetail } from "./trackerWireFixture.js";
@@ -61,11 +62,13 @@ async function importReaders() {
 }
 
 beforeEach(async () => {
+  mockTaskViewport();
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = '<div id="task704"></div>';
   host = document.querySelector("#task704");
+  useTaskViewport(host);
   focused = vi.spyOn(document, "hasFocus").mockReturnValue(false);
   await importReaders();
   call = vi.fn((method, params) => method === "tasks.read_through"

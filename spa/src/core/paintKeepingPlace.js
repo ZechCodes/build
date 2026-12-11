@@ -198,8 +198,6 @@ function restoreReadingAnchor(scroller, held) {
 /// window. Everything they were reading has moved down by the height of what
 /// arrived, so keeping their scrollTop would keep the pixel and lose the
 /// message, jumping them a page further back on every load.
-const keepPrependedHistory = (prepended, held) => prepended && !held.opening;
-
 function unreadLineTop(scroller, line) {
   const viewport = scroller.getBoundingClientRect();
   // The rail can scale while it opens. Convert viewport coordinates back to
@@ -212,13 +210,13 @@ function unreadLineTop(scroller, line) {
   return Math.max(0, Math.min(wanted, scroller.scrollHeight - scroller.clientHeight));
 }
 
-function openingPosition(scroller, unreadSelector, fallbackToStart, scrollEnd) {
+function openingPosition(scroller, unreadSelector, fallbackToStart, scrollEnd, unreadTop = unreadLineTop) {
   const line = unreadSelector && scroller.querySelector(unreadSelector);
   return () => {
     // The old divider can expire or leave the slice. A later divider belongs
     // to another unread burst and must not pull this visit to a new target.
     if (line && !scroller.contains(line)) return false;
-    const top = line ? unreadLineTop(scroller, line) : fallbackToStart ? 0 : scrollEnd(scroller);
+    const top = line ? unreadTop(scroller, line) : fallbackToStart ? 0 : scrollEnd(scroller);
     writeScrollTop(scroller, top);
     return true;
   };
@@ -239,12 +237,12 @@ function landConversation(scroller, place, canLand, onLand) {
 
 export function followConversation({
   olderItemsPrepended = false, unreadSelector = null, canLand = () => true, onLand = () => {},
-  fallbackToStart = false, scrollEnd,
+  fallbackToStart = false, scrollEnd, unreadTop, endSlack,
 } = {}) {
   const end = scrollEnd || ((scroller) => scroller.scrollHeight);
   const atEnd = scrollEnd ? (scroller) => {
     const gap = scrollEnd(scroller) - scroller.scrollTop;
-    return gap >= 0 && gap <= AT_BOTTOM_SLACK_PX;
+    return gap >= 0 && gap <= (endSlack ?? AT_BOTTOM_SLACK_PX);
   } : isAtBottom;
   return {
     hold: (scroller, opening) => ({
@@ -255,21 +253,24 @@ export function followConversation({
       anchor: opening ? null : holdReadingAnchor(scroller),
     }),
     restore: (scroller, held, changed) => {
-      if (!held.opening && !changed) return;
-      if (keepPrependedHistory(olderItemsPrepended, held)) {
-        writeScrollTop(scroller, held.scrollTop + (scroller.scrollHeight - held.scrollHeight));
-        return;
+      if (held.opening) {
+        landConversation(scroller, openingPosition(scroller, unreadSelector, fallbackToStart, end, unreadTop), canLand, onLand);
+      } else if (changed) {
+        restoreConversationPlace(scroller, held, olderItemsPrepended, end);
       }
-      if (!held.opening && readerIsMoving(scroller)) return;
-      if (!held.opening) {
-        if (held.atBottom) writeScrollTop(scroller, end(scroller));
-        else if (held.anchor) restoreReadingAnchor(scroller, held.anchor);
-        else writeScrollTop(scroller, held.scrollTop);
-        return;
-      }
-      landConversation(scroller, openingPosition(scroller, unreadSelector, fallbackToStart, end), canLand, onLand);
     },
   };
+}
+
+function restoreConversationPlace(scroller, held, prepended, end) {
+  if (prepended) {
+    writeScrollTop(scroller, held.scrollTop + (scroller.scrollHeight - held.scrollHeight));
+    return;
+  }
+  if (readerIsMoving(scroller)) return;
+  if (held.atBottom) writeScrollTop(scroller, end(scroller));
+  else if (held.anchor) restoreReadingAnchor(scroller, held.anchor);
+  else writeScrollTop(scroller, held.scrollTop);
 }
 
 export function anchorTop(selector = "[data-key]") {

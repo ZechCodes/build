@@ -89,7 +89,7 @@ function measure(page) {
 async function parkAtTail(page) {
   await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
   await page.getByRole("button", { name: "Jump to bottom" }).click();
-  await page.getByRole("button", { name: "Jump to top" }).waitFor();
+  await page.getByRole("button", { name: "Jump to bottom" }).waitFor({ state: "hidden" });
 }
 
 for (const width of [390, 1280]) {
@@ -105,12 +105,12 @@ for (const width of [390, 1280]) {
       expect(resting.last.bottom).toBeLessThanOrEqual(resting.bar.top + 1);
       await captureLayout(page, `task-floating-bar-${width}-rest.png`);
 
-      await page.getByRole("button", { name: "Jump to top" }).click();
+      await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
       const jump = page.getByRole("button", { name: "Jump to bottom" });
       expect(await jump.evaluate((button, bar) => !!button.closest(bar), bar)).toBe(true);
       await captureLayout(page, `task-floating-bar-${width}-jump.png`);
       await jump.click();
-      await page.getByRole("button", { name: "Jump to top" }).waitFor();
+      await page.getByRole("button", { name: "Jump to bottom" }).waitFor({ state: "hidden" });
       const text = page.locator(field);
       await text.fill(message);
       expect((await measure(page)).field.height).toBeGreaterThan(resting.field.height + 20);

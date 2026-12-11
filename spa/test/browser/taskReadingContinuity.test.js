@@ -287,7 +287,7 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
 it("keeps the reader at exact scroll zero after jumping to the task header and late header growth", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountReadingPage(page, basePath, null, false, { review: false });
-    await page.getByRole("button", { name: "Jump to top" }).click();
+    await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
     const before = await page.locator(".task-page-head").evaluate((node) => node.getBoundingClientRect().height);
     expect(await page.locator("#task-pane").evaluate((host) => host.scrollTop)).toBe(0);
     expect(await page.evaluate(() => window.__reading.scrollCalls)).toEqual([]);
@@ -369,11 +369,12 @@ it("shows unread appended activity without moving history until the reader press
     const before = await parkReader(page);
     await updateRecord(page, "append");
     await measure(page, before, "unread/append");
-    const pill = page.locator(".new-messages-pill");
-    await pill.waitFor({ state: "visible" });
-    expect(await page.locator(".task-unread-line").count()).toBe(1);
+    const pill = page.getByRole("button", { name: "Jump to unread (1)" });
+    await pill.waitFor();
+    expect(await page.locator(".task-unread-line").count()).toBe(0);
     await pill.click();
-    await page.waitForFunction(() => document.querySelector(".task-unread-line").getBoundingClientRect().top < document.querySelector("#task-pane").getBoundingClientRect().bottom);
+    await page.waitForFunction(() => document.querySelector("#comment-tc-reading36").getBoundingClientRect().top <
+      document.querySelector("[data-task-comment-bar]").getBoundingClientRect().top);
     await settle(page);
     const after = await page.locator("#task-pane").evaluate((host) => host.scrollTop);
     expect(after).toBeGreaterThan(before + 1000);

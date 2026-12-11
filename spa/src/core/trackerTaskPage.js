@@ -59,14 +59,14 @@ import {
 } from "./trackerTaskRender.js";
 import { patchParts } from "./partPatch.js";
 import { patchList } from "./patchList.js";
-import { followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
+import { anchorTop, followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { mountTaskReferenceLookups } from "./taskReferenceLookups.js";
 import { mountComposerAttachments } from "./composer.js";
 import { mountTaskSecrets } from "./taskSecretPage.js";
 import { taskAttachmentRefusal, uploadedTaskFiles } from "./taskAttachments.js";
-import { carriesWatching, readThrough, watchStateOf } from "./trackerWatch.js";
+import { carriesWatching, watchStateOf } from "./trackerWatch.js";
 import { subscribeTaskMutations, taskMutationsPendingFor, wrapTaskMutationCall } from "./taskMutationFence.js";
 import { cacheTaskWaitingOnResponse } from "./taskWaitingOnCache.js";
 import { contextFor, deviceContextIdentity, onDeviceStateChanged } from "./deviceContexts.js";
@@ -84,8 +84,7 @@ import { patchInnerHtml } from "./domPatch.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
 import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
-import { createUnreadMarker } from "./unreadAnchor.js";
-import { taskUnreadReading, taskUnreadRules, latestTaskMark, taskWatchBaseline } from "./trackerUnread.js";
+import { createTaskTimelineVisit, createTaskViewportRead, unreadJumpBelow, taskReadingViewport, taskTimelineLandingTop, taskTimelineLandingSpace, clearTaskTimelineLanding } from "./taskTimelineReading.js";
 import { mountTaskCommentBar } from "./taskCommentBar.js";
 import { mountTaskCommentReviewActions } from "./taskCommentReviewActions.js";
 import { mountNewMessagesPill } from "./newMessagesPill.js";
@@ -240,8 +239,10 @@ export function mountTaskPage(host, options) {
   // review target. Explicit comment and review links own their own position.
   const explicitReview = options.reviewRoute && !options.automaticReviewOpening;
   const timelineOpening = options.commentId || explicitReview ? null : createOpeningPosition(resumeTimelineReading, () => paint());
-  const readingPolicy = followConversation({ scrollEnd: timelineOpening ? timelineEnd : undefined });
+  const readingPolicy = followConversation({ scrollEnd: timelineOpening ? timelineEnd : undefined, endSlack: 1 });
   const olderReadingPolicy = followConversation({ olderItemsPrepended: true });
+  const visit = createTaskTimelineVisit();
+  const readViewport = createTaskViewportRead(host);
   let canKeepOpeningPosition = null;
   let waitingForLayout = Boolean(options.layoutReady);
   let selectedAnchor = options.commentId || null;
@@ -262,7 +263,7 @@ export function mountTaskPage(host, options) {
     rows: [],
     anchorRows: [],
     timelineCursor: null,
-    timelineReadThrough: null,
+    timelineHead: null,
     partialTimeline: false,
     timelinePaged: false,
     timelineIdentities: {},
@@ -323,7 +324,15 @@ export function mountTaskPage(host, options) {
       void refresh();
     },
   });
-  const bodyDisclosure = createTaskBodyDisclosure(host, state);
+  const bodyReadingPolicy = anchorTop(".task-timeline > .task-entry[data-key]");
+  const bodyDisclosure = createTaskBodyDisclosure(host, state, (paintBody, toggle) => {
+    const repaint = () => {
+      paintBody();
+      syncCommentBar();
+    };
+    if (toggle.getBoundingClientRect().bottom > taskReadingViewport(host).top) repaint();
+    else paintKeepingPlace(host, repaint, { opening: () => false, policy: bodyReadingPolicy });
+  });
   const bodyEditor = createTaskBodyEditor(host, {
     onEditing: bodyDisclosure.setEditing,
     readBody: () => state.task?.body,
@@ -367,105 +376,75 @@ export function mountTaskPage(host, options) {
    *  itself draws from the cached task before any greeting has arrived. */
   let canMarkRead = carriesWatching(state.deviceId);
 
-  /** The newest row this reader has been shown, as last told to the bridge.
-   *  Held so a scroll that reaches the end twice is one call, not one a frame:
-   *  the mark only ever moves forward, and re-sending the same point says
-   *  nothing. */
-  let markedThrough = "";
-  let unreadFrom = null;
-  let openingNeedsHistory = false;
-  let unreadExpiryDeferred = false;
-  const unreadMarker = createUnreadMarker(() => {
-    unreadFrom = null;
-    paint();
-  }, taskUnreadRules);
+  let markedThrough = null;
+  let readPending = false;
+  const timelineWindow = () => ({
+    task: state.task, rows: state.rows, partial: state.partialTimeline, head: state.timelineHead,
+  });
   const timelineNavigation = mountNewMessagesPill(host, {
-    targetSelector: ".task-unread-line", edgeSelector: ".task-timeline", scrollEnd: timelineEnd,
+    scrollEnd: timelineEnd,
     toolbar: () => host.querySelector("[data-task-comment-navigation]"),
+    unreadBelow: () => unreadJumpBelow(host, state.task, [...state.anchorRows, ...state.rows], markedThrough),
+    onLayout: scheduleRead,
   });
 
-  // The review navigation can extend below the comments.
+  // The review navigation can extend below the comments. An unread landing
+  // can also reserve extra room past the timeline's ordinary end.
   function timelineEnd() {
     const column = host.querySelector(reviewTemplate ? ".task-review-comments" : ".task-page-main");
-    const maximum = Math.max(0, host.scrollHeight - host.clientHeight);
+    const extra = taskTimelineLandingSpace(host);
+    const maximum = Math.max(0, host.scrollHeight - host.clientHeight - extra);
     if (!column?.getClientRects().length) return maximum;
     const bottom = host.getBoundingClientRect().top + host.clientTop + host.clientHeight;
-    const clearance = parseFloat(getComputedStyle(host).paddingBottom) || 0;
+    const clearance = (parseFloat(getComputedStyle(host).paddingBottom) || 0) - extra;
     const target = host.scrollTop + column.getBoundingClientRect().bottom + clearance - bottom;
-    // Match the exposed scroll coordinate so fractional layout does not put
-    // a jump to the timeline end a fraction of a pixel beyond it.
     return Math.min(maximum, Math.max(0, Math.ceil(target)));
   }
 
-  const updateUnread = () => {
-    // A cached mark, or a watch with no mark yet, is enough to paint what this
-    // reader has not seen. An older task with neither says nothing about it.
-    if (!state.task?.watched && !state.task?.read_through) {
-      unreadFrom = null;
-      openingNeedsHistory = false;
-      unreadExpiryDeferred = false;
-      return;
-    }
-    const baseline = taskWatchBaseline(state.rows, state.task);
-    const cursor = latestTaskMark(state.task?.read_through, baseline);
-    const reading = taskUnreadReading(state.rows, cursor, markedThrough);
-    // The first eligible entry in a partial window can be provisional.
-    if (openingNeedsHistory && timelineOpening?.active()) unreadMarker.leave();
-    openingNeedsHistory = state.partialTimeline && state.task.unread_count > reading.unreadCount;
-    updateUnreadMarker(reading);
-  };
-
-  function updateUnreadMarker(reading) {
-    // A read acknowledgement can arrive while the phone still shows Changes.
-    // Keep the divider captured by take() until the timeline can be seen.
-    unreadExpiryDeferred = Boolean(timelineOpening?.active() && !reviewCommentsVisible());
-    unreadFrom = unreadMarker.update(reading, { deferExpiry: unreadExpiryDeferred });
-  }
-
-  /**
-   * Say how far this reader has read.
-   *
-   * Quiet on both sides: nothing is drawn from the answer, and a refusal is
-   * swallowed rather than toasted — a read mark is housekeeping the reader did
-   * not ask for, and a page that shouts about failing to keep its own notes is
-   * worse than one that quietly re-sends on the next scroll.
-   */
   function markRead() {
-    // A page in a hidden tab or an unfocused window is open, not read. A read
-    // mark is also the user being here (the bridge's user session), and a
-    // window left showing this overnight must not say so each time an agent
-    // comments. Coming back marks what is on screen (readerPresence.js).
-    if (!canMarkRead || !state.task || !readerIsHere() || !timelineReadyToRead()) return;
-    const through = readThrough(state.rows, state.timelineReadThrough);
-    if (!through || through === markedThrough) return;
-    void wrapTaskMutationCall(state.deviceId, "tasks.read_through", () => {
-      const authority = captureTaskAction(state);
-      markedThrough = through;
-      updateUnread();
-      return dispatchTaskAction(authority, "tasks.read_through", { task_id: authority.taskId, event_id: through }, through)
-        .catch(() => { if (markedThrough === through) markedThrough = ""; });
-    });
+    if (!state.task || !readerIsHere() || !timelineReadyToRead()) return;
+    const through = readViewport(timelineWindow(), markedThrough);
+    if (through && canMarkRead && !readPending) sendReadMark(through);
   }
 
   function timelineReadyToRead() {
-    return !openingNeedsHistory || !timelineOpening?.active();
+    if (!reviewCommentsVisible() || timelineOpening?.waiting()) return false;
+    return !state.commentId || commentFocused;
+  }
+
+  function sendReadMark(through) {
+    const authority = captureTaskAction(state);
+    markedThrough = through;
+    readPending = true;
+    timelineNavigation.update();
+    const send = () => dispatchTaskAction(authority, "tasks.read_through", { task_id: authority.taskId, event_id: through }, through);
+    void wrapTaskMutationCall(state.deviceId, "tasks.read_through", send).then(() => {
+      readPending = false;
+      scheduleRead();
+    }, () => {
+      readPending = false;
+      markedThrough = null;
+      timelineNavigation.update();
+    });
+  }
+
+  const view = host.ownerDocument.defaultView;
+  let readFrame = null;
+  function scheduleRead() {
+    if (state.disposed || readFrame !== null) return;
+    readFrame = view.requestAnimationFrame(() => {
+      readFrame = null;
+      markRead();
+    });
   }
 
   function resumeTimelineReading() {
     if (!canKeepOpeningPosition?.()) host.classList.remove("task-opening-position");
-    markRead();
+    scheduleRead();
   }
 
-  /** The reader reached the end of the timeline, which is the only thing that
-   *  says they have seen what is at the bottom of it. A few pixels of slack:
-   *  a scroller rounded by the browser's own subpixel maths can stop a hair
-   *  short of its end and never say so. */
-  const AT_THE_END = 8;
-  const onScroll = () => {
-    if (host.scrollTop + host.clientHeight >= host.scrollHeight - AT_THE_END) markRead();
-  };
-  host.addEventListener("scroll", onScroll, { passive: true });
-  const stopWaitingForReader = onReaderReturns(markRead);
+  host.addEventListener("scroll", scheduleRead, { passive: true });
+  const stopWaitingForReader = onReaderReturns(scheduleRead);
 
   const place = () => ({ projectId: state.projectId, deviceId: state.deviceId, projectKey: state.projectKey });
 
@@ -544,7 +523,7 @@ export function mountTaskPage(host, options) {
     subtaskSupport: subtasks.support(),
     reviewAssignee: state.task.assignee,
     forTask: state.reviewForTaskSupported,
-    unreadFrom,
+    unreadFrom: visit.boundary(),
     links: taskLinkRows(state.task, place(), state.feed()),
     watch: {}, // The held head button paints its current cached attributes in place.
     readOnly: archiveView.readOnly(),
@@ -569,6 +548,7 @@ export function mountTaskPage(host, options) {
     timelineOpening?.reset();
     canKeepOpeningPosition = null;
     host.classList.remove("task-opening-position");
+    clearTaskTimelineLanding(host);
     timelineNavigation.sync();
     reads.mark(); // the host was just rewritten; the mark lives among its children
   };
@@ -650,7 +630,8 @@ export function mountTaskPage(host, options) {
     const repaint = () => paintParts(parts, typing, context);
     paintTimelineOpening(repaint, olderItemsPrepended);
     markRoutedComment();
-    timelineNavigation.sync();
+    syncCommentBar();
+    scheduleRead();
   };
 
   function paintTimelineOpening(repaint, olderItemsPrepended) {
@@ -674,20 +655,24 @@ export function mountTaskPage(host, options) {
 
   function prepareTimelineOpening() {
     if (!timelineOpening || !reviewCommentsVisible()) return null;
-    // The marker keeps its captured entry while resuming expiration.
-    if (unreadExpiryDeferred) updateUnread();
     return timelineOpening.prepare(host, {
-      hasItems: state.rows.length > 0, target: openingTarget(), waitingForHistory: openingNeedsHistory,
+      hasItems: true, target: visit.boundary(), waitingForHistory: visit.pending() && !visit.first(),
     });
   }
 
   function paintAtOpening(repaint, landing) {
     canKeepOpeningPosition = landing.canLand;
     host.classList.add("task-opening-position");
+    const atTop = visit.first() || visit.pending();
     paintKeepingPlace(host, repaint, {
       opening: () => true,
       policy: followConversation({
-        ...landing, unreadSelector: ".task-unread-line", fallbackToStart: openingNeedsHistory || !state.rows.length, scrollEnd: timelineEnd,
+        ...landing, unreadSelector: atTop ? null : ".task-unread-line", fallbackToStart: atTop,
+        scrollEnd: timelineEnd, unreadTop: taskTimelineLandingTop,
+        onLand(settled, restore) {
+          syncCommentBar();
+          landing.onLand(settled, restore);
+        },
       }),
     });
   }
@@ -697,11 +682,6 @@ export function mountTaskPage(host, options) {
   function landRevealedTimeline() {
     const landing = prepareTimelineOpening();
     if (landing?.opening) paintAtOpening(() => {}, landing);
-  }
-
-  function openingTarget() {
-    if (unreadFrom !== null) return unreadFrom;
-    return openingNeedsHistory ? state.rows[0]?.key ?? null : null;
   }
 
   function keepReadingPlace(repaint, olderItemsPrepended = false) {
@@ -829,6 +809,7 @@ export function mountTaskPage(host, options) {
   function markRoutedComment() {
     if (!state.commentId) return;
     openRoutedReviewAnchor();
+    if (!reviewCommentsVisible()) return;
     const found = focusTaskComment(host, state.commentId, { scroll: !commentFocused });
     if (found) commentFocused = true;
     else if (!commentFocused && !openedAtTop) host.scrollTop = 0;
@@ -854,22 +835,21 @@ export function mountTaskPage(host, options) {
       state.timelineCursor = null;
       return;
     }
+    const firstTask = !state.task;
     state.task = record.task;
     // Whoever mounted this page may want to say which task is open — the
     // route names an id, but only a read knows its number and title.
     state.onTaskRead?.(record.task);
     takeTimeline(record);
-    // Read the mark while it still says where this visit began. The open
-    // mark below advances it, but the held divider must not move with it.
-    updateUnread();
+    visit.take(timelineWindow());
+    if (firstTask && visit.first()) bodyDisclosure.expandForVisit();
     paintWatch();
-    markRead();
   }
 
   function takeTimeline(record) {
     state.rows = timelineRows(record.timeline);
     state.timelineCursor = record.next_cursor || null;
-    state.timelineReadThrough = record.timeline_read_through || null;
+    state.timelineHead = record.timeline_read_through || null;
     state.partialTimeline = record.has_more === true;
     state.timelinePaged = Object.hasOwn(record, "next_cursor");
     const anchor = takeSelectedAnchor(record);
@@ -1193,7 +1173,8 @@ export function mountTaskPage(host, options) {
 
   function continueOpeningHistory() {
     const cursor = state.timelineCursor;
-    if (!timelineOpening?.active() || !openingNeedsHistory || !cursor || olderHistoryRead || cursor === openingHistoryCursor) return;
+    if (!timelineOpening || visit.first() || !visit.pending()) return;
+    if (!cursor || olderHistoryRead || cursor === openingHistoryCursor) return;
     openingHistoryCursor = cursor;
     void readOlderHistory({ quiet: true }).then(continueOpeningHistory);
   }
@@ -1601,7 +1582,7 @@ export function mountTaskPage(host, options) {
     reviewPage?.dispose();
     reviewPage = mountTaskReviewPage(host.querySelector('[data-task-review]'), {
       ...options, dedicated: reviewTemplate, taskHeaderOutside: reviewTemplate,
-      reviewRoute: continuingReviewComments ? { ...options.reviewRoute, view: "comments" } : options.reviewRoute,
+      initialView: continuingReviewComments || state.commentId ? "comments" : null,
       feedbackHost: host.querySelector('[data-review-feedback-host]'), task: () => state.task, rows: () => [...state.anchorRows, ...state.rows], workspaces: projectWorkspaces, onTaskChanged: refresh,
       generationOf: () => deviceSession(state.deviceId),
       keepReadingPlace: paintReviewKeepingPlace,
@@ -1619,7 +1600,9 @@ export function mountTaskPage(host, options) {
       repaint();
       syncCommentBar();
     });
-    timelineNavigation.update();
+    markRoutedComment();
+    syncCommentBar();
+    scheduleRead();
   }
 
   function wireReviewComments() {
@@ -1671,7 +1654,7 @@ export function mountTaskPage(host, options) {
     commentSecrets.reconnect();
     openingHistoryCursor = null;
     continueOpeningHistory();
-    markRead();
+    scheduleRead();
   });
 
   commentRecovery = mountTaskCommentRecovery({
@@ -1726,7 +1709,8 @@ export function mountTaskPage(host, options) {
       reviewPage?.dispose();
       commentDraft.dispose();
       commentRecovery.dispose();
-      host.removeEventListener("scroll", onScroll);
+      host.removeEventListener("scroll", scheduleRead);
+      view.cancelAnimationFrame(readFrame);
       stopWaitingForReader();
       watcher.dispose();
       stopGreeting();
@@ -1747,7 +1731,7 @@ export function mountTaskPage(host, options) {
       reads.dispose();
       timelineOpening?.dispose();
       host.classList.remove("task-opening-position");
-      unreadMarker.leave();
+      clearTaskTimelineLanding(host);
       timelineNavigation.dispose();
       commentReviewActions?.dispose();
       commentBar?.dispose();

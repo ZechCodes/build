@@ -34,7 +34,7 @@ async function loadShell(page, basePath) {
   await loadChatOverviewModules(page, basePath, taskOpeningModules);
 }
 
-async function seedTask({ unread, partial = false, review = false }) {
+async function seedTask({ unread, partial = false, review = false, firstVisit = false, longBody = false, forty = false, paged = false }) {
   const { cache, tracker, reviews, reviewReads } = window.__layoutModules;
   const deviceId = "task-opening-device", projectId = "task-opening-project", taskId = "task-opening";
   const now = new Date().toISOString();
@@ -42,17 +42,36 @@ async function seedTask({ unread, partial = false, review = false }) {
   const task = { id: taskId, project_id: projectId, number: 1200, title: "Cached task", body: "Task description",
     state: "open", status: "in_progress", priority: "none", watched: true, read_through: unread ? "tc-11" : "tc-30",
     unread_count: unread ? 19 : 0, created_at: now, updated_at: now, created_by: { kind: "user" } };
+  if (firstVisit) delete task.read_through;
+  if (longBody) task.body = Array.from({ length: 30 }, (_, index) => `Description paragraph ${index + 1}. The task body explains what the reader needs to know before the discussion.`).join("\n\n");
+  if (forty) {
+    task.title = "Prepare the rollout";
+    if (!firstVisit) task.read_through = unread ? "tc-10" : "tc-40";
+    task.unread_count = firstVisit ? 40 : unread ? 30 : 0;
+  }
   if (review) task.review_summary = { status: "open", version: 1 };
   const author = { kind: "agent", agent_id: "task-opening-agent" };
+  const rolloutNotes = [
+    "I checked the rollout plan on a phone. The summary and timing make sense. I added the remaining validation steps to the brief.",
+    "The handoff is clear now. I’ll confirm the last verification step after the staging run and record the outcome in this task.",
+    "The staging run finished. The page held its place while the screenshots loaded and the latest comment stayed easy to reach.",
+  ];
   const comment = (index) => ({ type: "comment", id: `tc-${String(index).padStart(2, "0")}`, author,
-    body: `Cached comment ${index}`, created_at: now });
-  const timeline = Array.from({ length: 29 }, (_, index) => comment(index + 2));
+    body: forty ? `Update ${index}\n\n${rolloutNotes[index % rolloutNotes.length]}` : `Cached comment ${index}`, created_at: now });
+  const timeline = Array.from({ length: forty ? 40 : 29 }, (_, index) => comment(index + (forty ? 1 : 2)));
   await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Cached computer" }]);
   await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, [project]);
   await cache.writeCached({ deviceId, entityId: "", kind: "feed" }, { items: [], runs: [project] });
   await tracker.writeTasksRecord(deviceId, projectId, { tasks: [task], columns: [] });
   const openingRecord = partial ? { task, timeline: timeline.slice(14), has_more: true } : { task, timeline };
-  await tracker.writeTaskRecord(deviceId, projectId, taskId, openingRecord);
+  const pagedRecord = paged ? {
+    task, timeline: timeline.slice(19), has_more: true, next_cursor: "older-opening-page",
+    timeline_incarnation: "opening-test", timeline_read_through: "tc-40",
+  } : openingRecord;
+  await tracker.writeTaskRecord(deviceId, projectId, taskId, pagedRecord);
+  if (paged) window.__olderTaskPage = {
+    task, timeline: timeline.slice(0, 19), has_more: false, next_cursor: null, timeline_incarnation: "opening-test",
+  };
   if (review) {
     const scope = { deviceId, projectId, taskId };
     const snapshot = { ...review.snapshots[0], number: 2 };
@@ -60,14 +79,41 @@ async function seedTask({ unread, partial = false, review = false }) {
     await cache.writeCached(reviewReads.reviewDiffAddress({ ...scope, snapshot, directory: snapshot.directories[0] }),
       { files: [{ path: "opening.js", status: "M", content_key: "opening" }] });
   }
-  window.__publishTaskRows = async (index, prepend) => {
-    if (prepend) {
-      timeline.unshift(comment(1));
-      timeline.find((row) => row.id === "tc-08").body += "\n\n```js\n" + "const value = 1;\n".repeat(42) + "```";
-    }
-    timeline.push(comment(index));
+  window.__confirmTaskRead = async (id) => {
+    task.read_through = id;
     await tracker.writeTaskRecord(deviceId, projectId, taskId, { task, timeline });
   };
+  window.__publishTaskRows = async (index, prepend, own = false) => {
+    if (prepend) {
+      timeline.unshift(comment(forty ? 0 : 1));
+      timeline.find((row) => row.id === "tc-08").body += "\n\n```js\n" + "const value = 1;\n".repeat(42) + "```";
+    }
+    timeline.push({ ...comment(index), ...(own ? { author: { kind: "user" } } : {}) });
+    await tracker.writeTaskRecord(deviceId, projectId, taskId, { task, timeline });
+  };
+}
+
+async function seedUnwatchedHistory(readThrough) {
+  const { cache, tracker } = window.__layoutModules;
+  const deviceId = "task-opening-device", projectId = "task-opening-project", taskId = "task-opening";
+  const now = new Date().toISOString();
+  const project = { id: projectId, project_id: projectId, deviceId, projectKey: `${deviceId}/${projectId}`, name: "Build" };
+  const task = { id: taskId, project_id: projectId, number: 1200, title: "Long discussion", body: "Task description",
+    state: "open", status: "in_progress", priority: "none", watched: false, read_through: readThrough,
+    unread_count: 0, created_at: now, updated_at: now, created_by: { kind: "user" } };
+  const timeline = Array.from({ length: 200 }, (_, index) => ({ type: "comment",
+    id: `tc-${String(index + 1).padStart(3, "0")}`, author: { kind: "agent", agent_id: "task-opening-agent" },
+    body: `Comment ${index + 1}`, created_at: now }));
+  const windowAt = (end, before) => ({
+    task, timeline: timeline.slice(end - 50, end), has_more: true, next_cursor: before,
+    timeline_incarnation: "opening-test", timeline_read_through: "tc-200",
+  });
+  window.__historyPages = { "before-151": windowAt(150, "before-101"), "before-101": windowAt(100, "before-051") };
+  await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Cached computer" }]);
+  await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, [project]);
+  await cache.writeCached({ deviceId, entityId: "", kind: "feed" }, { items: [], runs: [project] });
+  await tracker.writeTasksRecord(deviceId, projectId, { tasks: [task], columns: [] });
+  await tracker.writeTaskRecord(deviceId, projectId, taskId, windowAt(200, "before-151"));
 }
 
 async function startCachedShell(hash) {
@@ -88,10 +134,20 @@ async function acknowledgeTaskRead() {
   const { events, contexts } = window.__layoutModules;
   const deviceId = "task-opening-device";
   window.__taskReads = [];
+  window.__pageReads = [];
   const call = (method, params) => {
     if (method === "session.hello") return Promise.resolve({
-      push_events: false, api_version: "3.24.0", capabilities: ["tasks.watching"],
+      push_events: false, api_version: "3.24.0", capabilities: ["tasks.watching", "tasks.timelinePaged"],
     });
+    if (method === "tasks.get" && params.before === "older-opening-page") {
+      window.__pageReads.push(params.before);
+      return new Promise((resolve) => { window.__releaseOlder = () => resolve(window.__olderTaskPage); });
+    }
+    if (method === "tasks.get" && params.before && window.__historyPages) {
+      window.__pageReads.push(params.before);
+      const older = window.__historyPages[params.before];
+      return older ? Promise.resolve(older) : Promise.reject(new Error("Requested history before the read mark"));
+    }
     if (method !== "tasks.read_through") return new Promise(() => {});
     window.__taskReads.push(params);
     return Promise.resolve({ task: { read_through: params.event_id } });
@@ -225,8 +281,8 @@ it.each([false, true])("opens on the cached unread boundary and handles earlier 
     await observeTaskFrames(page);
     await page.evaluate(startCachedShell, taskHash);
     const first = await page.evaluate(() => window.__firstTaskFrame);
-    expect(first.lineVisible).toBe(true);
-    expect(first.nextId).toBe("comment-tc-16");
+    expect(first.scrollTop).toBe(0);
+    expect(first.nextId).toBeUndefined();
     if (moved) {
       await page.mouse.move(600, 350);
       await page.mouse.wheel(0, 600);
@@ -242,47 +298,40 @@ it.each([false, true])("opens on the cached unread boundary and handles earlier 
   });
 }, 30_000);
 
-it.each([true, false])("opens Changes on a phone and places Comments on the first tap (unread=%s)", async (unread) => {
+it.each([true, false])("opens Changes first on a phone and lands when Comments is selected (unread=%s)", async (unread) => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
+    await page.bringToFront();
     await page.evaluate(seedTask, { unread, review: reviewFixture.result.review });
+    await page.evaluate(acknowledgeTaskRead);
     await page.evaluate(startCachedShell, taskHash);
     await page.locator('[data-review-view="changes"][aria-pressed="true"]').waitFor();
     expect(await page.locator("#comment-tc-30").isVisible()).toBe(false);
+    await frames(page);
+    expect(await page.evaluate(() => window.__taskReads)).toEqual([]);
     await observeTaskFrames(page);
     await page.locator('button[data-review-view="comments"]').tap();
     expectLanding(await page.evaluate(() => window.__firstTaskFrame), unread);
+    if (unread) await page.waitForFunction(() => window.__taskReads.length > 0);
     await growImage(page, basePath, unread);
     expectLanding(await position(page), unread);
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 
-it("marks a phone review read on Changes and lands Comments on the original New line", async () => {
+it("leaves comments unread while a phone shows an explicitly linked review", async () => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
-    await page.clock.install();
     await page.bringToFront();
     await page.evaluate(seedTask, { unread: true, review: reviewFixture.result.review });
     await page.evaluate(acknowledgeTaskRead);
-    await page.evaluate(startCachedShell, taskHash);
+    const directoryId = reviewFixture.result.review.snapshots[0].directories[0].id;
+    await page.evaluate(startCachedShell, `${taskHash}/review/r2/all/${directoryId}`);
     await page.locator('[data-review-view="changes"][aria-pressed="true"]').waitFor();
     expect(await page.locator("#comment-tc-30").isVisible()).toBe(false);
-    await page.waitForFunction(() => window.__taskReads.length > 0);
-    expect(await page.evaluate(() => window.__taskReads)).toEqual([{ task_id: "task-opening", event_id: "tc-30" }]);
-    await expect.poll(() => page.evaluate(async () => {
-      const { tracker } = window.__layoutModules;
-      const record = await tracker.readTaskRecord("task-opening-device", "task-opening-project", "task-opening");
-      return record.task.read_through;
-    })).toBe("tc-30");
-    // Time on Changes must not consume the timeline divider's reading grace.
-    await page.clock.fastForward(61_000);
-    await observeTaskFrames(page);
-    await page.locator('button[data-review-view="comments"]').tap();
-    expectLanding(await page.evaluate(() => window.__firstTaskFrame), true);
-    await page.clock.fastForward(61_000);
-    await page.locator(".task-unread-line").waitFor({ state: "detached" });
+    await frames(page);
+    expect(await page.evaluate(() => window.__taskReads)).toEqual([]);
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 
@@ -353,29 +402,259 @@ it("lands the very first phone frame with room already reserved for the console"
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 
-it("jumps between the task top and bottom without returning the reader to the opening target", async () => {
+const phone = { width: 390, height: 844, hasTouch: true };
+const row = (id) => `#comment-tc-${id}`;
+
+async function readingPosition(page, index) {
+  return page.locator(row(index)).evaluate((item) => {
+    const pane = document.querySelector("#task-pane");
+    const head = pane.querySelector(".task-page-head");
+    const bar = pane.querySelector("[data-task-comment-bar]");
+    const readingTop = Math.max(pane.getBoundingClientRect().top, head.getBoundingClientRect().bottom);
+    const line = pane.querySelector(".task-unread-line");
+    return {
+      offset: item.getBoundingClientRect().top - readingTop,
+      bottom: item.getBoundingClientRect().bottom,
+      barTop: bar.getBoundingClientRect().top,
+      next: line?.nextElementSibling?.id,
+      dividerOffset: line?.getBoundingClientRect().top - readingTop,
+      top: pane.scrollTop,
+    };
+  });
+}
+
+async function recordPhone(page, name, check) {
+  const directory = process.env.BUILD_TASK_OPENING_RECORDINGS;
+  if (!directory) return check();
+  await page.screencast.start({ path: `${directory}/${name}.webm`, size: { width: phone.width, height: phone.height }, fps: 30 });
+  try {
+    await check();
+    await page.waitForTimeout(1_200);
+  } finally {
+    await page.screencast.stop();
+  }
+}
+
+it("opens a 40-comment task at the full body on its first visit", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { firstVisit: true, longBody: true, forty: true });
+    await page.evaluate(acknowledgeTaskRead);
+    await recordPhone(page, "first-open", async () => {
+      await page.evaluate(startCachedShell, taskHash);
+      await page.locator(row(40)).waitFor({ state: "attached" });
+      await frames(page);
+      expect(await page.locator("#task-pane").evaluate((pane) => pane.scrollTop)).toBe(0);
+      expect(await page.locator("[data-task-body-clip]").getAttribute("data-collapsed")).toBeNull();
+      expect(await page.locator("[data-task-body-clip]").evaluate((clip) => clip.clientHeight)).toBeGreaterThan(1_000);
+      expect(await page.locator(".task-page-title").evaluate((title) => title.getBoundingClientRect().top >= 0 &&
+        title.getBoundingClientRect().bottom < window.innerHeight)).toBe(true);
+      expect(await page.evaluate(() => window.__taskReads)).toEqual([]);
+    });
+  }, phone);
+}, 30_000);
+
+it("stores a viewport read mark on the first visit to a long unwatched task", async () => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
-    await page.evaluate(seedTask, { unread: false });
-    await observeTaskFrames(page);
+    await page.bringToFront();
+    await page.evaluate(seedUnwatchedHistory);
+    await page.evaluate(acknowledgeTaskRead);
     await page.evaluate(startCachedShell, taskHash);
-    await page.getByRole("button", { name: "Jump to top" }).click();
-    await page.waitForFunction(() => window.__taskPosition().scrollTop === 0);
-    await page.evaluate(() => window.__publishTaskRows(31, false));
-    await page.locator("#comment-tc-31").waitFor();
+    await page.locator(row(151)).waitFor({ state: "attached" });
     await frames(page);
-    expect((await position(page)).scrollTop).toBe(0);
-    await page.getByRole("button", { name: "Jump to bottom" }).click();
-    await page.getByRole("button", { name: "Jump to top" }).waitFor();
-    const bottom = await position(page);
-    expect(bottom.bottomGap).toBeLessThanOrEqual(1);
-    await page.evaluate(() => window.__publishTaskRows(32, false));
-    await page.locator("#comment-tc-32").waitFor();
+    expect((await readingPosition(page, 151)).top).toBe(0);
+    await page.locator(row(151)).evaluate((item) => {
+      const pane = document.querySelector("#task-pane");
+      const header = pane.querySelector(".task-page-head");
+      pane.scrollTop += item.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+    });
+    const cachedMark = () => page.evaluate(async () => {
+      const { tracker } = window.__layoutModules;
+      const record = await tracker.readTaskRecord("task-opening-device", "task-opening-project", "task-opening");
+      return record.task.read_through || null;
+    });
+    await page.waitForFunction(() => window.__taskReads.length > 0);
+    await expect.poll(cachedMark).toMatch(/^tc-/);
+    const mark = await cachedMark();
+    expect(Number(mark.slice(3))).toBeGreaterThanOrEqual(151);
+    expect(Number(mark.slice(3))).toBeLessThan(200);
+    expect(await page.evaluate(() => window.__pageReads)).toEqual([]);
+
+    await page.reload();
+    await loadShell(page, basePath);
+    await page.evaluate(startCachedShell, taskHash);
+    const next = Number(mark.slice(3)) + 1;
+    await page.waitForFunction((id) => document.querySelector(".task-unread-line")?.nextElementSibling?.id === id, `comment-tc-${next}`);
     await frames(page);
-    const followed = await position(page);
-    expect(followed.scrollTop).toBeGreaterThan(bottom.scrollTop);
-    expect(followed.bottomGap).toBeLessThanOrEqual(1);
-    expect(await page.getByRole("button", { name: "Jump to top" }).isVisible()).toBe(true);
-  });
+    expect(Math.abs((await readingPosition(page, next)).offset)).toBeLessThanOrEqual(8);
+  }, phone);
+}, 30_000);
+
+it("stops paging an unwatched revisit once the window contains its read mark", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedUnwatchedHistory, "tc-100");
+    await page.evaluate(acknowledgeTaskRead);
+    await page.evaluate(startCachedShell, taskHash);
+    await page.waitForFunction(() => document.querySelector(".task-unread-line")?.nextElementSibling?.id === "comment-tc-101");
+    await frames(page);
+    expect(Math.abs((await readingPosition(page, 101)).offset)).toBeLessThanOrEqual(8);
+    expect(await page.evaluate(() => window.__pageReads)).toEqual(["before-151", "before-101"]);
+  }, phone);
+}, 30_000);
+
+it("lands at comment 11 and only advances through comments shown above the floating bar", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await loadShell(page, basePath);
+    await page.bringToFront();
+    await page.evaluate(seedTask, { unread: true, longBody: true, forty: true });
+    await page.evaluate(acknowledgeTaskRead);
+    await recordPhone(page, "open-with-unread", async () => {
+      await page.evaluate(startCachedShell, taskHash);
+      await page.locator(row(40)).waitFor({ state: "attached" });
+      await frames(page);
+      const { offset, next, dividerOffset } = await readingPosition(page, 11);
+      expect(Math.abs(offset)).toBeLessThanOrEqual(8);
+      expect(dividerOffset).toBeGreaterThanOrEqual(-1);
+      expect(next).toBe("comment-tc-11");
+      expect(await page.locator(".task-unread-line span").evaluate((label) =>
+        parseFloat(getComputedStyle(label).fontSize))).toBeGreaterThanOrEqual(11);
+      await page.waitForFunction(() => window.__taskReads.length > 0);
+      const lastRead = () => page.evaluate(() => +window.__taskReads.at(-1).event_id.slice(3));
+      const firstRead = await lastRead();
+      expect(firstRead).toBeGreaterThanOrEqual(11);
+      expect(firstRead).toBeLessThan(40);
+      const visible = await readingPosition(page, firstRead);
+      const below = await readingPosition(page, firstRead + 1);
+      expect(visible.bottom).toBeLessThanOrEqual(visible.barTop + 2);
+      expect(below.bottom).toBeGreaterThan(below.barTop);
+      const pill = await page.locator(".timeline-edge-pill").textContent();
+      expect(pill).toMatch(/^Jump to unread \(\d+\)$/);
+      const belowCount = await page.locator(".task-timeline > .task-comment").evaluateAll((comments, read) => {
+        const edge = document.querySelector("[data-task-comment-bar]").getBoundingClientRect().top;
+        return comments.filter((comment) => Number(comment.id.slice("comment-tc-".length)) > read &&
+          comment.getBoundingClientRect().top >= edge).length;
+      }, firstRead);
+      expect(Number(pill.match(/\d+/)[0])).toBe(belowCount);
+      expect(belowCount).toBeGreaterThan(0);
+      if (process.env.BUILD_TASK_OPENING_RECORDINGS) await page.waitForTimeout(1_200);
+      await page.locator(".task-unread-line").evaluate((node) => { window.__originalDivider = node; });
+      await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop += 420; });
+      await page.waitForFunction((previous) => +window.__taskReads.at(-1).event_id.slice(3) > previous, firstRead);
+      await page.evaluate(() => window.__publishTaskRows(41, false, true));
+      await page.locator(row(41)).waitFor({ state: "attached" });
+      expect(await page.locator(".task-unread-line").evaluate((line) => line === window.__originalDivider)).toBe(true);
+    });
+  }, phone);
+}, 30_000);
+
+it("holds the first visible comment through cache, image and task body growth", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { unread: true, longBody: true, forty: true });
+    await page.evaluate(startCachedShell, taskHash);
+    await page.locator(row(11)).waitFor({ state: "attached" });
+    await frames(page);
+    await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop += 18; });
+    await frames(page);
+    const before = (await readingPosition(page, 11)).offset;
+    await page.evaluate(() => window.__publishTaskRows(41, true));
+    await page.locator(row(41)).waitFor({ state: "attached" });
+    await frames(page);
+    expect(Math.abs((await readingPosition(page, 11)).offset - before)).toBeLessThanOrEqual(2);
+    await growImage(page, basePath, true);
+    expect(Math.abs((await readingPosition(page, 11)).offset - before)).toBeLessThanOrEqual(2);
+    for (const label of ["Show more", "Show less"]) {
+      await page.getByRole("button", { name: label, exact: true }).evaluate((button) => button.click());
+      await frames(page);
+      expect(Math.abs((await readingPosition(page, 11)).offset - before)).toBeLessThanOrEqual(2);
+    }
+  }, phone);
+}, 30_000);
+
+it("loads the page across the cached window without a visible trip to the end", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { unread: true, forty: true, paged: true });
+    await page.evaluate(acknowledgeTaskRead);
+    await observeTaskFrames(page);
+    await page.evaluate(() => {
+      window.__openingSamples = [];
+      const sample = () => {
+        const reading = window.__taskPosition();
+        if (reading) window.__openingSamples.push(reading);
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+    await page.evaluate(startCachedShell, taskHash);
+    await page.waitForFunction(() => window.__pageReads.length === 1);
+    await frames(page);
+    await page.evaluate(() => window.__releaseOlder());
+    await page.locator(row(11)).waitFor({ state: "attached" });
+    await frames(page);
+    expect(Math.abs((await readingPosition(page, 11)).offset)).toBeLessThanOrEqual(8);
+    const samples = await page.evaluate(() => window.__openingSamples);
+    expect(samples.length).toBeGreaterThan(1);
+    expect(samples.every(({ bottomGap }) => bottomGap > 8)).toBe(true);
+  }, phone);
+}, 30_000);
+
+it("changes one jump button in place when an agent comment arrives below the reader", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { forty: true });
+    await page.evaluate(startCachedShell, taskHash);
+    await page.locator(row(40)).waitFor({ state: "attached" });
+    await frames(page);
+    expect(await page.getByRole("button", { name: /Jump to/ }).count()).toBe(0);
+    await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop -= 600; });
+    const jump = page.getByRole("button", { name: "Jump to bottom" });
+    await jump.waitFor();
+    const before = await page.locator("#task-pane").evaluate((pane) => pane.scrollTop);
+    await jump.evaluate((node) => {
+      window.__jump = node;
+      window.__jumpVisibility = [];
+      new MutationObserver(() => { window.__jumpVisibility.push(node.hidden || node.parentElement.hidden); })
+        .observe(node.parentElement, { subtree: true, attributes: true, attributeFilter: ["hidden"] });
+    });
+    await page.evaluate(() => window.__publishTaskRows(41, false, true));
+    await page.locator(row(41)).waitFor({ state: "attached" });
+    expect(await jump.evaluate((node) => node === window.__jump)).toBe(true);
+    await recordPhone(page, "jump-to-unread", async () => {
+      await page.evaluate(() => window.__publishTaskRows(42, false));
+      const unread = page.getByRole("button", { name: "Jump to unread (1)" });
+      await unread.waitFor();
+      expect(await unread.evaluate((node) => node === window.__jump)).toBe(true);
+      expect(await page.evaluate(() => window.__jumpVisibility.includes(true))).toBe(false);
+      expect(await page.locator("#task-pane").evaluate((pane) => pane.scrollTop)).toBe(before);
+      expect(await page.locator(".task-unread-line").count()).toBe(0);
+      if (process.env.BUILD_TASK_OPENING_RECORDINGS) await page.waitForTimeout(800);
+      await unread.click();
+      await expect.poll(async () => Math.abs((await readingPosition(page, 42)).offset)).toBeLessThanOrEqual(8);
+      expect(await page.getByRole("button", { name: /Jump to/ }).count()).toBe(0);
+    });
+    await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop -= 900; });
+    await page.getByRole("button", { name: "Jump to unread (1)" }).waitFor();
+    await page.evaluate(() => window.__confirmTaskRead("tc-42"));
+    await jump.waitFor();
+    expect(await jump.evaluate((node) => node === window.__jump)).toBe(true);
+  }, phone);
+}, 30_000);
+
+it.each([false, true])("gives a routed comment priority on a phone (review=%s)", async (review) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await loadShell(page, basePath);
+    page.setDefaultTimeout(5000);
+    await page.evaluate(seedTask, { unread: true, forty: true, review: review && reviewFixture.result.review });
+    await page.evaluate(startCachedShell, `${taskHash}/c/tc-24`);
+    await page.locator(`${row(24)}.task-comment-target`).waitFor();
+    await frames(page);
+    expect((await readingPosition(page, 24)).offset).toBeGreaterThanOrEqual(0);
+    expect((await readingPosition(page, 11)).offset).toBeLessThan(-200);
+  }, phone);
 }, 30_000);

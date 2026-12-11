@@ -103,7 +103,7 @@ def validate_bind(value):
         raise BuildctlError("HTTP IPv6 bind addresses must use brackets")
 
 
-def validate_origin(value):
+def validate_origin(value, *, allow_trailing_slash=False):
     if not isinstance(value, str) or len(value.encode("utf-8")) > 2048:
         raise BuildctlError("HTTP origins must be strings of at most 2048 bytes")
     if not value.isascii():
@@ -115,12 +115,13 @@ def validate_origin(value):
     ):
         raise BuildctlError("HTTP origins must be exact HTTPS origins without a path")
     url = urlsplit(value)
+    allowed_paths = ("", "/") if allow_trailing_slash else ("",)
     if (
         url.scheme != "https"
         or not url.hostname
         or url.username is not None
         or url.password is not None
-        or url.path
+        or url.path not in allowed_paths
         or "?" in value
         or "#" in value
         or url.port == 0
@@ -178,5 +179,5 @@ def validate_allowlist(values):
             "HTTP allowed_origins must contain 1..16 exact HTTPS origins"
         )
     for value in values:
-        validate_origin(value)
+        validate_origin(value, allow_trailing_slash=True)
     return ",".join(values)

@@ -771,6 +771,50 @@ describe("the task", () => {
 });
 
 describe("the timeline", () => {
+  it("paints Dismiss from cached pending asks and removes it as soon as the dismissal is acknowledged", async () => {
+    carriesWatching = true;
+    const ask = comment({ id: "tc-01M37FGQD48628P29BG1A4BB02", author: { kind: "agent" },
+      mentions_user: true, ask_pending: true });
+    const other = comment({ id: "tc-01M37FGQD48628P29BG1A4BB03", author: { kind: "agent" },
+      mentions_user: true, ask_pending: true });
+    const initial = answerFor({ watched: true, has_pending_asks: true }, [ask, other]);
+    await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", initial);
+    let acknowledge;
+    call = vi.fn((method) => {
+      if (method === "tasks.get") return new Promise(() => {});
+      if (method === "tasks.dismiss_ask") return new Promise((resolve) => { acknowledge = resolve; });
+      return Promise.resolve({});
+    });
+    await mount({}, { waitForPaint: false });
+    const dismiss = (id) => host.querySelector(`#comment-${id} [data-task-ask-dismiss]`);
+    await vi.waitFor(() => expect(listed("tasks.read_through")).toHaveLength(1));
+    expect(dismiss(ask.id)?.textContent.trim()).toBe("Dismiss");
+    expect(dismiss(other.id)).not.toBeNull();
+    dismiss(ask.id).click();
+    await vi.waitFor(() => expect(listed("tasks.dismiss_ask")).toHaveLength(1));
+    expect(listed("tasks.dismiss_ask")[0][1]).toEqual({ task_id: "task-1", comment_id: ask.id });
+    expect(dismiss(ask.id).disabled).toBe(true);
+    acknowledge({ task: initial.task, comment_id: ask.id });
+    await vi.waitFor(() => expect(dismiss(ask.id)).toBeNull());
+    expect(dismiss(other.id)).not.toBeNull();
+    expect(host.querySelector(`#comment-${ask.id}`).classList.contains("task-comment-mentioned")).toBe(true);
+  });
+
+  it("keeps a failed dismissal actionable without clearing the cached ask", async () => {
+    const ask = comment({ id: "tc-ask", author: { kind: "agent" }, mentions_user: true, ask_pending: true });
+    const initial = answerFor({ has_pending_asks: true }, [ask]);
+    await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", initial);
+    call = vi.fn((method) => method === "tasks.get" ? new Promise(() => {})
+      : Promise.reject(new Error("Try again")));
+    await mount({}, { waitForPaint: false });
+    const dismiss = () => host.querySelector("[data-task-ask-dismiss]");
+    await vi.waitFor(() => expect(dismiss()).not.toBeNull());
+    dismiss().click();
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not dismiss this ask", "Try again"));
+    expect(dismiss()?.disabled).toBe(false);
+    expect((await trackerCache.readTaskRecord("dev-1", "proj-1", "task-1")).timeline[0].ask_pending).toBe(true);
+  });
+
   it("renders a mentioned comment from the bridge's tasks.get fixture", async () => {
     call = vi.fn(async () => tasksGetFixture.result);
     await mount({ taskId: tasksGetFixture.params.task_id }, { waitForPaint: false });

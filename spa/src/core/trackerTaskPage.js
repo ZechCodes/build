@@ -102,10 +102,12 @@ import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
 import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
 import { watchTaskCommentSecretCoverage } from "./taskCommentSecretCoverage.js";
+import { timelineAskResolution } from "./taskTimelineWindow.js";
 
 /** Whether one flush of `tasks` items says anything about this task. */
 const namesTask = (items, taskId) =>
   (items || []).some((item) => item.tasks && (item.tasks.truncated || (item.tasks.task_ids || []).includes(taskId)));
+const DISMISS_TASK_ASK = "tasks.dismiss_ask";
 
 function captureTaskAction(state) {
   const { deviceId, projectId, taskId, callRpc } = state;
@@ -141,19 +143,26 @@ async function dispatchTaskAction(authority, method, params, readThrough) {
   if (!authority.accept()) throw new Error("This task's session changed before sending the action.");
   const answer = await authority.callRpc(method, params);
   if (!authority.accept()) throw new Error("This task's session changed while the action was running.");
+  const action = taskActionAnswer(method, params, answer);
   if (compactReadAnswer(readThrough, answer)) {
     await advanceTaskReadThrough(authority.deviceId, authority.projectId, authority.taskId, readThrough,
       { accept: authority.accept, issuedRead });
     return answer;
   }
-  if (answer && Object.hasOwn(answer, "task")) {
-    matchingTaskAction(answer.task, authority);
-    await cacheTaskWaitingOnResponse(authority.deviceId, authority.projectId, { task: answer.task }, {
+  if (action) {
+    matchingTaskAction(action.task, authority);
+    await cacheTaskWaitingOnResponse(authority.deviceId, authority.projectId, action, {
       accept: authority.accept, issuedRead, contentRead,
-      readAcknowledgment: readThrough !== undefined && typeof answer.task.watched === "boolean",
+      readAcknowledgment: readThrough !== undefined && typeof action.task.watched === "boolean",
     });
   }
   return answer;
+}
+
+function taskActionAnswer(method, params, answer) {
+  if (method !== DISMISS_TASK_ASK) return answer && Object.hasOwn(answer, "task") ? { task: answer.task } : null;
+  if (answer?.comment_id !== params.comment_id || !answer?.task) throw new Error("Expected a matching dismissed task ask.");
+  return { task: answer.task, dismissedAsk: answer.comment_id };
 }
 
 const orderTaskWatchCalls = createTaskReadQueue();
@@ -249,6 +258,8 @@ export function mountTaskPage(host, options) {
   let selectedAnchor = options.commentId || null;
   let selectedAnchorPage = null;
   let anchorIncarnation = null;
+  let anchorAskResolution;
+  const dismissingAsks = new Set();
   let anchorSelection = 0;
   let reviewPage = null;
   let commentRecovery = null;
@@ -532,6 +543,7 @@ export function mountTaskPage(host, options) {
     links: taskLinkRows(state.task, place(), state.feed()),
     watch: {}, // The held head button paints its current cached attributes in place.
     readOnly: archiveView.readOnly(),
+    dismissingAsks,
     canEditBody: bodyEditor.canEdit() && !archiveView.readOnly(),
   });
 
@@ -878,8 +890,10 @@ export function mountTaskPage(host, options) {
 
   function takeSelectedAnchor(record) {
     const incarnation = record.timeline_incarnation || null;
-    if (incarnation !== anchorIncarnation) selectedAnchorPage = null;
+    const askResolution = timelineAskResolution(record);
+    if (incarnation !== anchorIncarnation || askResolution !== anchorAskResolution) selectedAnchorPage = null;
     anchorIncarnation = incarnation;
+    anchorAskResolution = askResolution;
     const pages = record.timeline_anchor_pages || {};
     if (selectedAnchor && Object.hasOwn(pages, selectedAnchor)) selectedAnchorPage = pages[selectedAnchor];
     else if (record.has_more !== true) selectedAnchorPage = null;
@@ -993,13 +1007,17 @@ export function mountTaskPage(host, options) {
     const cached = await readTaskRecord(state.deviceId, state.projectId, state.taskId);
     if (state.disposed || !cached) return;
     const previousFirst = state.rows[0]?.key;
+    const previousAskResolution = anchorAskResolution;
     take(cached);
     if (detailChanged) {
       void readContentHeader();
       reads.succeeded();
     }
     paint({ olderItemsPrepended: Boolean(previousFirst) && state.rows.findIndex((row) => row.key === previousFirst) > 0 });
-    void readRoutedComment();
+    if (selectedAnchor && previousAskResolution !== anchorAskResolution) {
+      anchorReads.clear();
+      void readCommentAnchor(selectedAnchor);
+    } else void readRoutedComment();
   }
 
   const checklistSupportWatcher = subscribeCache(taskChecklistSupportAddress(state.deviceId), async () => {
@@ -1625,6 +1643,9 @@ export function mountTaskPage(host, options) {
     const older = host.querySelector("[data-task-timeline-older]");
     if (older) older.onclick = () => void readOlderHistory();
     replyNavigation.wire();
+    host.querySelectorAll("[data-task-ask-dismiss]").forEach((button) => {
+      button.onclick = () => void dismissAsk(button.dataset.taskAskDismiss);
+    });
     host.querySelectorAll('[data-review-anchor]').forEach((button) => {
       button.onclick = () => void reviewPage?.openAnchor(JSON.parse(button.dataset.reviewAnchor));
     });
@@ -1634,6 +1655,23 @@ export function mountTaskPage(host, options) {
         if (row) void reviewPage?.reply({ ...row, id: row.key });
       };
     });
+  }
+
+  async function dismissAsk(commentId) {
+    if (archiveView.readOnly() || dismissingAsks.has(commentId)) return;
+    const authority = captureTaskAction(state);
+    dismissingAsks.add(commentId);
+    paint();
+    try {
+      await wrapTaskMutationCall(state.deviceId, DISMISS_TASK_ASK, () => dispatchTaskAction(authority,
+        DISMISS_TASK_ASK, { task_id: authority.taskId, comment_id: commentId }));
+      if (!state.disposed) void refresh();
+    } catch (error) {
+      if (!state.disposed) notifyError("Could not dismiss this ask", messageOf(error));
+    } finally {
+      dismissingAsks.delete(commentId);
+      if (!state.disposed) paint();
+    }
   }
 
   // The head keeps the same button while cache publications update it.

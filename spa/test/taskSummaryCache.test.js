@@ -41,6 +41,18 @@ it("checks action acceptance in the same transaction as invalidation and preserv
   expect((await summaries.readSummaryQuery(scope, query)).tasks[0]).toMatchObject({ title: "confirmed", watched: false, done_at: null });
 });
 
+it("keeps pending ask coverage through a partial action and clears it on a complete legacy read", async () => {
+  await land(await open(), page([row("task-1", { has_pending_asks: true, ask_resolution: "seen" })]));
+  const contentRead = await content.captureTaskContentRead(scope);
+  await summaries.writeSummaryTask(scope, row("task-1", { title: "Renamed", body: "Body" }), contentRead.readOrder,
+    { fullTask: true, contentRead });
+  expect((await summaries.readSummaryQuery(scope, query)).tasks[0])
+    .toMatchObject({ title: "Renamed", has_pending_asks: true, ask_resolution: "seen" });
+  const legacy = await open(query, contentRead.readOrder + 1);
+  expect(await land(legacy, page([row("task-1")]))).toBe(true);
+  expect((await summaries.readSummaryQuery(scope, query)).tasks[0]).not.toHaveProperty("has_pending_asks");
+});
+
 it("accepts explicit newer review authority on an immediate patch", async () => {
   const review = (version) => ({ task_id: "task-1", version, status: "open" });
   await land(await open(), page([row("task-1", { review_summary: review(1) })]));

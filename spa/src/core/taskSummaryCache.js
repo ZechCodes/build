@@ -8,7 +8,7 @@ import { preserveTaskReviewSummary } from "./trackerCache.js";
 import { recordWriteOf } from "./localCache.js";
 import { captureTaskContentRead, mergeTaskContentRecordsTogether, observeTaskContent, reconcileTaskContentWrite,
   taskContentFragment, withTaskContentComponents, sameTaskContentComponent } from "./taskContentAuthority.js";
-import { summaryPatch, fullTaskSummary } from "./taskSummaryProjection.js";
+import { summaryPatch, fullTaskSummary, preserveUnobservedAskFacts } from "./taskSummaryProjection.js";
 import { reconcileTaskReadFacts, hasTaskWatchSnapshot, TASK_WATCH_CACHE, TASK_FAMILY_CACHE } from "./taskWatchFacts.js";
 import { blindTaskWatchInterference, retireTaskWatchFacts } from "./taskWatchAuthority.js";
 import { TASK_WATCH_INTENT_CACHE, reconcileTaskWatchIntent } from "./taskWatchIntents.js";
@@ -183,7 +183,8 @@ function withMonotonicMarks(held, task, watchAuthority) {
   return next;
 }
 
-const watchFields = ["watch_started_after", "unread_count", "unread_mentions", "unread_agent_comments", "session_started_ms", "last_activity_ms"];
+const transientMention = "has_unread_transient_mentions";
+const watchFields = ["watch_started_after", "unread_count", "unread_mentions", "unread_agent_comments", transientMention, "session_started_ms", "last_activity_ms"];
 const readFactFields = ["watched", "read_through", "dismissed_through", ...watchFields, TASK_WATCH_CACHE, TASK_FAMILY_CACHE, "__task_watch_intent", TASK_WATCH_INTENT_CACHE];
 export const sameTaskReadFacts = (before, after) => Boolean(before && after) && readFactFields
   .filter((field) => field !== TASK_WATCH_CACHE && field !== TASK_FAMILY_CACHE && field !== "__task_watch_intent" && field !== TASK_WATCH_INTENT_CACHE)
@@ -221,7 +222,7 @@ function withoutWatchCounters(task) {
 const counterFloor = (task) => newerTaskMarker(task?.read_through, task?.watch_started_after);
 const counterFamilies = [
   { floor: counterFloor, fields: ["unread_count"] },
-  { floor: (task) => task?.read_through, fields: ["unread_mentions", "unread_agent_comments"] },
+  { floor: (task) => task?.read_through, fields: ["unread_mentions", "unread_agent_comments", transientMention] },
 ];
 
 function preserveCounterFamily(next, held, task, floor, fields) {
@@ -258,7 +259,9 @@ const uncertainCounters = (held, incoming, read, counters, olderContent) => coun
   || countersOvertaken(held, incoming, read, counters.currentWatchCounters)
   || needsCounterRefresh(held, incoming, olderContent, counters) || incompleteActionCounters(held, incoming, counters);
 
-const completeCounterFields = (task, fields) => fields.every((field) => Number.isSafeInteger(task?.[field]) && task[field] >= 0);
+const completeCounterFields = (task, fields) => fields.every((field) => field === transientMention
+  ? typeof task?.[field] === "boolean" || !Object.hasOwn(task || {}, field)
+  : Number.isSafeInteger(task?.[field]) && task[field] >= 0);
 const completeCounters = (task) => counterFamilies.every(({ fields }) => completeCounterFields(task, fields));
 const needsCounterRefresh = (held, incoming, olderContent, counters) => held?.needs_unread_refresh
   && (counters.action || olderContent || !coversMarks(held.task, incoming) || !completeCounters(counters.source));
@@ -449,8 +452,9 @@ function reduceSummaryMutation(records, options, guards) {
 }
 
 function summaryMutationRow(held, options, { headerBarrier, headerGuards, watchGuard, context, acknowledgment }) {
-  const before = held?.value, { task, read, fullTask, address } = options;
-  const { source, patched, retireWatch } = summaryMutationProjection(before, options, context);
+  const before = held?.value, { read, fullTask, address } = options;
+  const task = preserveUnobservedAskFacts(before?.task || headerBarrier, options.task);
+  const { source, patched, retireWatch } = summaryMutationProjection(before, { ...options, task }, context);
   const row = observedSummaryValue(before, patched, source, read,
     { ...options, source, action: true, context, headerBarrier, headerGuards, watchGuard, acknowledgment, blindWatch: retireWatch });
   if (retireWatch) { row.task = retireTaskWatchFacts(row.task); row.watch_uncertain = true; }

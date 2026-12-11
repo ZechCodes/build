@@ -5,8 +5,9 @@
 //
 // Two rules for what needs the user, chosen by `askedOnly` (#144). A bridge
 // that keeps `notify_user` on comments (`tasks.commentUserNotifies`) gets the
-// narrow one: assigned to the user, an unread agent comment that mentioned
-// or asked them, or a mentioned creation. The In review column alone no longer counts, because agents
+// narrow one: assigned to the user, an ask, or a mentioned creation. On
+// sticky-ask bridges, ordinary mentions have their own read-based fact.
+// The In review column alone no longer counts, because agents
 // review each other's work there. Against an older bridge, which cannot say
 // which comments asked, the earlier rule stands: In review, or any unread
 // agent comment on a watched task.
@@ -17,7 +18,7 @@ import { projectCoordinatorAgent, projectRosterRows } from "./projectRosterFeed.
 import { isFinished } from "./trackerAgentTasks.js";
 import { changedSince } from "./trackerModel.js";
 import { latestTaskMark } from "./trackerUnread.js";
-import { partialTimelineCount, timelineNeedsCounters } from "./taskTimelineWindow.js";
+import { partialTimelineCount, timelineNeedsCounters, timelineWasRead } from "./taskTimelineWindow.js";
 import { parentIdOf } from "./trackerSubtaskProgress.js";
 
 /** Tasks held by an agent the feed lists for this project, mid-turn or not
@@ -54,6 +55,14 @@ const SERVICE_NOTICES = new Set(["revision_ready", "verdict_undelivered", "revis
 const isServiceAsk = (entry) => entry?.type === "comment" && entry.author?.kind === "build" &&
   entry.mentions_user === true && SERVICE_NOTICES.has(entry.review_notice);
 const asksTheUser = (entry) => entry.mentions_user === true || entry.notifies_user === true;
+const usesStickyAsks = (task) => typeof task?.has_pending_asks === "boolean";
+const isTransientAsk = (entry) => (isAgentCreatedEvent(entry) && asksTheUser(entry)) ||
+  (isAgentComment(entry) && entry.notifies_user === true && entry.mentions_user !== true);
+
+function isTimelineAsk(entry, task) {
+  if (usesStickyAsks(task)) return isTransientAsk(entry);
+  return (isAgentComment(entry) || isAgentCreatedEvent(entry)) && asksTheUser(entry);
+}
 
 /** The agent comments the user has not read, from the cached timeline. The
  *  read mark is the newer of the detail's and the list's: a read on another
@@ -65,16 +74,19 @@ export function unreadAgentComments(task, detail) {
   return detail.timeline.filter((entry) => isAgentComment(entry) && afterMark(entry.id, mark));
 }
 
-/** Unread requests for the user: the narrow rule includes a mentioned created
- *  event, and the older rule still counts all unread agent comments. */
+/** Requests shown in cached history, including a pending ask past the read mark. */
 export const unreadAsks = (task, detail, askedOnly = false, reviewSupport = {}) => {
-  if (!askedOnly) return unreadAgentComments(task, detail);
+  if (!askedOnly && !usesStickyAsks(task)) return unreadAgentComments(task, detail);
   if (!Array.isArray(detail?.timeline)) return [];
   const mark = latestTaskMark(detail.task?.read_through, task?.read_through) || "";
   return detail.timeline.filter((entry) =>
-    ((isAgentComment(entry) || isAgentCreatedEvent(entry)) && asksTheUser(entry) ||
+    isKnownPendingAsk(entry, task, detail.task) ||
+    (isTimelineAsk(entry, task) ||
       reviewSupport.verdictDelivery && isServiceAsk(entry)) && afterMark(entry.id, mark));
 };
+
+const isKnownPendingAsk = (entry, task, held) => task?.has_pending_asks === true && entry.ask_pending === true
+  && task.ask_resolution === held?.ask_resolution;
 
 /** The earlier rule's unread comment. A cached inbox row is proof the user is
  *  watching the task. Its unread count alone may be an event such as a move,
@@ -159,11 +171,11 @@ const reviewNeedsAuthor = (task, reviewSupport) => reviewSupport.verdictDelivery
 const assignmentNeedsUser = (task, reviewSupport) => task?.assignee?.kind === "user" &&
   !taskIsBlocked(task) && !reviewNeedsAuthor(task, reviewSupport);
 
-const reasonsOf = (task, hasUnreadComment, askedOnly, serviceAsk, reviewSupport) => {
-  if (isFinished(task)) return serviceAsk ? [ATTENTION_REASONS.inbox] : [];
+const reasonsOf = (task, hasUnreadComment, askedOnly, requiresReply, reviewSupport) => {
+  if (isFinished(task)) return requiresReply ? [ATTENTION_REASONS.inbox] : [];
   const reasons = [];
   if (!askedOnly && task?.status === "in_review") reasons.push(ATTENTION_REASONS.inReview);
-  if (hasUnreadComment || serviceAsk) reasons.push(ATTENTION_REASONS.inbox);
+  if (hasUnreadComment || requiresReply) reasons.push(ATTENTION_REASONS.inbox);
   if (assignmentNeedsUser(task, reviewSupport)) reasons.push(ATTENTION_REASONS.assigned);
   return reasons;
 };
@@ -179,30 +191,47 @@ const hasUnreadAsk = (task, detail, inboxRow, askedOnly, reviewSupport) => (aske
   : hasUnreadInboxComment(task, detail, inboxRow));
 
 function hasUnreadTimelineAsk(task, detail, askedOnly, reviewSupport) {
+  if (askedOnly && usesStickyAsks(task)) {
+    return hasTransientMention(task, detail);
+  }
   const count = timelineNeedsCounters(detail) || (askedOnly && changedSince(task, detail))
     ? partialTimelineCount(task, detail, askedOnly ? "unread_mentions" : "unread_agent_comments") : null;
   return count !== null ? count > 0 : unreadAsks(task, detail, askedOnly, reviewSupport).length > 0;
 }
 
+function hasTransientMention(task, detail) {
+  if (typeof task.has_unread_transient_mentions === "boolean") {
+    return task.has_unread_transient_mentions && !timelineWasRead(task, detail);
+  }
+  const mark = taskReadMark(task, detail);
+  return detail?.timeline?.some((entry) => isTransientAsk(entry) && afterMark(entry.id, mark)) === true;
+}
+
 const attentionReasonsOf = (task, detail, inboxRow, askedOnly, reviewSupport) =>
   reasonsOf(task, hasUnreadAsk(task, detail, inboxRow, askedOnly, reviewSupport), askedOnly,
-    hasUnreadReviewServiceAsk(task, detail, reviewSupport), reviewSupport);
+    requiresReply(task, detail, reviewSupport), reviewSupport);
+
+const requiresReply = (task, detail, reviewSupport) =>
+  task?.has_pending_asks === true || hasUnreadReviewServiceAsk(task, detail, reviewSupport);
 
 /** Why a watched task is in the inbox (#125): the same reasons as Needs you,
  *  read from the cached task records alone. The task's own `watched` is the
  *  watch, so no feed row is consulted. None for a task nobody watches. */
-export const watchedTaskReasons = (task, detail, askedOnly = false, reviewSupport = {}) =>
-  task?.watched === true ? reasonsOf(task, hasUnreadTimelineAsk(task, detail, askedOnly, reviewSupport), askedOnly,
-    hasUnreadReviewServiceAsk(task, detail, reviewSupport), reviewSupport) : [];
+export function watchedTaskReasons(task, detail, askedOnly = false, reviewSupport = {}) {
+  if (task?.watched !== true) return [];
+  const narrowRule = askedOnly || usesStickyAsks(task);
+  return reasonsOf(task, hasUnreadTimelineAsk(task, detail, narrowRule, reviewSupport), narrowRule,
+    requiresReply(task, detail, reviewSupport), reviewSupport);
+}
 
 /** One task's attention, with every reason available to a Dashboard row.
- *  Held by a known agent wins for list placement, but the reasons are retained so the
- *  Dashboard can still explain what needs the user's look. */
+ *  A pending ask takes priority for list placement. Otherwise a known agent
+ *  holding the task places it in Working, with its attention reasons retained. */
 export function taskAttention(task, {
   knownAgents = new Map(), projectAgent = null, detail = null, inboxRow = null, askedOnly = false, reviewSupport = {},
 } = {}) {
   const holdingAgent = holdingAgentOf(task, knownAgents, projectAgent);
-  const reasons = attentionReasonsOf(task, detail, inboxRow, askedOnly, reviewSupport);
+  const reasons = attentionReasonsOf(task, detail, inboxRow, askedOnly || usesStickyAsks(task), reviewSupport);
   return { holdingAgent, needsYou: reasons.length > 0, reasons, reason: reasons[0] || null };
 }
 
@@ -210,8 +239,10 @@ const inboxRowsOf = (feed, projectKey) => new Map(itemsOf(feed)
   .filter((row) => row.projectKey === projectKey && row.kind === "tracker_task")
   .map((row) => [row.task_id, row]));
 
-const attentionGroupOf = (attention) =>
-  attention.holdingAgent ? WORKING_GROUP : attention.needsYou ? NEEDS_YOU_GROUP : REST_GROUP;
+function attentionGroupOf(task, attention) {
+  if (task.has_pending_asks === true) return NEEDS_YOU_GROUP;
+  return attention.holdingAgent ? WORKING_GROUP : attention.needsYou ? NEEDS_YOU_GROUP : REST_GROUP;
+}
 
 /** Stable partition of the list's existing order. `detailById` contains the
  *  cached `{task,timeline}` records, keyed by task id; it may be incomplete
@@ -231,7 +262,7 @@ export function attentionGroups(tasks, { feed = null, projectKey = "", detailByI
       askedOnly, reviewSupport,
     });
     groups.attentionById.set(task.id, attention);
-    groups[attentionGroupOf(attention)].push(task);
+    groups[attentionGroupOf(task, attention)].push(task);
   }
   return groups;
 }

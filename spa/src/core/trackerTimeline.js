@@ -40,6 +40,7 @@ const commentRow = (entry, base) => ({
   actor: entry.author || null,
   body: String(entry.body || ""),
   mentionsUser: entry.mentions_user === true,
+  askPending: entry.ask_pending === true,
   refs: entry.refs || [],
   attachments: entry.attachments || [],
   ...(Array.isArray(entry.secrets) ? { secrets: entry.secrets } : {}),

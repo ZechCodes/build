@@ -90,7 +90,8 @@ export const announceDeviceTransport = () => announceDeviceState();
 const ownerRequests = new Set(["project.ensure_conversation", "workspace.ensure_conversation"]);
 const asking = (context, transport) => (...asked) => {
   if (usesSecretManagement(asked[0], asked[1])) return askSecretManagement(context, transport, asked);
-  const dispatch = () => askContext(context, transport, asked);
+  const dispatch = () => asked[0] === "tasks.dismiss_ask"
+    ? askTaskDismissal(context, transport, asked) : askContext(context, transport, asked);
   return context.active() ? wrapTaskMutationCall(context.deviceId, asked[0], dispatch) : dispatch();
 };
 
@@ -215,6 +216,19 @@ async function askTaskWaitingOn(context, transport, asked) {
   });
   if (!request) throw new Error(deviceAwayMark(context));
   return request.sent;
+}
+
+async function askTaskDismissal(context, transport, asked) {
+  const request = await whenGreeted(context, () => {
+    if (context.adapter?.capabilities?.tasks?.asks !== true) {
+      throw new ApiError("unknown_method", "Update this device’s bridge to dismiss task asks.");
+    }
+    return transport()(...asked);
+  });
+  if (!request) throw new Error(deviceAwayMark(context));
+  const answer = await request.sent;
+  if (!request.stands()) throw new Error("The device greeting changed while dismissing the ask.");
+  return answer;
 }
 
 async function askProjectWorkerAssignment(context, transport, asked) {

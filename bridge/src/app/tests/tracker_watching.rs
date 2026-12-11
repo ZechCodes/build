@@ -571,6 +571,57 @@ fn the_read_mark_never_moves_backwards_and_clears_the_count() {
     assert_eq!(row_for(&mut state, &id)["unread"], json!(0));
 }
 
+#[test]
+fn dismiss_ask_acknowledges_one_comment_and_is_idempotent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut state, project_id) = tracked(tmp.path());
+    let who = coding_agent(&mut state, &project_id, "ask");
+    let id = task_id(&filed(&mut state, &project_id, "Review the proposal"));
+    state
+        .on_agent_mcp_action(
+            &who.0,
+            &who.1,
+            BridgeAction::TrackerCommentTask {
+                task_id: id.clone(),
+                body: "Can you confirm?".into(),
+                refs: Vec::new(),
+                track: None,
+                attachments: Vec::new(),
+                notify_user: None,
+                mention_user: Some(true),
+            },
+        )
+        .unwrap();
+    let before = timeline(&mut state, &id);
+    let ask = before
+        .iter()
+        .find(|entry| entry["type"] == "comment")
+        .unwrap();
+    assert_eq!(ask["ask_pending"], true);
+    let comment = &ask["id"];
+
+    let invalid = state.handle(req(
+        "tasks.dismiss_ask",
+        json!({ "task_id": id, "comment_id": before[0]["id"] }),
+    ));
+    assert_eq!(invalid["error_code"], "not_found");
+    let params = json!({ "task_id": id, "comment_id": comment });
+    let dismissed = state.handle(req("tasks.dismiss_ask", params.clone()));
+    assert_eq!(dismissed["ok"], true, "{dismissed:?}");
+    assert_eq!(dismissed["result"]["comment_id"], *comment);
+    assert_eq!(dismissed["result"]["task"]["has_pending_asks"], false);
+    let resolution = &dismissed["result"]["task"]["ask_resolution"];
+    assert!(resolution.is_string(), "{dismissed:?}");
+    let retry = state.handle(req("tasks.dismiss_ask", params));
+    assert_eq!(retry["ok"], true, "{retry:?}");
+    assert_eq!(retry["result"]["task"]["ask_resolution"], *resolution);
+
+    let after = timeline(&mut state, &id);
+    assert_eq!(after.len(), before.len());
+    let ask = after.iter().find(|entry| entry["id"] == *comment).unwrap();
+    assert!(ask.get("ask_pending").is_none());
+}
+
 /// The count is what is asking for the user's attention, so it leaves out
 /// what the user did themselves.
 #[test]

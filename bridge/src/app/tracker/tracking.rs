@@ -129,6 +129,10 @@ impl AppState {
         let task = match observation {
             Some(publication) => {
                 self.note_observed_tasks_changed(&project_id, &publication);
+                if let Some(parent) = &publication.current.task.links.parent_task_id {
+                    self.changes
+                        .note_tasks(&project_id, std::slice::from_ref(parent));
+                }
                 self.observed_task_json(&project_id, &publication.current)
             }
             None => self

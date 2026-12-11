@@ -749,8 +749,7 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 }
 .task-comment-bar {
   box-sizing:border-box;
-  background:var(--bg); border:1px solid var(--line); border-bottom:0; border-radius:12px 12px 0 0;
-  padding:3px 5px max(4px, env(safe-area-inset-bottom, 0px));
+  padding-bottom:max(8px, env(safe-area-inset-bottom, 0px));
 }
 .task-comment-bar-actions { display:flex; justify-content:flex-end; align-items:center; gap:6px; transition-property:none; }
 .task-comment-bar-actions:has([data-task-comment-review]:not([hidden])) { margin-bottom:2px; }
@@ -771,16 +770,26 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-composer > [role="status"] { margin:0; }
 .task-composer > [data-comment-recovery]:empty { display:none; }
 .task-composer > [data-comment-recovery] { max-height:20dvh; overflow:auto; }
-.task-comment-box { display:flex; align-items:flex-end; gap:4px; --composer-field-padding:4px 7px; }
-.task-composer .task-comment-box textarea {
-  flex:1; min-width:0; min-height:calc(1lh + 10px);
-  max-height:calc(.4 * var(--task-comment-viewport-height, 100dvh)); resize:none;
+/* Keep the controls in the bottom right and grow a row underneath the same
+   editor as soon as it contains text. Focus and empty attachment drafts keep
+   the compact layout, and the textarea never leaves the grid. */
+.composer.composer-inline {
+  --composer-toolbar-height:calc(var(--composer-control-size) + var(--composer-toolbar-pad-top) + var(--composer-toolbar-pad-bottom));
+  display:grid; grid-template-columns:minmax(0, 1fr) auto; grid-template-rows:auto 0px;
+  transition:border-color var(--motion-fast), box-shadow var(--motion-fast), grid-template-rows var(--motion-base) var(--ease-out);
 }
-.task-composer .task-comment-box textarea:is(:focus, :not(:placeholder-shown)) { min-height:calc(2lh + 10px); }
-.task-comment-box .composer-attach { width:auto; height:auto; }
-.task-comment-box .composer-attach .splitmenu { right:0; left:auto; }
-.task-comment-box .btn { flex:none; white-space:nowrap; }
-.task-comment-box button[type="submit"] { padding:4px 8px; font-size:13px; }
+.composer.composer-inline > textarea {
+  grid-area:1 / 1; min-height:var(--composer-toolbar-height);
+  max-height:calc(.4 * var(--task-comment-viewport-height, 100dvh)); overflow-y:auto;
+}
+.composer-inline > .composer-bar { grid-area:1 / 2 / 3 / 3; align-self:end; }
+.composer-inline:has(> textarea:not(:placeholder-shown)) { grid-template-rows:auto var(--composer-toolbar-height); }
+.composer-inline > textarea:not(:placeholder-shown) { grid-column-end:3; }
+.composer-inline .composer-attach { height:auto; }
+.composer-inline .composer-attach .splitmenu { right:0; left:auto; }
+@media (prefers-reduced-motion:reduce) {
+  .composer.composer-inline { transition:none; }
+}
 .task-composer .composer-tray:not([hidden]) {
   display:flex; flex-wrap:wrap; gap:6px; max-height:20dvh; overflow-y:auto;
 }

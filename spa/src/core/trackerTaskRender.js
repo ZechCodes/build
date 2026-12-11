@@ -12,10 +12,9 @@ import { eventSentence, eventTaskLink } from "./trackerTimeline.js";
 import { advisoryReviewHtml, reviewNoticeText } from "./taskReviewOpinion.js";
 import { taskUnreadKey } from "./trackerUnread.js";
 import { ageHtml, ageText, numberHtml, stateMarkHtml } from "./trackerChips.js";
-import { composerPartIds } from "./composer.js";
+import { composerControlHtml, composerPartIds } from "./composer.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
 import { ICON_REPLY } from "./icons.js";
-import { fieldTraits } from "./fieldTraits.js";
 import { commentReplyIndex, commentReplyHtml, commentRepliesHtml } from "./taskCommentReplies.js";
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
@@ -292,14 +291,12 @@ const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-
     <label class="sr-only" for="${COMMENT_INPUT_ID}">Comment on this task</label>
     <div class="composer-tray" id="${commentParts.tray}" hidden></div>
     ${taskSecretFormStatusHtml}
-    <div class="task-comment-field composer attachable task-comment-box">
-      <textarea id="${COMMENT_INPUT_ID}" rows="1" ${fieldTraits("prose")} placeholder="Comment on this task"${busy ? " readonly" : ""}>${esc(draft)}</textarea>
-      <input type="file" id="${commentParts.file}" class="composer-file" multiple hidden>
-      <div class="composer-attach" id="${commentParts.attach}"></div>
-      <button class="btn mini" type="button" data-task-comment-discard hidden>Discard</button>
-      <button class="btn primary" type="submit"${canComment(draft, busy, hasFiles) ? "" : " disabled"}>${commentSendLabel(busy)}</button>
-      <div class="composer-dropmask" aria-hidden="true"><span>Drop to attach</span></div>
-    </div>
+    ${composerControlHtml({
+      inputId: COMMENT_INPUT_ID, value: draft, readOnly: busy, placeholder: "Comment on this task",
+      attachable: true, glassy: true, inline: true,
+      right: `<button class="btn mini" type="button" data-task-comment-discard hidden>Discard</button>
+        <button class="btn primary composer-send composer-send-label" type="submit"${canComment(draft, busy, hasFiles) ? "" : " disabled"}>${commentSendLabel(busy)}</button>`,
+    })}
   </form>
 </div>
 </div>`;

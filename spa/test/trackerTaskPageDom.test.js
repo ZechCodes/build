@@ -1824,7 +1824,7 @@ describe("the comment box across what arrives while typing", () => {
     expect(field.isConnected).toBe(true);
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("typed before the greeting");
-    expect(field.closest(".composer.attachable.task-comment-box")).not.toBeNull();
+    expect(field.closest(".composer.attachable.composer-glass.composer-inline")).not.toBeNull();
     expect(host.querySelector(".task-composer .composer-attach")).not.toBeNull();
     expect(host.querySelector(".task-composer .composer-attach")).toBe(clip);
     expect(host.querySelector(".task-composer .composer-tray")).toBe(tray);

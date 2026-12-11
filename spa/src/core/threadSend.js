@@ -23,16 +23,13 @@ import {
 import { MUTATION_THREAD_PAGE } from "./thread.js";
 import { isTransientTransportError } from "./transientRead.js";
 
-/** What the panel says about a message the post has answered for: the daemon's
- *  own word where it gave one, else "on its way" from a bridge that tracks
- *  delivery and "sent" from one that does not. */
-const provisionalDeliveryStatus = (submission, posted) => {
+/** A post receipt establishes bridge acceptance. The canonical cached
+ *  message carries the separate Sent or Seen evidence from its provider. */
+const provisionalDeliveryStatus = (posted) => {
   const status = posted.operation_status || posted.status;
   if (status === "uncertain") return "uncertain";
   if (posted.operation_error) return "failed";
-  // A native provider can still be waiting for its input receipt after the
-  // operation settles. The cached canonical message carries Sent or Seen.
-  return submission.threadPostOperations ? "queued" : "sent";
+  return "queued";
 };
 
 /** The agent that does not exist yet has no record to write to: its first
@@ -63,7 +60,7 @@ export const creationMessageHasArrived = (entry, provisional) => {
 
 /** That drawn-over message, under the sequence the post was written at — or
  *  gone, where no receipt said one. */
-export const rekeyPostedMessage = (handle, messageKey, provisional, posted, submission) => {
+export const rekeyPostedMessage = (handle, messageKey, provisional, posted) => {
   if (posted?.localStatus) {
     handle.rekey(messageKey, messageKey, {
       ...provisional, data: { ...provisional.data, delivery_status: posted.localStatus },
@@ -75,7 +72,7 @@ export const rekeyPostedMessage = (handle, messageKey, provisional, posted, subm
   if (sequence === null) handle.drop(messageKey);
   else handle.rekey(messageKey, String(sequence), {
     ...provisional,
-    data: { ...provisional.data, sequence, delivery_status: provisionalDeliveryStatus(submission, posted) },
+    data: { ...provisional.data, sequence, delivery_status: provisionalDeliveryStatus(posted) },
   });
 };
 
@@ -117,13 +114,14 @@ export const settleProvisional = async (address, submission, posted) => {
     address,
     submission.operationId,
     sequence,
-    provisionalDeliveryStatus(submission, posted),
+    provisionalDeliveryStatus(posted),
   );
   void prunePendingPostOwner(address).catch(() => {});
 };
 
 async function recoverPost(controller, submission, error) {
-  if (submission.threadPostOperations) {
+  const canCheck = controller.hasPostLedger(submission);
+  if (canCheck) {
     const receipt = await controller.lookupPost(submission);
     if (receipt) return receipt;
   } else if (uncertainDelivery(error)) {
@@ -133,7 +131,7 @@ async function recoverPost(controller, submission, error) {
     return await controller.retry(submission, MUTATION_THREAD_PAGE);
   } catch (failure) {
     if (interruptedPost(failure)) throw failure;
-    const receipt = submission.threadPostOperations && await controller.lookupPost(submission);
+    const receipt = canCheck && await controller.lookupPost(submission);
     if (receipt) return receipt;
     throw Object.assign(new Error(failure.message, { cause: failure }), { unapplied: true });
   }
@@ -152,7 +150,7 @@ async function recoverAndSettle(controller, submission, settle, error, allowResu
       return false;
     }
     const uncertain = uncertainDelivery(error) || uncertainDelivery(failure);
-    const retry = submission.threadPostOperations || !uncertain
+    const retry = controller.hasPostLedger(submission) || !uncertain
       ? () => controller.sendInOrder(submission, () => recoverAndSettle(controller, submission, settle, error, false)) : null;
     await settle({ localStatus: uncertain ? "uncertain" : "failed", retryable: Boolean(retry),
       resume: allowResume && Boolean(retry) && interruptedPost(failure) });

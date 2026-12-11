@@ -664,6 +664,14 @@ class ChatController {
     }
   }
 
+  #postLedger(submission) {
+    return this.#repository.hasGreeting() ? this.#repository.threadPostOperations() : submission.threadPostOperations;
+  }
+
+  hasPostLedger(submission) {
+    return Boolean(this.#postLedger(submission));
+  }
+
   async retry(submission, extra = {}) {
     this.#repository.assertSubmissionActive(submission);
     return this.postWithCall(this.#repository.currentCall(), submission, extra);
@@ -764,8 +772,9 @@ class ChatController {
   async operationStatus(submission) {
     this.#repository.assertSubmissionActive(submission);
     if (this.isDurableSubmission(submission)) return this.#repository.checkWriteOperation(submission.operationId);
-    if (!submission.threadPostOperations) throw new Error("Operation status is unavailable on this bridge");
-    const status = await this.#repository.currentCall()(submission.threadPostOperations.statusMethod, {
+    const ledger = this.#postLedger(submission);
+    if (!ledger) throw new Error("Operation status is unavailable on this bridge");
+    const status = await this.#repository.currentCall()(ledger.statusMethod, {
       entity_id: submission.address.entityId,
       agent_id: submission.address.agentId,
       operation_id: submission.operationId,

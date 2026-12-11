@@ -4187,7 +4187,7 @@ function mountRailOnContext(host, context, swap) {
       handle.rekey(provisionalAgentId, createdAgent.id, { ...provisionalAgent, ...createdAgent, id: createdAgent.id });
       const addressedSubmission = controller.addressSubmission(submission, creationCall);
       await postSubmission(controller, addressedSubmission, (posted) =>
-        rekeyPostedMessage(handle, provisionalMessageKey, provisionalMessage, posted, addressedSubmission));
+        rekeyPostedMessage(handle, provisionalMessageKey, provisionalMessage, posted));
       messageDelivered = true;
       await wakeAgent(addressedSubmission);
     };

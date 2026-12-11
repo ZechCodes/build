@@ -43,8 +43,6 @@ CREATE TABLE IF NOT EXISTS tracker_task_query_counts (
  PRIMARY KEY(project_key,bucket)
 );
 CREATE INDEX IF NOT EXISTS tracker_summary_meaningful ON tracker_task_summary_facts(task_id,ulid) WHERE meaningful=1;
-CREATE INDEX IF NOT EXISTS tracker_summary_transient_mentions ON tracker_task_summary_facts(task_id,ulid) WHERE mentions=1;
-CREATE INDEX IF NOT EXISTS tracker_summary_explicit_asks ON tracker_task_summary_facts(task_id,ulid) WHERE mentions=2;
 INSERT OR IGNORE INTO meta(key,value) VALUES('task_query_generation','0');
 "#;
 

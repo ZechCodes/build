@@ -20,6 +20,8 @@ CREATE INDEX IF NOT EXISTS tracker_summary_unread ON tracker_task_summary_facts(
 CREATE INDEX IF NOT EXISTS tracker_summary_activity_facts ON tracker_task_summary_facts(task_id,ts) WHERE activity=1;
 CREATE INDEX IF NOT EXISTS tracker_summary_watched ON tracker_task_summary_facts(task_id,ulid) WHERE watched=1;
 CREATE INDEX IF NOT EXISTS tracker_summary_done ON tracker_task_summary_facts(task_id,at,id) WHERE done_move=1;
+CREATE INDEX IF NOT EXISTS tracker_summary_transient_mentions ON tracker_task_summary_facts(task_id,ulid) WHERE mentions=1;
+CREATE INDEX IF NOT EXISTS tracker_summary_explicit_asks ON tracker_task_summary_facts(task_id,ulid) WHERE mentions=2;
 CREATE TABLE IF NOT EXISTS tracker_task_summary_identities (
     agent_id TEXT PRIMARY KEY,
     record TEXT NOT NULL CHECK(length(CAST(record AS BLOB))<=4096),

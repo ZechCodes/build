@@ -20,17 +20,14 @@ struct State {
 }
 
 impl DiscoveryLimiter {
-    pub fn admit(&self, source: IpAddr) -> bool {
-        let now = Instant::now();
+    /// Bound unauthenticated work before reading a request body.
+    pub fn admit_source(&self, source: IpAddr) -> bool {
         let mut state = self.0.lock().unwrap();
-        trim(&mut state.device, now);
+        let now = Instant::now();
         state.sources.retain(|_, requests| {
             trim(requests, now);
             !requests.is_empty()
         });
-        if state.device.len() >= DEVICE_REQUESTS {
-            return false;
-        }
         if !state.sources.contains_key(&source) && state.sources.len() >= MAX_SOURCES {
             return false;
         }
@@ -39,6 +36,17 @@ impl DiscoveryLimiter {
             return false;
         }
         requests.push_back(now);
+        true
+    }
+
+    /// Bound signing attempts after validation and replay checks.
+    pub fn admit_device(&self) -> bool {
+        let mut state = self.0.lock().unwrap();
+        let now = Instant::now();
+        trim(&mut state.device, now);
+        if state.device.len() >= DEVICE_REQUESTS {
+            return false;
+        }
         state.device.push_back(now);
         true
     }

@@ -36,13 +36,13 @@ impl Discovery {
     }
 
     fn proof(&self, challenge: Challenge) -> HttpResult<String> {
-        let now = Instant::now();
         let mut seen = self.seen.lock().unwrap();
+        let now = Instant::now();
         seen.retain(|_, created| now.duration_since(*created) < REPLAY_WINDOW);
         if seen.contains_key(&challenge.challenge_id) {
             return Err(refusal(StatusCode::CONFLICT, "replayed_challenge").into());
         }
-        if seen.len() >= MAX_REPLAYS {
+        if seen.len() >= MAX_REPLAYS || !self.limiter.admit_device() {
             return Err(refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded").into());
         }
         let proof = self
@@ -76,7 +76,7 @@ async fn respond(state: &HttpState, request: Request<Body>) -> HttpResult<Respon
         .extensions()
         .get::<PeerAddress>()
         .ok_or_else(|| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
-    if !discovery.limiter.admit(peer.0) {
+    if !discovery.limiter.admit_source(peer.0) {
         return Err(refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded").into());
     }
     validate_headers(request.headers())?;

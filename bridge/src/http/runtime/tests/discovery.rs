@@ -35,13 +35,17 @@ fn fixture() -> (HttpRuntime, Vec<u8>, Arc<AtomicUsize>) {
 }
 
 fn request(body: Body) -> Request<Body> {
+    request_from(1, body)
+}
+
+fn request_from(source: u8, body: Body) -> Request<Body> {
     let mut request = Request::post("/.well-known/build-bridge")
         .header(CONTENT_TYPE, "application/json")
         .body(body)
         .unwrap();
     request
         .extensions_mut()
-        .insert(PeerAddress("192.0.2.1".parse().unwrap()));
+        .insert(PeerAddress([192, 0, 2, source].into()));
     request
 }
 
@@ -299,18 +303,73 @@ async fn discovery_fails_closed_without_peer_or_signer_and_protects_resources() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn discovery_invalid_requests_only_spend_the_source_budget() {
+    let oversized = "x".repeat(4097);
+    let cases = [
+        ("text/plain", "{}", StatusCode::BAD_REQUEST),
+        ("application/json", "{not-json", StatusCode::BAD_REQUEST),
+        ("application/json", "{}", StatusCode::BAD_REQUEST),
+        (
+            "application/json",
+            oversized.as_str(),
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+    ];
+    for (content_type, body, status) in cases {
+        let (runtime, _, _) = fixture();
+        let app = runtime.router();
+        for source in 1..=6 {
+            for _ in 0..10 {
+                let mut req = request_from(source, Body::from(body.to_owned()));
+                req.headers_mut()
+                    .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+                response_json(app.clone().oneshot(req).await.unwrap(), status).await;
+            }
+        }
+        response_json(
+            app.clone()
+                .oneshot(request_from(1, challenge("limited-source")))
+                .await
+                .unwrap(),
+            StatusCode::TOO_MANY_REQUESTS,
+        )
+        .await;
+        response_json(
+            app.oneshot(request_from(7, challenge("fresh-source")))
+                .await
+                .unwrap(),
+            StatusCode::OK,
+        )
+        .await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn discovery_device_limit_and_replay_window_are_bounded() {
     let (runtime, _, _) = fixture();
-    for index in 0..60 {
-        let mut req = request(challenge(&format!("challenge-{index}")));
-        req.extensions_mut().insert(PeerAddress(
-            format!("192.0.2.{}", index + 1).parse().unwrap(),
-        ));
+    for index in 0..59 {
+        let req = request_from(index + 1, challenge(&format!("challenge-{index}")));
         response_json(runtime.router().oneshot(req).await.unwrap(), StatusCode::OK).await;
     }
-    let mut req = request(challenge("device-limited"));
-    req.extensions_mut()
-        .insert(PeerAddress("192.0.2.100".parse().unwrap()));
+    response_json(
+        runtime
+            .router()
+            .oneshot(request_from(60, challenge("challenge-0")))
+            .await
+            .unwrap(),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    response_json(
+        runtime
+            .router()
+            .oneshot(request_from(60, challenge("last-admitted")))
+            .await
+            .unwrap(),
+        StatusCode::OK,
+    )
+    .await;
+    let req = request_from(100, challenge("device-limited"));
     response_json(
         runtime.router().oneshot(req).await.unwrap(),
         StatusCode::TOO_MANY_REQUESTS,

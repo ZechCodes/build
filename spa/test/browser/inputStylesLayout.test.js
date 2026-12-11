@@ -48,18 +48,19 @@ export async function textControlStyles(page) {
       if (field.tagName === "TEXTAREA" && field.getAttribute("aria-hidden") === "true" && field.readOnly && field.tabIndex === -1) return { excluded: "measurement mirror" };
       const style = getComputedStyle(field);
       const rect = field.getBoundingClientRect();
+      const glass = field.matches(".composer-glass textarea");
       const rail = field.matches(".rail-composer .composer textarea");
       const editor = field.matches(".file-editor");
       return {
         label: field.id || field.outerHTML.slice(0, 160), tag: field.tagName,
         font: style.fontFamily, expectedFont: token(editor ? "--mono" : "--sans", "fontFamily"), fontSize: parseFloat(style.fontSize),
-        background: style.backgroundColor, expectedBackground: rail ? "rgba(0, 0, 0, 0)" : token(editor ? "--code-bg" : field.matches(".panel .field :is(input, textarea), .sheet :is(input, textarea), .composer textarea") ? "--bg" : "--panel"),
+        background: style.backgroundColor, expectedBackground: glass ? "rgba(0, 0, 0, 0)" : token(editor ? "--code-bg" : field.matches(".panel .field :is(input, textarea), .sheet :is(input, textarea), .composer textarea") ? "--bg" : "--panel"),
         border: style.borderColor, expectedBorder: token("--line"), borderWidth: style.borderWidth,
         radius: style.borderRadius, expectedRadius: token("--select-radius", "borderRadius"),
         height: style.height, expectedHeight: token(field.classList.contains("mini") ? "--select-compact-height" : "--select-height", "height"),
         compact: field.classList.contains("mini"), compactContext: field.matches(".tb-filter, .fmenu-search, .reroute-branch input, .workspace-refsearch, .fupload-folder input"),
         color: style.color, expectedColor: token(field.disabled ? "--dim" : field.readOnly ? "--ink2" : "--ink"),
-        opacity: style.opacity, disabled: field.disabled, rail, editor, resize: style.resize, minHeight: style.minHeight, maxHeight: style.maxHeight,
+        opacity: style.opacity, disabled: field.disabled, glass, rail, editor, resize: style.resize, minHeight: style.minHeight, maxHeight: style.maxHeight,
         visible: rect.width > 0 && rect.height > 0, left: rect.left, right: rect.right, viewport: innerWidth,
       };
     });
@@ -79,12 +80,12 @@ async function assertTextControls(page, surface) {
     expect(field.background, label).toBe(field.expectedBackground);
     expect(field.color, label).toBe(field.expectedColor);
     if (field.viewport <= 720) expect(field.fontSize, label).toBeGreaterThanOrEqual(16);
-    if (!field.rail && !field.editor) {
+    if (!field.glass && !field.editor) {
       expect(field.borderWidth, label).toBe("1px");
       expect(field.border, label).toBe(field.expectedBorder);
       expect(field.radius, label).toBe(field.expectedRadius);
     }
-    if (field.rail || field.editor) {
+    if (field.glass || field.editor) {
       expect(field.borderWidth, label).toBe("0px");
       expect(field.radius, label).toBe(field.editor ? "0px" : "12px 12px 0px 0px");
       expect(field.resize, label).toBe("none");

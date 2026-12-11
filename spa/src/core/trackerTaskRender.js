@@ -12,25 +12,24 @@ import { eventSentence, eventTaskLink } from "./trackerTimeline.js";
 import { advisoryReviewHtml, reviewNoticeText } from "./taskReviewOpinion.js";
 import { taskUnreadKey } from "./trackerUnread.js";
 import { ageHtml, ageText, numberHtml, stateMarkHtml } from "./trackerChips.js";
-import { composerPartIds } from "./composer.js";
+import { composerControlHtml, composerPartIds } from "./composer.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
 import { ICON_REPLY } from "./icons.js";
-import { fieldTraits } from "./fieldTraits.js";
 import { commentReplyIndex, commentReplyHtml, commentRepliesHtml } from "./taskCommentReplies.js";
-import { taskWorkReviewHtml } from "./taskWorkReview.js";
+import { taskLinkedReviewsHtml } from "./taskWorkReview.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 import { parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
-import { taskMetaHtml } from "./trackerTaskHeader.js";
+import { taskHeaderActionsHtml, taskMetaHtml } from "./trackerTaskHeader.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 
 /** Whether the cached greeting says this bridge has sub-tasks (#1228): the
  *  strip and the parent breadcrumb. */
 export const hasSubtasks = (context = {}) => context.subtaskSupport?.subtasks === true;
 
-export const taskHeadingHtml = (task, context) => {
+export const taskHeadingMarksHtml = (task, context) => {
   const review = isReviewTask(task, context);
   const reviewMark = taskReviewSummaryHtml(taskReviewSummaryFor(task, context.review), context.reviewSupport);
-  const marks = review
+  return review
     ? `<div class="task-page-marks"><span>Review #${esc(task.number)}</span>${context.review ? "" : reviewMark}</div>`
     : `<div class="task-page-marks">
       ${stateMarkHtml(task)}<span class="task-page-state">${esc(stateLabel(task.state))}</span>
@@ -38,18 +37,27 @@ export const taskHeadingHtml = (task, context) => {
       ${reviewMark}
       ${ageHtml(task.updated_at)}
     </div>`;
-  return `${parentBreadcrumbHtml(task, context)}${marks}<h1 class="task-page-title">${esc(task.title)}</h1>`;
 };
 
 export const taskHeadWorkHtml = (task, context) =>
-  isReviewTask(task, context) ? "" : taskWorkReviewHtml(task, context);
+  isReviewTask(task, context) ? "" : taskLinkedReviewsHtml(task, context);
 
 export const taskHeadHtml = (task, context = {}, live = false) => `<header class="task-page-head">
-  <div data-task-heading${isReviewTask(task, context) ? ' class="task-review-title"' : ""}>${taskHeadingHtml(task, context)}</div>
-  ${taskMetaHtml(task, context, live)}
-  <div data-task-header-links>${live ? "" : taskHeaderLinksHtml(task, context)}</div>
-  <div data-task-head-work>${taskHeadWorkHtml(task, context)}</div>
-  <div class="task-subtasks-host" data-review-subtask-asks hidden></div>
+  <div class="task-head-content${isReviewTask(task, context) ? " task-review-title" : ""}">
+    <div data-task-head-parent data-task-head-detail>${parentBreadcrumbHtml(task, context)}</div>
+    <div class="task-head-row">
+      <div data-task-head-marks data-task-head-detail>${taskHeadingMarksHtml(task, context)}</div>
+      <span class="task-head-short-title" aria-hidden="true">${esc(task.title)}</span>
+      ${taskHeaderActionsHtml(task, context)}
+    </div>
+    <h1 class="task-page-title">${esc(task.title)}</h1>
+    <div class="task-head-details" data-task-head-detail>
+      ${taskMetaHtml(task, context, live)}
+      <div data-task-header-links>${live ? "" : taskHeaderLinksHtml(task, context)}</div>
+      <div data-task-head-work>${taskHeadWorkHtml(task, context)}</div>
+      <div class="task-subtasks-host" data-review-subtask-asks hidden></div>
+    </div>
+  </div>
 </header>`;
 
 const headPart = (task, context) => ({ name: "head", html: taskHeadHtml(task, context, true), key: "head" });
@@ -281,9 +289,9 @@ export const canComment = (draft, busy, hasFiles) => !busy && (Boolean(draft.tri
 
 export const commentSendLabel = (busy) => (busy ? "sending…" : "Comment");
 
-const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-bar" data-task-comment-bar>
+const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-dock" data-task-comment-navigation>
+<div class="task-comment-bar" data-task-comment-bar>
   <div class="task-comment-bar-actions">
-    <div data-task-comment-navigation></div>
     <div data-task-comment-review hidden>
       <button class="btn primary" type="button">Approve</button><div class="task-comment-review-menu"></div>
     </div>
@@ -292,15 +300,14 @@ const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-
     <label class="sr-only" for="${COMMENT_INPUT_ID}">Comment on this task</label>
     <div class="composer-tray" id="${commentParts.tray}" hidden></div>
     ${taskSecretFormStatusHtml}
-    <div class="task-comment-field composer attachable task-comment-box">
-      <textarea id="${COMMENT_INPUT_ID}" rows="1" ${fieldTraits("prose")} placeholder="Comment on this task"${busy ? " readonly" : ""}>${esc(draft)}</textarea>
-      <input type="file" id="${commentParts.file}" class="composer-file" multiple hidden>
-      <div class="composer-attach" id="${commentParts.attach}"></div>
-      <button class="btn mini" type="button" data-task-comment-discard hidden>Discard</button>
-      <button class="btn primary" type="submit"${canComment(draft, busy, hasFiles) ? "" : " disabled"}>${commentSendLabel(busy)}</button>
-      <div class="composer-dropmask" aria-hidden="true"><span>Drop to attach</span></div>
-    </div>
+    ${composerControlHtml({
+      inputId: COMMENT_INPUT_ID, value: draft, readOnly: busy, placeholder: "Comment on this task",
+      attachable: true, glassy: true, inline: true,
+      right: `<button class="btn mini" type="button" data-task-comment-discard hidden>Discard</button>
+        <button class="btn primary composer-send composer-send-label" type="submit"${canComment(draft, busy, hasFiles) ? "" : " disabled"}>${commentSendLabel(busy)}</button>`,
+    })}
   </form>
+</div>
 </div>`;
 
 export const TASK_COMMENT_BAR = taskCommentBarHtml("", false, false);

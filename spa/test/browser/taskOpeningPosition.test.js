@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import reviewFixture from "../../../fixtures/api/v1/tasks.review.get.json";
 import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
-import { mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const shell = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const projectHash = "#/device/task-opening-device/project/task-opening-project";
@@ -176,6 +176,7 @@ async function observeTaskFrames(page) {
       const lineBox = line?.getBoundingClientRect(), newestBox = newest.getBoundingClientRect();
       const bar = pane.querySelector("[data-task-comment-bar]").getBoundingClientRect();
       return { scrollTop: pane.scrollTop, bottomGap: pane.scrollHeight - pane.clientHeight - pane.scrollTop,
+        headerCollapsed: head?.hasAttribute("data-collapsed"),
         paneHeight: pane.clientHeight, consoleHeight: document.querySelector("#console-region").offsetHeight,
         viewportTop: top, viewportBottom: viewport.bottom, newestTop: newestBox.top, newestBottom: newestBox.bottom,
         composerVisible: bar.height > 0 && bar.bottom <= viewport.bottom + 1, barTop: bar.top,
@@ -249,7 +250,12 @@ it.each([
     await page.locator("#comment-tc-30").waitFor();
     const first = await page.evaluate(() => window.__firstTaskFrame);
     expectLanding(first, unread);
+    expect(first.headerCollapsed, JSON.stringify(first)).toBe(true);
     expect(await page.evaluate(() => window.__layoutModules.contexts.liveContexts().length)).toBe(0);
+    if (route === "inbox" && unread) {
+      await page.getByRole("button", { name: /^Jump to unread/ }).waitFor();
+      await captureLayout(page, "task-unread-desktop.png");
+    }
 
     await growImage(page, basePath, unread);
     expectLanding(await position(page), unread);
@@ -271,6 +277,44 @@ it.each([
     await frames(page);
     expect((await position(page)).scrollTop).toBe(readerTop);
   }, route === "direct reload" ? { width: 430, height: 900, hasTouch: true } : {});
+}, 30_000);
+
+async function checkHeaderMenu(page, state, width, height) {
+  const head = page.locator("#task-pane .task-page-head");
+  const opener = head.getByRole("button", { name: "More task actions" });
+  const menu = head.getByRole("menu", { name: "More task actions" });
+  await opener.click();
+  await menu.getByRole("menuitem", { name: "Task info" }).click({ trial: true });
+  const button = await opener.boundingBox();
+  const popup = await menu.boundingBox();
+  expect(popup.y).toBeGreaterThanOrEqual(button.y + button.height);
+  expect(popup.x).toBeGreaterThanOrEqual(0);
+  expect(popup.x + popup.width).toBeLessThanOrEqual(width);
+  expect(popup.y + popup.height).toBeLessThanOrEqual(height);
+  await captureLayout(page, `task-route-menu-${state}-${width}.png`);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+}
+
+it.each([390, 1280])("opens More below the header row on the routed task at %spx", async (width) => {
+  const height = 844;
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { firstVisit: true, forty: true, longBody: true });
+    await page.evaluate(startCachedShell, taskHash);
+    const pane = page.locator("#task-pane");
+    const head = pane.locator(".task-page-head");
+    await head.waitFor();
+    expect(await head.getAttribute("data-collapsed")).toBeNull();
+    await checkHeaderMenu(page, "expanded", width, height);
+
+    const { x, y, width: paneWidth, height: paneHeight } = await pane.boundingBox();
+    await page.mouse.move(x + paneWidth / 2, y + paneHeight / 2);
+    await page.mouse.wheel(0, 720);
+    await pane.locator(".task-page-head[data-collapsed]").waitFor();
+    await checkHeaderMenu(page, "collapsed", width, height);
+  }, { width, height });
 }, 30_000);
 
 it.each([false, true])("opens on the cached unread boundary and handles earlier unread history (reader moved: %s)", async (moved) => {
@@ -490,7 +534,9 @@ it("stores a viewport read mark on the first visit to a long unwatched task", as
     const next = Number(mark.slice(3)) + 1;
     await page.waitForFunction((id) => document.querySelector(".task-unread-line")?.nextElementSibling?.id === id, `comment-tc-${next}`);
     await frames(page);
-    expect(Math.abs((await readingPosition(page, next)).offset)).toBeLessThanOrEqual(8);
+    const { dividerOffset } = await readingPosition(page, next);
+    expect(dividerOffset).toBeGreaterThanOrEqual(0);
+    expect(dividerOffset).toBeLessThanOrEqual(8);
   }, phone);
 }, 30_000);
 
@@ -503,7 +549,7 @@ it("stops paging an unwatched revisit once the window contains its read mark", a
     await page.evaluate(startCachedShell, taskHash);
     await page.waitForFunction(() => document.querySelector(".task-unread-line")?.nextElementSibling?.id === "comment-tc-101");
     await frames(page);
-    expect(Math.abs((await readingPosition(page, 101)).offset)).toBeLessThanOrEqual(8);
+    expect(Math.abs((await readingPosition(page, 101)).dividerOffset)).toBeLessThanOrEqual(8);
     expect(await page.evaluate(() => window.__pageReads)).toEqual(["before-151", "before-101"]);
   }, phone);
 }, 30_000);
@@ -518,9 +564,9 @@ it("lands at comment 11 and only advances through comments shown above the float
       await page.evaluate(startCachedShell, taskHash);
       await page.locator(row(40)).waitFor({ state: "attached" });
       await frames(page);
-      const { offset, next, dividerOffset } = await readingPosition(page, 11);
-      expect(Math.abs(offset)).toBeLessThanOrEqual(8);
+      const { next, dividerOffset } = await readingPosition(page, 11);
       expect(dividerOffset).toBeGreaterThanOrEqual(-1);
+      expect(dividerOffset).toBeLessThanOrEqual(8);
       expect(next).toBe("comment-tc-11");
       expect(await page.locator(".task-unread-line span").evaluate((label) =>
         parseFloat(getComputedStyle(label).fontSize))).toBeGreaterThanOrEqual(11);
@@ -542,6 +588,7 @@ it("lands at comment 11 and only advances through comments shown above the float
       }, firstRead);
       expect(Number(pill.match(/\d+/)[0])).toBe(belowCount);
       expect(belowCount).toBeGreaterThan(0);
+      await captureLayout(page, "task-unread-phone.png");
       if (process.env.BUILD_TASK_OPENING_RECORDINGS) await page.waitForTimeout(1_200);
       await page.locator(".task-unread-line").evaluate((node) => { window.__originalDivider = node; });
       await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop += 420; });
@@ -599,7 +646,7 @@ it("loads the page across the cached window without a visible trip to the end", 
     await page.evaluate(() => window.__releaseOlder());
     await page.locator(row(11)).waitFor({ state: "attached" });
     await frames(page);
-    expect(Math.abs((await readingPosition(page, 11)).offset)).toBeLessThanOrEqual(8);
+    expect(Math.abs((await readingPosition(page, 11)).dividerOffset)).toBeLessThanOrEqual(8);
     const samples = await page.evaluate(() => window.__openingSamples);
     expect(samples.length).toBeGreaterThan(1);
     expect(samples.every(({ bottomGap }) => bottomGap > 8)).toBe(true);

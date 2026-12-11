@@ -44,24 +44,16 @@ export function createTaskTimelineVisit() {
 
 export function taskReadingViewport(host) {
   const pane = host.getBoundingClientRect();
-  const bar = host.querySelector("[data-task-comment-bar]");
+  const bar = host.querySelector("[data-task-comment-bar]")?.getBoundingClientRect();
   return {
     top: readingTop(host, pane.top),
-    bottom: readingBottom(host, pane.bottom, bar),
+    bottom: bar?.height ? Math.min(pane.bottom, bar.top) : pane.bottom,
   };
 }
 
 function readingTop(host, paneTop) {
   const header = host.querySelector(".task-page-head")?.getBoundingClientRect();
   return Math.max(paneTop + host.clientTop, header?.bottom ?? paneTop);
-}
-
-function readingBottom(host, paneBottom, bar) {
-  if (!bar) return paneBottom;
-  const barBottom = host.ownerDocument.defaultView.innerHeight - (parseFloat(bar.style.bottom) || 0);
-  // Read the live height. The bar's reserved scroll clearance is updated on
-  // a later frame when a jump label or a draft changes its size.
-  return Math.min(paneBottom, barBottom) - bar.offsetHeight;
 }
 
 const entries = (host) => Array.from(host.querySelectorAll(".task-timeline > .task-entry[data-key]"));
@@ -122,15 +114,16 @@ export const taskTimelineLandingSpace = (host) => parseFloat(host.style.getPrope
 export const clearTaskTimelineLanding = (host) => host.style.removeProperty(landingSpace);
 
 export function taskTimelineLandingTop(host, element) {
-  // The CSS scroll inset can lag a header resize until its observer runs.
+  // The CSS scroll inset can lag behind the sticky header as it collapses.
   const shift = element.getBoundingClientRect().top - readingTop(host, host.getBoundingClientRect().top);
-  // Round down so the sticky header cannot cover the top of the divider.
+  // Stay on the visible side of the header when layout leaves a fractional
+  // scroll offset and the browser rounds the scroll write to a whole pixel.
   const top = Math.max(0, Math.floor(host.scrollTop + shift));
   // A short final comment still needs to be able to meet the reading area's
   // top. Extra padding only supplies the scroll range for that landing.
   const maximum = host.scrollHeight - host.clientHeight;
   if (top > maximum) {
-    // A landing can hide the jump button and shrink the floating bar. Reserve
+    // A landing can coincide with a change in the composer height. Reserve
     // enough range to survive that change in bottom clearance.
     const clearance = parseFloat(getComputedStyle(host).scrollPaddingBottom) || 0;
     host.style.setProperty(landingSpace, `${taskTimelineLandingSpace(host) + top - maximum + Math.ceil(clearance)}px`);

@@ -14,7 +14,7 @@ export const INPUT_SOURCES = {
   "core/changesComposer.js": "changes composer",
   "core/compose.js": "compose",
   "core/composeView.js": "compose",
-  "core/composer.js": "new conversation / task composer",
+  "core/composer.js": "new conversation / task comment",
   "core/createWorkspaceEnvironmentDraft.js": "new environment",
   "core/createWorkspaceFolders.js": "new environment / workspace advanced folders",
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",
@@ -41,7 +41,6 @@ export const INPUT_SOURCES = {
   "core/trackerAssigneeControl.js": "task controls / assignee note",
   "core/trackerAssigneePicker.js": "assignee note",
   "core/trackerTaskInfo.js": "task controls / Task info labels",
-  "core/trackerTaskRender.js": "task body and comment",
   "core/workspaceLifecycleSetting.js": "device settings",
   "core/workspaceRefPicker.js": "workspace refs",
   "core/workspaceReviewForm.js": "Request review",
@@ -84,7 +83,6 @@ export const INPUT_FILE_SOURCES = {
   "core/filesUploadActions.js": "hidden directory upload picker",
   "core/composer.js": "hidden attachment picker",
   "core/taskComposer.js": "hidden task attachment picker",
-  "core/trackerTaskRender.js": "hidden task comment attachment picker",
 };
 export const INPUT_RADIO_SOURCES = {
   "core/secretComposer.js": "secret scope choices (covered by secretComposerLayout)",

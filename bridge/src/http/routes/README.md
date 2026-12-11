@@ -41,13 +41,18 @@ Run `nice -n 10 node scripts/http-resource-manifest.mjs` from the repository roo
 to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
-Manifest version 1 identifies the resource schema. Wire 3.49.0 has 175
+Manifest version 1 identifies the resource schema. Wire 3.50.0 has 176
 resources. Operation IDs are method names with dots replaced by underscores.
 Opening `transport` advertises the mounted operation IDs, plus
 `resource_manifest_version: 1`, `terminal: "webrtc"` and
 `durable_events: false`. The terminal WebSocket descriptor is an additive
 transport member. Clients reject incompatible versions or partial required
 operation sets before enabling the HTTP connection.
+
+Task ask dismissal uses `PUT /v1/tasks/{task_id}/comments/{comment_id}/dismissal`.
+The device user needs `bridge:write`. The resource returns the committed task
+and the acknowledged comment ID. Its operation is optional when clients open
+a session with an earlier bridge.
 
 The OpenAPI describes actual placement, headers, auth and wire envelopes. Its
 domain parameter/result schemas are explicitly incomplete: the registry has no

@@ -360,16 +360,25 @@ describe("a run of activity between messages", () => {
     expect(group.querySelector("time").dateTime).toBe(ACTIVITY_ITEMS[1].data.created_at);
   });
 
-  it("counts just the two rows outside the newest run's five-row preview", () => {
+  it.each([
+    [5, 5, undefined],
+    [6, 6, undefined],
+    [7, 5, "See 2 past actions"],
+    [8, 5, "See 3 past actions"],
+  ])("shows %i total actions with %i visible and disclosure %s", (total, visible, label) => {
     document.body.innerHTML = threadHtml({
-      items: [event({ event: "reasoning", summary: "First hidden thought" }),
-        event({ event: "reasoning", summary: "Second hidden thought" }), ...ACTIVITY_ITEMS],
+      items: Array.from({ length: total }, (_, index) => event({
+        sequence: index + 1, event: "reasoning", summary: `Action ${index + 1}`,
+      })),
     });
 
     const group = groups()[0];
-    expect(group.querySelector(".thread-activity-group-toggle").textContent).toBe("See 2 past actions");
-    expect(group.querySelectorAll(".thread-activity-run-preview > .thread-activity")).toHaveLength(5);
-    expect(group.textContent).not.toContain("hidden thought");
+    expect(group.querySelector(".thread-activity-group-toggle")?.textContent).toBe(label);
+    if (!label) expect(group.querySelector(".thread-activity-group-head")).toBeNull();
+    const preview = [...group.querySelectorAll(".thread-activity-run-preview > .thread-activity")];
+    expect(preview.map((row) => Number(row.dataset.sequence))).toEqual(
+      Array.from({ length: visible }, (_, index) => total - visible + index + 1),
+    );
   });
 
   // What ends a run: anybody speaking. Activity is the gap between two things
@@ -536,12 +545,12 @@ describe("a run the reader opened", () => {
 
   it("stays open across the repaint, and takes in what arrived", () => {
     const live = document.createElement("div");
-    paintThreadEntries(live, run([1, 2, 3, 4, 5, 6]));
+    paintThreadEntries(live, run([1, 2, 3, 4, 5, 6, 7]));
     const group = live.querySelector(".thread-activity-group");
     const toggle = group.querySelector(".thread-activity-group-toggle");
     const runKey = group.dataset.activityRun;
 
-    paintThreadEntries(live, run([1, 2, 3, 4, 5, 6, 7]));
+    paintThreadEntries(live, run([1, 2, 3, 4, 5, 6, 7, 8]));
 
     const patched = live.querySelector(".thread-activity-group");
     // The same element, so what the reader had scrolled to inside it is still
@@ -552,7 +561,7 @@ describe("a run the reader opened", () => {
     expect(toggle.textContent).toBe("Show fewer past actions");
     // Keyed by the run's FIRST item, so a run that grows keeps its identity.
     expect(patched.dataset.activityRun).toBe(runKey);
-    expect(patched.querySelector('[data-sequence="7"] .thread-activity-preview').textContent).toBe("Read src/a7.js");
-    expect(patched.querySelectorAll(".thread-activity-group-list .thread-activity")).toHaveLength(7);
+    expect(patched.querySelector('[data-sequence="8"] .thread-activity-preview').textContent).toBe("Read src/a8.js");
+    expect(patched.querySelectorAll(".thread-activity-group-list .thread-activity")).toHaveLength(8);
   });
 });

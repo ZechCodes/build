@@ -230,12 +230,60 @@ it("keeps all five actions and the timestamp visible without a disclosure line",
     expect(await run.locator(".thread-activity-group-head, .thread-activity-group-toggle").count()).toBe(0);
     expect(await preview.count()).toBe(5);
     expect(await run.locator("time").isVisible()).toBe(true);
+  }, { width: 390, height: 844 });
+}, 30_000);
 
-    const retained = await preview.elementHandles();
-    await page.evaluate(() => window.appendAction());
-    await run.getByRole("button", { name: "See 1 past action", expanded: false }).waitFor();
-    await run.locator('.thread-activity-run-preview > [data-sequence="33"]').waitFor();
-    expect(await preview.evaluateAll((rows, previous) =>
-      previous.slice(1).every((row) => rows.includes(row)), retained)).toBe(true);
+it("makes room for the disclosure at seven actions without jumping the retained rows", async () => {
+  await withPage(async ({ page, basePath }) => {
+    await mountActionLog(page, basePath, 6);
+    const run = page.locator(".thread-activity-run");
+    const preview = run.locator(".thread-activity-run-preview > [data-sequence]:not([data-exiting])");
+    await preview.last().waitFor();
+    await captureLayout(page, "action-log-six-390.png");
+    expect(await run.locator(".thread-activity-group-head").count()).toBe(0);
+    expect(await preview.count()).toBe(6);
+
+    const measured = await run.evaluate(async (group) => {
+      const scroller = document.querySelector("#rail-body");
+      scroller.scrollTop = scroller.scrollHeight;
+      const kept = [...group.querySelectorAll(".thread-activity-run-preview > [data-sequence]")].slice(2);
+      const positions = () => kept.map((row) => row.getBoundingClientRect().top);
+      const before = positions();
+      const initialHeight = group.getBoundingClientRect().height;
+      const animations = await new Promise((resolve, reject) => {
+        const observer = new MutationObserver(() => {
+          if (!group.querySelector('[data-sequence="33"]')) return;
+          observer.disconnect();
+          const transitions = group.getAnimations({ subtree: true });
+          transitions.forEach((transition) => transition.pause());
+          resolve(transitions);
+        });
+        observer.observe(group, { childList: true, subtree: true });
+        window.appendAction().catch(reject);
+      });
+      const samples = [];
+      for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+        animations.forEach((animation) => { animation.currentTime = animation.effect.getTiming().duration * fraction; });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        samples.push(positions());
+      }
+      animations.forEach((animation) => animation.finish());
+      return {
+        before, samples, initialHeight,
+        finalHeight: group.getBoundingClientRect().height,
+        retained: kept.every((row) => group.querySelector(`[data-sequence="${row.dataset.sequence}"]`) === row),
+      };
+    });
+    await run.getByRole("button", { name: "See 2 past actions", expanded: false }).waitFor();
+    expect(await preview.evaluateAll((rows) => rows.map((row) => Number(row.dataset.sequence)))).toEqual([29, 30, 31, 32, 33]);
+    expect(measured.retained).toBe(true);
+    expect(Math.abs(measured.finalHeight - measured.initialHeight)).toBeLessThanOrEqual(2);
+    const { before, samples } = measured;
+    for (const [index, start] of before.entries()) {
+      expect(Math.abs(samples[0][index] - start)).toBeLessThanOrEqual(1);
+      const remaining = samples.slice(1).map((sample, step) => samples[step][index] - sample[index]);
+      expect(remaining.every((distance) => distance >= -1 && distance < 13)).toBe(true);
+    }
+    await captureLayout(page, "action-log-seven-after-arrival-390.png");
   }, { width: 390, height: 844 });
 }, 30_000);

@@ -58,24 +58,24 @@ function previewFrame(preview, wasPainted) {
   return { height: `${height}px`, opacity: height ? Number(getComputedStyle(preview).opacity) : 0, overflow: "clip" };
 }
 
-function closingDisclosure(head, previous, hasRows) {
-  if (!head || hasRows || !previous?.hasRows || previous.hasDisclosure) return null;
+function arrivingDisclosure(head, previous) {
+  if (!head || !previous?.hasRows || previous.hasDisclosure) return null;
   return { element: head, height: head.getBoundingClientRect().height };
 }
 
-function measurePreview(preview, previous, head, hasRows) {
+function measurePreview(preview, previous, head) {
   const before = previewFrame(preview, previous);
   return {
     before,
     paintedRows: before.opacity > 0 ? measurePreviewRows(preview) : null,
-    disclosure: closingDisclosure(head, previous, hasRows),
+    disclosure: arrivingDisclosure(head, previous),
   };
 }
 
 function animatePreviewChange(preview, state, { before, disclosure }, motion) {
   const height = state.hasRows ? preview.getBoundingClientRect().height : 0;
   if (!state.hasRows) [...preview.children].forEach((row) => { row.inert = true; });
-  if (Math.abs(parseFloat(before.height) - height) > 0.5) {
+  if (disclosure || Math.abs(parseFloat(before.height) - height) > 0.5) {
     resizePreview(preview, state, before, height, motion, disclosure);
   } else if (!state.hasRows) {
     preview.replaceChildren();
@@ -111,7 +111,7 @@ export function paintActivityPreview(preview, rows, opened, motion) {
     return;
   }
   const state = { hasRows: rows.length > 0, hasDisclosure: Boolean(head), opened, signature, resize: null };
-  const measured = previewCanAnimate(preview, previous, opened, motion) ? measurePreview(preview, previous, head, state.hasRows) : null;
+  const measured = previewCanAnimate(preview, previous, opened, motion) ? measurePreview(preview, previous, head) : null;
   states.set(preview, state);
   previous?.resize?.animation.cancel();
 

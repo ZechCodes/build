@@ -5478,14 +5478,14 @@ In practice:
 
 The conversation groups informational task notices, the agent's task actions
 and activity into consecutive runs. Explicit user mentions stay visible as
-their own rows. The closed run at the end previews its newest five rows, and
-the conversation reads those rows from the thread and activity caches. A
-run's disclosure counts the actions outside its preview and disappears when
-the preview covers the entire run. A mixed run holds the individual bridge
-digest spans for opening and for navigation into a span that lean paging
-omitted. Live changes to the preview ease its height and fade its rows while
-keeping the conversation at the reader's position. Opening a thread, toggling
-a fold by hand and using reduced motion draw the resulting preview immediately.
+their own rows. The conversation reads the trailing run from the thread and
+activity caches. It shows all actions through six. A longer run shows its
+newest five rows and a disclosure counting the hidden actions. A mixed run
+holds the individual bridge digest spans for opening and for navigation into
+a span that lean paging omitted. Live changes to the preview ease its height
+and fade its rows while keeping the conversation at the reader's position.
+Opening a thread, toggling a fold by hand and using reduced motion draw the
+resulting preview immediately.
 
 Environment lists live in per-device `environments` records, independently of
 device-journal projections. `environmentCache.js` reserves an

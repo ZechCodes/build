@@ -141,7 +141,7 @@ describe("a folded run drawn from its digest", () => {
     expect(rowText(paint(thread), 1532)).toBe("Edit bridge/src/app.rs");
   });
 
-  it("updates the disclosure as the cached preview fills in a five-row digest", () => {
+  it("keeps the disclosure absent while a five-row preview fills from the cache", () => {
     const items = [1, 2, 3, 4, 5].map((sequence) => toolCall(sequence, `Read ${sequence}.js`));
     const digests = [digest(1, 5, 5)];
     const draw = (preview) => {
@@ -150,7 +150,7 @@ describe("a folded run drawn from its digest", () => {
       return document.querySelector(".thread-activity-group");
     };
 
-    expect(labelOn(draw([]))).toBe("See 2 past actions");
+    expect(draw([]).querySelector(".thread-activity-group-toggle")).toBeNull();
     const group = draw(items);
     expect(group.querySelector(".thread-activity-group-toggle")).toBeNull();
     expect(group.querySelectorAll(".thread-activity-run-preview > [data-sequence]")).toHaveLength(5);

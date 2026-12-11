@@ -11,7 +11,7 @@ import { followConversation, paintKeepingPlace, readerIsMoving, writeScrollTop }
 import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
-import { ACTIVITY_PREVIEW_ROWS, activityRunSummary, digestCovering, firstLine, heldRunComplete, mergeActivityDigests } from "./activityDigest.js";
+import { ACTIVITY_PREVIEW_ROWS, FULL_ACTIVITY_PREVIEW_ROWS, activityRunSummary, digestCovering, firstLine, heldRunComplete, mergeActivityDigests } from "./activityDigest.js";
 import { EARLIER_ENTRY, sliceTimeline } from "./timelineSlice.js";
 import {
   autoGrow,
@@ -1568,8 +1568,8 @@ function runSpan(run, digests) {
   return { key, from: Number.isFinite(from) ? from : key, through: runThroughSequence(run), digestStarts, digestSpans };
 }
 
-function previewDigestsOf(run, digests, sourceItems) {
-  const covered = new Set(run.slice(-ACTIVITY_PREVIEW_ROWS)
+function previewDigestsOf(run, digests, sourceItems, limit) {
+  const covered = new Set(run.slice(-limit)
     .filter((row) => row.item.type === "event")
     .map((row) => digestCovering(digests, Number(row.key))).filter(Boolean));
   return [...covered].filter((digest) => !heldRunComplete(digest, sourceItems));
@@ -1582,17 +1582,22 @@ function runEntry(run, digests, view, trailing) {
   const span = runSpan(run, digests);
   span.openKeys = run.map((row) => row.key).filter((key) => view.openRuns.has(key));
   const open = span.openKeys.length > 0;
-  const previewDigests = trailing || open ? previewDigestsOf(run, digests, view.sourceItems) : [];
+  let summary;
+  const readSummary = () => summary ??= activityRunSummary(digests, run);
+  const showAll = trailing && readSummary().count <= FULL_ACTIVITY_PREVIEW_ROWS;
+  const limit = showAll ? FULL_ACTIVITY_PREVIEW_ROWS : ACTIVITY_PREVIEW_ROWS;
+  const previewDigests = trailing || open ? previewDigestsOf(run, digests, view.sourceItems, limit) : [];
   const agentSequences = run.filter((row) => isAgentMessage(row.item)).map((row) => Number(row.key));
   let rows;
-  const collapsedRows = () => trailing ? runPreviewRows(run, previewDigests, view) : [];
+  const collapsedRows = () => trailing ? runPreviewRows(run, previewDigests, view, limit, readSummary().count) : [];
   const runRows = () => rows ??= open ? openRunRows(run, span, previewDigests, view) : collapsedRows();
   const entry = withLazyHtml({ key: span.key, agentSequences, open, previewDigests: open ? [] : previewDigests }, () => {
-    const summary = activityRunSummary(digests, run);
+    const summary = readSummary();
     const preview = open ? collapsedRows() : runRows();
-    const total = Math.max(summary.count, actionRowCount(run));
-    const hiddenCount = Math.max(0, total - actionRowCount(preview));
-    return activityRunHtml(span, activityRunHeaderHtml(summary, hiddenCount, open, preview), runRows(), open);
+    const hiddenCount = summary.count - actionRowCount(preview);
+    const hasDisclosure = trailing ? !showAll && hiddenCount > 1 : hiddenCount > 0;
+    const head = activityRunHeaderHtml(summary, hasDisclosure ? hiddenCount : 0, open, preview);
+    return activityRunHtml(span, head, runRows(), open);
   });
   return Object.defineProperty(entry, "runRows", { value: runRows });
 }
@@ -1606,8 +1611,15 @@ function openRunRows(run, span, previewDigests, view) {
 
 const previewItems = (view, digests) => view.previewItemsOf?.(digests) || [];
 
-function runPreviewRows(run, digests, view) {
-  return mergeRunRows(run, previewItems(view, digests), view).slice(-ACTIVITY_PREVIEW_ROWS);
+function runPreviewRows(run, digests, view, limit, count) {
+  const rows = mergeRunRows(run, previewItems(view, digests), view);
+  const preview = rows.slice(-limit);
+  // A previewed parent can carry several actions. Use the spare slot if
+  // those folded children leave only one action outside the preview.
+  if (limit === ACTIVITY_PREVIEW_ROWS && count - actionRowCount(preview) === 1) {
+    return rows.slice(-FULL_ACTIVITY_PREVIEW_ROWS);
+  }
+  return preview;
 }
 
 function runLoadStateHtml(key, state) {

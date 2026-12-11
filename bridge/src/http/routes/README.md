@@ -17,11 +17,11 @@ resolve(verb: &str, path: &str, query: Option<&str>, body: Value)
 //                 operation: &'static ResourceOperation }
 ```
 
-The runtime authenticates the device credential and binds the execution Opening
-before either call. It uses `operation` to reserve the route's byte budget
-before reading the body. Both calls use the same matcher. After bounded JSON
-parsing, it resolves the route, calls `execution::Invocation::decode` and submits
-with the trusted exact request/event context. A resolved route grants no
+The runtime verifies the device credential before matching the resource and
+checking its scope. It then binds the Opening and reserves request and reply
+bytes before reading the body. After bounded JSON parsing, it resolves that
+match, calls `execution::Invocation::decode` and submits with the exact
+request and event context. A resolved route grants no
 permission. Every shared error/detail, source/path precondition, operation
 metadata and cancellation rule stays with shared execution/runtime.
 
@@ -41,11 +41,10 @@ Run `nice -n 10 node scripts/http-resource-manifest.mjs` from the repository roo
 to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
-Manifest version 1 is a resource schema, not a bridge API version. Operation IDs
-are exact method names with dots replaced by underscores. A full catalogue is
-not proof of a mounted runtime: Opening.transport must contain only the actual
-supported mounted operation IDs, plus resource_manifest_version:1,
-terminal:'webrtc', durable_events:false. The terminal WebSocket descriptor is
+Manifest version 1 identifies the resource schema. Wire 3.49.0 has 175
+resources. Operation IDs are method names with dots replaced by underscores.
+Opening `transport` advertises the mounted operation IDs, plus
+`resource_manifest_version: 1`, `terminal: "webrtc"` and `durable_events: false`. The terminal WebSocket descriptor is
 an additive transport member. Clients reject incompatible versions or partial
 required operation sets before enabling the HTTP connection.
 
@@ -54,16 +53,17 @@ domain parameter/result schemas are explicitly incomplete: the registry has no
 schema reflection. Type names/source links come from `v1_method!`; examples are
 existing wire fixtures checked against the compiled registry. Neither examples
 nor opaque objects claim complete machine-readable parameter constraints.
-Legacy entries link to their implementation and have no declared parameter
-types at this base. Their unknown fields remain compatible; existing domain
-checks still apply. #908 preserves these objects at its shared execution seam
-with an object-shape check, rather than silently tightening WebRTC semantics. Lifecycle/SSE routes are owned by #911 and remain a
-separate contract. Shared API_VERSION allocation belongs to integration.
+Legacy entries link to their implementations. The shared Invocation object
+check retains their existing unknown fields and domain checks. The
+[bridge lifecycle OpenAPI](../../../../planning/v2/bridge-http-905/openapi.yaml)
+covers discovery, Opening, subscriptions and terminal upgrades.
 
 ## Metadata and event binding
 
-Resource replies retain existing `{id,ok,result,error,error_code,retryable,
-details,bridge_epoch,write}` frames. Lifecycle replies are separate typed
+Resources return HTTP 200 with shared
+`{id,ok,result,error,error_code,retryable,details,bridge_epoch,write}` reply
+frames for domain results. A transport refusal can instead carry a status
+and the adapter's fixed error object. Lifecycle replies are separate typed
 objects. Metadata travels in Authorization, X-Build-Session,
 X-Build-Request-Id (optional, runtime generates an ID if absent),
 X-Build-Priority (user/background), Idempotency-Key and X-Build-After. The latter
@@ -81,16 +81,17 @@ before dispatch, and passes the captured binding to shared execution. The
 Opening's initial pure greeting is separate from exposed session.hello, which
 registers update/model/harness producers and therefore requires a stream.
 
-`runtime/subscriptions.rs` mounts the stream (#902): `POST /v1/subscriptions`
-`{kind:"application"}` issues a handle, replacing only the last-issued one
-named in X-Build-Subscription; one-use `GET .../events` binds the Opening's
-Application stream to SSE, opening with `hello` (`durable:false`, no event IDs,
-Last-Event-ID refused as cursor_unsupported); `DELETE`, replacement, Opening
-close and failed grant checks end it. #911 owns atomic expected-old stream
-replacement, the last-issued-handle
-tombstone, one-use GET and exact-generation DELETE/late-close fences.
-Application SSE carries changes and state. `term.list` stays on REST for
-terminal roster reads, including background cache sync.
+[`runtime/subscriptions.rs`](../runtime/subscriptions.rs) mounts the stream.
+`POST /v1/subscriptions` with `{kind:"application"}` issues a handle. Replacing
+it requires the last-issued handle in `X-Build-Subscription`. Its one-use
+events GET binds the Opening's Application stream, starting with
+`event: hello` and `durable: false`. Each shared push is an `event: event`
+frame with a JSON `type`. The 15 s heartbeat is `: keepalive\n\n`.
+The stream has no event IDs and refuses `Last-Event-ID` with
+`400 cursor_unsupported`. DELETE, replacement, Opening close and failed
+authority checks end the stream. Clients refresh current state on reconnect.
+Application SSE carries changes and state. `term.list` stays on REST,
+including for background cache sync.
 
 ## Terminal WebSocket
 
@@ -139,8 +140,8 @@ are at most 1 MiB and remain usable. A legacy unranged media result may exceed
 the HTTP cap and must fail explicitly. Runtime serializes into bounded output
 once rather than retaining duplicate full serialized responses.
 
-Only four request operations have exceptions, `4 * ceil(decoded_limit / 3) +
-65,536` bytes, allowing base64 plus bounded JSON metadata:
+Four large request operations use `4 * ceil(decoded_limit / 3) + 65,536`
+bytes for base64 and bounded JSON metadata:
 
 | Operation | Existing decoded maximum | Encoded JSON cap |
 | --- | ---: | ---: |
@@ -149,29 +150,30 @@ Only four request operations have exceptions, `4 * ceil(decoded_limit / 3) +
 | fs.uploadChunk | 4,194,304 | 5,657,944 |
 | fs.write | 1,048,576 | 1,463,640 |
 
-Each attachment request has one content_b64 string. thread.post can refer to
-ten separately uploaded attachments; it does not carry ten inline payloads.
-Existing decoded limits are still authoritative. The adapter byte limit does
-not equate to resident memory: JSON strings, typed normalization/cloning and
-decoded bytes can coexist. #911 owns the approved 32 MiB aggregate input/output
-wire reservation and 22 MiB bulk sub-budget, preserving 10 MiB small-RPC headroom, plus
-separate large-work concurrency permits (at most two globally and one per
-Opening) held through running work/cancellation cleanup. Boundary and streaming-body/concurrency tests
-belong to that runtime. No second upload store or sync journal is introduced.
+The manifest also caps `secrets.create` and `secrets.edit` at 64 KiB, and
+`secrets.inventory` and `tasks.secretDetail` at 8 KiB. Each attachment request
+carries one content_b64 string. `thread.post` can refer to ten separately
+uploaded attachments. Existing decoded limits still apply.
 
-## Independent validation before runtime handoff
+[`limits.rs`](../limits.rs) reserves 288 MiB globally for RPC request and
+reply wire allowances, with 144 MiB per family and per Opening. Requests above
+the default cap also draw on the 22 MiB bulk sub-budget and require one of
+two global large-call permits and the Opening's single large-call permit.
+Running work retains these reservations through actual settlement.
+The separate 32 MiB SSE budget grants eight streams per family and 1 MiB
+per stream with a 128-item queue. The listener cuts stalled writes at 10 s
+and rechecks stream authority every 25 ms. Parsed values and decoded copies
+consume additional memory.
 
-The small `contract/` Cargo package compiles this exact production module with
-locked dependencies already present in the bridge, without editing Cargo/lib
-files owned by #911. It tests every route and fixture translation, parser
-rejections, conflict checks, metadata lookup and bounds. The bridge integration
-contract test independently validates generated examples/unknown-param failures
-against the real typed registry (141 registered methods only). Legacy coverage
-is separately distinguished from typed normalization evidence: six tests in
-bridge/tests/http_resource_legacy.rs characterize the actual old FrameHandler
-seam, with success/compatibility for reads and required/domain refusals for
-agent controls without launching harnesses. They do not claim future Invocation
-validation or successful agent process execution. The SPA coverage
+## Validation
+
+The small `contract/` Cargo package compiles this router with locked
+dependencies. It checks route and fixture translation, parser rejections,
+path/body conflicts, metadata lookup and bounds. The bridge's
+[`http_resource_manifest`](../../../../bridge/tests/http_resource_manifest.rs)
+test validates the generated manifest and examples against the real typed
+registry. [Legacy tests](../../../../bridge/tests/http_resource_legacy.rs)
+cover the six untyped operations through the shared handler. The SPA coverage
 test scans actual sources without intersecting away unknown methods. It is a
 reviewed lexical inventory, not a whole-program JavaScript dataflow proof.
 Metadata exceptions identify audited literal uses with multiplicity rather than

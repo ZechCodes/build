@@ -1,9 +1,9 @@
 //! Explicit REST resource placement, with no HTTP framework or application logic.
 //!
-//! The runtime authenticates and binds the opening before calling [`operation`]
-//! to reserve body bytes. After bounded parsing it calls [`resolve`], then the
-//! shared `execution::Invocation::decode` and executor. A resolved route is not
-//! authenticated authority and must never be dispatched without that context.
+//! The runtime verifies the bearer before matching the resource. After binding
+//! the opening it reserves request and reply bytes, parses bounded JSON and
+//! resolves the matched route. Shared `execution::Invocation::decode` validates
+//! parameters before execution. Route placement alone grants no authority.
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 use serde_json::{Map, Value};

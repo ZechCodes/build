@@ -658,7 +658,8 @@ class ChatController {
   retainLocalRetry(submission, error, retry, status = "uncertain") {
     this.#repository.assertSubmissionActive(submission);
     this.#operations.set(submission.operationId, {
-      submission, status, error: error?.message || "Could not confirm delivery", retry, local: true,
+      submission, status, error: error?.message || "Could not confirm delivery", retry,
+      local: true, inlineRecovery: submission.cachedPost,
     });
     this.announce();
   }
@@ -879,7 +880,7 @@ class ChatController {
     const durableIds = new Set(this.#repository.writeOperationsFor(this.#identity).map((operation) => operation.operationId));
     return [...durable, ...[...this.#operations.values()]
       .filter((operation) => !durableIds.has(operation.submission.operationId))
-      .filter((operation) => !operation.local || !operation.submission.cachedPost)
+      .filter((operation) => !operation.inlineRecovery)
       .filter((operation) => ["uncertain", "rejected", "execution_error"].includes(operation.status))
       .map((operation) => ({
         operationId: operation.submission.operationId,

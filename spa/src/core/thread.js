@@ -20,6 +20,7 @@ import {
   mountComposerAttachments,
   sendControlHtml,
 } from "./composer.js";
+import { fieldTraits } from "./fieldTraits.js";
 import { mountSplitMenu } from "./splitButton.js";
 import { outcomeMarkHtml } from "./outcomeMark.js";
 import { providerLabel } from "./modelPicker.js";
@@ -776,7 +777,7 @@ function postEditorHtml(message) {
   return `<details class="thread-post-editor">
     <summary class="thread-post-action" data-thread-post-action="edit">Edit</summary>
     <form>
-      <textarea rows="3" aria-label="Edit message"${optionalText ? "" : " required"}>\n${esc(message.body || "")}</textarea>
+      <textarea rows="3" aria-label="Edit message" ${fieldTraits("prose")}${optionalText ? "" : " required"}>\n${esc(message.body || "")}</textarea>
       <div class="thread-post-editor-buttons">
         <button type="button" class="btn mini" data-thread-post-cancel>Cancel</button>
         <button type="submit" class="btn mini primary">Save</button>
@@ -957,8 +958,7 @@ function messageCardHtml(message, agentLabel, context) {
       ${attachmentsHtml(message.attachments, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
       ${linksHtml(message.links)}
       ${optionsHtml(message, live, offer, threadState)}
-      ${messageFooterHtml(message)}
-      ${isReaderMessage(message) ? localPostActionsHtml(message, threadState) : ""}
+      ${messageFooterHtml(message)}${isReaderMessage(message) ? localPostActionsHtml(message, threadState) : ""}
     `;
 }
 

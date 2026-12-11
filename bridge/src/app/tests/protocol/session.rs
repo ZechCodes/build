@@ -68,22 +68,37 @@ async fn sign_in_failure_when_claude_exits_before_result_reaches_the_conversatio
         "message": {"content": [{"type": "text", "text": "Failed to authenticate: sk-ant-fixture-only"}]},
     });
     let spec = HarnessSpec::new("sh").arg("-c").arg(format!(
-        "IFS= read -r turn\nprintf '%s\\n' '{INIT}' '{assistant}'\nprintf '%s\\n' 'provider stderr fixture' >&2\nexit 23"
+        "IFS= read -r turn || exit 24\nprintf '%s\\n' '{INIT}' '{assistant}'\nprintf '%s\\n' 'provider stderr fixture' >&2\nexit 23"
     ));
     run_on_a_headless_provider(&state, &repo, run_id, spec);
+    // An unnamed agent gets a naming turn from agent.start. Reserve the
+    // fixture's first stdin line for the turn sent below.
+    state
+        .lock()
+        .unwrap()
+        .set_agent_name(
+            run_id,
+            &crate::agent::derived_agent_id(run_id),
+            "Claude fixture",
+        )
+        .unwrap();
     let started = call(&handler, "agent.start", json!({"id": run_id}));
     assert_eq!(started["ok"], true, "{started}");
-    wait_for_agent_tab(&state, &key).await;
 
-    let swept_before_pump = {
-        // Keep the pump out until the sweep can observe the process exit.
+    let swept_before_pump = wait_for(Duration::from_secs(10), || {
         let mut app = state.lock().unwrap();
+        if app.delivery_queue.holds_owner(run_id) {
+            return None;
+        }
+        let session = &app.session_registry.test_tab(&key)?.session;
+        // Keep the pump out from the first turn through the sweep.
         assert_eq!(app.runs[run_id].run.state, RunState::Building);
-        let session = &app.session_registry.test_tab(&key).unwrap().session;
         session.send_turn(&Turn::new("start work")).unwrap();
         assert!(session.exited_within(Duration::from_secs(5)));
-        app.mark_idle_tasks(Duration::from_secs(300))
-    };
+        Some(app.mark_idle_tasks(Duration::from_secs(300)))
+    })
+    .await
+    .expect("agent.start settles and opens the Claude session");
     wait_for(Duration::from_secs(5), || {
         let app = state.lock().unwrap();
         (!app.session_registry.test_tab(&key)?.live).then_some(())

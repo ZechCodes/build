@@ -452,7 +452,7 @@ pub(in crate::app) fn deliver(
         let maintenance =
             turn.only_stall_maintenance(legacy_payload.as_ref().map(|legacy| &legacy.payload));
         if maintenance && tab.instance.is_some() {
-            s.begin_stall_nudge(owner, agent_id, tab.session.as_ref(), spawned);
+            s.begin_stall_nudge(owner, agent_id, &tab.session, spawned);
         }
         (
             Arc::clone(&tab.session),

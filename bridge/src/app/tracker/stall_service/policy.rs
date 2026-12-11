@@ -22,7 +22,7 @@ struct Branch {
     working: bool,
     pending: bool,
     has_stalled_descendant: bool,
-    has_user_held_child: bool,
+    has_user_waiting_child: bool,
     has_other_child: bool,
 }
 
@@ -131,7 +131,7 @@ impl Branch {
         (!self.working
             && !fact.blocked
             && fact.assignee != Some(Assignee::User)
-            && (!self.has_user_held_child || self.has_other_child)
+            && !self.waiting_only_on_user()
             && idle >= threshold
             && !self.acted_since_mark(fact))
         .then_some(idle)
@@ -146,13 +146,17 @@ impl Branch {
 
     fn include_child(&mut self, child: &Self, assignee: Option<&Assignee>, child_stalled: bool) {
         self.pending_children -= 1;
-        let user_held = assignee == Some(&Assignee::User);
-        self.has_user_held_child |= user_held;
-        self.has_other_child |= !user_held;
+        let waits_on_user = assignee == Some(&Assignee::User) || child.waiting_only_on_user();
+        self.has_user_waiting_child |= waits_on_user;
+        self.has_other_child |= !waits_on_user;
         self.working |= child.working;
         self.pending |= child.pending;
         self.latest_ms = self.latest_ms.max(child.latest_ms);
         self.has_stalled_descendant |= child_stalled || child.has_stalled_descendant;
+    }
+
+    fn waiting_only_on_user(&self) -> bool {
+        self.has_user_waiting_child && !self.has_other_child
     }
 }
 

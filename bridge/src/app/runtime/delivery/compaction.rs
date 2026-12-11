@@ -321,12 +321,7 @@ pub(in crate::app) fn send_compaction(
             return false;
         }
         if send.maintenance {
-            app.begin_stall_nudge(
-                &send.owner,
-                &send.agent_id,
-                send.session.as_ref(),
-                Spawned::Warm,
-            );
+            app.begin_stall_nudge(&send.owner, &send.agent_id, &send.session, Spawned::Warm);
         }
         app.compaction_about_to_send(send, &command)
     };

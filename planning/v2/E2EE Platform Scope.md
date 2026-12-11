@@ -150,13 +150,14 @@ That's the whole contract. Claude Code, Codex, and OpenCode all fit.
 On the project task board, Build marks an open In progress or In review task
 stalled when its task tree and the agents assigned to it have no activity
 for the project's threshold. The defaults are two hours in progress and one
-day in review. Tasks assigned to the user, parents with only user-held open
-children, and tasks held by unresolved prerequisites are excluded.
+day in review. User-held tasks, branches waiting entirely on user-held
+descendants, and tasks held by unresolved prerequisites are excluded.
 Build records the marker on the task, clears it when work resumes, and
 reports the deepest stalled tasks to the project coordinator. The
 coordinator’s work on a task is measured from its timeline and its open
-descendants. Bridge restart notices and stalled-task reports preserve the
-idle clock when they are delivered on their own.
+descendants. A stalled-task report or a restart notice for an idle agent
+preserves the idle clock. The resume roster also preserves the clock for
+interrupted maintenance and identifies resumed work as activity.
 
 A **task** is: a goal, a worktree + branch, a sequence of phase sessions, and a state.
 

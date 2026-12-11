@@ -3053,8 +3053,9 @@ Build's quiet timeline entries accompany marker transitions. Task activity
 clears existing markers on the affected task and its open ancestors within
 the task write. A work turn on an assigned worker also clears the marker.
 The coordinator's activity on a task comes from its timeline and its open
-descendants. User-held tasks and parents with only user-held open children
-stay outside the stall sweep.
+descendants. User-held tasks stay outside the stall sweep. When every open
+child is held by the user or is itself waiting only on user-held work, the
+parent stays outside the sweep too. An independent open branch remains eligible.
 The board, task lines and page headers read the marker from their existing
 caches. It has no effect on the task column or unread state.
 
@@ -3062,10 +3063,11 @@ Each project's coordinator gets one notice per sweep with the deepest
 newly stalled tasks, and a daily digest at the quiet-workspace digest time
 while tasks remain stalled. The delivery receipt and coordinator message
 land in one transaction. A notice wakes the coordinator even if it holds
-the stalled task. Turns devoted to stall reports or bridge restart notices
-preserve the recorded work clock across a restart, including any automatic
-compaction that prepares those notices. A delivery that also carries ordinary
-unread work counts as activity.
+the stalled task. The resume roster records whether an interrupted turn was
+maintenance. A restart notice for an idle agent or an interrupted maintenance
+turn preserves the work clock, including any automatic compaction that prepares
+the notice. A resumed ordinary work turn or delivery of ordinary unread work
+counts as activity.
 
 ### Task reviews
 

@@ -207,3 +207,39 @@ fn stalled_tasks_skip_a_parent_waiting_only_on_user_held_children() {
     assert_eq!(decision.changes[0].idle_secs, Some(10_800));
     assert_eq!(decision.deepest[0].0.id, "first");
 }
+
+#[test]
+fn stalled_tasks_propagate_user_only_waiting_through_open_descendants() {
+    let mut facts = vec![
+        task("epic", None),
+        task("builder-held", Some("epic")),
+        task("user-held", Some("builder-held")),
+    ];
+    facts[1].assignee = Some(Assignee::Agent {
+        agent_id: "builder".into(),
+    });
+    facts[2].assignee = Some(Assignee::User);
+    let agents = HashMap::new();
+    let decision = evaluate(&facts, &agents, 3 * HOUR);
+    assert!(decision.changes.is_empty());
+    assert!(decision.deepest.is_empty());
+
+    for fact in &mut facts[..2] {
+        fact.stalled = Some("1970-01-01T02:00:00Z".into());
+    }
+    let decision = evaluate(&facts, &agents, 3 * HOUR);
+    assert_eq!(decision.changes.len(), 2);
+    assert!(decision
+        .changes
+        .iter()
+        .all(|change| change.idle_secs.is_none()));
+    assert!(decision.deepest.is_empty());
+
+    facts.push(task("other work", Some("builder-held")));
+    let decision = evaluate(&facts, &agents, 3 * HOUR);
+    assert_eq!(decision.changes.len(), 1);
+    assert_eq!(decision.changes[0].task_id, "other work");
+    assert_eq!(decision.changes[0].idle_secs, Some(10_800));
+    assert_eq!(decision.deepest.len(), 1);
+    assert_eq!(decision.deepest[0].0.id, "other work");
+}

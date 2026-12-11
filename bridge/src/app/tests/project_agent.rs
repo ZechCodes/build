@@ -123,7 +123,7 @@ fn assert_stall_nudge_boundaries(ended_before: u64, ended_after: u64) {
     app.record_agent_status_snapshot(&owner, &agent, &status);
 
     app.session_registry
-        .remember_stall_nudge(&owner, &agent, Some(&status));
+        .remember_stall_nudge(&owner, &agent, None, Some(&status));
     status.status = AgentStatus::Working;
     status.turn_open = Some(true);
     status.working_since = Some("2026-12-11T13:00:00Z".into());
@@ -164,7 +164,7 @@ fn stall_activity_limits_from_a_report_do_not_queue_an_agent_retry() {
     let (owner, agent) = project_agent(&mut app, &project);
     let before = SessionStatusSnapshot::new(AgentStatus::Waiting);
     app.session_registry
-        .remember_stall_nudge(&owner, &agent, Some(&before));
+        .remember_stall_nudge(&owner, &agent, None, Some(&before));
     let limit = crate::harness::usage_limit::UsageLimited {
         said: "Usage limit".into(),
         resets_at: Some(time::OffsetDateTime::now_utc() + time::Duration::hours(1)),

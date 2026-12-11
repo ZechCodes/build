@@ -975,9 +975,7 @@ impl AppState {
         let maintenance = self
             .session_registry
             .stall_nudge_only(owner, agent_id, Some(snapshot));
-        if !maintenance {
-            self.session_registry.forget_stall_nudge(owner, agent_id);
-        }
+        let promoted = !maintenance && self.session_registry.forget_stall_nudge(owner, agent_id);
         self.record_agent_turn_boundary(
             owner,
             agent_id,
@@ -986,6 +984,9 @@ impl AppState {
             Some(&snapshot.changed_at),
             maintenance,
         );
+        if promoted {
+            self.publish_work_after_stall_maintenance(owner);
+        }
         let working = self.entity_agents_working(owner);
         self.board.attention_mut().observe_status(
             owner,

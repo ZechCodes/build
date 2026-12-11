@@ -6,6 +6,7 @@ use crate::harness::{AgentSession, AgentStatus, SessionStatusSnapshot};
 use crate::session_summary::message_millis;
 use crate::thread::{MessageRole, ThreadItem, ThreadMessage};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::app) struct StallAgentActivity {
@@ -126,15 +127,15 @@ impl AppState {
         &mut self,
         owner: &str,
         agent_id: &str,
-        session: &dyn AgentSession,
+        session: &Arc<dyn AgentSession>,
         spawned: crate::app::Spawned,
     ) {
-        let snapshot = status_snapshot(session);
+        let snapshot = status_snapshot(session.as_ref());
         let only_nudge = self
             .session_registry
             .stall_nudge_only(owner, agent_id, snapshot.as_ref());
         if spawned == crate::app::Spawned::Warm
-            && live_activity(session, snapshot.as_ref(), only_nudge).active
+            && live_activity(session.as_ref(), snapshot.as_ref(), only_nudge).active
         {
             return;
         }
@@ -153,8 +154,13 @@ impl AppState {
                 agent.last_turn_activity_ms = Some(prior_activity);
             });
         }
-        self.session_registry
-            .remember_stall_nudge(owner, agent_id, snapshot.as_ref());
+        self.session_registry.remember_stall_nudge(
+            owner,
+            agent_id,
+            Some(session),
+            snapshot.as_ref(),
+        );
+        self.publish_live_roster_for(owner);
     }
 
     /// A genuine input accepted during or after a maintenance wake makes the
@@ -167,7 +173,13 @@ impl AppState {
     ) {
         if self.session_registry.forget_stall_nudge(owner, agent_id) {
             self.record_agent_stall_activity_at(owner, agent_id, at);
+            self.publish_work_after_stall_maintenance(owner);
         }
+    }
+
+    pub(in crate::app) fn publish_work_after_stall_maintenance(&self, owner: &str) {
+        self.publish_live_roster_for(owner);
+        self.nudge_stall_sweep();
     }
 }
 

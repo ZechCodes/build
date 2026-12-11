@@ -445,6 +445,7 @@ fn a_stale_roster_line_is_skipped_and_the_rest_still_come_back() {
             thread_id: None,
             resume_session_id: None,
             was_working: true,
+            was_stall_maintenance: false,
         },
     );
 

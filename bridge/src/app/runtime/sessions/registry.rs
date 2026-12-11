@@ -65,6 +65,7 @@ pub(in crate::app) struct SessionRegistry {
 
 struct StallNudge {
     owner: String,
+    session: Option<Weak<dyn AgentSession>>,
     before: Option<StallNudgeBoundary>,
 }
 
@@ -306,18 +307,56 @@ impl SessionRegistry {
         &mut self,
         owner: &str,
         agent: &str,
+        session: Option<&Arc<dyn AgentSession>>,
         before: Option<&SessionStatusSnapshot>,
     ) {
         self.stall_nudges.insert(
             agent.to_owned(),
             StallNudge {
                 owner: owner.to_owned(),
+                session: session.map(Arc::downgrade),
                 before: before.map(|snapshot| StallNudgeBoundary {
                     ended_turns: snapshot.ended_turn_count,
                     last_worked_at: snapshot.last_worked_at.clone(),
                 }),
             },
         );
+    }
+
+    /// Resolve the origin against the registered process, its conversation
+    /// binding and its newest status. The status pump may not have observed
+    /// a real turn that followed the maintenance turn yet.
+    pub(in crate::app) fn stall_maintenance_for_resume(
+        &self,
+        owner: &str,
+        agent: &str,
+        conversation: &str,
+    ) -> bool {
+        let Some(notice) = self
+            .stall_nudges
+            .get(agent)
+            .filter(|notice| notice.owner == owner)
+        else {
+            return false;
+        };
+        let Some(session) = notice.session.as_ref().and_then(Weak::upgrade) else {
+            return false;
+        };
+        let current = self.tabs.values().any(|tab| {
+            tab.live
+                && Arc::ptr_eq(&tab.session, &session)
+                && tab.session_instance.as_ref().is_some_and(|instance| {
+                    instance.entity_id == owner
+                        && instance.agent_id == agent
+                        && instance.conversation_id == conversation
+                })
+        });
+        if !current {
+            return false;
+        }
+        let status = session.status_changed();
+        let snapshot = status.as_ref().map(|status| status.borrow());
+        notice.covers(snapshot.as_deref())
     }
 
     pub(in crate::app) fn stall_nudge_only(

@@ -252,7 +252,10 @@ impl AppState {
             Ok(serde_json::Value::Null)
         })?;
         let mut say = TurnText::reading_unread(addressed.model_choice.provider);
-        say.kind = Some(crate::agent_message::MessageKind::Restarted);
+        // Resuming actual interrupted work is itself work. An idle restart
+        // and the continuation of an automatic notice preserve the clock.
+        say.kind = (!entry.was_working || entry.was_stall_maintenance)
+            .then_some(crate::agent_message::MessageKind::Restarted);
         self.delivery_queue.enqueue(PendingAgentTurn {
             operation_id: None,
             root: addressed.root.clone(),
@@ -298,19 +301,27 @@ fn agents_to_resume_on(
         .filter(|agent| {
             agent.working_since.is_some() || agent.state == crate::agent::AgentLifecycle::Live
         })
-        .map(|agent| ResumingAgent {
-            entity_id: entity_id.to_string(),
-            agent_id: agent.id.clone(),
-            conversation_id: agent
-                .conversation_id
-                .clone()
-                .unwrap_or_else(|| agent.id.clone()),
-            thread_id: state
-                .agent_conversation(entity_id, Some(&agent.id))
-                .ok()
-                .map(|thread| thread.id.clone()),
-            resume_session_id: agent.resume_session_id.clone(),
-            was_working: agent.working_since.is_some(),
+        .map(|agent| {
+            let conversation_id = agent.conversation_id();
+            let was_working = agent.working_since.is_some();
+            let was_stall_maintenance = was_working
+                && state.session_registry.stall_maintenance_for_resume(
+                    entity_id,
+                    &agent.id,
+                    conversation_id,
+                );
+            ResumingAgent {
+                entity_id: entity_id.to_string(),
+                agent_id: agent.id.clone(),
+                conversation_id: conversation_id.to_owned(),
+                thread_id: state
+                    .agent_conversation(entity_id, Some(&agent.id))
+                    .ok()
+                    .map(|thread| thread.id.clone()),
+                resume_session_id: agent.resume_session_id.clone(),
+                was_working,
+                was_stall_maintenance,
+            }
         })
         .collect()
 }

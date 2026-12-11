@@ -2975,6 +2975,9 @@ mod tests {
         let client = reqwest::Client::builder()
             .no_proxy()
             .http1_only()
+            // Use a fresh connection for each control request. The socket
+            // checks between requests can race the listener's idle header timer.
+            .pool_max_idle_per_host(0)
             .add_root_certificate(reqwest::Certificate::from_pem(cert.pem().as_bytes()).unwrap())
             .build()
             .unwrap();

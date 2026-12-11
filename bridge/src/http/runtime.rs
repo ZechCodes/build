@@ -285,7 +285,8 @@ impl HttpRuntime {
             )
             .route(
                 "/v1/subscriptions/{subscription_id}/events",
-                get(subscriptions::events),
+                get(subscriptions::events)
+                    .head(|| async { (StatusCode::METHOD_NOT_ALLOWED, [(ALLOW, "GET")]) }),
             );
         let router = if self.state.terminal_tickets.is_some() {
             router

@@ -203,6 +203,38 @@ async fn subscription_creation_refuses_other_kinds_and_foreign_openings() {
 }
 
 #[tokio::test]
+async fn head_cannot_consume_a_one_use_subscription_handle() {
+    let app = router_with(pushing_execution(), verifier(authority()));
+    let opening = opened(&app).await;
+    let session_id = opening["session_id"].as_str().unwrap();
+    let subscription = subscription(&app, session_id).await;
+    let head = app
+        .clone()
+        .oneshot(lifecycle(
+            "HEAD",
+            &format!("/v1/subscriptions/{subscription}/events"),
+            session_id,
+            None,
+        ))
+        .await
+        .unwrap();
+    let get = events(&app, session_id, &subscription).await;
+
+    assert_eq!(
+        (head.status(), get.status()),
+        (StatusCode::METHOD_NOT_ALLOWED, StatusCode::OK)
+    );
+    assert_eq!(head.headers()[ALLOW], "GET");
+    let body = axum::body::to_bytes(head.into_body(), 1).await.unwrap();
+    assert!(body.is_empty());
+
+    let mut frames: Frames = Box::pin(get.into_body().into_data_stream());
+    let (name, hello) = next_event(&mut frames).await;
+    assert_eq!(name, "hello");
+    assert_eq!(hello["subscription_id"], subscription);
+}
+
+#[tokio::test]
 async fn event_stream_starts_with_hello_and_carries_application_pushes() {
     let app = router_with(pushing_execution(), verifier(authority()));
     let opening = opened(&app).await;
@@ -266,9 +298,16 @@ async fn event_stream_refuses_a_resume_cursor_and_a_second_get() {
     let error: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(error["error_code"], "cursor_unsupported");
 
-    let _live = stream(&app, &session_id, &subscription).await;
+    let mut live = stream(&app, &session_id, &subscription).await;
+    assert_eq!(next_event(&mut live).await.0, "hello");
     let second = events(&app, &session_id, &subscription).await;
     assert_eq!(second.status(), StatusCode::CONFLICT);
+
+    let (status, reply) = greeting_request(&app, &session_id, Some(&subscription)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let (name, pushed) = next_event(&mut live).await;
+    assert_eq!(name, "event");
+    assert_eq!(pushed["type"], "probe.pushed");
 }
 
 #[tokio::test]

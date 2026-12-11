@@ -39,8 +39,10 @@ and [the adapter handoff](../../../docs/shared-execution-api.md).
 - The listener checks the request authority against the configured endpoint,
   the Origin header against its allowlist when present, and requested
   preflight methods and headers. Forwarded headers carry no authority.
-  CORS controls browser access. Protected routes also require a device
-  bearer. [Listener policy](../../../bridge/src/http/policy.rs)
+  CORS controls browser access. Rejected preflight can return
+  `403 preflight_forbidden`. A disallowed Origin returns
+  `403 origin_forbidden`. Protected routes also require a device bearer.
+  [Listener policy](../../../bridge/src/http/policy.rs)
 - Shutdown fences local openings and their outputs before socket teardown,
   with a 5 s listener teardown budget. The supervisor attempts hosted
   deactivation on an ordinary stop. An exact managed-restart invocation
@@ -81,7 +83,7 @@ Add by URL follows three steps.
    `{proof}` and `Cache-Control: no-store`. The bridge signs its own origin,
    endpoint epoch, identity, issuer and the challenge. The HTTP route caps
    the request at 4 KiB with a 5 s deadline. It allows 10 requests per
-   socket peer and 60 per device per 60 s. A repeated challenge ID is
+   peer IP and 60 per device per 60 s. A repeated challenge ID is
    refused for 65 s, subject to the bounded replay table.
    [Discovery route](../../../bridge/src/http/runtime/discovery.rs)
    · [limiter](../../../bridge/src/http/discovery_limits.rs)
@@ -127,8 +129,9 @@ the remaining freshness window to be observed locally.
 
 PATCH forces fresh hosted verification. The bearer needs `bridge:read`.
 Its issuer, account, device, family, origin, endpoint epoch and authorization
-epoch must match the existing Opening. The live stream follows that Opening's renewed lifecycle. A failed renewal
-does not extend it, and an expired Opening cannot revive. PATCH can return
+epoch must match the existing Opening. The live stream follows the renewed
+lifecycle. A failed renewal leaves authority unchanged or observes
+revocation, and an expired Opening cannot revive. PATCH can return
 `401 invalid_credential` for an invalid bearer or retained ended Opening and
 `404 not_found` when the record is absent, reaped or belongs to another
 binding. [Mount and Opening](../../../bridge/src/http/runtime.rs)
@@ -155,13 +158,20 @@ domain errors and write metadata. Journal admission and outcome recovery
 use the existing write resources and push frames. There is no separate HTTP
 `202` receipt protocol.
 
-Transport refusals have `error`, `error_code` and `retryable`, with a
-generated `request_id` on the discovery handler's and listener policy refusals. Examples include
-`400 cursor_unsupported`, `401 invalid_credential`, `403 forbidden_scope`,
-`404 not_found`, `405 method_not_allowed` (with `Allow` for the resource
-matcher), `408 timeout`, `409 stream_replaced`, `413 request_too_large`,
-`426 unsupported_version`, `429 overloaded` and `503 unavailable`.
+Application refusals use JSON fields `error`, `error_code` and
+`retryable`. Discovery handler and request policy refusals also carry
+a generated `request_id`. The authenticated resource matcher returns
+`405 method_not_allowed` with JSON and `Allow`. An unsupported method
+that reaches Axum's matched lifecycle method router gets an empty
+`405` with `Allow`. The terminal upgrade handler validates its method
+itself and refuses a non-GET handshake with `400 invalid_request`
+after the request passes policy and Origin checks. The HTTP/1.1 parser
+can return an empty `431` before routing. If the request reaches the
+policy's header byte check and fails it, the response carries JSON
+`431 headers_too_large`.
 [Resource and refusal handlers](../../../bridge/src/http/runtime.rs)
+· [listener](../../../bridge/src/http/listener.rs)
+· [request policy](../../../bridge/src/http/policy.rs)
 
 `GET /v1/settings` and `PATCH /v1/settings` address device settings. The optional
 `POST /v1/tasks/{task_id}/secret-detail-queries` returns bounded task detail
@@ -214,9 +224,9 @@ use the existing REST resources and have eight ordinary slots plus the reserved
   per family and per Opening. The default is 1 MiB in and 8 MiB out, with
   per-resource request overrides in the manifest. The wire allowances
   exclude parsing and domain allocations. The listener has a 128-socket
-  cap, a 16 KiB header limit and a 5 s header timeout; authorized body reads
-  have a 10 s idle timeout. There are up to 16 Openings per family and
-  1,024 total. [Limits](../../../bridge/src/http/limits.rs)
+  cap, a 16 KiB header limit, a 64-header parser limit and a 5 s header
+  timeout. Authorized body reads have a 10 s idle timeout. The runtime
+  allows up to 16 Openings per family and 1,024 total. [Limits](../../../bridge/src/http/limits.rs)
   · [route bounds](../../../bridge/src/http/routes/README.md#bounds)
 - **Measured in #977:** four RTC carriers and 32 SSE streams across four
   families, with 32 RTC calls and 32 REST calls completing under overlapping

@@ -20,17 +20,28 @@ servers:
 security:
   - deviceBearer: []
 x-build-listener-policy:
-  source: ../../../bridge/src/http/policy.rs
+  source:
+    - ../../../bridge/src/http/listener.rs
+    - ../../../bridge/src/http/policy.rs
   description: >-
-    Applies before route handling. The authority must match the HTTPS origin
-    and a supplied Origin must be allowlisted. The listener handles browser
-    CORS preflight separately and adds Cache-Control no-store,
-    Referrer-Policy no-referrer and X-Content-Type-Options nosniff.
+    The HTTP/1.1 parser can return an empty 431 before the router. The
+    request policy then checks header size, the configured HTTPS authority
+    and supplied Origin. Browser CORS preflight is handled before endpoint
+    dispatch. Responses through the policy layer carry Cache-Control
+    no-store, Referrer-Policy no-referrer and X-Content-Type-Options nosniff.
   refusals:
     '403': origin_forbidden or preflight_forbidden
     '415': content_encoding_unsupported
     '421': authority_mismatch
-    '431': headers_too_large
+    '431': Empty parser refusal or JSON headers_too_large from the request policy.
+x-build-method-routing:
+  source: ../../../bridge/src/http/runtime.rs
+  description: >-
+    Unsupported methods reaching a matched lifecycle route's Axum method
+    router return 405 with Allow and an empty body. The terminal upgrade
+    route handles methods itself and returns 400 for a non-GET handshake
+    that passes policy and Origin checks. The authenticated application
+    resource matcher returns its own 405 JSON method_not_allowed with Allow.
 x-build-limits:
   source:
     - ../../../bridge/src/http/limits.rs
@@ -38,6 +49,7 @@ x-build-limits:
     - ../../../bridge/src/http/listener.rs
     - ../../../bridge/src/http/sse.rs
   headerBytes: 16384
+  parserHeaderCount: 64
   headerReadSeconds: 5
   sockets: 128
   lifecycleRequestBytes: 65536
@@ -65,7 +77,7 @@ paths:
         credentials. The bridge signs its configured origin and approving
         issuer with its paired device key. Submit the compact JWS to the
         hosted verifier to complete account-bound discovery. The bridge
-        allows 4 KiB and 5 s per request, 10 requests per socket source and
+        allows 4 KiB and 5 s per request, 10 requests per peer IP and
         60 per device in a 60 s window, and tracks up to 128 spent challenge
         IDs for 65 s.
       requestBody:
@@ -107,6 +119,8 @@ paths:
                       with a 30 s lifetime and the fixed hosted verifier audience.
         '400':
           $ref: '#/components/responses/InvalidRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '408':
           $ref: '#/components/responses/RequestTimeout'
         '409':
@@ -117,12 +131,16 @@ paths:
                 $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
         '429':
           $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
         '503':
           $ref: '#/components/responses/Unavailable'
-        default:
-          $ref: '#/components/responses/ListenerRefusal'
   /v1/sessions:
     post:
       operationId: createClientSession
@@ -160,6 +178,10 @@ paths:
           $ref: '#/components/responses/RequestTimeout'
         '413':
           $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
         '426':
           description: unsupported_version
           content:
@@ -168,12 +190,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '429':
           $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
         '500':
           $ref: '#/components/responses/InvalidConfiguration'
         '503':
           $ref: '#/components/responses/Unavailable'
-        default:
-          $ref: '#/components/responses/ListenerRefusal'
   /v1/sessions/{session_id}:
     parameters:
       - $ref: '#/components/parameters/SessionPath'
@@ -184,9 +206,9 @@ paths:
         Send the current device bearer and no body. Forces hosted
         revalidation and requires the same issuer, account, device, family,
         origin, endpoint epoch and authorization epoch. The bearer must have
-        bridge:read. An accepted renewal keeps the Opening identity and allows its live SSE stream to
-        continue under the lifecycle deadline in force. In-flight resource
-        requests keep their exact request authority. A failed renewal does
+        bridge:read. An accepted renewal keeps the Opening identity and its
+        live SSE stream follows the lifecycle deadline in force. In-flight
+        resource requests keep their exact authority. A failed renewal does
         not extend authority. Verified revocation can end the stream, and
         an ended lifecycle cannot be revived.
       responses:
@@ -202,14 +224,18 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/OpeningNotFound'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
         '429':
           $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
         '500':
           $ref: '#/components/responses/InvalidConfiguration'
         '503':
           $ref: '#/components/responses/Unavailable'
-        default:
-          $ref: '#/components/responses/ListenerRefusal'
     delete:
       operationId: closeClientSession
       description: >-
@@ -224,14 +250,18 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/OpeningNotFound'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
         '429':
           $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
         '500':
           $ref: '#/components/responses/InvalidConfiguration'
         '503':
           $ref: '#/components/responses/Unavailable'
-        default:
-          $ref: '#/components/responses/ListenerRefusal'
   /v1/subscriptions:
     post:
       operationId: createApplicationSubscription
@@ -275,14 +305,18 @@ paths:
           $ref: '#/components/responses/StreamReplaced'
         '413':
           $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
         '429':
           $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
         '500':
           $ref: '#/components/responses/InvalidConfiguration'
         '503':
           $ref: '#/components/responses/Unavailable'
-        default:
-          $ref: '#/components/responses/ListenerRefusal'
   /v1/subscriptions/{subscription_id}/events:
     parameters:
       - $ref: '#/components/parameters/SubscriptionPath'
@@ -343,8 +377,14 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/StreamReplaced'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
         '429':
           $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
         '500':
           description: internal or invalid_configuration
           content:
@@ -353,8 +393,6 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           $ref: '#/components/responses/Unavailable'
-        default:
-          $ref: '#/components/responses/ListenerRefusal'
   /v1/subscriptions/{subscription_id}:
     parameters:
       - $ref: '#/components/parameters/SubscriptionPath'
@@ -371,14 +409,18 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/StreamReplaced'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
         '429':
           $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
         '500':
           $ref: '#/components/responses/InvalidConfiguration'
         '503':
           $ref: '#/components/responses/Unavailable'
-        default:
-          $ref: '#/components/responses/ListenerRefusal'
   /v1/terminal-tickets:
     post:
       operationId: createTerminalTicket
@@ -445,14 +487,18 @@ paths:
                 $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
         '429':
           $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
         '500':
           $ref: '#/components/responses/InvalidConfiguration'
         '503':
           $ref: '#/components/responses/Unavailable'
-        default:
-          $ref: '#/components/responses/ListenerRefusal'
   /v1/terminal:
     get:
       operationId: upgradeTerminal
@@ -487,12 +533,16 @@ paths:
           $ref: '#/components/responses/InvalidCredential'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/ContentEncodingUnsupported'
+        '421':
+          $ref: '#/components/responses/AuthorityMismatch'
         '429':
           $ref: '#/components/responses/Overloaded'
+        '431':
+          $ref: '#/components/responses/HeaderLimit'
         '503':
           $ref: '#/components/responses/Unavailable'
-        default:
-          $ref: '#/components/responses/ListenerRefusal'
 components:
   securitySchemes:
     deviceBearer:
@@ -544,15 +594,25 @@ components:
         type: string
         format: uri
   responses:
-    ListenerRefusal:
-      description: >-
-        Listener policy refusal, including 403 origin_forbidden,
-        415 content_encoding_unsupported, 421 authority_mismatch or
-        431 headers_too_large.
+    ContentEncodingUnsupported:
+      description: content_encoding_unsupported
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    AuthorityMismatch:
+      description: authority_mismatch
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    HeaderLimit:
+      description: >-
+        The HTTP/1.1 parser can emit an empty response when its buffer or
+        header-count limit is exceeded. A decoded request refused by the
+        policy's header byte check carries JSON headers_too_large.
+      x-build-policy-body-schema:
+        $ref: '#/components/schemas/Error'
     InvalidRequest:
       description: invalid_request
       content:
@@ -566,7 +626,9 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Forbidden:
-      description: forbidden_scope or origin_forbidden
+      description: >-
+        forbidden_scope or origin_forbidden. The policy returns
+        preflight_forbidden for rejected CORS preflight.
       content:
         application/json:
           schema:

@@ -1016,7 +1016,8 @@ requires the same Origin that minted the ticket. The client offers
 `build.term.v1` and `ticket.<token>` as subprotocols. The server selects only
 `build.term.v1`. The ticket authenticates the upgrade. On personal HTTPS,
 TLS protects the connection to the configured TLS endpoint. On hosted HTTPS,
-Cloudflare terminates TLS and can read the upgrade ticket and terminal traffic. The browser uses a different hostname from the hosted app even when
+Cloudflare terminates TLS and can read the upgrade ticket and terminal
+traffic. The browser uses a different hostname from the hosted app even when
 the ports differ, keeping the app cookie out of the handshake. The hosted CSP
 allows exact HTTPS and WSS authorities for eligible endpoints and the live
 initiating discovery candidate. See the

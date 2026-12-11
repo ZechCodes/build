@@ -1,7 +1,8 @@
 # Account HTTP security checklist — #910
 
-**Score: 100/100** across the ten account HTTP controls below. Each control
-is worth ten points. #922 and #923 corrected the allocation and logout
+**Author design score: 100/100** across the ten account HTTP controls
+below. Each control is worth ten points. Independent #921 acceptance and
+release remain held. #922 and #923 corrected the allocation and logout
 findings in #921. The original #910 account-authority evidence and later
 mounted integration evidence are linked below.
 
@@ -17,16 +18,16 @@ secret storage.
 
 | Check | Witness | Status |
 | --- | --- | --- |
-| Exact HTTPS origin, paired issuer and key provenance | Rust `origins_are_https_and_canonical_without_url_aliases`, `unapproved_and_other_issuer_cannot_sign`, `stored_unpadded_transport_identity_keys_can_sign_standard_jws`; Python origin/key vectors. [Bridge proof tests](../../../bridge/src/http/discovery/tests.rs), [issuer proof tests](../../../skriftapp/buildapp/test_bridge_http_proofs.py) | 10/10 |
+| Exact HTTPS origin, paired issuer and key provenance | Rust `origins_are_https_and_canonical_without_url_aliases`, `unapproved_and_other_issuer_cannot_sign`, `stored_unpadded_transport_identity_keys_can_sign_standard_jws`. Issuer tests cover canonicalization, rejected aliases, IDNA and empty ports. [Bridge proof tests](../../../bridge/src/http/discovery/tests.rs), [issuer origin vectors](../../../skriftapp/buildapp/test_bridge_http_auth.py#L282) | 10/10 |
 | Standard JWS algorithm, explicit purpose, pinned paired key, audience and time | `test_rust_signed_standard_eddsa_vectors_verify`, `test_signed_wrong_claims_refused`, `test_remote_keys_critical_headers_and_type_substitution_refused`. [Issuer proof tests](../../../skriftapp/buildapp/test_bridge_http_proofs.py) | 10/10 |
-| Registration authority, predecessor epoch, owner/alpha state and paired-key fingerprint | `test_routes_discover_renew_revoke_and_never_accept_client_authority`, signed allocation capacity/replay/rollback cases, PostgreSQL allocation races, endpoint CAS and paired-key change cases. [Controller](../../../skriftapp/buildapp/test_bridge_http_controller.py), [PostgreSQL](../../../skriftapp/buildapp/test_bridge_http_postgres.py), [issuer authorization](../../../skriftapp/buildapp/test_bridge_http_auth.py) | 10/10 |
-| Account/client/origin-bound discovery; one-use challenge and replay guards | `test_forwarded_proof_cross_account_and_replays_are_refused`, `test_competing_connections_cannot_mint_two_families`, `test_replay_budget_refuses_instead_of_evicting_live_guards`. [Issuer authorization](../../../skriftapp/buildapp/test_bridge_http_auth.py), [mounted discovery](../../../bridge/src/http/runtime/tests/discovery.rs) | 10/10 |
+| Registration authority, predecessor epoch, owner/alpha state and paired-key fingerprint | `test_discovery_routes_require_membership_and_json_and_bound_body` refuses a forged account field. Signed allocation tests cover replay, capacity and rollback. `test_registration_confirmation_is_identical_and_cannot_overwrite_disable` and `test_changed_paired_identity_key_invalidates_old_endpoint` cover predecessor epochs and paired-key changes. [Controller](../../../skriftapp/buildapp/test_bridge_http_controller.py#L171), [allocation](../../../skriftapp/buildapp/test_bridge_http_allocation.py), [PostgreSQL](../../../skriftapp/buildapp/test_bridge_http_postgres.py), [issuer authorization](../../../skriftapp/buildapp/test_bridge_http_auth.py) | 10/10 |
+| Account/client/origin-bound discovery; one-use challenge and replay guards | `test_forwarded_proof_cross_account_and_replays_are_refused`, `test_discovery_completion_refuses_a_different_live_browser_binding`, `test_replay_budget_refuses_instead_of_evicting_live_guards`. `test_competing_connections_cannot_mint_two_families` checks a concurrent challenge spend. [Issuer authorization](../../../skriftapp/buildapp/test_bridge_http_auth.py), [concurrent completion](../../../skriftapp/buildapp/test_bridge_http_races.py), [mounted discovery](../../../bridge/src/http/runtime/tests/discovery.rs) | 10/10 |
 | Target-device and scope-bound grants; stable operation owner | `test_other_owned_device_cannot_introspect_target_token`, Rust `every_target_binding_and_unknown_scope_is_rejected`, `rotation_preserves_principal_and_binding_but_closing_never_revives`. [Issuer authorization](../../../skriftapp/buildapp/test_bridge_http_auth.py), [bridge verifier](../../../bridge/src/http/auth/tests.rs), [mounted TLS renewal](../../../bridge/src/http/runtime/tests/subscriptions/verified_renewal.rs) | 10/10 |
-| Revocation, logout and account suspension | `test_logout_endpoint_change_and_membership_revoke_invalidate_tokens`, `test_logged_out_binding_cannot_start_fresh_discovery`, real earliest-cookie regression, #923 new/existing passkey transaction and pre-cookie failure tests, account suspension tests. [Issuer authorization](../../../skriftapp/buildapp/test_bridge_http_auth.py), [login session](../../../skriftapp/buildapp/test_bridge_http_login_session.py) | 10/10 |
+| Revocation, logout and account suspension | `test_browser_logout_invalidates_issued_token_and_family` and `test_logged_out_binding_cannot_start_fresh_discovery` cover logout. Both `test_issued_token_and_family_refused_after_authority_change` cases prove a still-unexpired token becomes unusable for introspection and its family cannot renew after account suspension or membership revoke. [Issuer authorization](../../../skriftapp/buildapp/test_bridge_http_auth.py), [login session](../../../skriftapp/buildapp/test_bridge_http_login_session.py) | 10/10 |
 | Exact desktop parent issuance and hard expiry caps | `test_two_same_account_desktop_issuances_isolate_logout_and_rotation`, `test_desktop_near_expiry_parent_has_no_authorization_grace`, `test_desktop_parent_expiry_and_revocation_cap_the_family`; Rust delayed-expiry/freshness tests. [Issuer authorization](../../../skriftapp/buildapp/test_bridge_http_auth.py), [bridge verifier](../../../bridge/src/http/auth/tests.rs) | 10/10 |
 | No credential redirects; bounded network/cache/queue and irreversible closure | Rust redirect-trap, response-size, eight-network-call, cancelled-caller queue, local-disable-after-cache-eviction and delayed-mint tests; cache inspection retains only digests. [Bridge verifier](../../../bridge/src/http/auth/tests.rs), [stream bounds](../../../bridge/src/http/runtime/tests/subscriptions/stream_bounds.rs) | 10/10 |
 | Private bounded per-account document policy with one enforced CSP | `test_real_skrift_assembly_has_one_account_csp_keeps_nonce_and_nonapp_defaults`, desktop verified-token policy and stale/reassigned origin tests in `test_bridge_http_policy.py`. [Issuer document policy](../../../skriftapp/buildapp/test_bridge_http_policy.py) | 10/10 |
-| Schema constraints and isolated migration; review/scan evidence | Executed upgrade/downgrade over legacy schema in `test_bridge_http_migration.py`; Ruff complexity cap, Rust clippy/fmt, Semgrep and immutable task commits. [Migration tests](../../../skriftapp/buildapp/test_bridge_http_migration.py) | 10/10 |
+| Schema constraints and isolated migration | `test_migration_adds_constraints_indexes_and_preserves_legacy_approval` executes upgrade and downgrade over legacy schema and checks data, constraints and indexes. [Migration test](../../../skriftapp/buildapp/test_bridge_http_migration.py) | 10/10 |
 
 The issuer verifies discovery proof without fetching the submitted URL. Account
 cookies and OAuth stay at the configured issuer. Direct discovery signs
@@ -41,7 +42,9 @@ verification. [Mounted discovery](../../../bridge/src/http/runtime/tests/discove
 
 ## Mounted integration evidence
 
-**Hosted and personal ingress.** Each device has one current HTTP endpoint.
+### Hosted and personal ingress
+
+Each device has one current HTTP endpoint.
 A configured personal origin takes precedence. The issuer requires a matching
 current assignment and validates its generation for hosted registrations.
 Changing to personal or losing the hosted assignment fences the obsolete
@@ -51,7 +54,9 @@ covered by the secret wire contract. [Hosted claim and withdrawal tests](../../.
 [personal origin precedence](../../../bridge/src/http/settings.rs),
 [secret wire](../../../docs/secret-wire.md)
 
-**Renewal and revocation.** Opening PATCH revalidates the exact binding. A successful
+### Renewal and revocation
+
+Opening PATCH revalidates the exact binding. A successful
 renewal preserves the opening and live SSE stream. Verified revocation of
 the token backing the opening ends that authority. On an issuer outage,
 the last verified deadline remains in force.
@@ -64,21 +69,25 @@ and stalled output checks measure local authority invalidation. [Mounted TLS ren
 [local revocation tests](../../../bridge/src/http/runtime/tests/subscriptions/cross_transport/),
 [issuer authorization](../../../skriftapp/buildapp/test_bridge_http_auth.py)
 
-**Bounded output and client refusals.** The SSE pool is 32 MiB with up to eight
-streams per family. Each stream queues at most 1 MiB and 128 events. A stalled socket write
-cuts after 10 s and healthy heartbeats run every 15 s. The in-process #977
-run held four WebRTC carriers and 32 SSE streams, completed 32 calls on each
-transport, and joined all stream tasks within the 5 s drain bound. Its browser
-and desktop checks observed 401 after revocation and 429 on a ninth family
-stream. Current tests use the production 288 MiB RPC pool independently of
-the SSE pool. [Adapter limits](../../../bridge/src/http/limits.rs),
+### Bounded output and client refusals
+
+The SSE pool is 32 MiB with up to eight
+streams per family. Each stream queues at most 1 MiB and 128 events. A stalled
+socket write cuts after 10 s and healthy heartbeats run every 15 s. The
+in-process #977 run held four WebRTC carriers and 32 SSE streams, completed
+32 calls on each transport, and joined all stream tasks within the 5 s drain
+bound. A separate browser and desktop qualification run observed 401 after
+revocation and 429 on a ninth family stream. Current tests use the production
+288 MiB RPC pool independently of the SSE pool. [Adapter limits](../../../bridge/src/http/limits.rs),
 [SSE queue](../../../bridge/src/http/sse.rs),
 [SSE stream](../../../bridge/src/http/sse_stream.rs),
 [listener](../../../bridge/src/http/listener.rs),
 [cross-transport tests](../../../bridge/src/http/runtime/tests/subscriptions/cross_transport/),
 [#977 qualification](../../../scripts/bridge-http-qualification/CROSS_TRANSPORT.md)
 
-**Task secrets and settings.** The explicit resource catalogue and shared
+### Task secrets and settings
+
+The explicit resource catalogue and shared
 execution still govern access. The task-secret detail POST keeps attachment
 metadata behind the typed authorization path. Secret inventory and edit
 resources require the advertised feature and current authority. Receipt

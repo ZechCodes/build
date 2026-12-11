@@ -89,9 +89,11 @@ SSE hellos followed by a ninth-stream 429, and the consumer's plain error.
 This does not qualify Electron window ownership or sandbox policy. Existing
 unit tests cover those boundaries.
 
-Functional discovery, browser and desktop groups each get a fresh owned runtime
-process, preserving the disposable issuer/database but avoiding carryover of
-the public signing limit (10 requests per source per 60 s). The production rate
-limit is unchanged. `--client-group discovery|browser|desktop` isolates one
-group while debugging. Simultaneous transport load is proved separately by the
-Rust probes; no client-functional claim depends on resetting a quota mid-case.
+In the recorded #977 run, discovery, browser and desktop groups each used a
+fresh runtime process and the same disposable issuer/database. This avoided
+carryover of the then-current limit of 10 proof requests per source per
+60 s. See [HTTP ingress admission](../../ARCHITECTURE.md#http-ingress-admission)
+for the current request and signing limits. `--client-group discovery|browser|desktop`
+isolates one group while debugging. The Rust probes cover simultaneous
+transport load. No client-functional claim depends on resetting a quota
+mid-case.

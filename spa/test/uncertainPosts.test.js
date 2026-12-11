@@ -15,6 +15,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { createChatRepository } from "../src/core/chatRepository.js";
+import { postSubmission } from "../src/core/threadSend.js";
 
 const address = (over = {}) => ({
   entityId: "run-1",
@@ -56,6 +57,37 @@ const statusReceipt = (params, status = "queued") => ({
  *  (bridge/src/api/mod.rs). */
 const unknownOperation = (operationId) =>
   Object.assign(new Error(`unknown operation_id: ${operationId}`), { code: "not_found", error_code: "not_found" });
+
+it("recovers a lost post before the next send on the same opening", async () => {
+  let rejectFirst;
+  const firstReply = new Promise((_, reject) => { rejectFirst = reject; });
+  const posts = [];
+  const call = vi.fn(async (method, params) => {
+    if (method === "thread.operation") throw unknownOperation(params.operation_id);
+    posts.push(params);
+    if (posts.length === 1) return firstReply;
+    return postReceipt(params, "delivered");
+  });
+  const repository = createChatRepository({ call });
+  repository.configureCapabilities({ ...OPERATIONS, capabilities: [...OPERATIONS.capabilities, "messages.context"] });
+  const controller = repository.controller(address());
+  const viewing_context = { version: 1, items: [{ kind: "task", task_id: "task-1", number: 1182, title: "Earlier task" }] };
+  const first = controller.captureSubmission({ body: "first", interrupt: true, viewing_context });
+  const settled = vi.fn();
+  const sendingFirst = postSubmission(controller, first, settled);
+  await vi.waitFor(() => expect(posts).toHaveLength(1));
+
+  const second = controller.captureSubmission({ body: "second" });
+  const sendingSecond = postSubmission(controller, second, settled);
+  rejectFirst(Object.assign(new Error("thread.post timed out"), { timedOut: true, uncertain: true }));
+  await Promise.all([sendingFirst, sendingSecond]);
+
+  expect(posts.map(({ body }) => body)).toEqual(["first", "first", "second"]);
+  expect(posts[0]).toMatchObject({ viewing_context });
+  expect(posts[1]).toEqual(posts[0]);
+  expect(settled.mock.calls.map(([receipt]) => receipt.operation_id)).toEqual([first.operationId, second.operationId]);
+  repository.dispose();
+});
 
 /** A repository with a post already stranded uncertain: the send went out on a
  *  wire that then stopped carrying, exactly as the maintainer's did. */

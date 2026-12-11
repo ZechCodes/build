@@ -249,7 +249,10 @@ async fn issue_response(state: &HttpState, request: Request<Body>) -> HttpResult
     let origin = policy::terminal_origin(&request)?;
     let bearer = bearer(request.headers()).ok_or_else(invalid)?;
     let session_id = resource_session_id(request.headers())?;
-    let authority = state.verifier.verify(bearer).await.map_err(auth_refusal)?;
+    let authority = state
+        .verify_bearer(bearer, request.extensions())
+        .await
+        .map_err(auth_refusal)?;
     authority.ensure_terminal_scope().map_err(auth_refusal)?;
     if !origin.matches_bridge(&authority.identity.origin) {
         return Err(policy::authority_mismatch().into());

@@ -336,3 +336,75 @@ async fn hosted_session_persists_fatal_quarantine_before_withdrawal() {
     issuer.next(false).await.acknowledge();
     session.join().await;
 }
+
+#[tokio::test]
+async fn hosted_source_budget_keeps_another_tunnel_client_admissible() {
+    use reqwest::StatusCode;
+    use wiremock::matchers::{body_partial_json, method};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let issuer = MockServer::start().await;
+    let valid = "valid-client-fixture";
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"token": valid})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "active": true, "issuer": "https://getbuild.ing", "account_id": "account-a",
+            "device_id": "device-a", "origin": "https://bridge.example",
+            "endpoint_epoch": "epoch-a", "authorization_epoch": 1, "family_id": "family-a",
+            "token_id": "test-token-id", "scope": "bridge:read", "exp": unix_now().unwrap() + 300,
+        })))
+        .mount(&issuer)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"token": "unknown-fixture"})))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&issuer)
+        .await;
+
+    let (tls, ca) = connector::origin_tls("localhost").unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let base = format!(
+        "https://localhost:{}",
+        listener.local_addr().unwrap().port()
+    );
+    let policy = HttpPolicy::new(&base, &["https://app.example".into()]).unwrap();
+    let execution = crate::execution::ExecutionService::new(
+        FrameHandler::new(FrameClock::new(), |_, _, _| json!({})).with_greeting_reads(|epoch| {
+            json!({
+                "api_version": crate::api::API_VERSION,
+                "bridge_epoch": epoch,
+            })
+        }),
+    );
+    let verifier = HttpAuthVerifier::hosted_for_tests(issuer.uri(), Duration::from_secs(30));
+    let runtime = runtime::mount(execution, verifier);
+    let (_connected, status) = watch::channel(ChildStatus::Connected);
+    let (stop, stopped) = watch::channel(false);
+    let server = tokio::spawn(serve(listener, tls, policy, runtime, status, stopped));
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .add_root_certificate(reqwest::Certificate::from_pem(ca.as_bytes()).unwrap())
+        .build()
+        .unwrap();
+    let open = |peer, bearer| {
+        client
+            .post(format!("{base}/v1/sessions"))
+            .header("origin", "https://app.example")
+            .header("cf-connecting-ip", peer)
+            .bearer_auth(bearer)
+            .json(&json!({"api_range": ">=3 <4"}))
+            .send()
+    };
+
+    for _ in 0..16 {
+        let refused = open("192.0.2.1", "unknown-fixture").await.unwrap();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    }
+    let throttled = open("192.0.2.1", "unknown-fixture").await.unwrap();
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    let opened = open("192.0.2.2", valid).await.unwrap();
+    assert_eq!(opened.status(), StatusCode::CREATED);
+
+    stop.send_replace(true);
+    assert!(matches!(server.await.unwrap().unwrap(), Attempt::Stop));
+}

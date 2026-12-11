@@ -25,9 +25,10 @@ x-build-listener-policy:
     - ../../../bridge/src/http/policy.rs
   description: >-
     The HTTP/1.1 parser can return an empty 431 before the router. The
-    request policy then checks header size, the configured HTTPS authority
-    and supplied Origin. Browser CORS preflight is handled before endpoint
-    dispatch. Responses through the policy layer carry Cache-Control
+    request policy then checks header size and configured HTTPS authority.
+    A supplied Origin must match a serialized canonical HTTPS allowlist entry.
+    Browser CORS preflight is handled before endpoint dispatch. Responses
+    through the policy layer carry Cache-Control
     no-store, Referrer-Policy no-referrer and X-Content-Type-Options nosniff.
   refusals:
     '403': origin_forbidden or preflight_forbidden
@@ -77,9 +78,15 @@ paths:
         credentials. The bridge signs its configured origin and approving
         issuer with its paired device key. Submit the compact JWS to the
         hosted verifier to complete account-bound discovery. The bridge
-        allows 4 KiB and 5 s per request, 10 requests per peer IP and
-        60 per device in a 60 s window, and tracks up to 128 spent challenge
-        IDs for 65 s.
+        allows 4 KiB and 5 s per request. The request budget is charged
+        before parsing the body. The separate proof-signing budget is charged
+        after validation and replay checks. Source buckets are IPv4 addresses
+        or IPv6 /64s. Hosted loopback ingress can use the connector's valid
+        client IP. In a rolling minute, the request budget permits 10 per
+        source and the signing budget permits four per source and wide
+        prefix. The 128 signing slots can spend up to 512 attempts within
+        the 600-attempt device ceiling. The bridge tracks up to 1,200 spent
+        challenge IDs for 65 s.
       requestBody:
         required: true
         content:
@@ -206,11 +213,13 @@ paths:
         Send the current device bearer and no body. Forces hosted
         revalidation and requires the same issuer, account, device, family,
         origin, endpoint epoch and authorization epoch. The bearer must have
-        bridge:read. An accepted renewal keeps the Opening identity and its
-        live SSE stream follows the lifecycle deadline in force. In-flight
-        resource requests keep their exact authority. A failed renewal does
-        not extend authority. Verified revocation can end the stream, and
-        an ended lifecycle cannot be revived.
+        bridge:read. A live Opening qualifies for reserved lookup capacity
+        and has at most two concurrent renewals, including detached jobs.
+        Exceeding the cap returns 429 overloaded. An accepted renewal keeps
+        the Opening identity. Its live SSE stream follows the deadline in
+        force. In-flight resource requests keep their exact authority.
+        A failed renewal does not extend authority. Verified revocation can
+        end the stream. An ended lifecycle cannot be revived.
       responses:
         '200':
           description: Same Opening with its effective grant deadline.
@@ -320,16 +329,32 @@ paths:
   /v1/subscriptions/{subscription_id}/events:
     parameters:
       - $ref: '#/components/parameters/SubscriptionPath'
-      - $ref: '#/components/parameters/SessionHeader'
+    head:
+      operationId: refuseApplicationSubscriptionHead
+      security: []
+      description: >-
+        Refused before authentication or Opening lookup. A fresh handle stays
+        available for GET.
+      responses:
+        '405':
+          description: Method not allowed, with an empty response body.
+          headers:
+            Allow:
+              required: true
+              schema:
+                type: string
+                const: GET
     get:
       operationId: streamApplicationSubscription
+      parameters:
+        - $ref: '#/components/parameters/SessionHeader'
       x-build-source: ../../../bridge/src/http/runtime/subscriptions.rs
       x-build-wire-fixture: ../../../fixtures/api/http/subscription-contract.json
       description: |
         Fetch-based SSE consumes the current handle and installs an exact
         binding. Use the returned events_path with the same authenticated
-        Opening. The route requires GET for clients; the router's implicit
-        HEAD handling can consume the handle without delivering its body.
+        Opening. A second GET on a consumed handle returns 409 while the
+        original stream can still deliver events.
 
         The first frame is named hello and carries the subscription ID,
         opening generation, bridge boot epoch, durable=false and

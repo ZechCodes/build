@@ -199,7 +199,6 @@ impl PreparedHttp {
             .map_err(|error| format!("invalid hosted application origin: {error}"))?;
         let allowed_origins = settings
             .allowed_origins
-            .clone()
             .unwrap_or_else(|| vec![default_allowed_origin.as_str().to_owned()]);
         // Validate every local policy input before persisting or publishing a
         // new endpoint generation.
@@ -211,7 +210,7 @@ impl PreparedHttp {
             device_id: identity.device_id.clone(),
             issuer: issuer.as_str().to_owned(),
             origin: origin.as_str().to_owned(),
-            allowed_origins: allowed_origins.clone(),
+            allowed_origins: policy.canonical_allowed_origins(),
             certificate_fingerprint,
             assignment_generation: None,
         };

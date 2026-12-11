@@ -36,13 +36,15 @@ and [the adapter handoff](../../../docs/shared-execution-api.md).
   [Hosted bridge](../../../bridge/src/http/hosted.rs)
   · [connector lifecycle](../../../bridge/src/http/hosted/session.rs)
   · [account and tunnel policy](<../Account Types and Hosted Tunnels Plan.md>)
-- The listener checks the request authority against the configured endpoint,
-  the Origin header against its allowlist when present, and requested
-  preflight methods and headers. Forwarded headers carry no authority.
-  CORS controls browser access. Rejected preflight can return
-  `403 preflight_forbidden`. A disallowed Origin returns
-  `403 origin_forbidden`. Protected routes also require a device bearer.
-  [Listener policy](../../../bridge/src/http/policy.rs)
+- The listener checks the request authority against the configured endpoint.
+  It canonicalizes configured HTTPS caller origins and compares any supplied
+  Origin to the exact serialized values, including for CORS preflight.
+  Rejected preflight can return `403 preflight_forbidden`, and a disallowed
+  Origin returns `403 origin_forbidden`. The hosted loopback listener uses
+  one valid `CF-Connecting-IP` for source budgets, falling back to the socket
+  peer. The personal listener uses the socket peer. Protected routes also
+  require a device bearer. [Listener policy](../../../bridge/src/http/policy.rs)
+  · [client attribution](../../../bridge/src/http/listener/client_source.rs)
 - Shutdown fences local openings and their outputs before socket teardown,
   with a 5 s listener teardown budget. The supervisor attempts hosted
   deactivation on an ordinary stop. An exact managed-restart invocation
@@ -82,9 +84,14 @@ Add by URL follows three steps.
    header and with redirects refused. The bridge returns `200` with
    `{proof}` and `Cache-Control: no-store`. The bridge signs its own origin,
    endpoint epoch, identity, issuer and the challenge. The HTTP route caps
-   the request at 4 KiB with a 5 s deadline. It allows 10 requests per
-   peer IP and 60 per device per 60 s. A repeated challenge ID is
-   refused for 65 s, subject to the bounded replay table.
+   the request at 4 KiB with a 5 s deadline. It charges the source's request
+   budget before reading the body, up to 10 requests per source in a rolling
+   minute. Inputs reach the separate signing budget after schema and local
+   replay checks. It permits four attempts per source and wide prefix per rolling
+   minute. The 128 wide-prefix slots bound aggregate signing to 512 attempts
+   under the device limit of 600. The replay ledger holds up to 1,200
+   challenge IDs for 65 s. See the
+   [source budget table](../../../ARCHITECTURE.md#http-ingress-admission).
    [Discovery route](../../../bridge/src/http/runtime/discovery.rs)
    · [limiter](../../../bridge/src/http/discovery_limits.rs)
    · [mounted tests](../../../bridge/src/http/runtime/tests/discovery.rs)
@@ -106,10 +113,12 @@ its approving issuer over TLS without redirects, using a separate paired
 device assertion. The verifier caches positive grants by token digest for up
 to 30 s from verification start, capped by token expiry. Clients schedule
 Opening renewal before this deadline. The verifier holds at most 1,024 cached
-grants, eight network permits and 64 waiting permits, with a 2 s network
-deadline. Grant expiry
-and locally observed revocation fence output. Issuer revocation can take up to
-the remaining freshness window to be observed locally.
+grants and uses a 2 s network deadline. It reserves 16 of 64 waiter slots,
+16 of 64 lookup jobs and three of eight concurrent issuer lookups for
+established credentials and live-Opening renewals. Unknown bearers also
+draw on the [source budget](../../../ARCHITECTURE.md#http-ingress-admission).
+Grant expiry and locally observed revocation fence output. Issuer revocation
+can take up to the remaining freshness window to be observed locally.
 [Verifier](../../../bridge/src/http/auth.rs)
 · [issuer authority tests](../../../skriftapp/buildapp/test_bridge_http_auth.py)
 · [browser renewal](../../../spa/src/core/httpBrowserEndpoint.js)
@@ -129,9 +138,12 @@ the remaining freshness window to be observed locally.
 
 PATCH forces fresh hosted verification. The bearer needs `bridge:read`.
 Its issuer, account, device, family, origin, endpoint epoch and authorization
-epoch must match the existing Opening. The live stream follows the renewed
-lifecycle. A failed renewal leaves authority unchanged or observes
-revocation, and an expired Opening cannot revive. PATCH can return
+epoch must match the existing Opening. The path ID qualifies a live Opening
+for reserved admission capacity. Each Opening allows two concurrent renewals,
+including lookup work that outlives its request. Further attempts return
+`429 overloaded`. The live stream follows the renewed lifecycle. A failed
+renewal leaves authority unchanged or observes revocation. An expired
+Opening cannot revive. PATCH can return
 `401 invalid_credential` for an invalid bearer or retained ended Opening and
 `404 not_found` when the record is absent, reaped or belongs to another
 binding. [Mount and Opening](../../../bridge/src/http/runtime.rs)
@@ -200,7 +212,8 @@ omitting cookies and refusing redirects. The response is
 
 SSE emits no event IDs. Any `Last-Event-ID` returns
 `400 cursor_unsupported`. A stale or consumed handle returns
-`409 stream_replaced`. Clients create a new handle on reconnect and refresh
+`409 stream_replaced`. An empty `405` with `Allow: GET` rejects HEAD before
+it can consume a handle. Clients create a new handle on reconnect and refresh
 current state through shared sync and epoch fences. Logical change subscriptions
 use the existing REST resources and have eight ordinary slots plus the reserved
 `s-thread` slot. [Mounted stream](../../../bridge/src/http/runtime/subscriptions.rs)

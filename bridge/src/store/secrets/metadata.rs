@@ -7,7 +7,7 @@ use crate::api::v1::secrets::{
     AuditEvent, AuditPage, AuditParams, AuditPosition, ListParams, MetadataPage, SecretMetadata,
     SecretScope,
 };
-use crate::secrets::clock::{ClockState, SecretReadClock};
+use crate::secrets::clock::{ClockReadSource, ClockState, SecretReadClock};
 use crate::secrets::{Result, SecretError, StageContext};
 use crate::store::{ReadTransaction, StoreWriter};
 use base64::Engine;
@@ -25,17 +25,18 @@ impl ReadTransaction<'_> {
         creator: &str,
         params: &ListParams,
     ) -> Result<MetadataPage> {
-        let clock = self.secret_clock.filter(|_| params.include_environment);
-        SecretReadClock::with(clock, |clock| {
-            read_page(
-                self.connection(),
-                self.secret_retries,
-                device,
-                creator,
-                params,
-                clock,
-            )
-        })
+        let clock = self
+            .secret_clock
+            .filter(|_| params.include_environment)
+            .and_then(SecretReadClock::read_source);
+        read_page(
+            self.connection(),
+            self.secret_retries,
+            device,
+            creator,
+            params,
+            clock.as_deref(),
+        )
     }
     pub fn secret_metadata_audit(
         &self,
@@ -78,7 +79,15 @@ impl StoreWriter {
                 return read_page(&connection, retries, device, creator, params, None);
             }
             let transaction = connection.unchecked_transaction()?;
-            let page = read_page(&transaction, retries, device, creator, params, clock);
+            let clock = clock.map(ClockState::read_source);
+            let page = read_page(
+                &transaction,
+                retries,
+                device,
+                creator,
+                params,
+                clock.as_deref(),
+            );
             transaction.commit()?;
             page
         })
@@ -106,7 +115,7 @@ fn read_page(
     device: &str,
     creator: &str,
     params: &ListParams,
-    clock: Option<&ClockState>,
+    clock: Option<&ClockReadSource>,
 ) -> Result<MetadataPage> {
     remember_refusal(
         connection,
@@ -277,7 +286,7 @@ pub(super) fn list(
     device: &str,
     creator: &str,
     asked: &ListParams,
-    clock: Option<&ClockState>,
+    clock: Option<&ClockReadSource>,
 ) -> Result<MetadataPage> {
     let filters = filters(asked)?;
     if asked.scope.task_attachments {
@@ -292,7 +301,9 @@ pub(super) fn list(
         return Err(SecretError::Unavailable);
     }
     let (owner, conversation, generation, draft) = stage_values(asked.scope.stage.as_ref());
-    let time = ReadTime::inspect(connection, clock, now())?;
+    // Authorization pins the SQLite view before we copy its clock calibration.
+    let clock = clock.map(ClockReadSource::snapshot);
+    let time = ReadTime::inspect_snapshot(connection, clock.as_ref(), now())?;
     let server_now = time.server_now();
     let (inherited, overridden_names) = inherited_environment(connection, device, asked, &time)?;
     let sql = format!("SELECT {} FROM secret_records WHERE stage_kind='thread' AND device_id=?1 AND creator=?2 AND id>?3 AND (
@@ -507,6 +518,50 @@ mod tests {
             )
             .unwrap();
     }
+
+    #[test]
+    fn metadata_read_finishes_while_writer_holds_secret_clock() {
+        use crate::secrets::clock::SystemClock;
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        project(&store, "project-a");
+        let writer = store.writer();
+        let highwater = now() + 3600;
+        let clock = Arc::new(Mutex::new(ClockState::new(
+            Arc::new(SystemClock::default()),
+            highwater,
+        )));
+        writer.register_secret_clock(&clock);
+
+        let mut connection = store.read_pool().try_acquire().unwrap();
+        let asked = ListParams {
+            include_environment: true,
+            ..params()
+        };
+        let (send, receive) = mpsc::channel();
+        let result = std::thread::scope(|scope| {
+            let _clock = clock.lock().unwrap();
+            writer.durable_transaction(|_| {
+                scope.spawn(move || {
+                    let page = connection
+                        .read(|read| read.secret_metadata_page("device", "device_user", &asked))
+                        .unwrap();
+                    send.send(page).unwrap();
+                });
+                Ok(receive.recv_timeout(Duration::from_secs(2)))
+            })
+        });
+
+        let page = result
+            .unwrap()
+            .expect("read should finish while the writer holds the secret clock")
+            .unwrap();
+        assert_eq!(page.server_now, highwater);
+    }
+
     #[test]
     fn metadata_scopes_reject_noncanonical_drafts_empty_and_oversize_context() {
         let dir = tempfile::tempdir().unwrap();

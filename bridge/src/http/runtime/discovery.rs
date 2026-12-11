@@ -1,22 +1,51 @@
 //! Public endpoint identity proof; no application or account authority is issued.
 
+use std::collections::{HashSet, VecDeque};
+use std::net::IpAddr;
 use std::time::Duration;
 
 use super::*;
 use crate::http::{
-    discovery::DeviceProofSigner, discovery_limits::DiscoveryLimiter, listener::PeerAddress,
+    discovery::DeviceProofSigner,
+    discovery_limits::{DiscoveryLimiter, DEVICE_REQUESTS},
+    listener::PeerAddress,
 };
 
 const REQUEST_BYTES: usize = 4 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 // Hosted challenges live for 60 seconds. Keep local spends beyond that window.
 const REPLAY_WINDOW: Duration = Duration::from_secs(65);
-const MAX_REPLAYS: usize = 128;
+// A 65-second replay window can overlap two rolling signing windows.
+const MAX_REPLAYS: usize = 2 * DEVICE_REQUESTS;
 
 pub(super) struct Discovery {
     signer: Arc<DeviceProofSigner>,
     limiter: DiscoveryLimiter,
-    seen: Mutex<HashMap<String, Instant>>,
+    seen: Mutex<ReplayLedger>,
+}
+
+#[derive(Default)]
+struct ReplayLedger {
+    ids: HashSet<Arc<str>>,
+    expiry: VecDeque<(Instant, Arc<str>)>,
+}
+
+impl ReplayLedger {
+    fn trim(&mut self, now: Instant) {
+        while let Some((deadline, id)) = self.expiry.front() {
+            if *deadline > now {
+                break;
+            }
+            self.ids.remove(id);
+            self.expiry.pop_front();
+        }
+    }
+
+    fn insert(&mut self, id: String, now: Instant) {
+        let id: Arc<str> = id.into();
+        self.ids.insert(id.clone());
+        self.expiry.push_back((now + REPLAY_WINDOW, id));
+    }
 }
 
 #[derive(Deserialize)]
@@ -31,18 +60,18 @@ impl Discovery {
         Self {
             signer,
             limiter: DiscoveryLimiter::default(),
-            seen: Mutex::new(HashMap::new()),
+            seen: Mutex::default(),
         }
     }
 
-    fn proof(&self, challenge: Challenge) -> HttpResult<String> {
-        let now = Instant::now();
+    fn proof(&self, challenge: Challenge, source: IpAddr) -> HttpResult<String> {
         let mut seen = self.seen.lock().unwrap();
-        seen.retain(|_, created| now.duration_since(*created) < REPLAY_WINDOW);
-        if seen.contains_key(&challenge.challenge_id) {
+        let now = Instant::now();
+        seen.trim(now);
+        if seen.ids.contains(challenge.challenge_id.as_str()) {
             return Err(refusal(StatusCode::CONFLICT, "replayed_challenge").into());
         }
-        if seen.len() >= MAX_REPLAYS {
+        if seen.ids.len() >= MAX_REPLAYS || !self.limiter.admit_proof(source) {
             return Err(refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded").into());
         }
         let proof = self
@@ -76,9 +105,10 @@ async fn respond(state: &HttpState, request: Request<Body>) -> HttpResult<Respon
         .extensions()
         .get::<PeerAddress>()
         .ok_or_else(|| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
-    if !discovery.limiter.admit(peer.0) {
-        return Err(refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded").into());
-    }
+    let source = discovery
+        .limiter
+        .admit_source(peer.0)
+        .ok_or_else(|| refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded"))?;
     validate_headers(request.headers())?;
     let body = tokio::time::timeout(
         REQUEST_TIMEOUT,
@@ -92,7 +122,7 @@ async fn respond(state: &HttpState, request: Request<Body>) -> HttpResult<Respon
     })?;
     let challenge = parse_challenge(body)?;
     ensure_accepting(state)?;
-    let proof = discovery.proof(challenge)?;
+    let proof = discovery.proof(challenge, source)?;
     ensure_accepting(state)?;
     let mut response = axum::Json(json!({"proof": proof})).into_response();
     response.headers_mut().insert(

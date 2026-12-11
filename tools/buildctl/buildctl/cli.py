@@ -15,6 +15,7 @@ from .registry import load_registry
 from .runtime import BuildctlError, Runner, public_data, redact
 
 MUTATIONS = {"deploy", "rollback", "pair", "prune"}
+PROD_KUBE_CONTEXT = "do-nyc1-production-hosting"
 
 
 class CommandParser(argparse.ArgumentParser):
@@ -34,9 +35,17 @@ class CommandParser(argparse.ArgumentParser):
                 parsed.dry_run or parsed.force or parsed.prod_stopped
             ):
                 self.error("--rollback cannot be combined with migration flags")
-        if parsed.group == "account" and parsed.account_type is None and parsed.tunnel_access is None:
-            self.error("account set requires --type or --tunnel-access")
+        if parsed.group == "account":
+            self.validate_account_args(parsed)
         return parsed
+
+    def validate_account_args(self, args):
+        if args.command != "set":
+            return
+        if args.account_type is None and args.tunnel_access is None:
+            self.error("account set requires --type or --tunnel-access")
+        if args.env != "prod" and (args.authorize_prod or args.confirm_user_id is not None):
+            self.error("production confirmation flags require --env prod")
 
 
 def parser():
@@ -60,13 +69,7 @@ def parser():
         help="allow replacement with an exact force-with-lease",
     )
     app.add_parser("status")
-    account = groups.add_parser("account", help="manage hosted-dev account policy")
-    change = account.add_subparsers(dest="command", required=True).add_parser("set")
-    change.add_argument("--user-id", required=True, type=UUID)
-    change.add_argument("--type", dest="account_type", choices=("free", "admin"))
-    change.add_argument("--tunnel-access", choices=("on", "off"))
-    change.add_argument("--dry-run", action="store_true")
-    change.add_argument("--context", help="verified Kubernetes dev context (or DEV_CONTEXT)")
+    add_account_commands(groups.add_parser("account", help="manage hosted account policy"))
     add_secrets_commands(groups.add_parser("secrets"))
     migration = groups.add_parser("migrate", help="copy prod state into dev")
     migration.add_argument("--from", dest="source", choices=["prod"], required=True)
@@ -76,6 +79,20 @@ def parser():
     migration.add_argument("--prod-stopped", action="store_true")
     migration.add_argument("--rollback", type=Path, metavar="BACKUP")
     return root
+
+
+def add_account_commands(parser):
+    commands = parser.add_subparsers(dest="command", required=True)
+    change = commands.add_parser("set", allow_abbrev=False)
+    change.add_argument("--user-id", required=True, type=UUID)
+    change.add_argument("--type", dest="account_type", choices=("free", "admin"))
+    change.add_argument("--tunnel-access", choices=("on", "off"))
+    change.add_argument("--dry-run", action="store_true")
+    change.add_argument("--context", help="verified Kubernetes context (dev can use DEV_CONTEXT)")
+    change.add_argument("--authorize-prod", action="store_true", help="confirm production authorization")
+    change.add_argument("--confirm-user-id", type=UUID, help="repeat the target UUID for production")
+    lookup = commands.add_parser("lookup", allow_abbrev=False, help="look up an exact production email on stdin")
+    lookup.add_argument("--context", help="verified production Kubernetes context")
 
 
 def add_secrets_commands(parser):
@@ -160,29 +177,59 @@ def kubernetes_actor(runner, kubectl):
     return f"kubernetes:{username}"
 
 
-def account_command(args, env, runner):
-    if env.name != "dev":
-        raise BuildctlError("account policy command refused outside dev")
+def account_kubectl(args, env):
+    if env.name == "prod":
+        if args.context != PROD_KUBE_CONTEXT:
+            raise BuildctlError(f"production account command refused without --context {PROD_KUBE_CONTEXT}")
+        return ["kubectl", "--context", args.context, "--namespace", "8ly"]
+    if args.command != "set":
+        raise BuildctlError("account lookup requires --env prod")
     env.require_mutation()
     context = args.context or os.environ.get("DEV_CONTEXT")
     if not context:
         raise BuildctlError("account set requires an explicit dev Kubernetes context")
-    kubectl = ["kubectl", "--context", context, "--namespace", "build-dev"]
-    actor = kubernetes_actor(runner, kubectl)
-    command = [
-        *kubectl, "exec", "deployment/build-app", "--container", "app", "--",
-        "python", "-m", "buildapp.account_policy", "set", "--env", env.name,
-        "--user-id", str(args.user_id), "--actor", actor,
-    ]
+    return ["kubectl", "--context", context, "--namespace", "build-dev"]
+
+
+def prod_account_confirmation(args):
+    if not args.authorize_prod:
+        raise BuildctlError("production account set refused without --authorize-prod")
+    if args.confirm_user_id != args.user_id:
+        raise BuildctlError("production account set requires --confirm-user-id matching --user-id")
+    return ["--authorize-prod", "--confirm-user-id", str(args.confirm_user_id)]
+
+
+def account_command(args, env, runner):
+    kubectl = account_kubectl(args, env)
+    pod = ["deployment/build-app", "--container", "app", "--"]
+    module = ["python", "-m", "buildapp.account_policy", args.command, "--env", env.name]
+    if args.command == "lookup":
+        result = runner.run([*kubectl, "exec", "-i", *pod, *module], input_text=sys.stdin.read(257))
+    else:
+        flags = prod_account_confirmation(args) if env.name == "prod" else []
+        actor = kubernetes_actor(runner, kubectl)
+        changes = account_change_flags(args)
+        result = runner.run([
+            *kubectl, "exec", *pod, *module, "--user-id", str(args.user_id), "--actor", actor,
+            *flags, *changes,
+        ])
+    return account_report(result.stdout)
+
+
+def account_change_flags(args):
+    command = []
     if args.account_type is not None:
         command.extend(["--type", args.account_type])
     if args.tunnel_access is not None:
         command.extend(["--tunnel-access", args.tunnel_access])
     if args.dry_run:
         command.append("--dry-run")
-    result = runner.run(command)
+    return command
+
+
+def account_report(stdout):
     try:
-        report = json.loads(result.stdout)
+        report = json.loads(stdout)
     except ValueError:
         raise BuildctlError("could not read the account policy result") from None
     if not isinstance(report, dict):

@@ -12,10 +12,11 @@
 // its reader's own message in another would have to merge them on every paint,
 // and would still show the two out of order.
 
-import { mergeCachedAtomically, readCached } from "./localCache.js";
+import { mergeCachedAtomically, mergeCachedTogether, readCached } from "./localCache.js";
 import {
   THREAD_RECORD_KIND,
   acknowledgeProvisionalItem,
+  isProvisionalItem,
   mergeThreadItems,
   provisionalThreadItem,
   withoutProvisionalItem,
@@ -75,21 +76,103 @@ const sendTimeWrite = (merging) =>
     },
   );
 
-/** Put a message the reader has just sent into the conversation, under the
- *  operation carrying it. Merged under the address, because the sync layer is
- *  writing the same record from the other side. */
-export const writeProvisionalMessage = (address, operationId, message) =>
-  sendTimeWrite(mergeCachedAtomically(address, (held) =>
-    acceptsProvisionalWrite(address, held)
-      ? withItems(held, mergeThreadItems(held?.items || [], [provisionalThreadItem({ operationId, message })])) : null));
+const pendingPostIndex = (deviceId) => ({ deviceId, entityId: "", kind: "pending-thread-posts" });
+const postOwnerKey = ({ entityId, sub }) => JSON.stringify([entityId, sub]);
+
+export async function pendingPostOwners(deviceId) {
+  return Object.values((await readCached(pendingPostIndex(deviceId)))?.value || {}).filter(Boolean);
+}
+
+/** The index contains only addresses. The transcript is the sole source of
+ *  truth for both a pending message and its editable text. */
+export function writeProvisionalMessage(address, operationId, message, localPost) {
+  const put = (held) => {
+    if (!acceptsProvisionalWrite(address, held)) return null;
+    const items = mergeThreadItems(held?.items || [], [localPostItem(operationId, message, localPost)]);
+    const window = withItems(held, items);
+    if (address.threadId) window.thread_id = address.threadId;
+    return window;
+  };
+  if (!localPost) return sendTimeWrite(mergeCachedAtomically(address, put));
+  return mergeCachedTogether([address, pendingPostIndex(address.deviceId)], ([held, index]) => {
+    const next = put(held);
+    return next ? [next, { ...index, [postOwnerKey(address)]: localPost.address }] : [];
+  });
+}
+
+export function prunePendingPostOwner(address) {
+  return mergeCachedTogether([address, pendingPostIndex(address.deviceId)], ([held, index]) => {
+    const key = postOwnerKey(address);
+    if (!Object.hasOwn(index || {}, key) || held?.items?.some((item) => item.data?.local_post)) return [];
+    const { [key]: _owner, ...rest } = index;
+    return [null, rest];
+  });
+}
+
+function localPostItem(operationId, message, localPost) {
+  const item = provisionalThreadItem({ operationId, message, deliveryStatus: "sending" });
+  if (localPost) item.data.local_post = localPost;
+  return item;
+}
+
+/** The same transaction arbitrates edits, cancellation and transport claim. */
+export async function changePendingPost(address, operationId, change) {
+  let applied = false;
+  let changed = null;
+  const committed = await mergeCachedAtomically(address, (held) => {
+    applied = false;
+    if (!acceptsProvisionalWrite(address, held)) return null;
+    const index = (held?.items || []).findIndex((item) => isProvisionalItem(item) && item.data.operation_id === operationId);
+    if (index < 0) return null;
+    const data = held.items[index].data;
+    if (!data.local_post || data.local_post.attempted) return null;
+    changed = change(data);
+    applied = true;
+    const items = [...held.items];
+    items.splice(index, 1, ...(changed ? [{ ...held.items[index], data: changed }] : []));
+    return withItems(held, items);
+  }, { reportCommit: true });
+  if (!committed) throw new Error("Could not save the pending message change");
+  return { changed, applied };
+}
+
+export const claimPendingPost = async (address, operationId) => {
+  const { applied, changed } = await changePendingPost(address, operationId, (data) => ({
+    ...data, local_post: { ...data.local_post, attempted: true },
+  }));
+  return applied ? changed.local_post : null;
+};
+
+export const editPendingPost = (address, operationId, body) => changePendingPost(address, operationId, (data) => ({
+  ...data, body, local_post: { ...data.local_post, message: { ...data.local_post.message, body } },
+}));
+
+export async function deletePendingPost(address, operationId) {
+  const result = await changePendingPost(address, operationId, () => null);
+  if (result.applied) void prunePendingPostOwner(address).catch(() => {});
+  return result;
+}
 
 /** The post was taken: stamp the sequence it was written at onto the message
  *  waiting for it, so it sits where the conversation will put it. */
-export const acknowledgeProvisionalMessage = (address, operationId, sequence, deliveryStatus) =>
+export const acknowledgeProvisionalMessage = (address, operationId, sequence, deliveryStatus, recovery) =>
   sendTimeWrite(mergeCachedAtomically(address, (held) => {
+    if (!acceptsProvisionalWrite(address, held)) return null;
+    if (sequence == null && !hasUnacknowledgedPost(held, operationId)) return null;
     const items = acknowledgeProvisionalItem(held?.items || [], operationId, sequence, deliveryStatus);
-    return held && items !== held.items ? withItems(held, items) : null;
+    return held && items !== held.items ? withItems(held, items.map((item) => settledLocalPost(item, operationId, sequence, recovery))) : null;
   }));
+
+const hasUnacknowledgedPost = (held, operationId) => held?.items?.some((item) =>
+  isProvisionalItem(item) && item.data.operation_id === operationId && item.data.sequence == null);
+
+function settledLocalPost(item, operationId, sequence, recovery = {}) {
+  if (!isProvisionalItem(item) || item.data.operation_id !== operationId) return item;
+  const { local_post, legacy_post: _legacyPost, ...data } = item.data;
+  if (sequence == null && local_post) data.local_post = { ...local_post, retryable: recovery.retryable, resume: recovery.resume };
+  if (sequence == null && recovery.legacy) data.legacy_post = recovery.legacy;
+  return { ...item, data };
+}
 
 /** The post was refused: take the message back out. */
 export const withdrawProvisionalMessage = (address, operationId) =>

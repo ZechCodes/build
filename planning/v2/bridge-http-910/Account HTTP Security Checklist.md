@@ -98,6 +98,21 @@ session socket. [HTTP coverage pins](../../../scripts/http-resource-coverage.tes
 [management admission](../../../bridge/src/http/runtime/tests/secret_edit/),
 [private release protocol](../../../docs/device-secret-release.md)
 
+## REST admission and discovery hardening (#993)
+
+The affected controls retain the **100/100** offline checklist score.
+
+| Re-scored control | Score | Targeted witness |
+| --- | ---: | --- |
+| Exact HTTPS origin | 10/10 | Configured HTTPS origins normalize before policy matching. Ordinary requests and CORS preflights use the exact serialized origin. Invalid configuration and inbound Origin aliases are refused. |
+| Account/client/origin-bound discovery and replay guards | 10/10 | Invalid requests and replays leave the signing allowance available. Four signing attempts per rolling minute apply to each source, IPv6 /48, and wide prefix. The 128 signing slots represent IPv6 /32 or IPv4 /24 prefixes. One /48 occupies one slot even when it rotates /64s across windows. A fresh wide prefix can sign with a free slot. The combined shares can spend at most 512 of the 600 device attempts, and replay guards survive across budget windows. |
+| Bounded network/cache/queue and irreversible closure | 10/10 | Auth and mounted TLS tests cover connector client attribution, direct socket attribution, hierarchical source quotas, fresh verification after an established credential's evidence expires, and two in-flight renewal attempts per Opening including detached lookup jobs. A repeated SSE GET leaves its original stream running. HEAD leaves the unused handle available to GET. |
+
+The dedicated hosted loopback listener accepts one valid
+`CF-Connecting-IP` for source-rate accounting. A missing, duplicated or
+invalid value uses the socket peer. The direct listener uses the socket peer.
+The regressions use isolated TLS and issuer fixtures.
+
 ## Saved address recovery — #1162
 
 The address setting survives grant retirement. Hosted renewal still checks the

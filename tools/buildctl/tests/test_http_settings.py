@@ -100,6 +100,15 @@ def test_optional_allowlist_and_ipv6(configured):
     assert "BRIDGE_HTTP_ALLOWED_ORIGINS" not in child
 
 
+def test_allowlist_accepts_one_trailing_slash_for_bridge_canonicalization(configured):
+    env, values = configured
+    values["allowed_origins"] = ["HTTPS://App.Example:443/", "https://[::1]:8443/"]
+    write_config(env, values)
+
+    child = env.bridge_env({})
+    assert child["BRIDGE_HTTP_ALLOWED_ORIGINS"] == ",".join(values["allowed_origins"])
+
+
 INVALID_VALUES = [
     ("origin", "http://bridge.example"),
     ("origin", "https://bridge.example/path"),
@@ -126,6 +135,8 @@ INVALID_VALUES = [
     ("allowed_origins", ["*"]),
     ("allowed_origins", ["http://app.example"]),
     ("allowed_origins", ["https://app.example/path"]),
+    ("allowed_origins", ["https://app.example//"]),
+    ("allowed_origins", ["https://app.example/?query"]),
     ("allowed_origins", "https://app.example"),
     ("allowed_origins", []),
     ("allowed_origins", ["https://app.example"] * 17),

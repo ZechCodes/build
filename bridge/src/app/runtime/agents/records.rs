@@ -810,21 +810,24 @@ impl AppState {
                 .max(agent.last_turn_activity_ms)
         };
         let activity_advanced = activity_at > agent.last_turn_activity_ms;
-        let unchanged = agent.working_since == working_since && !activity_advanced;
+        if agent.working_since == working_since {
+            if let Some(at_ms) = activity_at.filter(|_| activity_advanced) {
+                self.record_agent_stall_activity_ms(owner, agent_id, at_ms);
+            }
+            return;
+        }
         if starts_turn {
             self.begin_task_completion_turn(agent_id);
         }
-        if !unchanged {
-            self.save_stall_activity(
-                owner,
-                agent_id,
-                !maintenance && (starts_turn || activity_advanced),
-                |agent| {
-                    agent.working_since = working_since;
-                    agent.last_turn_activity_ms = activity_at;
-                },
-            );
-        }
+        self.save_stall_activity(
+            owner,
+            agent_id,
+            !maintenance && (starts_turn || activity_advanced),
+            |agent| {
+                agent.working_since = working_since;
+                agent.last_turn_activity_ms = activity_at;
+            },
+        );
     }
 
     /// A provider's background work can outlive its parent turn.
@@ -843,16 +846,7 @@ impl AppState {
         let Some(at_ms) = crate::session_summary::message_millis(at) else {
             return;
         };
-        let advanced = self
-            .entity_agents(owner)
-            .ok()
-            .and_then(|agents| agents.by_id(agent_id))
-            .is_some_and(|agent| Some(at_ms) > agent.last_turn_activity_ms);
-        if advanced {
-            self.save_stall_activity(owner, agent_id, true, |agent| {
-                agent.last_turn_activity_ms = Some(at_ms);
-            });
-        }
+        self.record_agent_stall_activity_ms(owner, agent_id, at_ms);
     }
 
     fn save_stall_activity(

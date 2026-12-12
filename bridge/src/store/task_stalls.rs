@@ -28,6 +28,27 @@ pub(crate) struct TaskStallChange {
 }
 
 impl Store {
+    /// An activity-only observation changes one private field on the agent.
+    /// Device and owner projections do not expose the stall clock.
+    pub(crate) fn save_agent_stall_activity(
+        &self,
+        owner: &str,
+        agent_id: &str,
+        at_ms: i64,
+    ) -> Result<(), StoreError> {
+        self.in_transaction(|tx| {
+            let written = tx.execute(
+                "UPDATE agents SET record=json_set(record, '$.last_turn_activity_ms', ?3)
+                 WHERE owner_id=?1 AND id=?2",
+                params![owner, agent_id, at_ms],
+            )?;
+            if written == 0 {
+                return Err(rusqlite::Error::QueryReturnedNoRows.into());
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn task_stall_facts(
         &self,
         project_key: &str,

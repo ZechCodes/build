@@ -34,6 +34,37 @@ impl StallAgentActivity {
 }
 
 impl AppState {
+    /// Stall timing is private to the sweep. Keep it durable without changing
+    /// the owner clock or publishing the roster ahead of status attention.
+    pub(super) fn record_agent_stall_activity_ms(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        at_ms: i64,
+    ) {
+        let roster = self
+            .plans
+            .get_mut(owner)
+            .map(|plan| &mut plan.agents)
+            .or_else(|| self.runs.get_mut(owner).map(|run| &mut run.agents));
+        let Some(agent) = roster.and_then(|agents| agents.by_id_mut(agent_id)) else {
+            return;
+        };
+        if agent.last_turn_activity_ms >= Some(at_ms) {
+            return;
+        }
+        if let Some(store) = &self.store {
+            if let Err(error) = store.save_agent_stall_activity(owner, agent_id, at_ms) {
+                eprintln!("record agent activity {owner}/{agent_id}: {error}");
+                return;
+            }
+            self.committed_entities
+                .apply_agent_stall_activity(owner, agent_id, at_ms);
+        }
+        agent.last_turn_activity_ms = Some(at_ms);
+        self.nudge_stall_sweep();
+    }
+
     /// Read the current roster and runtime under the same app guard as the
     /// task sweep. A missing id is an unavailable agent, with no live work.
     pub(in crate::app) fn stall_agent_activity(

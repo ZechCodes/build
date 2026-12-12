@@ -1,12 +1,12 @@
 {
-  "sourceTask": 1464,
-  "sourceCommit": "16b3a2ed5fc5d2a3445dcf58824e3156cfb417a2",
+  "sourceTask": 1480,
+  "sourceCommit": "5e4f1010ce6859abb0a6089e1066439d9790d582",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "4e2c70f9f4bf92d65ea0b531f9d779deef391d9db09d17c4e3308066a7e28a0d",
+  "sha256": "0d72cae22cb33572b6b540a12a3029138d96897159d0fb628a781ca9027a4f2f",
   "predecessor": {
-    "sourceTask": 1460,
-    "sourceCommit": "934abf97d8f81bbdc4f9699c7e7118312bd48e1b",
-    "sha256": "7c2ce6ded266d65d121e80a812014deac594239823c2d5733244e7b4c9f9c022"
+    "sourceTask": 1464,
+    "sourceCommit": "16b3a2ed5fc5d2a3445dcf58824e3156cfb417a2",
+    "sha256": "4e2c70f9f4bf92d65ea0b531f9d779deef391d9db09d17c4e3308066a7e28a0d"
   },
-  "scope": "#1464 packages the 177-operation manifest with task ask dismissal and project task stall thresholds."
+  "scope": "#1480 packages the 178-operation manifest with failed-message dismissal, project stall thresholds and task ask dismissal."
 }

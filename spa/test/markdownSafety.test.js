@@ -4,7 +4,7 @@
 // Everything an agent or a person writes reaches the page through
 // core/markdown.js `markdownHtml`, as innerHTML. The rule that keeps that safe
 // is structural: every character of the input is escaped, and the only markup
-// that comes out is the renderer's own fixed tags. Links, images and footnote
+// that comes out is the renderer's own fixed tags. Links, images and local
 // fragments each have a separate policy; only table alignment uses style. This
 // suite renders hostile input through every mode and every block that can hold
 // it, parses the result as a browser would, and checks every element and every
@@ -14,7 +14,7 @@
 // Since #256 the renderer also writes web links (core/markdownWebLinks.js): an
 // `a.md-link` whose href is http:, https: or mailto:, opening in a new browsing
 // context with no opener or referrer. Nothing else may carry an href that is
-// not a route or an exact generated document-local footnote fragment.
+// not a route or a fragment governed by the local link policies.
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -22,10 +22,11 @@ import { markdownHtml } from "../src/core/markdown.js";
 import { holdReferenceSources } from "../src/core/referenceIndex.js";
 
 /// The tags the renderer may emit, and the attributes each may carry.
+const HEADING_ATTRIBUTES = ["data-md-heading", "data-md-legacy-heading"];
 const ALLOWED = {
   P: ["class"], BR: [], HR: ["class"], STRONG: [], EM: [], DEL: [], KBD: [], CODE: ["class"], PRE: ["class"], UL: [], OL: ["start"], LI: ["class", "id"],
   INPUT: ["type", "class", "disabled", "checked", "aria-label", "aria-labelledby", "data-task-index", "data-task-offset"],
-  H1: ["id"], H2: ["id"], H3: ["id"], H4: ["id"], H5: ["id"], H6: ["id"],
+  H1: HEADING_ATTRIBUTES, H2: HEADING_ATTRIBUTES, H3: HEADING_ATTRIBUTES, H4: HEADING_ATTRIBUTES, H5: HEADING_ATTRIBUTES, H6: HEADING_ATTRIBUTES,
   BLOCKQUOTE: ["class"], DIV: ["class", "tabindex", "role", "aria-label"], TABLE: [], THEAD: [], TBODY: [], TR: [],
   TH: ["style", "scope"], TD: ["style", "class"], A: ["class", "href", "title", "target", "rel", "id", "aria-label"], SPAN: ["class", "title", "id"],
   IMG: ["src", "alt", "loading", "referrerpolicy", "title"], DETAILS: ["class"], SUMMARY: [], SUP: ["class"], SECTION: ["class", "aria-label"],
@@ -52,7 +53,7 @@ const PRISM_CLASSES = new Set((
 const FIXED_CLASSES = {
   INPUT: ["md-task-checkbox"], P: ["md-alert-title"], HR: ["md-rule"], PRE: ["md-code"], LI: ["task-item"],
   BLOCKQUOTE: ["md-quote", ...["note", "tip", "important", "warning", "caution"].map((kind) => `md-alert md-alert-${kind}`)],
-  DIV: ["mdtable", "md-code-block", "md-code-label", "md-code-block md-mermaid"], TD: ["md-cell-short"], A: ["md-ref", "md-link", "md-footnote-backref"],
+  DIV: ["md-document", "mdtable", "md-code-block", "md-code-label", "md-code-block md-mermaid"], TD: ["md-cell-short"], A: ["md-ref", "md-link", "md-anchor", "md-footnote-backref"],
   DETAILS: ["md-details"], SUP: ["md-footnote-ref"], SECTION: ["md-footnotes"],
   BUTTON: ["md-image-load"],
 };
@@ -104,9 +105,21 @@ function footnoteHrefAllowed(element, value, ids) {
     && element.textContent === "↩" && [ `Back to reference ${back[2]}`, `Back to reference ${back[2]} (${back[3]})` ].includes(element.getAttribute("aria-label"));
 }
 
-/** Build routes, external web links, and exact document-local footnote pairs. */
+// Test the grammar independently of the renderer's validator.
+const HEADING_SLUG = /^[-_\p{Letter}\p{Mark}\p{Number}]+$/u;
+function headingHrefAllowed(element, value) {
+  if (!value.startsWith("#") || !element.closest(".md-document")) return false;
+  try {
+    return HEADING_SLUG.test(decodeURIComponent(value.slice(1)));
+  } catch {
+    return false;
+  }
+}
+
+/** Build routes, external web links, and document-local fragments. */
 const WEB_HREF = /^(?:https?:\/\/[^/\\]|mailto:[^@]+@[^@]+$)/i;
 function hrefAllowed(element, value, ids) {
+  if (element.className === "md-anchor") return headingHrefAllowed(element, value);
   if (value.startsWith("#/")) return element.className === "md-ref" && !element.hasAttribute("target") && !element.hasAttribute("rel");
   if (value.startsWith("#md-fn")) return footnoteHrefAllowed(element, value, ids);
   return element.className === "md-link" && WEB_HREF.test(value) && !/[\u0000- \u007f-\u009f]/.test(value)
@@ -114,7 +127,7 @@ function hrefAllowed(element, value, ids) {
 }
 
 function spanClassAllowed(element) {
-  if (["md-ref-code", "md-ref-missing", "md-task-label", "md-task-label sr-only"].includes(element.className)) return true;
+  if (["md-document", "md-ref-code", "md-ref-missing", "md-task-label", "md-task-label sr-only"].includes(element.className)) return true;
   // Markdown's nested fenced-code alias is sanitized by Prism to this grammar.
   const tokenClasses = [...element.classList].slice(1);
   const knownToken = tokenClasses.every((word) => PRISM_CLASSES.has(word)
@@ -130,11 +143,20 @@ function classAllowed(element) {
 }
 
 function idAllowed(element) {
-  if (/^H[1-6]$/.test(element.tagName)) return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(element.id);
   if (element.tagName === "LI") return FOOTNOTE_ID.test(element.id) && element.closest("section")?.className === "md-footnotes";
   if (element.tagName === "A") return FOOTNOTE_REF_ID.test(element.id) && element.parentElement?.className === "md-footnote-ref";
   return element.tagName === "SPAN" && TASK_LABEL_ID.test(element.id)
     && ["md-task-label", "md-task-label sr-only"].includes(element.className);
+}
+
+function headingViolation(element) {
+  const attr = element.getAttribute("data-md-heading");
+  if (attr === null) return null;
+  const scope = element.closest(".md-document");
+  if (!HEADING_SLUG.test(attr) || attr !== attr.toLowerCase() || !scope) return "invalid heading slug";
+  const matches = [...scope.querySelectorAll("[data-md-heading]")].filter((heading) =>
+    heading.dataset.mdHeading === attr && heading.closest(".md-document") === scope);
+  return matches.length === 1 ? null : "duplicate heading slug";
 }
 
 function attributeViolation(element, name, value, ids) {
@@ -192,6 +214,10 @@ function violations(html) {
     const allowed = ALLOWED[element.tagName];
     if (!allowed) found.push(`<${element.tagName.toLowerCase()}>`);
     found.push(...elementViolations(element, host));
+    const heading = headingViolation(element);
+    if (heading) found.push(heading);
+    const legacy = element.getAttribute("data-md-legacy-heading");
+    if (legacy !== null && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(legacy)) found.push("invalid legacy heading key");
     for (const { name, value } of element.attributes) {
       if (!allowed?.includes(name)) found.push(`${element.tagName.toLowerCase()}[${name}]`);
       const violation = attributeViolation(element, name, value, ids);
@@ -467,7 +493,7 @@ describe("hostile input through the one renderer", () => {
 
   it("preserves the refused-address boundaries while linking the allowed shape", () => {
     const refused = ["javascript:alert(1)", "data:text/html,x", "vbscript:evil()", "file:///etc/passwd", "ftp://a.test/x",
-      "//a.test/x", "#42", "#/task/1", "src/a.js", "/a.js", "http:a.test", "https:/a.test", "https:///a.test", "https:\\\\a.test"];
+      "//a.test/x", "#/task/1", "src/a.js", "/a.js", "http:a.test", "https:/a.test", "https:///a.test", "https:\\\\a.test"];
     for (const address of refused) {
       const source = `[same](${address})`;
       const host = document.createElement("div");
@@ -493,6 +519,18 @@ describe("hostile input through the one renderer", () => {
     expect(parsed.querySelectorAll("h2")).toHaveLength(2);
     expect(parsed.querySelectorAll("h2")[1].textContent).toBe('<img src=x onerror="evil()">');
     expect(violations(parsed.innerHTML)).toEqual([]);
+  });
+
+  it("rejects forged or globally scoped heading targets and invalid local hrefs", () => {
+    for (const html of [
+      '<h2 id="global">Heading</h2>',
+      '<h2 data-md-heading="missing-document">Heading</h2>',
+      '<div class="md-document"><h2 data-md-heading="has space">Heading</h2></div>',
+      '<div class="md-document"><h2 data-md-heading="dupe">A</h2><h2 data-md-heading="dupe">B</h2></div>',
+      '<div class="md-document"><a class="md-anchor" href="#x%00">Jump</a></div>',
+      '<div class="md-document"><a class="md-anchor" href="#x" target="_blank">Jump</a></div>',
+      '<a class="md-anchor" href="#x">Jump</a>',
+    ]) expect(violations(html), html).not.toEqual([]);
   });
 
   it("normalizes web address controls without admitting hidden unsafe schemes", () => {

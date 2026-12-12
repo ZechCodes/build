@@ -1,20 +1,20 @@
 // Web links in what an agent writes (#256): `[text](url)`, `[text](url "title")`
 // and a bare `http(s)://…` in prose.
 //
-// This is the one place the renderer writes an href that is not a Build route,
-// so it is the XSS surface. Three rules keep it narrow:
+// Explicit links share a reader, with separate policies for web addresses and
+// local fragments:
 //
-//   - Only http:, https: and mailto: are ever a link (`safeWebHref`). The
+//   - Only http:, https: and mailto: are ever a web link (`safeWebHref`). The
 //     scheme is read after every whitespace and control character is taken
 //     out, case-insensitively, so `JaVa\tScRiPt:` is still javascript:. An
-//     http(s) address must say `//` and a host; `//host`, `#42` and relative
-//     paths are refused, because a Build reference has its own syntax
-//     (core/markdownRefs.js) and a relative path has no page to be relative to.
+//     http(s) address must say `//` and a host; `//host` and relative
+//     paths are refused. Explicit local heading fragments have their own
+//     narrow grammar in markdownAnchors.js.
 //   - A refused link is the words the agent typed, escaped, not a link.
 //   - The href and title are unescaped from the line and escaped again for
 //     their attribute; the label is the line's own escaped markup.
 //
-// Every link opens outside Build: `target="_blank"` with
+// Web links open outside Build: `target="_blank"` with
 // `rel="noopener noreferrer nofollow"`. In the desktop app, the window-open
 // handler hands http, https and mailto to the system browser
 // (desktop/src/main.mjs `setWindowOpenHandler`).
@@ -24,6 +24,7 @@
 // cross into one. Each is linear: an address stops at the next bracket, so no
 // two addresses are read over the same characters.
 
+import { localFragment } from "./markdownAnchors.js";
 import { esc, unesc } from "./text.js";
 
 /// The class every web link wears; the stylesheet marks it as leaving Build.
@@ -73,6 +74,15 @@ function image(src, label, title) {
 function anchor(href, label, title) {
   const titleAttr = title ? ` title="${esc(title)}"` : "";
   return `<a class="${WEB_LINK_CLASS}" href="${esc(href)}" target="_blank" rel="noopener noreferrer nofollow"${titleAttr}>${label || esc(href)}</a>`;
+}
+
+function explicitAnchor(href, label, title, formatLabel) {
+  if (localFragment(href)) {
+    const titleAttr = title ? ` title="${esc(title)}"` : "";
+    return `<a class="md-anchor" href="${esc(href)}"${titleAttr}>${formatLabel(label) || esc(href)}</a>`;
+  }
+  const web = safeWebHref(href);
+  return web ? anchor(web, formatLabel(label), title) : null;
 }
 
 // ─── Inline links ────────────────────────────────────────────────────────────
@@ -144,21 +154,25 @@ function enclosingImageLink(html, span, copied) {
   const start = span.start - 1;
   if (start < copied || html[start] !== "[" || !html.startsWith("](", span.end)) return span;
   const destination = readDestination(html, span.end + 2);
-  const href = destination && safeWebHref(unesc(destination.url));
-  return href ? { start, end: destination.end, markup: anchor(href, span.markup, unesc(destination.title)) } : span;
+  if (!destination) return span;
+  const markup = explicitAnchor(unesc(destination.url), span.markup, unesc(destination.title), (label) => label);
+  return markup ? { start, end: destination.end, markup } : span;
+}
+
+function linkMarkup(url, label, title, isImage, formatLabel) {
+  if (!isImage) return explicitAnchor(url, label, title, formatLabel);
+  const source = safeImageSrc(url);
+  return source ? image(source, label, title).markup : null;
 }
 
 /** The link whose label closes at `close`, written to `state` — or nothing,
  *  leaving it as written, when its address is refused. */
 function writeLink(html, close, destination, state) {
   const isImage = html[state.opener - 1] === "!";
-  const href = isImage ? safeImageSrc(unesc(destination.url)) : safeWebHref(unesc(destination.url));
   const start = state.opener - Number(isImage);
   const label = html.slice(state.opener + 1, close);
-  const title = unesc(destination.title);
-  const content = href ? (isImage ? image(href, label, title)
-    : { markup: anchor(href, state.formatLabel(label), title) }) : { markup: html.slice(start, destination.end) };
-  const imageSpan = { start, end: destination.end, ...content };
+  const markup = linkMarkup(unesc(destination.url), label, unesc(destination.title), isImage, state.formatLabel);
+  const imageSpan = { start, end: destination.end, markup: markup ?? html.slice(start, destination.end) };
   const span = isImage ? enclosingImageLink(html, imageSpan, state.copied) : imageSpan;
   state.out += html.slice(state.copied, span.start) + span.markup;
   state.copied = span.end;

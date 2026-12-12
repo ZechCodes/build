@@ -14,32 +14,32 @@ describe("esc", () => {
 });
 
 describe("renderMarkdown", () => {
-  it("renders headings with slug ids, paragraphs and inline formatting", () => {
+  it("renders headings with local slugs, paragraphs and inline formatting", () => {
     const html = markdownHtml("# Title\n## Sub\n### Deep\nSome **bold** and `code`.");
-    expect(html).toContain('<h1 id="title">Title</h1>');
-    expect(html).toContain('<h2 id="sub">Sub</h2>');
-    expect(html).toContain('<h3 id="deep">Deep</h3>');
+    expect(html).toContain('<h1 data-md-heading="title">Title</h1>');
+    expect(html).toContain('<h2 data-md-heading="sub">Sub</h2>');
+    expect(html).toContain('<h3 data-md-heading="deep">Deep</h3>');
     expect(html).toContain("<strong>bold</strong>");
     expect(html).toContain("<code>code</code>");
   });
 
-  it("derives the heading id from the raw text, stripping inline markers", () => {
+  it("derives the heading slug from formatted text", () => {
     const html = markdownHtml("## The `users` table");
-    expect(html).toContain('<h2 id="the-users-table">');
+    expect(html).toContain('<h2 data-md-heading="the-users-table">');
     expect(html).toContain("<code>users</code>");
   });
 
   it("disambiguates duplicate headings with numeric suffixes in document order", () => {
     const html = markdownHtml("## Tables\n## Tables\n## Tables");
-    expect(html).toContain('<h2 id="tables">');
-    expect(html).toContain('<h2 id="tables-2">');
-    expect(html).toContain('<h2 id="tables-3">');
+    expect(html).toContain('<h2 data-md-heading="tables">');
+    expect(html).toContain('<h2 data-md-heading="tables-1">');
+    expect(html).toContain('<h2 data-md-heading="tables-2">');
   });
 
-  it("omits the id attribute for a heading with no slug characters", () => {
+  it("omits the slug for a heading with no slug characters", () => {
     const html = markdownHtml("## !!!");
     expect(html).toContain("<h2>");
-    expect(html).not.toContain('id=""');
+    expect(html).not.toContain('data-md-heading=""');
   });
 
   it("renders bullet and numbered lists", () => {
@@ -275,7 +275,7 @@ describe("renderMarkdown paragraphs", () => {
   });
 
   it("closes the paragraph before a heading", () => {
-    expect(markdownHtml("text\n# Heading\nmore")).toBe('<p>text</p><h1 id="heading">Heading</h1><p>more</p>');
+    expect(markdownHtml("text\n# Heading\nmore")).toBe('<div class="md-document"><p>text</p><h1 data-md-heading="heading">Heading</h1><p>more</p></div>');
   });
 
   it("closes the paragraph before a list item", () => {

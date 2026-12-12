@@ -13,7 +13,7 @@
 // Nothing here emits a character of the input without escaping it, and nothing
 // emits author-controlled markup: the only tags are the renderer's own.
 
-import { slugifyHeading } from "./anchors.js";
+import { headingAttributes } from "./markdownAnchors.js";
 import { fenceOpening, readFence } from "./markdownFences.js";
 import { detailsPairs, detailsStarts, readDetails } from "./markdownDetails.js";
 import { collectFootnotes } from "./markdownFootnotes.js";
@@ -108,12 +108,15 @@ function readTable(lines, at, context) {
 
 const HEADING = /^(#{1,6}) (.*)$/;
 
-/** A heading, with an id taken from its raw text so the stages view can
- *  scroll a comment's breadcrumb to `#<slug>`. */
+function headingHtml(level, raw, context) {
+  const content = context.inline(raw);
+  return `<h${level}${context.headingAttributes(raw, content)}>${content}</h${level}>`;
+}
+
 function readHeading(lines, at, context) {
   const [, marks, raw] = HEADING.exec(lines[at]);
-  const level = marks.length;
-  return { html: `<h${level}${context.idAttr(raw)}>${context.inline(raw)}</h${level}>`, next: at + 1 };
+  const title = raw.replace(/[ \t]+#+[ \t]*$/, "");
+  return { html: headingHtml(marks.length, title, context), next: at + 1 };
 }
 
 /// How deep quotes and lists may nest (#229). Past it a line is read as the
@@ -318,11 +321,11 @@ function paragraphEnd(lines, at, context) {
 }
 
 /** A paragraph's lines as a heading of the level its underline names, the
- *  text joined as one line and its id taken from it, as an ATX heading's is. */
+ *  text joined as one line before using the shared heading renderer. */
 function setextHeading(prose, underline, context) {
   const level = SETEXT_LEVELS[underline.trim()[0]];
   const raw = prose.map((line) => line.trim().replace(/\\$/, "")).join(" ");
-  return `<h${level}${context.idAttr(raw)}>${context.inline(raw)}</h${level}>`;
+  return headingHtml(level, raw, context);
 }
 
 /** A paragraph's lines joined the way CommonMark reads prose wrapped at a
@@ -370,19 +373,6 @@ function interrupts(lines, at, context) {
   return BLOCKS.some((block) => block.starts(lines, at, context));
 }
 
-/** Heading ids, de-duplicated within one document in document order. An empty
- *  slug omits the attribute. */
-function headingIds() {
-  const counts = new Map();
-  return (raw) => {
-    const base = slugifyHeading(raw);
-    if (!base) return "";
-    const count = (counts.get(base) || 0) + 1;
-    counts.set(base, count);
-    return ` id="${count === 1 ? base : `${base}-${count}`}"`;
-  };
-}
-
 /** The blocks of a run of lines, each read by the first reader that starts
  *  at its line. */
 function blocksOf(lines, context) {
@@ -401,7 +391,7 @@ function blocksOf(lines, context) {
  * Markdown as blocks. `inline` renders one line of the inline vocabulary and
  * escapes everything it is given.
  */
-export function blocksHtml(markdown, inline, { taskItems = false, taskMarkers, taskLabelScope } = {}) {
+export function blocksHtml(markdown, inline, { taskItems = false, taskMarkers, taskLabelScope, legacyHeadingKeys } = {}) {
   const source = String(markdown || "");
   const lines = source.split(/\r?\n/);
   let offset = 0;
@@ -412,7 +402,7 @@ export function blocksHtml(markdown, inline, { taskItems = false, taskMarkers, t
     return start;
   });
   const footnotes = collectFootnotes(lines, offsets, source, taskLabelScope);
-  const context = { inlineLabel: inline, inline: (line) => inline(line, { footnote: footnotes.reference }), idAttr: headingIds(), depth: 0, offsets, taskItems, taskMarkers: taskMarkers || [], taskLabelPrefix: taskLabelPrefix(taskLabelScope) };
+  const context = { inlineLabel: inline, inline: (line) => inline(line, { footnote: footnotes.reference }), headingAttributes: headingAttributes(legacyHeadingKeys), depth: 0, offsets, taskItems, taskMarkers: taskMarkers || [], taskLabelPrefix: taskLabelPrefix(taskLabelScope) };
   const html = blocksOf(lines, context);
   return html + footnotes.html((content, starts) => blocksOf(content, { ...context, inline, offsets: starts }));
 }

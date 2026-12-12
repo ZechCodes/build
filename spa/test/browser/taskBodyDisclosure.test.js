@@ -22,7 +22,7 @@ const longBody = [
 ].join("\n\n");
 const shortBody = "A short task description.";
 
-async function mountBody(page, basePath, { text = longBody, comments = 1, forceExpanded = false } = {}) {
+async function mountBody(page, basePath, { text = longBody, comments = 1, forceExpanded = false, commentText } = {}) {
   page.setDefaultTimeout(5_000);
   await page.clock.setFixedTime(new Date("2026-12-10T15:10:00Z"));
   await mountLayout(page, '<div id="tabbody" class="flush"><main id="pane" class="task-surface"></main></div>', {
@@ -34,13 +34,13 @@ async function mountBody(page, basePath, { text = longBody, comments = 1, forceE
     cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", events: "src/core/changeEvents.js",
     checklist: "src/core/taskChecklistSupport.js", markdown: "src/core/markdownNavigation.js",
   }, basePath);
-  await page.evaluate(async ({ record, text, comments, forceExpanded }) => {
+  await page.evaluate(async ({ record, text, comments, forceExpanded, commentText }) => {
     const { cache, events, checklist, markdown, taskPage } = window.__layoutModules;
     const { task } = record;
     Object.assign(task, { number: 1435, title: "Collapse long task body", body: text, watched: false, attachments: [], created_at: "2026-12-10T14:45:00Z" });
     delete task.linked_reviews;
     const comment = (index) => ({ type: "comment", id: `tc-body-${index}`, author: { kind: "user" },
-      body: index === 1 ? "The description and discussion now fit in the same reading view." : `New comment ${index}.`,
+      body: index === 1 ? (commentText ?? "The description and discussion now fit in the same reading view.") : `New comment ${index}.`,
       created_at: new Date(Date.UTC(2026, 11, 10, 15, index)).toISOString(),
     });
     record.timeline = [{ ...record.timeline[0], at: task.created_at }, ...Array.from({ length: comments }, (_, index) => comment(index + 1))];
@@ -78,7 +78,7 @@ async function mountBody(page, basePath, { text = longBody, comments = 1, forceE
         }, scope.deviceId);
       },
     };
-  }, { record: structuredClone(answer.result), text, comments, forceExpanded });
+  }, { record: structuredClone(answer.result), text, comments, forceExpanded, commentText });
   await page.locator(body).waitFor();
 }
 
@@ -90,7 +90,8 @@ const settle = (page) => page.evaluate(() => new Promise((resolve) => requestAni
 
 function expectUnclipped(page) {
   return page.locator(body).evaluate((element) => {
-    const last = element.querySelector(":scope > :last-child");
+    const document = element.querySelector(":scope > .md-document") || element;
+    const last = document.lastElementChild;
     const clip = element.closest("[data-task-body-clip]") || element;
     return last.getBoundingClientRect().bottom <= clip.getBoundingClientRect().bottom + 1;
   }).then((unclipped) => expect(unclipped).toBe(true));
@@ -321,4 +322,23 @@ it("returns to the collapsed brief when its expanded end was several screens dow
     expect(position.top, JSON.stringify(position)).toBeGreaterThanOrEqual(position.header - 1);
     expect(position.bottom).toBeLessThanOrEqual(position.viewport);
   }, { width: 390, height: 844 });
+}, 30_000);
+
+it("reveals a linked heading in a collapsed task body and scopes identical comment headings", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const text = ["[Jump to notes](#notes)", ...Array(16).fill(paragraphs[0]), "## Notes", "Body notes."].join("\n\n");
+    await mountBody(page, basePath, { text, commentText: "[Jump to notes](#notes)\n\n## Notes\n\nComment notes." });
+    await showMore(page).waitFor();
+    await page.locator(body).getByRole("link", { name: "Jump to notes" }).click();
+    expect(await showLess(page).getAttribute("aria-expanded")).toBe("true");
+    expect(await page.locator(`${body} h2`).evaluate((heading) => {
+      const bounds = heading.getBoundingClientRect();
+      return document.activeElement === heading
+        && bounds.top >= document.querySelector(".task-page-head").getBoundingClientRect().bottom
+        && bounds.bottom <= document.querySelector("#pane").getBoundingClientRect().bottom;
+    })).toBe(true);
+    const comment = page.locator(".task-comment-body");
+    await comment.getByRole("link", { name: "Jump to notes" }).click();
+    expect(await comment.locator("h2").evaluate((heading) => document.activeElement === heading)).toBe(true);
+  });
 }, 30_000);

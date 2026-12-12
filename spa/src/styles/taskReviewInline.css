@@ -5,8 +5,10 @@
 .task-review-inline-comment header { display: flex; align-items: center; gap: .65rem; color: var(--ink2); }
 .task-review-inline-comment header strong { color: var(--ink); }
 .task-review-inline-comment time { font-size: .75rem; }
-.task-review-inline-comment .markdown > :first-child { margin-top: .3rem; }
-.task-review-inline-comment .markdown > :last-child { margin-bottom: 0; }
+.task-review-inline-comment .markdown > :first-child,
+.task-review-inline-comment .markdown > .md-document > :first-child { margin-top: .3rem; }
+.task-review-inline-comment .markdown > :last-child,
+.task-review-inline-comment .markdown > .md-document > :last-child { margin-bottom: 0; }
 
 .task-review-advisory { padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink2); font-size: .75rem; }
 .task-review-revision-divider { display: flex; align-items: center; gap: 8px; color: var(--ink2); font-size: .8rem; margin: 12px 0 4px; }

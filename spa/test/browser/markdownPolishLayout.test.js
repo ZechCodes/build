@@ -118,7 +118,7 @@ for (const theme of ["light", "dark"]) {
       const metrics = await page.evaluate(() => {
         const body = document.querySelector(".thread-message.from-agent .thread-body");
         const wrapper = body.querySelector(".mdtable");
-        const prose = body.querySelector(":scope > p").getBoundingClientRect();
+        const prose = body.querySelector(":scope > p, :scope > .md-document > p").getBoundingClientRect();
         const condition = wrapper.querySelector("tbody td");
         const conditionRange = document.createRange();
         conditionRange.selectNodeContents(condition);

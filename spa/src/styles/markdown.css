@@ -19,8 +19,15 @@
 :is(.markdown, .thread-body, .task-comment-body, .plan) :is(ul, ol) { margin:.6em 0 1em; padding-left:1.65em; }
 :is(.markdown, .thread-body, .task-comment-body, .plan) li + li { margin-top:.3em; }
 :is(.markdown, .thread-body, .task-comment-body, .plan) li > :is(ul, ol) { margin:.35em 0; }
-:is(.markdown, .thread-body, .task-comment-body, .plan) > :first-child { margin-top:0; }
-:is(.markdown, .thread-body, .task-comment-body, .plan) > :last-child { margin-bottom:0; }
+:is(.markdown, .thread-body, .task-comment-body, .plan) > :first-child,
+:is(.markdown, .thread-body, .task-comment-body, .plan) > .md-document > :first-child { margin-top:0; }
+:is(.markdown, .thread-body, .task-comment-body, .plan) > :last-child,
+:is(.markdown, .thread-body, .task-comment-body, .plan) > .md-document > :last-child { margin-bottom:0; }
+.md-document { display:contents; }
+a.md-anchor { color:var(--accent); text-decoration:underline; text-underline-offset:.15em; }
+a.md-anchor:focus-visible, [data-md-heading]:focus-visible {
+  outline:2px solid var(--accent); outline-offset:3px; border-radius:2px;
+}
 :is(.markdown, .thread-body, .task-comment-body, .plan) :not(pre) > code {
   font-family:var(--mono); font-size:.9em; padding:.12em .35em;
   background:var(--code-bg); color:var(--ink); border-radius:4px;

@@ -902,6 +902,9 @@ Preview rules by response `mime` (+ `truncated`):
   CSP of `default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`.
   The hosted app's `frame-src 'none'` blocks URL navigation inside the preview
   frame while allowing the inline `srcdoc` document to render.
+- In the Files viewer, the HTML frame fills the pane below the path and mode
+  controls. The document scrolls inside the frame. Review Files keeps its
+  viewport-relative frame height inside the scrolling review page.
 - No polling. Fetch on navigation/selection only.
 
 ### 7.5 Main-worktree surface (`spa/src/views/mainWorktree.js`, new)

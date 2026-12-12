@@ -19,14 +19,14 @@ it("sends UTF-8 HTML to the sandboxed shell once and escapes the outer attribute
   const html = `<p title="L'été &amp; 雪">Café &lt; 雪</p>`;
   const markup = htmlPreviewHtml(b64(html));
   expect(markup).toContain('sandbox="allow-scripts"');
-  expect(markup).toContain('src="/app/static/html-preview-shell-v1.html"');
+  expect(markup).toContain('src="/app/static/html-preview-shell-v2.html"');
   expect(markup).not.toContain("<p");
-  expect(htmlPreviewHtml('" & <')).toContain('data-preview-html="&quot; &amp; &lt;"');
+  expect(markup).toContain("&amp;lt;p title=&amp;quot;");
   const view = new EventTarget();
   const source = {};
   const messages = [];
   const dataset = { previewHtml: b64(html) };
-  const frame = { dataset, contentWindow: source };
+  const frame = { dataset, contentWindow: source, previousElementSibling: { remove() {} }, hidden: true };
   const unbind = bindHtmlPreviews({
     ownerDocument: { defaultView: view },
     querySelectorAll: () => dataset.previewHtml ? [frame] : [],
@@ -40,6 +40,7 @@ it("sends UTF-8 HTML to the sandboxed shell once and escapes the outer attribute
   send(source);
   send(source);
   expect(messages).toEqual([html]);
+  expect(frame.hidden).toBe(false);
   unbind();
 });
 

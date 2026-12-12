@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { productionCsp } from "./productionCsp.mjs";
 
-const shell = readFileSync(new URL("../../public/html-preview-shell-v1.html", import.meta.url), "utf8");
-const policy = shell.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/)[1];
+const shell = readFileSync(new URL("../../public/html-preview-shell-v2.html", import.meta.url), "utf8");
+const headers = JSON.parse(readFileSync(
+  new URL("../../../skriftapp/buildapp/html_preview_shell_headers.json", import.meta.url),
+  "utf8",
+));
 
 export function serveHtmlPreviewPage(page, url, body) {
   const { origin } = new URL(url);
@@ -15,14 +18,10 @@ export function serveHtmlPreviewPage(page, url, body) {
 }
 
 export function serveHtmlPreviewShell(page) {
-  const url = new URL("/app/static/html-preview-shell-v1.html", page.url());
+  const url = new URL("/app/static/html-preview-shell-v2.html", page.url());
   return page.route(url.href, (route) => route.fulfill({
     contentType: "text/html; charset=utf-8",
-    headers: {
-      "Content-Security-Policy": `sandbox allow-scripts; ${policy}; frame-ancestors 'self'`,
-      "Connection-Allowlist": "(); webrtc=block",
-      "X-Frame-Options": "SAMEORIGIN",
-    },
+    headers,
     body: shell,
   }));
 }

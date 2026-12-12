@@ -124,10 +124,10 @@ has always been.
    tasks, multi-stage flows, adoption flows, and the existing qa.mjs checks
    keep passing unchanged (qa.mjs is *extended*, §8; existing checks are not
    edited).
-10. **HTML/SVG preview is sandboxed** (§7.4): HTML in `<iframe sandbox="">`
-    (no scripts, no same-origin), SVG only ever via `<img src="blob:…">`,
-    never inlined into the DOM. Every file name/path rendered goes through
-    `esc()`.
+10. **HTML/SVG preview is isolated** (§7.4): HTML runs inline scripts in an
+    opaque, sandboxed frame after the preview shell loads. The cached fallback
+    renders in a sandbox with scripts disabled. SVG previews use
+    `<img src="blob:…">`. Every rendered file name and path goes through `esc()`.
 
 ---
 
@@ -903,8 +903,14 @@ Preview rules by response `mime` (+ `truncated`):
   opaque origins and to block forms, popups, downloads, and top-page navigation.
   The shell's separate CSP allows inline scripts and styles and data images.
   Its `connect-src 'none'` and `frame-src 'none'` block fetch and child URL
-  navigation. The shell also sends an empty Connection-Allowlist and a WebRTC
-  restriction for browsers that implement them.
+  navigation. The shell also sends an empty Connection-Allowlist with WebRTC
+  enforcement disabled to avoid a Chromium renderer crash in local child
+  frames. The preview removes WebRTC constructors in its own window and keeps
+  the CSP WebRTC block for browsers that support it. Browsers without that CSP
+  block can still expose WebRTC in nested script contexts.
+- The viewer immediately displays the held bytes in a sandboxed, script-free
+  `srcdoc` with its own network and navigation restrictions. It replaces this
+  fallback after the online shell opens its message port.
 - In the Files viewer, the HTML frame fills the pane below the path and mode
   controls. The document scrolls inside the frame. Review Files keeps its
   viewport-relative frame height inside the scrolling review page.

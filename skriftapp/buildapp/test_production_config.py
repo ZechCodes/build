@@ -333,11 +333,12 @@ def test_static_preview_shell_has_its_own_csp(tmp_path, monkeypatch):
     assert directives == {
         "sandbox": ["allow-scripts"], "default-src": ["'none'"], "script-src": ["'unsafe-inline'"],
         "style-src": ["'unsafe-inline'"], "img-src": ["data:"], "connect-src": ["'none'"],
-        "frame-src": ["'none'"], "base-uri": ["'none'"], "form-action": ["'none'"],
+        "frame-src": ["'none'"], "child-src": ["'none'"], "base-uri": ["'none'"], "form-action": ["'none'"],
         "frame-ancestors": ["'self'"], "webrtc": ["'block'"],
     }
     assert response.headers["X-Frame-Options"] == "SAMEORIGIN"
-    assert response.headers["Connection-Allowlist"] == "(); webrtc=block"
+    assert response.headers["Connection-Allowlist"] == "(); webrtc=allow"
+    assert response.headers["X-DNS-Prefetch-Control"] == "off"
 
 
 def test_production_csp_nonce_enabled():

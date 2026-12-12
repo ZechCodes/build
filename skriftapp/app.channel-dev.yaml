@@ -269,4 +269,4 @@ security_headers:
   # OAuth consent may hand navigation back to the registered desktop client.
   csp_nonce: true
   # The preview shell gives file scripts their own policy and blocks child URL navigations.
-  content_security_policy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self'; connect-src 'self' data: wss://relay-dev.getbuild.ing; worker-src 'self' blob:; frame-src https://dev.getbuild.ing/app/static/html-preview-shell-v1.html; frame-ancestors 'none'; form-action 'self' getbuilding:; base-uri 'self'; object-src 'none'"
+  content_security_policy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self'; connect-src 'self' data: wss://relay-dev.getbuild.ing; worker-src 'self' blob:; frame-src https://dev.getbuild.ing/app/static/html-preview-shell-v2.html; frame-ancestors 'none'; form-action 'self' getbuilding:; base-uri 'self'; object-src 'none'"

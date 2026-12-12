@@ -480,6 +480,7 @@ impl AppState {
             return;
         };
         self.retire_task_session(task_session(&active));
+        active.agents.clear_working_clocks();
         active.plan.archived_at = Some(now_rfc3339());
         let persisted = self.finish_plan_mutation(routing.target_id.clone(), active);
         if let Err(error) = persisted {

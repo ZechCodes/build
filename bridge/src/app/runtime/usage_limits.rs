@@ -448,7 +448,7 @@ impl AppState {
             // Cold when the session went with the limit, warm when it is still
             // there and remembers the turn that stopped.
             say: Some(TurnText::reading_unread(addressed.model_choice.provider)),
-            phase: "resume",
+            phase: super::resume::RESUME_PHASE,
             wants_catch_up: true,
             survives_refusal: false,
         });

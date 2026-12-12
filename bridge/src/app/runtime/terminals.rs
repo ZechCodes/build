@@ -563,7 +563,7 @@ impl AppState {
                     exit_code: None, ..
                 }) => Some(None),
             };
-        let idle_plans: Vec<(String, Option<HarnessExit>)> = self
+        let idle_plans: Vec<_> = self
             .plans
             .iter()
             .filter(|(_, a)| a.plan.state.is_working())
@@ -582,10 +582,10 @@ impl AppState {
                     ),
                     self.agent_turn_is_undelivered(id),
                 )
-                .map(|exit| (id.clone(), exit))
+                .map(|exit| (id.clone(), root, exit))
             })
             .collect();
-        let idle_runs: Vec<(String, Option<HarnessExit>)> = self
+        let idle_runs: Vec<_> = self
             .runs
             .iter()
             .filter(|(_, a)| a.run.state.is_working())
@@ -601,12 +601,12 @@ impl AppState {
                     ),
                     self.agent_turn_is_undelivered(id),
                 )
-                .map(|exit| (id.clone(), exit))
+                .map(|exit| (id.clone(), root, exit))
             })
             .collect();
 
         let mut idle_ids: Vec<String> = Vec::new();
-        for (plan_id, exit_code) in idle_plans {
+        for (plan_id, root, exit_code) in idle_plans {
             idle_ids.push(plan_id.clone());
             let Some(mut active) = self.plans.remove(&plan_id) else {
                 continue;
@@ -625,12 +625,13 @@ impl AppState {
                 active.last_error = Some(exit.describe());
             }
             record_idle_in_thread(active.agents.sole_thread_mut(), exit_code.as_ref());
+            self.retire_idle_clock(&plan_id, &root, &mut active.agents);
             let persisted = self.finish_plan_mutation(plan_id.clone(), active);
             if let Err(e) = persisted {
                 eprintln!("idle monitor {plan_id}: {e}");
             }
         }
-        for (run_id, exit_code) in idle_runs {
+        for (run_id, root, exit_code) in idle_runs {
             idle_ids.push(run_id.clone());
             let Some(mut active) = self.runs.remove(&run_id) else {
                 continue;
@@ -652,12 +653,27 @@ impl AppState {
             }) {
                 eprintln!("idle monitor {run_id}: {e}");
             }
+            self.retire_idle_clock(&run_id, &root, &mut active.agents);
             let persisted = self.finish_run_mutation(run_id.clone(), active);
             if let Err(e) = persisted {
                 eprintln!("idle monitor {run_id}: {e}");
             }
         }
         idle_ids
+    }
+
+    fn retire_idle_clock(
+        &self,
+        owner: &str,
+        root: &std::path::Path,
+        agents: &mut crate::agent::AgentRoster,
+    ) {
+        if let Some(agent) = agents.primary_mut().filter(|agent| {
+            agent.working_since.is_some()
+                && !self.agent_clock_has_session(owner, &agent.id, Some(root))
+        }) {
+            agent.working_since = None;
+        }
     }
 
     /// Whether an entity's agent went quiet because its harness ran out of

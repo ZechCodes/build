@@ -1052,8 +1052,7 @@ impl AppState {
                 ))
     }
 
-    /// When this work item's oldest turn still in flight started — how long the
-    /// ITEM has been working, rather than how long its newest agent has.
+    /// The oldest working interval held by a live or resuming agent.
     pub(in crate::app) fn working_since_for(
         &self,
         entity_id: &str,
@@ -1064,8 +1063,13 @@ impl AppState {
                 .and_then(|thread| thread.working_since())
                 .map(str::to_string);
         };
+        let root = self.entity_agent_snapshot_root(entity_id);
         roster
             .iter()
+            .filter(|agent| {
+                agent.working_since.is_some()
+                    && self.agent_clock_has_session(entity_id, &agent.id, root.as_deref())
+            })
             .filter_map(|agent| agent.working_since.as_deref())
             .min()
             .map(str::to_string)

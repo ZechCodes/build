@@ -2,8 +2,8 @@ use super::compaction::compact_before_turn;
 use crate::agent_message::MessageKind;
 use crate::app::conversations::FrozenLegacyDelivery;
 use crate::app::{
-    ensure_agent_tab, still_pumping_instance, AgentSpawnRequest, AppState, DeliveryOutcome,
-    DeliveryPreflight, LifecycleDiagnostic, PendingAgentTurn, Spawned, TabKey, TabRole, TurnText,
+    ensure_agent_tab, AgentSpawnRequest, AppState, DeliveryOutcome, DeliveryPreflight,
+    LifecycleDiagnostic, PendingAgentTurn, Spawned, TabKey, TabRole, TurnText,
     TAB_CLOSED_UNDER_A_TURN,
 };
 use crate::delivery::StartFailure;
@@ -538,21 +538,19 @@ pub(in crate::app) fn deliver(
         }
     }
     record_sent_operation_delivery(&mut app, turn, session.turn_receipt_support());
-    if let Some(instance) = instance
-        .as_ref()
-        .filter(|instance| still_pumping_instance(&app, &key, &session, instance))
-    {
-        let was_working = app
-            .entity_agents(owner)
-            .ok()
-            .and_then(|agents| agents.by_id(agent_id))
-            .is_some_and(|agent| agent.working_since.is_some());
+    if instance.as_ref().is_some_and(|instance| {
         app.session_registry.mark_delivered_if_current(
             &key,
             &session,
             instance,
             std::time::Instant::now(),
-        );
+        )
+    }) {
+        let was_working = app
+            .entity_agents(owner)
+            .ok()
+            .and_then(|agents| agents.by_id(agent_id))
+            .is_some_and(|agent| agent.working_since.is_some());
         if !maintenance {
             app.record_work_after_stall_maintenance(owner, agent_id, &now);
         }

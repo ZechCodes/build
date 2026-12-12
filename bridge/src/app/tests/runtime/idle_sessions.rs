@@ -754,6 +754,7 @@ fn a_delivery_that_never_reaches_an_agent_is_visible_on_its_entity() {
         RunState::Building,
     );
     let turn = unreachable_turn(&mut app, "run-unreachable");
+    app.start_agent_working(&turn.owner, &turn.agent_id, "2026-09-20T03:00:00Z");
     app.delivery_queue.enqueue(turn);
     let state = app.shared();
 
@@ -784,6 +785,10 @@ fn a_delivery_that_never_reaches_an_agent_is_visible_on_its_entity() {
         record.last_error.unwrap_or_default().contains("agent"),
         "the failure must be persisted, not just held in memory"
     );
+    assert!(record
+        .agents
+        .iter()
+        .all(|agent| agent.working_since.is_none()));
 }
 
 /// The agent's own record has to carry it too.
@@ -920,6 +925,8 @@ fn a_working_run_with_no_agent_tab_is_an_anomaly_not_a_skip() {
         "run-tabless",
         RunState::Building,
     );
+    let agent = state.resolve_agent("run-tabless", None).unwrap();
+    state.start_agent_working("run-tabless", &agent.id, "2026-09-20T03:00:00Z");
     assert_eq!(
         state.mark_idle_tasks(Duration::from_secs(3600)),
         vec!["run-tabless".to_string()],
@@ -929,6 +936,7 @@ fn a_working_run_with_no_agent_tab_is_an_anomaly_not_a_skip() {
     assert_eq!(got["result"]["state"], "idle_unreported", "{got:?}");
     // No harness exited here, so no exit-code claim is invented.
     assert!(got["result"]["last_error"].is_null(), "{got:?}");
+    assert!(!state.entity_agents_working("run-tabless"));
 }
 
 /// The legacy Task half of the same hole. Its turns are queued and delivered
@@ -987,6 +995,7 @@ fn a_working_legacy_task_with_no_agent_tab_is_an_anomaly_not_a_skip() {
     insert_legacy_drafting_task(&mut state, task_id, "tabless");
     state.delivery_queue.clear_queued();
     let turn = unreachable_turn(&mut state, task_id);
+    state.start_agent_working(task_id, &turn.agent_id, "2026-09-20T03:00:00Z");
     state.delivery_queue.enqueue(turn);
     assert!(
         state.mark_idle_tasks(Duration::from_secs(3600)).is_empty(),
@@ -1003,6 +1012,7 @@ fn a_working_legacy_task_with_no_agent_tab_is_an_anomaly_not_a_skip() {
     assert_eq!(got["result"]["state"], "idle_unreported", "{got:?}");
     // No harness exited here, so no exit-code claim is invented.
     assert!(got["result"]["last_error"].is_null(), "{got:?}");
+    assert!(!state.entity_agents_working(task_id));
 }
 
 /// A delivery that unwinds has to give back what it took.

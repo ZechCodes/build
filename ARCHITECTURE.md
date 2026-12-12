@@ -3949,6 +3949,24 @@ After the process exits, ADK drains its pipes for up to five seconds. The
 stdout reader reports a pending sign-in failure before closing activity.
 The idle sweep waits for that closure before recording a crash.
 
+Agent working intervals belong to the process that is running the turn.
+Terminal delivery starts the interval after a successful write to the still
+live registration. EOF closes the interval even if the tab is retained for
+its screen. A late delivery writeback, provider Working snapshot or MCP
+progress report cannot start it again after EOF. Checkout abandonment clears
+the marks on the detached roster when its tabs retire. Failed delivery and
+idle demotion clear a working mark whose session never opened or has gone.
+
+The shutdown and crash rosters drive restart admission. After startup queues
+eligible resumptions, it durably clears any marks without a live session or
+an admitted resume and publishes the corrected owner state. This also runs
+when the roster is missing or resume is opted out. A failed resume with no
+session clears its mark. Native status observations carry the original
+interval through startup and the first resumed turn until its first turn
+boundary. The board's working timestamp uses the oldest mark held by a live
+or resuming agent. Retiring a stale mark preserves the last observed work
+activity timestamp.
+
 Agent harnesses and the user's terminals are placed through
 `bridge/src/priority.rs` as a `ChildKind` (`Agent` or `Terminal`). That covers
 PTY children in `bridge/src/pty.rs` and the piped headless harnesses

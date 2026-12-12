@@ -93,6 +93,7 @@ pub(in crate::app) fn spawn_status_pump(
         recorded_completed_success_count: 0,
         recorded_turn_end_count: 0,
         recorded_turn_open: None,
+        carries_restart_clock: None,
         recorded_limit: super::usage_limits::UsageObservation::default(),
     };
     tokio::spawn(async move {
@@ -125,6 +126,7 @@ struct StatusPump {
     recorded_completed_success_count: u64,
     recorded_turn_end_count: u64,
     recorded_turn_open: Option<bool>,
+    carries_restart_clock: Option<bool>,
     recorded_limit: super::usage_limits::UsageObservation,
 }
 
@@ -153,9 +155,26 @@ impl StatusPump {
             if !still_pumping_instance(app, &self.key, &session, instance) {
                 return false;
             }
+            // The stream can close while an observed Working snapshot waits
+            // for the app mutex. The retained tab still matches the instance.
+            if matches!(snapshot.status, AgentStatus::Working)
+                && !app.session_registry.agent_stream_is_open(&self.key)
+            {
+                return true; // The final status may still carry a usage limit or refusal.
+            }
             let owner = &instance.entity_id;
-            let refresh_metadata =
-                app.record_agent_status_snapshot_for_pump(owner, &instance.agent_id, snapshot);
+            let carried_clock = Self::carried_working_clock(
+                &mut self.carries_restart_clock,
+                instance,
+                app,
+                snapshot,
+            );
+            let refresh_metadata = app.record_agent_status_snapshot_for_pump(
+                owner,
+                &instance.agent_id,
+                snapshot,
+                carried_clock,
+            );
             if std::mem::replace(&mut self.recorded_turn_open, snapshot.turn_open)
                 != snapshot.turn_open
             {
@@ -224,6 +243,41 @@ impl StatusPump {
             DeliveryRunner::drain(&state, &timer);
         }
         !ended
+    }
+
+    /// A new native process reports Starting/Waiting before the restart
+    /// prompt reaches it. Carry the old interval through the first turn,
+    /// including snapshots that coalesce startup with its first Working.
+    fn carried_working_clock(
+        carries_restart_clock: &mut Option<bool>,
+        instance: &SessionInstance,
+        app: &AppState,
+        snapshot: &crate::harness::SessionStatusSnapshot,
+    ) -> Option<String> {
+        if matches!(snapshot.status, AgentStatus::Ended { .. })
+            || snapshot.ended_turn_count > 0
+            || snapshot.last_worked_at.is_some()
+            || snapshot.usage_limit.is_some()
+        {
+            *carries_restart_clock = Some(false);
+            return None;
+        }
+        let carries_clock = carries_restart_clock.get_or_insert_with(|| {
+            app.agent_conversation(&instance.entity_id, Some(&instance.agent_id))
+                .is_ok_and(|thread| {
+                    thread.sessions.iter().rev().any(|lineage| {
+                        lineage.id == instance.id && lineage.phase == super::resume::RESUME_PHASE
+                    })
+                })
+        });
+        if !*carries_clock {
+            return None;
+        }
+        app.entity_agents(&instance.entity_id)
+            .ok()?
+            .by_id(&instance.agent_id)?
+            .working_since
+            .clone()
     }
 }
 

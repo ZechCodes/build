@@ -133,9 +133,7 @@ pub use self::runtime::lifecycle::{
     RunAdoptionSettled, WorktreeCreated,
 };
 pub(in crate::app) use self::runtime::off_the_workers::off_the_workers;
-pub(in crate::app) use self::runtime::pumps::{
-    capture_conversation_names, spawn_tab_pumps, still_pumping_instance,
-};
+pub(in crate::app) use self::runtime::pumps::{capture_conversation_names, spawn_tab_pumps};
 #[cfg(test)]
 pub(in crate::app) use self::runtime::pumps::{
     end_of_session, spawn_activity_pump, spawn_status_pump,

@@ -12,6 +12,96 @@ const OWNER: &str = "run-status-publication";
 const START: &str = "2030-01-01T00:00:00Z";
 const STOP: &str = "2030-01-01T00:01:00Z";
 
+#[test]
+fn a_delayed_working_snapshot_does_not_restore_the_clock_after_eof() {
+    let mut fixture = Fixture::passive();
+    let working = snapshot(AgentStatus::Working, START);
+    fixture.observe(&working);
+    {
+        let mut app = fixture.state.lock().unwrap();
+        let instance = app.session_registry.session_instance(&fixture.key).unwrap();
+        app.session_registry
+            .end_agent_stream_if_current(&fixture.key, &fixture.session, &instance)
+            .unwrap();
+        app.record_agent_session_end(OWNER, &fixture.agent, &instance);
+    }
+    assert!(fixture.durable_agent().working_since.is_none());
+
+    assert!(
+        fixture.pump.observe(&working),
+        "the watch still owes its final status"
+    );
+
+    assert!(fixture.durable_agent().working_since.is_none());
+}
+
+#[test]
+fn a_working_report_received_after_session_exit_cannot_reopen_the_clock() {
+    let fixture = Fixture::passive();
+    {
+        let mut app = fixture.state.lock().unwrap();
+        let instance = app.session_registry.session_instance(&fixture.key).unwrap();
+        app.session_registry
+            .end_agent_stream_if_current(&fixture.key, &fixture.session, &instance)
+            .unwrap();
+        app.record_agent_session_end(OWNER, &fixture.agent, &instance);
+        app.on_agent_mcp_action(
+            OWNER,
+            &fixture.agent,
+            BridgeAction::PostThreadMessage {
+                body: "I was still checking the tests".into(),
+                still_working: true,
+                attachments: Vec::new(),
+                options: Vec::new(),
+            },
+        )
+        .unwrap();
+    }
+    assert!(fixture.durable_agent().working_since.is_none());
+}
+
+#[test]
+fn a_native_resume_keeps_the_clock_until_the_resumed_work_finishes() {
+    let mut fixture = Fixture::passive();
+    {
+        let mut app = fixture.state.lock().unwrap();
+        let instance = app.session_registry.session_instance(&fixture.key).unwrap();
+        app.edit_agent_conversation(OWNER, &fixture.agent, |thread, _| {
+            thread
+                .sessions
+                .iter_mut()
+                .find(|session| session.id == instance.id)
+                .unwrap()
+                .phase = "resume".into();
+            Ok(())
+        })
+        .unwrap();
+        app.start_agent_working(OWNER, &fixture.agent, START);
+    }
+    fixture.observe(&snapshot(AgentStatus::Starting, STOP));
+    assert_eq!(
+        fixture.durable_agent().working_since.as_deref(),
+        Some(START)
+    );
+    fixture.observe(&snapshot(AgentStatus::Working, STOP));
+    assert_eq!(
+        fixture.durable_agent().working_since.as_deref(),
+        Some(START)
+    );
+
+    let mut waiting = snapshot(AgentStatus::Waiting, STOP);
+    waiting.last_worked_at = Some(STOP.into());
+    waiting.ended_turn_count = 1;
+    fixture.observe(&waiting);
+    assert!(fixture.durable_agent().working_since.is_none());
+
+    let mut next = snapshot(AgentStatus::Working, STOP);
+    next.last_worked_at = waiting.last_worked_at;
+    next.ended_turn_count = 1;
+    fixture.observe(&next);
+    assert_eq!(fixture.durable_agent().working_since.as_deref(), Some(STOP));
+}
+
 struct Fixture {
     _directory: tempfile::TempDir,
     state: Arc<Mutex<AppState>>,

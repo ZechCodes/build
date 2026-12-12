@@ -50,9 +50,10 @@ fn run_abandon_waits_for_its_agents_to_die_before_removing_the_checkout() {
     let checkout = app.runs[&run_id].worktree.path.clone();
     let root = AppState::canonical_root(&checkout);
     let (death, death_handle) = OffLockGate::new();
-    let agent_id = crate::agent::derived_agent_id(&run_id);
+    let agent_id = app.resolve_agent(&run_id, None).unwrap().id;
+    app.start_agent_working(&run_id, &agent_id, "2026-09-20T03:00:00Z");
     app.session_registry.test_insert_tab(
-        derived_agent_key(&root, &run_id),
+        TabKey::agent(&root, &agent_id),
         gated_tab(
             &root,
             gated_agent_role(&agent_id),
@@ -85,6 +86,7 @@ fn run_abandon_waits_for_its_agents_to_die_before_removing_the_checkout() {
         .expect("the abandon answers once the agent is reaped");
     assert_eq!(abandoned["ok"], true, "{abandoned:?}");
     assert!(!checkout.exists(), "the checkout is removed after the reap");
+    assert!(!state.lock().unwrap().entity_agents_working(&run_id));
 }
 
 /// The wait is bounded and the removal is best-effort, as it has always

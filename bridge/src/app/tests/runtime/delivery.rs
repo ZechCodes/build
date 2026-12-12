@@ -1,4 +1,67 @@
+use super::frame_locks::{gated_tab, GatedHarness};
 use super::*;
+
+#[test]
+fn delivery_writeback_does_not_restart_the_clock_after_terminal_eof() {
+    let (dir, repo) = init_repo();
+    let (state, _) = shared_state_and_handler(&repo, dir.path());
+    let (gate, write) = OffLockGate::new();
+    let (turn, session, instance, screen) = {
+        let mut app = state.lock().unwrap();
+        let owner = adopted_run(&mut app, &repo, dir.path(), "delivery-eof");
+        let turn = PendingAgentTurn::for_run(
+            &owner,
+            app.runs.get_mut(&owner).unwrap(),
+            AgentTurn {
+                cold: "do the work".into(),
+                warm: "do the work".into(),
+                phase: "test",
+            },
+        );
+        let mut tab = gated_tab(
+            &turn.root,
+            TabRole::Agent {
+                owner: owner.clone(),
+                agent_id: turn.agent_id.clone(),
+                provider: turn.model_choice.provider,
+            },
+            GatedHarness::new().accepting_turn_through(gate),
+        );
+        let instance = app
+            .record_agent_session_start(
+                &owner,
+                &turn.agent_id,
+                &turn.root,
+                &turn.model_choice,
+                turn.phase,
+            )
+            .unwrap();
+        let session = Arc::clone(&tab.session);
+        let screen = tab.screen.clone().unwrap();
+        tab.session_instance = Some(instance.clone());
+        app.session_registry.test_insert_tab(turn.tab_key(), tab);
+        (turn, session, instance, screen)
+    };
+    let owner = turn.owner.clone();
+    let key = turn.tab_key();
+    let delivering = {
+        let state = Arc::clone(&state);
+        std::thread::spawn(move || {
+            crate::app::deliver(&state, &turn, &FrameClock::new().frame("test"))
+        })
+    };
+    write.wait_for_arrival();
+    end_of_session(&state, &key, &session, Some(&instance), &screen);
+    write.release();
+
+    assert!(matches!(
+        delivering.join().unwrap().unwrap(),
+        DeliveryOutcome::Delivered(Some(_))
+    ));
+    let app = state.lock().unwrap();
+    assert!(!app.session_registry.agent_is_live(&key));
+    assert!(!app.entity_agents_working(&owner));
+}
 
 /// The feed row for a run, off `board.list` — the one place `working` is
 /// actually read from, so a test about a stuck working state asks there.

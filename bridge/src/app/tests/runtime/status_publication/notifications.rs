@@ -120,7 +120,7 @@ fn assert_fresh(items: &[Value], at: &str) {
 
 fn stage(fixture: &Fixture, at: &str) {
     let mut app = fixture.state.lock().unwrap();
-    assert!(app.record_agent_status_snapshot_for_pump(OWNER, &fixture.agent, &worked(at)));
+    assert!(app.record_agent_status_snapshot_for_pump(OWNER, &fixture.agent, &worked(at), None));
 }
 
 fn prepare(fixture: &Fixture) -> SnapshotDelta {

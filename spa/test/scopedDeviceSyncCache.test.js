@@ -518,6 +518,51 @@ it("runtime state enrichment during a capture does not cancel durable catch-up o
   expect((await raw("row", "owner-1")).agents[0]).not.toHaveProperty("turn_open");
 });
 
+it.each(["idle", "absent"])("a reconnect board pull clears the maker's clock when its cached worker is %s", async (state) => {
+  const writer = create();
+  const records = deviceRecords().map((record) => record.kind === "agent"
+    ? { ...record, row: { ...record.row, created_by: "maker" } } : record);
+  await publish(writer, records, { snapshot: true });
+  const { enrichDeviceRuntimeState, enrichDeviceRuntimeBoard } = await import("../src/core/scopedDeviceRuntime.js");
+  const { agentLineage, withRollup } = await import("../src/core/agentLineageModel.js");
+  const { railWorkStatus } = await import("../src/core/agentRailModel.js");
+  const worker = { id: "agent-1", thread_id: "thread-1", thread_generation_revision: 1 };
+  const working_time = { since: "2026-11-08T16:41:11Z" };
+  const maker = { id: "maker", state: "idle" };
+  const clock = async () => {
+    const agent = (await raw("row", "owner-1")).agents[0];
+    const lineage = agentLineage([{ agent: maker, entityId: "project-owner" }, { agent, entityId: "owner-1" }], { namesMakers: true });
+    return railWorkStatus(null, Date.parse("2026-12-12T17:41:11Z"), [], "Agent", withRollup(maker, lineage)).working;
+  };
+  await enrichDeviceRuntimeState(deviceId, "owner-1", {
+    agents: [{ ...worker, state: "live", working: true, working_time }],
+  }, () => true);
+  expect(await clock()).toBe("817:00");
+
+  const agents = state === "absent" ? [] : [{ ...worker, state, working: false, working_time: null }];
+  await enrichDeviceRuntimeBoard(deviceId, { items: [{ kind: "branch", entity_id: "owner-1", agents }] }, () => true);
+
+  expect((await raw("row", "owner-1")).agents[0]).toMatchObject({ working: false, working_time: null });
+  expect(await clock()).toBe("");
+});
+
+it("a stopped worker's state push supersedes a pending board clock observation", async () => {
+  const writer = create();
+  await publish(writer, deviceRecords(), { snapshot: true });
+  const { enrichDeviceRuntimeState, enrichDeviceRuntimeBoard } = await import("../src/core/scopedDeviceRuntime.js");
+  const { pushFence } = await import("../src/core/pushFence.js");
+  const worker = { id: "agent-1", thread_id: "thread-1", thread_generation_revision: 1 };
+  const fence = pushFence();
+  await enrichDeviceRuntimeState(deviceId, "owner-1", {
+    agents: [{ ...worker, state: "idle", working: false, working_time: null }],
+  }, () => true, { pushed: true });
+  await enrichDeviceRuntimeBoard(deviceId, { items: [{
+    kind: "branch", entity_id: "owner-1",
+    agents: [{ ...worker, state: "live", working: true, working_time: { since: "2026-11-08T16:41:11Z" } }],
+  }] }, () => true, { fence });
+  expect((await raw("row", "owner-1")).agents[0]).toMatchObject({ state: "idle", working: false, working_time: null });
+});
+
 it("runtime workspace verdict enrichment during a capture survives a durable workspace update", async () => {
   const writer = create(); await publish(writer, deviceRecords(), { snapshot: true });
   const captured = await writer.capture();

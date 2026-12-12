@@ -5469,6 +5469,14 @@ uses the known headless provider to keep chat visible. The open chat retains
 its body and composer as the provisional worker gains its thread ID, and its
 visible reader follows the created conversation for live updates.
 
+A scoped `board.list` pull refreshes agent runtime fields on the matching
+cached rows and conversation generations. Entity state pushes supersede older
+pulls. A stopped agent, or an agent missing from a complete roster, loses its
+cached working flag and clock. Project board rows contain the pin, so a project
+with a cached running worker also refreshes runtime fields through the full
+`agent.list` roster. The journal continues to own roster membership and the
+rail redraws when the cache publishes those observations.
+
 The inbox derives project activity from the same complete roster and cached
 lineage as chat, including workers absent from pinned-only board rows. Lineage
 deduplicates canonical conversations within their owner before building child

@@ -3113,6 +3113,29 @@ const expectRuntimeBoard = (feed, observation) => {
   expect(feed.runs).toEqual(stampedRuntimeRows(observation.runs));
 };
 
+it("refreshes a cached working project worker through the full roster on reconnect", async () => {
+  vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
+  deviceScopedSupported = true; projectWorkersSupported = true;
+  script["sync.snapshot"] = () => scopedAnswer({ watermark: "1", cursor: "device-cursor", records: projectDeviceRecords() });
+  script["sync.changes"] = () => scopedAnswer({ head: "1", cursor: "device-cursor", changes: [] });
+  script["board.list"] = () => ({ items: [{ kind: "project", entity_id: "project-owner",
+    agents: [expectedDeviceProjectRoster.agents[1]] }] });
+  script["agent.list"] = () => ({ ...expectedDeviceProjectRoster, agents: [
+    { ...expectedDeviceWorker, state: "idle", working: false, working_time: null }, expectedDeviceProjectRoster.agents[1],
+  ] });
+  try {
+    sync.startCacheSync(); await passesSettled(sync, "dev-1");
+    const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+    await enrichDeviceRuntimeState("dev-1", "project-owner", { agents: [
+      { ...expectedDeviceWorker, state: "live", working: true, working_time: { since: "2026-11-08T16:41:11Z" } },
+    ] }, () => true);
+    await sync.syncDevice("dev-1", "connection");
+    await passesSettled(sync, "dev-1");
+    expect((await read("project-owner", "project-agents")).value.agents[0])
+      .toMatchObject({ state: "idle", working: false, working_time: null });
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it.each(["connection", "reconnect", "visibility"])("reads only runtime board collections on the existing owned %s trigger", async (trigger) => {
   vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
   deviceScopedSupported = true; projectWorkersSupported = true;

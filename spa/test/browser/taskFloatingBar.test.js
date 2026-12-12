@@ -1,7 +1,9 @@
 import { expect, it } from "vitest";
 import answer from "../../../fixtures/api/v1/tasks.get.json";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
+import { mountChatMenu } from "./chatMenuSeed.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
+import { mountVerdictReviewTask } from "./taskReviewVerdictsFixture.mjs";
 
 const session = await useLayoutSession([deviceShim]);
 const field = "#task-comment";
@@ -155,6 +157,69 @@ for (const width of [390, 1280]) {
       expect((await measure(page)).top).toBe(reading);
     }, { width, height: 844 });
   }, 25_000);
+}
+
+function measureComposer(panel) {
+  return panel.evaluate((node) => {
+    const rect = (selector) => node.querySelector(selector).getBoundingClientRect();
+    const frame = node.getBoundingClientRect();
+    const toolbar = rect(".composer-bar");
+    const button = rect(".composer-send");
+    const clip = rect(".composer-attach .caret");
+    const field = rect("textarea");
+    return {
+      top: button.top - frame.top,
+      toolbarOffset: (button.top - toolbar.top) - (toolbar.bottom - button.bottom),
+      right: frame.right - button.right,
+      bottom: frame.bottom - button.bottom,
+      clipOffset: (clip.top + clip.bottom - button.top - button.bottom) / 2,
+      fieldHeight: field.height,
+      draftGap: button.top - field.bottom,
+    };
+  });
+}
+
+for (const width of [390, 1280]) {
+  for (const surface of ["task", "review", "thread"]) {
+    it(`insets the ${surface} composer controls at ${width}px`, async () => {
+      await session.withPage(async ({ page, basePath }) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        const thread = surface === "thread";
+        if (thread) {
+          await mountChatMenu(page, basePath, width === 390 ? "phone" : "desktop", { theme: "dark" });
+        } else if (surface === "review") {
+          await mountVerdictReviewTask(page, basePath);
+          if (width <= 640) await page.locator('[data-review-view="comments"]').click();
+        } else {
+          await mountTask(page, basePath);
+          await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+        }
+        const panel = page.locator(thread ? ".rail-composer .composer-glass" : `${bar} .composer-glass`);
+        const input = panel.locator("textarea");
+        await input.waitFor({ state: "visible" });
+        expect(await input.inputValue()).toBe("");
+        const empty = await measureComposer(panel);
+        await captureLayout(page, `composer-inset-${surface}-${width}-empty.png`);
+
+        await input.fill(message);
+        await settleMotion(panel);
+        const drafted = await measureComposer(panel);
+        await captureLayout(page, `composer-inset-${surface}-${width}-draft.png`);
+
+        // Thread inputs already have a full-width field over the toolbar when empty.
+        const emptyOffset = thread ? empty.toolbarOffset : empty.top - empty.bottom;
+        expect(Math.abs(emptyOffset), JSON.stringify(empty)).toBeLessThanOrEqual(1);
+        expect(drafted.fieldHeight).toBeGreaterThan(empty.fieldHeight);
+        expect(drafted.draftGap).toBeGreaterThan(0);
+        expect(Math.abs(drafted.bottom - empty.bottom), JSON.stringify(drafted)).toBeLessThanOrEqual(1);
+        for (const layout of [empty, drafted]) {
+          expect(layout.bottom).toBeGreaterThan(1);
+          expect(Math.abs(layout.bottom - layout.right), JSON.stringify(layout)).toBeLessThanOrEqual(1);
+          expect(Math.abs(layout.clipOffset), JSON.stringify(layout)).toBeLessThanOrEqual(1);
+        }
+      }, { width, height: 844 });
+    }, 30_000);
+  }
 }
 
 async function composerState(page) {

@@ -831,7 +831,7 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
    editor as soon as it contains text. Focus and empty attachment drafts keep
    the compact layout, and the textarea never leaves the grid. */
 .composer.composer-inline {
-  --composer-toolbar-height:calc(var(--composer-control-size) + var(--composer-toolbar-pad-top) + var(--composer-toolbar-pad-bottom));
+  --composer-toolbar-height:calc(var(--composer-control-size) + 2 * var(--composer-toolbar-inset));
   display:grid; grid-template-columns:minmax(0, 1fr) auto; grid-template-rows:auto 0px;
   transition:border-color var(--motion-fast), box-shadow var(--motion-fast), grid-template-rows var(--motion-base) var(--ease-out);
 }
@@ -842,7 +842,6 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .composer-inline > .composer-bar { grid-area:1 / 2 / 3 / 3; align-self:end; }
 .composer-inline:has(> textarea:not(:placeholder-shown)) { grid-template-rows:auto var(--composer-toolbar-height); }
 .composer-inline > textarea:not(:placeholder-shown) { grid-column-end:3; }
-.composer-inline .composer-attach { height:auto; }
 .composer-inline .composer-attach .splitmenu { right:0; left:auto; }
 @media (prefers-reduced-motion:reduce) {
   .composer.composer-inline { transition:none; }

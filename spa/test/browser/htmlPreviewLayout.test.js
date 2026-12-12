@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { mountFilesExplorer, openFile } from "./filesExplorerSeed.mjs";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { serveHtmlPreviewShell } from "./htmlPreviewShellFixture.mjs";
 
 const htmlFile = {
   name: "workspace-stories.html",
@@ -38,6 +39,7 @@ it.each([
   { name: "tablet", width: 834, height: 1112, hasTouch: true },
 ])("fills the file viewer on $name", async ({ name, width, height, hasTouch }) => {
   await withLayoutPage(async ({ page, basePath }) => {
+    await serveHtmlPreviewShell(page);
     await mountFilesExplorer(page, basePath, { htmlFile });
     const open = async (path) => {
       if (hasTouch) await page.locator("[data-pane-handle]").tap();
@@ -45,7 +47,7 @@ it.each([
     };
     await open(htmlFile.name);
     const iframe = page.locator(".file-reading-layer iframe");
-    const heading = iframe.contentFrame().getByRole("heading", { name: "Workspace user stories" });
+    const heading = iframe.contentFrame().frameLocator("iframe").getByRole("heading", { name: "Workspace user stories" });
     await heading.waitFor();
     const geometry = await iframe.evaluate((frame) => {
       const box = frame.getBoundingClientRect();

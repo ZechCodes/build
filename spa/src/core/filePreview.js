@@ -24,12 +24,23 @@ export function decodeBase64Text(contentB64) {
 }
 
 export function htmlPreviewHtml(contentB64) {
-  // srcdoc resolves relative URLs against the app. Add the preview's policy
-  // before any file content so its subresources cannot request app URLs.
-  const policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
-  const srcdoc = `<!doctype html>${meta}${decodeBase64Text(contentB64)}`;
-  return `<iframe class="fhtml" sandbox="" srcdoc="${esc(srcdoc)}"></iframe>`;
+  return `<iframe class="fhtml" title="HTML preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src="/app/static/html-preview-shell-v1.html" data-preview-html="${esc(contentB64)}"></iframe>`;
+}
+
+export function bindHtmlPreviews(host) {
+  const window = host.ownerDocument.defaultView;
+  const receive = ({ data, origin, ports, source }) => {
+    if (data !== "build.html-preview-ready" || origin !== "null" || ports.length !== 1) return;
+    const frame = [...host.querySelectorAll("iframe.fhtml[data-preview-html]")]
+      .find((candidate) => candidate.contentWindow === source);
+    if (!frame) return;
+    const html = decodeBase64Text(frame.dataset.previewHtml);
+    delete frame.dataset.previewHtml;
+    ports[0].postMessage(html);
+    ports[0].close();
+  };
+  window.addEventListener("message", receive);
+  return () => window.removeEventListener("message", receive);
 }
 
 export function sourcePreviewHtml(path, text) {

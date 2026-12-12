@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { withLayoutPage } from "./layoutHarness.mjs";
-import { productionCsp } from "./productionCsp.mjs";
+import { serveHtmlPreviewPage, serveHtmlPreviewShell } from "./htmlPreviewShellFixture.mjs";
 
 const image = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24"><rect width="32" height="24" fill="green"/></svg>';
 const fixtureDocument = `<!doctype html><body>
@@ -12,6 +12,7 @@ it("renders sandboxed HTML from Files and review Files under production CSP", as
   await withLayoutPage(async ({ page }) => {
     const origin = new URL(page.url()).origin;
     const previewUrl = `${origin}/html-preview-csp`;
+    await serveHtmlPreviewShell(page);
     const documentBytes = Buffer.from(`<!doctype html>
       <style>#preview-marker { width: 123px; }</style>
       <p id="preview-marker">Café &amp; 雪</p>
@@ -19,17 +20,23 @@ it("renders sandboxed HTML from Files and review Files under production CSP", as
       <img src="/preview-probe-image">
       <img src="${origin}/preview-probe-absolute">
       <link rel="stylesheet" href="/preview-probe-style">
-      <script>document.body.dataset.scriptRan = "inline";</script>
+      <script>
+        document.body.dataset.scriptRan = "inline";
+        try { void top.document.body; document.body.dataset.parentAccess = "allowed"; }
+        catch (error) { document.body.dataset.parentAccess = error.name; }
+        fetch("/preview-probe-fetch").then(
+          () => { document.body.dataset.fetch = "allowed"; },
+          () => { document.body.dataset.fetch = "blocked"; }
+        );
+      </script>
       <script src="${origin}/preview-probe.js"></script>
+      <button onclick="this.textContent = 'Handler ran'">Run handler</button>
+      <button onclick="location.assign('/preview-probe-self')">Navigate preview</button>
       <a href="/preview-probe-relative-link">Open relative link</a>
       <a href="${origin}/preview-probe-absolute-link">Open absolute link</a>
       <a href="/preview-probe-top" target="_top">Open top link</a>
       <form action="/preview-probe-form"><button>Submit form</button></form>`, "utf8");
-    await page.route(previewUrl, (route) => route.fulfill({
-      contentType: "text/html; charset=utf-8",
-      headers: { "Content-Security-Policy": productionCsp },
-      body: fixtureDocument,
-    }));
+    await serveHtmlPreviewPage(page, previewUrl, fixtureDocument);
     await page.route(`${origin}/html-preview-file`, (route) => route.fulfill({
       json: { size: documentBytes.length, pageEnd: documentBytes.indexOf("é") + 1, content_b64: documentBytes.toString("base64") },
     }));
@@ -51,18 +58,24 @@ it("renders sandboxed HTML from Files and review Files under production CSP", as
     };
 
     const response = await page.goto(previewUrl);
-    expect(response.headers()["content-security-policy"]).toBe(productionCsp);
+    expect(response.headers()["content-security-policy"]).toContain(`frame-src ${origin}/app/static/html-preview-shell-v1.html;`);
     const hosts = ["files", "review", "review-paged"];
     for (const host of hosts) {
       const iframe = page.locator(`#${host} iframe.fhtml`);
-      const frame = iframe.contentFrame();
+      const child = iframe.contentFrame().locator("iframe");
+      const frame = child.contentFrame();
       const marker = await frame.locator("#preview-marker").evaluate((element) => ({
         text: element.textContent, width: element.getBoundingClientRect().width, origin: window.origin,
       }), null, { timeout: 5_000 });
       expect(marker, host).toEqual({ text: "Café & 雪", width: 123, origin: "null" });
-      expect(await iframe.getAttribute("sandbox")).toBe("");
+      expect(await iframe.getAttribute("sandbox")).toBe("allow-scripts");
+      expect(await child.getAttribute("sandbox")).toBe("allow-scripts");
       expect(await iframe.evaluate((element) => element.contentDocument)).toBeNull();
-      expect(await frame.locator("body").getAttribute("data-script-ran")).toBeNull();
+      await expect.poll(() => frame.locator("body").getAttribute("data-script-ran"), { timeout: 1_500 }).toBe("inline");
+      expect(await frame.locator("body").getAttribute("data-parent-access")).toBe("SecurityError");
+      await expect.poll(() => frame.locator("body").getAttribute("data-fetch")).toBe("blocked");
+      await frame.getByRole("button", { name: "Run handler" }).click();
+      expect(await frame.getByRole("button", { name: "Handler ran" }).count()).toBe(1);
       expect(await frame.locator("#data-image").evaluate(async (image) => {
         await image.decode();
         return image.naturalWidth;
@@ -72,11 +85,12 @@ it("renders sandboxed HTML from Files and review Files under production CSP", as
       expect(page.url()).toBe(previewUrl);
     }
     await waitForSentinel();
-    for (const link of ["Open relative link", "Open absolute link"]) {
+    for (const name of ["Open relative link", "Open absolute link", "Navigate preview"]) {
       // Each navigation has its own preview document to start from.
       await page.reload();
       for (const host of hosts) {
-        await page.frameLocator(`#${host} iframe.fhtml`).getByRole("link", { name: link }).click();
+        const frame = page.frameLocator(`#${host} iframe.fhtml`).frameLocator("iframe");
+        await frame.getByText(name, { exact: true }).click();
       }
       await waitForSentinel();
     }

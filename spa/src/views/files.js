@@ -27,8 +27,8 @@
 // own directory) nothing keeps those records true but this tab, so there they
 // are a seed: painted at once, then read through anyway.
 //
-// SECURITY: every name/path is escaped. HTML previews render in a
-// `sandbox=""` iframe using `srcdoc` (no scripts, no same-origin); SVG and
+// SECURITY: every name/path is escaped. The HTML preview shell gives file
+// scripts their own opaque, CSP-restricted frame. SVG and
 // images render via `<img src="blob:...">` — never inlined into the DOM. The
 // server fences the scope root and every path; this view never sends host paths.
 
@@ -47,7 +47,7 @@ import {
 } from "../core/pagedFileView.js";
 import { markdownHtml } from "../core/markdown.js";
 import { langForPath } from "../core/highlight.js";
-import { decodeBase64Text, htmlPreviewHtml, mediaPreviewHtml, previewHasSourceToggle, previewModeFor, sourcePreviewHtml } from "../core/filePreview.js";
+import { bindHtmlPreviews, decodeBase64Text, htmlPreviewHtml, mediaPreviewHtml, previewHasSourceToggle, previewModeFor, sourcePreviewHtml } from "../core/filePreview.js";
 export { decodeBase64Text, mediaPreviewHtml, previewHasSourceToggle, previewModeFor, sourcePreviewHtml } from "../core/filePreview.js";
 import { initPaneDrawer, paneDrawerHtml } from "../core/paneDrawer.js";
 import { isDotenvPath, renderDotenvSourceHtml, SPOILER_DOTS } from "../core/secrets.js";
@@ -175,6 +175,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   const treeListEl = body.querySelector(".ftree-list");
   const tabStripEl = body.querySelector(".ftabs");
   const previewEl = body.querySelector(".fpdoc");
+  const unbindHtmlPreviews = bindHtmlPreviews(previewEl);
   let stopPreviewHeadMeasurement = () => {};
   const measurePreviewHead = () => {
     stopPreviewHeadMeasurement();
@@ -942,6 +943,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
       unwatchFile = null;
       stopPagedView();
       stopPreviewHeadMeasurement();
+      unbindHtmlPreviews();
       editor?.dispose();
       viewingContext?.clear?.();
       document.removeEventListener("selectionchange", onDocumentSelectionChange);

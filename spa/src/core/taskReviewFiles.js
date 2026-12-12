@@ -16,7 +16,7 @@ import { readCached, recordWriteOf, subscribeCache, writeCached } from "./localC
 import { onBridgeGreeted, watchChanges } from "./changeEvents.js";
 import { syncPaneShown } from "./syncVisibleScopes.js";
 import { esc } from "./text.js";
-import { decodeBase64Text, htmlPreviewHtml, mediaPreviewHtml, previewModeFor, sourcePreviewHtml } from "./filePreview.js";
+import { bindHtmlPreviews, decodeBase64Text, htmlPreviewHtml, mediaPreviewHtml, previewModeFor, sourcePreviewHtml } from "./filePreview.js";
 import { isDotenvPath, maskDotenvLine, SPOILER_DOTS } from "./secrets.js";
 import { paintInlineReviewRows, placeReviewComposer, reviewComposerMatches, reviewReplyAt } from "./taskReviewInline.js";
 
@@ -121,6 +121,7 @@ export function mountTaskReviewFiles(host, options) {
   host.innerHTML = `<div class="trf-labels">${live ? '<span>Not a Git repository</span><span>Live files — not saved with this review</span>' : '<span>Files at saved commit</span>'}</div><div class="trf-status" role="status"></div><div class="trf-layout"><div class="trf-tree" role="tree" aria-label="Review files"></div><div class="trf-right"><div class="trf-tabs"></div><div class="trf-preview"></div></div></div>`;
   const status = host.querySelector(".trf-status");
   const preview = host.querySelector(".trf-preview");
+  const unbindHtmlPreviews = bindHtmlPreviews(preview);
   const treeEl = host.querySelector(".trf-tree");
   const treeFailureAddress = address("task-review-tree-error", "");
   const fileFailureAddress = (name) => address("task-review-file-error", name);
@@ -464,6 +465,7 @@ export function mountTaskReviewFiles(host, options) {
       liveWatcher?.dispose();
       stopLiveGreeting();
       preview.removeEventListener("click", onPreviewClick);
+      unbindHtmlPreviews();
       host.querySelector(".trf-tabs").removeEventListener("click", onTabSelection, true);
       paged?.dispose();
       preview.querySelectorAll("img, audio, video").forEach(releaseMediaSource);

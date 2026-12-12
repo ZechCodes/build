@@ -40,12 +40,15 @@ async function mountEnvironment(page, basePath) {
     const { app, browser, cache, contexts, support, ui, wizard } = window.__layoutModules;
     const deviceId = "folder-picker-device";
     const listing = { path: "/projects", parent: "/", entries: [] };
+    const subfolders = Array.from({ length: 40 }, (_, index) => ({
+      name: `folder-${index}`, path: `/projects/folder-${index}`,
+    }));
     app.App.devices = [{ id: deviceId, name: "Laptop" }];
     const call = async method => {
       if (method !== "fs.list") throw new Error(`Unexpected fixture RPC: ${method}`);
       return new Promise(resolve => {
         window.finishListing = () => resolve({
-          ...listing, entries: [{ name: "app", path: "/projects/app", is_git: true, is_hidden: true }],
+          ...listing, entries: [...subfolders, { name: "app", path: "/projects/app", is_git: true, is_hidden: true }],
         });
       });
     };
@@ -79,7 +82,8 @@ it.each([
     await page.getByRole("combobox", { name: "Isolation" }).selectOption("worktree");
     await page.evaluate(() => window.folderWizard.flushDraft());
 
-    await press(page.getByRole("button", { name: "Choose folder…" }));
+    const chooseFolder = page.getByRole("button", { name: "Choose folder…" });
+    await press(chooseFolder);
     const listPath = page.locator(".browse-path");
     await listPath.waitFor({ timeout: 5000 });
     expect(await listPath.textContent()).toBe("/projects");
@@ -90,6 +94,14 @@ it.each([
     await page.evaluate(() => window.finishListing());
     await page.waitForFunction(title => !title.isConnected, beforeListing, { timeout: 5000 });
     expect(await listPath.isVisible()).toBe(true);
+    const useApp = page.locator('.browse-list button.use[data-path="/projects/app"]');
+    await useApp.waitFor({ timeout: 5000 });
+    const list = page.locator(".browse-list");
+    const scrollBeforePush = await list.evaluate(element => {
+      element.scrollTop = 200;
+      return element.scrollTop;
+    });
+    expect(scrollBeforePush).toBe(200);
 
     const beforePush = await page.locator("#create-workspace-title").elementHandle();
     await page.evaluate(() => {
@@ -101,9 +113,11 @@ it.each([
     await page.waitForFunction(title => !title.isConnected, beforePush, { timeout: 5000 });
     expect(await listPath.isVisible()).toBe(true);
     expect(await page.getByRole("checkbox", { name: "Show hidden" }).isChecked()).toBe(true);
+    expect.soft(await list.evaluate(element => element.scrollTop), "folder list scroll offset").toBe(scrollBeforePush);
 
-    await press(page.getByRole("button", { name: "Use", exact: true }));
+    await press(useApp);
     expect(await listPath.count()).toBe(0);
+    expect.soft(await chooseFolder.evaluate(element => element === document.activeElement), "focus on the chosen folder row").toBe(true);
     expect(await page.locator("[data-folder-drafts] fieldset").first().textContent()).toContain("/projects/app");
     expect(await page.locator("#create-folder-label-0").inputValue()).toBe("Application");
     expect(await page.locator("#create-folder-branch-0").inputValue()).toBe("release");

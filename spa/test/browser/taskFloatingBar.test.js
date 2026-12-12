@@ -163,12 +163,13 @@ function measureComposer(panel) {
   return panel.evaluate((node) => {
     const rect = (selector) => node.querySelector(selector).getBoundingClientRect();
     const frame = node.getBoundingClientRect();
+    const toolbar = rect(".composer-bar");
     const button = rect(".composer-send");
     const clip = rect(".composer-attach .caret");
     const field = rect("textarea");
     return {
       top: button.top - frame.top,
-      toolbarTop: button.top - rect(".composer-bar").top,
+      toolbarOffset: (button.top - toolbar.top) - (toolbar.bottom - button.bottom),
       right: frame.right - button.right,
       bottom: frame.bottom - button.bottom,
       clipOffset: (clip.top + clip.bottom - button.top - button.bottom) / 2,
@@ -206,10 +207,11 @@ for (const width of [390, 1280]) {
         await captureLayout(page, `composer-inset-${surface}-${width}-draft.png`);
 
         // Thread inputs already have a full-width field over the toolbar when empty.
-        const emptyTop = thread ? empty.toolbarTop + 1 : empty.top;
-        expect(Math.abs(emptyTop - empty.bottom), JSON.stringify(empty)).toBeLessThanOrEqual(1);
+        const emptyOffset = thread ? empty.toolbarOffset : empty.top - empty.bottom;
+        expect(Math.abs(emptyOffset), JSON.stringify(empty)).toBeLessThanOrEqual(1);
         expect(drafted.fieldHeight).toBeGreaterThan(empty.fieldHeight);
         expect(drafted.draftGap).toBeGreaterThan(0);
+        expect(Math.abs(drafted.bottom - empty.bottom), JSON.stringify(drafted)).toBeLessThanOrEqual(1);
         for (const layout of [empty, drafted]) {
           expect(layout.bottom).toBeGreaterThan(1);
           expect(Math.abs(layout.bottom - layout.right), JSON.stringify(layout)).toBeLessThanOrEqual(1);

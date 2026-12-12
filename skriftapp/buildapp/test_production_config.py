@@ -307,6 +307,12 @@ def test_production_csp_core_directives_are_self():
     assert directives["object-src"] == ["'none'"]
 
 
+@pytest.mark.parametrize("config_name", ("app.yaml", "app.channel-dev.yaml"))
+def test_hosted_csp_blocks_preview_frame_url_navigation(config_name):
+    directives = _csp_directives(load_config(config_name))
+    assert directives["frame-src"] == ["'none'"]
+
+
 def test_production_csp_nonce_enabled():
     assert load_config("app.yaml")["security_headers"]["csp_nonce"] is True
 

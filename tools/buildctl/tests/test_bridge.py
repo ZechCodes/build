@@ -113,19 +113,21 @@ class FakeRunner:
             if self.old_auth_on_stop:
                 self.append_auth()
         if args[2] == "start":
-            assert self.stop_seen
-            self.exe.unlink(missing_ok=True)
-            if self.mismatch:
-                target = self.home / "wrong-binary"
-                target.write_text("wrong")
-            else:
-                target = self.installed
-            self.exe.symlink_to(target)
-            if self.transport_log:
-                self.append_auth(self.transport_log)
-            if self.auth:
-                self.append_auth()
+            self.start_service()
         return "", 0
+
+    def start_service(self):
+        assert self.stop_seen
+        self.exe.unlink(missing_ok=True)
+        target = self.installed
+        if self.mismatch:
+            target = self.home / "wrong-binary"
+            target.write_text("wrong")
+        self.exe.symlink_to(target)
+        if self.transport_log:
+            self.append_auth(self.transport_log)
+        if self.auth:
+            self.append_auth()
 
     def append_auth(self, line="relay: authenticated"):
         log = self.home / ".local/state/build-dev/log/bridge.err.log"

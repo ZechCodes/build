@@ -44,12 +44,16 @@ export function createTaskTimelineVisit() {
 
 export function taskReadingViewport(host) {
   const pane = host.getBoundingClientRect();
-  const header = host.querySelector(".task-page-head")?.getBoundingClientRect();
   const bar = host.querySelector("[data-task-comment-bar]")?.getBoundingClientRect();
   return {
-    top: Math.max(pane.top + host.clientTop, header?.bottom ?? pane.top),
+    top: readingTop(host, pane.top),
     bottom: bar?.height ? Math.min(pane.bottom, bar.top) : pane.bottom,
   };
+}
+
+function readingTop(host, paneTop) {
+  const header = host.querySelector(".task-page-head")?.getBoundingClientRect();
+  return Math.max(paneTop + host.clientTop, header?.bottom ?? paneTop);
 }
 
 const entries = (host) => Array.from(host.querySelectorAll(".task-timeline > .task-entry[data-key]"));
@@ -110,8 +114,8 @@ export const taskTimelineLandingSpace = (host) => parseFloat(host.style.getPrope
 export const clearTaskTimelineLanding = (host) => host.style.removeProperty(landingSpace);
 
 export function taskTimelineLandingTop(host, element) {
-  const padding = parseFloat(getComputedStyle(host).scrollPaddingTop) || 0;
-  const shift = element.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientTop - padding;
+  // The CSS scroll inset can lag behind the sticky header as it collapses.
+  const shift = element.getBoundingClientRect().top - readingTop(host, host.getBoundingClientRect().top);
   // Stay on the visible side of the header when layout leaves a fractional
   // scroll offset and the browser rounds the scroll write to a whole pixel.
   const top = Math.max(0, Math.floor(host.scrollTop + shift));

@@ -16,13 +16,19 @@ Each test states its pass criterion in its doc comment:
 | Concurrent load | Four RTC sessions, 32 SSE streams, four families with eight streams each; all four RTC handlers enter a gate and remain pending throughout each batch's four successful REST calls; release them only after every REST response, completing 32 calls per transport; ninth family and 33rd global streams refuse with retryable `overloaded` |
 | Ordered SSE pushes | Each of the 32 SSE streams delivers exactly `0, 1, 2`, with no trailing event queued; no RTC push-order claim is made |
 | Separate admission | Saturating the production 1024-frame carrier queue returns `busy`; REST snapshot reads still finish with all streams admitted |
-| Bounded buffering | Separate 32 MiB RPC and 32 MiB SSE allowances; at most 1 MiB/128 queued items per stream; all allowances returned after settlement |
+| Bounded buffering | Separate 288 MiB RPC and 32 MiB SSE allowances on current dev; at most 1 MiB/128 queued items per stream; all allowances returned after settlement |
 | Cancellation | Carrier close and HTTP future cancellation fence output; running work retains its allowance until settlement; stream cancellation admits a same-family replacement |
 | Reservation drop order | A synchronized blocked family cleanup cannot expose returned pool permits first; no sleep or scheduling race decides this assertion |
 | Stalled revocation | All 32 pending writers end within 25 ms of local authority invalidation, alongside teardown of all four RTC carriers |
 | Idle revocation | An already waiting stream must end within the same 25 ms without another event or heartbeat |
 | Cleanup reentry | Reaper notification can synchronously re-enter cleanup without a registry-lock deadlock; the body then closes and returns its reservation |
 | Composed drain | HTTP shutdown plus RTC carrier close and the production dedicated-runtime stop refuses old/new HTTP openings and old carrier traffic, cancels fresh RTC admission on the stopped driver, joins every stream task within 5 s, fences in-flight output and returns both pools |
+
+The historical #977 run used a 32 MiB RPC allowance. The current load test
+checks that all RPC reservations return to the 288 MiB `TOTAL_BUFFER_BYTES`
+pool. The separate SSE allowance stays 32 MiB. Both pools reserve wire bytes.
+[Current limits](../../bridge/src/http/limits.rs),
+[load test](../../bridge/src/http/runtime/tests/subscriptions/cross_transport/load.rs)
 
 The idle-revocation assertion retains the task's 25 ms requirement. It first
 measured 1 s mounted cleanup (15 s for the earlier body-only probe). The contained
@@ -83,9 +89,11 @@ SSE hellos followed by a ninth-stream 429, and the consumer's plain error.
 This does not qualify Electron window ownership or sandbox policy. Existing
 unit tests cover those boundaries.
 
-Functional discovery, browser and desktop groups each get a fresh owned runtime
-process, preserving the disposable issuer/database but avoiding carryover of
-the public signing limit (10 requests per source per 60 s). The production rate
-limit is unchanged. `--client-group discovery|browser|desktop` isolates one
-group while debugging. Simultaneous transport load is proved separately by the
-Rust probes; no client-functional claim depends on resetting a quota mid-case.
+In the recorded #977 run, discovery, browser and desktop groups each used a
+fresh runtime process and the same disposable issuer/database. This avoided
+carryover of the then-current limit of 10 proof requests per source per
+60 s. See [HTTP ingress admission](../../ARCHITECTURE.md#http-ingress-admission)
+for the current request and signing limits. `--client-group discovery|browser|desktop`
+isolates one group while debugging. The Rust probes cover simultaneous
+transport load. No client-functional claim depends on resetting a quota
+mid-case.

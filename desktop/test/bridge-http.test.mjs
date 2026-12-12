@@ -291,23 +291,30 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   assert.ok(release.capabilities.includes("secrets.inventory"));
   assert.ok(release.capabilities.includes("secrets.edit"));
   assert.ok(!release.capabilities.includes("secrets.management"));
-  assert.equal(greeting.api_version, "3.50.0");
+  const predecessor = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.50.json", import.meta.url)));
+  assert.equal(predecessor.api_version, "3.50.0");
+  assert.ok(predecessor.capabilities.includes("tasks.stalled"));
+  assert.ok(!predecessor.capabilities.includes("tasks.asks"));
+  assert.equal(greeting.api_version, "3.51.0");
+  assert.ok(greeting.capabilities.includes("tasks.stalled"));
   assert.ok(greeting.capabilities.includes("secrets.management"));
+  assert.ok(greeting.capabilities.includes("tasks.asks"));
   assert.ok(release.capabilities.includes("tasks.secretDetail"));
   assert.ok(release.capabilities.includes("tasks.secretAttachments"));
   const operationId = "tasks_secretDetail";
-  const optionalOperations = [operationId, "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds"];
+  const optionalOperations = [operationId, "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds", "tasks_dismiss_ask"];
   const baseline = current.operations.filter((operation) => !optionalOperations.includes(operation.operationId));
   const legacyIds = baseline.map((operation) => operation.operationId);
   const releasedGreeting = { ...greeting, api_version: release.api_version, capabilities: release.capabilities };
   const readGreeting = { ...releasedGreeting, api_version: "3.45.0",
-    capabilities: release.capabilities.filter((name) => !["tasks.secretAttachments", "agents.turnOpen", "secrets.inventory", "secrets.edit"].includes(name)) };
+    capabilities: release.capabilities.filter((name) => !["tasks.secretAttachments", "agents.turnOpen", "secrets.inventory", "secrets.edit", "secrets.management"].includes(name)) };
   const legacyGreeting = { ...readGreeting, api_version: "3.44.0",
     capabilities: readGreeting.capabilities.filter((name) => name !== "tasks.secretDetail") };
   for (const [operations, operation_ids, offered] of [
     [current.operations, legacyIds, legacyGreeting],
     [current.operations, current.transport.operation_ids, readGreeting],
     [current.operations, current.transport.operation_ids, releasedGreeting],
+    [current.operations, current.transport.operation_ids.filter((id) => id !== "tasks_dismiss_ask"), predecessor],
     [current.operations, legacyIds, greeting],
     [baseline, current.transport.operation_ids, greeting],
     [current.operations, current.transport.operation_ids, greeting],
@@ -325,7 +332,7 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
     const { handle } = await h.bridge.discover(h.owner, "https://bridge.test");
     await h.bridge.open(h.owner, handle, ">=3 <4");
     await h.bridge.request(h.owner, handle, "tasks_get", { task_id: "task" });
-    if (operations === current.operations && operation_ids === current.transport.operation_ids) {
+    if (operations === current.operations && operation_ids.includes(operationId)) {
       await h.bridge.request(h.owner, handle, operationId, { task_id: "task", limit: 2 });
       const { url, opts } = h.requests.at(-1);
       assert.ok(url.endsWith("/v1/tasks/task/secret-detail-queries"));

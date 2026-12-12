@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.50.0");
+    expect(versions.current).toBe("3.51.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -48,8 +48,7 @@ describe("the v1 adapter against fixtures/api/v1", () => {
   it("advertises management in 3.49 after registering the verbs in 3.48", () => {
     const greeting = methodFixtures.find(({ body }) => body.method === "session.hello").body;
     expect(greeting.result.capabilities).toContain("secrets.management");
-    expect(greeting.result.api_version).toBe("3.50.0");
-    expect(greeting.task_stalls).toEqual({ since: "3.50.0", capabilities: ["tasks.stalled", "project.set_task_stall_thresholds"] });
+    expect(greeting.result.api_version).toBe(versions.current);
     expect(greeting.secret_management).toEqual({ since: "3.49.0", capabilities: ["secrets.management"] });
     for (const method of ["secrets.inventory", "secrets.edit"]) {
       expect(greeting.result.capabilities).toContain(method);
@@ -57,6 +56,15 @@ describe("the v1 adapter against fixtures/api/v1", () => {
       expect(methodFixtures.find(({ body }) => body.method === method)?.body.since).toBe("3.48.0");
     }
     expect(v1.capabilitiesOf(greeting.result).secrets.management).toBe(true);
+  });
+
+  it("retains 3.50 stall capabilities and adds task asks in 3.51", () => {
+    const greeting = methodFixtures.find(({ body }) => body.method === "session.hello").body;
+    expect(greeting.task_stalls).toEqual({ since: "3.50.0", capabilities: ["tasks.stalled", "project.set_task_stall_thresholds"] });
+    expect(greeting.task_asks).toEqual({ since: "3.51.0", capabilities: ["tasks.asks"] });
+    expect(greeting.result.capabilities).toEqual(expect.arrayContaining([...greeting.task_stalls.capabilities, "tasks.asks", "tasks.dismiss_ask"]));
+    expect(methodFixtures.find(({ body }) => body.method === "tasks.dismiss_ask").body.since).toBe("3.51.0");
+    expect(v1.capabilitiesOf(greeting.result).tasks.asks).toBe(true);
   });
 
   it("announces terminal WebSocket implementation support independently of the wire minor", () => {

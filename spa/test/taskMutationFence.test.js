@@ -7,6 +7,7 @@ import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts, retireDe
 import { fakeSession } from "./deviceSessionFixture.js";
 import { readTaskCountsSupport, taskCountsSupportAddress } from "../src/core/taskCountsSupport.js";
 import { readCached } from "../src/core/localCache.js";
+import { capabilitiesOf } from "../src/core/bridgeApi/v1/index.js";
 
 const deviceId = "mutation-900";
 const deferred = () => {
@@ -125,6 +126,30 @@ it("fences real context RPCs before capability waits and preserves existing refu
   await expect(request).rejects.toThrow("Update this device's bridge to edit task bodies.");
   expect(session.call).not.toHaveBeenCalled();
   expect(fence.taskMutationsPending(deviceId)).toBe(0);
+});
+
+it("sends an ask dismissal only on a greeting advertising the feature and verb", async () => {
+  const method = "tasks.dismiss_ask";
+  const params = { task_id: "task-1", comment_id: "tc-1" };
+  const session = fakeSession(deviceId);
+  const context = adoptDeviceSession(session);
+  const dismiss = context.rpc(method, params);
+  expect(session.call).not.toHaveBeenCalled();
+  expect(fence.taskMutationsPending(deviceId)).toBe(1);
+  const capable = { api_version: "3.51.0", capabilities: ["tasks.asks", method] };
+  for (const capabilities of [[], ["tasks.asks"], [method]]) {
+    expect(capabilitiesOf({ ...capable, capabilities }).tasks.asks).toBe(false);
+  }
+  adoptBridgeSelection(context, { version: capable.api_version }, { capabilities: capabilitiesOf(capable) });
+  await dismiss;
+  expect(session.call).toHaveBeenCalledWith(method, params);
+  expect(fence.taskMutationsPending(deviceId)).toBe(0);
+
+  const older = fakeSession(deviceId);
+  adoptDeviceSession(older);
+  adoptBridgeSelection(context, { version: "3.50.0" }, { capabilities: capabilitiesOf({ api_version: "3.50.0" }) });
+  await expect(context.rpc(method, params)).rejects.toThrow(/Update.*bridge/);
+  expect(older.call).not.toHaveBeenCalled();
 });
 
 it("retargets session epoch without losing overlapping pending writes, then retires context authority", async () => {

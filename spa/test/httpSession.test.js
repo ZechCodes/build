@@ -12,7 +12,7 @@ const managementOperations = [inventoryOperation, editOperation];
 
 const readOnlyGreeting = {
   api_version: "3.45.0",
-  capabilities: previousWire.capabilities.filter((name) => !["tasks.secretAttachments", "agents.turnOpen", "secrets.inventory", "secrets.edit"].includes(name)),
+  capabilities: previousWire.capabilities.filter((name) => !["tasks.secretAttachments", "agents.turnOpen", "secrets.inventory", "secrets.edit", "secrets.management"].includes(name)),
 };
 
 const manifest = { version: 1, operations: [
@@ -72,7 +72,7 @@ describe("HTTP session adapter and fences", () => {
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
     const baseline = resources.operations.filter(({ operationId }) =>
-      ![readId, ...managementOperations, "project_set_task_stall_thresholds"].includes(operationId));
+      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask"].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };
@@ -285,7 +285,7 @@ it.each([
 ])("negotiates management with operations %j and feature flag %s", async (mounted, feature, complete) => {
   const baseline = resources.transport.operation_ids.filter(id => !managementOperations.includes(id));
   const offered = { ...currentGreeting.result, bridge_epoch: "epoch", ...(feature ? {} : {
-    api_version: previousWire.api_version, capabilities: previousWire.capabilities,
+    api_version: "3.48.0", capabilities: previousWire.capabilities.filter(name => name !== "secrets.management"),
   }) };
   const { endpoint } = make({ open: vi.fn().mockResolvedValue({
     ...opening, greeting: offered,

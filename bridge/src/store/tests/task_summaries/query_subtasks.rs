@@ -122,10 +122,24 @@ fn an_asking_comment_on_a_child_moves_the_parents_asks() {
         "2026-01-01T00:30:00Z",
     );
     note.mentions_user = true;
+    let mut another = note.clone();
+    another.id = "tc-00000000000000000000000002".into();
     store
-        .save_tracker_task_activity(&kid, &[note], &[])
+        .save_tracker_task_activity(&kid, &[note.clone(), another.clone()], &[])
         .unwrap();
     assert_eq!(counts(&store, &parent)["asks_open"], 1);
+
+    store.dismiss_task_ask(&kid.id, &note.id).unwrap();
+    assert_eq!(counts(&store, &parent)["asks_open"], 1);
+    assert!(
+        store
+            .load_tracker_comment(&another.id)
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
+    store.dismiss_task_ask(&kid.id, &another.id).unwrap();
+    assert_eq!(counts(&store, &parent)["asks_open"], 0);
 }
 
 #[test]

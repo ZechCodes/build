@@ -1,4 +1,4 @@
-# Wire 3.50.0. 176 explicit operations including project stall thresholds.
+# Wire 3.51.0. 177 explicit operations including stall thresholds and optional task ask dismissal.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -112,6 +112,7 @@ tasks.columns	GET	/v1/projects/{project_id}/task-columns
 tasks.comment	POST	/v1/tasks/{task_id}/comments
 tasks.counts	POST	/v1/projects/{project_id}/task-count-queries
 tasks.create	POST	/v1/projects/{project_id}/tasks
+tasks.dismiss_ask	PUT	/v1/tasks/{task_id}/comments/{comment_id}/dismissal
 tasks.filterChoices	POST	/v1/projects/{project_id}/task-filter-queries
 tasks.get	GET	/v1/tasks/{task_id}
 tasks.secretDetail	POST	/v1/tasks/{task_id}/secret-detail-queries

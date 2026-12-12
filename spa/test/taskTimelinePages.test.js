@@ -192,6 +192,44 @@ it("does not merge loaded history or anchors across a changed store incarnation"
   expect(next.timeline_anchor_pages).toBeUndefined();
 });
 
+it("refreshes retained pending-ask windows when an ask resolution changes", async () => {
+  const held = { ...record(["a", "b"], "older-a"),
+    timeline_anchor_pages: { z: { anchor: "z", timeline: [{ ...entry("z"), ask_pending: true }] } } };
+  held.timeline[0].ask_pending = true;
+  held.task.has_pending_asks = true;
+  const incoming = record(["b", "c"], "older-b");
+  Object.assign(incoming.task, { has_pending_asks: true, ask_resolution: "new-resolution" });
+  const next = pages.mergeTaskTimeline(held, incoming);
+  expect(next.timeline).toEqual(incoming.timeline);
+  expect(next.timeline_anchor_pages).toBeUndefined();
+  expect(next.next_cursor).toBe("older-b");
+  await cache.writeCached(address, next);
+  const old = { ...held, has_more: false, next_cursor: null };
+  expect(await pages.prependTaskTimeline(address, "older-b", old)).toBe(false);
+  expect(await pages.keepTaskTimelineAnchor(address, "a", old)).toBe(false);
+});
+
+it("keeps retained rows and clears old ask flags when no pending asks remain", () => {
+  const held = record(["a", "b"], "older-a");
+  held.timeline[0].ask_pending = true;
+  held.task.has_pending_asks = true;
+  const incoming = record(["b", "c"], "older-b");
+  Object.assign(incoming.task, { has_pending_asks: false, ask_resolution: "answered" });
+  const next = pages.mergeTaskTimeline(held, incoming);
+  expect(next.timeline).toEqual([entry("a"), entry("b"), entry("c")]);
+  expect(next.next_cursor).toBe("older-a");
+});
+
+it("re-reads older cached mentions when first receiving sticky ask coverage", () => {
+  const held = record(["a", "b"], "older-a");
+  held.timeline[0].mentions_user = true;
+  const incoming = record(["b", "c"], "older-b");
+  incoming.task.has_pending_asks = true;
+  const next = pages.mergeTaskTimeline(held, incoming);
+  expect(next.timeline).toEqual(incoming.timeline);
+  expect(next.next_cursor).toBe("older-b");
+});
+
 it("selects the bounded secret detail for newest, older and anchor reads and fences a held account change", async () => {
   greeting.secrets = true;
   const expires_at = "2026-12-03T16:00:00Z";

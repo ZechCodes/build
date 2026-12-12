@@ -39,6 +39,7 @@ impl AppState {
             reply_to: None,
             opinion: None,
             mentions_user: false,
+            ask_pending: false,
             notifies_user: true,
         });
         let (saved, _) = self

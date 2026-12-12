@@ -51,6 +51,7 @@ fn comment(task: &Task, body: &str, at: &str) -> TaskComment {
         reply_to: None,
         opinion: None,
         mentions_user: false,
+        ask_pending: false,
         notifies_user: false,
         refs: Vec::new(),
         attachments: Vec::new(),

@@ -277,6 +277,7 @@ impl AppState {
             reply_to: metadata.reply_to,
             opinion: metadata.opinion.map(Box::new),
             mentions_user: false,
+            ask_pending: false,
             notifies_user: false,
             refs,
             attachments,
@@ -428,6 +429,9 @@ impl AppState {
         let task =
             self.task_with_observed_identities(observation.task.clone(), &observation.timeline);
         let mut row = views::read_task_json(project, &task, &observation.timeline);
+        if let Some(resolution) = &observation.ask_resolution {
+            row["ask_resolution"] = json!(resolution);
+        }
         inbox::extend_observed_waiting_summary(observation, &mut row);
         if let Some(review) = &observation.review {
             row["review_summary"] = json!(review);

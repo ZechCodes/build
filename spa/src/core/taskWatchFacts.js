@@ -9,9 +9,11 @@ export const TASK_WATCH_CACHE = "__task_watch_cache";
 export const TASK_FAMILY_CACHE = "__task_family_cache";
 const ids = ["storeGeneration", "scopeGeneration", "watchGeneration", "watchRetirementEpoch"];
 const lineageFields = ["watched", "watch_started_after"];
+const transientMention = "has_unread_transient_mentions";
 const families = [
   { name: "total", fields: ["unread_count"], floor: (task, policy) => policy.newer(task.read_through, task.watch_started_after) },
-  { name: "attention", fields: ["unread_mentions", "unread_agent_comments"], floor: (task) => task.read_through },
+  { name: "attention", fields: ["unread_mentions", "unread_agent_comments", transientMention], optional: [transientMention],
+    floor: (task) => task.read_through },
   { name: "activity", fields: ["session_started_ms", "last_activity_ms"] },
 ];
 const dependentFields = ["watch_started_after", ...families.flatMap(({ fields }) => fields)];
@@ -183,7 +185,8 @@ function selectedIntent(task, selected, fallback) {
 function knownFields(task, family) {
   const present = family.fields.filter((field) => own(task, field));
   if (family.name === "activity") return present.length > 0;
-  return present.length === family.fields.length && present.every((field) => presentCount(task[field]));
+  return family.fields.every((field) => family.optional?.includes(field)
+    ? !own(task, field) || typeof task[field] === "boolean" : presentCount(task?.[field]));
 }
 
 function familyProof(source, family, policy) {

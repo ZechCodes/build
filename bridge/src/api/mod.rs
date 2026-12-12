@@ -89,7 +89,8 @@ use std::collections::BTreeSet;
 /// 3.48.0 registers secret management verbs ahead of feature rollout (#1338).
 /// 3.49.0 releases project and agent secret management (#1339).
 /// 3.50.0 adds project task stall thresholds and markers (#1460).
-pub const API_VERSION: &str = "3.50.0";
+/// 3.51.0 adds persistent task asks and explicit comment dismissal (#1464).
+pub const API_VERSION: &str = "3.51.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -118,6 +119,7 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    "tasks.asks",    // Since 3.51.0: pending ask comments and dismissal (#1464).
     "tasks.stalled", // Since 3.50.0: task stall markers and project thresholds (#1460).
     SECRETS_MANAGEMENT_CAPABILITY, // Since 3.49.0: settings inventory and edits (#1339).
     crate::mcp::TASK_SECRET_ATTACHMENTS, // Since 3.46.0: task secret attachment writes (#1290).

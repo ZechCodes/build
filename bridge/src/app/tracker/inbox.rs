@@ -124,6 +124,7 @@ impl AppState {
             row["parent"] =
                 json!({ "id": parent.id, "number": parent.number, "title": parent.title });
         }
+        super::views::put_ask_attention(task, timeline, &mut row);
         extend_observed_waiting_summary(observation, &mut row);
         Some(row)
     }

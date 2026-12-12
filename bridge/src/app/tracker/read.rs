@@ -412,6 +412,9 @@ impl TaskReadContext {
         let timeline = source.load_tracker_timeline(&task_id).stored()?;
         let task = self.read_task(source, task, &timeline, &Default::default());
         let mut answer = views::task_with_timeline_json(&project, &task, &timeline);
+        if let Some(resolution) = source.task_ask_resolution(&task.id).stored()? {
+            answer["task"]["ask_resolution"] = json!(resolution);
+        }
         extend_task_summary(source, &task, &mut answer["task"], Parent::Include)?;
         let (linked_reviews, truncated) = source
             .load_linked_review_summaries(&task.project_path, &task.id)

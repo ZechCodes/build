@@ -373,6 +373,7 @@ fn activity(cast: &Cast, task_id: &str, index: usize) -> (Vec<TaskComment>, Vec<
             reply_to: None,
             opinion: None,
             mentions_user: false,
+            ask_pending: false,
             notifies_user: false,
             refs: Vec::new(),
             attachments: Vec::new(),

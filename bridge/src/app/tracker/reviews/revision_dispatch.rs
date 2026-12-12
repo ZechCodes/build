@@ -120,6 +120,7 @@ impl AppState {
             reply_to: None,
             opinion: None,
             mentions_user: true,
+            ask_pending: false,
             notifies_user: false,
             refs: vec![],
             attachments: vec![],

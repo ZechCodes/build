@@ -789,6 +789,7 @@ impl AppState {
             reply_to: metadata.reply_to,
             opinion: metadata.opinion.map(Box::new),
             mentions_user: asks.mentions_user,
+            ask_pending: false,
             notifies_user: asks.notifies_user,
             refs,
             attachments,

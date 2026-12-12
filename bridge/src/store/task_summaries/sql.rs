@@ -20,6 +20,8 @@ CREATE INDEX IF NOT EXISTS tracker_summary_unread ON tracker_task_summary_facts(
 CREATE INDEX IF NOT EXISTS tracker_summary_activity_facts ON tracker_task_summary_facts(task_id,ts) WHERE activity=1;
 CREATE INDEX IF NOT EXISTS tracker_summary_watched ON tracker_task_summary_facts(task_id,ulid) WHERE watched=1;
 CREATE INDEX IF NOT EXISTS tracker_summary_done ON tracker_task_summary_facts(task_id,at,id) WHERE done_move=1;
+CREATE INDEX IF NOT EXISTS tracker_summary_transient_mentions ON tracker_task_summary_facts(task_id,ulid) WHERE mentions=1;
+CREATE INDEX IF NOT EXISTS tracker_summary_explicit_asks ON tracker_task_summary_facts(task_id,ulid) WHERE mentions=2;
 CREATE TABLE IF NOT EXISTS tracker_task_summary_identities (
     agent_id TEXT PRIMARY KEY,
     record TEXT NOT NULL CHECK(length(CAST(record AS BLOB))<=4096),
@@ -88,10 +90,12 @@ pub(super) fn fact_rows(table: &str) -> String {
             "json_extract(record,'$.kind')='moved' AND json_extract(record,'$.payload.to')='done'",
         )
     };
+    // 1 is a read-scoped mention and 2 is an explicit ask. The legacy
+    // unread_mentions counter includes both, independent of ask resolution.
     let (agent_comment, mentions, service_mention) = if table == "tracker_comments" {
         (
             "json_extract(record,'$.author.kind')='agent'",
-            "(json_extract(record,'$.author.kind')='agent' AND (json_extract(record,'$.mentions_user')=1 OR json_extract(record,'$.notifies_user')=1)) OR (json_extract(record,'$.author.kind')='build' AND json_extract(record,'$.review_notice') IN ('revision_ready','verdict_undelivered','revision_undelivered') AND json_extract(record,'$.mentions_user')=1)",
+            "CASE WHEN json_extract(record,'$.author.kind')='agent' AND json_extract(record,'$.mentions_user')=1 THEN 2 WHEN json_extract(record,'$.author.kind')='agent' AND json_extract(record,'$.notifies_user')=1 THEN 1 WHEN json_extract(record,'$.author.kind')='build' AND json_extract(record,'$.review_notice') IN ('revision_ready','verdict_undelivered','revision_undelivered') AND json_extract(record,'$.mentions_user')=1 THEN 1 ELSE 0 END",
             "json_extract(record,'$.author.kind')='build' AND json_extract(record,'$.review_notice') IN ('revision_ready','verdict_undelivered','revision_undelivered') AND json_extract(record,'$.mentions_user')=1",
         )
     } else {

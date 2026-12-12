@@ -177,6 +177,8 @@ function supportsManagementFeature(names, greeting, mounted) {
   return mounted && supportsSecretFeature(names, greeting, ["secrets.management", "secrets.inventory", "secrets.edit"]);
 }
 
+const supportsTaskAsks = (names) => names.has("tasks.asks") && names.has("tasks.dismiss_ask");
+
 /** The existing surface-facing flags, selected independently by name. Unknown
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
@@ -187,8 +189,9 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
   const base = baseCapabilitiesOf(greeting, names, version);
   const secretAttachments = taskSecretRoute && base.secrets.attachments
     && supportsSecretFeature(names, greeting, ["tasks.secretAttachments", "tasks.secretDetail"]);
+  const asks = supportsTaskAsks(names);
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
-  return { ...base, tasks: { ...base.tasks, secretAttachments }, secrets: { ...base.secrets, management } };
+  return { ...base, tasks: { ...base.tasks, secretAttachments, asks }, secrets: { ...base.secrets, management } };
 }
 
 function baseCapabilitiesOf(greeting, names, version) {

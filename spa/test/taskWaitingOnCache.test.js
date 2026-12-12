@@ -67,6 +67,20 @@ it("a page asked before the mutation cannot undo its dependency facts", async ()
   expect((await tracker.readTasksRecord(device, project)).tasks[0].dependencies).toEqual(next.dependencies);
 });
 
+it("preserves pending ask coverage when an action only acknowledges other task fields", async () => {
+  const content = await import("../src/core/taskContentAuthority.js");
+  const fullTask = wireTask(task);
+  const address = tracker.taskAddress(device, project, task.id);
+  const capture = () => content.captureTaskContentRead(address, { revalidate: "full" });
+  await tracker.writeTaskRecord(device, project, task.id,
+    tracker.taskRecord({ ...fullTask, has_pending_asks: true, ask_resolution: "seen" }), { contentRead: await capture() });
+  const contentRead = await capture();
+  await edges.cacheTaskWaitingOnResponse(device, project, { task: { ...fullTask, title: "Renamed" } },
+    { contentRead, issuedRead: contentRead.readOrder });
+  expect((await tracker.readTaskRecord(device, project, task.id)).task)
+    .toMatchObject({ title: "Renamed", has_pending_asks: true, ask_resolution: "seen" });
+});
+
 it("fences superseded answers and retains a newer task and timeline", async () => {
   const newer = { ...task, title: "Newer", updated_at: "2026-10-11T00:00:00Z" };
   await tracker.writeTaskRecord(device, project, task.id, tracker.taskRecord(newer, [{ id: "new" }]));

@@ -538,7 +538,7 @@ const sourceFingerprintParts = {
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["dcf76f3b", "8ab07b95", "96946c96", "79e73d55", "8deb90bc", "251b94d6", "5dd0aaaf", "d1e0a71f"],
   "core/threadAttachmentPages.js": ["df0b246c", "a850af5a", "c612aeac", "414feaa5", "03db6170", "9511cd9c", "372279a6", "9c417822"],
-  "core/threadSync.js": ["50fa35da", "83ed6054", "d513d957", "731933c9", "ecd4fd48", "4e860b3d", "e1d894a1", "59b79d77"],
+  "core/threadSync.js": ["8cfa043e", "8a10ab4b", "e2657bd5", "73ac834e", "7e8c49df", "4243138a", "ea09b122", "bc6ddb56"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.

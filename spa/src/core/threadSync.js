@@ -64,7 +64,7 @@ export const threadActivityParam = (deviceId) =>
   bridgeCapabilities(deviceId)?.threads?.leanActivity === true ? { activity: "newest" } : {};
 
 export const threadDismissalsParam = (deviceId) =>
-  bridgeCapabilities(deviceId).threads.dismissFailed ? { include_dismissals: true } : {};
+  bridgeCapabilities(deviceId)?.threads?.dismissFailed === true ? { include_dismissals: true } : {};
 
 /** Dismissed rows in the selection still mark its floor. A forward page
  * can also carry mutations to earlier rows. Those merge into held copies

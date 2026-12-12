@@ -66,6 +66,49 @@ fn canonical_create_edit_and_unchanged_save_publish_once_per_commit() {
 }
 
 #[test]
+fn stall_marker_transitions_publish_card_and_history_once() {
+    use crate::store::TaskStallChange;
+    use crate::tracker::TimelineEntry;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let task = create(&store);
+    let before = task_event_count(&store);
+    for (index, (idle_secs, kind, at)) in [
+        (Some(7_200), TaskEventKind::Stalled, "2026-01-01T02:00:00Z"),
+        (None, TaskEventKind::StallCleared, "2026-01-01T02:01:00Z"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let facts = store.task_stall_facts(&task.project_path).unwrap();
+        let change = TaskStallChange {
+            task_id: task.id.clone(),
+            idle_secs,
+        };
+        assert!(store
+            .apply_task_stall_sweep(&task.project_path, &facts, &[change.clone(), change], at)
+            .unwrap());
+        assert_eq!(task_event_count(&store), before + index + 1);
+        let card = store
+            .task_summary_by_number(&task.project_path, task.number)
+            .unwrap()
+            .unwrap();
+        assert_eq!(card.row["stalled"].as_str(), idle_secs.map(|_| at));
+        let timeline = store.load_tracker_timeline(&task.id).unwrap();
+        assert_eq!(
+            timeline
+                .iter()
+                .filter(|entry| matches!(entry,
+                    TimelineEntry::Event(event) if event.kind == kind && event.actor == Actor::Build
+                ))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn ephemeral_identity_availability_does_not_publish_a_task_change() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();

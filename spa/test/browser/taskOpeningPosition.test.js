@@ -176,6 +176,7 @@ async function observeTaskFrames(page) {
       const lineBox = line?.getBoundingClientRect(), newestBox = newest.getBoundingClientRect();
       const bar = pane.querySelector("[data-task-comment-bar]").getBoundingClientRect();
       return { scrollTop: pane.scrollTop, bottomGap: pane.scrollHeight - pane.clientHeight - pane.scrollTop,
+        headerCollapsed: head?.hasAttribute("data-collapsed"),
         paneHeight: pane.clientHeight, consoleHeight: document.querySelector("#console-region").offsetHeight,
         viewportTop: top, viewportBottom: viewport.bottom, newestTop: newestBox.top, newestBottom: newestBox.bottom,
         composerVisible: bar.height > 0 && bar.bottom <= viewport.bottom + 1, barTop: bar.top,
@@ -211,7 +212,7 @@ async function growImage(page, basePath, unread) {
 function expectLanding(current, unread) {
   expect(current.scrollTop).toBeGreaterThan(0);
   if (unread) {
-    expect(current.lineVisible).toBe(true);
+    expect(current.lineVisible, JSON.stringify(current)).toBe(true);
     expect(current.nextId).toBe(firstUnreadId);
   } else {
     expect(current.composerVisible).toBe(true);
@@ -249,6 +250,7 @@ it.each([
     await page.locator("#comment-tc-30").waitFor();
     const first = await page.evaluate(() => window.__firstTaskFrame);
     expectLanding(first, unread);
+    expect(first.headerCollapsed, JSON.stringify(first)).toBe(true);
     expect(await page.evaluate(() => window.__layoutModules.contexts.liveContexts().length)).toBe(0);
     if (route === "inbox" && unread) {
       await page.getByRole("button", { name: /^Jump to unread/ }).waitFor();
@@ -526,11 +528,15 @@ it("stores a viewport read mark on the first visit to a long unwatched task", as
 
     await page.reload();
     await loadShell(page, basePath);
+    // A landing can run before the header observer updates the scroll inset.
+    await page.addStyleTag({ content: "#task-pane { scroll-padding-top: calc(var(--task-page-head-height, 0px) + 34px); }" });
     await page.evaluate(startCachedShell, taskHash);
     const next = Number(mark.slice(3)) + 1;
     await page.waitForFunction((id) => document.querySelector(".task-unread-line")?.nextElementSibling?.id === id, `comment-tc-${next}`);
     await frames(page);
-    expect(Math.abs((await readingPosition(page, next)).dividerOffset)).toBeLessThanOrEqual(8);
+    const { dividerOffset } = await readingPosition(page, next);
+    expect(dividerOffset).toBeGreaterThanOrEqual(0);
+    expect(dividerOffset).toBeLessThanOrEqual(8);
   }, phone);
 }, 30_000);
 

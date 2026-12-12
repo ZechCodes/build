@@ -1234,8 +1234,8 @@ decide. A task in review is assigned to whoever is reviewing it, and its card
 says so ("In review · Astra reviewer", "In review · you").
 
 A bridge announces sticky asks as `tasks.asks`. It carries older agent
-mentions forward when they are both unread and unanswered. The task page
-shows Dismiss on cached pending comments and sends `tasks.dismiss_ask`
+mentions forward when they are unread and unanswered on watched, unfinished
+tasks. The task page shows Dismiss on cached pending comments and sends `tasks.dismiss_ask`
 immediately. A successful reply updates the cache. Task summaries carry
 pending and read-scoped attention separately so Needs you works before the
 timeline is loaded.

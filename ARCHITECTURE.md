@@ -7044,8 +7044,8 @@ Explicit agent asks (#1464) keep their task in Needs you until the user
 posts a later comment on the task or dismisses the individual ask. Reading
 updates the unread counters independently. The bridge stores `ask_pending`
 on the comment and matches replies by timeline order (`created_at,id`). The
-one-time upgrade carries forward unanswered agent asks beyond the saved read
-cursor. The same transactions publish the task, its timeline and the parent
+one-time upgrade carries forward unread, unanswered agent asks on watched,
+unfinished tasks. The same transactions publish the task, its timeline and the parent
 task's ask count. Task rows carry `has_pending_asks` and
 `has_unread_transient_mentions` separately. The latter covers read-scoped
 creation mentions, notifications and review service mentions. A task's

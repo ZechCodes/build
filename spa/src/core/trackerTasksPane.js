@@ -215,7 +215,7 @@ export function mountTasksPane(host, options) {
   const previewQuery = () => {
     state.unscopedShown = filterTasks(state.unscoped, shownFilters());
     rescope();
-    details?.updateTasks(state.shown);
+    syncTaskDetails();
   };
 
   /** Where one task opens. The project's tab opens the tracker's own page;
@@ -369,6 +369,7 @@ export function mountTasksPane(host, options) {
     [REST_GROUP, "Other tasks"],
   ];
   let details;
+  let familyDetails;
   let activity;
   const paintedUnread = new Map();
   const unreadDisplay = createTaskUnreadDisplayOwner({
@@ -399,13 +400,27 @@ export function mountTasksPane(host, options) {
     }
   }
   function rememberDashboardUnread(rows) {
-    const detailById = details.read();
+    const detailById = dashboardDetails();
     for (const row of rows) {
       for (const { task, total } of row.unreadSources || []) {
         unreadDisplay.rendered(task, detailById.get(task.id) || null, total, state.displayAddress);
       }
     }
   }
+
+  function syncTaskDetails() {
+    void details?.updateTasks(state.shown);
+    const selected = new Set(state.shown.map((task) => task.id));
+    // Filtering changes placement. The row still accounts for the same
+    // family as its task page, including cached read marks outside the filter.
+    const outside = state.view === DASHBOARD_VIEW
+      ? state.unscoped.filter((task) => task.watched === true && !selected.has(task.id))
+      : [];
+    void familyDetails?.updateTasks(outside);
+  }
+
+  const dashboardDetails = () => new Map([...familyDetails.read(), ...details.read()]);
+
   const groupedRows = () => {
     const attention = attentionGroups(listed(), {
       feed: state.feed(), projectKey: state.projectKey, detailById: details?.read(), askedOnly: state.askedOnly, reviewSupport: state.reviewSupport,
@@ -420,7 +435,7 @@ export function mountTasksPane(host, options) {
   };
 
   function dashboardEntries() {
-    const detailById = details.read();
+    const detailById = dashboardDetails();
     return dashboardSections(state.shown, {
       feed: state.feed(), projectKey: state.projectKey, detailById,
       activityByAgent: activity?.read(),
@@ -541,7 +556,6 @@ export function mountTasksPane(host, options) {
       : tasksQueryAddress(state.deviceId, state.projectId, cachedParams);
     await hydrateUnreadTasks();
     if (!currentQuery(serial)) return;
-    details?.updateTasks(state.shown);
     // On a cold device the background whole-list pass may not have landed
     // yet. Until it does, this cache record is still the only cache-derived
     // source from which the menus can be built.
@@ -549,6 +563,7 @@ export function mountTasksPane(host, options) {
       state.unscoped = state.unscopedShown;
       state.all = kept(state.unscoped);
     }
+    syncTaskDetails();
     reads.succeeded();
     paint();
   }
@@ -597,7 +612,7 @@ export function mountTasksPane(host, options) {
     }
     await hydrateUnreadTasks();
     if (state.disposed) return;
-    details?.updateTasks(state.shown);
+    syncTaskDetails();
     reads.seen(at); // this list is as old as the cache's stamp, not as old as now
     paint();
   }
@@ -663,6 +678,7 @@ export function mountTasksPane(host, options) {
     callRpc: state.callRpc,
     onChange: () => paint(),
   });
+  familyDetails = createTrackerTaskDetailsFeed({ deviceId: state.deviceId, projectId: state.projectId, onChange: paint });
   activity = createTrackerAgentActivityFeed({ deviceId: state.deviceId, onChange: () => paint() });
   void activity.updateFeed(state.feed(), state.projectKey);
   // The Dashboard's activity line reads each reference as its words, off the
@@ -1055,7 +1071,7 @@ export function mountTasksPane(host, options) {
     feedMoved() {
       state.picker?.setOptions?.(assigneeOptions(groups()));
       rescope();
-      details.updateTasks(state.shown);
+      syncTaskDetails();
       void activity.updateFeed(state.feed(), state.projectKey);
       paint();
     },
@@ -1073,6 +1089,7 @@ export function mountTasksPane(host, options) {
       subtasks.dispose();
       later.dispose();
       details.dispose();
+      familyDetails.dispose();
       unreadDisplay.dispose();
       activity.dispose();
       referencesWatcher();

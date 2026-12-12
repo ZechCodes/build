@@ -1,25 +1,24 @@
 import { esc } from "./text.js";
 import { subtaskAskReasonHtml } from "./taskSubtaskAskRender.js";
 import { unreadBubbleHtml } from "./taskUnread.js";
+import { isReviewChild } from "./taskSubtaskUnread.js";
 import { modalDialogHtml } from "./modal.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { hashFromRoute } from "./router.js";
 import { numberHtml, statusChipHtml } from "./trackerChips.js";
 
-/** A child the row marks as a review (opened with `open_review`
- *  `for_task_id`): a stage on its parent, not a step (3.5.3). A child that
- *  only wears the `review` label is a required sub-task (3.5.2). */
-export const isReviewChild = (task) => Boolean(task?.review_summary || task?.legacy_review);
+export { isReviewChild };
 
-export const SUBTASK_FILTERS = ["open", "done", "later"];
 export const isDoneSubtask = (task) => task.status === "done" || task.state === "closed";
+const SUBTASK_FILTER_LABELS = { open: "Open", done: "Done", later: "Later" };
+export const subtaskFilterLabel = (filter) => SUBTASK_FILTER_LABELS[filter];
+const subtaskFilter = (task) => task.later === true ? "later" : isDoneSubtask(task) ? "done" : "open";
 
 export function subtaskLists(children) {
   const lists = { open: [], done: [], later: [] };
   for (const child of children) {
     if (isReviewChild(child)) continue;
-    const filter = child.later === true ? "later" : isDoneSubtask(child) ? "done" : "open";
-    lists[filter].push(child);
+    lists[subtaskFilter(child)].push(child);
   }
   return lists;
 }
@@ -29,19 +28,40 @@ export const subtaskHref = (place, taskId) => hashFromRoute({ name: "trackerTask
 const PLACE_ACTIONS = Object.freeze({
   required: [["later", "Mark later"], ["detach", "Detach"]],
   later: [["promote", "Promote"], ["detach", "Detach"]],
+  nested: [],
 });
 
 const actionHtml = (child, [action, label], pending) =>
   `<button class="btn mini" type="button" data-subtask-place="${action}" data-subtask-id="${esc(child.id)}"
       aria-label="${esc(label)} #${esc(child.number)}"${pending ? " disabled" : ""}>${esc(label)}</button>`;
 
+function subtaskUnreadBadge(count, { personal = false, showUnit = false, description = "" } = {}) {
+  if (!count) return "";
+  const attribute = personal ? "data-subtask-own-unread" : "data-subtask-rollup-unread";
+  return `<span ${attribute}>${unreadBubbleHtml(count, { showUnit, description })}</span>`;
+}
+
+function subtaskUnreadHtml(unread, ask) {
+  if (!unread) return { link: "", ask: "" };
+  const { total, own, finished } = unread;
+  const ownHtml = subtaskUnreadBadge(own, {
+    personal: finished, showUnit: Boolean(ask), description: finished ? "on this finished task" : "",
+  });
+  if (ask) {
+    const nested = finished ? 0 : total - own;
+    return { link: subtaskUnreadBadge(nested, { description: "in sub-tasks" }), ask: ownHtml };
+  }
+  return { link: finished ? ownHtml : subtaskUnreadBadge(total), ask: "" };
+}
+
 /** One child: its number and title open its page; its column; its actions. */
-export function subtaskRowHtml(child, { place, columns, list, pending = false, ask = null }) {
+export function subtaskRowHtml(child, { place, columns, list, pending = false, ask = null, unread }) {
+  const badges = subtaskUnreadHtml(unread, ask);
   return `<li class="task-subtask-row" data-subtask-row="${esc(child.id)}">
-    <a class="task-subtask-link" href="${esc(subtaskHref(place, child.id))}">${numberHtml(child)}<span class="task-subtask-title" title="${esc(child.title)}">${esc(child.title)}</span></a>
+    <a class="task-subtask-link" href="${esc(subtaskHref(place, child.id))}">${numberHtml(child)}<span class="task-subtask-title" title="${esc(child.title)}">${esc(child.title)}</span>${badges.link}</a>
     ${statusChipHtml(columns, child.status)}
     <span class="task-subtask-actions">${PLACE_ACTIONS[list].map((action) => actionHtml(child, action, pending)).join("")}</span>
-    <div class="task-subtask-ask-context"${ask ? "" : " hidden"}>${ask ? subtaskAskReasonHtml(ask) + unreadBubbleHtml(ask.unread, { showUnit: true }) : ""}</div>
+    <div class="task-subtask-ask-context"${ask ? "" : " hidden"}>${ask ? subtaskAskReasonHtml(ask) + badges.ask : ""}</div>
   </li>`;
 }
 
@@ -52,15 +72,15 @@ export const subtaskStripHtml = () => `<section class="task-subtasks" data-subta
       <progress aria-label="Sub-task progress" max="1" value="0"></progress>
       <span class="task-progress-count" aria-hidden="true"></span>
     </div>
+    <span data-subtasks-unread></span>
     <span class="task-subtasks-more" data-subtasks-more aria-live="polite" hidden></span>
     <button class="btn mini" type="button" data-subtasks-show aria-haspopup="dialog">Show all</button>
   </div>
   <ul class="subtask-ask-list" data-subtask-strip-asks hidden></ul>
 </section>`;
 
-const filterLabel = (filter) => filter[0].toUpperCase() + filter.slice(1);
 const filterTab = (filter) => `<button type="button" role="tab" id="task-subtasks-tab-${filter}" data-subtasks-filter="${filter}"
-    aria-controls="task-subtasks-panel" aria-selected="false" tabindex="-1">${filterLabel(filter)} <span data-subtasks-filter-count>0</span></button>`;
+    aria-controls="task-subtasks-panel" aria-selected="false" tabindex="-1">${subtaskFilterLabel(filter)} <span data-subtasks-filter-count>0</span><span data-subtasks-filter-unread hidden></span></button>`;
 
 const subtaskDialogHtml = (title, contents) => modalDialogHtml(`<header class="task-subtasks-sheet-head">
   <h2 id="task-subtasks-sheet-title">${title}</h2>
@@ -73,11 +93,15 @@ export const subtaskAsksSheetHtml = () => subtaskDialogHtml("Sub-tasks that need
     <ul class="subtask-ask-list" data-subtasks-ask-list></ul>
   </div>`);
 
-export const subtaskSheetHtml = () => subtaskDialogHtml("Sub-tasks", `<div class="task-subtasks-tabs" role="tablist" aria-label="Filter sub-tasks">${SUBTASK_FILTERS.map(filterTab).join("")}</div>
+export const subtaskSheetHtml = () => subtaskDialogHtml("Sub-tasks", `<div class="task-subtasks-tabs" role="tablist" aria-label="Filter sub-tasks">${Object.keys(SUBTASK_FILTER_LABELS).map(filterTab).join("")}</div>
 <div class="task-subtasks-scroll" data-subtasks-scroll>
   <div id="task-subtasks-panel" role="tabpanel" aria-labelledby="task-subtasks-tab-open">
     <ul class="task-subtask-list" data-subtasks-list></ul>
     <p class="sub task-subtasks-empty" data-subtasks-empty hidden></p>
+    <div class="task-subtasks-nested" data-subtasks-nested hidden>
+      <h3>Nested sub-tasks with unread</h3>
+      <ul class="task-subtask-list" data-subtasks-nested-list></ul>
+    </div>
   </div>
   <ul class="subtask-ask-list" data-subtasks-extra-asks hidden></ul>
   <div class="task-subtasks-reviews" data-subtasks-reviews></div>

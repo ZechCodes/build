@@ -519,11 +519,13 @@
   padding:7px 0; border-bottom:1px solid var(--line2); font-size:13px;
 }
 .task-subtask-row:last-child { border-bottom:0; }
+.task-subtask-row [data-subtask-rollup-unread], .task-subtask-row [data-subtask-own-unread] { flex:none; align-self:center; }
 .task-subtask-row .task-status { justify-self:end; }
 .task-subtask-actions { display:flex; gap:4px; justify-content:end; }
 .task-subtask-ask-context { grid-column:1 / -1; display:flex; align-items:start; gap:6px; min-width:0; padding-left:3ch; }
 .task-subtask-ask-context .subtask-ask-reason { block-size:auto; }
 .task-subtasks-empty { margin:10px 0; color:var(--dim); font-size:12px; }
+.task-subtasks-nested h3 { margin:10px 0 0; color:var(--dim); font-size:12px; }
 .task-subtasks-reviews { padding:5px 0; }
 .task-subtasks-reviews:empty { display:none; }
 .task-subtasks-sheet-footer { flex:none; margin-top:8px; border-top:1px solid var(--line2); padding-top:10px; }

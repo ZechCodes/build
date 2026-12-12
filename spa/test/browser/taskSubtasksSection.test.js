@@ -17,7 +17,7 @@ const shot = async (locator, name) => {
   await locator.screenshot({ path: join(directory, name) });
 };
 
-async function mountFixture(page, basePath, expanded = false) {
+async function mountFixture(page, basePath, expanded = false, unread = "") {
   await mountLayout(page, '<main id="task"></main><main id="tasks"></main>', {
     basePath,
     styles: `@import url("${basePath}src/styles/tasks.css"); @import url("${basePath}src/styles/taskReviewSummary.css");
@@ -29,7 +29,7 @@ async function mountFixture(page, basePath, expanded = false) {
     reviewSupport: "src/core/taskReviewSupport.js",
     sync: "src/core/scopedTaskSyncCache.js", scopes: "src/core/scopedSyncRegistry.js",
   }, basePath);
-  await page.evaluate(async (expanded) => {
+  await page.evaluate(async ({ expanded, unread }) => {
     const { cache, contexts, events, support, reviewSupport, sync, scopes } = window.__layoutModules;
     document.documentElement.dataset.theme = "dark";
     const deviceId = "dev-1", projectId = "proj-1";
@@ -86,13 +86,37 @@ async function mountFixture(page, basePath, expanded = false) {
       "c-43": [{ type: "event", id: "te-2", task_id: "c-43", at: "2026-11-30T09:02:00Z", actor: { kind: "user" }, kind: "placed",
         payload: { parent_task_id: "p-1" } }],
     };
+    if (unread) {
+      const fixtureComments = (taskId, count) => Array.from({ length: count }, (_, index) => ({
+        type: "comment", id: `tc-01K5Z${index + 1}`, task_id: taskId, author: { kind: "agent", agent_id: "worker" },
+        body: `Update ${index + 1} on this task.`, created_at: `2026-11-30T09:1${index}:00Z`,
+      }));
+      Object.assign(byId("p-1"), { number: 1172, title: "Task page follow-ups", status: "done", watched: true, unread_count: 0, read_through: "te-01K5Z0" });
+      timelines["p-1"][0].id = "te-01K5Z0";
+      Object.assign(byId("c-42"), { number: 1181, title: "Sub-tasks section", watched: true, unread_count: 3 });
+      Object.assign(byId("c-43"), { number: 1182, title: "Read markers on the task page", watched: false, read_through: "te-2" });
+      timelines["c-42"] = fixtureComments("c-42", 3);
+      if (unread === "family") {
+        Object.assign(byId("p-1"), { unread_count: 1 });
+        timelines["p-1"].push(...fixtureComments("p-1", 1));
+        Object.assign(byId("c-44"), { watched: true, unread_count: 1 });
+        timelines["c-44"] = fixtureComments("c-44", 1);
+        tasks.push(task("nested", 1190, "Verify the reading position", under("c-42", { watched: true, unread_count: 2 })));
+        timelines.nested = fixtureComments("nested", 2);
+      }
+    }
     const fixture = { calls: [], tasks };
     const listed = (params = {}) => tasks.filter((one) => (params.parent_task_id === undefined || one.links.parent_task_id === params.parent_task_id)
       && (params.later === undefined || one.later === params.later)
       && (params.attention_rule !== "asked" || one.assignee?.kind === "user")).map(counted);
     const call = async (method, params = {}) => {
       fixture.calls.push({ method, params: structuredClone(params) });
-      if (method === "session.hello") return { api_version: "3.43.0", capabilities: ["tasks.subtasks", "tasks.listSubtasks", "tasks.review.forTask"], push_events: false };
+      if (method === "session.hello") return { api_version: "3.43.0", capabilities: ["tasks.subtasks", "tasks.listSubtasks", "tasks.review.forTask", "tasks.watching"], push_events: false };
+      if (method === "tasks.read_through") {
+        const one = byId(params.task_id);
+        one.read_through = params.event_id;
+        return { task: { read_through: one.read_through } };
+      }
       if (method === "tasks.get") return { task: structuredClone(detail(byId(params.task_id))), timeline: structuredClone(timelines[params.task_id] || []) };
       if (method === "tasks.list") return { tasks: structuredClone(listed(params)), columns };
       if (method === "tasks.update") {
@@ -125,7 +149,7 @@ async function mountFixture(page, basePath, expanded = false) {
     await cache.writeTasksQueryRecord(deviceId, projectId, childParams, { tasks: structuredClone(listed(childParams).map(counted)), columns });
     const askParams = { ...childParams, attention_rule: "asked" };
     await cache.writeTasksQueryRecord(deviceId, projectId, askParams, { tasks: structuredClone(listed(askParams)), columns });
-    for (const id of expanded ? ["p-1"] : ["p-1", "c-43"]) {
+    for (const id of unread ? Object.keys(timelines) : expanded ? ["p-1"] : ["p-1", "c-43"]) {
       await cache.writeTaskRecord(deviceId, projectId, id, { task: structuredClone(detail(byId(id))), timeline: structuredClone(timelines[id]) });
     }
     fixture.repaintParent = async () => {
@@ -162,19 +186,88 @@ async function mountFixture(page, basePath, expanded = false) {
         catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate() {},
       });
     };
-    fixture.mountPane = () => {
+    fixture.mountPane = (view = "later", filtered = false) => {
       fixture.pane = window.__layoutModules.tasksPane.mountTasksPane(document.querySelector("#tasks"), {
-        deviceId, projectId, projectKey: `${deviceId}/${projectId}`, projectName: "Build", view: "later",
+        deviceId, projectId, projectKey: `${deviceId}/${projectId}`, projectName: "Build", view,
+        only: filtered ? (one) => !["nested", "c-44"].includes(one.id) : undefined,
         feed: () => ({ projects: [], workspaces: [], items: [] }), callRpc: context.rpc,
         catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate() {},
       });
     };
     window.__fixture = fixture;
-  }, expanded);
+  }, { expanded, unread });
 }
 
 const rowIds = (list) => list.locator("[data-subtask-row]").evaluateAll((rows) => rows.map((row) => row.dataset.subtaskRow));
 const callsOf = (page, method) => page.evaluate((name) => window.__fixture.calls.filter((one) => one.method === name).map((one) => one.params), method);
+
+async function openUnreadFixture(page, basePath, scenario) {
+  page.setDefaultTimeout(5_000);
+  await mountFixture(page, basePath, false, scenario);
+  await page.evaluate((filtered) => window.__fixture.mountPane("dashboard", filtered), scenario === "family");
+  await page.getByRole("tab", { name: /^Active/ }).click();
+  const row = page.locator('#tasks [data-task="p-1"]');
+  await row.waitFor();
+  const initial = await row.evaluate((entry) => Number(entry.querySelector(".task-unread")?.textContent || 0));
+  await shot(row, `${scenario}-row.png`);
+  await page.evaluate(() => window.__fixture.mountPage("p-1"));
+  const strip = page.locator("#task [data-subtasks-strip]");
+  const show = strip.getByRole("button", { name: "Show all" });
+  await show.waitFor();
+  await shot(strip, `${scenario}-strip.png`);
+  await show.click();
+  return { initial, row, strip, sheet: page.getByRole("dialog", { name: "Sub-tasks" }) };
+}
+
+it("finds the three unread items on the finished child's row only", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    const { initial, strip, sheet } = await openUnreadFixture(page, basePath, "finished");
+    await sheet.getByRole("tab", { name: /^Done/ }).click();
+    await shot(sheet, "finished-dialog.png");
+    expect(initial).toBe(0);
+    expect(await page.locator("#task .task-unread-line").count()).toBe(0);
+    expect(await strip.locator(".task-unread").count()).toBe(0);
+    expect(await sheet.locator('[data-subtask-row="c-42"] .task-unread').textContent()).toBe("3");
+  }, { plugins: [deviceShim] });
+}, 30_000);
+
+it("accounts for every rollup badge and updates it when reading a nested task", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    const { initial, row, strip, sheet } = await openUnreadFixture(page, basePath, "family");
+    await shot(sheet, "family-dialog.png");
+    const tab = (filter) => sheet.locator(`[data-subtasks-filter="${filter}"]`);
+    for (const [filter, rowCount, unread] of [["open", "1", 2], ["done", "1", 3], ["later", "1", 1]]) {
+      await tab(filter).click();
+      const bubbles = await sheet.locator(".task-subtask-row .task-unread").evaluateAll((badges) =>
+        badges.reduce((sum, badge) => sum + Number.parseInt(badge.textContent, 10), 0));
+      expect(await tab(filter).locator("[data-subtasks-filter-count]").textContent()).toBe(rowCount);
+      expect(await tab(filter).locator(".task-unread").count()).toBe(1);
+      expect(await tab(filter).locator(".task-unread").evaluate((badge) => Number(badge.textContent))).toBe(unread);
+      expect(bubbles).toBe(unread);
+    }
+    await tab("open").click();
+    expect(await sheet.locator('[data-subtask-row="nested"] a').getAttribute("href")).toContain("nested");
+    const badgeCounts = async () => sheet.locator("[data-subtask-rollup-unread] .task-unread")
+      .evaluateAll((badges) => badges.map((badge) => Number(badge.textContent)));
+    const open = await badgeCounts();
+    await sheet.getByRole("tab", { name: /^Later/ }).click();
+    const later = await badgeCounts();
+    await sheet.getByRole("tab", { name: /^Done/ }).click();
+    const done = await badgeCounts();
+    expect([open, later, done]).toEqual([[2], [1], []]);
+    expect(initial).toBe(1 + [...open, ...later, ...done].reduce((sum, count) => sum + count, 0));
+    expect(await strip.locator("[data-subtasks-unread]").textContent()).toBe("3 unread");
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await page.evaluate(() => window.__fixture.mountPage("nested"));
+    await expect.poll(async () => (await callsOf(page, "tasks.read_through")).at(-1))
+      .toMatchObject({ task_id: "nested", event_id: "tc-01K5Z2" });
+    await expect.poll(() => row.locator(".task-unread").textContent()).toBe(String(initial - 2));
+    await page.evaluate(() => window.__fixture.mountPage("p-1"));
+    await page.locator("#task [data-subtasks-show]").click();
+    expect(await tab("open").locator(".task-unread").count()).toBe(0);
+    expect(await tab("done").locator(".task-unread").textContent()).toBe("3");
+  }, { plugins: [deviceShim] });
+}, 30_000);
 
 it("adds, marks later and promotes on a parent's page, keeping its rows and the reader's field", async () => {
   await withLayoutPage(async ({ page, basePath }) => {

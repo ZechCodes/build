@@ -52,6 +52,21 @@ describe("Dashboard sub-task roll-up", () => {
     expect(after(comment.id).backlog[0].unread).toBe(0);
   });
 
+  it("keeps a finished task's own unread and omits finished descendants, even beneath another finished task", () => {
+    const parent = task("parent", { status: "done", watched: true, unread_count: 2 });
+    const done = child("done", parent.id, { status: "done", watched: true, unread_count: 3 });
+    const closed = child("closed", parent.id, { state: "closed", watched: true, unread_count: 4 });
+    const working = child("working", done.id, { status: "in_progress", watched: true, unread_count: 1 });
+    const later = child("later", closed.id, { later: true, watched: true, unread_count: 5 });
+    const review = child("review", parent.id, { review_summary: { status: "open" }, watched: true, unread_count: 6 });
+    const underReview = child("under-review", review.id, { watched: true, unread_count: 7 });
+    const projectTasks = [parent, done, closed, working, later, review, underReview];
+    const sections = dashboardSections([parent, working], { subtaskSupport: support, projectTasks });
+    expect(sections.active[0].unread).toBe(2 + 1 + 5);
+    expect(sections.active[0].unreadSources.map(({ task, total }) => [task.id, total]))
+      .toEqual([["parent", 2], ["working", 1], ["later", 5]]);
+  });
+
   it("shows a newly listed mention before its older cached timeline is refreshed", () => {
     const parent = task("parent");
     const ask = child("ask", parent.id, { watched: true, unread_mentions: 1, updated_at: "2026-12-09T12:00:00Z" });

@@ -11,6 +11,7 @@ import { taskActivityGroup, taskHasReadiness, taskIsHeld, taskReadinessGroups, t
 import { isFinished } from "./trackerAgentTasks.js";
 import { parentIdOf, subtaskProgress } from "./trackerSubtaskProgress.js";
 import { subtaskAsk } from "./taskSubtaskAskModel.js";
+import { branchUnreadSources, isReviewChild, subtaskBranches, sumUnread } from "./taskSubtaskUnread.js";
 import { taskUnreadCount } from "./taskUnread.js";
 import { markdownHtml } from "./markdown.js";
 import { splitDeviceKey } from "./deviceKey.js";
@@ -254,17 +255,26 @@ function bestOpenChild(children, attentionById) {
   return best;
 }
 
-function rollupRow(task, children, { selectedIds, attentionById, unreadOf, detailById, askOptions }) {
-  const selectedChildren = children.filter((child) => selectedIds.has(child.id));
-  const unreadSources = [task, ...selectedChildren].map((source) => ({ task: source, total: unreadOf(source) }));
-  const childAttention = unreadSources.slice(1).flatMap(({ task: child, total }) => {
+function childAsks(children, { attentionById, unreadOf, detailById, askOptions }) {
+  return children.flatMap((child) => {
     const { reasons } = attentionById.get(child.id);
-    return reasons.length ? [{ ...subtaskAsk(child, reasons, detailById.get(child.id), askOptions), unread: total }] : [];
+    return reasons.length ? [{ ...subtaskAsk(child, reasons, detailById.get(child.id), askOptions), unread: unreadOf(child) }] : [];
   });
+}
+
+function rollupRow(task, children, context) {
+  const { selectedIds, attentionById, unreadOf, rollupUnreadOf } = context;
+  const selectedChildren = children.filter((child) => selectedIds.has(child.id));
+  const childAttention = childAsks(selectedChildren, context);
+  const branches = isReviewChild(task) ? [] : [...subtaskBranches(task.id, children).values()];
+  const unreadSources = [
+    { task, total: unreadOf(task) },
+    ...branches.flatMap((branch) => branchUnreadSources(branch, rollupUnreadOf)),
+  ];
   // A filter controls the activity used for placement. Cached, open work
   // outside it still keeps the parent visible when no selected child is open.
   const openChild = bestOpenChild(selectedChildren, attentionById) || bestOpenChild(children, attentionById);
-  const unread = unreadSources.reduce((total, source) => total + source.total, 0);
+  const unread = sumUnread(unreadSources);
   const laterRoot = task.later === true && !parentIdOf(task);
   return { task, childAttention, openChild, laterRoot, unread, unreadSources, progress: subtaskProgress(task) };
 }
@@ -274,9 +284,12 @@ function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewS
   const rollups = subtaskSupport?.listSubtasks === true ? dashboardRollups(selected, projectTasks) : null;
   const attentionTasks = rollups ? [...rollups].flatMap(([task, children]) => [task, ...children]) : selected;
   const { attentionById } = attentionGroups(attentionTasks, { feed, projectKey, detailById, askedOnly, reviewSupport });
-  const readUnread = unreadOf || ((task) => taskUnreadCount(task, detailById.get(task.id)));
+  const rollupUnreadOf = (task) => taskUnreadCount(task, detailById.get(task.id));
   const selectedIds = new Set(selected.map((task) => task.id));
-  const rollupContext = { selectedIds, attentionById, unreadOf: readUnread, detailById, askOptions: { askedOnly, reviewSupport, reading } };
+  const rollupContext = {
+    selectedIds, attentionById, unreadOf: unreadOf || rollupUnreadOf, rollupUnreadOf, detailById,
+    askOptions: { askedOnly, reviewSupport, reading },
+  };
   const rows = rollups ? [...rollups].map(([task, children]) => rollupRow(task, children, rollupContext))
     : selected.map((task) => ({ task }));
   return { rows, attentionById };

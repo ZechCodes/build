@@ -275,3 +275,34 @@ it("honors confirmed Reload through a newer cache result and coalesces file hint
     } finally { releaseBackground.resolve(); releaseReload.resolve(); }
   });
 }, 30_000);
+
+it("keeps a draft through later refreshes when a confirmed Reload fails", async () => {
+  await withDiskFiles(async ({ page, write, push, interceptRead }) => {
+    const path = "page.html";
+    await openFile(page, path);
+    await page.locator('[data-file-mode="edit"]').click();
+    const editor = page.locator(".file-editor");
+    const status = page.locator(".file-save-status");
+    await editor.fill("Draft to keep after failed reload");
+    await write(path, heading("External change"));
+    expect(await push(path)).toBe(true);
+    await expectText(status, "File changed on disk");
+
+    interceptRead(() => { throw new Error("Reload read failed"); });
+    await page.locator(".file-reload").click();
+    await page.locator("[data-confirm-ok]").click();
+    await expect.poll(() => status.textContent(), { timeout: 2500 }).toContain("Reload read failed");
+    expect(await editor.inputValue()).toBe("Draft to keep after failed reload");
+
+    interceptRead(null);
+    const newest = heading("Unrelated later change");
+    await write(path, newest);
+    expect(await push(path)).toBe(true);
+    await expect.poll(async () => {
+      const record = await readRecord(page, cacheAddress("file", path));
+      return record?.value.file?.content_b64;
+    }).toBe(Buffer.from(newest).toString("base64"));
+    await expectText(status, "File changed on disk");
+    expect(await editor.inputValue()).toBe("Draft to keep after failed reload");
+  });
+}, 30_000);

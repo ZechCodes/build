@@ -658,8 +658,12 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     const before = await heldRecord(fileAddress(path));
     const result = await pullFile(path, request, recordWriteOf(before));
     if (!stillSelected(request, path) || reloadRequest !== request) return;
-    if (result.error) setText(previewEl.querySelector(".file-save-status"), result.error.message || "Reload failed");
-    else takeSelectedFile(path, request, result.file);
+    if (result.error) {
+      reloadRequest = null;
+      setText(previewEl.querySelector(".file-save-status"), result.error.message || "Reload failed");
+      return;
+    }
+    takeSelectedFile(path, request, result.file);
   };
 
   const paintEditor = (path, snapshot) => {

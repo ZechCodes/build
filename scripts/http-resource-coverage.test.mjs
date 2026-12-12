@@ -602,7 +602,7 @@ const sourceFingerprintParts = {
   "views/deviceSettings.js": ["ff192f53", "496b85f6", "50f01429", "9a797f58", "443cd757", "79b5ca5f", "9ba81fbd", "aa8d1847"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["08b0f804", "b07d81d8", "d68f1e0f", "7ccb1fec", "8d648af5", "4fb53bdb", "44a32a3f", "03581a20"],
-  "views/files.js": ["59f45978", "69315996", "54ca5f29", "83661c27", "a4942fbc", "8f23e663", "39a2ad6b", "8f9e2484"],
+  "views/files.js": ["f4ddce09", "e8905cae", "e13a3a4e", "13bc13e7", "55be86c0", "5c508a24", "2cae29bd", "7ed02a2f"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
   "views/projectLifecycle.js": ["44458d80", "2decfca4", "95792030", "1f9d2d19", "fc7fef11", "25412889", "13d5f61a", "8c63c949"],

@@ -11,8 +11,8 @@ export const SHELL_HTML = `<div id="shell"><div id="view">
 </div></div>`;
 export const SHELL_STYLES = "#shell{--inbox-space:0px;height:100vh;box-sizing:border-box} #toolbar{padding:12px 20px}";
 
-/** Runs in the page: `page.evaluate(seedFiles, { theme })`. */
-export async function seedFiles({ theme }) {
+/** Runs in the page: `page.evaluate(seedFiles, { theme, markdownFile })`. */
+export async function seedFiles({ theme, markdownFile }) {
   document.documentElement.dataset.theme = theme;
   const { renderFilesTab } = window.__layoutModules.files;
   const { scopeFor } = window.__layoutModules.scope;
@@ -28,7 +28,8 @@ export async function seedFiles({ theme }) {
       file("app.js", 18230), file("main.js", 1502), file("styles.css", 98311),
     ],
   };
-  const body = (path) => path.endsWith(".md")
+  if (markdownFile) tree[""].push(file(markdownFile.name, markdownFile.text.length));
+  const body = (path) => path === markdownFile?.name ? markdownFile.text : path.endsWith(".md")
     ? `# ${path}\n\nEverything an agent working in this repository needs to follow.\n\n## Read first\n\nRead ARCHITECTURE.md before changing spa/ or bridge/.\n`
     : `// ${path}\nimport { renderFilesTab } from "./views/files.js";\n\nexport function boot() {\n  return renderFilesTab(document.body, {});\n}\n`;
   const encode = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -53,7 +54,7 @@ export async function seedFiles({ theme }) {
   });
 }
 
-export async function mountFilesExplorer(page, basePath, { theme = "dark", beforeSeed = async () => {} } = {}) {
+export async function mountFilesExplorer(page, basePath, { theme = "dark", beforeSeed = async () => {}, markdownFile } = {}) {
   await mountLayout(page, SHELL_HTML, { basePath, styles: SHELL_STYLES });
   // A phone lays out at its own width only with the app's viewport tag.
   await page.evaluate(() => {
@@ -62,7 +63,7 @@ export async function mountFilesExplorer(page, basePath, { theme = "dark", befor
   });
   await beforeSeed();
   await loadBrowserModules(page, { files: "src/views/files.js", scope: "src/core/cacheScope.js" }, basePath);
-  await page.evaluate(seedFiles, { theme });
+  await page.evaluate(seedFiles, { theme, markdownFile });
   await page.waitForSelector('.frow[data-path="spa"]', { state: "attached" });
 }
 

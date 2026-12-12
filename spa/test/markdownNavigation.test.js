@@ -55,3 +55,40 @@ describe("footnote navigation within a routed SPA", () => {
     expect(event.defaultPrevented).toBe(false);
   });
 });
+
+describe("heading navigation within a routed SPA", () => {
+  it("uses only the clicked document, including when the fragment exists in another document", () => {
+    const shared = markdownHtml("[Jump](#shared)\n\n## Shared");
+    const missing = markdownHtml("[Missing](#shared)");
+    document.body.innerHTML = `<article>${shared}</article><article>${shared}</article><article>${missing}</article>`;
+    window.history.replaceState(null, "", "#/projects/p/tasks/1");
+    remove = installMarkdownNavigation(document);
+    const [first, second, third] = document.querySelectorAll("article");
+    const heading = second.querySelector("h2");
+    const firstHeading = first.querySelector("h2");
+    expect(heading.id).toBe("");
+    expect(firstHeading.id).toBe("");
+    for (const [article, active] of [[second, heading], [third, heading], [first, firstHeading]]) {
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+      article.querySelector("a").dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(active);
+      expect(location.hash).toBe("#/projects/p/tasks/1");
+    }
+  });
+
+  it("resolves GitHub fragments through rendered heading text and reserves duplicate and literal slugs", () => {
+    const fragments = ["whats-new--api_v2-θ", "notes", "notes-1", "notes-2", "notes-1-1"];
+    const headings = ["What's new  [API_v2](https://example.test) `Θ`? ##", "Notes", "Notes-1", "Notes", "Notes-1"];
+    const links = fragments.map((fragment) => `[Jump](#${encodeURI(fragment)})`).join(" ");
+    document.body.innerHTML = markdownHtml(`${links}\n\n${headings.map((title) => `## ${title}`).join("\n")}`);
+    remove = installMarkdownNavigation(document);
+    const targets = document.querySelectorAll("h2");
+    const anchors = document.querySelectorAll("p a");
+    expect(anchors).toHaveLength(headings.length);
+    for (const [index, anchor] of [...anchors].entries()) {
+      anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      expect(document.activeElement).toBe(targets[index]);
+    }
+  });
+});

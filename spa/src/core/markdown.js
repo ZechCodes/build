@@ -16,14 +16,21 @@ import { inlineHtml } from "./markdownInline.js";
 import { plainPreview } from "./previewText.js";
 import { referenceResolver } from "./referenceIndex.js";
 
+// A rendered document is its own fragment namespace even if the same HTML
+// is mounted again or several surfaces share a pane.
+function anchorDocument(html, tag) {
+  if (!html.includes(' data-md-heading="') && !html.includes('class="md-anchor"')) return html;
+  return `<${tag} class="md-document">${html}</${tag}>`;
+}
+
 /** The shapes a surface can ask for. `block` is a document: paragraphs,
  *  headings, lists, tables, fences. `inline` is one line of the inline
  *  vocabulary with its lines joined, for a row or a card that holds no blocks.
  *  `plain` is text, not HTML: one line with the marks taken off and each
  *  reference read as its words (core/previewText.js), cut at `limit`. */
 const MODES = {
-  block: (text, links, limit, options) => blocksHtml(text, (line, inlineOptions) => inlineHtml(line, links, inlineOptions), options),
-  inline: (text, links, limit, options) => inlineHtml(text.trim().replace(/\s*\n\s*/g, " "), links, options),
+  block: (text, links, limit, options) => anchorDocument(blocksHtml(text, (line, inlineOptions) => inlineHtml(line, links, inlineOptions), options), "div"),
+  inline: (text, links, limit, options) => anchorDocument(inlineHtml(text.trim().replace(/\s*\n\s*/g, " "), links, options), "span"),
   plain: (text, links, limit) => plainPreview(plainReferences(text, links), limit),
 };
 
@@ -42,13 +49,14 @@ const MODES = {
  * bodies, comments and chat messages supply one to scope checkbox labels and
  * footnote destinations without changing ids during a cached repaint. Unscoped
  * callers derive checkbox names from their text and footnote ids from source.
+ * `legacyHeadingKeys` also emits the keys used by existing stage breadcrumbs.
  *
  * Every HTTP(S) image waits for activation, including same-origin sources
  * which may redirect elsewhere. Trusted attachments use their own renderer.
  *
  * Answers HTML for `block` and `inline`, and plain text for `plain`.
  */
-export function markdownHtml(text, { place = null, identities = null, mode = "block", limit, taskItems = false, taskMarkers, taskLabelScope } = {}) {
+export function markdownHtml(text, { place = null, identities = null, mode = "block", limit, taskItems = false, taskMarkers, taskLabelScope, legacyHeadingKeys = false } = {}) {
   const links = referenceResolver({ place, identities: identities || {} });
-  return (MODES[mode] || MODES.block)(String(text || ""), links, limit, { taskItems, taskMarkers, taskLabelScope });
+  return (MODES[mode] || MODES.block)(String(text || ""), links, limit, { taskItems, taskMarkers, taskLabelScope, legacyHeadingKeys });
 }

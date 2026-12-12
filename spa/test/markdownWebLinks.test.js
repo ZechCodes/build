@@ -129,6 +129,13 @@ describe("references beside web links", () => {
     expect(host.querySelectorAll("a a")).toHaveLength(0);
   });
 
+  it("renders a numeric heading fragment separately from Build task references", () => {
+    holdOneTask();
+    const host = rendered("[section](#42) and #42", { place });
+    expect(host.querySelector(".md-anchor")?.getAttribute("href")).toBe("#42");
+    expect(host.querySelector(".md-ref")).not.toBeNull();
+  });
+
   it("leaves a bracketed workspace reference to the reference reader", () => {
     const host = rendered("[[board:a.js]] and [[board:b.js]](https://x.test)");
     expect(webLinksIn(host).map((link) => link.getAttribute("href"))).toEqual(["https://x.test"]);
@@ -146,7 +153,6 @@ describe("addresses that are refused", () => {
     "vbscript:msgbox(1)",
     "file:///etc/passwd",
     "//evil.test/x",
-    "#42",
     "#/task/1",
     "src/core/markdown.js",
     "/absolute/path",

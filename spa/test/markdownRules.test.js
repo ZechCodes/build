@@ -55,7 +55,7 @@ describe("a thematic break", () => {
     expect(markdownHtml("one\n\n---\n\ntwo")).toBe(`<p>one</p>${RULE}<p>two</p>`);
     expect(markdownHtml("one\n***\ntwo")).toBe(`<p>one</p>${RULE}<p>two</p>`);
     expect(markdownHtml("one\n- - -\ntwo")).toBe(`<p>one</p>${RULE}<p>two</p>`);
-    expect(markdownHtml("## Section\n---\nbody")).toBe(`<h2 id="section">Section</h2>${RULE}<p>body</p>`);
+    expect(markdownHtml("## Section\n---\nbody")).toBe(`<div class="md-document"><h2 data-md-heading="section">Section</h2>${RULE}<p>body</p></div>`);
   });
 
   it("is drawn inside a quote", () => {
@@ -86,17 +86,17 @@ describe("a thematic break", () => {
 
 describe("a setext heading", () => {
   it("reads prose with `---` directly under it as a level-2 heading", () => {
-    expect(markdownHtml("Section\n---\nbody")).toBe('<h2 id="section">Section</h2><p>body</p>');
-    expect(markdownHtml("Section\n-")).toBe('<h2 id="section">Section</h2>');
-    expect(markdownHtml("Section\n   ------  ")).toBe('<h2 id="section">Section</h2>');
+    expect(markdownHtml("Section\n---\nbody")).toBe('<div class="md-document"><h2 data-md-heading="section">Section</h2><p>body</p></div>');
+    expect(markdownHtml("Section\n-")).toBe('<div class="md-document"><h2 data-md-heading="section">Section</h2></div>');
+    expect(markdownHtml("Section\n   ------  ")).toBe('<div class="md-document"><h2 data-md-heading="section">Section</h2></div>');
   });
 
   it("reads prose with `===` directly under it as a level-1 heading", () => {
-    expect(markdownHtml("Title\n===\n\nbody")).toBe('<h1 id="title">Title</h1><p>body</p>');
+    expect(markdownHtml("Title\n===\n\nbody")).toBe('<div class="md-document"><h1 data-md-heading="title">Title</h1><p>body</p></div>');
   });
 
   it("takes every line of the paragraph above as the heading's text", () => {
-    expect(markdownHtml("A **long**\ntitle\n=====")).toBe('<h1 id="a-long-title">A <strong>long</strong> title</h1>');
+    expect(markdownHtml("A **long**\ntitle\n=====")).toBe('<div class="md-document"><h1 data-md-heading="a-long-title">A <strong>long</strong> title</h1></div>');
   });
 
   it("is only an underline after prose: after a blank line `---` is a rule and `===` is text", () => {
@@ -106,11 +106,11 @@ describe("a setext heading", () => {
   });
 
   it("is read inside a quote and a list item", () => {
-    expect(markdownHtml("> Title\n> ===")).toBe('<blockquote class="md-quote"><h1 id="title">Title</h1></blockquote>');
-    expect(markdownHtml("- Title\n  ---")).toBe('<ul><li><h2 id="title">Title</h2></li></ul>');
+    expect(markdownHtml("> Title\n> ===")).toBe('<div class="md-document"><blockquote class="md-quote"><h1 data-md-heading="title">Title</h1></blockquote></div>');
+    expect(markdownHtml("- Title\n  ---")).toBe('<div class="md-document"><ul><li><h2 data-md-heading="title">Title</h2></li></ul></div>');
   });
 
   it("de-duplicates its id with the ATX headings of the same document", () => {
-    expect(markdownHtml("## Notes\n\nNotes\n---")).toBe('<h2 id="notes">Notes</h2><h2 id="notes-2">Notes</h2>');
+    expect(markdownHtml("## Notes\n\nNotes\n---")).toBe('<div class="md-document"><h2 data-md-heading="notes">Notes</h2><h2 data-md-heading="notes-1">Notes</h2></div>');
   });
 });

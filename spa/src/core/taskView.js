@@ -78,12 +78,11 @@ export function openingStageId(stages, deepLinked) {
 }
 
 /** The rendered heading a marker key names, or null. Keys are heading slugs
- *  (anchors.js), so they are matched as an attribute rather than through an id
- *  selector — a slug can start with a digit, which no id selector accepts. */
+ *  (anchors.js) carried by existing stage comments. */
 export function headingForKey(root, key) {
   if (!root || !key || !/^[-\w]+$/.test(key)) return null;
   const doc = root.querySelector("#stagedoc") || root;
-  return doc.querySelector(`[id="${key}"]`);
+  return doc.querySelector(`[data-md-legacy-heading="${key}"]`);
 }
 
 /**
@@ -276,7 +275,7 @@ export function mountTaskView(
   };
 
   const docHtmlFor = (state) => {
-    if (state === "ready") return markdownHtml(docContents(), { place: { deviceId, projectId: project } });
+    if (state === "ready") return markdownHtml(docContents(), { place: { deviceId, projectId: project }, legacyHeadingKeys: true });
     if (state === "unavailable") return `<div class="plan-empty">${esc(DOCS_UNAVAILABLE)}</div>`;
     if (state === "error") return docErrorPaneHtml("stage");
     return '<div class="plan-loading">✦ loading stage document…</div>';
@@ -287,8 +286,9 @@ export function mountTaskView(
   const mountDocMarkers = (viewerHost, stage) => {
     const docEl = viewerHost.querySelector("#stagedoc");
     if (!docEl) return;
+    const content = docEl.querySelector(":scope > .md-document") || docEl;
     for (const group of docMarkerGroups(stage.comments)) {
-      const target = group.key ? headingForKey(docEl, group.key) : docEl.firstElementChild;
+      const target = group.key ? headingForKey(docEl, group.key) : content.firstElementChild;
       if (!target) continue;
       const parts = docMarkerParts(group);
       const marker = document.createElement("button");

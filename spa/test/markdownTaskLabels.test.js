@@ -68,8 +68,8 @@ describe("rendered checklist names", () => {
     expect(new Set(ids).size).toBe(scopes.length);
     expect(host.querySelector("svg")).toBeNull();
     const alongsideHeading = hostOf(markdownHtml(`# ${ids[1]}\n\n- [ ] Label`, { taskLabelScope: scopes[1] }));
-    const both = [...alongsideHeading.querySelectorAll("[id]")].map((element) => element.id);
-    expect(new Set(both).size).toBe(2);
+    expect([...alongsideHeading.querySelectorAll("[id]")].map((element) => element.id)).toEqual([ids[1]]);
+    expect(alongsideHeading.querySelector("h1").getAttribute("data-md-heading")).toBeTruthy();
     expect(labelOf(alongsideHeading.querySelector("input"))?.textContent).toBe("Label");
   });
 

@@ -115,7 +115,7 @@ describe("list items that hold blocks", () => {
 describe("headings", () => {
   it("renders every level from one to six", () => {
     for (let level = 1; level <= 6; level += 1) {
-      expect(markdownHtml(`${"#".repeat(level)} Level`)).toBe(`<h${level} id="level">Level</h${level}>`);
+      expect(markdownHtml(`${"#".repeat(level)} Level`)).toBe(`<div class="md-document"><h${level} data-md-heading="level">Level</h${level}></div>`);
     }
   });
 

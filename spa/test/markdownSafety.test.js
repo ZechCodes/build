@@ -480,6 +480,21 @@ describe("hostile input through the one renderer", () => {
     expect(violations(html)).toEqual([]);
   });
 
+  it("admits only slug-safe local links and keeps hostile heading text inert", () => {
+    const hostile = ["#/", "#/tasks/1", "#javascript:evil", "#foo%2fbar", "#foo%00", "#bad%ff",
+      "#foo%2522", '#x"title', "#x&#34;onclick=x", "#x\\y", "#abc?query", "other.md#section"];
+    const parsed = document.createElement("div");
+    parsed.innerHTML = markdownHtml([
+      "[Jump](#section)", '[Missing](#elsewhere "quoted <title>")', ...hostile.map((href) => `[Refused](${href})`),
+      '## Section', '## <img src=x onerror="evil()">', '<a id="elsewhere" name="elsewhere"></a>',
+    ].join("\n\n"));
+    expect([...parsed.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["#section", "#elsewhere"]);
+    expect(parsed.querySelectorAll("img, [onerror], [name]")).toHaveLength(0);
+    expect(parsed.querySelectorAll("h2")).toHaveLength(2);
+    expect(parsed.querySelectorAll("h2")[1].textContent).toBe('<img src=x onerror="evil()">');
+    expect(violations(parsed.innerHTML)).toEqual([]);
+  });
+
   it("normalizes web address controls without admitting hidden unsafe schemes", () => {
     const host = document.createElement("div");
     host.innerHTML = markdownHtml('[x](https://a.test/\u0000x)');

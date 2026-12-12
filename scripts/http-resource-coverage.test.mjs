@@ -602,7 +602,7 @@ const sourceFingerprintParts = {
   "views/projectLifecycle.js": ["44458d80", "2decfca4", "95792030", "1f9d2d19", "fc7fef11", "25412889", "13d5f61a", "8c63c949"],
   // #1316 shares the scoped source dispatch with the routed settings section.
   "views/projectSettingsSources.js": ["8dac63f1", "842f750a", "da0c62f7", "4c0efbfe", "78e8bea5", "6f8d967c", "65ceb15c", "6607c0a3"],
-  "views/projectTaskStallSettings.js": ["1b8e9935", "5626b7f8", "b1d0e8cc", "b38f8c2d", "35182893", "46658e58", "a990159b", "3d5e98b0"],
+  "views/projectTaskStallSettings.js": ["0e4ad1b2", "dcdf3519", "7112f728", "503ed1bb", "c3d374d2", "2ddbfa3b", "a6c12eef", "1779c377"],
   "views/projectView.js": ["dd100f23", "fcccfede", "5ccb57bc", "d7369871", "348926ba", "1d37dd95", "4e27874b", "9060c89f"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   "views/taskView.js": ["4b923ba1", "b951cd49", "cf886160", "2afd333d", "dd7b61bc", "40dbcdfb", "19494b00", "6f15dd58"],

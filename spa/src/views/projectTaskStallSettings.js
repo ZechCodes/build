@@ -14,7 +14,7 @@ function fieldHtml({ id, label, key }, seconds, editable) {
   const { amount, unit } = idleReading(seconds);
   return `<label for="${id}" class="field-row project-stall-threshold">
     <span>${label}</span>
-    <input id="${id}" type="text" inputmode="decimal" autocomplete="off"
+    <input id="${id}" type="text" inputmode="decimal" autocomplete="off" autocapitalize="off"
       value="${amount}" data-stall-threshold="${key}" data-unit="${unit}"${editable ? "" : " readonly"}>
     <span>${amount === 1 ? unit.slice(0, -1) : unit}</span>
   </label>`;

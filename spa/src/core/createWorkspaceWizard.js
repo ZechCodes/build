@@ -42,9 +42,10 @@ function initialFocusSelector(state,name=false) {
 function rememberWizardFocus(body) {
   const focused=document.activeElement;
   if(!body.contains(focused))return {};
-  return {id:focused.id,kind:focused.dataset.kind,key:focused.dataset.createKey,selection:focused.selectionStart};
+  return {element:focused,id:focused.id,kind:focused.dataset.kind,key:focused.dataset.createKey,selection:focused.selectionStart};
 }
-function restoreWizardFocus(body,{id,kind,key,selection}) {
+function restoreWizardFocus(body,{element,id,kind,key,selection}) {
+  if(element?.isConnected){element.focus({preventScroll:true});return;}
   let restored=id && body.querySelector(`#${id}`);
   if(key)restored=[...body.querySelectorAll('[data-create-target]')].find(row=>row.dataset.kind===kind && row.dataset.createKey===key)
     || body.querySelector('#create-workspace-search');
@@ -194,13 +195,17 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   function paint(keepPicker=false) {
     if(detached) return;
     const focus=rememberWizardFocus(modal.body);
+    const previousBrowser=modal.body.querySelector('[data-folder-browser]');
+    const folderList=previousBrowser?.querySelector('.browse-list');
+    const folderScrollTop=folderList?.scrollTop;
     const scrollTop=modal.body.querySelector('[data-create-scroll]')?.scrollTop || 0;
     state.pageTransition=modal.body.dataset.createPage !== String(state.page);
     modal.body.dataset.createPage=String(state.page);
     if(keepPicker)paintSelection();else modal.body.innerHTML=createWorkspaceWizardBodyHtml(state);
-    wire();
+    wire(previousBrowser);
     restoreWizardFocus(modal.body,focus);
     modal.body.querySelector('[data-create-scroll]').scrollTop=scrollTop;
+    if(folderList?.isConnected)folderList.scrollTop=folderScrollTop;
   }
   function paintSelection() {
     const template=document.createElement('template');template.innerHTML=createWorkspaceWizardBodyHtml(state);
@@ -229,7 +234,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     await cancel();
     legacyScreen=openCreateWorkspaceLegacy({projectId:target.id,deviceId:target.deviceId,projectName:target.name,navigate:options.navigate || go});
   }
-  function wire() {
+  function wire(previousBrowser) {
     const body=modal.body;
     body.onkeydown=event=>{
       if(event.key==='Tab')trapTab(event,body);
@@ -237,7 +242,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
       if(event.key==='Enter' && event.target.id==='create-work-input'){event.preventDefault();void submit();}
       if(event.key==='Enter' && event.target.hasAttribute('data-create-target')){event.preventDefault();event.target.click();}
     };
-    wirePicker();wireName();wireActions();wireFolders();
+    wirePicker();wireName();wireActions();wireFolders(previousBrowser);
   }
   function wireActions() {
     modal.body.querySelector('[data-create-cancel]').onclick=()=>{void cancel();};
@@ -246,14 +251,14 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     const create=modal.body.querySelector('[data-create-go]');if(create)create.onclick=()=>{void submit();};
     const resume=modal.body.querySelector('[data-create-resume]');if(resume)resume.onclick=()=>{void showProgress(state.operationId);};
   }
-  function wireFolders() {
+  function wireFolders(previousBrowser) {
     const fail=error=>{state.error=error;paint();};
-    if(state.page===2) {wireEnvironmentDraft(modal.body,state,{save,paint,fail});return;}
+    if(state.page===2) {wireEnvironmentDraft(modal.body,state,{save,paint,fail,previousBrowser});return;}
     const advanced=modal.body.querySelector('[data-create-advanced]');
     if(!advanced)return;
     wireWizardAdvanced(modal.body,expanded=>{state.advancedExpanded=expanded;save();},state.busy);
     if(!state.target || !state.showAdvanced)return;
-    wireFolderDrafts(modal.body,{sources:state.addedSources,deviceId:state.target.deviceId,changed:()=>{save();modal.body.querySelector('.create-sources').innerHTML=workspaceSourcesHtml(state);},repaint:paint,fail});
+    wireFolderDrafts(modal.body,{sources:state.addedSources,deviceId:state.target.deviceId,changed:()=>{save();modal.body.querySelector('.create-sources').innerHTML=workspaceSourcesHtml(state);},repaint:paint,fail,previousBrowser});
   }
   function nextPage() {
     if(!validEnvironmentDraft())return;

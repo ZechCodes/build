@@ -316,6 +316,9 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> tracker_events",
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> tracker_tasks",
         "tracker.rs::write_tracker_task -> tracker_tasks",
+        "tracker_asks.rs::dismiss_task_ask -> tracker_comments",
+        "tracker_asks.rs::migrate_task -> tracker_comments",
+        "tracker_asks.rs::on_comment_inserted -> tracker_comments",
         "waiting_on/graph.rs::add_edges -> tracker_task_dependencies",
         "waiting_on/graph.rs::edit -> tracker_task_dependencies",
         "waiting_on/graph.rs::edit -> tracker_tasks",
@@ -406,7 +409,23 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
             "tracker.rs::write_tracker_task",
             &["touch_task", "task_written"][..],
         ),
-        ("tracker.rs::append_activity", &["history_append"][..]),
+        (
+            "tracker.rs::append_activity",
+            &["on_comment_inserted", "history_append"][..],
+        ),
+        (
+            "tracker_asks.rs::dismiss_task_ask",
+            &["in_transaction", "touch_task", "ask_resolution_changed"][..],
+        ),
+        (
+            "tracker_asks.rs::migrate",
+            &["transaction", "migrate_batch"][..],
+        ),
+        ("tracker_asks.rs::migrate_batch", &["migrate_task"][..]),
+        (
+            "tracker_asks.rs::migrate_task",
+            &["touch_task", "ask_resolution_changed"][..],
+        ),
         (
             "tracker.rs::delete_tracker_tasks_with_checkpoint",
             &["task_remove", "dependency_refresh"][..],

@@ -143,17 +143,23 @@ fn migrate_batch(tx: &Transaction<'_>, after: &str) -> Result<String, StoreError
 }
 
 fn migrate_task(tx: &Transaction<'_>, task: &str, read: Option<&str>) -> Result<(), StoreError> {
-    // The summary has already been rebuilt with new predicates. Re-publish
-    // both newly pending asks and unread mentions which were already answered.
+    // The old mention rule required a watched, unfinished task. Use the
+    // rebuilt task facts to preserve that eligibility during the upgrade.
     let has_unread_ask: bool = tx
         .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM tracker_task_summary_facts
-         WHERE task_id=?1 AND mentions=2 AND (?2 IS NULL OR ulid>?2))",
+            "SELECT EXISTS(
+                 SELECT 1 FROM tracker_task_query_facts AS task
+                 JOIN tracker_task_summary_facts AS fact ON fact.task_id=task.task_id
+                 WHERE task.task_id=?1 AND task.watched=1 AND task.unfinished=1
+                   AND fact.mentions=2 AND (?2 IS NULL OR fact.ulid>?2)
+             )",
         )?
         .query_row(params![task, read], |r| r.get(0))?;
     if !has_unread_ask {
         return Ok(());
     }
+    // Publish eligible mentions even when a later reply already answered them,
+    // so cursors see the rebuilt attention state.
     super::sync::touch_task(tx, task, true)?;
     tx.prepare_cached(
         "UPDATE tracker_comments AS ask SET record=json_set(ask.record,'$.ask_pending',json('true'))

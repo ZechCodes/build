@@ -34,7 +34,7 @@ export function createDirectoryWatcher({ deviceId, scopeOf, entityIdOf, active =
     // Project-source pushes have dedicated subscriptions. The board sync
     // worker cannot receive them, even when it is warming other checkouts.
     if (!spec.scope && !lazyViewReadsEnabled(deviceId)) return null;
-    return spec.kinds.includes("files.hints") || shown() ? spec : null;
+    return chooseFilePushKind(deviceId) !== "files" || shown() ? spec : null;
   };
   const subscribe = (spec) => {
     const binding = generation;

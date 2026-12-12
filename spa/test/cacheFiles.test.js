@@ -252,6 +252,19 @@ describe("a file body", () => {
     expect(call.mock.calls.filter(([method]) => method === "fs.read")).toHaveLength(0);
   });
 
+  it("keeps a reopened stale body visible when its refresh fails", async () => {
+    const address = { deviceId: "dev-1", entityId: "run-1", kind: "file", sub: "README.md" };
+    await writeCached(address, {
+      file: fileAnswer({ content_b64: b64("cached before disconnect") }), openedAt: 42, stale: true,
+    });
+    const call = vi.fn(async () => { throw new Error("bridge offline"); });
+    const { host } = await openReadme(call);
+    expect(call.mock.calls.filter(([method]) => method === "fs.read")).toHaveLength(1);
+    expect(host.querySelector(".fpdoc").textContent).toContain("cached before disconnect");
+    expect(host.querySelector(".fpdoc .throbber, .fpdoc .fpidle-error")).toBeNull();
+    expect((await readCached(address)).value).toMatchObject({ stale: true, openedAt: 42 });
+  });
+
   it("opens when another writer fills the selected file record and the pull never answers", async () => {
     const call = vi.fn((method) => method === "fs.read" ? new Promise(() => {}) : Promise.resolve({ path: "", entries: [] }));
     const { host, files } = mountFiles(call);

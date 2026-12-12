@@ -239,7 +239,6 @@ const metadataUses = {
     ["files.hints","=== true ? [\"files.hints\"] : \"files\" ;","e0b43d221518e8f485d3f8538fbc8d3f53d0610feb46a530cc29cc86a3e6b748"],
   ],
   "core/directoryWatcher.js": [
-    ["files.hints",". includes ( [\"files.hints\"] ) || shown","0a7ebb27f61ac02966d35527123d96a9ee2c8db6f7e7ba94b1d9f37029974114"],
     ["files.hints",". includes ( [\"files.hints\"] ) , }","80ce1e7567d7b35f7f88f16ce06c4516c6f428a377448e5498128906bd83b824"],
   ],
   "core/taskReviewFiles.js": [
@@ -603,7 +602,7 @@ const sourceFingerprintParts = {
   "views/deviceSettings.js": ["ff192f53", "496b85f6", "50f01429", "9a797f58", "443cd757", "79b5ca5f", "9ba81fbd", "aa8d1847"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["08b0f804", "b07d81d8", "d68f1e0f", "7ccb1fec", "8d648af5", "4fb53bdb", "44a32a3f", "03581a20"],
-  "views/files.js": ["17363c21", "5a321eb2", "1ca9257d", "07e92f89", "c6f2fc6a", "ffafe36a", "2e12ab47", "43828ac9"],
+  "views/files.js": ["59f45978", "69315996", "54ca5f29", "83661c27", "a4942fbc", "8f23e663", "39a2ad6b", "8f9e2484"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
   "views/projectLifecycle.js": ["44458d80", "2decfca4", "95792030", "1f9d2d19", "fc7fef11", "25412889", "13d5f61a", "8c63c949"],
@@ -616,8 +615,8 @@ const sourceFingerprintParts = {
   "views/taskView.js": ["4b923ba1", "b951cd49", "cf886160", "2afd333d", "dd7b61bc", "40dbcdfb", "19494b00", "6f15dd58"],
   "views/workspaceView.js": ["c231dfe4", "25b9827f", "76205401", "d45022da", "20df0c39", "527894af", "d602f675", "5d5d8401"],
   "views/worktreeReview.js": ["85ee8f63", "e33ae091", "1057ec2b", "8bd416bd", "d4b709ba", "71953ecd", "05807b6d", "ee80f4db"],
-  "core/directoryPages.js": ["289c1333", "b6ad144d", "178bf337", "73c67981", "031743bc", "7bae5976", "f186072d", "6cf0b955"],
-  "core/directoryWatcher.js": ["19fc5ed7", "a9995a51", "d3ff0b7c", "8b585f2b", "7c5f474e", "db54652f", "35b5f86f", "110599bf"],
+  "core/directoryPages.js": ["26a45e35", "faa3a8ee", "73acf358", "ee7a1ca2", "360e483c", "74d88c47", "c058019e", "7240aa02"],
+  "core/directoryWatcher.js": ["3fd6db16", "0f38dcd3", "0b921c90", "1510f3b9", "66d27ce6", "5735e924", "c9e96190", "5243aeef"],
   // #1289: secret-capable openings dispatch the existing bounded detail POST.
   "core/taskTimelinePages.js": ["b062577d", "3708c5d4", "2f0f1e89", "a43f9f49", "cb63751e", "7621821e", "d34012e9", "e42fdaff"],
 

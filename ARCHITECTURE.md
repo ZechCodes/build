@@ -5651,11 +5651,12 @@ In practice:
 
 File-change hints mark matching cached file bodies stale, including inactive
 tabs. The selected reader refreshes through the cache. An open preview keeps
-its current paint while the read is pending. Reopening a known stale body waits
-for its replacement. Each hint advances the file record's write stamp so an
-older read cannot replace the bytes or pages after a later change. Original
-project sources hold their own file subscriptions when the bridge supports
-them because board subscriptions do not cover those paths.
+its current paint while the read is pending. Reopening a stale file paints the
+cached body immediately and refreshes it through the cache. Each hint advances
+the file record's write stamp, including when the selected file's first read is
+pending. Background refreshes coalesce per file. Original project sources hold
+their own file subscriptions when the bridge supports them because board
+subscriptions do not cover those paths.
 
 The conversation groups informational task notices, the agent's task actions
 and activity into consecutive runs. Explicit user mentions stay visible as

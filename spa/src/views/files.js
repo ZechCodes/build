@@ -13,8 +13,8 @@
 //
 // Both columns read the cache. A directory's listing is its `tree` record and
 // a file's body is its `file` record. File-change pushes invalidate the affected
-// records and the shown readers refresh them. Opening a file whose cache body
-// is missing or invalidated reads it through before showing the body.
+// records and the shown readers refresh them. Opening an invalidated file
+// paints its cached body while refreshing it.
 // A file too large for one record is kept as pages beside it (#95), read a
 // page at a time by range as the reader scrolls (core/pagedFileView.js).
 //
@@ -35,6 +35,7 @@ import { esc, pickAFileText } from "../core/text.js";
 import { directoryCacheId, syncWalksCheckout } from "../core/directoryScope.js";
 import { directoryPageParams, fileTouchedByHint, normalizedDirectoryHint } from "../core/directoryPages.js";
 import { createDirectoryWatcher } from "../core/directoryWatcher.js";
+import { deviceSession } from "../core/deviceReconnect.js";
 import { lazyViewReadsEnabled } from "../core/scopedSyncRuntime.js";
 import { deleteCachedIfUnwritten, readCached, recordWriteOf, subscribeCache } from "../core/localCache.js";
 import { FILE_RECORD_KIND, cacheFileBody, filePageReader, filePagesReadable } from "../core/cacheLifetime.js";
@@ -63,6 +64,7 @@ import { requestPriorityFields } from "../core/readRequests.js";
 import { bridgeCapabilities } from "../core/changeEvents.js";
 import { mountFilesUploads } from "../core/filesUploads.js";
 import { registerSyncRead, syncPaneShown } from "../core/syncVisibleScopes.js";
+import { trailingRead } from "../core/trailingRead.js";
 
 const FS_READ_MAX_BYTES = 1_048_576;
 const filesDeviceId = (cacheScope) => cacheScope?.deviceId;
@@ -208,6 +210,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   let editor = null;
   let selectedPath = null;
   let fileRequest = 0;
+  let reloadRequest = null;
   // A background tab's path → its viewer state, while it holds edits or a save
   // is out. The draft's own transitions live in createFileViewerState.
   const drafts = new Map();
@@ -323,7 +326,6 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   const recordStill = (address, written) => async () => recordWriteOf(await heldRecord(address)) === written;
 
   let unwatchFile = null;
-  let fileRead = 0;
 
   const stillSelected = (request, path) =>
     !disposed && request === fileRequest && selectedPath === path;
@@ -333,12 +335,13 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   let carriedScroll = null;
 
   const adoptFile = (path, file) => {
+    const selection = editor?.selection();
     editor?.dispose();
     editor = null;
     if (file.paged && viewerState?.snapshot().file.paged) {
       carriedScroll = previewEl.querySelector(".file-reading-layer")?.scrollTop || null;
     }
-    renderPreview(path, file, viewerState?.snapshot().mode);
+    renderPreview(path, file, viewerState?.snapshot().mode, selection);
   };
 
   const restoreCarriedScroll = (scroller) => {
@@ -352,6 +355,13 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
    *  read to show. */
   const takeSelectedFile = (path, request, file) => {
     if (!file || !stillSelected(request, path)) return false;
+    if (reloadRequest === request) {
+      reloadRequest = null;
+      editor?.dispose();
+      editor = null;
+      renderPreview(path, file);
+      return true;
+    }
     if (!viewerState) {
       renderPreview(path, file);
       return true;
@@ -441,9 +451,8 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   };
 
   const pullFile = async (path, request, previousWrite, active = () => true) => {
-    if (!stillSelected(request, path) || !active()) return {};
-    const read = ++fileRead;
-    const current = () => read === fileRead && stillSelected(request, path) && active();
+    const current = () => stillSelected(request, path) && active();
+    if (!current()) return {};
     try {
       const file = await readFileAnswer(path);
       if (!current()) return {};
@@ -502,10 +511,10 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   };
 
   const takeHeldFile = (path, request, address, record) => {
-    const held = fileFromRecord(record);
+    const held = record?.value?.file;
     if (!held) return false;
     takeSelectedFile(path, request, held);
-    if (readsForItself(path)) return false;
+    if (record.value.stale || readsForItself(path)) return false;
     // Stored again only while the record is still the one shown: a push that
     // landed since the read is newer, and this copy must not write over it.
     if (address) {
@@ -526,7 +535,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     const address = fileAddress(path);
     const record = await heldRecord(address);
     if (!stillSelected(request, path)) return;
-    if (!fileFromRecord(record)) showPlaceholder("loading");
+    if (!record?.value?.file) showPlaceholder("loading");
     if (takeHeldFile(path, request, address, record)) return;
     const result = await pullFile(path, request, recordWriteOf(record));
     showFileResult(path, request, result);
@@ -544,14 +553,25 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   };
 
   const selectedFileShown = () => !disposed && Boolean(selectedPath) && syncPaneShown(previewEl);
-  const refreshSelectedFile = async (active, { files, onlyStale } = {}) => {
-    const path = selectedPath, request = fileRequest;
-    if (!path) return;
-    if (files && !fileTouchedByHint(pathOf(path), normalizedDirectoryHint(files))) return;
+  const refreshSession = () => deviceSession(filesDeviceId(cacheScope));
+  const refreshJobs = new Map();
+  const refreshInBackground = trailingRead(async (path) => {
+    const { request, active, onlyStale, session } = refreshJobs.get(path);
+    refreshJobs.delete(path);
+    const current = () => active() && refreshSession() === session;
+    if (!stillSelected(request, path) || !current()) return;
     const record = await heldRecord(fileAddress(path));
     if (onlyStale && !record?.value?.stale) return;
-    const result = await pullFile(path, request, recordWriteOf(record), active);
-    if (active()) showFileResult(path, request, result);
+    const result = await pullFile(path, request, recordWriteOf(record), current);
+    if (current()) showFileResult(path, request, result);
+  }, { generationOf: refreshSession });
+
+  const refreshSelectedFile = (active, { files, onlyStale } = {}) => {
+    const path = selectedPath;
+    if (!path || !active()) return;
+    if (files && !fileTouchedByHint(pathOf(path), normalizedDirectoryHint(files))) return;
+    refreshJobs.set(path, { request: fileRequest, active, onlyStale: onlyStale || Boolean(files), session: refreshSession() });
+    return refreshInBackground(path);
   };
   const unregisterSyncFile = registerSyncRead(
     () => selectedPath ? fileAddress(selectedPath) : null, refreshSelectedFile, selectedFileShown,
@@ -626,30 +646,20 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     return kept;
   };
 
-  const showReloadResult = (path, request, state, previousValue, result) => {
-    if (!stillSelected(request, path) || viewerState !== state) return;
-    if (state.snapshot().value !== previousValue) return;
-    if (result.error) {
-      previewEl.querySelector(".file-save-status").textContent = result.error.message || "Reload failed";
-      return;
-    }
-    if (!result.file) return;
-    editor?.dispose();
-    editor = null;
-    renderPreview(path, result.file);
-  };
-
   const reloadEditor = async (path) => {
     const expectedState = viewerState;
     if (!await discardShownEdits()) return;
     if (!editorIsCurrent(path, expectedState)) return;
-    const reloadingState = viewerState;
-    const reloadingValue = reloadingState.snapshot().value;
     const request = ++fileRequest;
+    // A newer cache result can fulfill a confirmed reload even if its own
+    // RPC is overtaken by a file hint. New typing cancels that discard intent.
+    reloadRequest = request;
     watchFile(path, request);
     const before = await heldRecord(fileAddress(path));
     const result = await pullFile(path, request, recordWriteOf(before));
-    showReloadResult(path, request, reloadingState, reloadingValue, result);
+    if (!stillSelected(request, path) || reloadRequest !== request) return;
+    if (result.error) setText(previewEl.querySelector(".file-save-status"), result.error.message || "Reload failed");
+    else takeSelectedFile(path, request, result.file);
   };
 
   const paintEditor = (path, snapshot) => {
@@ -658,6 +668,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
       value: snapshot.value,
       selection: snapshot.selection,
       onEdit: (value, selection) => {
+        reloadRequest = null;
         viewerState.edit(value, selection);
         paintEditStatus();
         publishEditorSelection();
@@ -803,11 +814,14 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     showViewerMode(path);
   };
 
-  const renderPreview = (path, file, mode) => {
+  const renderPreview = (path, file, mode, selection) => {
     viewingContext?.clearSelection?.();
     const text = fileViewerModes(file).length ? decodeBase64Text(file.content_b64) : "";
     viewerState = createFileViewerState({ file, text });
     viewerState.choose(mode);
+    if (selection) viewerState.edit(text, {
+      start: Math.min(selection.start, text.length), end: Math.min(selection.end, text.length),
+    });
     paintViewer(path);
   };
 

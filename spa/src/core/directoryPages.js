@@ -2,7 +2,7 @@
 // cursor from a newer bridge never rides a legacy fs.tree request.
 import { bridgeCapabilities, onBridgeGreeted } from "./changeEvents.js";
 import { cachedAddresses, mergeCachedRecordsTogether, readCached, recordWriteOf } from "./localCache.js";
-import { visibleSyncReads, visibleTreePaths } from "./syncVisibleScopes.js";
+import { mountedFilePaths, visibleSyncReads, visibleTreePaths } from "./syncVisibleScopes.js";
 import { parentPath } from "./fileTreeModel.js";
 
 export const chooseFilePushKind = (deviceId) =>
@@ -25,13 +25,19 @@ export const fileTouchedByHint = (path, files) => files.truncated || files.paths
   path === changed || path.startsWith(`${changed}/`));
 
 export async function markFileBodiesStale(deviceId, entityId, hint, active) {
-  const addresses = (await cachedAddresses({ deviceId, entityId, kind: "file" }))
-    .filter(({ sub }) => fileTouchedByHint(sub, hint));
+  const prefix = { deviceId, entityId, kind: "file" };
+  const mounted = mountedFilePaths(deviceId, entityId);
+  const held = await cachedAddresses(prefix);
+  const paths = new Set([...held.map(({ sub }) => sub), ...mounted]);
+  const addresses = [...paths].filter((sub) => fileTouchedByHint(sub, hint)).map((sub) => ({ ...prefix, sub }));
   if (!addresses.length || !active()) return;
-  // Give each hint its own write stamp, even while stale. A read that
-  // started before this hint can no longer replace the held bytes or pages.
-  await mergeCachedRecordsTogether(addresses, (records) => records.map((record) =>
-    active() && record?.value?.file ? { ...record.value, stale: true } : null));
+  // Every hint gets a write stamp, including a hint for a selected file whose
+  // first read has yet to publish. The stamp fences that read and records the
+  // need to refresh when its reader becomes visible again.
+  await mergeCachedRecordsTogether(addresses, (records) => records.map((record, index) => {
+    if (!active() || (!record && !mounted.has(addresses[index].sub))) return null;
+    return { ...record?.value, stale: true };
+  }));
 }
 
 const readsHint = (key, entityId, files) => key.entityId === entityId

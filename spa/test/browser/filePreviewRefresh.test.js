@@ -78,11 +78,18 @@ async function withDiskFiles(check, tracked = true) {
 
 const expectText = (locator, text) => expect.poll(() => locator.textContent({ timeout: 800 }), { timeout: 2500 }).toBe(text);
 const frameHeading = (page) => page.frameLocator("iframe.fhtml").locator("h1");
-const waitForInvalidation = (page, path) => page.waitForFunction(async ({ deviceId, scope, path }) => {
-  const entityId = `project:${JSON.stringify([scope.project_id, scope.source_id, scope.source_path])}`;
-  const record = await window.__layoutModules.cache.readCached({ deviceId, entityId, kind: "file", sub: path });
-  return record?.value.stale;
-}, { deviceId, scope, path }, { timeout: 2500 });
+const cacheEntityId = `project:${JSON.stringify([scope.project_id, scope.source_id, scope.source_path])}`;
+const cacheAddress = (kind, sub) => ({ deviceId, entityId: cacheEntityId, kind, sub });
+const readRecord = (page, address) => page.evaluate((key) => window.__layoutModules.cache.readCached(key), address);
+const waitForInvalidation = (page, path, previous = null) => page.waitForFunction(async ({ address, previous }) => {
+  const { readCached, recordWriteOf } = window.__layoutModules.cache;
+  const record = await readCached(address);
+  return record?.value.stale && recordWriteOf(record) !== previous;
+}, { address: cacheAddress("file", path), previous }, { timeout: 2500 });
+const setHidden = (page, value) => page.evaluate((hidden) => {
+  Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+  document.dispatchEvent(new Event("visibilitychange"));
+}, value);
 
 async function expectSoftText(locator, text) {
   await locator.filter({ hasText: text }).waitFor({ timeout: 1500 }).catch(() => {});
@@ -121,7 +128,7 @@ it("refreshes project-source previews when scoped sync is unavailable", async ()
   }, false);
 }, 30_000);
 
-it("keeps the newest HTML bytes when two agent writes arrive during overlapping reads", async () => {
+it("keeps the newest HTML bytes when a second hint arrives during a refresh", async () => {
   await withDiskFiles(async ({ page, write, push, interceptRead }) => {
     await openFile(page, "page.html");
     await expectText(frameHeading(page), "First HTML");
@@ -138,13 +145,13 @@ it("keeps the newest HTML bytes when two agent writes arrive during overlapping 
       await write("page.html", heading("Middle HTML"));
       expect(await push("page.html")).toBe(true);
       await middleRead.promise;
+      const before = await readRecord(page, cacheAddress("file", "page.html"));
       await write("page.html", heading("Latest HTML"));
       expect(await push("page.html")).toBe(true);
-      await latestRead.promise;
+      await waitForInvalidation(page, "page.html", before.write);
       releaseMiddle.resolve();
-      // Waiting on the listing RPC or the push does not settle an fs.read.
-      // Let the earlier answer finish its cache admission before the latest.
-      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 120)));
+      await latestRead.promise;
+      await expectText(frameHeading(page), "First HTML");
       releaseLatest.resolve();
       await expectText(frameHeading(page), "Latest HTML");
       await page.locator('[data-file-mode="source"]').click();
@@ -158,7 +165,7 @@ it("keeps the newest HTML bytes when two agent writes arrive during overlapping 
   });
 }, 30_000);
 
-it("reopens an invalidated file from fresh cached bytes after a reload", async () => {
+it("shows the cached HTML on reopen while refreshing an invalidated file", async () => {
   await withDiskFiles(async ({ page, basePath, write, push, interceptRead }) => {
     await openFile(page, "page.html");
     await expectText(frameHeading(page), "First HTML");
@@ -178,7 +185,8 @@ it("reopens an invalidated file from fresh cached bytes after a reload", async (
     try {
       await page.locator('.frow[data-path="page.html"]').dblclick();
       await reading.promise;
-      expect(await page.locator("iframe.fhtml").count()).toBe(0);
+      await expectText(frameHeading(page), "First HTML");
+      expect(await page.locator(".fpdoc .throbber, .fpdoc .fpidle-error").count()).toBe(0);
       release.resolve();
       await expectText(frameHeading(page), "While closed");
     } finally { release.resolve(); }
@@ -189,16 +197,79 @@ it("refreshes an open preview when the browser returns after a hidden filesystem
   await withDiskFiles(async ({ page, write, push }) => {
     await openFile(page, "page.html");
     await expectText(frameHeading(page), "First HTML");
-    const setHidden = (value) => page.evaluate((hidden) => {
-      Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
-      document.dispatchEvent(new Event("visibilitychange"));
-    }, value);
-    await setHidden(true);
+    await setHidden(page, true);
     await write("page.html", heading("While hidden"));
     expect(await push("page.html")).toBe(true);
     await waitForInvalidation(page, "page.html");
     expect(await frameHeading(page).textContent()).toBe("First HTML");
-    await setHidden(false);
+    await setHidden(page, false);
     await expectText(frameHeading(page), "While hidden");
   }, false);
+}, 30_000);
+
+it("refreshes a first read superseded by a hint while the browser was hidden", async () => {
+  await withDiskFiles(async ({ page, write, push, interceptRead }) => {
+    const first = Promise.withResolvers(), release = Promise.withResolvers();
+    interceptRead((path, bytes) => {
+      if (path !== "page.html" || bytes !== heading("First HTML")) return;
+      first.resolve();
+      return release.promise;
+    });
+    try {
+      await page.locator('.frow[data-path="page.html"]').dblclick();
+      await first.promise;
+      await setHidden(page, true);
+      await write("page.html", heading("Updated during first read"));
+      expect(await push("page.html")).toBe(true);
+      await expect.poll(async () => (await readRecord(page, cacheAddress("tree", "")))?.value.stale).toBe(true);
+      release.resolve();
+      await expect.poll(async () => Boolean(await readRecord(page, cacheAddress("file", "page.html")))).toBe(true);
+      await setHidden(page, false);
+      await expectText(frameHeading(page), "Updated during first read");
+    } finally { release.resolve(); }
+  }, false);
+}, 30_000);
+
+it("honors confirmed Reload through a newer cache result and coalesces file hints", async () => {
+  await withDiskFiles(async ({ page, write, push, interceptRead }) => {
+    const path = "page.html";
+    await openFile(page, path);
+    await page.locator('[data-file-mode="edit"]').click();
+    await page.locator(".file-editor").fill("Draft to discard");
+    await write(path, heading("External change"));
+    expect(await push(path)).toBe(true);
+    await expectText(page.locator(".file-save-status"), "File changed on disk");
+
+    const background = Promise.withResolvers(), releaseBackground = Promise.withResolvers();
+    const reload = Promise.withResolvers(), releaseReload = Promise.withResolvers();
+    let backgroundReads = 0;
+    interceptRead((name, bytes) => {
+      if (name !== path) return;
+      if (bytes === heading("Manual reload")) { reload.resolve(); return releaseReload.promise; }
+      backgroundReads++;
+      if (bytes === heading("First hint")) { background.resolve(); return releaseBackground.promise; }
+    });
+    const changed = async (text) => {
+      const before = await readRecord(page, cacheAddress("file", path));
+      await write(path, heading(text));
+      expect(await push(path)).toBe(true);
+      await waitForInvalidation(page, path, before.write);
+    };
+
+    try {
+      await changed("First hint");
+      await background.promise;
+      await write(path, heading("Manual reload"));
+      await page.locator(".file-reload").click();
+      await page.locator("[data-confirm-ok]").click();
+      await reload.promise;
+      await changed("Second hint");
+      await changed("Latest hint");
+      releaseBackground.resolve();
+      await expectText(frameHeading(page), "Latest hint");
+      expect(backgroundReads).toBe(2);
+      releaseReload.resolve();
+      await expectText(frameHeading(page), "Latest hint");
+    } finally { releaseBackground.resolve(); releaseReload.resolve(); }
+  });
 }, 30_000);

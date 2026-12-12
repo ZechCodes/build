@@ -1,12 +1,12 @@
 {
-  "sourceTask": 1338,
-  "sourceCommit": "35194a634b6bed222ef230ee39d6c11f5a03e851",
+  "sourceTask": 1480,
+  "sourceCommit": "98d73568f61df5102fb0ae79943afbafcd3296fc",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "275984be96ea6f6dce01eeba632a10c386844e1a00781adbf98629717be18796",
+  "sha256": "ef275de00857784cf4eace66d22ec10e72f9f71def61e76dd00beda4721a569f",
   "predecessor": {
-    "sourceTask": 1325,
-    "sourceCommit": "04d827bff0ec01ccdcc630ebf37043451069bf0c",
-    "sha256": "a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3"
+    "sourceTask": 1338,
+    "sourceCommit": "35194a634b6bed222ef230ee39d6c11f5a03e851",
+    "sha256": "275984be96ea6f6dce01eeba632a10c386844e1a00781adbf98629717be18796"
   },
-  "scope": "#1338 packages the 175-operation manifest with the optional settings inventory and edit resources."
+  "scope": "#1480 packages the 176-operation manifest with optional failed-message dismissal."
 }

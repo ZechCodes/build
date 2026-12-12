@@ -90,7 +90,8 @@ use std::collections::BTreeSet;
 /// 3.49.0 releases project and agent secret management (#1339).
 /// 3.50.0 adds project task stall thresholds and markers (#1460).
 /// 3.51.0 adds persistent task asks and explicit comment dismissal (#1464).
-pub const API_VERSION: &str = "3.51.0";
+/// 3.52.0 adds durable dismissal of failed reviewer messages (#1480).
+pub const API_VERSION: &str = "3.52.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -222,6 +223,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "sources.syncBasePath", // Since 3.21.0: captured source_path on project.sync_source (#530).
     "sources.syncBase", // Since 3.3.0: sync_base/sync on source rows, sync_base on project.update_source (#267).
     "thread.attachmentChunks", // Since 1.30.0: offset/length on thread.attachment.
+    "threads.dismissFailed", // Since 3.52.0: failed reviewer messages and dismissal deltas (#1480).
     "threads.leanActivity", // Since 3.20.0: activity on thread.page selects newest-only runs with exact digests (#496).
     "threads.newestDeltaPagination",
     "threads.postOperations",

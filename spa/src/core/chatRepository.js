@@ -1,18 +1,19 @@
-import { readCached, readCanonicalCached, subscribeCache } from "./localCache.js";
+import { mergeCachedAtomically, readCached, readCanonicalCached, subscribeCache } from "./localCache.js";
 import { forgetConversationRevisionBodies } from "./revisionBodies.js";
 import { closeConversationAttachmentLightboxes } from "./threadAttachmentLightbox.js";
-import { createThreadCache, createThreadState } from "./thread.js";
+import { createThreadCache, createThreadState, isDismissedPost, isFailedUserPost, retryableLocalPost } from "./thread.js";
 import { createOptimisticStore } from "./optimistic.js";
 import { createChatChoiceController } from "./chatChoiceController.js";
 import { normalizeViewingContext } from "./viewingContext.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
+import { readUiRecord } from "./localUiStore.js";
 import { selectAdapter } from "./bridgeApi/index.js";
 import { secretFeaturesAvailable, secretMetadataOf } from "./secretMetadataCache.js";
 import { readSecretSupport, rememberSecretSupport } from "./secretSupport.js";
-import { claimPendingPost, pendingPostOwners, prunePendingPostOwner } from "./conversationCache.js";
+import { cacheDismissedPost, claimPendingPost, pendingPostOwners, prunePendingPostOwner, removeFailedPost } from "./conversationCache.js";
 import { conversationRecordAddress, deliverPreparedPost, retryPreparedPost, settleProvisional } from "./threadSend.js";
 
-const EMPTY_DRAFT = Object.freeze({ body: "", attachments: [], secrets: [] });
+const EMPTY_DRAFT = Object.freeze({ body: "", attachments: [], secrets: [], viewing_context: null });
 export const CHAT_LOCAL_STATE_PREFIX = "build.chat.v1:";
 /** What a rail comes back to on a remount (#148): an agent's conversation or
  *  the chat overview. The `+`'s chooser is where a draft waits rather than a
@@ -42,6 +43,7 @@ function chatCapabilitiesOf(greeting) {
     ? offered.status_method : "thread.operation";
   return {
     messageContext: Object(Object(capabilities).messages).context === true,
+    dismissFailed: capabilities?.threads?.dismissFailed === true,
     secretAttachments: secretFeaturesAvailable(Object(capabilities).secrets),
     threadPostOperations: capabilities?.threads?.postOperations
       ? Object.freeze({ version: 1, statusMethod }) : null,
@@ -58,6 +60,11 @@ const withoutViewingContext = (message) => {
   return rest;
 };
 
+function messageWithContext(message, current) {
+  const context = normalizeViewingContext([...(message.viewing_context?.items || []), ...(current?.items || [])]);
+  return context ? { ...message, viewing_context: context } : withoutViewingContext(message);
+}
+
 const cloneAttachments = (attachments = []) => attachments.map((attachment) => ({ ...attachment }));
 const cloneSecrets = (secrets = []) => secrets.map(secretMetadataOf);
 const safeSecrets = (secrets = []) => secrets.flatMap((secret) => {
@@ -71,8 +78,45 @@ const submissionSecretIds = (submission) => {
   return descriptors.length ? descriptors.map((secret) => secret.secret_id) : [...(submission.message.secret_ids || [])];
 };
 const secretsChangedBetween = (left, right) => JSON.stringify(left) !== JSON.stringify(right);
-const draftFieldsChanged = (savedBody, heldBody, attachmentsChanged, secretsChanged) =>
-  [savedBody !== heldBody, attachmentsChanged, secretsChanged].some(Boolean);
+const draftContext = (draft) => draft?.viewing_context ?? null;
+const hasDraftContent = (draft) => Boolean(draft && [
+  draft.body, draft.attachments?.length, draft.secrets?.length, draftContext(draft)?.items?.length,
+].some(Boolean));
+const contextField = (draft) => draftContext(draft) ? { viewing_context: structuredClone(draft.viewing_context) } : {};
+const failedPostWrites = new Map();
+
+function withFailedPostWrite(address, write, operationId = null) {
+  // Edit and Cancel share the draft guard across mounts and tabs. Keep the
+  // failure row until the draft has committed so either action can be retried.
+  const key = `build-failed-post:${JSON.stringify([address.deviceId, address.entityId, address.sub, operationId])}`;
+  const run = () => globalThis.navigator?.locks ? navigator.locks.request(key, write) : write();
+  const result = (failedPostWrites.get(key) || Promise.resolve()).then(run);
+  const settled = result.catch(() => {});
+  failedPostWrites.set(key, settled);
+  void settled.then(() => { if (failedPostWrites.get(key) === settled) failedPostWrites.delete(key); });
+  return result;
+}
+
+function createFailedPostSupport(scope, onCachedSupport) {
+  const address = scope?.address?.({ entityId: "", kind: "failed-post-support" });
+  let supported = false;
+  let configured = false;
+  if (address) {
+    void readCached(address).then((record) => {
+      if (configured || record?.value !== true) return;
+      supported = true;
+      onCachedSupport();
+    }).catch(() => {});
+  }
+  return {
+    read: () => supported,
+    remember(next) {
+      configured = true;
+      supported = next;
+      if (address) void mergeCachedAtomically(address, (held) => held === next ? null : next).catch(() => {});
+    },
+  };
+}
 const ownsField = (input, field) => Boolean(input) && Object.hasOwn(input, field);
 const secretsForDraftWrite = (repository, replacing, secrets) => replacing && repository.secretAttachments() === false
   ? [] : cloneSecrets(secrets);
@@ -105,11 +149,16 @@ const storedAttachments = (attachments = []) => attachments.map((attachment) => 
   descriptor: attachment.descriptor || null,
   error: attachment.status === "uploading" ? "Attach this file again" : attachment.error || "",
 }));
+const draftAttachmentsForMessage = (attachments) => attachments.map((attachment) => attachment.status
+    ? storedAttachments([attachment])[0]
+    : { name: attachment.name, size: attachment.size, mime: attachment.mime, status: "ready", descriptor: attachment });
+const matchesFailedDraft = (draft, restored) => Boolean(draft && !draft.secrets?.length
+  && draft.body === restored.body
+  && JSON.stringify(storedAttachments(draft.attachments || [])) === JSON.stringify(storedAttachments(restored.attachments))
+  && JSON.stringify(draftContext(draft)) === JSON.stringify(draftContext(restored)));
 const storedMessageDraft = (submission, message = submission.message) => ({
   body: message.body,
-  attachments: message.attachments.map((attachment) => attachment.status
-    ? storedAttachments([attachment])[0]
-    : { name: attachment.name, size: attachment.size, mime: attachment.mime, status: "ready", descriptor: attachment }),
+  attachments: draftAttachmentsForMessage(message.attachments),
   secrets: cloneSecrets(submission.originalDraft?.secrets),
   message,
   choiceRevision: submission.choiceRevision,
@@ -185,6 +234,7 @@ const draftSnapshot = (draft) => ({
   body: draft.body,
   attachments: cloneAttachments(draft.attachments),
   secrets: cloneSecrets(draft.secrets),
+  ...contextField(draft),
   revision: draft.revision,
 });
 
@@ -318,6 +368,7 @@ class ChatController {
       body: !repository.cacheDrafts && typeof saved.draft?.body === "string" ? saved.draft.body : "",
       attachments: cloneAttachments(!repository.cacheDrafts && Array.isArray(saved.draft?.attachments) ? saved.draft.attachments : []),
       secrets: initialSecrets(repository, saved),
+      viewing_context: repository.cacheDrafts ? null : draftContext(saved.draft),
       revision: 0,
       attachmentRevision: 0,
     };
@@ -354,11 +405,14 @@ class ChatController {
       const attachmentsChanged = !ownsLiveAttachments
         && JSON.stringify(attachments) !== JSON.stringify(this.#draft.attachments);
       const secretsChanged = secretsChangedBetween(savedSecrets, this.#draft.secrets);
-      if (draftFieldsChanged(saved.body, this.#draft.body, attachmentsChanged, secretsChanged)) {
+      const viewingContext = draftContext(saved);
+      const contextChanged = JSON.stringify(viewingContext) !== JSON.stringify(draftContext(this.#draft));
+      if ([saved.body !== this.#draft.body, attachmentsChanged, secretsChanged, contextChanged].some(Boolean)) {
         this.#draft = {
           body: saved.body,
           attachments,
           secrets: savedSecrets,
+          viewing_context: viewingContext,
           revision: this.#draft.revision + 1,
           attachmentRevision: this.#draft.attachmentRevision + (attachmentsChanged ? 1 : 0),
         };
@@ -393,7 +447,8 @@ class ChatController {
     return draftSnapshot(this.#draft);
   }
 
-  writeDraft({ body = this.#draft.body, attachments = this.#draft.attachments, secrets = this.#draft.secrets } = {}) {
+  writeDraft({ body = this.#draft.body, attachments = this.#draft.attachments, secrets = this.#draft.secrets,
+    viewing_context = this.#draft.viewing_context } = {}) {
     this.#repository.assertActive();
     const replacesAttachments = ownsField(arguments[0], "attachments");
     const replacesSecrets = ownsField(arguments[0], "secrets");
@@ -401,18 +456,24 @@ class ChatController {
       body,
       attachments: cloneAttachments(attachments),
       secrets: secretsForDraftWrite(this.#repository, replacesSecrets, secrets),
+      viewing_context,
       revision: this.#draft.revision + 1,
       attachmentRevision: this.#draft.attachmentRevision + (replacesAttachments ? 1 : 0),
     };
     this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
-    this.#cacheDraft?.schedule({
+    this.#cacheDraft?.schedule(this.#storedDraft());
+    if (!this.#repository.cacheDrafts) this.announce();
+    return this.readDraft();
+  }
+
+  #storedDraft() {
+    return {
       body: this.#draft.body,
       attachments: storedAttachments(this.#draft.attachments),
       secrets: cloneSecrets(this.#draft.secrets),
+      ...contextField(this.#draft),
       owner: this.#draftOwner,
-    });
-    if (!this.#repository.cacheDrafts) this.announce();
-    return this.readDraft();
+    };
   }
 
   readAttachments() {
@@ -445,13 +506,40 @@ class ChatController {
     });
   }
 
+  bindDraftContext(current) {
+    const snapshot = () => this.#draft.viewing_context ?? current.snapshot();
+    const removeMany = (indices) => {
+      const restored = this.#draft.viewing_context;
+      if (!restored) return current.removeMany(indices);
+      const items = restored.items.filter((_, index) => !indices.includes(index));
+      this.writeDraft({ viewing_context: { ...restored, items } });
+    };
+    return {
+      snapshot,
+      remove: (index) => removeMany([index]),
+      removeMany,
+      subscribe: (paint) => {
+        const update = () => paint(snapshot());
+        const unwatchContext = current.subscribe(update);
+        const unwatchDraft = this.subscribe(update);
+        return () => { unwatchContext(); unwatchDraft(); };
+      },
+    };
+  }
+
+  #contextualizeDraftMessage(message) {
+    const restored = this.#draft.viewing_context;
+    if (!restored || message.option_reply) return this.#repository.contextualize(message);
+    return this.#repository.contextualize({ ...message, viewing_context: restored }, null);
+  }
+
   captureSubmission(message = this.#draft) {
     this.#repository.assertActive();
     if (!this.#repository.isCurrentConversation(this.#identity)) throw new Error("Conversation was cleared");
     assertAddress(this.#identity);
     const operationId = this.#repository.createOperationId();
     const staged = safeSecrets(message.secrets || this.#draft.secrets);
-    const captured = messageSnapshot(this.#repository.contextualize({
+    const captured = messageSnapshot(this.#contextualizeDraftMessage({
       ...message,
       ...(this.#repository.secretAttachments() === true ? { secret_ids: staged.map((secret) => secret.secret_id) } : {}),
     }));
@@ -490,7 +578,7 @@ class ChatController {
     if (this.#bound) throw new Error("Only an unresolved chat controller can capture a creation send");
     const operationId = this.#repository.createOperationId();
     const staged = safeSecrets(message.secrets || this.#draft.secrets);
-    const captured = messageSnapshot(this.#repository.contextualize({
+    const captured = messageSnapshot(this.#contextualizeDraftMessage({
       ...message,
       ...(this.#repository.secretAttachments() === true ? { secret_ids: staged.map((secret) => secret.secret_id) } : {}),
     }));
@@ -569,7 +657,7 @@ class ChatController {
       for (const row of rows) {
         if (row.operation_id === beforeOperationId) break;
         if (this.#localPostIds.has(row.operation_id)) continue;
-        if (resumableLocalPost(row)) await this.#sendCachedPost(address, row);
+        if (resumableLocalPost(row)) await this.#recoverCachedPost(address, row.operation_id, resumableLocalPost);
         if (needsLegacyPostCheck(row)) await this.#checkOldPost(address, row);
       }
       void prunePendingPostOwner(address).catch(() => {});
@@ -578,21 +666,30 @@ class ChatController {
 
   retryCachedPost(operationId) {
     const address = this.#repository.postCacheAddress(this.identity);
-    return this.#serializePosts(async () => {
+    return this.#serializePosts(() => this.#recoverCachedPost(address, operationId, retryableLocalPost));
+  }
+
+  #recoverCachedPost(address, operationId, eligible) {
+    if (!address) return;
+    // A reconnect may have captured this operation before Edit or Cancel ran.
+    // Re-read it under the same lock as dismissal before retrying transport.
+    return withFailedPostWrite(address, async () => {
       const row = (await this.#readLocalPosts(address)).find((item) => item.operation_id === operationId);
       if (!row) return;
-      if (row.legacy_post === "restore") return this.#copyOldPostToDraft(row);
       if (row.legacy_post === "check") return this.#checkOldPost(address, row);
-      if (row.local_post && ["uncertain", "failed"].includes(row.delivery_status)) await this.#sendCachedPost(address, row);
-    });
+      if (eligible(row)) await this.#sendCachedPost(address, row);
+    }, operationId);
   }
 
   async #readLocalPosts(address) {
+    return (await this.#readCachedPosts(address)).filter((row) => row?.provisional && row.operation_id && row.sequence == null);
+  }
+
+  async #readCachedPosts(address) {
     if (!address) return [];
     const window = (await readCanonicalCached(address))?.value;
     if (window?.thread_id && window.thread_id !== address.threadId) return [];
-    return (window?.items || []).map(({ data }) => data)
-      .filter((row) => row?.provisional && row.operation_id && row.sequence == null);
+    return (window?.items || []).filter((item) => item.type === "message").map(({ data }) => data);
   }
 
   #cachedSubmission(row, localPost = {}) {
@@ -633,13 +730,76 @@ class ChatController {
     return settleProvisional(address, submission, receipt || { localStatus: "failed", legacy: "restore" });
   }
 
-  #copyOldPostToDraft(row) {
-    if (this.#draft.body || this.#draft.attachments.length || this.#draft.secrets.length) {
-      throw new Error("Save or clear the current draft before copying this message");
+  canDismissFailed() {
+    return Boolean(this.#identity.threadId) && this.#repository.dismissFailed();
+  }
+
+  async resolveFailedPost(request) {
+    const address = this.#repository.postCacheAddress(this.identity);
+    if (!address || (request.sequence != null && !this.canDismissFailed())) return false;
+    const resolve = () => this.#resolveFailedPost(address, request);
+    return withFailedPostWrite(address, () => request.sequence == null
+      ? withFailedPostWrite(address, resolve, request.operationId) : resolve());
+  }
+
+  async #resolveFailedPost(address, { operationId, sequence, edit }) {
+    if (!this.#repository.active || !this.#repository.isCurrentConversation(this.identity)) return false;
+    const posts = sequence == null ? await this.#readLocalPosts(address) : await this.#readCachedPosts(address);
+    const row = posts.find((post) => sequence == null ? post.operation_id === operationId : post.sequence === sequence);
+    if (!isFailedUserPost(row)) return false;
+    if (edit) await this.#restoreFailedDraft(row);
+    const removed = sequence == null ? await removeFailedPost(address, operationId) : await this.#dismissStoredPost(address, sequence);
+    if (removed) this.forgetLocalPost({ operationId: row.operation_id });
+    return removed;
+  }
+
+  async #dismissStoredPost(address, sequence) {
+    const { entityId, agentId, conversationId, threadId } = this.identity;
+    const receipt = await this.#repository.currentCall()("thread.dismiss_failed", {
+      entity_id: entityId, agent_id: agentId, conversation_id: conversationId, thread_id: threadId, sequence,
+    });
+    if (receipt?.thread_id !== threadId || !isDismissedPost(receipt.item || {}) || receipt.item.data.sequence !== sequence) {
+      throw new Error("The bridge returned a different message dismissal");
     }
-    this.writeDraft({ body: row.body, attachments: (row.attachments || []).map((descriptor) => ({
-      name: descriptor.name, size: descriptor.size, mime: descriptor.mime, status: "ready", descriptor,
-    })) });
+    if (!this.#repository.active || !this.#repository.isCurrentConversation(this.identity)) return false;
+    if (!await cacheDismissedPost(address, receipt.item)) throw new Error("Could not update the cached conversation");
+    return true;
+  }
+
+  async #restoreFailedDraft(row) {
+    await this.#cacheDraft?.ready;
+    await this.#cacheDraft?.flush();
+    const address = this.#repository.draftAddress(this.identity);
+    const held = await this.#readStoredDraft(address);
+    const restored = {
+      body: row.body || "",
+      attachments: draftAttachmentsForMessage(row.attachments || []),
+      viewing_context: row.viewing_context || null,
+    };
+    if (this.#alreadyRestoredFailedDraft(row, restored, held)) return;
+    if (hasDraftContent(this.#draft) || hasDraftContent(held)) {
+      throw new Error("Save or clear the current draft before editing this message");
+    }
+    this.writeDraft(restored);
+    // Finish saving the replacement before removing the only copy in the outbox.
+    await this.#commitFailedDraft(address);
+  }
+
+  #alreadyRestoredFailedDraft(row, restored, held) {
+    return row.sequence != null && hasDraftContent(restored) && matchesFailedDraft(this.#draft, restored)
+      && (!this.#cacheDraft || matchesFailedDraft(held, restored));
+  }
+
+  async #readStoredDraft(address) {
+    return this.#cacheDraft ? (await readUiRecord(address))?.value : null;
+  }
+
+  async #commitFailedDraft(address) {
+    if (!this.#cacheDraft) return;
+    await this.#cacheDraft.flush();
+    if ((await this.#readStoredDraft(address))?.owner !== this.#draftOwner) {
+      throw new Error("Could not save the failed message to the draft");
+    }
   }
 
   preserveLostPostEdit(operationId, body) {
@@ -649,7 +809,7 @@ class ChatController {
 
   copyLostPostEditToDraft(operationId) {
     const body = this.#threadState.lostPostEdit(operationId);
-    if (!body || !this.#draftReady || this.#draft.body || this.#draft.attachments.length || this.#draft.secrets.length) return false;
+    if (!body || !this.#draftReady || hasDraftContent(this.#draft)) return false;
     this.writeDraft({ body });
     this.#threadState.rememberLostPostEdit(operationId, "");
     return true;
@@ -962,7 +1122,7 @@ class ChatController {
     const draftRevision = this.#draft.revision;
     const result = await this.post(submission);
     if (this.#draft.revision === draftRevision && this.#draft.body === draft.body) {
-      this.writeDraft({ body: "", attachments: [], secrets: [] });
+      this.writeDraft(EMPTY_DRAFT);
     }
     await this.dismissOperation(recovery.operationId);
     return result;
@@ -982,16 +1142,12 @@ class ChatController {
         body: submission.originalDraft.body,
         attachments: cloneAttachments(submission.originalDraft.attachments),
         secrets: cloneSecrets(submission.originalDraft.secrets),
+        viewing_context: draftContext(submission.originalDraft),
         revision: this.#draft.revision + 1,
         attachmentRevision: this.#draft.attachmentRevision + 1,
       };
       this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
-      this.#cacheDraft?.schedule({
-        body: this.#draft.body,
-        attachments: storedAttachments(this.#draft.attachments),
-        secrets: cloneSecrets(this.#draft.secrets),
-        owner: this.#draftOwner,
-      });
+      this.#cacheDraft?.schedule(this.#storedDraft());
       this.announce();
       return "restored";
     }
@@ -1096,12 +1252,7 @@ class ChatController {
     this.#bound = true;
     this.#repository.moveControllerState(previous, this.#identity);
     this.#startDraftCache();
-    void this.#cacheDraft?.write({
-      body: this.#draft.body,
-      attachments: storedAttachments(this.#draft.attachments),
-      secrets: cloneSecrets(this.#draft.secrets),
-      owner: this.#draftOwner,
-    });
+    void this.#cacheDraft?.write(this.#storedDraft());
   }
 
   adoptThreadState(threadState) {
@@ -1150,6 +1301,7 @@ export function createChatRepository({
   let threadPostOperations = null;
   let greeted = false;
   let messageContext = false;
+  const dismissalSupport = createFailedPostSupport(scope, () => { if (active) announceCapabilityChanges(controllers); });
   let secretAttachments = null;
   let liveSecretAttachments = null;
   const optimisticStore = createOptimisticStore();
@@ -1311,6 +1463,7 @@ export function createChatRepository({
     },
 
     hasGreeting() { return greeted; },
+    dismissFailed: dismissalSupport.read,
 
     secretAttachments() {
       return secretAttachments;
@@ -1330,13 +1483,9 @@ export function createChatRepository({
     /// Nothing goes out to a bridge that does not offer `message_context`, a
     /// stamp included: a client sends context where it is taken and nowhere
     /// else.
-    contextualize(message = {}) {
+    contextualize(message = {}, current = viewingContext?.snapshot?.()) {
       if (!messageContext) return withoutViewingContext(message);
-      const context = normalizeViewingContext([
-        ...(message.viewing_context?.items || []),
-        ...(viewingContext?.snapshot?.()?.items || []),
-      ]);
-      return context ? { ...message, viewing_context: context } : withoutViewingContext(message);
+      return messageWithContext(message, current);
     },
 
     clearSentSelection(context) {
@@ -1346,7 +1495,9 @@ export function createChatRepository({
     configureCapabilities(greeting = {}) {
       repository.assertActive();
       greeted = true;
-      ({ messageContext, threadPostOperations, secretAttachments } = chatCapabilitiesOf(greeting));
+      const capabilities = chatCapabilitiesOf(greeting);
+      ({ messageContext, threadPostOperations, secretAttachments } = capabilities);
+      dismissalSupport.remember(capabilities.dismissFailed);
       liveSecretAttachments = secretAttachments;
       void rememberSecretSupport(scope?.deviceId, { secrets: {
         attachments: secretAttachments,

@@ -126,6 +126,7 @@ pub(in crate::app) const USER_ACTIVITY_VERBS: &[&str] = &[
     "settings.set",
     "term.create",
     "thread.attach",
+    "thread.dismiss_failed",
     "thread.post",
     "workspace.add_directory",
     "workspace.create",

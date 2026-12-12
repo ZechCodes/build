@@ -16,6 +16,7 @@ import { mergeCachedAtomically, mergeCachedTogether, readCached } from "./localC
 import {
   THREAD_RECORD_KIND,
   acknowledgeProvisionalItem,
+  isFailedUserPost,
   isProvisionalItem,
   mergeThreadItems,
   provisionalThreadItem,
@@ -151,6 +152,27 @@ export async function deletePendingPost(address, operationId) {
   const result = await changePendingPost(address, operationId, () => null);
   if (result.applied) void prunePendingPostOwner(address).catch(() => {});
   return result;
+}
+
+export async function removeFailedPost(address, operationId) {
+  let removed = false;
+  const committed = await mergeCachedAtomically(address, (held) => {
+    removed = false;
+    if (!acceptsProvisionalWrite(address, held)) return null;
+    removed = Boolean(held?.items?.some(({ data }) => data.operation_id === operationId
+      && data.provisional && data.sequence == null && isFailedUserPost(data)));
+    return removed ? withItems(held, withoutProvisionalItem(held.items, operationId)) : null;
+  }, { reportCommit: true });
+  if (!committed) throw new Error("Could not remove the failed message");
+  if (removed) void prunePendingPostOwner(address).catch(() => {});
+  return removed;
+}
+
+export function cacheDismissedPost(address, item) {
+  return mergeCachedAtomically(address, (held) => {
+    if (!held || !acceptsProvisionalWrite(address, held)) return null;
+    return withItems(held, mergeThreadItems(held.items, [item]));
+  }, { reportCommit: true });
 }
 
 /** The post was taken: stamp the sequence it was written at onto the message

@@ -1504,21 +1504,29 @@ fn thread_payload(facts: Option<&EntityFacts>, thread_after: &[(String, u64)]) -
                 .iter()
                 .find(|(agent_id, _)| *agent_id == tip.agent_id)
                 .map(|(_, sequence)| *sequence);
-            match (held, tip.since_sequence) {
-                (Some(since), Some(_)) => ThreadTip {
-                    items: tip.items.into_iter().filter(|i| !sent(i, since)).collect(),
-                    since_sequence: Some(since),
-                    ..tip
-                },
-                _ => ThreadTip {
-                    items: Vec::new(),
-                    since_sequence: None,
-                    ..tip
-                },
-            }
+            thread_tip_for_cursor(tip, held)
         })
         .collect();
     json!(cut)
+}
+
+fn thread_tip_for_cursor(mut tip: ThreadTip, held: Option<u64>) -> ThreadTip {
+    if let Some(since) = held.filter(|_| tip.since_sequence.is_some()) {
+        tip.items.retain(|item| !sent(item, since));
+        if !tip
+            .items
+            .iter()
+            .any(|item| item["data"]["delivery_status"] == "dismissed")
+        {
+            tip.since_sequence = Some(since);
+            return tip;
+        }
+    }
+    // The existing tip-only form asks the client to page from its cache.
+    // A partial body could let it advance the cursor past the dismissal.
+    tip.items.clear();
+    tip.since_sequence = None;
+    tip
 }
 
 /// Whether this conversation item is one the subscription already has.
@@ -3688,6 +3696,31 @@ mod subscriptions {
         let parsed: KindSet = serde_json::from_value(json!(["terminals"])).unwrap();
         assert!(parsed.contains(Kind::Terminals));
         assert!(!parsed.needs_worktree());
+    }
+
+    #[test]
+    fn thread_push_uses_a_tip_instead_of_publishing_a_dismissed_message() {
+        let message = json!({ "type": "message", "data": { "sequence": 10, "body": "next" } });
+        let facts = EntityFacts {
+            threads: vec![ThreadTip {
+                agent_id: "agent".into(),
+                since_sequence: Some(7),
+                last_sequence: 10,
+                items: vec![
+                    json!({ "type": "message", "data": { "sequence": 8, "updated_sequence": 9, "delivery_status": "dismissed", "body": "" } }),
+                    message.clone(),
+                ],
+                ..ThreadTip::default()
+            }],
+            ..EntityFacts::default()
+        };
+        let affected = thread_payload(Some(&facts), &[("agent".into(), 8)]);
+        assert_eq!(affected[0]["items"], json!([]));
+        assert!(affected[0]["since_sequence"].is_null());
+        assert_eq!(affected[0]["last_sequence"], 10);
+        let current = thread_payload(Some(&facts), &[("agent".into(), 9)]);
+        assert_eq!(current[0]["items"], json!([message]));
+        assert_eq!(current[0]["since_sequence"], 9);
     }
 
     /// A conversation's items ride the push. The first flush an agent appears

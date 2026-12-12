@@ -303,9 +303,10 @@ describe("conversation thread rendering", () => {
 });
 
 describe("local thread post actions", () => {
-  const post = (operationId, deliveryStatus, localPost) => {
+  const post = (operationId, deliveryStatus, localPost, legacyPost) => {
     const item = provisionalThreadItem({ operationId, deliveryStatus, message: { body: "Original <text>" } });
     if (localPost) item.data.local_post = localPost;
+    if (legacyPost) item.data.legacy_post = legacyPost;
     return item;
   };
 
@@ -317,7 +318,8 @@ describe("local thread post actions", () => {
     document.body.innerHTML = threadHtml({ items: [
       post("waiting", "sending", { attempted: false }),
       post("in-flight", "sending", { attempted: true }),
-      post("failed", "failed", { attempted: true }),
+      post("failed", "failed", null, "restore"),
+      post("retryable", "failed", { attempted: true, retryable: true, resume: true }),
       post("uncertain", "uncertain", { attempted: true }),
       post("accepted", "queued"),
       post("option", "sending", { attempted: false, message: { option_reply: {} } }),
@@ -326,7 +328,11 @@ describe("local thread post actions", () => {
     expect(actOn("waiting", "delete")).not.toBeNull();
     expect(actOn("waiting", "retry")).toBeNull();
     expect(document.querySelector('[data-thread-local-post="in-flight"]')).toBeNull();
-    expect(actOn("failed", "retry")).not.toBeNull();
+    expect([...document.querySelectorAll('[data-thread-local-post="failed"] button')].map((button) => button.textContent))
+      .toEqual(["Edit", "Cancel"]);
+    expect(actOn("retryable", "retry")).not.toBeNull();
+    expect([...document.querySelectorAll('[data-thread-local-post="retryable"] button')].map((button) => button.textContent))
+      .toEqual(["Retry", "Edit", "Cancel"]);
     expect(actOn("uncertain", "retry")).not.toBeNull();
     expect(actOn("uncertain", "delete")).toBeNull();
     expect(document.querySelector('[data-thread-local-post="accepted"]')).toBeNull();
@@ -357,19 +363,45 @@ describe("local thread post actions", () => {
     expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "edit", operationId: "waiting", body: "Revised <text>" });
   });
 
-  it("dispatches delete and retry on their own operations", async () => {
+  it("dispatches post actions on their own operations", async () => {
     document.body.innerHTML = threadHtml({ items: [
       post("waiting", "sending", { attempted: false }),
       post("failed", "failed", { attempted: true }),
+      post("uncertain", "uncertain", { attempted: true }),
     ] });
     const perform = vi.fn();
     wireThreadPostActions(document.body, perform);
     actOn("waiting", "delete").click();
-    actOn("failed", "retry").click();
+    actOn("failed", "edit-failed").click();
+    actOn("failed", "cancel-failed").click();
+    actOn("uncertain", "retry").click();
     await vi.waitFor(() => expect(perform.mock.calls).toEqual([
       [{ action: "delete", operationId: "waiting" }],
-      [{ action: "retry", operationId: "failed" }],
+      [{ action: "edit-failed", operationId: "failed" }],
+      [{ action: "cancel-failed", operationId: "failed" }],
+      [{ action: "retry", operationId: "uncertain" }],
     ]));
+  });
+
+  it("offers the same actions on an accepted failure and hides its dismissal", async () => {
+    const failed = { type: "message", data: { sequence: 9, role: "user", body: "Failed body", delivery_status: "failed" } };
+    const dismissed = { type: "message", data: { sequence: 8, role: "user", body: "Dismissed body", delivery_status: "dismissed" } };
+    document.body.innerHTML = threadHtml({ items: [dismissed, failed] }, { canDismissFailed: true });
+    const actions = [...document.querySelectorAll(".thread-post-actions button")];
+    expect(actions.map((button) => button.textContent)).toEqual(["Edit", "Cancel"]);
+    expect(document.body.textContent).not.toContain("Dismissed body");
+    expect(document.querySelectorAll(".thread-user-tick")).toHaveLength(1);
+    const perform = vi.fn();
+    wireThreadPostActions(document.body, perform);
+    actions[1].click();
+    expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "cancel-failed", operationId: "", sequence: 9 });
+  });
+
+  it("does not offer failed post actions on a task-authored message", () => {
+    const data = { sequence: 9, role: "user", body: "Task hand-off", delivery_status: "failed",
+      from_task: { task_id: "task-a", number: 12, title: "Review" } };
+    document.body.innerHTML = threadHtml({ items: [{ type: "message", data }] }, { canDismissFailed: true });
+    expect(document.querySelector("[data-thread-failed-sequence]")).toBeNull();
   });
 });
 

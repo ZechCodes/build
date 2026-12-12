@@ -1166,7 +1166,18 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.51.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.52.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.52.0 advertises `threads.dismissFailed`. `thread.dismiss_failed` clears a
+  failed reviewer message's content and publishes a versioned marker at its
+  original sequence. Thread pages omit dismissed rows from `items` and retain
+  the selection's paging cursor when clients request markers. When a legacy
+  page would contain only dismissed rows, the bridge seeks earlier visible
+  history so the client can continue paging. `thread.page` requests with
+  `include_dismissals` receive markers for their page or, on forward reads,
+  for mutations after the cursor. The page reports when a cursor exceeds its
+  dismissal delta bounds.
+  Change notifications send a tip without an item body when a dismissal is
+  inside a subscriber's update window. Clients can then page from their cache.
   3.51.0 advertises `tasks.asks` and registers the immediate user write
   `tasks.dismiss_ask {task_id, comment_id}`, mounted at
   `PUT /v1/tasks/{task_id}/comments/{comment_id}/dismissal`. The reply
@@ -5670,6 +5681,17 @@ reports delivery. If transport claims a message while its editor is open, the
 rail preserves the edit in the composer draft or offers it for copying beside
 the original. Older stand-ins without a complete saved intent can be
 checked against the bridge but cannot be replayed automatically.
+
+Failed posts offer Edit and Cancel. Retryable failed posts also offer Retry
+and resume on reconnect when their saved state allows it. Edit first saves
+the message text, attachment descriptors and viewing context in an empty
+composer draft. An occupied draft leaves the failed post in place. Cancel
+leaves the draft alone.
+An unacknowledged failure is removed from the thread cache immediately.
+Accepted failures use the versioned bridge dismissal marker so other clients
+can remove cached copies. The timeline hides those markers. A forward read
+with a truncated dismissal delta discards the stale window and reloads
+the latest page while preserving the local outbox.
 
 Secret attachments follow the same cache rule without sharing the file path.
 `secretComposer.js` owns the accessible Agent/Project/This environment and TTL modal. Its live

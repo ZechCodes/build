@@ -375,6 +375,10 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
             &["before_device_item"][..],
         ),
         (
+            "operations/delivery_status.rs::dismiss_failed_message",
+            &["in_transaction", "write_status"][..],
+        ),
+        (
             "retention.rs::prune_conversation_batch",
             &["before_device_item"][..],
         ),

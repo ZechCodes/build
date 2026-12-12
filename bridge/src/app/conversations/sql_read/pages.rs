@@ -4,12 +4,44 @@ use serde_json::Value;
 use crate::store::ReadTransaction;
 use crate::thread::{PageCut, Thread};
 
+use super::super::dismissals;
 use super::super::read::{
     activity_page_limit, activity_span_params, thread_page_forward_limit, thread_page_limit,
 };
 use super::conversation_error;
 
 pub(super) fn page(
+    transaction: Option<&ReadTransaction<'_>>,
+    thread: &Thread,
+    params: &Value,
+) -> Result<Value, String> {
+    let mut result = select_page(transaction, thread, params)?;
+    dismissals::refill_legacy_page(
+        &mut result,
+        params,
+        |before| match transaction {
+            Some(transaction) => {
+                transaction.previous_visible_thread_sequence(&thread.agent.id, before)
+            }
+            None => Ok(dismissals::previous_resident_visible_sequence(
+                thread, before,
+            )),
+        },
+        |params| select_page(transaction, thread, params),
+    )?;
+    dismissals::attach_page_dismissals(
+        &mut result,
+        params,
+        || thread.last_sequence(),
+        |range| match transaction {
+            Some(transaction) => transaction.thread_dismissals(&thread.agent.id, range),
+            None => Ok(dismissals::resident_dismissals(thread, range)),
+        },
+    )?;
+    Ok(result)
+}
+
+fn select_page(
     transaction: Option<&ReadTransaction<'_>>,
     thread: &Thread,
     params: &Value,
@@ -32,11 +64,12 @@ pub(super) fn page(
         thread_page_limit(params)
     };
     if params.get("activity").and_then(Value::as_str) == Some("newest") {
-        return lean_page(transaction, thread, before, after, newest, limit);
-    }
-    match transaction {
-        Some(transaction) => stored_page(transaction, thread, before, after, newest, limit),
-        None => memory_page(thread, before, after, newest, limit),
+        lean_page(transaction, thread, before, after, newest, limit)
+    } else {
+        match transaction {
+            Some(transaction) => stored_page(transaction, thread, before, after, newest, limit),
+            None => memory_page(thread, before, after, newest, limit),
+        }
     }
 }
 

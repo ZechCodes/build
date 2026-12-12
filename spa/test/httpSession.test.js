@@ -9,10 +9,12 @@ import { selectAdapter } from "../src/core/bridgeApi/index.js";
 const inventoryOperation = "secrets_inventory";
 const editOperation = "secrets_edit";
 const managementOperations = [inventoryOperation, editOperation];
+const failedMessageDismissal = "thread_dismiss_failed";
+const previousCapabilities = previousWire.capabilities.filter((name) => name !== "secrets.management");
 
 const readOnlyGreeting = {
   api_version: "3.45.0",
-  capabilities: previousWire.capabilities.filter((name) => !["tasks.secretAttachments", "agents.turnOpen", "secrets.inventory", "secrets.edit", "secrets.management"].includes(name)),
+  capabilities: previousCapabilities.filter((name) => !["tasks.secretAttachments", "agents.turnOpen", "secrets.inventory", "secrets.edit"].includes(name)),
 };
 
 const manifest = { version: 1, operations: [
@@ -69,10 +71,26 @@ describe("HTTP session adapter and fences", () => {
     }
   });
 
+  it("keeps failed-message dismissal optional for older HTTP openings", async () => {
+    const dismissalRoute = {
+      method: "thread.dismiss_failed", operationId: failedMessageDismissal, verb: "POST",
+      path: "/v1/entities/{entity_id}/failed-message-dismissals", pathParams: ["entity_id"],
+      queryParams: [], body: "remaining",
+    };
+    const routes = createHttpRoutes({ ...manifest, operations: [...manifest.operations, dismissalRoute] });
+    const { endpoint } = make();
+    const session = await openHttpSession({ endpoint, routes });
+    session.allowRefresh();
+    await expect(session.rawCall("thread.dismiss_failed", { entity_id: "run", sequence: 31 }))
+      .rejects.toMatchObject({ code: "unsupported" });
+    expect(endpoint.request).not.toHaveBeenCalled();
+    session.close();
+  });
+
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
     const baseline = resources.operations.filter(({ operationId }) =>
-      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask"].includes(operationId));
+      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };
@@ -285,7 +303,7 @@ it.each([
 ])("negotiates management with operations %j and feature flag %s", async (mounted, feature, complete) => {
   const baseline = resources.transport.operation_ids.filter(id => !managementOperations.includes(id));
   const offered = { ...currentGreeting.result, bridge_epoch: "epoch", ...(feature ? {} : {
-    api_version: "3.48.0", capabilities: previousWire.capabilities.filter(name => name !== "secrets.management"),
+    api_version: "3.48.0", capabilities: previousCapabilities,
   }) };
   const { endpoint } = make({ open: vi.fn().mockResolvedValue({
     ...opening, greeting: offered,

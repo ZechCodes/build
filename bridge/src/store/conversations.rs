@@ -17,7 +17,31 @@ use crate::thread::ThreadItem;
 use crate::thread::ThreadMessage;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
+
+const THREAD_DISMISSAL_SYNC_LIMIT: usize = 128;
+
+pub(crate) enum DismissalRange {
+    Created(RangeInclusive<u64>),
+    Updated(RangeInclusive<u64>),
+}
+
+impl DismissalRange {
+    pub(crate) fn limit(&self) -> usize {
+        match self {
+            Self::Created(_) => crate::thread::MAX_THREAD_PAGE,
+            Self::Updated(_) => THREAD_DISMISSAL_SYNC_LIMIT,
+        }
+    }
+
+    pub(crate) fn includes(&self, item: &ThreadItem) -> bool {
+        match self {
+            Self::Created(range) => range.contains(&item.sequence()),
+            Self::Updated(range) => range.contains(&item.latest_sequence()),
+        }
+    }
+}
 
 /// How much of a conversation a load reads and the daemon then holds.
 ///
@@ -188,6 +212,22 @@ impl Store {
         after_sequence: u64,
     ) -> Result<Vec<ThreadItem>, StoreError> {
         ReadTransaction::new(&self.connection()).thread_items_after(agent_id, after_sequence)
+    }
+
+    pub(crate) fn thread_dismissals(
+        &self,
+        agent_id: &str,
+        range: DismissalRange,
+    ) -> Result<Vec<ThreadItem>, StoreError> {
+        ReadTransaction::new(&self.connection()).thread_dismissals(agent_id, range)
+    }
+
+    pub(crate) fn previous_visible_thread_sequence(
+        &self,
+        agent_id: &str,
+        before: u64,
+    ) -> Result<Option<u64>, StoreError> {
+        ReadTransaction::new(&self.connection()).previous_visible_thread_sequence(agent_id, before)
     }
     /// The whole of one conversation, history included — the deliberate
     /// exception to paging.
@@ -516,6 +556,53 @@ pub(super) fn count_decoded_items(count: usize) {
 pub(super) fn count_decoded_items(_count: usize) {}
 
 impl ReadTransaction<'_> {
+    pub(crate) fn previous_visible_thread_sequence(
+        &self,
+        agent_id: &str,
+        before: u64,
+    ) -> Result<Option<u64>, StoreError> {
+        let before = i64::try_from(before).unwrap_or(i64::MAX);
+        let sequence = self
+            .connection()
+            .query_row(
+                "SELECT sequence FROM thread_items WHERE agent_id = ?1 AND sequence < ?2
+             AND (message = 0 OR json_extract(item, '$.data.delivery_status') IS NOT 'dismissed')
+             ORDER BY sequence DESC LIMIT 1",
+                rusqlite::params![agent_id, before],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        Ok(sequence.and_then(|sequence| u64::try_from(sequence).ok()))
+    }
+
+    pub(crate) fn thread_dismissals(
+        &self,
+        agent_id: &str,
+        range: DismissalRange,
+    ) -> Result<Vec<ThreadItem>, StoreError> {
+        const CREATED: &str = "SELECT item FROM thread_items WHERE agent_id = ?1
+             AND sequence BETWEEN ?2 AND ?3
+             AND message = 1 AND json_extract(item, '$.data.delivery_status') = 'dismissed'
+             ORDER BY sequence LIMIT ?4";
+        const UPDATED: &str = "SELECT item FROM thread_items WHERE agent_id = ?1
+             AND updated_sequence BETWEEN ?2 AND ?3
+             AND message = 1 AND json_extract(item, '$.data.delivery_status') = 'dismissed'
+             ORDER BY updated_sequence LIMIT ?4";
+        let limit = range.limit() + 1;
+        let (sql, range) = match range {
+            DismissalRange::Created(range) => (CREATED, range),
+            DismissalRange::Updated(range) => (UPDATED, range),
+        };
+        let from = i64::try_from(*range.start()).unwrap_or(i64::MAX);
+        let through = i64::try_from(*range.end()).unwrap_or(i64::MAX);
+        let mut statement = self.connection().prepare(sql)?;
+        let rows = statement.query_map(
+            rusqlite::params![agent_id, from, through, limit as i64],
+            |row| row.get::<_, String>(0),
+        )?;
+        decode_thread_items(agent_id, rows)
+    }
+
     pub fn thread_page(
         &self,
         agent_id: &str,

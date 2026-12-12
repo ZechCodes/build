@@ -124,6 +124,7 @@ pub(crate) use workspace_lifecycle::TaskStallReports;
 
 #[cfg(test)]
 pub use conversations::items_decoded;
+pub(crate) use conversations::DismissalRange;
 pub use conversations::RESIDENT_CONVERSATION_TAIL;
 use conversations::{read_thread_page, stored_conversation_summary};
 use entities::{migrate_agents_to_v6, write_run, write_task};

@@ -291,18 +291,24 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   assert.ok(release.capabilities.includes("secrets.inventory"));
   assert.ok(release.capabilities.includes("secrets.edit"));
   assert.ok(!release.capabilities.includes("secrets.management"));
-  const predecessor = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.50.json", import.meta.url)));
-  assert.equal(predecessor.api_version, "3.50.0");
-  assert.ok(predecessor.capabilities.includes("tasks.stalled"));
-  assert.ok(!predecessor.capabilities.includes("tasks.asks"));
-  assert.equal(greeting.api_version, "3.51.0");
+  const stalled = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.50.json", import.meta.url)));
+  assert.equal(stalled.api_version, "3.50.0");
+  assert.ok(stalled.capabilities.includes("tasks.stalled"));
+  assert.ok(!stalled.capabilities.includes("tasks.asks"));
+  const predecessor = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.51.json", import.meta.url)));
+  assert.equal(predecessor.api_version, "3.51.0");
+  assert.ok(predecessor.capabilities.includes("tasks.asks"));
+  assert.ok(!predecessor.capabilities.includes("threads.dismissFailed"));
+  assert.equal(greeting.api_version, "3.52.0");
   assert.ok(greeting.capabilities.includes("tasks.stalled"));
   assert.ok(greeting.capabilities.includes("secrets.management"));
   assert.ok(greeting.capabilities.includes("tasks.asks"));
+  assert.ok(greeting.capabilities.includes("threads.dismissFailed"));
   assert.ok(release.capabilities.includes("tasks.secretDetail"));
   assert.ok(release.capabilities.includes("tasks.secretAttachments"));
   const operationId = "tasks_secretDetail";
-  const optionalOperations = [operationId, "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds", "tasks_dismiss_ask"];
+  const optionalOperations = [operationId, "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
+    "tasks_dismiss_ask", "thread_dismiss_failed"];
   const baseline = current.operations.filter((operation) => !optionalOperations.includes(operation.operationId));
   const legacyIds = baseline.map((operation) => operation.operationId);
   const releasedGreeting = { ...greeting, api_version: release.api_version, capabilities: release.capabilities };
@@ -314,7 +320,8 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
     [current.operations, legacyIds, legacyGreeting],
     [current.operations, current.transport.operation_ids, readGreeting],
     [current.operations, current.transport.operation_ids, releasedGreeting],
-    [current.operations, current.transport.operation_ids.filter((id) => id !== "tasks_dismiss_ask"), predecessor],
+    [current.operations, current.transport.operation_ids.filter((id) => !["tasks_dismiss_ask", "thread_dismiss_failed"].includes(id)), stalled],
+    [current.operations, current.transport.operation_ids.filter((id) => id !== "thread_dismiss_failed"), predecessor],
     [current.operations, legacyIds, greeting],
     [baseline, current.transport.operation_ids, greeting],
     [current.operations, current.transport.operation_ids, greeting],

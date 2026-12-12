@@ -704,6 +704,9 @@ export function mountTaskPage(host, options) {
   }
 
   function keepReadingPlace(repaint, olderItemsPrepended = false) {
+    // Apply a pending viewport change before capturing whether the reader is
+    // at the end. Its extra clearance should not count as new timeline content.
+    commentBar?.syncViewport();
     // The bar stays put independently of the reader’s timeline position.
     if (olderItemsPrepended && framed && !timelineOpening) paintKeepingPlace(host, repaint, { opening: () => false, policy: olderReadingPolicy });
     else if (!framed || host.scrollTop === 0) repaint();

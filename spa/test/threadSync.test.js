@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
 const address = { deviceId: "dev-1", entityId: "run-1", kind: "thread", sub: "conversation-1" };
@@ -20,6 +20,42 @@ beforeEach(async () => {
   cache = await import("../src/core/localCache.js");
   ({ syncThreadWindow } = await import("../src/core/threadSync.js"));
   ({ REPAIRED_THREAD_ITEMS } = await import("../src/core/cacheThresholds.js"));
+});
+
+describe("thread dismissal capability", () => {
+  it.each([
+    [{}, {}],
+    [{ threads: {} }, {}],
+    [{ threads: { dismissFailed: false } }, {}],
+    [{ threads: { dismissFailed: true } }, { include_dismissals: true }],
+  ])("reads a page during sync and write refresh with capabilities %j", async (capabilities, dismissalParams) => {
+    const events = await import("../src/core/changeEvents.js");
+    const capabilityLookup = vi.spyOn(events, "bridgeCapabilities").mockReturnValue(capabilities);
+    onTestFinished(() => { capabilityLookup.mockRestore(); });
+    const { refreshWriteOperation } = await import("../src/core/writeOperationRefresh.js");
+    const page = { items: [message(1, "reply")], thread_last_sequence: 1, has_more: false };
+    const syncCall = vi.fn(async () => page);
+
+    const synced = await syncThreadWindow({ ...address, conversationId: address.sub, call: syncCall });
+
+    expect(syncCall).toHaveBeenCalledExactlyOnceWith("thread.page", {
+      entity_id: address.entityId, limit: expect.any(Number), ...dismissalParams,
+    }, expect.anything());
+    expect(synced).toBe(true);
+
+    const refreshCall = vi.fn(async () => page);
+    const target = { entity_id: address.entityId, conversation_id: address.sub };
+    await refreshWriteOperation({
+      cache: { observePublication: async ({ canonical }) => canonical.map((entry) => entry.address) },
+      frame: { refresh: [{ kind: "thread", id: address.sub }] },
+      record: { deviceId: address.deviceId, request: { params: target } },
+      authority: { active: () => true, call: refreshCall },
+    });
+
+    expect(refreshCall).toHaveBeenCalledExactlyOnceWith("thread.page", {
+      ...target, newest: true, limit: expect.any(Number), ...dismissalParams,
+    });
+  });
 });
 
 describe("a thread page overtaken by connection restoration", () => {
@@ -73,6 +109,53 @@ describe("a conversation that changed under the cursor while the device was away
   const user = (sequence, status, updated = sequence) => ({
     type: "message",
     data: { sequence, updated_sequence: updated, role: "user", body: `m${sequence}`, delivery_status: status },
+  });
+
+  it("opts in on a cold page and keeps a dismissal as a pagination boundary", async () => {
+    const { greetBridge } = await import("../src/core/changeEvents.js");
+    await greetBridge(async () => ({ api_version: "3.52.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
+    const dismissed = user(10, "dismissed", 11);
+    const call = vi.fn(async () => ({ thread_id: "generation", items: [], dismissed_items: [dismissed],
+      oldest_sequence: 10, thread_last_sequence: 11, has_more: true }));
+
+    await expect(syncThreadWindow({ ...address, conversationId: address.sub, call })).resolves.toBe(true);
+
+    expect(call).toHaveBeenCalledExactlyOnceWith("thread.page", expect.objectContaining({ include_dismissals: true }), expect.anything());
+    expect((await cache.readCached(address)).value).toMatchObject({ items: [dismissed], olderItemsRemain: true, deliveredSequence: 11 });
+  });
+
+  it("merges an older dismissal into a cache that last saw the message queued", async () => {
+    const { greetBridge } = await import("../src/core/changeEvents.js");
+    await greetBridge(async () => ({ api_version: "3.52.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
+    const dismissed = user(1, "dismissed", 100);
+    const tail = message(98, "newer cached reply");
+    await cache.writeCached(address, windowAt(user(1, "queued"), tail));
+    const item = message(99, "reply arrived while away");
+    const call = vi.fn(async () => ({ items: [item], dismissed_items: [dismissed], thread_last_sequence: 100, has_more: false }));
+
+    await expect(syncThreadWindow({ ...address, conversationId: address.sub, call })).resolves.toBe(true);
+
+    expect(call).toHaveBeenCalledExactlyOnceWith("thread.page", expect.objectContaining({ include_dismissals: true }), expect.anything());
+    expect((await cache.readCached(address)).value).toMatchObject({ items: [dismissed, tail, item], deliveredSequence: 100 });
+  });
+
+  it("reopens from the latest page when dismissals exceed the server's bound", async () => {
+    const { greetBridge } = await import("../src/core/changeEvents.js");
+    const { provisionalThreadItem } = await import("../src/core/thread.js");
+    await greetBridge(async () => ({ api_version: "3.52.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
+    const pending = provisionalThreadItem({ operationId: "pending", message: { body: "in the outbox" } });
+    await cache.writeCached(address, { ...windowAt(user(1, "failed"), message(9, "stale window")),
+      items: [user(1, "failed"), message(9, "stale window"), pending] });
+    const current = message(400, "latest reply");
+    const call = vi.fn()
+      .mockResolvedValueOnce({ items: [current], dismissals_truncated: true, thread_last_sequence: 401, has_more: false })
+      .mockResolvedValueOnce({ items: [current], thread_last_sequence: 401, has_more: true });
+
+    await expect(syncThreadWindow({ ...address, conversationId: address.sub, call })).resolves.toBe(true);
+
+    expect(call).toHaveBeenNthCalledWith(1, "thread.page", expect.objectContaining({ after_sequence: 9, include_dismissals: true }), expect.anything());
+    expect(call.mock.calls[1][1]).not.toHaveProperty("after_sequence");
+    expect((await cache.readCached(address)).value).toMatchObject({ items: [current, pending], deliveredSequence: 401 });
   });
 
   /** The bridge's two forward walks over one conversation (bridge

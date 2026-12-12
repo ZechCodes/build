@@ -3,18 +3,28 @@ use serde_json::json;
 use serde_json::Value;
 use std::path::Path;
 
+pub(crate) fn wire_thread_items<'a>(
+    items: impl IntoIterator<Item = &'a ThreadItem>,
+) -> Vec<&'a ThreadItem> {
+    items
+        .into_iter()
+        .filter(|item| !item.is_dismissed())
+        .collect()
+}
+
 impl Thread {
     /// Public thread payload for the SPA. Historical snapshots are deliberately
     /// excluded so board polling never ships every old patch over E2EE.
     pub fn wire_value(&self) -> Value {
-        count_serialized_items(self.items.len());
+        let items = wire_thread_items(&self.items);
+        count_serialized_items(items.len());
         json!({
             "id": self.id,
             "thread_id": self.id,
             "thread_generation_revision": self.generation_revision,
             "agent": self.agent,
             "sessions": self.sessions,
-            "items": self.items,
+            "items": items,
             "revisions": self.revision_summaries(),
             "last_completion": self.last_completion,
         })
@@ -91,14 +101,15 @@ impl Thread {
     }
     /// The delta shape, around items the caller already chose.
     pub(super) fn wire_value_of_delta(&self, delta: &[&ThreadItem]) -> Value {
-        count_serialized_items(delta.len());
+        let items = wire_thread_items(delta.iter().copied());
+        count_serialized_items(items.len());
         json!({
             "id": self.id,
             "thread_id": self.id,
             "thread_generation_revision": self.generation_revision,
             "agent": self.agent,
             "sessions": self.sessions,
-            "items": delta,
+            "items": items,
             "revisions": self.revision_summaries(),
             "last_completion": self.last_completion,
             "thread_total": self.total_item_count(),

@@ -41,4 +41,5 @@ pub use paging::{
     DEFAULT_THREAD_PAGE, MAX_ACTIVITY_PAGE, MAX_QUERY_LIMIT, MAX_THREAD_PAGE,
     PAGE_ACTIVITY_PER_MESSAGE, PAGE_ACTIVITY_RUN_CAP,
 };
+pub(crate) use rendering::wire_thread_items;
 use rendering::{page_span, snapshot_contents};

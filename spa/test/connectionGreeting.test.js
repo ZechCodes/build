@@ -73,7 +73,8 @@ function bridgeAnswering(deviceId, greeting) {
 
 const managementGreeting = secretsGreeting.result;
 const preManagementGreeting = {
-  ...managementGreeting, api_version: "3.48.0", capabilities: previousWire.capabilities.filter(name => name !== "secrets.management"),
+  ...managementGreeting, api_version: "3.48.0",
+  capabilities: previousWire.capabilities.filter((name) => name !== "secrets.management"),
 };
 
 function mountManagementAccount() {

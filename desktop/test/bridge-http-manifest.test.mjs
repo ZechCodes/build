@@ -15,7 +15,7 @@ import { networkOptions } from "../src/bridge-http-network.mjs";
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 const expectedHash =
-  "4e2c70f9f4bf92d65ea0b531f9d779deef391d9db09d17c4e3308066a7e28a0d";
+  "0d72cae22cb33572b6b540a12a3029138d96897159d0fb628a781ca9027a4f2f";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -31,20 +31,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 1460,
-    sourceCommit: "934abf97d8f81bbdc4f9699c7e7118312bd48e1b",
-    sha256: "7c2ce6ded266d65d121e80a812014deac594239823c2d5733244e7b4c9f9c022",
+    sourceTask: 1464,
+    sourceCommit: "16b3a2ed5fc5d2a3445dcf58824e3156cfb417a2",
+    sha256: "4e2c70f9f4bf92d65ea0b531f9d779deef391d9db09d17c4e3308066a7e28a0d",
   });
-  assert.equal(provenance.sourceTask, 1464);
-  assert.equal(provenance.sourceCommit, "16b3a2ed5fc5d2a3445dcf58824e3156cfb417a2");
+  assert.equal(provenance.sourceTask, 1480);
+  assert.equal(provenance.sourceCommit, "5e4f1010ce6859abb0a6089e1066439d9790d582");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 177 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 178 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 177);
+  assert.equal(m.operations.length, 178);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -99,7 +99,8 @@ test("all 177 generated operations preserve method, path, body, event and byte-l
 test("legacy and read-only task secret openings keep baseline operations mandatory", () => {
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
-  const optionalOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds", "tasks_dismiss_ask"];
+  const optionalOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
+    "tasks_dismiss_ask", "thread_dismiss_failed"];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
   const legacyTransport = { ...current.transport, operation_ids: legacyIds };
@@ -120,6 +121,17 @@ test("management operations are optional when admitting desktop transport", () =
     const operation_ids = current.transport.operation_ids.filter((id) => !absent.includes(id));
     assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
   }
+});
+
+test("failed-message dismissal is available on new openings and optional on older ones", () => {
+  const current = manifest();
+  const route = buildRoute(current, "thread_dismiss_failed", {
+    entity_id: "run-7", agent_id: "agent-2", sequence: 9,
+  });
+  assert.equal(route.method, "POST");
+  assert.equal(route.path, "/v1/entities/run-7/failed-message-dismissals");
+  const operation_ids = current.transport.operation_ids.filter((id) => id !== "thread_dismiss_failed");
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
 });
 
 test("reviewed upload exceptions and stream requirements remain exact", () => {

@@ -272,14 +272,40 @@ impl AppState {
     /// Ships exactly what a first page ships, so a client merges a page up the
     /// way it merges the page it opened on.
     pub(crate) fn thread_page(&self, params: &Value) -> Result<Value, String> {
-        let value = self.thread_page_contents(params)?;
-        self.thread_read_boundary(params, value)
-    }
-
-    fn thread_page_contents(&self, params: &Value) -> Result<Value, String> {
         let entity_id = conversation_owner_param(params)?;
         let address = self.resolve_conversation_params(&entity_id, params)?;
         let thread = self.conversation_at(&address)?;
+        let mut value = self.thread_page_contents(thread, params)?;
+        super::dismissals::refill_legacy_page(
+            &mut value,
+            params,
+            |before| match &self.store {
+                Some(store) => {
+                    store.previous_visible_thread_sequence(&address.conversation_id, before)
+                }
+                None => Ok(super::dismissals::previous_resident_visible_sequence(
+                    thread, before,
+                )),
+            },
+            |params| self.thread_page_contents(thread, params),
+        )?;
+        super::dismissals::attach_page_dismissals(
+            &mut value,
+            params,
+            || self.snapshot_thread_sequence(thread),
+            |range| match &self.store {
+                Some(store) => store.thread_dismissals(&address.conversation_id, range),
+                None => Ok(super::dismissals::resident_dismissals(thread, range)),
+            },
+        )?;
+        self.thread_read_boundary(params, value)
+    }
+
+    fn thread_page_contents(
+        &self,
+        thread: &crate::thread::Thread,
+        params: &Value,
+    ) -> Result<Value, String> {
         let before = params.get("before_sequence").and_then(Value::as_u64);
         let after = params.get("after_sequence").and_then(Value::as_u64);
         let newest = params

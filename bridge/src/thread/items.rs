@@ -747,6 +747,7 @@ pub enum MessageDeliveryStatus {
     Seen,
     Uncertain,
     Failed,
+    Dismissed,
 }
 
 pub const MAX_VIEWING_CONTEXT_ITEMS: usize = 100;
@@ -1461,6 +1462,13 @@ pub(super) fn count_serialized_items(count: usize) {
 pub(super) fn count_serialized_items(_count: usize) {}
 
 impl ThreadMessage {
+    pub(crate) fn is_reviewer_message(&self) -> bool {
+        self.role == MessageRole::User
+            && self.from_agent.is_none()
+            && self.from_task.is_none()
+            && !self.from_build
+    }
+
     /// Whether a legacy delivery still owes the agent this message: the
     /// human's, carried by no operation, not seen, and never sent or only
     /// queued. `Store::waiting_legacy_messages` asks the database the same.
@@ -1484,6 +1492,10 @@ impl ThreadMessage {
 }
 
 impl ThreadItem {
+    pub(crate) fn is_dismissed(&self) -> bool {
+        matches!(self, Self::Message(message) if message.delivery_status == Some(MessageDeliveryStatus::Dismissed))
+    }
+
     pub fn sequence(&self) -> u64 {
         match self {
             ThreadItem::Message(message) => message.sequence,

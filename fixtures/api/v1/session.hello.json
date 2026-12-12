@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.51.0",
+    "api_version": "3.52.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -273,11 +273,13 @@
       "thread.attach",
       "thread.attachment",
       "thread.attachmentChunks",
+      "thread.dismiss_failed",
       "thread.operation",
       "thread.page",
       "thread.post",
       "thread.retention",
       "thread.revision",
+      "threads.dismissFailed",
       "threads.leanActivity",
       "threads.newestDeltaPagination",
       "threads.postOperations",
@@ -485,6 +487,12 @@
     "since": "3.51.0",
     "capabilities": [
       "tasks.asks"
+    ]
+  },
+  "failed_message_dismissal": {
+    "since": "3.52.0",
+    "capabilities": [
+      "threads.dismissFailed"
     ]
   }
 }

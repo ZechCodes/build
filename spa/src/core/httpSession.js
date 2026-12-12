@@ -7,7 +7,10 @@ import { TERMINAL_PROTOCOL } from "./terminalWebSocket.js";
 
 const taskSecretDetailOperation = "tasks_secretDetail";
 const managementOperations = ["secrets_inventory", "secrets_edit"];
-const optionalOperations = new Set([taskSecretDetailOperation, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask"]);
+const optionalOperations = new Set([
+  taskSecretDetailOperation, ...managementOperations,
+  "project_set_task_stall_thresholds", "tasks_dismiss_ask", "thread_dismiss_failed",
+]);
 
 const optionsOf = (options) => typeof options === "number" || options === null ? { timeoutMs: options } : options;
 const handle = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;

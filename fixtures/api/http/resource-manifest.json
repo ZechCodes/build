@@ -168,6 +168,7 @@
       "thread_activity",
       "thread_attach",
       "thread_attachment",
+      "thread_dismiss_failed",
       "thread_operation",
       "thread_page",
       "thread_post",
@@ -3175,6 +3176,26 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "ThreadAttachmentParams",
         "result": "AttachmentContent"
+      }
+    },
+    {
+      "method": "thread.dismiss_failed",
+      "operationId": "thread_dismiss_failed",
+      "verb": "POST",
+      "path": "/v1/entities/{entity_id}/failed-message-dismissals",
+      "pathParams": [
+        "entity_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/thread.rs",
+        "params": "ThreadDismissFailedParams",
+        "result": "ThreadDismissed"
       }
     },
     {

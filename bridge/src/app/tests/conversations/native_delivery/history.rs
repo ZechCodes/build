@@ -175,6 +175,74 @@ fn native_historical_handoff_updates_warmed_snapshot_below_resident_tail() {
     fixture.assert_status("sent");
 }
 
+#[tokio::test]
+async fn forward_page_repairs_historical_failed_message_dismissal() {
+    let mut fixture = HistoryReceipt::new(true);
+    fixture
+        .state
+        .record_operation_delivery_status("historical-operation", MessageDeliveryStatus::Failed)
+        .unwrap();
+    let thread_id = fixture
+        .state
+        .agent_conversation(&fixture.owner, Some(&fixture.agent))
+        .unwrap()
+        .id
+        .clone();
+    let result = fixture.state.handle(req(
+        "thread.dismiss_failed",
+        json!({
+            "entity_id": fixture.owner, "agent_id": fixture.agent, "conversation_id": fixture.agent,
+            "thread_id": thread_id, "sequence": fixture.sequence,
+        }),
+    ));
+    assert_eq!(result["ok"], true, "{result}");
+    let snapshot = fixture.state.read_view.load();
+    let embedded = snapshot
+        .history(&fixture.agent)
+        .unwrap()
+        .render(&json!({ "thread_after_sequence": fixture.cursor }));
+    assert_eq!(embedded["items"], json!([]), "{embedded}");
+    assert!(embedded.get("dismissed_items").is_none());
+    assert!(embedded["thread_last_sequence"].as_u64().unwrap() > fixture.cursor);
+
+    let params = json!({
+        "entity_id": fixture.owner, "agent_id": fixture.agent, "thread_id": thread_id,
+        "after_sequence": fixture.cursor, "newest": true, "activity": "newest",
+        "include_dismissals": true,
+    });
+    let page = fixture.state.handle(req("thread.page", params.clone()));
+    assert_eq!(page["ok"], true, "{page}");
+    assert_eq!(page["result"]["items"], json!([]));
+    assert_eq!(
+        page["result"]["dismissed_items"],
+        json!([result["result"]["item"]]),
+        "{page}"
+    );
+    assert!(page["result"].get("dismissals_truncated").is_none());
+    let context = fixture.state.thread_read_context();
+    let mut reader = fixture
+        .state
+        .store
+        .as_ref()
+        .unwrap()
+        .read_pool()
+        .acquire()
+        .await;
+    let sql_page = reader
+        .read(|tx| context.read(Some(tx), "thread.page", &params))
+        .unwrap()
+        .unwrap();
+    for field in [
+        "thread_id",
+        "thread_last_sequence",
+        "items",
+        "dismissed_items",
+    ] {
+        assert_eq!(sql_page[field], page["result"][field], "{field}");
+    }
+    assert!(sql_page.get("dismissals_truncated").is_none());
+}
+
 #[test]
 fn legacy_historical_handoff_updates_warmed_snapshot_below_resident_tail() {
     let mut fixture = HistoryReceipt::new(false);

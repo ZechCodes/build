@@ -11,8 +11,8 @@ export const SHELL_HTML = `<div id="shell"><div id="view">
 </div></div>`;
 export const SHELL_STYLES = "#shell{--inbox-space:0px;height:100vh;box-sizing:border-box} #toolbar{padding:12px 20px}";
 
-/** Runs in the page: `page.evaluate(seedFiles, { theme, markdownFile })`. */
-export async function seedFiles({ theme, markdownFile }) {
+/** Runs in the page: `page.evaluate(seedFiles, { theme, markdownFile, htmlFile })`. */
+export async function seedFiles({ theme, markdownFile, htmlFile }) {
   document.documentElement.dataset.theme = theme;
   const { renderFilesTab } = window.__layoutModules.files;
   const { scopeFor } = window.__layoutModules.scope;
@@ -29,7 +29,8 @@ export async function seedFiles({ theme, markdownFile }) {
     ],
   };
   if (markdownFile) tree[""].push(file(markdownFile.name, markdownFile.text.length));
-  const body = (path) => path === markdownFile?.name ? markdownFile.text : path.endsWith(".md")
+  if (htmlFile) tree[""].push(file(htmlFile.name, htmlFile.text.length));
+  const body = (path) => path === htmlFile?.name ? htmlFile.text : path === markdownFile?.name ? markdownFile.text : path.endsWith(".md")
     ? `# ${path}\n\nEverything an agent working in this repository needs to follow.\n\n## Read first\n\nRead ARCHITECTURE.md before changing spa/ or bridge/.\n`
     : `// ${path}\nimport { renderFilesTab } from "./views/files.js";\n\nexport function boot() {\n  return renderFilesTab(document.body, {});\n}\n`;
   const encode = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -44,7 +45,7 @@ export async function seedFiles({ theme, markdownFile }) {
     }
     if (method === "fs.read") {
       const text = created.has(params.path) ? "" : body(params.path);
-      const mime = params.path.endsWith(".md") ? "text/markdown" : "text/plain";
+      const mime = params.path === htmlFile?.name ? "text/html" : params.path.endsWith(".md") ? "text/markdown" : "text/plain";
       return { path: params.path, mime, size: text.length, truncated: false, editable: true, encoding: "utf-8", revision: "r1", content_b64: encode(text) };
     }
     throw new Error(`unexpected ${method}`);
@@ -54,7 +55,7 @@ export async function seedFiles({ theme, markdownFile }) {
   });
 }
 
-export async function mountFilesExplorer(page, basePath, { theme = "dark", beforeSeed = async () => {}, markdownFile } = {}) {
+export async function mountFilesExplorer(page, basePath, { theme = "dark", beforeSeed = async () => {}, markdownFile, htmlFile } = {}) {
   await mountLayout(page, SHELL_HTML, { basePath, styles: SHELL_STYLES });
   // A phone lays out at its own width only with the app's viewport tag.
   await page.evaluate(() => {
@@ -63,7 +64,7 @@ export async function mountFilesExplorer(page, basePath, { theme = "dark", befor
   });
   await beforeSeed();
   await loadBrowserModules(page, { files: "src/views/files.js", scope: "src/core/cacheScope.js" }, basePath);
-  await page.evaluate(seedFiles, { theme, markdownFile });
+  await page.evaluate(seedFiles, { theme, markdownFile, htmlFile });
   await page.waitForSelector('.frow[data-path="spa"]', { state: "attached" });
 }
 

@@ -882,7 +882,7 @@ Preview rules by response `mime` (+ `truncated`):
 | mime               | rendering                                                                             | view-source toggle |
 |--------------------|----------------------------------------------------------------------------------------|--------------------|
 | `text/markdown`    | `renderMarkdown(text)` in a `.plan`-styled div                                          | yes                |
-| `text/html`        | `<iframe class="fhtml" sandbox="" src="data:text/html;base64,<content_b64>">`           | yes                |
+| `text/html`        | `<iframe class="fhtml" sandbox="" srcdoc="…">` with UTF-8 text escaped for the attribute | yes                |
 | `image/svg+xml`    | `<img src="blob:…">` from cached byte pages — never inline SVG into the DOM              | yes                |
 | other `image/*`    | `<img src="blob:…" style="max-width:100%">` from cached byte pages                 | no                 |
 | `audio/*`, `video/*` | Native controls with `src="blob:…"` from cached byte pages after download completes | no              |
@@ -897,9 +897,14 @@ Preview rules by response `mime` (+ `truncated`):
   `truncated at 1 MiB` notice; image/html/svg views show the binary-style
   placeholder `file too large to preview · <size> bytes` instead (a partial
   image/document is garbage).
-- The iframe sandbox attribute is **exactly** `sandbox=""` — no
-  `allow-scripts`, no `allow-same-origin`. The `data:` URL src (not
-  `srcdoc`) keeps it origin-less in every browser.
+- The empty iframe sandbox gives the `srcdoc` document an opaque origin and
+  blocks scripts, forms, and top-page navigation. The preview prepends a fixed
+  CSP of `default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`.
+  The hosted app's `frame-src 'none'` blocks URL navigation inside the preview
+  frame while allowing the inline `srcdoc` document to render.
+- In the Files viewer, the HTML frame fills the pane below the path and mode
+  controls. The document scrolls inside the frame. Review Files keeps its
+  viewport-relative frame height inside the scrolling review page.
 - No polling. Fetch on navigation/selection only.
 
 ### 7.5 Main-worktree surface (`spa/src/views/mainWorktree.js`, new)
@@ -1148,9 +1153,9 @@ mounting into the shell); the adoption flow logic in worktree.js.
    (fs.tree path, fs.read path) + canonical-prefix containment + symlink-leaf
    refusal on reads (§4.1).
 3. `fs.read` size cap enforced server-side (never trust the client to stop).
-4. HTML preview: `sandbox=""` iframe over a `data:` URL; SVG via `<img>`
-   only; no user bytes ever `innerHTML`-ed unescaped (files.js uses `esc()`
-   everywhere; markdown goes through the already-escaping `renderMarkdown`).
+4. HTML previews use escaped `srcdoc` in an iframe with `sandbox=""`, a fixed
+   inner CSP, and the hosted app's `frame-src 'none'`. SVG previews use `<img>`.
+   The file viewer escapes user bytes before inserting them into the DOM.
 5. Terminal scope validated before create; term_id existence before
    attach/input/resize/close; `agent:` ids gated per §0.2. Ownership beyond
    that is the E2EE session boundary (single-user device), unchanged.

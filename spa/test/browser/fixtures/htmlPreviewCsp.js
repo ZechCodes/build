@@ -6,9 +6,9 @@ import { renderFilesTab } from "../../../src/views/files.js";
 
 const deviceId = "fixture-device";
 const path = "preview.html";
+const { size, pageEnd, content_b64 } = await (await fetch("/html-preview-file")).json();
 const file = {
-  path, mime: "text/html", size: Number(document.body.dataset.size),
-  content_b64: document.body.dataset.content, editable: false, truncated: false,
+  path, mime: "text/html", size, content_b64, editable: false, truncated: false,
 };
 const tree = { path: "", entries: [{ name: path, kind: "file", size: file.size }] };
 const callRpc = async () => { throw new Error("The fixture reads cached files"); };
@@ -31,7 +31,10 @@ async function mountReview(id, paged) {
   await writeCached(taskReviewFileAddress(options, "task-review-tree"), tree);
   if (paged) {
     const of = "fixture-version";
-    await writeBodyPages(head, [{ of, offset: 0, end: file.size, total: file.size, body: file.content_b64 }]);
+    const bytes = atob(file.content_b64);
+    await writeBodyPages(head, [[0, pageEnd], [pageEnd, file.size]].map(([offset, end]) => ({
+      of, offset, end, total: file.size, body: btoa(bytes.slice(offset, end)),
+    })));
     const { content_b64, ...metadata } = file;
     await writeCached(head, { file: { ...metadata, of, paged: true } });
   } else {

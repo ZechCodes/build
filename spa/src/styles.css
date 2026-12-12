@@ -1746,6 +1746,12 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 /* Deliberately theme-blind: the frame renders someone else's HTML, which
    assumes a white page, and the letterbox behind a video is always black. */
 .fhtml { width:100%; height:64vh; border:1px solid var(--line); border-radius:8px; background:#fff; }
+/* Keep the path row in the flex column while the HTML frame owns scrolling.
+   Edit can keep a hidden preview mounted behind the editor. */
+.fpdoc:has(> .file-reading-layer:not([hidden]) .fhtml) > .fphead { position:relative; flex:none; }
+.file-reading-layer:has(.fhtml) { padding:0; overflow:hidden; }
+.file-reading-layer .fppages:has(> .fhtml) { height:100%; }
+.file-reading-layer .fhtml { display:block; height:100%; border:0; border-radius:0; }
 .fimg { max-width:100%; display:block; }
 .fmedia { display:block; max-width:100%; }
 .faudio { width:min(680px, 100%); margin:24px auto; }

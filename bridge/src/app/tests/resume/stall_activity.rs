@@ -1,0 +1,342 @@
+use super::*;
+use crate::app::tests::runtime::frame_locks::{gated_tab, GatedHarness};
+use crate::app::tests::tracker::filed;
+use crate::app::tests::workspace_reclaim::now_ms;
+use crate::harness::SessionStatusSnapshot;
+use crate::session_summary::message_millis;
+use crate::store::TaskStallChange;
+use crate::tracker::Assignee;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const LAST_WORKED: &str = "2026-01-01T12:00:00Z";
+
+#[test]
+fn stall_activity_survives_reopening_a_live_idle_agents_session() {
+    assert_maintenance_restart(false, false);
+}
+
+#[test]
+fn stall_activity_survives_reopening_an_interrupted_stalled_report() {
+    assert_maintenance_restart(true, false);
+}
+
+#[test]
+fn stall_activity_survives_a_hard_kill_during_a_stalled_report() {
+    assert_maintenance_restart(true, true);
+}
+
+#[test]
+fn stall_activity_counts_a_resumed_worker_that_is_still_working() {
+    let mut standing = standing_on(boot);
+    let (state, root, owner, agent) = standing.parts();
+    let project = state.projects.project_id_of(&owner).unwrap().to_owned();
+    let project_key = state.projects.get(&project).unwrap().project_key.clone();
+    let task_id = in_progress_task(state, &project, &agent);
+    mark_session_live(state, &owner, &agent);
+    state.start_agent_working(&owner, &agent, LAST_WORKED);
+    let roster = state.resume_roster("previous");
+    assert!(roster.agents[0].was_working);
+    roster.save(&root).unwrap();
+
+    let Standing {
+        state, _home, _tmp, ..
+    } = standing;
+    drop(state);
+    let mut app = boot(&root);
+    let key = install_harness(&mut app, &owner, &agent);
+    let shared = app.shared();
+    assert_eq!(
+        AppState::resume_after_restart(&shared, &root, "current"),
+        [agent]
+    );
+    assert!(
+        shared
+            .lock()
+            .unwrap()
+            .session_registry
+            .test_tab(&key)
+            .unwrap()
+            .session
+            .work_state()
+            .1
+    );
+    AppState::sweep_task_stalls_at(&shared, now_ms() + 3 * 3_600_000);
+    let store = shared.lock().unwrap().store.clone().unwrap();
+    assert!(
+        store
+            .load_tracker_task(&task_id)
+            .unwrap()
+            .unwrap()
+            .stalled
+            .is_none(),
+        "the resumed builder is still working after the idle threshold"
+    );
+    assert!(store
+        .load_task_stall_reports(&project_key)
+        .unwrap()
+        .reported
+        .is_empty());
+}
+
+#[test]
+fn stall_activity_republishes_the_live_roster_when_a_native_turn_replaces_maintenance() {
+    let mut standing = standing_on(boot);
+    let (state, root, owner, agent) = standing.parts();
+    let mut snapshot = SessionStatusSnapshot::new(AgentStatus::Waiting);
+    snapshot.last_worked_at = Some(LAST_WORKED.into());
+    state.record_agent_status_snapshot(&owner, &agent, &snapshot);
+    let (publisher, observed) = tokio::sync::watch::channel(snapshot.clone());
+    let session: Arc<dyn AgentSession> = Arc::new(RestartSession {
+        accepted: AtomicBool::new(false),
+        observed: Some(observed),
+    });
+    install_session(state, &owner, &agent, Arc::clone(&session));
+    let live = LiveRoster::start(&root, "previous");
+    state.live_roster = Some(live.clone());
+    state.begin_stall_nudge(&owner, &agent, &session, Spawned::Warm);
+    snapshot.status = AgentStatus::Working;
+    snapshot.turn_open = Some(true);
+    snapshot.working_since = Some(LAST_WORKED.into());
+    publisher.send_replace(snapshot.clone());
+    state.record_agent_status_snapshot(&owner, &agent, &snapshot);
+    live.settle();
+    let read = || {
+        let data = std::fs::read_to_string(root.join(LIVE_ROSTER_FILE)).unwrap();
+        serde_json::from_str::<Value>(&data).unwrap()
+    };
+    assert_eq!(read()["agents"][0]["was_stall_maintenance"], true);
+
+    // The provider closed the report and opened real work without changing
+    // its aggregate Working status or the durable working clock.
+    snapshot.ended_turn_count = 1;
+    publisher.send_replace(snapshot.clone());
+    let current = serde_json::to_value(state.resume_roster("previous")).unwrap();
+    assert!(current["agents"][0]["was_stall_maintenance"].is_null());
+    state.record_agent_status_snapshot(&owner, &agent, &snapshot);
+    live.settle();
+    assert_eq!(read()["agents"][0]["was_working"], true);
+    assert!(read()["agents"][0]["was_stall_maintenance"].is_null());
+}
+
+fn assert_maintenance_restart(interrupted_report: bool, hard_kill: bool) {
+    let mut standing = standing_on(boot);
+    let (state, root, owner, agent) = standing.parts();
+    let project = state.projects.project_id_of(&owner).unwrap().to_owned();
+    let (task_id, marker) = stalled_task(state, &project, &agent);
+    let mut completed = SessionStatusSnapshot::new(AgentStatus::Waiting);
+    completed.last_worked_at = Some(LAST_WORKED.into());
+    state.record_agent_status_snapshot(&owner, &agent, &completed);
+    let live = hard_kill.then(|| LiveRoster::start(&root, "previous"));
+    state.live_roster = live.clone();
+    mark_session_live(state, &owner, &agent);
+    if interrupted_report {
+        begin_interrupted_report(state, &owner, &agent);
+    }
+    let roster = state.resume_roster("previous");
+    assert_eq!(roster.agents.len(), 1);
+    assert_eq!(roster.agents[0].was_working, interrupted_report);
+    if let Some(live) = live {
+        live.settle();
+        assert!(crate::resume::promote_live_roster(&root));
+    } else {
+        roster.save(&root).unwrap();
+    }
+
+    let Standing {
+        state, _home, _tmp, ..
+    } = standing;
+    drop(state);
+    let mut resumed = boot(&root);
+    let session_key = install_harness(&mut resumed, &owner, &agent);
+    let shared = resumed.shared();
+    assert_eq!(
+        AppState::resume_after_restart(&shared, &root, "current"),
+        vec![agent.clone()]
+    );
+    assert_resume_delivery_and_clock(&mut shared.lock().unwrap(), &owner, &agent, &session_key);
+
+    AppState::sweep_task_stalls_at(&shared, now_ms() + 3 * 3_600_000);
+    let store = shared.lock().unwrap().store.clone().unwrap();
+    let after = store.load_tracker_task(&task_id).unwrap().unwrap();
+    assert_eq!(after.stalled.as_deref(), Some(marker.as_str()));
+}
+
+fn assert_resume_delivery_and_clock(state: &mut AppState, owner: &str, agent: &str, key: &TabKey) {
+    let tab = state.session_registry.test_tab(key).unwrap();
+    assert!(tab.last_delivered_at.is_some());
+    assert!(tab.session.work_state().1);
+    let restart = state
+        .agent_conversation(owner, Some(agent))
+        .unwrap()
+        .items
+        .iter()
+        .find_map(|item| match item {
+            crate::thread::ThreadItem::Message(message)
+                if message.from_build && message.body.starts_with("Build restarted at ") =>
+            {
+                Some(message)
+            }
+            _ => None,
+        })
+        .expect("Build's restart notice was posted");
+    assert_eq!(
+        restart.delivery_status,
+        Some(crate::thread::MessageDeliveryStatus::Sent)
+    );
+    let agents = HashSet::from([agent.to_owned()]);
+    let before = message_millis(LAST_WORKED);
+    let activity = state.stall_agent_activity(&agents);
+    assert!(!activity[agent].working);
+    assert!(!activity[agent].active);
+    assert_eq!(activity[agent].last_activity_ms, before);
+    state.record_agent_working_since(owner, agent, None);
+    assert_eq!(
+        state.stall_agent_activity(&agents)[agent].last_activity_ms,
+        before
+    );
+}
+
+fn boot(root: &Path) -> AppState {
+    rooted(root)
+        .with_config(root.join("config.json"))
+        .unwrap()
+        .with_task_store(root.join("store"))
+        .unwrap()
+}
+
+fn stalled_task(state: &mut AppState, project: &str, agent: &str) -> (String, String) {
+    let id = in_progress_task(state, project, agent);
+    let store = state.store.as_ref().unwrap();
+    let project_key = &state.projects.get(project).unwrap().project_key;
+    let facts = store.task_stall_facts(project_key).unwrap();
+    let marker = now_rfc3339();
+    assert!(store
+        .apply_task_stall_sweep(
+            project_key,
+            &facts,
+            &[TaskStallChange {
+                task_id: id.clone(),
+                idle_secs: Some(3 * 3_600)
+            }],
+            &marker,
+        )
+        .unwrap());
+    (id, marker)
+}
+
+fn in_progress_task(state: &mut AppState, project: &str, agent: &str) -> String {
+    let id = filed(state, project, "Review restart idle clock")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let store = state.store.as_ref().unwrap();
+    let mut task = store.load_tracker_task(&id).unwrap().unwrap();
+    task.status = "in_progress".into();
+    task.assignee = Some(Assignee::Agent {
+        agent_id: agent.to_owned(),
+    });
+    store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    id
+}
+
+fn begin_interrupted_report(state: &mut AppState, owner: &str, agent: &str) {
+    state
+        .edit_agent_conversation(owner, agent, |thread, _| {
+            thread.post_user_from_build(
+                format!(
+                    "{}The coordinator was reading this when Build stopped.",
+                    crate::templates::STALLED_TASKS_MESSAGE_PREFIX
+                ),
+                now_rfc3339(),
+            );
+            Ok(())
+        })
+        .unwrap();
+    let key = install_harness(state, owner, agent);
+    let session = Arc::clone(&state.session_registry.test_tab(&key).unwrap().session);
+    state.begin_stall_nudge(owner, agent, &session, Spawned::Warm);
+    session.send_turn(&Turn::new("read the report")).unwrap();
+    state.start_agent_working(owner, agent, &now_rfc3339());
+}
+
+fn mark_session_live(state: &mut AppState, owner: &str, agent: &str) {
+    state.edit_agent_record("mark test session live", owner, agent, |agent| {
+        agent.state = AgentLifecycle::Live;
+    });
+}
+
+fn install_harness(state: &mut AppState, owner: &str, agent: &str) -> TabKey {
+    install_session(
+        state,
+        owner,
+        agent,
+        Arc::new(RestartSession {
+            accepted: AtomicBool::new(false),
+            observed: None,
+        }),
+    )
+}
+
+fn install_session(
+    state: &mut AppState,
+    owner: &str,
+    agent: &str,
+    session: Arc<dyn AgentSession>,
+) -> TabKey {
+    let root = state.entity_agent_root(owner).unwrap();
+    let choice = state.resolve_agent(owner, Some(agent)).unwrap().choice;
+    let mut tab = gated_tab(
+        &root,
+        TabRole::Agent {
+            owner: owner.to_owned(),
+            agent_id: agent.to_owned(),
+            provider: choice.provider,
+        },
+        GatedHarness::new(),
+    );
+    tab.session = session;
+    tab.session_instance = state.record_agent_session_start(owner, agent, &root, &choice, "test");
+    let key = TabKey::agent(&root, agent);
+    state.session_registry.test_insert_tab(key.clone(), tab);
+    key
+}
+
+struct RestartSession {
+    accepted: AtomicBool,
+    observed: Option<tokio::sync::watch::Receiver<SessionStatusSnapshot>>,
+}
+
+impl AgentSession for RestartSession {
+    fn send_turn(&self, _: &Turn) -> Result<(), HarnessError> {
+        self.accepted.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn status(&self) -> AgentStatus {
+        if let Some(observed) = &self.observed {
+            return observed.borrow().status;
+        }
+        if self.accepted.load(Ordering::Acquire) {
+            AgentStatus::Working
+        } else {
+            AgentStatus::Waiting
+        }
+    }
+
+    fn status_changed(&self) -> Option<tokio::sync::watch::Receiver<SessionStatusSnapshot>> {
+        self.observed.clone()
+    }
+
+    fn quiet_for(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn exited_within(&self, _: Duration) -> bool {
+        false
+    }
+
+    fn end(&self) {}
+
+    fn backdate_last_output(&self, _: Duration) {}
+}

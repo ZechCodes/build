@@ -3,6 +3,7 @@ import { onNavigationCommitted } from "../core/navigationLifetime.js";
 import { projectDangerHtml, projectDeleteConfirmation } from "../core/projectDeletionPresentation.js";
 import { deleteFromSettings, settingsDeleteParams } from "../core/settingsDeletion.js";
 import { projectArchiveHtml, writeProjectArchive } from "../sheets/projectGeneral.js";
+import { mountProjectTaskStallSettings } from "./projectTaskStallSettings.js";
 
 const ARCHIVE = "archive";
 const DELETE = "deleteProject";
@@ -12,15 +13,20 @@ export function mountProjectLifecycle(host, overlay, { context, project, support
   const errors = {};
   let pending, confirmation;
   const stop = onNavigationCommitted(() => confirmation?.abort());
+  const stalled = mountProjectTaskStallSettings(host, { context, project, current, paint });
 
   function html(row, capabilities) {
+    return `<div class="project-settings-section">${stalled.html(row)}${archiveHtml(row, capabilities)}</div>`;
+  }
+
+  function archiveHtml(row, capabilities) {
     if (!capabilities) return "";
     if (!capabilities[ARCHIVE] && !capabilities[DELETE]) {
       return '<p class="dim">Archive and permanent deletion are unavailable on this device.</p>';
     }
     const archive = projectArchiveHtml(row, capabilities, { pending, message: errors[ARCHIVE] }, true);
     const danger = projectDangerHtml(capabilities, { pending, message: errors[DELETE], routed: true });
-    return `<div class="project-settings-section">${archive}${danger}</div>`;
+    return archive + danger;
   }
 
   async function deleteProject(row, archiveAvailable) {
@@ -66,7 +72,7 @@ export function mountProjectLifecycle(host, overlay, { context, project, support
     if (control) void run(control.id === "psarchive" ? ARCHIVE : DELETE, control);
   });
 
-  return { html, dispose: () => { stop(); confirmation?.abort(); } };
+  return { html, dispose: () => { stalled.dispose(); stop(); confirmation?.abort(); } };
 }
 
 function restoreActionFocus(host, control) {

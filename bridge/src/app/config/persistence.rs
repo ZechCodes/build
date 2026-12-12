@@ -56,6 +56,7 @@ impl AppState {
                     "home_path": p.home_path.display().to_string(),
                     "added_sources": p.added_sources.iter().map(source_config).collect::<Vec<_>>(),
                     "archived_at": p.archived_at,
+                    "task_stall_thresholds": p.task_stall_thresholds,
                     "path": p.repo_path.display().to_string(),
                     "base_branch": p.base_branch,
                     // Past every source id this project has held, so a removed

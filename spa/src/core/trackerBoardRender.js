@@ -22,6 +22,7 @@ import { actorName } from "./trackerLineWords.js";
 import { KEYED_LIST_ATTRIBUTE } from "./domPatch.js";
 import {
   assigneeHtml, labelsHtml, numberHtml, priorityChipHtml, reviewerWords, stateMarkHtml, statusChipHtml,
+  taskStalledHtml,
 } from "./trackerChips.js";
 import { columnNote } from "./trackerModel.js";
 import { taskBubbleHtml } from "./taskUnread.js";
@@ -35,8 +36,9 @@ const cardStatusHtml = (task, columns, reading) => {
   // The column says where the task stands; PR status stays a separate fact.
   const withWhom = reviewerWords(task, reading);
   const summary = taskReviewSummaryHtml(taskReviewSummaryFor(task, reading.reviewFacts?.get(task.id)), reading.reviewSupport);
-  if (!withWhom && !summary) return "";
-  return `<div class="task-card-status">${withWhom ? statusChipHtml(columns, task.status, withWhom) : ""}${summary}</div>`;
+  const column = withWhom ? statusChipHtml(columns, task.status, withWhom) : "";
+  const details = column + taskStalledHtml(task) + summary;
+  return details ? `<div class="task-card-status">${details}</div>` : "";
 };
 
 /**

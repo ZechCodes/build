@@ -121,6 +121,31 @@ pub struct SurfaceShell {
 }
 
 impl AgentSurfaces {
+    pub(crate) fn has_background_work(&self) -> bool {
+        let active = |state: Option<&str>| {
+            matches!(
+                state,
+                Some(execution::RUNNING | execution::QUEUED | "working" | "in_progress")
+            )
+        };
+        self.subagents
+            .iter()
+            .chain(
+                self.workflows
+                    .iter()
+                    .flat_map(|workflow| workflow.phases.iter().flat_map(|phase| &phase.agents)),
+            )
+            .any(|agent| active(agent.state.as_deref()))
+            || self
+                .shells
+                .iter()
+                .any(|shell| active(shell.state.as_deref()))
+            || self
+                .workflows
+                .iter()
+                .any(|workflow| active(workflow.state.as_deref()))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.goal.is_none()
             && self.observations.is_empty()

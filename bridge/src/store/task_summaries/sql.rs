@@ -76,7 +76,7 @@ pub(super) fn fact_rows(table: &str) -> String {
              ({kind}='created' AND json_extract(record,'$.mentions_user')=1 AND json_extract(record,'$.actor.kind')='agent'))");
         let activity = format!("NOT ({kind} IN ('blocked','unblocked','dispatch_deferred','dispatch_failed','dispatched',
             'workspace_idle','workspace_pruned','workspace_reclaimed','branch_deleted','branch_kept',
-            'subtask_added','subtask_finished') OR
+            'subtask_added','subtask_finished','stalled','stall_cleared') OR
             ({kind} IN ('linked','unlinked') AND json_type(record,'$.payload.waiting_on') IS NOT NULL) OR
             ({kind}='tracked' AND {by}='assignment') OR {dispatch_move} OR
             ({kind}='untracked' AND {by}='finished'))");
@@ -100,7 +100,7 @@ pub(super) fn fact_rows(table: &str) -> String {
     let meaningful = if table == "tracker_comments" {
         "1".to_string()
     } else {
-        "NOT (json_extract(record,'$.kind') IN ('blocked','unblocked','dispatch_deferred','dispatch_failed','dispatched') OR (json_extract(record,'$.kind') IN ('linked','unlinked') AND json_type(record,'$.payload.waiting_on') IS NOT NULL) OR (json_extract(record,'$.kind')='tracked' AND COALESCE(json_extract(record,'$.payload.by'),'')='assignment') OR (json_extract(record,'$.kind')='moved' AND COALESCE(json_extract(record,'$.payload.by'),'') IN ('dispatch','report')) OR (json_extract(record,'$.kind')='untracked' AND COALESCE(json_extract(record,'$.payload.by'),'')='finished'))".to_string()
+        "NOT (json_extract(record,'$.kind') IN ('blocked','unblocked','dispatch_deferred','dispatch_failed','dispatched','stalled','stall_cleared') OR (json_extract(record,'$.kind') IN ('linked','unlinked') AND json_type(record,'$.payload.waiting_on') IS NOT NULL) OR (json_extract(record,'$.kind')='tracked' AND COALESCE(json_extract(record,'$.payload.by'),'')='assignment') OR (json_extract(record,'$.kind')='moved' AND COALESCE(json_extract(record,'$.payload.by'),'') IN ('dispatch','report')) OR (json_extract(record,'$.kind')='untracked' AND COALESCE(json_extract(record,'$.payload.by'),'')='finished'))".to_string()
     };
     format!("SELECT rowid source_rowid,task_id,id,{suffix} ulid,
             {at} at,{timestamp} ts,
@@ -250,7 +250,9 @@ pub(super) fn insert_facts(table: &str, predicate: &str) -> String {
 
 pub(super) fn refresh_task() -> String {
     format!("INSERT INTO tracker_task_summaries(task_id,project_key,number,record,assignment_target,identities,context)
-        SELECT t.id,t.project_key,t.number,json_patch({base},CASE WHEN json_extract(t.record,'$.later')=1 THEN json_object('later',json('true')) ELSE json_object() END),NULL,{identities},{context}
+        SELECT t.id,t.project_key,t.number,json_patch({base},json_object(
+            'later',CASE WHEN json_extract(t.record,'$.later')=1 THEN json('true') END,
+            'stalled',substr(json_extract(t.record,'$.stalled'),1,64))),NULL,{identities},{context}
         FROM (SELECT ?1 id,?2 project_key,?3 number,?4 state,?5 status,?6 created_at,?7 updated_at,jsonb(?8) record) t WHERE true
         ON CONFLICT(task_id) DO UPDATE SET project_key=excluded.project_key,number=excluded.number,
             record=excluded.record,assignment_target=NULL,identities=excluded.identities,context=excluded.context;",

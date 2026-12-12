@@ -1,0 +1,28 @@
+{
+  "method": "project.set_task_stall_thresholds",
+  "since": "3.50.0",
+  "params": {
+    "project_id": "proj-1",
+    "in_progress_secs": 3600
+  },
+  "result": {
+    "project_id": "proj-1",
+    "name": "build",
+    "path": "/home/ada/code/build",
+    "base_branch": "main",
+    "is_git": true,
+    "remote": "git@github.com:ada/build.git",
+    "isolation": null,
+    "isolation_default": "worktree",
+    "isolation_effective": "worktree",
+    "isolation_available": {
+      "rift": false,
+      "reason": "rift is not installed on this device"
+    },
+    "task_stall_thresholds": {
+      "in_progress_secs": 3600,
+      "in_review_secs": 86400
+    }
+  },
+  "errors": ["not_found", "invalid_params", "project_archived", "internal"]
+}

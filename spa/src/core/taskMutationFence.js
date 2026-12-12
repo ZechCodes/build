@@ -14,6 +14,7 @@ const taskWrites = new Set([
   // prefix, so conservatively fence these device-wide. Project deletion owns
   // task deletion; there is no tasks.delete/dismiss/tracking wire method.
   "entity.seen", "entity.dismiss", "entity.mute", "project.delete", "project.archive", "project.restore",
+  "project.set_task_stall_thresholds",
 ]);
 
 const states = new Map();

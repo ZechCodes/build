@@ -55,6 +55,7 @@ export const INPUT_SOURCES = {
   "sheets/workspaceSettings.js": "workspace folder / workspace remote",
   "views/deviceSettings.js": "device label",
   "views/gate.js": "source guard only: private onboarding pairing renderer",
+  "views/projectTaskStallSettings.js": "project lifecycle",
 };
 
 // Nonvisual textareas are deliberately included in the source inventory audit,
@@ -100,6 +101,7 @@ export const INPUT_SURFACES = [
   { name: "environment settings", selectSurface: "environment settings", selectors: ["#esdisplay", "#eshome", '[data-field="name"]', '[data-field="path"]', '[data-field="base_branch"]', '[data-field="remote"]'] },
   { name: "environment remote", selectSurface: "environment settings", selectors: ["#esurl", "#eslabel"] },
   { name: "project settings", selectSurface: "project settings", selectors: ["#psproject", '[data-field="name"]', '[data-field="path"]', '[data-field="base_branch"]', '[data-field="remote"]'] },
+  { name: "project lifecycle", selectors: ["#psstallprogress", "#psstallreview"] },
   { name: "project remote", selectSurface: "project settings", selectors: ["#psremoteurl", "#pssourcelabel"] },
   { name: "new project remote", selectSurface: "new project", selectors: ["#nrproject", "[data-source-value]", "[data-source-name]", "[data-source-branch]"] },
   { name: "reject confirmation", selectors: ["[data-review-reject-reason]"] },
@@ -130,6 +132,7 @@ export const INPUT_SURFACES = [
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", records: "src/core/settingsRecords.js",
   pairing: "src/sheets/addDevice.js", browser: "src/sheets/browser.js", device: "src/views/deviceSettings.js",
+  projectLifecycle: "src/views/projectLifecycle.js",
   addByUrl: "src/sheets/addByUrl.js",
   filter: "src/core/filterMenuControl.js", refs: "src/core/workspaceRefPicker.js", toolbar: "src/core/toolbar.js",
   feed: "src/core/taskFeed.js", inbox: "src/core/inbox.js", taskComposer: "src/core/taskComposer.js",
@@ -168,6 +171,14 @@ async function seedInputSurface({ name, theme }) {
   await m.cache.writeCached({ deviceId: device.id, entityId: "", kind: "workspaces" }, [workspace]);
 
   const mounts = {
+    "project lifecycle"() {
+      const row = { project_id: project.id, task_stall_thresholds: { in_progress_secs: 7200, in_review_secs: 86400 } };
+      const lifecycle = m.projectLifecycle.mountProjectLifecycle(root, null, {
+        context: { deviceId: device.id, rpc: callRpc }, project: () => row, current: () => true,
+      });
+      root.innerHTML = lifecycle.html(row);
+      dispose(lifecycle);
+    },
     "sending message editor"() {
       const item = m.thread.provisionalThreadItem({
         operationId: "input-post", message: { body: "Edit these words before sending." }, deliveryStatus: "sending",

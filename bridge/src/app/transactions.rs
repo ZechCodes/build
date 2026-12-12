@@ -12,9 +12,10 @@ use serde_json::Value;
 
 /// Adoption installs its compatibility workspace in the same publication as
 /// the durable owner. Ordinary mutations leave registry maintenance alone.
-enum RunMutationKind {
+enum RunMutationKind<'a> {
     Existing,
     Adoption,
+    TaskStallReport(&'a str, &'a crate::store::TaskStallReports),
 }
 
 impl AppState {
@@ -110,7 +111,7 @@ impl AppState {
         active: &ActiveRun,
     ) -> Result<(), String> {
         let clock = self.board.attention().clock(run_id);
-        self.persist_run_record_at(run_id, active, clock)
+        self.persist_run_record_at(run_id, active, clock, None)
     }
 
     fn persist_run_record_at(
@@ -118,6 +119,7 @@ impl AppState {
         run_id: &str,
         active: &ActiveRun,
         clock: EntityClock,
+        stall_reports: Option<(&str, &crate::store::TaskStallReports)>,
     ) -> Result<(), String> {
         let publication_clock = std::sync::Arc::clone(&self.frame_clock);
         let _publication =
@@ -139,7 +141,7 @@ impl AppState {
                     acceptance.secrets.as_ref(),
                 )
                 .map(|_| ()),
-            None => store.save_run(&record),
+            None => store.save_run_with_stall_reports(&record, stall_reports),
         }
         .map_err(|e| format!("run store: {e}"))?;
         self.notify_bound_post_secrets(
@@ -251,6 +253,20 @@ impl AppState {
         self.finish_run_mutation_kind(run_id, active, RunMutationKind::Existing)
     }
 
+    pub(in crate::app) fn finish_task_stall_report(
+        &mut self,
+        run_id: String,
+        active: ActiveRun,
+        project_key: &str,
+        report: &crate::store::TaskStallReports,
+    ) -> Result<(), String> {
+        self.finish_run_mutation_kind(
+            run_id,
+            active,
+            RunMutationKind::TaskStallReport(project_key, report),
+        )
+    }
+
     pub(in crate::app) fn finish_adopted_run_mutation(
         &mut self,
         run_id: String,
@@ -272,10 +288,10 @@ impl AppState {
         &mut self,
         run_id: String,
         active: ActiveRun,
-        kind: RunMutationKind,
+        kind: RunMutationKind<'_>,
     ) -> Result<(), String> {
         let staged_adoption = match kind {
-            RunMutationKind::Existing => None,
+            RunMutationKind::Existing | RunMutationKind::TaskStallReport(..) => None,
             RunMutationKind::Adoption => self.stage_adoption_workspace(&run_id, &active),
         };
         let now = now_rfc3339();
@@ -283,7 +299,11 @@ impl AppState {
         let clock = self.board.attention().mutation_clock(&run_id, &state, &now);
         let (active, projection) =
             self.prepare_run_mutation_snapshot(&run_id, active, &state, &now);
-        if let Err(error) = self.persist_run_record_at(&run_id, &active, clock) {
+        let stall_reports = match kind {
+            RunMutationKind::TaskStallReport(project_key, report) => Some((project_key, report)),
+            _ => None,
+        };
+        if let Err(error) = self.persist_run_record_at(&run_id, &active, clock, stall_reports) {
             // Restore the alias before this failure can publish any deferred
             // notices belonging to successful nested owner mutations.
             self.rollback_adoption_workspace(staged_adoption);

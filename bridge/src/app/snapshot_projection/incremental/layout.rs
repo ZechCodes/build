@@ -343,5 +343,6 @@ fn project_layouts(app: &AppState, projects: Option<&[crate::app::ProjectListRow
         "sources": row.sources.iter().map(|source| source.wire_observed(Value::Null)).collect::<Vec<_>>(),
         "isolation": row.isolation, "default": row.isolation_default,
         "compaction": row.compaction, "thresholds": row.compaction_thresholds, "owner": row.conversation,
+        "task_stall_thresholds": row.task_stall_thresholds,
     })).collect()
 }

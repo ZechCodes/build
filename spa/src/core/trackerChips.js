@@ -68,6 +68,9 @@ export const closedChipHtml = (state) =>
 export const statusChipHtml = (columns, status, withWhom = "") =>
   `<span class="task-status">${esc(columnName(columns, status))}${withWhom ? ` · ${esc(withWhom)}` : ""}</span>`;
 
+export const taskStalledHtml = (task) =>
+  task.stalled ? '<span class="task-stalled">Stalled</span>' : "";
+
 /**
  * Who a task in review is with (#144): "you", or the reviewer's name, from
  * the cached assignee. A task in review is assigned to whoever is reviewing

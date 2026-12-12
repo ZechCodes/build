@@ -382,7 +382,7 @@ pub(in crate::app) fn deliver(
     // sweep wait on that lock, and how long a session takes to accept a turn is
     // its own business — a protocol write to a full pipe, an ack a harness
     // answers late, the exit-race wait below.
-    let (session, instance, legacy_payload, (kind, names)) = {
+    let (session, instance, legacy_payload, (kind, names), maintenance) = {
         let mut s = timer.lock(state);
         if !s.queued_agent_target_exists(turn) {
             return Ok(DeliveryOutcome::Delivered(None));
@@ -450,11 +450,17 @@ pub(in crate::app) fn deliver(
                 return Err(error);
             }
         }
+        let maintenance =
+            turn.only_stall_maintenance(legacy_payload.as_ref().map(|legacy| &legacy.payload));
+        if maintenance && tab.instance.is_some() {
+            s.begin_stall_nudge(owner, agent_id, &tab.session, spawned);
+        }
         (
             Arc::clone(&tab.session),
             tab.instance.clone(),
             legacy_payload,
             (kind, names),
+            maintenance,
         )
     };
     if *interrupt && spawned == Spawned::Warm {
@@ -547,9 +553,16 @@ pub(in crate::app) fn deliver(
             instance,
             std::time::Instant::now(),
         );
-        if !reports_turn_boundaries && !was_working {
-            app.record_agent_working_since(owner, &turn.agent_id, Some(now.clone()));
-            app.observe_working_state(owner, true, &now);
+        if !maintenance {
+            app.record_work_after_stall_maintenance(owner, agent_id, &now);
+        }
+        if !reports_turn_boundaries {
+            if was_working {
+                app.record_agent_stall_activity_at(owner, agent_id, &now);
+            } else {
+                app.record_agent_working_since(owner, agent_id, Some(now.clone()));
+                app.observe_working_state(owner, true, &now);
+            }
         }
     } else if instance.is_none() && crate::router::is_router_agent(agent_id) {
         app.session_registry.mark_router_delivered_if_current(

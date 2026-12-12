@@ -231,7 +231,7 @@ async fn effective_ids(public: &mut Public, session: &Session) -> Vec<String> {
 }
 
 fn assert_management_greeting(greeting: &Value) {
-    assert_eq!(greeting["api_version"], "3.49.0");
+    assert_eq!(greeting["api_version"], "3.50.0");
     let features = greeting["capabilities"].as_array().unwrap();
     for feature in ["secrets.management", "secrets.inventory", "secrets.edit"] {
         assert!(features.contains(&json!(feature)), "{feature}");

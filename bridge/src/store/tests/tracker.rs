@@ -11,6 +11,8 @@ use crate::tracker::{
 const PROJECT: &str = "/repo";
 const OTHER_PROJECT: &str = "/other-repo";
 
+#[path = "tracker_stalls.rs"]
+mod stalls;
 #[path = "tracker_timeline.rs"]
 mod timeline;
 

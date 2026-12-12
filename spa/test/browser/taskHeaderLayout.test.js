@@ -139,6 +139,13 @@ for (const width of [390, 360]) {
   it(`keeps the task header in the first viewport without horizontal overflow at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountTaskHeaderFixture(page, basePath);
+      await overwriteCachedTask(page, { stalled: "2026-08-21T12:00:00Z" });
+      const marker = page.locator("[data-task-head-marks] .task-stalled");
+      await marker.waitFor();
+      expect(await marker.evaluate((chip) => {
+        const actions = chip.closest(".task-head-row").querySelector(".task-meta-actions");
+        return chip.getBoundingClientRect().right <= actions.getBoundingClientRect().left;
+      })).toBe(true);
       expect(await page.getByRole("button", { name: statusName }).count()).toBe(1);
       expect(await page.getByRole("button", { name: priorityName }).count()).toBe(1);
       expect(await page.getByRole("button", { name: /Assignee:.*Header builder/ }).count()).toBe(1);

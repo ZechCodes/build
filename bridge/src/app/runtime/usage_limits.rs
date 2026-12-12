@@ -101,6 +101,15 @@ impl UsageLimits {
                 retry_owed: false,
             },
         );
+        self.observe_report(harness, limit, now)
+    }
+
+    fn observe_report(
+        &mut self,
+        harness: AgentProvider,
+        limit: &UsageLimited,
+        now: OffsetDateTime,
+    ) -> bool {
         let reset_retry_done = limit.resets_at.is_none_or(|at| at <= now);
         match self.by_harness.get_mut(harness.wire_id()) {
             Some(record) if record.said == limit.said && record.resets_at == limit.resets_at => {
@@ -153,6 +162,19 @@ impl UsageLimits {
     pub(in crate::app) fn stopped(&self, owner: &str, agent_id: &str) -> bool {
         self.stopped
             .contains_key(&(owner.to_string(), agent_id.to_string()))
+    }
+
+    pub(in crate::app) fn has_pending_retry(&self, owner: &str, agent_id: &str) -> bool {
+        self.stopped
+            .get(&(owner.to_string(), agent_id.to_string()))
+            .is_some_and(|stopped| {
+                !stopped.resumed
+                    && (stopped.retry_owed
+                        || self
+                            .by_harness
+                            .get(stopped.harness.wire_id())
+                            .is_some_and(|limit| !limit.reset_retry_done))
+            })
     }
 
     /// Retry stopped agents once when their reported reset has passed.
@@ -288,7 +310,17 @@ impl AppState {
         recorded.usage_limit_count = snapshot.usage_limit_count;
         // A newer limit wins if watch coalesced a success and a later failure.
         if let Some(limit) = &snapshot.usage_limit {
-            return self.record_limit_seen(harness, owner, agent_id, limit, &mut recorded.limit);
+            let maintenance =
+                self.session_registry
+                    .stall_nudge_only(owner, agent_id, Some(snapshot));
+            return self.record_limit_seen(
+                harness,
+                owner,
+                agent_id,
+                limit,
+                &mut recorded.limit,
+                maintenance,
+            );
         }
         if succeeded {
             recorded.limit = None;
@@ -304,16 +336,22 @@ impl AppState {
         agent_id: &str,
         limit: &UsageLimited,
         recorded: &mut Option<UsageLimited>,
+        maintenance: bool,
     ) -> bool {
         if recorded.as_ref() == Some(limit) {
             return false;
         }
         *recorded = Some(limit.clone());
         let now = OffsetDateTime::now_utc();
-        if self
-            .usage_limits
-            .observe(harness, owner, agent_id, limit, now)
-        {
+        // The device still has a provider limit, but a maintenance report
+        // owns no work that should be restarted when the limit lifts.
+        let changed = if maintenance {
+            self.usage_limits.observe_report(harness, limit, now)
+        } else {
+            self.usage_limits
+                .observe(harness, owner, agent_id, limit, now)
+        };
+        if changed {
             eprintln!(
                 "usage limit recorded: harness={} agent={agent_id} resets_at={:?}",
                 harness.wire_id(),

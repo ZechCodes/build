@@ -462,8 +462,8 @@ pub(super) fn initialize(conn: &mut Connection) -> Result<bool, StoreError> {
     Ok(true)
 }
 
-/// Configure once when opening a maintenance connection, before statements are
-/// cached. No persistent SQL program or reader needs this producer-only helper.
+/// Configure once on connections that run task projection or stall queries.
+/// The parser is direct-only and cannot run from persisted SQL programs.
 pub(super) fn register_timestamp_parser(conn: &Connection) -> Result<(), StoreError> {
     use rusqlite::functions::FunctionFlags;
     conn.create_scalar_function(

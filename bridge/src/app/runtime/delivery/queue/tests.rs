@@ -72,6 +72,59 @@ fn tickets_count_each_owner_and_only_agents_that_are_told() {
 }
 
 #[test]
+fn stall_activity_counts_only_deliveries_that_can_wake_the_exact_agent() {
+    let mut queue = DeliveryQueue::default();
+    let wakes = turn("owner", "timed", true, false);
+    let waits = turn("owner", "passive", true, false);
+    let starts = turn("owner", "silent", false, false);
+    let timed = wakes.tab_key();
+    let passive = waits.tab_key();
+    let silent = starts.tab_key();
+
+    queue.enqueue_after_settle_window(wakes);
+    queue.enqueue_with_next_delivery(waits);
+    queue.enqueue(turn("owner", "silent", false, false));
+    assert!(queue.has_pending_wake(&timed));
+    assert!(!queue.has_pending_wake(&passive));
+    assert!(queue.has_pending_wake(&silent));
+
+    let ready = queue.take_ready(|_| false);
+    let ticket = queue.start(&ready[0]);
+    assert!(queue.has_pending_wake(&silent));
+    queue.settle(ticket);
+    assert!(!queue.has_pending_wake(&silent));
+}
+
+#[test]
+fn stall_activity_excludes_stalled_reports_but_keeps_real_work_for_the_same_agent() {
+    let mut queue = DeliveryQueue::default();
+    let mut nudge = turn("owner", "agent", true, false);
+    nudge.phase = "stalled_tasks";
+    nudge.wants_catch_up = true;
+    let mut real = turn("owner", "agent", true, false);
+    real.wants_catch_up = true;
+    let key = nudge.tab_key();
+    queue.enqueue(nudge);
+    assert!(!queue.has_pending_wake(&key));
+    queue.enqueue_after_settle_window(real);
+    assert!(queue.has_pending_wake(&key));
+
+    let mut ready = queue.take_ready(|_| false);
+    assert_eq!(
+        ready.len(),
+        2,
+        "the maintenance wake cannot swallow a real one"
+    );
+    let ticket = queue.start(&ready.remove(0));
+    assert!(!queue.has_pending_wake(&key));
+    let real = queue.start(&ready.remove(0));
+    assert!(queue.has_pending_wake(&key));
+    queue.settle(real);
+    assert!(!queue.has_pending_wake(&key));
+    queue.settle(ticket);
+}
+
+#[test]
 fn held_and_ready_turns_each_keep_their_order() {
     let mut queue = DeliveryQueue::default();
     queue.enqueue(turn("held-1", "a", true, false));

@@ -924,7 +924,9 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     // reachability before resuming, because a resumed
     // agent starts talking immediately and the human has to be able to SEE it:
     // a bridge no browser can reach is one whose agents work in the dark.
-    spawn_resume_after_restart(app.clone(), runtime.tasks_dir.clone(), reachable.clone());
+    let startup_resume =
+        spawn_resume_after_restart(app.clone(), runtime.tasks_dir.clone(), reachable.clone());
+    let stall_service = AppState::spawn_task_stall_service(app.clone(), startup_resume).await;
 
     let mut going_down = shutdown_signals();
     await_daemon_stop(
@@ -940,6 +942,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     // kills every session on the device at once, and nothing but this says so.
     // Cancellation is a held atomic handle: shutdown never waits on the app mutex.
     drop(review_sync);
+    drop(stall_service);
     drop(retention);
     drop(receiver_maintenance);
     daemon_secrets::stop_sweeper(secret_sweeper).await;
@@ -1056,7 +1059,7 @@ fn spawn_resume_after_restart(
     app: std::sync::Arc<std::sync::Mutex<AppState>>,
     tasks_dir: std::path::PathBuf,
     reachable: Reachability,
-) {
+) -> tokio::task::JoinHandle<()> {
     const POLL: Duration = Duration::from_millis(250);
     const WAIT_FOR_RELAY: Duration = Duration::from_secs(60);
     tokio::spawn(async move {
@@ -1096,7 +1099,7 @@ fn spawn_resume_after_restart(
         {
             eprintln!("resume: startup task failed: {joined}");
         }
-    });
+    })
 }
 
 /// Stage cleanup is startup I/O and runs outside runtime workers.

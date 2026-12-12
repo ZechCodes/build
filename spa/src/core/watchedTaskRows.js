@@ -69,6 +69,7 @@ const NOT_A_CHECKOUT = Object.freeze({
 
 /** A task follows the running state of the agent it is assigned to. */
 export function taskAgentIsRunning(task, runningAgentIds, projectAgentId = null) {
+  if (task?.stalled) return false;
   const assignee = task?.assignee;
   const agentId = assignee?.kind === "project_agent" ? projectAgentId
     : assignee?.kind === "agent" ? assignee.agent_id : null;
@@ -86,12 +87,15 @@ function inboxTaskRoute(project, task, detail, workspaces) {
 
 const summaryFor = (task, reviewFacts) => taskReviewSummaryFor(task, reviewFacts.get(task.id));
 
+const ACTIVITY_WORDS = Object.freeze({ working: "Working", assigned: "Assigned", blocked: "Blocked" });
+const taskActivityWord = (task, group) => task.stalled ? "Stalled" : taskHasReadiness(task) ? ACTIVITY_WORDS[group] : "";
+
 function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf, reviewSupport, reviewFacts, parent) {
-  const group = taskIsHeld(task) ? taskActivityGroup(task, taskAgentIsRunning(task, runningAgentIds, projectAgentId)) : "backlog";
-  const activity = taskHasReadiness(task) ? { working: "Working", assigned: "Assigned", blocked: "Blocked" }[group] : "";
+  const working = taskAgentIsRunning(task, runningAgentIds, projectAgentId);
+  const group = taskIsHeld(task) ? taskActivityGroup(task, working) : "backlog";
+  const activity = taskActivityWord(task, group);
   const facts = [activity, taskWaitingText(task), ...reasons.map((reason) => reasonWord(reason, askedOnly))].filter(Boolean).join(" · ");
   const unreadCount = unreadOf(task, detail);
-  const working = taskAgentIsRunning(task, runningAgentIds, projectAgentId);
   return {
     ...NOT_A_CHECKOUT,
     key: entryKeyOf({ kind: TRACKER_TASK, task_id: task.id }),

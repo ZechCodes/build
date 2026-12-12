@@ -5,6 +5,7 @@ use crate::app::{
 use crate::harness::{AgentSession, AgentStatus};
 use crate::screen::{ScreenHandle, TERM_FLUSH_MS};
 use crate::thread::SessionInstance;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -159,6 +160,15 @@ impl StatusPump {
                 != snapshot.turn_open
             {
                 app.changes.note_entity(owner);
+                if snapshot.turn_open == Some(true)
+                    && !app.session_registry.stall_nudge_only(
+                        owner,
+                        &instance.agent_id,
+                        Some(snapshot),
+                    )
+                {
+                    app.nudge_stall_sweep();
+                }
             }
             if snapshot.context_reset_count > self.recorded_context_reset_count {
                 app.forget_agent_context(owner, &instance.agent_id);
@@ -571,6 +581,7 @@ pub(in crate::app) fn spawn_activity_pump(
         session: Arc::downgrade(&session),
         instance,
         frame_clock,
+        background_work: AtomicBool::new(false),
     });
     tokio::spawn(async move {
         if surfaces_changed.is_some() && !pump.step(ActivityPump::surfaces_moved).await {
@@ -616,6 +627,7 @@ struct ActivityPump {
     key: TabKey,
     session: std::sync::Weak<dyn AgentSession>,
     instance: SessionInstance,
+    background_work: AtomicBool,
 }
 
 /// The state and the session an [`ActivityPump`] writes for, while both last.
@@ -654,12 +666,26 @@ impl ActivityPump {
             return false;
         };
         let timer = self.frame_clock.frame("agent.activity_surfaces");
-        let state = timer.lock(&state);
+        let mut state = timer.lock(&state);
         if !still_pumping_instance(&state, &self.key, &session, &self.instance) {
             return false;
         }
+        self.observe_background_work(
+            &mut state,
+            super::stall_activity::session_has_background_work(session.as_ref()),
+        );
         state.note_entity_changed(&self.instance.entity_id);
         true
+    }
+
+    fn observe_background_work(&self, state: &mut AppState, running: bool) {
+        if self.background_work.swap(running, Ordering::Relaxed) != running {
+            state.record_agent_stall_activity_at(
+                &self.instance.entity_id,
+                &self.instance.agent_id,
+                &crate::store::now_rfc3339(),
+            );
+        }
     }
 
     fn consume_report(
@@ -781,6 +807,7 @@ impl ActivityPump {
         if let Some(snapshot) = final_status.as_ref() {
             s.record_agent_status_snapshot(&instance.entity_id, &instance.agent_id, snapshot);
         }
+        self.observe_background_work(&mut s, false);
         // The process is what a session IS, so this is where the conversation's
         // lineage closes — and where a turn the dead process was holding is
         // closed, so the row stops reading as working.

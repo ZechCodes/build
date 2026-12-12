@@ -61,6 +61,7 @@ fn open_read_connection(path: &Path) -> Result<Connection, StoreError> {
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     connection.pragma_update(None, "query_only", true)?;
     connection.busy_timeout(std::time::Duration::from_secs(5))?;
+    super::task_summaries::register_timestamp_parser(&connection)?;
     Ok(connection)
 }
 

@@ -104,6 +104,8 @@ mod task_observation;
 mod task_rename;
 pub(crate) mod task_secret_receipts;
 pub use task_secret_receipts::{TaskSecretAcceptance, TaskSecretMethod, TaskSecretRequest};
+mod task_stalls;
+pub(crate) use task_stalls::{TaskStallChange, TaskStallFact};
 mod task_summaries;
 mod tracker;
 pub(crate) use task_observation::{TrackerTaskObservation, TrackerTaskPublication};
@@ -117,6 +119,7 @@ mod terminal_attention;
 mod user_session;
 mod workspace_lifecycle;
 pub use workspace_lifecycle::IdleDigestsSent;
+pub(crate) use workspace_lifecycle::TaskStallReports;
 
 #[cfg(test)]
 pub use conversations::items_decoded;
@@ -150,6 +153,8 @@ pub enum StoreError {
     TaskSummaryInvalid(String),
     #[error("Task history cursor is no longer current; read its newest page again")]
     TaskTimelineCursorInvalid,
+    #[error("task stall read pool is busy")]
+    TaskStallReadBusy,
     #[error("invalid retention policy: {0}")]
     RetentionInvalid(String),
     #[error("mutation journal: {0}")]

@@ -823,8 +823,19 @@ impl Store {
     }
     /// Write one run and its agents, whether or not it belongs to a Task.
     pub fn save_run(&self, record: &PersistedRun) -> Result<(), StoreError> {
+        self.save_run_with_stall_reports(record, None)
+    }
+
+    pub(crate) fn save_run_with_stall_reports(
+        &self,
+        record: &PersistedRun,
+        stall_reports: Option<(&str, &super::TaskStallReports)>,
+    ) -> Result<(), StoreError> {
         let retired = self.in_transaction(|tx| {
             write_run(tx, record)?;
+            if let Some((project_key, reports)) = stall_reports {
+                super::workspace_lifecycle::put_task_stall_reports(tx, project_key, reports)?;
+            }
             Store::write_agents(tx, &record.id, &record.agents)
         })?;
         self.writer.publish_secret_changes(&retired);

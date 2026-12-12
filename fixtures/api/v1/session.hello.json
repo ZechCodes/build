@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.49.0",
+    "api_version": "3.50.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -130,6 +130,7 @@
       "project.set_compaction",
       "project.set_isolation",
       "project.set_remote",
+      "project.set_task_stall_thresholds",
       "project.sync_source",
       "project.update_source",
       "projects.addedSources",
@@ -245,6 +246,7 @@
       "tasks.reviewComments",
       "tasks.secretAttachments",
       "tasks.secretDetail",
+      "tasks.stalled",
       "tasks.subtasks",
       "tasks.timelinePaged",
       "tasks.unreadCounts",
@@ -468,6 +470,13 @@
     "since": "3.49.0",
     "capabilities": [
       "secrets.management"
+    ]
+  },
+  "task_stalls": {
+    "since": "3.50.0",
+    "capabilities": [
+      "tasks.stalled",
+      "project.set_task_stall_thresholds"
     ]
   }
 }

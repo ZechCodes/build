@@ -263,6 +263,11 @@ pub(in crate::store) fn save_activity_in_tx(
     write_tracker_task(tx, &saved)?;
     append_activity(tx, comments, events)?;
     append_activity(tx, &[], &additional)?;
+    let saved = if before.stalled.is_some() || saved.stalled.is_some() {
+        require_task(tx, &saved.id)?
+    } else {
+        saved
+    };
     Ok((saved, additional))
 }
 

@@ -1,12 +1,12 @@
 {
-  "sourceTask": 1338,
-  "sourceCommit": "35194a634b6bed222ef230ee39d6c11f5a03e851",
+  "sourceTask": 1460,
+  "sourceCommit": "934abf97d8f81bbdc4f9699c7e7118312bd48e1b",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "275984be96ea6f6dce01eeba632a10c386844e1a00781adbf98629717be18796",
+  "sha256": "7c2ce6ded266d65d121e80a812014deac594239823c2d5733244e7b4c9f9c022",
   "predecessor": {
-    "sourceTask": 1325,
-    "sourceCommit": "04d827bff0ec01ccdcc630ebf37043451069bf0c",
-    "sha256": "a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3"
+    "sourceTask": 1338,
+    "sourceCommit": "35194a634b6bed222ef230ee39d6c11f5a03e851",
+    "sha256": "275984be96ea6f6dce01eeba632a10c386844e1a00781adbf98629717be18796"
   },
-  "scope": "#1338 packages the 175-operation manifest with the optional settings inventory and edit resources."
+  "scope": "#1460 packages the 176-operation manifest with project task stall thresholds."
 }

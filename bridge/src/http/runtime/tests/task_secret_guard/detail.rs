@@ -138,7 +138,7 @@ pub(super) async fn assert_opening(response: Response) -> String {
     assert!(capabilities.contains(&json!("tasks.secretDetail")));
     assert!(capabilities.contains(&json!("tasks.secretAttachments")));
     let operations = opening["transport"]["operation_ids"].as_array().unwrap();
-    assert_eq!(operations.len(), 175);
+    assert_eq!(operations.len(), 176);
     assert!(operations.contains(&json!("tasks_secretDetail")));
     opening["session_id"].as_str().unwrap().to_owned()
 }

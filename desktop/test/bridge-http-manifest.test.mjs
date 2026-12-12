@@ -15,7 +15,7 @@ import { networkOptions } from "../src/bridge-http-network.mjs";
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 const expectedHash =
-  "275984be96ea6f6dce01eeba632a10c386844e1a00781adbf98629717be18796";
+  "7c2ce6ded266d65d121e80a812014deac594239823c2d5733244e7b4c9f9c022";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -31,20 +31,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 1325,
-    sourceCommit: "04d827bff0ec01ccdcc630ebf37043451069bf0c",
-    sha256: "a81cf7bfa3af58aec3eb104b090ac3d7b5d138b1156834fbf221131395b2c5e3",
+    sourceTask: 1338,
+    sourceCommit: "35194a634b6bed222ef230ee39d6c11f5a03e851",
+    sha256: "275984be96ea6f6dce01eeba632a10c386844e1a00781adbf98629717be18796",
   });
-  assert.equal(provenance.sourceTask, 1338);
-  assert.equal(provenance.sourceCommit, "35194a634b6bed222ef230ee39d6c11f5a03e851");
+  assert.equal(provenance.sourceTask, 1460);
+  assert.equal(provenance.sourceCommit, "934abf97d8f81bbdc4f9699c7e7118312bd48e1b");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 175 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 176 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 175);
+  assert.equal(m.operations.length, 176);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -99,11 +99,11 @@ test("all 175 generated operations preserve method, path, body, event and byte-l
 test("legacy and read-only task secret openings keep baseline operations mandatory", () => {
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
-  const optionalSecretOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit"];
-  const legacyIds = current.transport.operation_ids.filter((id) => !optionalSecretOperations.includes(id));
+  const optionalOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds"];
+  const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
   const legacyTransport = { ...current.transport, operation_ids: legacyIds };
-  const legacy = { ...current, operations: current.operations.filter((op) => !optionalSecretOperations.includes(op.operationId)) };
+  const legacy = { ...current, operations: current.operations.filter((op) => !optionalOperations.includes(op.operationId)) };
   assert.doesNotThrow(() => compatibleTransport(current, legacyTransport));
   assert.doesNotThrow(() => compatibleTransport(legacy, current.transport));
   assert.throws(() => compatibleTransport(current, {

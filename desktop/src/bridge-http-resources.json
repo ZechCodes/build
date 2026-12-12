@@ -101,6 +101,7 @@
       "project_set_compaction",
       "project_set_isolation",
       "project_set_remote",
+      "project_set_task_stall_thresholds",
       "project_sync_source",
       "project_update_source",
       "push_registerKey",
@@ -1830,6 +1831,26 @@
       "contract": {
         "source": "bridge/src/api/v1/board.rs",
         "params": "ProjectSetRemoteParams",
+        "result": "ProjectRow"
+      }
+    },
+    {
+      "method": "project.set_task_stall_thresholds",
+      "operationId": "project_set_task_stall_thresholds",
+      "verb": "PUT",
+      "path": "/v1/projects/{project_id}/task-stall-thresholds",
+      "pathParams": [
+        "project_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/board.rs",
+        "params": "ProjectSetTaskStallThresholdsParams",
         "result": "ProjectRow"
       }
     },

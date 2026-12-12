@@ -572,7 +572,8 @@ const sourceFingerprintParts = {
   "core/writeOperations.js": ["e3e3f2bc", "4e540a17", "ee398e17", "f718c9be", "a22c04d3", "5bf19cdb", "f1f336bd", "02a63748"],
   "push.js": ["db12600b", "f62bc315", "b24af0c7", "8d28b42d", "e7624b01", "0ac3ec3a", "d5efdc06", "9818f06a"],
   // #1065: browser teardown follows its containing overlay or page host; filesystem RPC edges are unchanged.
-  "sheets/browser.js": ["26b0a0d1", "9c17f7c3", "0d7f7b63", "f387fc4e", "2067502a", "c2f7b754", "e996da65", "07b55e58"],
+  // #1488: Opt-in Cancel markup for the wizard leaves filesystem methods and arguments unchanged.
+  "sheets/browser.js": ["095d4799", "73a6ee74", "b3020c9e", "b239373b", "35717705", "e8e2464e", "b4143d7e", "8469d9a4"],
   "sheets/newRepo.js": ["2aa62eb9", "1256b93f", "6d69e55c", "9aadf051", "0ca4505a", "35eb191a", "7c08d8f9", "f4a68f66"],
   // #997 projectSettings.js:232: the existing project.list loader delegates to owned device recovery.
   // #1065: positive ownership evidence gates both card rendering and editing.save.
@@ -607,7 +608,8 @@ const sourceFingerprintParts = {
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
   "views/projectLifecycle.js": ["44458d80", "2decfca4", "95792030", "1f9d2d19", "fc7fef11", "25412889", "13d5f61a", "8c63c949"],
   // #1316 shares the scoped source dispatch with the routed settings section.
-  "views/projectSettingsSources.js": ["8dac63f1", "842f750a", "da0c62f7", "4c0efbfe", "78e8bea5", "6f8d967c", "65ceb15c", "6607c0a3"],
+  // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.
+  "views/projectSettingsSources.js": ["2dc24ce8", "968d3f10", "066cd416", "341efb66", "7dcdc4a7", "30fe136d", "0bf67f00", "39a46061"],
   "views/projectTaskStallSettings.js": ["0e4ad1b2", "dcdf3519", "7112f728", "503ed1bb", "c3d374d2", "2ddbfa3b", "a6c12eef", "1779c377"],
   "views/projectView.js": ["dd100f23", "fcccfede", "5ccb57bc", "d7369871", "348926ba", "1d37dd95", "4e27874b", "9060c89f"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],

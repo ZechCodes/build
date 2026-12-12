@@ -89,7 +89,7 @@ $("#scrim").onclick = (e) => {
 // while a modal is open, and requestSheetDismiss double-guards with
 // isConfirmOpen(), so the modal always wins when both are on screen.
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") requestSheetDismiss();
+  if (e.key === "Escape" && !document.querySelector("dialog:modal")) requestSheetDismiss();
 });
 
 void restoreHttpConnections().catch(() => {}).then(() => {

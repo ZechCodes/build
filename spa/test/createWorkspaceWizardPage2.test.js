@@ -17,12 +17,75 @@ const query=s=>document.querySelector(s);
 const click=s=>query(s).click();
 const input=(s,value)=>{query(s).value=value;query(s).dispatchEvent(new Event('input'));};
 const open=async(options={})=>{screen=openCreateWorkspaceWizard(options);await screen.ready;};
+// jsdom has no top layer. Chromium covers native Escape and backdrop gestures.
+HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+HTMLDialogElement.prototype.close ??= function () {
+ this.open = false;
+ this.dispatchEvent(new Event('close'));
+};
 beforeEach(async()=>{
  globalThis.indexedDB=new IDBFactory();globalThis.IDBKeyRange=IDBKeyRange;await wipeUiRecords();await wipeCache();document.body.innerHTML='';vi.clearAllMocks();
  mocks.read.mockResolvedValue(snapshot());mocks.call.mockResolvedValue({path:'/code',parent:'/',entries:[{path:'/code/api',name:'api',is_git:true}]});
  mocks.progress.mockReturnValue({ready:Promise.resolve(),close:vi.fn()});mocks.submit.mockReturnValue({operationId:'one',ready:Promise.resolve(),completion:Promise.resolve(),get:async()=>({})});
 });
 afterEach(async()=>{await screen?.close();screen=null;});
+
+it('chooses a folder in a separate dialog and restores the wizard draft and focus', async () => {
+ await open({ newEnvironment: true, deviceId: 'd1' });
+ click('[data-folder-add="remote"]');
+ input('[data-folder-value]', 'https://github.com/org/api.git');
+ click('[data-folder-add="path"]');
+ const layer = query('dialog[open]');
+ expect(layer).not.toBeNull();
+ expect(layer.closest('.create-workspace-sheet')).toBeNull();
+ expect(layer.querySelector('h2').textContent).toBe('Choose folder');
+ await vi.waitFor(() => expect(layer.querySelector('.use')).not.toBeNull());
+ layer.querySelector('.use').click();
+
+ const choose = '[data-folder-choose="1"]';
+ expect(query('dialog[open]')).toBeNull();
+ expect(query('[data-folder-drafts] fieldset:nth-child(2)').textContent).toContain('/code/api');
+ expect(document.activeElement).toBe(query(choose));
+ input('#create-folder-label-1', 'App');
+ input('#create-folder-branch-1', 'release');
+ input('#create-environment-label', 'Development');
+ const draft = async () => {
+  await screen.flushDraft();
+  return (await readUiRecord(uiAddress({ deviceId: 'd1', view: 'create-workspace', kind: 'draft' }))).value;
+ };
+ const saved = await draft();
+
+ mocks.call.mockImplementation(async (_method, { path }) => ({
+  path, parent: path === '/code/api' ? '/code' : '/', entries: [],
+ }));
+ for (const dismiss of [
+  picker => [...picker.querySelectorAll('button')].find(button => button.textContent === 'Cancel').click(),
+  picker => picker.dispatchEvent(new Event('cancel', { cancelable: true })),
+ ]) {
+  click(choose);
+  const picker = query('dialog[open]');
+  await vi.waitFor(() => expect(picker.querySelector('.browse-path')?.textContent).toBe('/code/api'));
+  picker.querySelector('.browse-nav').click();
+  await vi.waitFor(() => expect(picker.querySelector('.browse-path')?.textContent).toBe('/code'));
+  expect(await draft()).toEqual(saved);
+  dismiss(picker);
+  expect(query('dialog[open]')).toBeNull();
+  expect(document.activeElement).toBe(query(choose));
+  expect(await draft()).toEqual(saved);
+ }
+
+ click(choose);
+ const picker = query('dialog[open]');
+ await vi.waitFor(() => expect(picker.querySelector('#choosecur')).not.toBeNull());
+ picker.querySelector('.browse-nav').click();
+ await vi.waitFor(() => expect(picker.querySelector('.browse-path')?.textContent).toBe('/code'));
+ picker.querySelector('#choosecur').click();
+ expect(query('dialog[open]')).toBeNull();
+ expect(document.activeElement).toBe(query(choose));
+ saved.environmentDraft.sources[1].path = '/code';
+ expect(await draft()).toEqual(saved);
+});
+
 it('browses with fs.list only, keeps Back drafts and submits once only on Create',async()=>{
  await open();click('[data-create-new-environment]');expect(query('h3').textContent).toBe('New environment');
  click('[data-folder-add="remote"]');input('[data-folder-value]','https://github.com/org/api.git');

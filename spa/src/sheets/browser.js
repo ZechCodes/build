@@ -36,6 +36,11 @@ function bindCancel(container, cancel) {
   if (button) button.onclick = cancel;
 }
 
+function browserCancelHtml(embedded, showCancel) {
+  if (embedded && !showCancel) return "";
+  return '<button class="btn" type="button" id="bcancel" style="margin-left:auto">Cancel</button>';
+}
+
 function createDirectoryHtml(enabled) {
   return enabled
     ? `<form id="bmkdirform" class="row browse-create"><label class="sr-only" for="bdirnew">New folder</label><input id="bdirnew" placeholder="New folder" ${fieldTraits("identifier", "go")}><button class="btn" id="bmkdir" type="submit">Create folder</button></form>`
@@ -81,7 +86,7 @@ export async function openBrowser(opts) {
   // Page-embedded browsers belong to their host, not the global overlay.
   const scrim = embedded ? container.closest("#scrim") : $("#scrim");
   const present = (bodyHtml) => embedded ? bodyHtml : settingsSheetHtml({ title: opts.title, bodyHtml });
-  const cancelHtml = embedded ? "" : '<button class="btn" id="bcancel" style="margin-left:auto">Cancel</button>';
+  const cancelHtml = browserCancelHtml(embedded, opts.showCancel);
   let request = 0;
   let readRequest = 0;
   let cacheWrites = 0;

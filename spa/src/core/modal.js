@@ -58,6 +58,7 @@ export function openModal({
     return closing;
   };
   const onKeydown = (event) => {
+    if (document.querySelector("dialog:modal")) return;
     if ([...openScrims].findLast((open) => open.isConnected) !== scrim) return;
     if (trap && event.key === "Tab") wrapTab(dialog, event);
     if (event.key !== "Escape") return;

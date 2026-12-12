@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
 
 const modules = {
@@ -67,10 +67,15 @@ async function mountEnvironment(page, basePath) {
   });
 }
 
+const wizardGeometry = page => page.locator("[data-create-scroll]").evaluate(scroller => {
+  const { x, y, width, height } = scroller.getBoundingClientRect();
+  return { x, y, width, height, scrollHeight: scroller.scrollHeight };
+});
+
 it.each([
   { label: "phone touch", width: 390, height: 844, hasTouch: true },
   { label: "desktop mouse", width: 1280, height: 800, hasTouch: false },
-])("keeps the environment folder picker through cache redraws with $label", async ({ width, height, hasTouch }) => {
+])("floats the environment folder picker through cache redraws with $label", async ({ width, height, hasTouch }) => {
   await layout.withPage(async ({ page, basePath }) => {
     await mountEnvironment(page, basePath);
     const press = locator => hasTouch ? locator.tap() : locator.click();
@@ -83,6 +88,8 @@ it.each([
     await page.evaluate(() => window.folderWizard.flushDraft());
 
     const chooseFolder = page.getByRole("button", { name: "Choose folder…" });
+    await chooseFolder.scrollIntoViewIfNeeded();
+    const beforeOpen = await wizardGeometry(page);
     await press(chooseFolder);
     const listPath = page.locator(".browse-path");
     await listPath.waitFor({ timeout: 5000 });
@@ -97,6 +104,35 @@ it.each([
     const useApp = page.locator('.browse-list button.use[data-path="/projects/app"]');
     await useApp.waitFor({ timeout: 5000 });
     const list = page.locator(".browse-list");
+    await captureLayout(page, `folder-picker-${width}.png`);
+    const picker = page.getByRole("dialog", { name: "Choose folder", exact: true });
+    expect(await picker.count()).toBe(1);
+    expect(await picker.evaluate(element => element.matches(":modal"))).toBe(true);
+    expect(await wizardGeometry(page)).toEqual(beforeOpen);
+    const bounds = await picker.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(12);
+    expect(width - bounds.x - bounds.width).toBeGreaterThanOrEqual(12);
+    if (hasTouch) expect(bounds.width).toBeGreaterThan(width - 48);
+    expect(bounds.y).toBeGreaterThanOrEqual(12);
+    expect(height - bounds.y - bounds.height).toBeGreaterThanOrEqual(12);
+    const toggle = await picker.locator(".browse-toggle").evaluate(label => {
+      const checkbox = label.querySelector("input");
+      const text = document.createRange();
+      text.selectNode(label.lastChild);
+      const box = checkbox.getBoundingClientRect();
+      const words = text.getBoundingClientRect();
+      return {
+        offset: box.left - label.getBoundingClientRect().left,
+        textLines: text.getClientRects().length,
+        gap: words.left - box.right,
+        centerDifference: Math.abs((box.top + box.bottom - words.top - words.bottom) / 2),
+      };
+    });
+    expect(toggle.offset).toBeLessThan(6);
+    expect(toggle.textLines).toBe(1);
+    expect(toggle.gap).toBeGreaterThanOrEqual(0);
+    expect(toggle.gap).toBeLessThan(16);
+    expect(toggle.centerDifference).toBeLessThan(3);
     const scrollBeforePush = await list.evaluate(element => {
       element.scrollTop = 200;
       return element.scrollTop;
@@ -125,15 +161,22 @@ it.each([
     expect(await page.getByRole("combobox", { name: "Isolation" }).inputValue()).toBe("worktree");
     expect(await page.getByRole("textbox", { name: "Git remote URL" }).inputValue()).toBe(remote);
 
-    await press(page.getByRole("button", { name: "Choose folder…" }));
-    await page.locator(".browse-loading").waitFor({ timeout: 5000 });
+    for (const dismiss of [
+      () => press(picker.getByRole("button", { name: "Cancel", exact: true })),
+      () => page.keyboard.press("Escape"),
+      () => hasTouch ? page.touchscreen.tap(4, 4) : page.mouse.click(4, 4),
+    ]) {
+      await press(chooseFolder);
+      await picker.locator(".browse-loading").waitFor({ timeout: 5000 });
+      await dismiss();
+      await picker.waitFor({ state: "detached", timeout: 5000 });
+      expect(await chooseFolder.evaluate(element => element === document.activeElement)).toBe(true);
+      expect(await page.locator("[data-folder-drafts] fieldset").first().textContent()).toContain("/projects/app");
+    }
+
     await press(page.getByRole("button", { name: "Back", exact: true }));
-    expect(await page.locator("[data-folder-browser]").count()).toBe(0);
     await press(page.getByRole("button", { name: "Edit new environment" }));
     expect(await page.locator("[data-folder-drafts] fieldset").first().textContent()).toContain("/projects/app");
-
-    await press(page.getByRole("button", { name: "Choose folder…" }));
-    await page.locator(".browse-loading").waitFor({ timeout: 5000 });
     await press(page.getByRole("button", { name: "Cancel", exact: true }));
     await page.locator("#create-scrim").waitFor({ state: "detached", timeout: 5000 });
   }, { width, height, hasTouch });

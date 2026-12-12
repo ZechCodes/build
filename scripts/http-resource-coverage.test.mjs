@@ -382,7 +382,10 @@ const sourceFingerprintParts = {
   "core/bridgeUpdates.js": ["7ab4b32a", "b965bb61", "7ab35b90", "8c80845d", "6416862f", "75d5876a", "6706dcc5", "79c06beb"],
   // #997 runtime-board cacheSync.js:754,783,1978: existing board.list also refreshes only runtime collections; durable scope/tip writers stay gated, no new method.
   // #1157: existing scoped thread and terminal reads catch up after coverage lands.
-  "core/cacheSync.js": ["7c1b0963", "d3b3b7c3", "21346dc1", "01aef9e5", "50a8f997", "a3803393", "964574a7", "719199b5"],
+  // #1485: the existing board.list refresh also checks cached running project
+  // workers via literal agent.list with include_project_workers. Both roster
+  // paths use entity_id or run_id. The new background read only updates runtime fields.
+  "core/cacheSync.js": ["c5ee35bc", "2af01c9e", "179e8d7e", "a9b50afa", "831fb67d", "17f1318d", "ea727cb6", "9526a56b"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["66de7f78", "fbbd155f", "c29e58b8", "da80c68a", "2069fabf", "03333d95", "69b155a6", "382df322"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.

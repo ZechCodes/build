@@ -398,7 +398,7 @@ impl AppState {
             crate::worktree::external_worktree_id(&Self::canonical_root(&worktree_path)),
         );
         self.defer_lifecycle_holding(row, move |state| {
-            let active = state
+            let mut active = state
                 .runs
                 .remove(&run_id)
                 .expect("the run was read out of the map above");
@@ -408,6 +408,9 @@ impl AppState {
             // removal waits it out rather than walking a directory a live child
             // is still writing into.
             let retirements = state.retire_agent_tabs(&active.worktree.path);
+            // The tabs are gone while the run is checked out, so their pumps
+            // cannot clear the roster that the lifecycle settlement will save.
+            active.agents.clear_working_clocks();
             let task = DiscardCheckout {
                 checkout: checkout(&active.worktree),
                 retirements,

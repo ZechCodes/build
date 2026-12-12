@@ -10,7 +10,7 @@
 //! `agent.start` button queues — so the relaunch is the spawn path that already
 //! works, resume session id and all, rather than a second one to keep in step.
 
-use crate::app::{AppState, DeliveryRunner, PendingAgentTurn, TurnText};
+use crate::app::{AppState, DeliveryRunner, PendingAgentTurn, TabKey, TurnText};
 use crate::resume::{
     clear_opt_out_file, restart_notice, resume_is_wanted, LiveRoster, ResumeRoster, ResumingAgent,
 };
@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 /// What a resume is timed under. It is not a relay method and not a tool call,
 /// so it gets a name of its own rather than borrowing one.
 const RESUME_METHOD: &str = "bridge.resume";
+pub(super) const RESUME_PHASE: &str = "resume";
 
 impl AppState {
     /// Keep `live` told who is working from here on, starting with who is
@@ -83,23 +84,21 @@ impl AppState {
         clear_opt_out_file(dir);
         let clock = Arc::clone(&state.lock().unwrap().frame_clock);
         let timer = clock.frame(RESUME_METHOD);
-        if let Err(error) = timer.lock(state).replay_provider_recovery_episodes() {
-            eprintln!("resume: provider failure notices remain pending: {error}");
-        }
-        let Some(mut roster) = ResumeRoster::take(dir) else {
-            DeliveryRunner::drain(state, &timer);
-            return Vec::new();
-        };
+        let mut roster = ResumeRoster::take(dir).unwrap_or_default();
         if !wanted {
             eprintln!(
-                "resume: opted out of this roll; {} agent(s) left as they are",
+                "resume: opted out of this roll; {} agent(s) skipped",
                 roster.agents.len()
             );
-            DeliveryRunner::drain(state, &timer);
-            return Vec::new();
+            roster.agents.clear();
         }
         Self::drop_agents_whose_workspace_is_gone(state, &mut roster);
-        let resumed = timer.lock(state).resume_recorded_agents(&roster, version);
+        let resumed = {
+            let mut app = timer.lock(state);
+            let resumed = app.resume_recorded_agents(&roster, version);
+            app.reconcile_working_clocks();
+            resumed
+        };
         DeliveryRunner::drain(state, &timer);
         if !resumed.is_empty() {
             eprintln!(
@@ -109,6 +108,41 @@ impl AppState {
             );
         }
         resumed
+    }
+
+    /// Only a registered session or a turn accepted for restart can carry a
+    /// working interval forward. Reconcile even when there was no roster.
+    fn reconcile_working_clocks(&mut self) {
+        let mut orphaned = Vec::new();
+        for (owner, roster) in self.resumable_rosters() {
+            let root = self.entity_agent_snapshot_root(owner);
+            orphaned.extend(
+                roster
+                    .iter()
+                    .filter(|agent| {
+                        agent.working_since.is_some()
+                            && !self.agent_clock_has_session(owner, &agent.id, root.as_deref())
+                    })
+                    .map(|agent| (owner.clone(), agent.id.clone())),
+            );
+        }
+        for (owner, agent) in orphaned {
+            self.retire_orphaned_agent_clock(&owner, &agent);
+        }
+    }
+
+    pub(in crate::app) fn agent_clock_has_session(
+        &self,
+        owner: &str,
+        agent: &str,
+        root: Option<&Path>,
+    ) -> bool {
+        root.is_some_and(|root| {
+            let key = TabKey::agent(root, agent);
+            self.session_registry
+                .has_live_agent_session(&key, owner, agent)
+                || self.delivery_queue.agent_is_resuming(&key)
+        })
     }
 
     /// Never resume an agent into a checkout that is not there: a workspace
@@ -271,7 +305,7 @@ impl AppState {
             // died, so it gets the cold form — the protocol and the catch-up
             // packet — exactly as a hand-started agent does.
             say: Some(say),
-            phase: "resume",
+            phase: RESUME_PHASE,
             wants_catch_up: true,
             survives_refusal: false,
         });

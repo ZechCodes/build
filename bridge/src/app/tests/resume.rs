@@ -415,6 +415,7 @@ fn the_per_roll_opt_out_is_honoured_at_both_ends() {
             app.delivery_queue.queued_is_empty(),
             "and nothing was queued"
         );
+        assert!(!app.entity_agents_working(&run_id));
         assert_eq!(
             build_said(&mut app, &run_id, &agent_id),
             None,
@@ -584,11 +585,27 @@ fn an_agent_whose_workspace_is_gone_is_not_brought_back() {
     assert!(resumed.is_empty(), "{resumed:?}");
     let mut app = shared.lock().unwrap();
     assert!(app.delivery_queue.queued_is_empty(), "nothing was queued");
+    assert!(!app.entity_agents_working(&run_id));
     assert_eq!(build_said(&mut app, &run_id, &agent_id), None);
     assert!(
         !ResumeRoster::path(&state_root).exists(),
         "and the roster is consumed all the same"
     );
+}
+
+#[test]
+fn a_queued_resume_that_can_no_longer_open_clears_the_working_clock() {
+    let mut fixture = standing();
+    let (state, root, owner, agent) = fixture.parts();
+    state.start_agent_working(&owner, &agent, "2026-09-20T03:00:00Z");
+    let roster = state.resume_roster("previous");
+    assert_eq!(state.resume_recorded_agents(&roster, "current"), [agent]);
+    state.runs.get_mut(&owner).unwrap().worktree.path = root.join("moved");
+    let (shared, _, _, _, _kept) = fixture.shared();
+
+    deliver_pending_agent_turns(&shared);
+
+    assert!(!shared.lock().unwrap().entity_agents_working(&owner));
 }
 
 /// What reaches disk is addresses. A conversation carrying a secret — as the

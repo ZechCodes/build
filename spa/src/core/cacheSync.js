@@ -53,7 +53,7 @@ import { projectTerminalRpc } from "./projectTerminalRpc.js";
 import { projectTerminalScopes, writeProjectTerminalRoster } from "./projectTerminalCache.js";
 import { directoryCacheId } from "./directoryScope.js";
 import { projectRosterRows } from "./projectRosterFeed.js";
-import { projectsWithAgentRosters, syncProjectAgents } from "./projectAgentsCache.js";
+import { projectAgentsAddress, projectsWithAgentRosters, syncProjectAgents, validProjectRoster } from "./projectAgentsCache.js";
 import { trailingRead } from "./trailingRead.js";
 import { combinePushItems, createPushQueue } from "./pushQueue.js";
 import { subscribeThreadReaders, subscribeSyncReads, visibleSyncThread, visibleSyncReads } from "./syncVisibleScopes.js";
@@ -803,6 +803,7 @@ async function readRuntimeBoard(context, priority, fence) {
   await writeUsageLimits(context.deviceId, board.usage_limits);
   await enrichDeviceRuntimeBoard(context.deviceId, { pending: [], external_worktrees: [], plans: [], runs: [], ...board },
     () => context.active() && deviceScopedSyncOwns(context.deviceId), { fence });
+  await refreshProjectAgents(context, null);
 }
 
 // No environment journal projection exists yet. Both sync paths share this
@@ -821,14 +822,34 @@ async function landOwnershipList(context, kind, rows, before, fence) {
   await writeSessionList(reading, kind, incoming, before);
 }
 
+/** A scoped project row only observes its pin. Confirm previously running
+ * workers through the whole roster while the journal owns membership. */
+async function refreshScopedWorkingProjectRoster(context, entityId) {
+  const address = projectAgentsAddress(context.deviceId, entityId);
+  const held = await heldValue(context, entityId, address.kind);
+  if (!held?.agents?.some((agent) => agent.id !== held.pinned_agent_id && agent.working === true)) return;
+  const active = () => context.active() && deviceScopedSyncOwns(context.deviceId);
+  if (!active()) return;
+  const fence = pushFence();
+  const roster = await ask(context, "agent.list", { entity_id: entityId, include_project_workers: true },
+    "background", address);
+  if (!validProjectRoster(roster, entityId)) return;
+  await enrichDeviceRuntimeState(context.deviceId, entityId, roster, active, { fence, complete: true });
+}
+
 /** Complete rosters have their own cache; board summaries remain pinned-only. */
 async function refreshProjectAgents(context, projects, entityId = null, afterWrite = async () => {}) {
   const capabilities = bridgeCapabilities(context.deviceId);
-  if (!capabilities.agents?.projectWorkers || deviceScopedSyncOwns(context.deviceId)) return;
+  if (!capabilities.agents?.projectWorkers) return;
+  const owners = projects || await heldValue(context, "", "projects") || [];
+  const targeted = owners.filter((project) => !entityId || (project.entity_id || project.run_id) === entityId);
+  if (deviceScopedSyncOwns(context.deviceId)) {
+    await Promise.all(targeted.map((project) => refreshScopedWorkingProjectRoster(context, project.entity_id || project.run_id)));
+    return;
+  }
   const owner = context;
   context = { ...owner, active: () => owner.active() && !deviceScopedSyncOwns(owner.deviceId) };
-  const owners = projects || await heldValue(context, "", "projects") || [];
-  await Promise.all(owners.filter((project) => !entityId || (project.entity_id || project.run_id) === entityId)
+  await Promise.all(targeted
     .map((project) => syncProjectAgents({ deviceId: context.deviceId, background: true,
       entityId: project.entity_id || project.run_id, capabilities: () => bridgeCapabilities(context.deviceId),
       call: (method, params) => callWhileActive(context, method, params, requestPriorityFields("background"),
@@ -2011,7 +2032,8 @@ async function applyItem(context, item) {
 
 async function applyDeviceState(context, entityId, state, metadataContext) {
   if (!deviceScopedSyncOwns(context.deviceId)) return applyState(context, entityId, state, metadataContext);
-  await enrichDeviceRuntimeState(context.deviceId, entityId, state, () => context.active() && deviceScopedSyncOwns(context.deviceId));
+  await enrichDeviceRuntimeState(context.deviceId, entityId, state, () => context.active() && deviceScopedSyncOwns(context.deviceId),
+    { pushed: true, complete: state.kind && state.kind !== "project" });
   const held = await heldValue(context, entityId, "row");
   if (context.active() && deviceScopedSyncOwns(context.deviceId)) await writeSurfaces(context, entityId, held?.agents);
 }

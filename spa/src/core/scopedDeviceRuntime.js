@@ -14,39 +14,53 @@ const pick = (held, incoming, fields) => ({ ...held,
 const sameGeneration = (left, right) => left.thread_id === right.thread_id
   && String(left.thread_generation_revision ?? "") === String(right.thread_generation_revision ?? "");
 
-function runtimeAgents(held, incoming) {
-  const byId = new Map((incoming || []).map((agent) => [agent.id, agent]));
-  return held.map((agent) => {
-    const next = byId.get(agent.id);
-    if (!next || !sameGeneration(agent, next)) return agent;
-    const runtime = pick(agent, next, agentFields);
-    // A complete working observation from an older bridge uses the legacy color.
-    if (Object.hasOwn(next, "working") && !Object.hasOwn(next, "turn_open")) delete runtime.turn_open;
-    return runtime;
-  });
+const inactive = { working: false, working_time: null, turn_open: false };
+
+function runtimeAgent(held, incoming, complete) {
+  if (!incoming) {
+    return complete && (held.working || held.state === "live") ? { ...held, ...inactive, state: "idle" } : held;
+  }
+  if (!sameGeneration(held, incoming)) return held;
+  const runtime = pick(held, incoming, agentFields);
+  if (incoming.state && incoming.state !== "live") return { ...runtime, ...inactive };
+  // A complete working observation from an older bridge uses the legacy color.
+  if (Object.hasOwn(incoming, "working") && !Object.hasOwn(incoming, "turn_open")) delete runtime.turn_open;
+  return runtime;
 }
 
-function runtimeRow(held, incoming) {
+function runtimeAgents(held, incoming, complete) {
+  const byId = new Map(incoming.map((agent) => [agent.id, agent]));
+  return held.map((agent) => runtimeAgent(agent, byId.get(agent.id), complete));
+}
+
+function runtimeRow(held, incoming, complete = false) {
   if (!held) return null;
   const next = pick(held, incoming, rowFields);
-  if (Array.isArray(held.agents)) next.agents = runtimeAgents(held.agents, incoming.agents);
-  return changed(held, next);
-}
-
-function runtimeFeed(held, entityId, incoming) {
-  if (!held) return null;
-  const next = { ...held };
-  for (const field of FEED_COLLECTIONS) {
-    if (Array.isArray(held[field])) next[field] = held[field].map((row) =>
-      entityIdOf(row) === entityId ? runtimeRow(row, incoming) || row : row);
+  if (Array.isArray(held.agents) && Array.isArray(incoming.agents)) {
+    next.agents = runtimeAgents(held.agents, incoming.agents, complete);
   }
   return changed(held, next);
 }
 
-export function enrichDeviceRuntimeState(deviceId, entityId, incoming, active) {
-  return mergeCachedRecordsTogether([address(deviceId, "row", entityId), address(deviceId, "feed"),
-    address(deviceId, "project-agents", entityId)], ([row, feed, roster]) => active()
-    ? [runtimeRow(row?.value, incoming), runtimeFeed(feed?.value, entityId, incoming), runtimeRow(roster?.value, incoming)] : null);
+function runtimeFeed(held, entityId, incoming, complete) {
+  if (!held) return null;
+  const next = { ...held };
+  for (const field of FEED_COLLECTIONS) {
+    if (Array.isArray(held[field])) next[field] = held[field].map((row) =>
+      entityIdOf(row) === entityId ? runtimeRow(row, incoming, complete) || row : row);
+  }
+  return changed(held, next);
+}
+
+export function enrichDeviceRuntimeState(deviceId, entityId, incoming, active, { pushed = false, fence, complete = false } = {}) {
+  const rowAddress = address(deviceId, "row", entityId);
+  return mergeCachedRecordsTogether([rowAddress, address(deviceId, "feed"),
+    address(deviceId, "project-agents", entityId)], ([row, feed, roster]) => {
+    if (!active() || fence !== undefined && pushedSince(rowAddress, fence)) return null;
+    if (pushed) notePush(rowAddress);
+    return [runtimeRow(row?.value, incoming, complete), runtimeFeed(feed?.value, entityId, incoming, complete),
+      runtimeRow(roster?.value, incoming, complete)];
+  });
 }
 
 function runtimeWorkspace(held, incoming) {
@@ -68,6 +82,36 @@ function runtimeWorkspaces(held, incoming) {
 const runtimeBoardCollections = { pending: "pending", external_worktrees: "externalWorktrees", plans: "plans", runs: "runs" };
 export const hasDeviceRuntimeCollections = (incoming) => Object.keys(runtimeBoardCollections).some((field) => Array.isArray(incoming[field]));
 
+function boardAgentObservations(deviceId, items) {
+  const byOwner = new Map();
+  for (const row of Array.isArray(items) ? items : []) {
+    const owner = entityIdOf(row);
+    if (owner && Array.isArray(row.agents)) byOwner.set(owner, row);
+  }
+  return [...byOwner].map(([owner, row]) => ({
+    row, owner, rowAddress: address(deviceId, "row", owner), rosterAddress: address(deviceId, "project-agents", owner),
+  }));
+}
+
+function runtimeBoardItems(feed, observed) {
+  if (!Array.isArray(feed?.items) || !observed.size) return feed;
+  return { ...feed, items: feed.items.map((held) => {
+    const next = observed.get(entityIdOf(held));
+    return next ? runtimeRow(held, next, next.kind !== "project") || held : held;
+  }) };
+}
+
+function boardRuntimeWrites(held, observations, fence) {
+  const observed = new Map();
+  const writes = observations.flatMap(({ row, owner, rowAddress }, index) => {
+    if (fence !== undefined && pushedSince(rowAddress, fence)) return [null, null];
+    observed.set(owner, row);
+    return [runtimeRow(held[index * 2]?.value, row, row.kind !== "project"),
+      runtimeRow(held[index * 2 + 1]?.value, row)];
+  });
+  return { observed, writes };
+}
+
 // Run bodies still supply review goal/state/base facts. Their conversation
 // digests must never compete with device-owned rosters, read marks or sessions.
 const runConversationFields = new Set(["agents", "pinned_agent_id", "owned_conversation", "thread", "thread_id",
@@ -85,9 +129,10 @@ function boardWorkspaceObservations(incoming) {
   return [...rows.values()];
 }
 
-function runtimeBoardFeed(held, incoming, deviceId, workspaces) {
-  const next = { ...held };
-  let observed = false;
+function runtimeBoardFeed(held, incoming, deviceId, workspaces, agentRows) {
+  const feed = runtimeBoardItems(held, agentRows);
+  const next = { ...feed };
+  let observed = feed !== held;
   for (const [wire, field] of Object.entries(runtimeBoardCollections)) {
     if (!Array.isArray(incoming[wire])) continue;
     next[field] = incoming[wire].map((row) => stampRow(field === "runs" ? runtimeRunBody(row) : row, deviceId));
@@ -104,13 +149,15 @@ function runtimeBoardFeed(held, incoming, deviceId, workspaces) {
  * are partial pushes; only a present array (including []) replaces its field. */
 export function enrichDeviceRuntimeBoard(deviceId, incoming, active, { fence, pushed = false } = {}) {
   const feedAddress = address(deviceId, "feed");
-  return mergeCachedRecordsTogether([address(deviceId, "workspaces"), feedAddress], ([workspaces, feed]) => {
+  const observations = boardAgentObservations(deviceId, pushed ? [] : incoming.items);
+  const agentAddresses = observations.flatMap(({ rowAddress, rosterAddress }) => [rowAddress, rosterAddress]);
+  return mergeCachedRecordsTogether([address(deviceId, "workspaces"), feedAddress, ...agentAddresses], ([workspaces, feed, ...agents]) => {
     if (!active() || fence !== undefined && pushedSince(feedAddress, fence)) return null;
     const rows = workspaces?.value, view = feed?.value;
-    const observations = boardWorkspaceObservations(incoming);
-    const nextFeed = runtimeBoardFeed(view, incoming, deviceId, observations);
+    const work = boardWorkspaceObservations(incoming);
+    const { observed, writes } = boardRuntimeWrites(agents, observations, fence);
+    const nextFeed = runtimeBoardFeed(view, incoming, deviceId, work, observed);
     if (nextFeed && pushed) notePush(feedAddress);
-    return [Array.isArray(rows) && observations.length ? changed(rows, runtimeWorkspaces(rows, observations)) : null,
-      nextFeed];
+    return [Array.isArray(rows) && work.length ? changed(rows, runtimeWorkspaces(rows, work)) : null, nextFeed, ...writes];
   });
 }

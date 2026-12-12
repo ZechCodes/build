@@ -948,7 +948,7 @@ impl AppState {
         &mut self,
         entity_id: &str,
         agent_id: &str,
-        action: BridgeAction,
+        mut action: BridgeAction,
     ) -> Result<Value, String> {
         // The surface a session is on is a property of the SESSION — its
         // agent's persisted purpose says which one, never its id's prefix or
@@ -1023,8 +1023,11 @@ impl AppState {
         } else {
             Vec::new()
         };
-        let posted_still_working = match &action {
-            BridgeAction::PostThreadMessage { still_working, .. } => Some(*still_working),
+        let posted_still_working = match &mut action {
+            BridgeAction::PostThreadMessage { still_working, .. } => {
+                *still_working = *still_working && self.can_report_working(entity_id, agent_id);
+                Some(*still_working)
+            }
             _ => None,
         };
         // Where an agent speaks — its own conversation, or its Task's when it
@@ -1043,6 +1046,17 @@ impl AppState {
             self.observe_conversation_working(entity_id, &now);
         }
         result
+    }
+
+    /// A report buffered before EOF may still reach the thread. Only a
+    /// registered session or its in-progress launch can claim ongoing work.
+    fn can_report_working(&self, owner: &str, agent: &str) -> bool {
+        self.entity_agent_snapshot_root(owner).is_some_and(|root| {
+            let key = crate::app::TabKey::agent(&root, agent);
+            self.session_registry
+                .has_live_agent_session(&key, owner, agent)
+                || self.session_registry.claim_is_held(&key)
+        })
     }
 
     /// One agent's `done`, drained — the synchronous twin of

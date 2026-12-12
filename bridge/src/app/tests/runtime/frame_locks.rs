@@ -718,6 +718,7 @@ pub(in crate::app::tests) fn gated_agent_role(agent_id: &str) -> TabRole {
 /// when to release: the write to its pty, and its own death.
 pub(in crate::app::tests) struct GatedHarness {
     output: broadcast::Sender<Vec<u8>>,
+    on_turn: Option<OffLockGate>,
     on_write: Option<OffLockGate>,
     on_resize: Option<OffLockGate>,
     on_end: Option<OffLockGate>,
@@ -730,12 +731,18 @@ impl GatedHarness {
         let (output, _) = broadcast::channel(4);
         GatedHarness {
             output,
+            on_turn: None,
             on_write: None,
             on_resize: None,
             on_end: None,
             on_self_report: None,
             named: None,
         }
+    }
+
+    pub(in crate::app::tests) fn accepting_turn_through(mut self, gate: OffLockGate) -> Self {
+        self.on_turn = Some(gate);
+        self
     }
 
     /// A harness that has stopped draining its pty.
@@ -778,6 +785,9 @@ impl GatedHarness {
 
 impl AgentSession for GatedHarness {
     fn send_turn(&self, _turn: &Turn) -> Result<(), HarnessError> {
+        if let Some(gate) = &self.on_turn {
+            gate.arrive();
+        }
         Ok(())
     }
     fn status(&self) -> AgentStatus {

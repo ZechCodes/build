@@ -574,6 +574,21 @@ impl SessionRegistry {
         self.tabs.get(key).is_some_and(Tab::session_is_live)
     }
 
+    pub(in crate::app) fn has_live_agent_session(
+        &self,
+        key: &TabKey,
+        owner: &str,
+        agent: &str,
+    ) -> bool {
+        self.tabs
+            .get(key)
+            .is_some_and(|tab| tab.role.agent() == Some((owner, agent)) && tab.session_is_live())
+    }
+
+    pub(in crate::app) fn agent_stream_is_open(&self, key: &TabKey) -> bool {
+        self.tabs.get(key).is_some_and(|tab| tab.live)
+    }
+
     pub(in crate::app) fn agent_working_roots(&self) -> Vec<(std::path::PathBuf, bool)> {
         self.tabs
             .iter()
@@ -1127,7 +1142,8 @@ impl SessionRegistry {
         let Some(tab) = self.tabs.get_mut(key) else {
             return false;
         };
-        if !Arc::ptr_eq(&tab.session, session)
+        if !tab.session_is_live()
+            || !Arc::ptr_eq(&tab.session, session)
             || tab.session_instance.as_ref() != Some(instance)
             || tab.role.agent() != Some((instance.entity_id.as_str(), instance.agent_id.as_str()))
         {

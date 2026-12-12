@@ -777,6 +777,20 @@ impl AppState {
         self.record_agent_turn_boundary(owner, agent_id, working_since, None, None, maintenance);
     }
 
+    /// Retiring an orphaned clock records no new agent activity.
+    pub(in crate::app) fn retire_orphaned_agent_clock(&mut self, owner: &str, agent_id: &str) {
+        if !self
+            .entity_agents(owner)
+            .ok()
+            .and_then(|agents| agents.by_id(agent_id))
+            .is_some_and(|agent| agent.working_since.is_some())
+        {
+            return;
+        }
+        self.record_agent_turn_boundary(owner, agent_id, None, None, None, true);
+        self.observe_conversation_working(owner, &now_rfc3339());
+    }
+
     fn record_agent_turn_boundary(
         &mut self,
         owner: &str,
@@ -927,7 +941,7 @@ impl AppState {
         agent_id: &str,
         snapshot: &crate::harness::SessionStatusSnapshot,
     ) {
-        if self.update_agent_status_snapshot(owner, agent_id, snapshot) {
+        if self.update_agent_status_snapshot(owner, agent_id, snapshot, None) {
             self.persist_attention_for_owner(owner);
             self.changes.note_entity(owner);
         }
@@ -941,8 +955,9 @@ impl AppState {
         owner: &str,
         agent_id: &str,
         snapshot: &crate::harness::SessionStatusSnapshot,
+        carried_clock: Option<String>,
     ) -> bool {
-        if !self.update_agent_status_snapshot(owner, agent_id, snapshot) {
+        if !self.update_agent_status_snapshot(owner, agent_id, snapshot, carried_clock) {
             return false;
         }
         let refresh_metadata = self.persist_status_attention_before_final_publication(owner);
@@ -958,13 +973,16 @@ impl AppState {
         owner: &str,
         agent_id: &str,
         snapshot: &crate::harness::SessionStatusSnapshot,
+        carried_clock: Option<String>,
     ) -> bool {
-        let working_since = matches!(snapshot.status, AgentStatus::Working).then(|| {
-            snapshot
-                .working_since
-                .as_ref()
-                .unwrap_or(&snapshot.changed_at)
-                .clone()
+        let working_since = carried_clock.or_else(|| {
+            matches!(snapshot.status, AgentStatus::Working).then(|| {
+                snapshot
+                    .working_since
+                    .as_ref()
+                    .unwrap_or(&snapshot.changed_at)
+                    .clone()
+            })
         });
         let maintenance = self
             .session_registry
@@ -1154,6 +1172,7 @@ impl AppState {
     }
 
     fn record_agent_start_error(&mut self, turn: &PendingAgentTurn, reason: String) {
+        self.retire_undelivered_clock(turn);
         // Both facts land in the one mutation. The entity's `last_error` is
         // the surface's line about the work; the agent's `start_error` is its
         // own word about the session it was asked to open, which is what the
@@ -1191,12 +1210,29 @@ impl AppState {
     /// `last_error` is left alone — but the client laid a "starting" state
     /// over the agent it addressed, and only the agent's own word takes it off.
     pub(in crate::app) fn record_agent_start_declined(&mut self, turn: &PendingAgentTurn) {
+        self.retire_undelivered_clock(turn);
         self.edit_agent_record(
             "record_agent_start_declined",
             &turn.owner,
             &turn.agent_id,
             |agent| agent.start_error = Some(AGENT_START_DECLINED_SESSION_OVER.to_string()),
         );
+    }
+
+    /// The current delivery's ticket still exists at settlement. Only a live
+    /// session, a new launch claim, or a separate queued resume can carry work.
+    fn retire_undelivered_clock(&mut self, turn: &PendingAgentTurn) {
+        let root = self.entity_agent_snapshot_root(&turn.owner);
+        let backed = root.is_some_and(|root| {
+            let key = TabKey::agent(&root, &turn.agent_id);
+            self.session_registry
+                .has_live_agent_session(&key, &turn.owner, &turn.agent_id)
+                || self.session_registry.claim_is_held(&key)
+                || self.delivery_queue.agent_has_queued_resume(&key)
+        });
+        if !backed {
+            self.retire_orphaned_agent_clock(&turn.owner, &turn.agent_id);
+        }
     }
 
     /// Is this entity's agent merely on its way — a turn still queued, or one

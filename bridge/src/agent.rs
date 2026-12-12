@@ -637,6 +637,12 @@ impl AgentRoster {
         self.agents.iter_mut()
     }
 
+    pub(crate) fn clear_working_clocks(&mut self) {
+        for agent in self.iter_mut() {
+            agent.working_since = None;
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.agents.len()
     }

@@ -12,6 +12,84 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const LAST_WORKED: &str = "2026-01-01T12:00:00Z";
 
 #[test]
+fn startup_retires_a_persisted_clock_with_no_resume_roster() {
+    let mut standing = standing_on(boot);
+    let (state, root, owner, agent) = standing.parts();
+    state.start_agent_working(&owner, &agent, LAST_WORKED);
+    let Standing {
+        state, _home, _tmp, ..
+    } = standing;
+    drop(state);
+
+    let app = boot(&root).shared();
+    assert!(app.lock().unwrap().entity_agents_working(&owner));
+    let changes = app.lock().unwrap().changes();
+    let (browser, mut pushes, key) = SessionSender::observable("startup-clock");
+    changes.subscribe(
+        &browser,
+        crate::changes::SubscriptionSpec {
+            id: "startup-clock".into(),
+            scope: crate::changes::Scope::All,
+            kinds: [crate::changes::Kind::State].into_iter().collect(),
+            mode: Default::default(),
+            priority: Default::default(),
+        },
+    );
+    assert!(AppState::resume_after_restart(&app, &root, "current").is_empty());
+    changes.flush();
+    let items: Vec<_> = std::iter::from_fn(|| pushes.try_recv().ok())
+        .flat_map(|push| {
+            SessionSender::decrypt_push(&key, &push)["items"]
+                .as_array()
+                .unwrap()
+                .clone()
+        })
+        .collect();
+    let digest = items
+        .iter()
+        .filter(|item| item["entity_id"] == owner)
+        .find_map(|item| {
+            item["state"]["agents"]
+                .as_array()?
+                .iter()
+                .find(|row| row["id"] == agent)
+        })
+        .expect("the startup reconciliation publishes the stopped agent");
+    assert_eq!(digest["working"], false);
+    assert_eq!(digest["working_time"], Value::Null);
+    let app = app.lock().unwrap();
+    assert!(!app.entity_agents_working(&owner));
+    let saved = app.store.as_ref().unwrap().load_all_runs().unwrap();
+    let worker = saved
+        .iter()
+        .find(|run| run.id == owner)
+        .unwrap()
+        .agents
+        .iter()
+        .find(|worker| worker.id == agent)
+        .unwrap();
+    assert!(worker.working_since.is_none());
+    assert_eq!(worker.last_turn_activity_ms, message_millis(LAST_WORKED));
+}
+
+#[test]
+fn board_clock_ignores_an_orphan_while_a_younger_turn_is_resuming() {
+    let mut fixture = standing();
+    let (app, _, owner, agent) = fixture.parts();
+    app.start_agent_working(&owner, &agent, "2026-01-01T01:00:00Z");
+    let roster = app.resume_roster("previous");
+    let added = app.handle(req("agent.add", json!({ "entity_id": owner })));
+    let orphan = added["result"]["agent"]["id"].as_str().unwrap();
+    app.start_agent_working(&owner, orphan, "2026-01-01T00:00:00Z");
+    assert_eq!(app.resume_recorded_agents(&roster, "current"), [agent]);
+
+    assert_eq!(
+        app.working_since_for(&owner, None).as_deref(),
+        Some("2026-01-01T01:00:00Z")
+    );
+}
+
+#[test]
 fn stall_activity_survives_reopening_a_live_idle_agents_session() {
     assert_maintenance_restart(false, false);
 }
@@ -48,7 +126,17 @@ fn stall_activity_counts_a_resumed_worker_that_is_still_working() {
     let shared = app.shared();
     assert_eq!(
         AppState::resume_after_restart(&shared, &root, "current"),
-        [agent]
+        std::slice::from_ref(&agent)
+    );
+    assert_eq!(
+        shared
+            .lock()
+            .unwrap()
+            .resolve_agent(&owner, Some(&agent))
+            .unwrap()
+            .working_since
+            .as_deref(),
+        Some(LAST_WORKED)
     );
     assert!(
         shared

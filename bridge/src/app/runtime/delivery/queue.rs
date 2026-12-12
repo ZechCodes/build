@@ -7,6 +7,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use super::types::PendingAgentTurn;
+use crate::app::runtime::resume::RESUME_PHASE;
 use crate::app::TabKey;
 use crate::operation::OperationReceipt;
 use crate::templates::{without_trailing_user_ask_note, USER_ASK_NOTE};
@@ -30,6 +31,7 @@ pub(in crate::app) struct DeliveryQueue {
     /// not yet acquired its process-spawn claim.
     executions_in_flight: HashMap<TabKey, DeliveryCompletion>,
     regular_wakes_in_flight: HashMap<TabKey, usize>,
+    resumes_in_flight: HashMap<TabKey, usize>,
 }
 
 /// A snapshot of an agent's accepted executions. Reset waits for their final
@@ -84,6 +86,7 @@ pub(in crate::app) struct DeliveryTicket {
     told_agent: Option<TabKey>,
     execution: TabKey,
     wakes_for_work: bool,
+    resuming: bool,
 }
 
 impl DeliveryQueue {
@@ -195,6 +198,7 @@ impl DeliveryQueue {
             told_agent: turn.says_something().then(|| turn.tab_key()),
             execution: turn.tab_key(),
             wakes_for_work: !turn.is_stall_maintenance(),
+            resuming: turn.phase == RESUME_PHASE,
         };
         self.executions_in_flight
             .entry(ticket.execution.clone())
@@ -210,6 +214,12 @@ impl DeliveryQueue {
         if ticket.wakes_for_work {
             *self
                 .regular_wakes_in_flight
+                .entry(ticket.execution.clone())
+                .or_default() += 1;
+        }
+        if ticket.resuming {
+            *self
+                .resumes_in_flight
                 .entry(ticket.execution.clone())
                 .or_default() += 1;
         }
@@ -230,6 +240,9 @@ impl DeliveryQueue {
         }
         if ticket.wakes_for_work {
             Self::drop_one(&mut self.regular_wakes_in_flight, &ticket.execution);
+        }
+        if ticket.resuming {
+            Self::drop_one(&mut self.resumes_in_flight, &ticket.execution);
         }
     }
 
@@ -269,6 +282,16 @@ impl DeliveryQueue {
 
     pub(in crate::app) fn agent_in_flight(&self, key: &TabKey) -> bool {
         self.executions_in_flight.contains_key(key)
+    }
+
+    pub(in crate::app) fn agent_is_resuming(&self, key: &TabKey) -> bool {
+        self.resumes_in_flight.contains_key(key) || self.agent_has_queued_resume(key)
+    }
+
+    pub(in crate::app) fn agent_has_queued_resume(&self, key: &TabKey) -> bool {
+        self.queued
+            .iter()
+            .any(|turn| turn.phase == RESUME_PHASE && turn.tab_key() == *key)
     }
 
     pub(in crate::app) fn execution_completion(&self, key: &TabKey) -> Option<DeliveryCompletion> {
@@ -367,6 +390,7 @@ impl DeliveryQueue {
             && self.owners_in_flight.is_empty()
             && self.agents_in_flight.is_empty()
             && self.executions_in_flight.is_empty()
+            && self.resumes_in_flight.is_empty()
     }
 
     #[cfg(test)]

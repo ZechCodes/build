@@ -52,9 +52,11 @@ export function wireFolderDrafts(host, { sources, deviceId, changed, repaint, fa
     try {
       await openBrowser({ container, deviceId, callRpc: deviceCall(deviceId, 'browse folders'), gitOnly: false,
         startPath: source.path || undefined, onChoose: path => {
-          if (!current() || !sources.includes(source)) return;
+          const sourceIndex = sources.indexOf(source);
+          if (!current() || sourceIndex === -1) return;
           activeBrowsers.delete(container);
           source.path = path; rename(source); changed(); repaint();
+          host.querySelector(`[data-folder-choose="${sourceIndex}"]`)?.focus();
         } });
     } catch (error) {
       if (!current()) return;

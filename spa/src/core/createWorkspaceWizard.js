@@ -196,6 +196,8 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(detached) return;
     const focus=rememberWizardFocus(modal.body);
     const previousBrowser=modal.body.querySelector('[data-folder-browser]');
+    const folderList=previousBrowser?.querySelector('.browse-list');
+    const folderScrollTop=folderList?.scrollTop;
     const scrollTop=modal.body.querySelector('[data-create-scroll]')?.scrollTop || 0;
     state.pageTransition=modal.body.dataset.createPage !== String(state.page);
     modal.body.dataset.createPage=String(state.page);
@@ -203,6 +205,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     wire(previousBrowser);
     restoreWizardFocus(modal.body,focus);
     modal.body.querySelector('[data-create-scroll]').scrollTop=scrollTop;
+    if(folderList?.isConnected)folderList.scrollTop=folderScrollTop;
   }
   function paintSelection() {
     const template=document.createElement('template');template.innerHTML=createWorkspaceWizardBodyHtml(state);

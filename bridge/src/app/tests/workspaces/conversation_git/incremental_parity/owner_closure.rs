@@ -249,6 +249,13 @@ fn incremental_owner_closure_builds_and_discovers_once_for_owner_and_task() {
 fn incremental_owner_closure_keeps_prior_active_only_for_one_cleanup_publication() {
     let (_tmp, mut app) = fixture();
     set_working(&mut app, "run-01", true);
+    // A queued resume keeps the clock without adding a tab registration to
+    // the projection layout, so settling it can exercise incremental cleanup.
+    let roster = app.resume_roster("previous");
+    assert_eq!(
+        app.resume_recorded_agents(&roster, "current"),
+        [agent_id(&app, "run-01")]
+    );
     app.publish_owner_snapshot_projection("run-01");
     let working = app.read_view.load();
     let requests = requests(&app);
@@ -262,6 +269,7 @@ fn incremental_owner_closure_keeps_prior_active_only_for_one_cleanup_publication
     assert_eq!(working_wire["working"], true);
     assert_eq!(working_wire["working_time"]["seconds"], 0);
     set_working(&mut app, "run-01", false);
+    app.delivery_queue.clear_queued();
     let cleanup = publish(&app, "run-00");
     assert_eq!(output(&cleanup).dirty, ids(&["run-00", "run-01"]));
     assert_eq!(output(&cleanup).active, BTreeSet::new());

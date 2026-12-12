@@ -253,15 +253,19 @@ fn incremental_task_rows_keep_owner_payloads_and_unchanged_task_nodes() {
 fn incremental_rows_refresh_unrelated_clocks_registered_status_and_shared_finish_roots() {
     let (_tmp, mut state, _) = ownership_fixture(4, false);
     add_tip_agents(&mut state, 1);
-    state
-        .runs
-        .get_mut("run-01")
-        .unwrap()
-        .agents
-        .iter_mut()
-        .next()
-        .unwrap()
-        .working_since = Some("2999-01-01T00:00:00Z".into());
+    let clock_run = state.runs.get_mut("run-01").unwrap();
+    let clock_agent = clock_run.agents.primary_mut().unwrap();
+    clock_agent.working_since = Some("2999-01-01T00:00:00Z".into());
+    let clock_root = &clock_run.worktree.path;
+    state.session_registry.test_insert_tab(
+        crate::app::TabKey::agent(clock_root, &clock_agent.id),
+        dictated_agent_tab(
+            clock_root,
+            "run-01",
+            &clock_agent.id,
+            DictatedSession::reporting(crate::harness::AgentStatus::Working),
+        ),
+    );
     let root = state.runs["run-02"].worktree.path.clone();
     let agent = state.runs["run-02"]
         .agents

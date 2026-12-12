@@ -156,7 +156,7 @@ const samePageWatchLifetime = (owner, other) => owner.paintReplicas && Boolean(o
   && sameIntentLifetime(owner, other) && owner.blindRetirementEpoch === other.blindRetirementEpoch;
 
 const watchLineage = ["watched", "watch_started_after"];
-const watchCounters = ["unread_count", "unread_mentions", "unread_agent_comments", "session_started_ms", "last_activity_ms"];
+const watchCounters = ["unread_count", "unread_mentions", "unread_agent_comments", "has_unread_transient_mentions", "session_started_ms", "last_activity_ms"];
 
 function priorPageWatch(taskId, addresses, values) {
   return Object.fromEntries(addresses.flatMap((address, index) => {

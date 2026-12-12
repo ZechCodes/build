@@ -17,9 +17,9 @@ mod query_reads;
 pub use query_reads::{SubtaskDigest, TaskQueryFilter, TaskQueryOrder, TaskQueryPosition};
 mod sql;
 pub(super) use maintenance::{
-    dependency_refresh, history_append, history_repair, identity_refresh, identity_remove,
-    metadata_refresh, owner_refresh, task_dependents_refresh, task_prerequisites_refresh,
-    task_refresh, task_remove, task_written, HistoryKind,
+    ask_resolution_changed, dependency_refresh, history_append, history_repair, identity_refresh,
+    identity_remove, metadata_refresh, owner_refresh, task_dependents_refresh,
+    task_prerequisites_refresh, task_refresh, task_remove, task_written, HistoryKind,
 };
 
 /// Hard bound on candidates, including one lookahead row.
@@ -462,8 +462,8 @@ pub(super) fn initialize(conn: &mut Connection) -> Result<bool, StoreError> {
     Ok(true)
 }
 
-/// Configure once when opening a maintenance connection, before statements are
-/// cached. No persistent SQL program or reader needs this producer-only helper.
+/// Configure once on connections that run task projection or stall queries.
+/// The parser is direct-only and cannot run from persisted SQL programs.
 pub(super) fn register_timestamp_parser(conn: &Connection) -> Result<(), StoreError> {
     use rusqlite::functions::FunctionFlags;
     conn.create_scalar_function(

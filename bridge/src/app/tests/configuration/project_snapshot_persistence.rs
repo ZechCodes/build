@@ -109,6 +109,62 @@ fn failed_project_configuration_edits_never_reappear_after_later_success() {
 }
 
 #[test]
+fn task_stall_thresholds_are_validated_per_project_and_survive_restart() {
+    let (directory, repository) = init_repo();
+    let second = init_repo_named(directory.path(), "another");
+    let mut state = configured_project(directory.path(), &repository);
+    let id = state.project_at(0).id.clone();
+    let other_id = state.add_project(second, "main".to_string());
+    let defaults = json!({"in_progress_secs": 7200, "in_review_secs": 86_400});
+    let expected = json!({"in_progress_secs": 3600, "in_review_secs": 86_400});
+    let thresholds = |app: &AppState, id: &str| {
+        app.project_list()["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|project| project["project_id"] == id)
+            .unwrap()["task_stall_thresholds"]
+            .clone()
+    };
+    assert_eq!(thresholds(&state, &id), defaults);
+    for invalid in [
+        json!(0),
+        json!(-1),
+        json!(1.5),
+        json!(9_007_199_254_740_992_u64),
+    ] {
+        let response = state.handle(req(
+            "project.set_task_stall_thresholds",
+            json!({"project_id": id, "in_review_secs": invalid}),
+        ));
+        assert_eq!(response["error_code"], "invalid_params", "{response}");
+    }
+    let response = state.handle(req(
+        "project.set_task_stall_thresholds",
+        json!({"project_id": id, "in_progress_secs": 3600}),
+    ));
+    assert_eq!(
+        response["result"]["task_stall_thresholds"], expected,
+        "{response}"
+    );
+    let snapshot = state
+        .read_view
+        .load()
+        .get("project.list", "")
+        .unwrap()
+        .into_owned();
+    assert_eq!(snapshot["projects"][0]["task_stall_thresholds"], expected);
+    assert_eq!(thresholds(&state, &other_id), defaults);
+
+    let config = directory.path().join("config.json");
+    drop(state);
+    let reloaded = configured_project(directory.path(), &repository);
+    assert_eq!(reloaded.config_path.as_deref(), Some(config.as_path()));
+    assert_eq!(thresholds(&reloaded, &id), expected);
+    assert_eq!(thresholds(&reloaded, &other_id), defaults);
+}
+
+#[test]
 fn failed_append_restores_source_ids_and_removes_only_owned_checkouts() {
     for failure in [ConfigPersistStep::Write, ConfigPersistStep::Rename] {
         let (directory, repository) = init_repo();

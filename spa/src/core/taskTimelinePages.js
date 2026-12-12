@@ -6,7 +6,7 @@ import { cachedTaskComments, copyCommentSecrets, hydrateTimelineSecrets, taskSec
 import { bridgeCapabilities } from "./changeEvents.js";
 import { mergeCachedAtomically } from "./localCache.js";
 import { contextFor, whenGreeted } from "./deviceContexts.js";
-import { attachTaskTimelineAnchors, taskTimelineFields } from "./taskTimelineWindow.js";
+import { attachTaskTimelineAnchors, sameTimelineAskCoverage, taskTimelineFields } from "./taskTimelineWindow.js";
 export { mergeTaskTimeline } from "./taskTimelineWindow.js";
 
 export function taskDetailReadParams(deviceId, taskId, before = null) {
@@ -68,7 +68,8 @@ export async function requestTaskDetail({ active = () => true, ...options }) {
   return { answer, legacy: sent.legacy, secretDetail: sent.secretDetail === true, accept };
 }
 
-const sameGeneration = (held, answer) => !held?.timeline_incarnation || held.timeline_incarnation === answer?.timeline_incarnation;
+const sameGeneration = (held, answer) => (!held?.timeline_incarnation || held.timeline_incarnation === answer?.timeline_incarnation)
+  && sameTimelineAskCoverage(held, answer);
 const validPage = (address, answer) => answer?.task?.id === address.sub && Array.isArray(answer.timeline);
 
 export function prependTaskTimeline(address, before, answer, accept = () => true) {

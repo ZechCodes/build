@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::isolation::Isolation;
+use crate::reclaim::TaskStallThresholds;
 
 #[derive(Default)]
 struct SourceReservations {
@@ -120,6 +121,7 @@ impl ProjectConfiguration {
 struct ProjectConfigurationRecord {
     name: String,
     archived_at: Option<u64>,
+    task_stall_thresholds: TaskStallThresholds,
     base_branch: String,
     is_git: bool,
     sources: Vec<ProjectSource>,
@@ -133,6 +135,7 @@ impl ProjectConfigurationRecord {
         Self {
             name: project.name.clone(),
             archived_at: project.archived_at,
+            task_stall_thresholds: project.task_stall_thresholds,
             base_branch: project.base_branch.clone(),
             is_git: project.is_git,
             sources: project.sources.clone(),
@@ -151,6 +154,10 @@ impl ProjectConfigurationRecord {
             .expect("staged project remains registered under the app lock");
         std::mem::swap(&mut self.name, &mut project.name);
         std::mem::swap(&mut self.archived_at, &mut project.archived_at);
+        std::mem::swap(
+            &mut self.task_stall_thresholds,
+            &mut project.task_stall_thresholds,
+        );
         std::mem::swap(&mut self.base_branch, &mut project.base_branch);
         std::mem::swap(&mut self.is_git, &mut project.is_git);
         std::mem::swap(&mut self.sources, &mut project.sources);
@@ -517,6 +524,15 @@ impl ProjectRegistry {
             .find(|p| p.id == id)
             .expect("resolved project");
         project.archived_at = archived_at;
+    }
+
+    pub(super) fn set_task_stall_thresholds(&mut self, id: &str, thresholds: TaskStallThresholds) {
+        self.observation_projects.mark(id);
+        self.projects
+            .iter_mut()
+            .find(|project| project.id == id)
+            .expect("resolved project")
+            .task_stall_thresholds = thresholds;
     }
 
     pub(in crate::app) fn set_isolation(
@@ -1164,12 +1180,28 @@ impl ProjectRegistry {
             project.name = name.to_string();
         }
         project.archived_at = entry.get("archived_at").and_then(serde_json::Value::as_u64);
+        project.task_stall_thresholds = task_stall_thresholds(entry);
         project.isolation = crate::app::config::configured_isolation(entry, "project isolation");
         project.added_sources = added_sources;
         if let Some(home) = saved_home {
             project.sources = vec![home];
         }
         self.refresh_environment_projects(environment_id);
+    }
+}
+
+fn task_stall_thresholds(entry: &serde_json::Value) -> TaskStallThresholds {
+    let saved = &entry["task_stall_thresholds"];
+    let effective = |key: &str, default| {
+        saved[key]
+            .as_u64()
+            .filter(|value| TaskStallThresholds::is_supported_seconds(*value))
+            .unwrap_or(default)
+    };
+    let defaults = TaskStallThresholds::default();
+    TaskStallThresholds {
+        in_progress_secs: effective("in_progress_secs", defaults.in_progress_secs),
+        in_review_secs: effective("in_review_secs", defaults.in_review_secs),
     }
 }
 

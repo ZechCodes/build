@@ -4,7 +4,7 @@ import { cachedTaskComments, copyCommentSecrets } from "./taskSecretCoverage.js"
 import { changedSince } from "./trackerModel.js";
 import { latestTaskMark, taskUnreadKey } from "./trackerUnread.js";
 
-const fields = ["timeline", "has_more", "next_cursor", "timeline_read_through", "timeline_incarnation", "timeline_identities", "timeline_anchor_pages", "timeline_legacy_complete"];
+const fields = ["timeline", "has_more", "next_cursor", "timeline_read_through", "timeline_incarnation", "timeline_identities", "timeline_anchor_pages", "timeline_legacy_complete", "timeline_ask_resolution"];
 export const taskTimelineFields = (record) => Object.fromEntries(fields
   .filter((field) => Object.hasOwn(record || {}, field)).map((field) => [field, record[field]]));
 export const timelineNeedsCounters = (detail) => detail?.stale === true || detail?.has_more === true
@@ -15,6 +15,50 @@ const rowKey = (row) => `${row?.type}:${row?.id}`;
 const historyOffset = (held, row) => row?.id ? (held?.timeline || []).findIndex((entry) => rowKey(entry) === rowKey(row)) : -1;
 const canPrependHeld = (held, incoming) => held.has_more !== true || (Object.hasOwn(held, "next_cursor")
   && held.timeline_incarnation === incoming.timeline_incarnation);
+
+const taskAskCoverage = (record) => Object.hasOwn(record || {}, "timeline_ask_resolution")
+  || typeof record?.task?.has_pending_asks === "boolean";
+
+// Undefined is a legacy window. Null is a capable window before any ask
+// resolved. This marker certifies the history and can lag an action's header.
+export function timelineAskResolution(record) {
+  if (Object.hasOwn(record || {}, "timeline_ask_resolution")) return record.timeline_ask_resolution;
+  return taskAskCoverage(record) ? record.task.ask_resolution ?? null : undefined;
+}
+
+const hasPendingAsk = (row) => row?.ask_pending === true;
+const hasMention = (row) => row?.type === "comment" && row.mentions_user === true;
+
+function clearAskFlags(timeline, commentId) {
+  if (!timeline?.some((row) => hasPendingAsk(row) && (!commentId || row.id === commentId))) return timeline;
+  return timeline.map((row) => {
+    if (!hasPendingAsk(row) || (commentId && row.id !== commentId)) return row;
+    const { ask_pending: _pending, ...rest } = row;
+    return rest;
+  });
+}
+
+export function clearTimelineAsks(held, commentId) {
+  const timeline = clearAskFlags(held.timeline, commentId);
+  const anchors = Object.entries(held.timeline_anchor_pages || {}).map(([id, page]) => {
+    const rows = clearAskFlags(page.timeline, commentId);
+    return [id, rows === page.timeline ? page : { ...page, timeline: rows }];
+  });
+  return { ...held, timeline, ...(anchors.length ? { timeline_anchor_pages: Object.fromEntries(anchors) } : {}) };
+}
+
+function askCompatibleHistory(held, incoming) {
+  if (!held || sameTimelineAskCoverage(held, incoming)) return held;
+  if (incoming.task?.has_pending_asks !== true) return clearTimelineAsks(held);
+  const possiblyPending = taskAskCoverage(held) ? hasPendingAsk : hasMention;
+  const offset = historyOffset(held, incoming.timeline?.[0]);
+  const suspectPrefix = offset > 0 && held.timeline.slice(0, offset).some(possiblyPending);
+  const anchors = Object.entries(held.timeline_anchor_pages || {}).filter(([, page]) => !page.timeline?.some(possiblyPending));
+  return { ...held, timeline: suspectPrefix ? [] : held.timeline,
+    timeline_anchor_pages: Object.fromEntries(anchors) };
+}
+
+export const sameTimelineAskCoverage = (held, incoming) => timelineAskResolution(held) === timelineAskResolution(incoming);
 
 function prependHeldPrefix(next, held, offset) {
   // Older scoped heads have no continuation. Only a complete legacy history
@@ -45,12 +89,14 @@ export function attachTaskTimelineAnchors(next, anchors) {
 
 export function mergeTaskTimeline(held, incoming) {
   const next = { ...incoming, timeline: incoming.timeline || [] };
+  if (taskAskCoverage(incoming)) next.timeline_ask_resolution = timelineAskResolution(incoming);
   if (!sameGeneration(held, incoming)) return next;
   next.timeline = copyCommentSecrets(next.timeline, cachedTaskComments(held));
   if (incoming.has_more !== true) return next;
-  const offset = historyOffset(held, next.timeline[0]);
-  if (offset >= 0) prependHeldPrefix(next, held, offset);
-  return attachTaskTimelineAnchors(next, held?.timeline_anchor_pages);
+  const compatible = askCompatibleHistory(held, incoming);
+  const offset = historyOffset(compatible, next.timeline[0]);
+  if (offset >= 0) prependHeldPrefix(next, compatible, offset);
+  return attachTaskTimelineAnchors(next, compatible?.timeline_anchor_pages);
 }
 
 /** Counters come from complete server facts, never the size of a head page. */

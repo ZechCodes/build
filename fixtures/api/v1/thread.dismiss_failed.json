@@ -1,6 +1,6 @@
 {
   "method": "thread.dismiss_failed",
-  "since": "3.50.0",
+  "since": "3.52.0",
   "params": {
     "entity_id": "run-7",
     "agent_id": "agent-2",

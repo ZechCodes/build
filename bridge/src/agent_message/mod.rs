@@ -52,6 +52,8 @@ pub enum MessageKind {
     TaskReminder,
     /// Workspaces the agent owns that have sat idle.
     IdleWorkspaces,
+    /// A project task stalled, or is still stalled in the daily digest.
+    StalledTasks,
     /// The bridge restarted under the agent.
     Restarted,
     /// The provider's usage limit lifted.

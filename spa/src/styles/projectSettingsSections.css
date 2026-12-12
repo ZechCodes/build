@@ -8,6 +8,17 @@
   margin: 0 0 .5rem;
 }
 
+.project-stall-threshold {
+  display: grid;
+  grid-template-columns: 6em 6em 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-stall-threshold input {
+  min-width: 0;
+}
+
 .project-settings-section button[aria-disabled="true"] {
   opacity: .5;
   cursor: default;

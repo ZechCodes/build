@@ -46,6 +46,7 @@ pub(super) fn enqueue(
                 reply_to: None,
                 opinion: None,
                 mentions_user: true,
+                ask_pending: false,
                 notifies_user: false,
                 refs: Vec::new(),
                 attachments: Vec::new(),

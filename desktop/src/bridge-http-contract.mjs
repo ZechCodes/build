@@ -197,7 +197,10 @@ export function buildRoute(manifest, operationId, params) {
   };
 }
 
-const optionalOperations = new Set(["tasks_secretDetail", "secrets_inventory", "secrets_edit", "thread_dismiss_failed"]);
+const optionalOperations = new Set([
+  "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds", "tasks_dismiss_ask",
+  "thread_dismiss_failed",
+]);
 
 export function compatibleTransport(manifest, transport) {
   if (

@@ -11,11 +11,14 @@ use std::collections::BTreeSet;
 pub(crate) struct TrackerTaskPublication {
     pub current: TrackerTaskObservation,
     pub related: Vec<TrackerTaskObservation>,
+    /// A descendant's activity cleared these markers in the same transaction.
+    pub stall_cleared_ancestors: Vec<String>,
 }
 
 pub(crate) struct TrackerTaskObservation {
     pub task: Task,
     pub timeline: Vec<TimelineEntry>,
+    pub ask_resolution: Option<String>,
     pub review: Option<ReviewSummary>,
     pub dependencies: DependencySummary,
     pub delivery: Option<DeliveryIntent>,
@@ -38,6 +41,8 @@ impl ReadTransaction<'_> {
         removed_dependencies: &[String],
     ) -> Result<TrackerTaskPublication, StoreError> {
         let mut related_ids = self.tracker_task_neighbors(&task.id)?;
+        let stall_cleared_ancestors = super::sync::task_stall_clears(self.connection(), &task.id)?;
+        related_ids.extend(stall_cleared_ancestors.iter().cloned());
         related_ids.extend(removed_dependencies.iter().cloned());
         related_ids.remove(&task.id);
         let mut related = Vec::new();
@@ -57,6 +62,7 @@ impl ReadTransaction<'_> {
         Ok(TrackerTaskPublication {
             current: self.tracker_task_observation(task)?,
             related,
+            stall_cleared_ancestors,
         })
     }
 
@@ -89,6 +95,7 @@ impl ReadTransaction<'_> {
     ) -> Result<TrackerTaskObservation, StoreError> {
         Ok(TrackerTaskObservation {
             timeline: self.load_tracker_timeline(&task.id)?,
+            ask_resolution: self.task_ask_resolution(&task.id)?,
             review: self.load_review_summary(&task.id)?,
             dependencies: self.waiting_on_summary(&task.project_path, &task.id)?,
             delivery: self.current_delivery_intent(&task.id)?,

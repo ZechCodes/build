@@ -1166,8 +1166,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.50.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.50.0 advertises `threads.dismissFailed`. `thread.dismiss_failed` clears a
+  `3.52.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.52.0 advertises `threads.dismissFailed`. `thread.dismiss_failed` clears a
   failed reviewer message's content and publishes a versioned marker at its
   original sequence. Thread pages omit dismissed rows from `items` and retain
   the selection's paging cursor when clients request markers. When a legacy
@@ -1178,6 +1178,17 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   dismissal delta bounds.
   Change notifications send a tip without an item body when a dismissal is
   inside a subscriber's update window. Clients can then page from their cache.
+  3.51.0 advertises `tasks.asks` and registers the immediate user write
+  `tasks.dismiss_ask {task_id, comment_id}`, mounted at
+  `PUT /v1/tasks/{task_id}/comments/{comment_id}/dismissal`. The reply
+  carries the current task and confirmed comment ID. Older bridges retain
+  read-scoped mentions and the client leaves Dismiss out of their comment
+  controls.
+  3.50.0 advertises `tasks.stalled` and `project.set_task_stall_thresholds`.
+  Task details, summary pages and watched rows carry an optional UTC
+  `stalled` timestamp. The task timeline carries Build-authored `stalled`
+  and `stall_cleared` entries. The existing task invalidations and durable
+  sync scopes publish both transitions.
   3.49.0 enables `secrets.management` on HTTP and WebRTC (#1339).
   3.48.0 registered `secrets.inventory`, `secrets.edit` and the tagged
   management selectors on `secrets.audit` and `secrets.revoke` behind the
@@ -3123,6 +3134,37 @@ once on a greeted machine that names the verb, else at its next greeting), and
 paints from the cache: the greeting writes whether the machine measures
 (`spa/src/core/workspaceSizeSupport.js`), and a row with no size yet shows a
 dim dash there rather than a spinner.
+
+### Stalled tasks (#1460)
+
+`app/tracker/stall_service.rs` sweeps open tasks every minute without a
+connected client. Agent turn activity and threshold changes can request an
+earlier sweep. The service reads the open task graph and relevant activity
+from SQLite outside the app lock. It reduces activity from descendants,
+checks the exact assigned agents and their pending or background work, then
+revalidates the task facts before committing marker changes. In progress and
+In review default to two hours and one day respectively. The project can
+change either threshold in Lifecycle settings.
+
+Build's quiet timeline entries accompany marker transitions. Task activity
+clears existing markers on the affected task and its open ancestors within
+the task write. A work turn on an assigned worker also clears the marker.
+The coordinator's activity on a task comes from its timeline and its open
+descendants. User-held tasks stay outside the stall sweep. When every open
+child is held by the user or is itself waiting only on user-held work, the
+parent stays outside the sweep too. An independent open branch remains eligible.
+The board, task lines and page headers read the marker from their existing
+caches. It has no effect on the task column or unread state.
+
+Each project's coordinator gets one notice per sweep with the deepest
+newly stalled tasks, and a daily digest at the quiet-workspace digest time
+while tasks remain stalled. The delivery receipt and coordinator message
+land in one transaction. A notice wakes the coordinator even if it holds
+the stalled task. The resume roster records whether an interrupted turn was
+maintenance. A restart notice for an idle agent or an interrupted maintenance
+turn preserves the work clock, including any automatic compaction that prepares
+the notice. A resumed ordinary work turn or delivery of ordinary unread work
+counts as activity.
 
 ### Task reviews
 
@@ -5579,13 +5621,14 @@ In practice:
 
 The conversation groups informational task notices, the agent's task actions
 and activity into consecutive runs. Explicit user mentions stay visible as
-their own rows. The closed run at the end previews its newest five rows, and
-the conversation reads those rows from the thread and activity caches. A
-mixed run holds the individual bridge digest spans for opening and for
-navigation into a span that lean paging omitted. Live changes to the preview
-ease its height and fade its rows while keeping the conversation at the reader's
-position. Opening a thread, toggling a fold by hand and using reduced motion
-draw the resulting preview immediately.
+their own rows. The conversation reads the trailing run from the thread and
+activity caches. It shows all actions through six. A longer run shows its
+newest five rows and a disclosure counting the hidden actions. A mixed run
+holds the individual bridge digest spans for opening and for navigation into
+a span that lean paging omitted. Live changes to the preview ease its height
+and fade its rows while keeping the conversation at the reader's position.
+Opening a thread, toggling a fold by hand and using reduced motion draw the
+resulting preview immediately.
 
 Environment lists live in per-device `environments` records, independently of
 device-journal projections. `environmentCache.js` reserves an
@@ -7056,6 +7099,19 @@ same unread calculation as Inbox, so an accepted task-page read clears both
 before the next list refresh. The task page's New divider also starts after
 the watch baseline (`watch_started_after`, or the legacy watch event).
 
+Explicit agent asks (#1464) keep their task in Needs you until the user
+posts a later comment on the task or dismisses the individual ask. Reading
+updates the unread counters independently. The bridge stores `ask_pending`
+on the comment and matches replies by timeline order (`created_at,id`). The
+one-time upgrade carries forward unread, unanswered agent asks on watched,
+unfinished tasks. The same transactions publish the task, its timeline and the parent
+task's ask count. Task rows carry `has_pending_asks` and
+`has_unread_transient_mentions` separately. The latter covers read-scoped
+creation mentions, notifications and review service mentions. A task's
+`ask_resolution` changes when an answer or dismissal resolves an ask, letting
+the cache refresh earlier timeline windows. The task page draws Dismiss from
+the cached comment and applies the acknowledgment to the cache.
+
 Review service attention (wire 3.30.0, `tasks.review.verdictDelivery`) uses a
 bridge-only `review_notice` field on task comments. `revision_ready`, `verdict_undelivered` and
 `revision_undelivered` are the only marked Build notices that can raise Needs you
@@ -7063,8 +7119,8 @@ when `mentions_user` is true. Ordinary Build-authored mentions stay ignored.
 Summary rows carry `unread_service_mentions`; those unread marked asks remain
 visible even on a Done review and clear when read. For PRs in Changes requested
 or Approved, the user assignment alone stops raising attention because action
-is with the author. Explicit unread asks still count; publishing a new Open
-revision restores user review attention. Ordinary task assignment keeps its
+is with the author. Pending agent asks and unread service asks still count.
+Publishing a new Open revision restores user review attention. Ordinary task assignment keeps its
 existing behavior. The cached SPA mirror in `trackerAttentionModel.js` applies the same marked-notice
 and assignment rules, including compact summary `unread_service_mentions`.
 

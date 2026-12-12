@@ -23,8 +23,8 @@
 //! the call that made it returns ([`disk`]): a power cut must never bring back
 //! a roster that had already been cleared or consumed.
 //!
-//! Both files hold ids and nothing else: which entity, which agent, which
-//! conversation, which harness session. No message, no prompt, no token.
+//! Both files carry process addresses, turn state, and the roster's version
+//! and timestamp.
 
 pub mod disk;
 mod live;
@@ -79,6 +79,10 @@ pub struct ResumingAgent {
     /// resumed; this is what the notice means by "may have been cut short".
     #[serde(default)]
     pub was_working: bool,
+    /// Whether the interrupted turn came solely from a stalled-task report
+    /// or restart notice. Older rosters treat an interrupted turn as work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_stall_maintenance: bool,
 }
 
 /// Every agent one shutdown found working, and when.
@@ -275,6 +279,7 @@ mod tests {
                 thread_id: None,
                 resume_session_id: Some("sess-1".to_string()),
                 was_working: true,
+                was_stall_maintenance: false,
             }],
         }
     }
@@ -284,6 +289,35 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         roster().save(dir.path()).unwrap();
         assert_eq!(ResumeRoster::take(dir.path()), Some(roster()));
+    }
+
+    #[test]
+    fn an_interrupted_maintenance_turn_round_trips_in_the_roster() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut record = serde_json::to_value(roster()).unwrap();
+        record["agents"][0]["was_stall_maintenance"] = serde_json::json!(true);
+        let interrupted: ResumeRoster = serde_json::from_value(record.clone()).unwrap();
+        interrupted.save(dir.path()).unwrap();
+        let restored = ResumeRoster::take(dir.path()).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), record);
+    }
+
+    #[test]
+    fn a_legacy_roster_restores_the_same_working_entry() {
+        let legacy = serde_json::json!({
+            "recorded_at": "2026-09-20T03:00:00Z",
+            "version": "0.2.0",
+            "agents": [{
+                "entity_id": "run-1",
+                "agent_id": "agent-1",
+                "conversation_id": "agent-1",
+                "resume_session_id": "sess-1",
+                "was_working": true
+            }]
+        });
+        let restored: ResumeRoster = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(restored, roster());
+        assert_eq!(serde_json::to_value(restored).unwrap(), legacy);
     }
 
     /// Reading consumes it: the boot after a resume must not resume again.

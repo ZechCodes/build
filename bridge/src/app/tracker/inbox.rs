@@ -114,6 +114,9 @@ impl AppState {
             "muted": false,
             "done_until_next": self.task_is_done_until_next(task, timeline),
         });
+        if let Some(stalled) = &task.stalled {
+            row["stalled"] = json!(stalled);
+        }
         if let Some(summary) = &observation.review {
             row["review_summary"] = json!(summary);
         }
@@ -121,6 +124,7 @@ impl AppState {
             row["parent"] =
                 json!({ "id": parent.id, "number": parent.number, "title": parent.title });
         }
+        super::views::put_ask_attention(task, timeline, &mut row);
         extend_observed_waiting_summary(observation, &mut row);
         Some(row)
     }

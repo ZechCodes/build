@@ -77,7 +77,7 @@ describe("a conversation that changed under the cursor while the device was away
 
   it("opts in on a cold page and keeps a dismissal as a pagination boundary", async () => {
     const { greetBridge } = await import("../src/core/changeEvents.js");
-    await greetBridge(async () => ({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
+    await greetBridge(async () => ({ api_version: "3.52.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
     const dismissed = user(10, "dismissed", 11);
     const call = vi.fn(async () => ({ thread_id: "generation", items: [], dismissed_items: [dismissed],
       oldest_sequence: 10, thread_last_sequence: 11, has_more: true }));
@@ -90,7 +90,7 @@ describe("a conversation that changed under the cursor while the device was away
 
   it("merges an older dismissal into a cache that last saw the message queued", async () => {
     const { greetBridge } = await import("../src/core/changeEvents.js");
-    await greetBridge(async () => ({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
+    await greetBridge(async () => ({ api_version: "3.52.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
     const dismissed = user(1, "dismissed", 100);
     const tail = message(98, "newer cached reply");
     await cache.writeCached(address, windowAt(user(1, "queued"), tail));
@@ -106,7 +106,7 @@ describe("a conversation that changed under the cursor while the device was away
   it("reopens from the latest page when dismissals exceed the server's bound", async () => {
     const { greetBridge } = await import("../src/core/changeEvents.js");
     const { provisionalThreadItem } = await import("../src/core/thread.js");
-    await greetBridge(async () => ({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
+    await greetBridge(async () => ({ api_version: "3.52.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
     const pending = provisionalThreadItem({ operationId: "pending", message: { body: "in the outbox" } });
     await cache.writeCached(address, { ...windowAt(user(1, "failed"), message(9, "stale window")),
       items: [user(1, "failed"), message(9, "stale window"), pending] });

@@ -7,6 +7,7 @@ import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts, retireDe
 import { fakeSession } from "./deviceSessionFixture.js";
 import { readTaskCountsSupport, taskCountsSupportAddress } from "../src/core/taskCountsSupport.js";
 import { readCached } from "../src/core/localCache.js";
+import { capabilitiesOf } from "../src/core/bridgeApi/v1/index.js";
 
 const deviceId = "mutation-900";
 const deferred = () => {
@@ -81,7 +82,7 @@ it("matches the bridge's supported task write methods and excludes every task re
   const methods = [...effects.matchAll(/"(tasks\.[^"]+)"/g)].map((match) => match[1]);
   for (const method of new Set(methods)) expect(fence.isTaskMutationMethod(method)).toBe(writes.includes(`"${method}"`));
   for (const method of ["entity.seen", "entity.dismiss", "entity.mute", "project.delete", "project.archive", "project.restore"]) expect(fence.isTaskMutationMethod(method)).toBe(true);
-  for (const method of ["environment.delete", "project.rename", "environment.rename", "environment.add_source", "environment.remove_source", "environment.update_source", "environment.sync_source", "environment.set_isolation", "environment.create", "environment.discard_unused", "environment.create_project", "project.discard_unused", "tasks.delete", "tasks.track", "tasks.dismiss", "tasks.unknown", "board.list", "thread.post", "secrets.create", "secrets.list", "secrets.revoke", "secrets.audit", "secrets.inventory", "secrets.edit"]) expect(fence.isTaskMutationMethod(method)).toBe(false);
+  for (const method of ["environment.delete", "project.rename", "environment.rename", "environment.add_source", "environment.remove_source", "environment.update_source", "environment.sync_source", "environment.set_isolation", "environment.create", "environment.discard_unused", "environment.create_project", "project.discard_unused", "tasks.delete", "tasks.track", "tasks.dismiss", "tasks.unknown", "board.list", "thread.post", "thread.dismiss_failed", "secrets.create", "secrets.list", "secrets.revoke", "secrets.audit", "secrets.inventory", "secrets.edit"]) expect(fence.isTaskMutationMethod(method)).toBe(false);
   for (const method of ["sync.head", "sync.snapshot", "sync.changes"]) expect(fence.isTaskMutationMethod(method)).toBe(false);
 });
 
@@ -125,6 +126,30 @@ it("fences real context RPCs before capability waits and preserves existing refu
   await expect(request).rejects.toThrow("Update this device's bridge to edit task bodies.");
   expect(session.call).not.toHaveBeenCalled();
   expect(fence.taskMutationsPending(deviceId)).toBe(0);
+});
+
+it("sends an ask dismissal only on a greeting advertising the feature and verb", async () => {
+  const method = "tasks.dismiss_ask";
+  const params = { task_id: "task-1", comment_id: "tc-1" };
+  const session = fakeSession(deviceId);
+  const context = adoptDeviceSession(session);
+  const dismiss = context.rpc(method, params);
+  expect(session.call).not.toHaveBeenCalled();
+  expect(fence.taskMutationsPending(deviceId)).toBe(1);
+  const capable = { api_version: "3.51.0", capabilities: ["tasks.asks", method] };
+  for (const capabilities of [[], ["tasks.asks"], [method]]) {
+    expect(capabilitiesOf({ ...capable, capabilities }).tasks.asks).toBe(false);
+  }
+  adoptBridgeSelection(context, { version: capable.api_version }, { capabilities: capabilitiesOf(capable) });
+  await dismiss;
+  expect(session.call).toHaveBeenCalledWith(method, params);
+  expect(fence.taskMutationsPending(deviceId)).toBe(0);
+
+  const older = fakeSession(deviceId);
+  adoptDeviceSession(older);
+  adoptBridgeSelection(context, { version: "3.50.0" }, { capabilities: capabilitiesOf({ api_version: "3.50.0" }) });
+  await expect(context.rpc(method, params)).rejects.toThrow(/Update.*bridge/);
+  expect(older.call).not.toHaveBeenCalled();
 });
 
 it("retargets session epoch without losing overlapping pending writes, then retires context authority", async () => {

@@ -2065,19 +2065,24 @@ mod tests {
             StatusCode::OK
         );
 
-        let mut write = Request::patch("/v1/settings")
-            .header(AUTHORIZATION, "Bearer account-bound-token")
-            .header(CONTENT_TYPE, "application/json")
-            .header("X-Build-Session", session_id)
-            .body(Body::from("{}"))
-            .unwrap();
-        write
-            .extensions_mut()
-            .insert(super::super::listener::OutputAuthority::default());
-        assert_eq!(
-            app.oneshot(write).await.unwrap().status(),
-            StatusCode::FORBIDDEN
-        );
+        for request in [
+            Request::patch("/v1/settings"),
+            Request::put("/v1/tasks/task/comments/comment/dismissal"),
+        ] {
+            let mut write = request
+                .header(AUTHORIZATION, "Bearer account-bound-token")
+                .header(CONTENT_TYPE, "application/json")
+                .header("X-Build-Session", &session_id)
+                .body(Body::from("{}"))
+                .unwrap();
+            write
+                .extensions_mut()
+                .insert(super::super::listener::OutputAuthority::default());
+            assert_eq!(
+                app.clone().oneshot(write).await.unwrap().status(),
+                StatusCode::FORBIDDEN
+            );
+        }
     }
 
     #[tokio::test]

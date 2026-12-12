@@ -78,6 +78,27 @@ describe("a watched task's inbox reasons (#125)", () => {
 });
 
 describe("Needs you", () => {
+  it("keeps a pending ask in Needs you after reading, even on a finished or unwatched task", () => {
+    const pending = task("pending", {
+      watched: true, has_pending_asks: true, has_unread_transient_mentions: false,
+      read_through: "tc-02", unread_mentions: 0,
+    });
+    expect(taskAttention(pending, { askedOnly: true }).reasons).toEqual([ATTENTION_REASONS.inbox]);
+    expect(watchedTaskReasons({ ...pending, status: "done" }, null, true)).toEqual([ATTENTION_REASONS.inbox]);
+    expect(taskAttention({ ...pending, watched: false }, { askedOnly: true }).needsYou).toBe(true);
+  });
+
+  it("uses sticky ask facts without reinterpreting a dismissed unread ask as a mention", () => {
+    const resolved = task("resolved", {
+      watched: true, has_pending_asks: false, has_unread_transient_mentions: false, unread_mentions: 1,
+    });
+    const cached = detail(resolved, [{ ...comment("tc-02", "agent", "Please decide"), mentions_user: true }]);
+    expect(taskAttention(resolved, { askedOnly: true, detail: cached }).reasons).toEqual([]);
+    expect(watchedTaskReasons(resolved, cached, true)).toEqual([]);
+    expect(taskAttention({ ...resolved, has_unread_transient_mentions: true }, { askedOnly: true }).reasons)
+      .toEqual([ATTENTION_REASONS.inbox]);
+  });
+
   it("recognizes In review and a user assignee without a timeline", () => {
     expect(taskAttention(task("review", { status: "in_review" })).reasons).toEqual([ATTENTION_REASONS.inReview]);
     expect(taskAttention(task("mine", { assignee: { kind: "user" } })).reasons).toEqual([ATTENTION_REASONS.assigned]);

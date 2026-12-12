@@ -111,7 +111,7 @@ const NO_CAPABILITIES = Object.freeze({
   reviews: NO_REVIEW_SUPPORT,
   tasks: Object.freeze({
     timelinePaged: false,
-    attachments: false, watching: false, context: false, doneSinceLeft: false, commentUserNotifies: false,
+    attachments: false, watching: false, context: false, doneSinceLeft: false, commentUserNotifies: false, asks: false,
     listPaged: false, bodyPrecondition: false, secretAttachments: false, waitingOn: false, assignProjectAgent: false,
   }),
   compaction: Object.freeze({ harnessThresholds: false }),

@@ -87,6 +87,7 @@ in this document, "plan" means the legacy flow and "task" means the tracker's.
 | `body` | markdown string | Non-empty, at most 32 000 bytes. |
 | `refs` | `[ThreadLink]` | Typed references, validated exactly the way a thread message's links are — see [Typed references](#typed-references). |
 | `created_at` | RFC 3339 UTC | |
+| `ask_pending` | `true`, absent otherwise | An agent asked the user with `mention_user` and the ask is awaiting a later user comment or Dismiss. |
 
 ### Event
 
@@ -98,7 +99,7 @@ in this document, "plan" means the legacy flow and "task" means the tracker's.
 | `actor` | actor | |
 | `kind` | `created` \| `assigned` \| `unassigned` \| `moved` \| `labelled` \| `linked` \| `closed` \| `reopened` \| `dispatched` \| `tracked` \| `untracked` | |
 | `payload` | object | What the kind needs. `created` carries `{title}`; `moved` carries `{from, to}`; `assigned` carries `{assignee}`; `labelled` carries `{added, removed}`; `linked` carries the link that was added; `closed` carries `{reason}`; `dispatched` carries `{workspace_id?, entity_id, agent_id, kind}`; `tracked` and `untracked` carry `{agent_id}` and, when the tracking was a consequence rather than a request, `{by: "assignment"}`. Waiting-on also adds `unlinked`, `blocked`, `unblocked`, `dispatch_deferred` and `dispatch_failed`, described under Waiting-on verbs and capabilities. |
-| `mentions_user` | `true`, absent otherwise | Since 1.27.0, an agent's `created` event has this when `create_task` was called with `mention_user: true`. Like the same flag on an agent comment, it asks the user to read or answer and counts only until the user's read mark passes the event. Other events omit it. |
+| `mentions_user` | `true`, absent otherwise | Since 1.27.0, an agent's `created` event has this when `create_task` was called with `mention_user: true`. It counts until the user's read mark passes the event. Other events omit it. |
 
 ### Actors
 
@@ -1210,43 +1211,46 @@ somebody says they are.
 
 ### What needs the user (#144)
 
-A watched task is one the user can see; it needs them only when:
+A task with a pending agent ask stays in Needs you. A comment posted with
+`mention_user` opens an ask for that comment ID. Any later comment by the
+user on the same task answers earlier asks in timeline order. Dismiss acts
+on one comment. The read cursor continues to control unread activity.
 
-- it is **assigned to the user and not dependency-blocked**, or
-- an agent's `created` event they have not read **mentions them**
-  (`mention_user` on `create_task`, kept as `mentions_user` on the event since
-  1.27.0), or
-- an agent comment they have not read **mentions them** (`mention_user`, kept
-  as `mentions_user` on the comment), or
-- an agent comment they have not read **asked them** (`notify_user`, kept as
-  `notifies_user` on the comment since 1.23.0).
+An unfinished task also needs the user when:
+
+- it is **assigned to the user and not dependency-blocked**, subject to the
+  review assignment rules, or
+- it is watched and an unread agent `created` event **mentions them**
+  (`mention_user` on `create_task`), or
+- it is watched and an unread agent comment **notifies them**
+  (`notify_user` without `mention_user`).
+
+Marked review service mentions retain their read-scoped rules, including
+attention on finished reviews.
 
 The In review column alone no longer qualifies: agents review each other's
 work there, and a review round between agents has nothing for the user to
 decide. A task in review is assigned to whoever is reviewing it, and its card
 says so ("In review · Astra reviewer", "In review · you").
 
-A bridge announces the narrow rule as `tasks.commentUserNotifies`, and the
-created-event flag as `tasks.createdUserMentions`. Against a bridge without
-the narrow-rule name, a client keeps the earlier rule — In review, or any
-unread agent comment on a watched task — because such a bridge does not
-record which comments asked. A client that reads the created-event flag uses
-the event's own id and the same read mark as comments; it needs no separate
-state or clock. Older clients ignore the optional event field.
+A bridge announces sticky asks as `tasks.asks`. It carries older agent
+mentions forward when they are unread and unanswered on watched, unfinished
+tasks. The task page shows Dismiss on cached pending comments and sends `tasks.dismiss_ask`
+immediately. A successful reply updates the cache. Task summaries carry
+pending and read-scoped attention separately so Needs you works before the
+timeline is loaded.
 
-The inbox and the Tasks tab's Needs you read this from the same cached
-records: the task (its `watched`, `assignee` and `read_through`) and its
-timeline. Neither waits on the board's `tracker_task` feed row, whose unread
-count is re-read only with the board and can lag a comment an `tasks` push has
-already cached. Nor does the row stand in for the watch: after Stop watching,
-the cached task says `watched: false`, and the task leaves both at once.
+Older bridges with `tasks.commentUserNotifies` keep explicit mentions
+read-scoped. On bridges that lack that capability, In review or any unread
+agent comment on a watched task qualifies. Watching controls the ordinary
+inbox and unread counts.
 
 Dependency and dispatch bookkeeping (`blocked`, `unblocked`,
 `dispatch_deferred`, `dispatch_failed` and delivery settlement) updates the
 watched row without adding unread attention, setting mention/notification
 flags, advancing the human-attention anchor or crossing a dismissal line.
-Explicit comments and assignment to the user keep their own attention rules. An
-explicit unread question still needs the user while blocked. A user-held task
+Explicit comments and assignment to the user keep their own attention rules. A
+pending question still needs the user while blocked. A user-held task
 becomes Needs you when actionable again through the existing assignment rule,
 not because the unblock event asks a question. Neither waiting nor a failed
 automatic delivery silently adds a user watch.

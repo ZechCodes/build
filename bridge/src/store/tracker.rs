@@ -679,13 +679,29 @@ const APPEND_EVENT: &str = "INSERT OR IGNORE INTO tracker_events (id, task_id, a
 pub(super) fn write_tracker_task(tx: &Transaction, task: &Task) -> Result<(), StoreError> {
     super::waiting_on::note_task_write(tx, task)?;
     super::delivery_intents::note_task_write(tx, task)?;
-    let record = serde_json::to_string(task).expect("a task always serializes");
     let before: Option<Task> = tx
         .prepare_cached("SELECT record FROM tracker_tasks WHERE id=?1")?
         .query_row([&task.id], |row| row.get::<_, String>(0))
         .optional()?
         .map(|raw| decode(&raw, "tracker_tasks", &task.id))
         .transpose()?;
+    // Only the stall transition owns this marker. A prepared task write can
+    // have read the record before a background sweep or a descendant's comment.
+    let mut preserved;
+    let task = match &before {
+        Some(current) if current.stalled != task.stalled => {
+            preserved = task.clone();
+            preserved.stalled.clone_from(&current.stalled);
+            if crate::session_summary::message_millis(&preserved.updated_at)
+                < crate::session_summary::message_millis(&current.updated_at)
+            {
+                preserved.updated_at.clone_from(&current.updated_at);
+            }
+            &preserved
+        }
+        _ => task,
+    };
+    let record = serde_json::to_string(task).expect("a task always serializes");
     let fields = rusqlite::params![
         task.id,
         task.project_path,
@@ -751,6 +767,7 @@ pub(super) fn append_activity(
     comments: &[TaskComment],
     events: &[TaskEvent],
 ) -> Result<(), StoreError> {
+    let mut stall_activity = super::task_stalls::TaskStallTouches::default();
     for comment in comments {
         let inserted = tx
             .prepare_cached(APPEND_COMMENT)?
@@ -761,6 +778,8 @@ pub(super) fn append_activity(
                 serde_json::to_string(comment).expect("a comment always serializes"),
             ])?;
         if inserted != 0 {
+            super::tracker_asks::on_comment_inserted(tx, comment)?;
+            stall_activity.comment(comment);
             super::task_summaries::history_append(
                 tx,
                 super::task_summaries::HistoryKind::Comment,
@@ -777,6 +796,7 @@ pub(super) fn append_activity(
             serde_json::to_string(event).expect("an event always serializes"),
         ])?;
         if inserted != 0 {
+            stall_activity.event(event);
             super::task_summaries::history_append(
                 tx,
                 super::task_summaries::HistoryKind::Event,
@@ -787,7 +807,7 @@ pub(super) fn append_activity(
     }
     super::waiting_on::note_activity(tx, events)?;
     super::delivery_intents::note_activity(tx, events)?;
-    Ok(())
+    stall_activity.clear(tx)
 }
 
 /// Every record of one task's from one table, in the table's own order.

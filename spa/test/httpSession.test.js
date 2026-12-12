@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { openHttpSession } from "../src/core/httpSession.js";
 import resources from "../../fixtures/api/http/resource-manifest.json";
 import currentGreeting from "../../fixtures/api/v1/session.hello.json";
-import previousWire from "../../fixtures/api/verbs-3.49.json";
+import previousWire from "../../fixtures/api/history/verbs-3.48.json";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
 import { selectAdapter } from "../src/core/bridgeApi/index.js";
 
 const inventoryOperation = "secrets_inventory";
 const editOperation = "secrets_edit";
 const managementOperations = [inventoryOperation, editOperation];
+const failedMessageDismissal = "thread_dismiss_failed";
 const previousCapabilities = previousWire.capabilities.filter((name) => name !== "secrets.management");
 
 const readOnlyGreeting = {
@@ -70,10 +71,26 @@ describe("HTTP session adapter and fences", () => {
     }
   });
 
+  it("keeps failed-message dismissal optional for older HTTP openings", async () => {
+    const dismissalRoute = {
+      method: "thread.dismiss_failed", operationId: failedMessageDismissal, verb: "POST",
+      path: "/v1/entities/{entity_id}/failed-message-dismissals", pathParams: ["entity_id"],
+      queryParams: [], body: "remaining",
+    };
+    const routes = createHttpRoutes({ ...manifest, operations: [...manifest.operations, dismissalRoute] });
+    const { endpoint } = make();
+    const session = await openHttpSession({ endpoint, routes });
+    session.allowRefresh();
+    await expect(session.rawCall("thread.dismiss_failed", { entity_id: "run", sequence: 31 }))
+      .rejects.toMatchObject({ code: "unsupported" });
+    expect(endpoint.request).not.toHaveBeenCalled();
+    session.close();
+  });
+
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
     const baseline = resources.operations.filter(({ operationId }) =>
-      ![readId, ...managementOperations, "thread_dismiss_failed"].includes(operationId));
+      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };

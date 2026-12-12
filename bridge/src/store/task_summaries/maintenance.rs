@@ -136,6 +136,13 @@ fn parent_subtasks_refresh(conn: &Connection, parent: Option<&str>) -> Result<()
 }
 
 /// Query facts, then the parent's counts when this task's Needs you answer moved.
+pub(in crate::store) fn ask_resolution_changed(
+    conn: &Connection,
+    id: &str,
+) -> Result<(), StoreError> {
+    projection_refresh(conn, id)
+}
+
 fn projection_refresh(conn: &Connection, id: &str) -> Result<(), StoreError> {
     if query_projection::refresh(conn, id)? {
         parent_subtasks_refresh(conn, parent_of(conn, id)?.as_deref())?;
@@ -158,7 +165,7 @@ fn compact_task(task: &Task) -> Value {
         "attachment_count":task.attachments.len(),"identities":identities,
         "watched":task.watched,"read_through":task.read_through,"watch_started_after":task.watch_started_after,
         "dismissed_through":task.dismissed_through,"activity_session":task.activity_session,
-        "closed_at":task.closed_at,"done_at":task.done_at})
+        "closed_at":task.closed_at,"done_at":task.done_at,"stalled":task.stalled})
 }
 
 pub(crate) fn task_remove(conn: &Connection, id: &str) -> Result<(), StoreError> {

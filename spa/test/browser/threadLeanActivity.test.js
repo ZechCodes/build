@@ -6,7 +6,7 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); });
 afterAll(async () => { await session?.close(); });
 
-async function seedLeanThread({ warm, mixed, sparse, cachedPreview, previewFailure }) {
+async function seedLeanThread({ warm, mixed, sparse, short, cachedPreview, previewFailure }) {
   const { App } = window.__layoutModules.app;
   const { readCached, writeCached } = window.__layoutModules.cache;
   const { threadWindow } = window.__layoutModules.sync;
@@ -42,11 +42,16 @@ async function seedLeanThread({ warm, mixed, sparse, cachedPreview, previewFailu
     activityDigests: [...closedThread.activityDigests, { from_sequence: 102, through_sequence: 200, rows: 99, tool_calls: 99 }],
   };
   const sparseThread = { ...closedThread, items: closedThread.items.slice(0, 2), deliveredSequence: 100 };
-  const previewRows = (through) => Array.from({ length: 5 }, (_, index) => activity(through - 4 + index));
+  const shortThread = {
+    items: [message(1, "Start"), activity(7)], deliveredSequence: 7,
+    activityDigests: [{ from_sequence: 2, through_sequence: 7, rows: 6, tool_calls: 6 }],
+  };
+  const previewRows = (through, limit = 5) => Array.from({ length: limit }, (_, index) => activity(through - limit + 1 + index));
   if (cachedPreview) {
-    await writeCached({ ...threadAddress, kind: "activity", sub: `${agentId}:preview:2:100` }, { items: previewRows(100) });
+    const through = short ? 7 : 100;
+    await writeCached({ ...threadAddress, kind: "activity", sub: `${agentId}:preview:2:${through}` }, { items: previewRows(through) });
   }
-  await writeCached(threadAddress, sparse ? sparseThread : mixed ? mixedThread : warm ? {
+  await writeCached(threadAddress, short ? shortThread : sparse ? sparseThread : mixed ? mixedThread : warm ? {
     items: [message(1, "Start"), activity(2)], deliveredSequence: 2,
     activityDigests: [{ from_sequence: 2, through_sequence: 2, rows: 1, tool_calls: 1 }],
   } : closedThread);
@@ -98,10 +103,10 @@ async function seedLeanThread({ warm, mixed, sparse, cachedPreview, previewFailu
     call: async (method, params) => {
       if (method === "models.list") return { providers: [] };
       if (method !== "thread.activity") return {};
-      if (params.limit === 5) {
+      if (params.limit === 5 || params.limit === 6) {
         window.__previewCalls.push(params);
         if (previewFailure) throw new Error("Preview unavailable");
-        return mixed || sparse ? { items: previewRows(params.through_sequence) } : { items: [] };
+        return mixed || sparse || short ? { items: previewRows(params.through_sequence, params.limit) } : { items: [] };
       }
       window.__activityCalls.push(params);
       return new Promise((resolve, reject) => window.__pendingActivity.push({ resolve, reject }));
@@ -119,7 +124,7 @@ async function mountLeanThread(page, basePath, options = {}) {
     sync: "src/core/threadSync.js",
   }, basePath);
   await page.evaluate(seedLeanThread, options);
-  await page.locator(".thread-activity-group-toggle").waitFor();
+  await page.locator(".thread-activity-run").waitFor();
 }
 
 it.each([{ width: 1180, height: 840 }, { width: 390, height: 844 }])("opens a lean run behind the existing throbber at $width pixels", async (viewport) => {
@@ -127,7 +132,7 @@ it.each([{ width: 1180, height: 840 }, { width: 390, height: 844 }])("opens a le
     await mountLeanThread(page, basePath);
     const toggle = page.locator(".thread-activity-group-toggle");
     const spinner = page.locator('.thread-activity-group [role="status"] .throbber');
-    expect(await toggle.textContent()).toBe("See 99 recent actions");
+    expect(await toggle.textContent()).toBe("See 99 past actions");
     // Measure in the same DOM turn as the click, before fold persistence.
     expect(await toggle.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(true);
     await page.waitForFunction(() => window.__activityCalls.length === 1);
@@ -164,7 +169,7 @@ it("fetches missing interior rows after a warm lean catch-up closes the run", as
   await session.withPage(async ({ page, basePath }) => {
     await mountLeanThread(page, basePath, { warm: true });
     await page.evaluate(() => window.__leanCatchUp());
-    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.textContent === "See 99 recent actions");
+    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.textContent === "See 99 past actions");
     const toggle = page.locator(".thread-activity-group-toggle");
     expect(await toggle.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(true);
     await page.waitForFunction(() => window.__activityCalls.length === 1);
@@ -180,7 +185,7 @@ it("keeps an updated warm live tail window-backed and paints its later tool resu
   await session.withPage(async ({ page, basePath }) => {
     await mountLeanThread(page, basePath, { warm: true });
     await page.evaluate(() => window.__updatedLeanTail());
-    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.textContent === "See 99 recent actions");
+    await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.textContent === "See 97 past actions");
     const toggle = page.locator(".thread-activity-group-toggle");
     expect(await toggle.evaluate((node) => { node.click(); return !!document.querySelector('[role="status"] .throbber'); })).toBe(false);
     await page.waitForFunction(() => document.querySelectorAll(".thread-activity-group-list > .thread-activity").length === 2);
@@ -224,7 +229,7 @@ it("fills a sparse mixed tail preview and pages the closed activity beside the n
     expect(await run.count()).toBe(1);
     expect(await run.getAttribute("data-activity-from")).toBe("2");
     expect(await run.getAttribute("data-activity-through")).toBe("200");
-    expect(await run.locator(".thread-activity-group-toggle").textContent()).toBe("See 199 recent actions");
+    expect(await run.locator(".thread-activity-group-toggle").textContent()).toBe("See 194 past actions");
     expect(await page.evaluate(() => window.__previewCalls.map(({ limit }) => limit))).toEqual([5, 5]);
     await run.locator(".thread-activity-group-toggle").click();
     await page.waitForFunction(() => window.__activityCalls.length === 1);
@@ -260,6 +265,17 @@ it.each([false, true])("paints a sparse opening without replaying preview motion
       return { first: window.__previewFrames.at(0), calls: window.__previewCalls.length };
     });
     expect(returned).toEqual({ first: { rows: 5, animations: 0 }, calls: opening.calls });
+  }, { width: 390, height: 844 });
+}, 30_000);
+
+it("fills a six-action group even when an older five-row preview is cached", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountLeanThread(page, basePath, { short: true, cachedPreview: true });
+    const group = page.locator(".thread-activity-run");
+    expect(await group.locator(".thread-activity-group-toggle").count()).toBe(0);
+    await group.locator('.thread-activity-run-preview > [data-sequence="2"]').waitFor();
+    expect(await group.locator(".thread-activity-run-preview > [data-sequence]").count()).toBe(6);
+    expect(await page.evaluate(() => window.__previewCalls.map(({ limit }) => limit))).toEqual([6]);
   }, { width: 390, height: 844 });
 }, 30_000);
 

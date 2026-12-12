@@ -222,6 +222,13 @@ impl AppState {
         let task =
             self.task_with_read_identities(task.clone(), &timeline, &StoredRosters::default());
         let mut answer = super::views::read_task_json(project_id, &task, &timeline);
+        if let Some(resolution) = self
+            .tracker_store()?
+            .task_ask_resolution(&task.id)
+            .stored()?
+        {
+            answer["ask_resolution"] = serde_json::json!(resolution);
+        }
         self.extend_task_waiting_summary(&task, &mut answer)?;
         Ok(answer)
     }

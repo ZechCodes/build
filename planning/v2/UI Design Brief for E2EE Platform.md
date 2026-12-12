@@ -138,6 +138,7 @@ The board answers one question: **what needs me, and what doesn't?**
   - **Needs you** — plan_review, review, blocked, failed, idle_unreported
   - **Working** — planning, building (and a collapsed "Done" section: merged/abandoned)
 - A task card shows: title/goal, project + branch, phase chip, time-in-state, and a one-line payload (the `done` summary, the blocked reason, or for working tasks a quiet progress fact: "7 files changed · last activity 2m ago").
+- Build shows Stalled on task cards, task lines, and page headers when the cached task carries a stall marker. The timeline shows when Build marked or cleared the task.
 - Cards in **Needs you** are visually loud (accent color, top of screen). Cards in **Working** are visually quiet — almost greyed. The design should make an empty "Needs you" bucket feel like an achievement: *nothing needs you, go live your life.*
 - No terminal previews, no streaming text on any card.
 - Primary action on the board: **New Task** (prominent, fast).
@@ -262,6 +263,7 @@ Push notifications mirror the card title + one-line payload (content travels enc
 - **Devices & keys:** paired devices, key fingerprints displayed for verification, revoke. This page is part of the product's pitch — design it to be shown off, not buried. Plain-language framing: "Build's servers move ciphertext. These keys are why."
 - **Harnesses:** detected credentials per harness with class and billing bucket, versioned detection timestamp, re-check button. The "what these credentials can do keeps changing upstream" reality should be visible here, calmly.
 - **Projects:** merge behavior (merge to base / push branch / open PR), template overrides (links to `.build/templates/` files — the UI doesn't edit them in v1, it documents them).
+- **Project lifecycle:** the time an In progress or In review task must be idle before Build marks it stalled and nudges the coordinator.
 
 ---
 

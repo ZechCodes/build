@@ -286,17 +286,29 @@ test("authenticated opening must advertise compatible complete manifest and expl
 test("desktop opens legacy, read-only and released task detail inventories", async (t) => {
   const current = JSON.parse(readFileSync(new URL("../src/bridge-http-resources.json", import.meta.url)));
   const greeting = JSON.parse(readFileSync(new URL("../../fixtures/api/v1/session.hello.json", import.meta.url))).result;
-  const release = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.49.json", import.meta.url)));
-  assert.equal(release.api_version, "3.49.0");
+  const release = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.48.json", import.meta.url)));
+  assert.equal(release.api_version, "3.48.0");
   assert.ok(release.capabilities.includes("secrets.inventory"));
   assert.ok(release.capabilities.includes("secrets.edit"));
-  assert.ok(release.capabilities.includes("secrets.management"));
-  assert.equal(greeting.api_version, "3.50.0");
+  assert.ok(!release.capabilities.includes("secrets.management"));
+  const stalled = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.50.json", import.meta.url)));
+  assert.equal(stalled.api_version, "3.50.0");
+  assert.ok(stalled.capabilities.includes("tasks.stalled"));
+  assert.ok(!stalled.capabilities.includes("tasks.asks"));
+  const predecessor = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.51.json", import.meta.url)));
+  assert.equal(predecessor.api_version, "3.51.0");
+  assert.ok(predecessor.capabilities.includes("tasks.asks"));
+  assert.ok(!predecessor.capabilities.includes("threads.dismissFailed"));
+  assert.equal(greeting.api_version, "3.52.0");
+  assert.ok(greeting.capabilities.includes("tasks.stalled"));
   assert.ok(greeting.capabilities.includes("secrets.management"));
+  assert.ok(greeting.capabilities.includes("tasks.asks"));
+  assert.ok(greeting.capabilities.includes("threads.dismissFailed"));
   assert.ok(release.capabilities.includes("tasks.secretDetail"));
   assert.ok(release.capabilities.includes("tasks.secretAttachments"));
   const operationId = "tasks_secretDetail";
-  const optionalOperations = [operationId, "secrets_inventory", "secrets_edit", "thread_dismiss_failed"];
+  const optionalOperations = [operationId, "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
+    "tasks_dismiss_ask", "thread_dismiss_failed"];
   const baseline = current.operations.filter((operation) => !optionalOperations.includes(operation.operationId));
   const legacyIds = baseline.map((operation) => operation.operationId);
   const releasedGreeting = { ...greeting, api_version: release.api_version, capabilities: release.capabilities };
@@ -308,6 +320,8 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
     [current.operations, legacyIds, legacyGreeting],
     [current.operations, current.transport.operation_ids, readGreeting],
     [current.operations, current.transport.operation_ids, releasedGreeting],
+    [current.operations, current.transport.operation_ids.filter((id) => !["tasks_dismiss_ask", "thread_dismiss_failed"].includes(id)), stalled],
+    [current.operations, current.transport.operation_ids.filter((id) => id !== "thread_dismiss_failed"), predecessor],
     [current.operations, legacyIds, greeting],
     [baseline, current.transport.operation_ids, greeting],
     [current.operations, current.transport.operation_ids, greeting],
@@ -325,7 +339,7 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
     const { handle } = await h.bridge.discover(h.owner, "https://bridge.test");
     await h.bridge.open(h.owner, handle, ">=3 <4");
     await h.bridge.request(h.owner, handle, "tasks_get", { task_id: "task" });
-    if (operations === current.operations && operation_ids === current.transport.operation_ids) {
+    if (operations === current.operations && operation_ids.includes(operationId)) {
       await h.bridge.request(h.owner, handle, operationId, { task_id: "task", limit: 2 });
       const { url, opts } = h.requests.at(-1);
       assert.ok(url.endsWith("/v1/tasks/task/secret-detail-queries"));

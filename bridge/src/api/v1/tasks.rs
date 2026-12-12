@@ -85,6 +85,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         v1_method!("tasks.watch", tasks_watch, TaskIdParams, TaskAnswer),
         v1_method!("tasks.unwatch", tasks_unwatch, TaskIdParams, TaskAnswer),
         v1_method!(
+            "tasks.dismiss_ask",
+            tasks_dismiss_ask,
+            TasksDismissAskParams,
+            TaskAskDismissed
+        ),
+        v1_method!(
             "tasks.read_through",
             tasks_read_through,
             TasksReadThroughParams,
@@ -825,6 +831,15 @@ impl Serialize for TasksAssignParams {
     }
 }
 
+/// One ask comment selected by a device user.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TasksDismissAskParams {
+    #[serde(deserialize_with = "crate::renamed_ids::current")]
+    pub task_id: String,
+    #[serde(deserialize_with = "crate::renamed_ids::current")]
+    pub comment_id: String,
+}
+
 /// How far the user has read one task.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TasksReadThroughParams {
@@ -917,6 +932,9 @@ pub struct TaskLinks {
 /// One task, as every tracker verb answers it.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskView {
+    /// Since 3.50.0. When Build marked this open task stalled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalled: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<TaskDependenciesView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -994,6 +1012,12 @@ pub struct TaskView {
     pub unread_mentions: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread_service_mentions: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_pending_asks: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_unread_transient_mentions: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_resolution: Option<String>,
     /// Present (including null) on bounded details and scoped task heads.
     #[serde(
         default,
@@ -1236,6 +1260,8 @@ pub struct TaskSummaryReviewView {
 /// List/card/badge/navigation data only. Detail content stays on tasks.get.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskSummaryView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalled: Option<String>,
     #[serde(
         default,
         deserialize_with = "nullable_provided",
@@ -1286,6 +1312,12 @@ pub struct TaskSummaryView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread_service_mentions: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_pending_asks: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_unread_transient_mentions: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_resolution: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_started_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_activity_ms: Option<i64>,
@@ -1322,6 +1354,13 @@ pub struct TaskAnswer {
     pub task: TaskView,
 }
 
+/// The committed task and the ask acknowledged by dismissal.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TaskAskDismissed {
+    pub task: TaskView,
+    pub comment_id: String,
+}
+
 /// One comment on one task.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskCommentView {
@@ -1341,6 +1380,8 @@ pub struct TaskCommentView {
     pub opinion: Option<crate::tracker::ReviewOpinion>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub mentions_user: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ask_pending: bool,
     /// An agent's comment written with `notify_user` (#144). Absent otherwise.
     #[serde(default, skip_serializing_if = "is_false")]
     pub notifies_user: bool,
@@ -1884,6 +1925,15 @@ fn tasks_watch(app: &mut AppState, params: TaskIdParams) -> Result<Answer<TaskAn
 
 fn tasks_unwatch(app: &mut AppState, params: TaskIdParams) -> Result<Answer<TaskAnswer>, ApiError> {
     answer(app.tasks_unwatch(&params.wire())).map_err(refine)
+}
+
+fn tasks_dismiss_ask(
+    app: &mut AppState,
+    params: TasksDismissAskParams,
+) -> Result<Answer<TaskAskDismissed>, ApiError> {
+    answer(Ok(
+        app.tasks_dismiss_ask(&params.task_id, &params.comment_id)?
+    ))
 }
 
 fn tasks_read_through(

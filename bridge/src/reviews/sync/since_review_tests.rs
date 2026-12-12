@@ -24,6 +24,7 @@ fn review_latest(fixture: &Fixture, author: Actor, at: &str) -> String {
             verdict: ReviewVerdict::Approve,
         })),
         mentions_user: false,
+        ask_pending: false,
         notifies_user: false,
         refs: vec![],
         attachments: vec![],

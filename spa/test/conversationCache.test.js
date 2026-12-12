@@ -429,7 +429,7 @@ describe("a message sent from this panel", () => {
     const call = vi.fn(async () => ({ item: dismissed, thread_id: threadId }));
     await cache.writeCached(threadAddress, { ...savedWindow, thread_id: threadId, items: [failed], deliveredSequence: 8 });
     const repository = createChatRepository({ scope, call });
-    repository.configureCapabilities({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] });
+    repository.configureCapabilities({ api_version: "3.52.0", capabilities: ["threads.dismissFailed"] });
     const controller = repository.controller({ entityId: "run-3", agentId: "ag-1", conversationId: "ag-1", threadId });
 
     await expect(controller.resolveFailedPost({ sequence: 8, edit: false })).resolves.toBe(true);
@@ -457,7 +457,7 @@ describe("a message sent from this panel", () => {
     await cache.writeCached(threadAddress, { ...savedWindow, thread_id: threadId, items: [failed], deliveredSequence: 8 });
     const openController = () => {
       const repository = createChatRepository({ scope, call });
-      repository.configureCapabilities({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] });
+      repository.configureCapabilities({ api_version: "3.52.0", capabilities: ["threads.dismissFailed"] });
       return { repository, controller: repository.controller({ entityId: "run-3", agentId: "ag-1", conversationId: "ag-1", threadId }) };
     };
     const first = openController();

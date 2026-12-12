@@ -306,6 +306,8 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "reviews.rs::write_header -> reviews",
         "secrets/schema_task.rs::rebuild -> <dynamic>", // Startup only: copies private vault tables before the store is published.
         "task_rename.rs::rewrite_table -> <dynamic>",
+        "task_stalls.rs::save_agent_stall_activity -> agents", // Private stall clock only; the status observer owns publication.
+        "task_stalls.rs::set_marker -> tracker_tasks",
         "task_summaries.rs::reset_table -> <dynamic>",
         "terminal_attention.rs::save_terminal_interaction -> attention",
         "tracker.rs::append_activity -> tracker_comments",
@@ -316,6 +318,9 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> tracker_events",
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> tracker_tasks",
         "tracker.rs::write_tracker_task -> tracker_tasks",
+        "tracker_asks.rs::dismiss_task_ask -> tracker_comments",
+        "tracker_asks.rs::migrate_task -> tracker_comments",
+        "tracker_asks.rs::on_comment_inserted -> tracker_comments",
         "waiting_on/graph.rs::add_edges -> tracker_task_dependencies",
         "waiting_on/graph.rs::edit -> tracker_task_dependencies",
         "waiting_on/graph.rs::edit -> tracker_tasks",
@@ -370,6 +375,10 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
             &["before_device_item"][..],
         ),
         (
+            "operations/delivery_status.rs::dismiss_failed_message",
+            &["in_transaction", "write_status"][..],
+        ),
+        (
             "retention.rs::prune_conversation_batch",
             &["before_device_item"][..],
         ),
@@ -406,7 +415,27 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
             "tracker.rs::write_tracker_task",
             &["touch_task", "task_written"][..],
         ),
-        ("tracker.rs::append_activity", &["history_append"][..]),
+        (
+            "tracker.rs::append_activity",
+            &["on_comment_inserted", "history_append"][..],
+        ),
+        (
+            "tracker_asks.rs::dismiss_task_ask",
+            &["in_transaction", "touch_task", "ask_resolution_changed"][..],
+        ),
+        (
+            "tracker_asks.rs::migrate",
+            &["transaction", "migrate_batch"][..],
+        ),
+        ("tracker_asks.rs::migrate_batch", &["migrate_task"][..]),
+        (
+            "tracker_asks.rs::migrate_task",
+            &["touch_task", "ask_resolution_changed"][..],
+        ),
+        (
+            "task_stalls.rs::set_marker",
+            &["touch_task", "task_refresh", "append_activity"][..],
+        ),
         (
             "tracker.rs::delete_tracker_tasks_with_checkpoint",
             &["task_remove", "dependency_refresh"][..],

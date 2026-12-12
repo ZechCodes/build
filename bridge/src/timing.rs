@@ -62,6 +62,7 @@ const INTERNAL_METHODS: &[&str] = &[
     "device.registry_adoption",
     "workspace.reclaim_sweep",
     "tasks.delivery_service",
+    "tasks.stall_sweep",
     "update.admission_reopened",
 ];
 

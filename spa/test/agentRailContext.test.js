@@ -153,7 +153,7 @@ describe("the page above the window", () => {
   it("advances through an older page containing only a dismissed message", async () => {
     const { greetBridge } = await import("../src/core/changeEvents.js");
     const { threadPageFloor } = await import("../src/core/thread.js");
-    await greetBridge(async () => ({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
+    await greetBridge(async () => ({ api_version: "3.52.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
     await cache.writeCached(address, { items: [item(3)], deliveredSequence: 3, olderItemsRemain: true, activityDigests: [] });
     const dismissed = { type: "message", data: { sequence: 2, updated_sequence: 4, role: "user", delivery_status: "dismissed" } };
     const call = vi.fn(async () => ({ items: [], dismissed_items: [dismissed], oldest_sequence: 2, has_more: true }));

@@ -11,6 +11,8 @@ use crate::tracker::{
 const PROJECT: &str = "/repo";
 const OTHER_PROJECT: &str = "/other-repo";
 
+#[path = "tracker_stalls.rs"]
+mod stalls;
 #[path = "tracker_timeline.rs"]
 mod timeline;
 
@@ -49,6 +51,7 @@ fn comment(task: &Task, body: &str, at: &str) -> TaskComment {
         reply_to: None,
         opinion: None,
         mentions_user: false,
+        ask_pending: false,
         notifies_user: false,
         refs: Vec::new(),
         attachments: Vec::new(),

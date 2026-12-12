@@ -104,8 +104,11 @@ mod task_observation;
 mod task_rename;
 pub(crate) mod task_secret_receipts;
 pub use task_secret_receipts::{TaskSecretAcceptance, TaskSecretMethod, TaskSecretRequest};
+mod task_stalls;
+pub(crate) use task_stalls::{TaskStallChange, TaskStallFact};
 mod task_summaries;
 mod tracker;
+mod tracker_asks;
 pub(crate) use task_observation::{TrackerTaskObservation, TrackerTaskPublication};
 pub use task_summaries::{
     SubtaskDigest, TaskCounts, TaskFilterChoice, TaskQueryFilter, TaskQueryOrder,
@@ -117,6 +120,7 @@ mod terminal_attention;
 mod user_session;
 mod workspace_lifecycle;
 pub use workspace_lifecycle::IdleDigestsSent;
+pub(crate) use workspace_lifecycle::TaskStallReports;
 
 #[cfg(test)]
 pub use conversations::items_decoded;
@@ -151,6 +155,8 @@ pub enum StoreError {
     TaskSummaryInvalid(String),
     #[error("Task history cursor is no longer current; read its newest page again")]
     TaskTimelineCursorInvalid,
+    #[error("task stall read pool is busy")]
+    TaskStallReadBusy,
     #[error("invalid retention policy: {0}")]
     RetentionInvalid(String),
     #[error("mutation journal: {0}")]
@@ -527,6 +533,7 @@ impl Store {
             secrets::upgrade_edit_schema(&conn, 27, None)?;
         }
         tracker::initialize_list_key(&conn)?;
+        tracker_asks::install(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;
         sync::initialize(&mut conn, &dir.join(DB_FILE), restored)?;
         secrets::inventory::projection::initialize(&mut conn)?;
@@ -535,6 +542,7 @@ impl Store {
             task_summaries::mark_complete(&mut conn)?;
         }
         let writer = StoreWriter::new(conn);
+        tracker_asks::migrate(&writer)?;
         // Recover ambiguous claims without executing any command at startup.
         writer.recover_mutations()?;
         let read_pool = ReadPool::open(

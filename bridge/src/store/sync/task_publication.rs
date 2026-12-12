@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub(in crate::store) fn install(conn: &Connection) -> Result<(), StoreError> {
-    conn.execute_batch("CREATE TEMP TABLE sync_task_touches(task_id TEXT PRIMARY KEY,force INTEGER NOT NULL) WITHOUT ROWID;")?;
+    conn.execute_batch("CREATE TEMP TABLE sync_task_touches(task_id TEXT PRIMARY KEY,force INTEGER NOT NULL,stall_cleared INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;")?;
     Ok(())
 }
 
@@ -27,7 +27,9 @@ pub(in crate::store) fn touch(conn: &Connection, id: &str, force: bool) -> Resul
         return Ok(());
     }
     let inserted = conn
-        .prepare_cached("INSERT OR IGNORE INTO temp.sync_task_touches VALUES(?1,?2)")?
+        .prepare_cached(
+            "INSERT OR IGNORE INTO temp.sync_task_touches(task_id,force) VALUES(?1,?2)",
+        )?
         .execute(params![id, force])?;
     if inserted != 0 {
         if let Some((project, value)) = projection(conn, id)? {
@@ -43,6 +45,26 @@ pub(in crate::store) fn touch(conn: &Connection, id: &str, force: bool) -> Resul
             .execute([id])?;
     }
     Ok(())
+}
+
+pub(in crate::store) fn flag_task_stall_clear(
+    conn: &Connection,
+    id: &str,
+) -> Result<(), StoreError> {
+    conn.prepare_cached("UPDATE temp.sync_task_touches SET stall_cleared=1 WHERE task_id=?1")?
+        .execute([id])?;
+    Ok(())
+}
+
+pub(in crate::store) fn task_stall_clears(
+    conn: &Connection,
+    task: &str,
+) -> Result<Vec<String>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT task_id FROM temp.sync_task_touches WHERE stall_cleared=1 AND task_id<>?1 ORDER BY task_id",
+    )?;
+    let rows = statement.query_map([task], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 pub(in crate::store) fn collect(

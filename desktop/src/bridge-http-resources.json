@@ -101,6 +101,7 @@
       "project_set_compaction",
       "project_set_isolation",
       "project_set_remote",
+      "project_set_task_stall_thresholds",
       "project_sync_source",
       "project_update_source",
       "push_registerKey",
@@ -136,6 +137,7 @@
       "tasks_comment",
       "tasks_counts",
       "tasks_create",
+      "tasks_dismiss_ask",
       "tasks_filterChoices",
       "tasks_get",
       "tasks_list",
@@ -166,7 +168,6 @@
       "thread_activity",
       "thread_attach",
       "thread_attachment",
-      "thread_dismiss_failed",
       "thread_operation",
       "thread_page",
       "thread_post",
@@ -1835,6 +1836,26 @@
       }
     },
     {
+      "method": "project.set_task_stall_thresholds",
+      "operationId": "project_set_task_stall_thresholds",
+      "verb": "PUT",
+      "path": "/v1/projects/{project_id}/task-stall-thresholds",
+      "pathParams": [
+        "project_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/board.rs",
+        "params": "ProjectSetTaskStallThresholdsParams",
+        "result": "ProjectRow"
+      }
+    },
+    {
       "method": "project.sync_source",
       "operationId": "project_sync_source",
       "verb": "POST",
@@ -2540,6 +2561,27 @@
       }
     },
     {
+      "method": "tasks.dismiss_ask",
+      "operationId": "tasks_dismiss_ask",
+      "verb": "PUT",
+      "path": "/v1/tasks/{task_id}/comments/{comment_id}/dismissal",
+      "pathParams": [
+        "task_id",
+        "comment_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/tasks.rs",
+        "params": "TasksDismissAskParams",
+        "result": "TaskAskDismissed"
+      }
+    },
+    {
       "method": "tasks.filterChoices",
       "operationId": "tasks_filterChoices",
       "verb": "POST",
@@ -3133,26 +3175,6 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "ThreadAttachmentParams",
         "result": "AttachmentContent"
-      }
-    },
-    {
-      "method": "thread.dismiss_failed",
-      "operationId": "thread_dismiss_failed",
-      "verb": "POST",
-      "path": "/v1/entities/{entity_id}/failed-message-dismissals",
-      "pathParams": [
-        "entity_id"
-      ],
-      "queryParams": [],
-      "body": "remaining",
-      "scope": "existing typed method authorization and source selectors",
-      "requestMaxBytes": 1048576,
-      "responseMaxBytes": 8388608,
-      "requires_events": false,
-      "contract": {
-        "source": "bridge/src/api/v1/thread.rs",
-        "params": "ThreadDismissFailedParams",
-        "result": "ThreadDismissed"
       }
     },
     {

@@ -611,6 +611,7 @@ pub struct AppState {
     /// The size walks the Workspaces tab asked for (#273), which the size
     /// walker (`app/workspaces/sizes.rs`) takes one at a time.
     size_requests: std::sync::Arc<crate::reclaim::SizeRequests>,
+    stall_sweep_wakeup: std::sync::Arc<tokio::sync::Notify>,
     /// The harnesses out of usage on this device, and the agents whose turns
     /// stopped at a limit (task #58). In memory: a restart resumes every live
     /// agent anyway, and one still limited says so again on its first turn.
@@ -939,6 +940,7 @@ impl AppState {
             reclaim_settings: Default::default(),
             reclaim_stop: Default::default(),
             size_requests: Default::default(),
+            stall_sweep_wakeup: Default::default(),
             usage_limits: Default::default(),
             operation_ledger: Default::default(),
             self_handle: None,

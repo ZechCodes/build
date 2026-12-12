@@ -4,7 +4,7 @@
 // secrets.* writes vault/conversation metadata and stays outside this task set.
 // environment.delete removes only an empty environment and is also non-task.
 const taskWrites = new Set([
-  "tasks.assign", "tasks.attach", "tasks.close", "tasks.comment", "tasks.create",
+  "tasks.assign", "tasks.attach", "tasks.close", "tasks.comment", "tasks.create", "tasks.dismiss_ask",
   "tasks.read_through", "tasks.reopen", "tasks.unwatch", "tasks.update",
   "tasks.waiting_on.add", "tasks.waiting_on.remove", "tasks.watch",
   "tasks.review.act", "tasks.review.close", "tasks.review.complete", "tasks.review.merge",
@@ -12,8 +12,9 @@ const taskWrites = new Set([
   "tasks.review.retryDelivery", "tasks.review.snapshot", "tasks.review.update",
   // Task Inbox actions use generic entity verbs. Their IDs have no guaranteed
   // prefix, so conservatively fence these device-wide. Project deletion owns
-  // task deletion; there is no tasks.delete/dismiss/tracking wire method.
+  // task deletion.
   "entity.seen", "entity.dismiss", "entity.mute", "project.delete", "project.archive", "project.restore",
+  "project.set_task_stall_thresholds",
 ]);
 
 const states = new Map();

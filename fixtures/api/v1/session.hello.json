@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.50.0",
+    "api_version": "3.52.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -130,6 +130,7 @@
       "project.set_compaction",
       "project.set_isolation",
       "project.set_remote",
+      "project.set_task_stall_thresholds",
       "project.sync_source",
       "project.update_source",
       "projects.addedSources",
@@ -184,6 +185,7 @@
       "task.stages",
       "tasks.activitySessions",
       "tasks.agentIdentities",
+      "tasks.asks",
       "tasks.assign",
       "tasks.assignProjectAgent",
       "tasks.attach",
@@ -200,6 +202,7 @@
       "tasks.counts",
       "tasks.create",
       "tasks.createdUserMentions",
+      "tasks.dismiss_ask",
       "tasks.doneSinceLeft",
       "tasks.filterChoices",
       "tasks.get",
@@ -245,6 +248,7 @@
       "tasks.reviewComments",
       "tasks.secretAttachments",
       "tasks.secretDetail",
+      "tasks.stalled",
       "tasks.subtasks",
       "tasks.timelinePaged",
       "tasks.unreadCounts",
@@ -472,8 +476,21 @@
       "secrets.management"
     ]
   },
-  "failed_message_dismissal": {
+  "task_stalls": {
     "since": "3.50.0",
+    "capabilities": [
+      "tasks.stalled",
+      "project.set_task_stall_thresholds"
+    ]
+  },
+  "task_asks": {
+    "since": "3.51.0",
+    "capabilities": [
+      "tasks.asks"
+    ]
+  },
+  "failed_message_dismissal": {
+    "since": "3.52.0",
     "capabilities": [
       "threads.dismissFailed"
     ]

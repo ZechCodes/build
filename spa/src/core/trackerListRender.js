@@ -37,6 +37,7 @@ import {
   reviewerWords,
   rowLabelsHtml,
   statusChipHtml,
+  taskStalledHtml,
 } from "./trackerChips.js";
 
 /**
@@ -59,6 +60,7 @@ const factsHtml = (task, columns, nowMs, reading) =>
     // on a closed task is where it stopped, not where it is.
     closedChipHtml(task.state),
     statusChipHtml(columns, task.status, reviewerWords(task, reading)),
+    taskStalledHtml(task),
     taskReviewSummaryHtml(taskReviewSummaryFor(task, reading.reviewFacts?.get(task.id)), reading.reviewSupport),
     ageHtml(task.updated_at, nowMs),
     rowLabelsHtml(task.labels),

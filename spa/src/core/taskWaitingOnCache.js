@@ -12,10 +12,13 @@ import { preserveTaskActionMarks, summaryTaskMutation, summaryAddress, withTaskW
 import { observeTaskContent, reconcileTaskContent, withTaskContentComponents, taskContentHeaderBaseline, taskContentFragment, withTaskWatchIntentNote } from "./taskContentAuthority.js";
 import { taskWatchLists, taskWatchSettlementFragment, retireTaskWatchOwnerStamp, terminalWatchNote, retireTaskWatchFacts, restorePageWatch } from "./taskWatchAuthority.js";
 import { hasPendingTaskMutationBesidesReadThrough } from "./taskMutationFence.js";
+import { clearTimelineAsks, timelineAskResolution } from "./taskTimelineWindow.js";
+import { preserveUnobservedAskFacts } from "./taskSummaryProjection.js";
 
 const newer = (held, incoming) => Date.parse(held?.updated_at) > Date.parse(incoming?.updated_at);
 
 function actionTask(held, incoming, read, projection, options) {
+  incoming = preserveUnobservedAskFacts(held, incoming);
   const selected = reconcileTaskContent(held, observeTaskContent(incoming, { contentRead: options.contentRead, coverage: "full" }), options);
   if (!selected.task) return { task: undefined, acceptedBody: false };
   const ordinary = preserveTaskReviewSummary(held, incoming, { readOrder: read, keepHeld: newer(held, incoming),
@@ -32,7 +35,14 @@ function detailWithResponse(held, answer, read, projection, options) {
   const timeline = selected.acceptedBody && Object.hasOwn(answer, "timeline") ? answer.timeline : held?.timeline;
   const detail = preserveTaskFloors(held, { ...held, task: selected.task, timeline: timeline || [] });
   const marks = actionDetailMarks(before, detail.task, selected.task);
-  return { ...detail, task: withTaskContentComponents(marks, selected.task) };
+  const next = { ...detail, task: withTaskContentComponents(marks, selected.task) };
+  return applyDismissal(held, next, answer.dismissedAsk);
+}
+
+function applyDismissal(held, next, commentId) {
+  if (!commentId) return next;
+  const updated = { ...next, timeline_ask_resolution: timelineAskResolution(held) };
+  return clearTimelineAsks(updated, next.task.has_pending_asks === false ? null : commentId);
 }
 
 function actionDetailMarks(held, detail, task) {
@@ -102,7 +112,14 @@ export async function cacheTaskWaitingOnResponse(deviceId, projectId, answer, { 
   const config = { addresses, listed, summary, settlement, watchOwner, accept, issuedRead, contentRead, answer, task, read, readAcknowledgment, published: false };
   const written = await mergeCachedRecordsTogether([...addresses, ...summary.addresses, ...(settlement?.addresses || [])],
     (records) => actionResponseValues(records, config));
-  return written && config.published;
+  return publishAcknowledgedDismissal(written && config.published, addresses[0], answer.dismissedAsk, accept);
+}
+
+// A newer action may already own the task header. The exact dismissal is
+// irreversible and can still clear its comment without overwriting that header.
+function publishAcknowledgedDismissal(published, address, commentId, accept) {
+  if (published || !commentId) return published;
+  return mergeCachedAtomically(address, (held) => accept() && held?.task ? clearTimelineAsks(held, commentId) : null);
 }
 
 const watchSettlement = (owner) => owner ? taskWatchSettlementFragment(owner) : null;
@@ -217,7 +234,7 @@ function settledWatchTask(task, owner, restore, address) {
   if (owner.paintReplicas) return restorePageWatch(clean, owner, address);
   if (owner.beforeWatched === null) return clean;
   const next = retireTaskWatchFacts({ ...clean, watched: owner.beforeWatched });
-  for (const field of ["watch_started_after", "unread_count", "unread_mentions", "unread_agent_comments", "session_started_ms", "last_activity_ms"]) delete next[field];
+  for (const field of ["watch_started_after", "unread_count", "unread_mentions", "unread_agent_comments", "has_unread_transient_mentions", "session_started_ms", "last_activity_ms"]) delete next[field];
   return next;
 }
 

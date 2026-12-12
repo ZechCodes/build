@@ -26,7 +26,7 @@ export function draftEnvironmentTarget(draft, devices) {
 export function environmentDraftError(draft) {
   return draft.deviceId ? folderDraftError(draft.sources, true) : 'Choose a device.';
 }
-export function wireEnvironmentDraft(host, state, {save,paint,fail}) {
+export function wireEnvironmentDraft(host, state, {save,paint,fail,previousBrowser}) {
   const draft = state.environmentDraft;
   const changed = () => {
     if (draft.nameAutomatic) {
@@ -35,7 +35,7 @@ export function wireEnvironmentDraft(host, state, {save,paint,fail}) {
     }
     save();
   };
-  wireFolderDrafts(host,{sources:draft.sources,deviceId:draft.deviceId,changed,repaint:paint,fail});
+  wireFolderDrafts(host,{sources:draft.sources,deviceId:draft.deviceId,changed,repaint:paint,fail,previousBrowser});
   host.querySelector('#create-environment-label').oninput = event => {draft.name=event.target.value;draft.nameAutomatic=!draft.name.trim();save();};
   host.querySelector('#create-environment-isolation').onchange = event => {draft.isolation=event.target.value;save();};
   const device = host.querySelector('#create-environment-device');

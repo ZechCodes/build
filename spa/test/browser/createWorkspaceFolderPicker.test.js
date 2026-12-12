@@ -7,15 +7,34 @@ const modules = {
   browser: "src/sheets/browser.js",
   cache: "src/core/localCache.js",
   contexts: "src/core/deviceContexts.js",
+  deviceSettings: "src/views/deviceSettings.js",
+  newRepo: "src/sheets/newRepo.js",
   support: "src/core/environmentSupport.js",
   ui: "src/core/localUiState.js",
   wizard: "src/core/createWorkspaceWizard.js",
 };
-const layout = await useLayoutSession([navigationAppShim], [Object.values(modules)]);
+
+const settingsSessionShim = {
+  name: "folder-picker-settings-session",
+  enforce: "pre",
+  resolveId(source, importer) {
+    return source === "../connection.js" && importer?.endsWith("/views/deviceSettings.js")
+      ? "\0folder-picker-settings-session" : null;
+  },
+  load(id) {
+    if (id !== "\0folder-picker-settings-session") return null;
+    return `export async function openDeviceSettingsSession() {
+      return { call: window.folderFixtureRpc, close() {} };
+    }
+    export function retireDevice() {}`;
+  },
+};
+const layout = await useLayoutSession([navigationAppShim, settingsSessionShim], [Object.values(modules)]);
 const remote = "https://example.com/team/tools.git";
+const sheetMarkup = '<div class="scrim" id="scrim"><div class="sheet" id="sheet"></div></div>';
 
 async function mountEnvironment(page, basePath) {
-  await mountLayout(page, '<div id="scrim"><div id="sheet"></div></div>', { basePath });
+  await mountLayout(page, sheetMarkup, { basePath });
   await loadBrowserModules(page, modules, basePath);
   await page.evaluate(async () => {
     const { app, browser, cache, contexts, support, ui, wizard } = window.__layoutModules;
@@ -91,6 +110,61 @@ it.each([
     expect(await page.getByRole("textbox", { name: "Environment name (optional)" }).inputValue()).toBe("Release environment");
     expect(await page.getByRole("combobox", { name: "Isolation" }).inputValue()).toBe("worktree");
     expect(await page.getByRole("textbox", { name: "Git remote URL" }).inputValue()).toBe(remote);
-    await page.evaluate(() => window.folderWizard.close());
+
+    await press(page.getByRole("button", { name: "Choose folder…" }));
+    await page.locator(".browse-loading").waitFor({ timeout: 5000 });
+    await press(page.getByRole("button", { name: "Back", exact: true }));
+    expect(await page.locator("[data-folder-browser]").count()).toBe(0);
+    await press(page.getByRole("button", { name: "Edit new environment" }));
+    expect(await page.locator("[data-folder-drafts] fieldset").first().textContent()).toContain("/projects/app");
+
+    await press(page.getByRole("button", { name: "Choose folder…" }));
+    await page.locator(".browse-loading").waitFor({ timeout: 5000 });
+    await press(page.getByRole("button", { name: "Cancel", exact: true }));
+    await page.locator("#create-scrim").waitFor({ state: "detached", timeout: 5000 });
   }, { width, height, hasTouch });
+}, 30_000);
+
+it.each(["Add project", "Device settings"])("keeps the %s folder picker open through cache writes", async surface => {
+  await layout.withPage(async ({ page, basePath }) => {
+    await mountLayout(page, `<main id="root"></main>${sheetMarkup}`, { basePath });
+    await loadBrowserModules(page, modules, basePath);
+    await page.evaluate(async surface => {
+      const { app, deviceSettings, newRepo } = window.__layoutModules;
+      const device = { id: "compare-folder-picker", name: "Laptop", status: "online" };
+      app.App.devices = [device];
+      let projectsDir = "/projects";
+      window.folderFixtureRpc = async (method, params) => {
+        if (method === "fs.list") {
+          return { path: params.path, parent: "/", entries: [{ name: "app", path: "/projects/app" }] };
+        }
+        if (method === "settings.set") projectsDir = params.projects_dir;
+        return { projects_dir: projectsDir };
+      };
+      if (surface === "Add project") {
+        newRepo.openNewRepo(() => {}, { devices: [device], callRpcFor: () => window.folderFixtureRpc });
+      } else {
+        await deviceSettings.renderDeviceSettings({ deviceId: device.id });
+      }
+    }, surface);
+
+    if (surface === "Add project") {
+      await page.locator("#nraddfolder").tap();
+      await page.locator("#nrbrowser #choosecur").waitFor({ timeout: 5000 });
+      await page.locator("#nrback").tap();
+    }
+    await page.getByRole("button", { name: "Choose folder…" }).tap();
+    const use = page.getByRole("button", { name: "Use", exact: true });
+    await use.waitFor({ timeout: 5000 });
+    await page.evaluate(() => {
+      const { app, cache } = window.__layoutModules;
+      return cache.writeCached({ deviceId: app.App.devices[0].id, entityId: "", kind: "settings" }, { projects_dir: "/refreshed" });
+    });
+    await use.tap();
+    if (surface === "Add project") {
+      expect(await page.locator("#nrform .browse-path").textContent()).toBe("/projects/app");
+    } else {
+      await expect.poll(() => page.locator("#device-projects-path").textContent()).toBe("/projects/app");
+    }
+  }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);

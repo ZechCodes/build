@@ -28,20 +28,39 @@ export function folderDraftError(sources, required = false) {
   }
   return '';
 }
+
+const activeBrowsers = new WeakMap();
+
+function keepFolderBrowser(host, previousBrowser, sources, deviceId) {
+  const opening = activeBrowsers.get(previousBrowser);
+  if (!opening || opening.deviceId !== deviceId || opening.sources !== sources || !sources.includes(opening.source)) return;
+  // Keep the mounted listing and its cache subscription when the sheet redraws.
+  host.querySelector('[data-folder-browser]').replaceWith(previousBrowser);
+}
+
 // The embedded browser never offers mkdir. Only fs.list may cross this draft boundary.
-export function wireFolderDrafts(host, { sources, deviceId, changed, repaint, fail }) {
+export function wireFolderDrafts(host, { sources, deviceId, changed, repaint, fail, previousBrowser }) {
+  keepFolderBrowser(host, previousBrowser, sources, deviceId);
   const rename = source => { if (source.automaticName) source.name = uniqueSourceName(source[source.kind], sources, source); };
   const browse = async index => {
     const source = sources[index];
     if (!deviceId) return fail('Choose a device.');
     const container = host.querySelector('[data-folder-browser]');
+    const opening = { deviceId, sources, source };
+    activeBrowsers.set(container, opening);
+    const current = () => container.isConnected && activeBrowsers.get(container) === opening;
     try {
       await openBrowser({ container, deviceId, callRpc: deviceCall(deviceId, 'browse folders'), gitOnly: false,
         startPath: source.path || undefined, onChoose: path => {
-          if (!container.isConnected || sources[index] !== source) return;
+          if (!current() || !sources.includes(source)) return;
+          activeBrowsers.delete(container);
           source.path = path; rename(source); changed(); repaint();
         } });
-    } catch (error) { if (container.isConnected) fail(error.message); }
+    } catch (error) {
+      if (!current()) return;
+      activeBrowsers.delete(container);
+      fail(error.message);
+    }
   };
   host.querySelectorAll('[data-folder-add]').forEach(button => { button.onclick = () => {
     if (!deviceId) return fail('Choose a device.');

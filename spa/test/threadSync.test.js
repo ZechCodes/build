@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
 const address = { deviceId: "dev-1", entityId: "run-1", kind: "thread", sub: "conversation-1" };
@@ -20,6 +20,42 @@ beforeEach(async () => {
   cache = await import("../src/core/localCache.js");
   ({ syncThreadWindow } = await import("../src/core/threadSync.js"));
   ({ REPAIRED_THREAD_ITEMS } = await import("../src/core/cacheThresholds.js"));
+});
+
+describe("thread dismissal capability", () => {
+  it.each([
+    [{}, {}],
+    [{ threads: {} }, {}],
+    [{ threads: { dismissFailed: false } }, {}],
+    [{ threads: { dismissFailed: true } }, { include_dismissals: true }],
+  ])("reads a page during sync and write refresh with capabilities %j", async (capabilities, dismissalParams) => {
+    const events = await import("../src/core/changeEvents.js");
+    const capabilityLookup = vi.spyOn(events, "bridgeCapabilities").mockReturnValue(capabilities);
+    onTestFinished(() => { capabilityLookup.mockRestore(); });
+    const { refreshWriteOperation } = await import("../src/core/writeOperationRefresh.js");
+    const page = { items: [message(1, "reply")], thread_last_sequence: 1, has_more: false };
+    const syncCall = vi.fn(async () => page);
+
+    const synced = await syncThreadWindow({ ...address, conversationId: address.sub, call: syncCall });
+
+    expect(syncCall).toHaveBeenCalledExactlyOnceWith("thread.page", {
+      entity_id: address.entityId, limit: expect.any(Number), ...dismissalParams,
+    }, expect.anything());
+    expect(synced).toBe(true);
+
+    const refreshCall = vi.fn(async () => page);
+    const target = { entity_id: address.entityId, conversation_id: address.sub };
+    await refreshWriteOperation({
+      cache: { observePublication: async ({ canonical }) => canonical.map((entry) => entry.address) },
+      frame: { refresh: [{ kind: "thread", id: address.sub }] },
+      record: { deviceId: address.deviceId, request: { params: target } },
+      authority: { active: () => true, call: refreshCall },
+    });
+
+    expect(refreshCall).toHaveBeenCalledExactlyOnceWith("thread.page", {
+      ...target, newest: true, limit: expect.any(Number), ...dismissalParams,
+    });
+  });
 });
 
 describe("a thread page overtaken by connection restoration", () => {

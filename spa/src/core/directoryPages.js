@@ -24,6 +24,16 @@ export const directoryTouchedByHint = (dir, files) => files.truncated || files.p
 export const fileTouchedByHint = (path, files) => files.truncated || files.paths.some((changed) =>
   path === changed || path.startsWith(`${changed}/`));
 
+export async function markFileBodiesStale(deviceId, entityId, hint, active) {
+  const addresses = (await cachedAddresses({ deviceId, entityId, kind: "file" }))
+    .filter(({ sub }) => fileTouchedByHint(sub, hint));
+  if (!addresses.length || !active()) return;
+  // Give each hint its own write stamp, even while stale. A read that
+  // started before this hint can no longer replace the held bytes or pages.
+  await mergeCachedRecordsTogether(addresses, (records) => records.map((record) =>
+    active() && record?.value?.file ? { ...record.value, stale: true } : null));
+}
+
 const readsHint = (key, entityId, files) => key.entityId === entityId
   && (key.kind === "tree" || key.kind === "file" && fileTouchedByHint(key.sub, files));
 
@@ -62,6 +72,8 @@ async function cacheDirectoryHint(deviceId, entityId, files, hint, active) {
 
 async function applyCurrentDirectoryHint(deviceId, entityId, files, active) {
   const hint = normalizedDirectoryHint(files);
+  await markFileBodiesStale(deviceId, entityId, hint, active);
+  if (!active()) return false;
   const fulfilledDirectories = await cacheDirectoryHint(deviceId, entityId, files, hint, active);
   if (!active()) return false;
   const options = { files: hint, ...(fulfilledDirectories.length ? { fulfilledDirectories } : {}) };

@@ -336,6 +336,25 @@ describe("a file body", () => {
     files.dispose();
   });
 
+  it("keeps a file invalidated by a disk change while a save acknowledgment was pending", async () => {
+    const saved = Promise.withResolvers();
+    const call = vi.fn(async (method) => method === "fs.write" ? saved.promise : fileAnswer());
+    const { host } = await openReadme(call);
+    host.querySelector('[data-file-mode="edit"]').click();
+    const editor = host.querySelector(".file-editor");
+    editor.value = "saved value";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector(".file-save").click();
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("fs.write", expect.any(Object)));
+
+    const address = { deviceId: "dev-1", entityId: "run-1", kind: "file", sub: "README.md" };
+    const held = await readCached(address);
+    await writeCached(address, { ...held.value, stale: true });
+    saved.resolve(fileAnswer({ revision: "r-2", size: 11, content_b64: b64("saved value") }));
+    await settle();
+    expect((await readCached(address)).value).toEqual({ ...held.value, stale: true });
+  });
+
   it("re-stamps what it opened off the disk, so the five kept are the five last read", async () => {
     const longAgo = Date.now() - 3600 * 1000;
     await writeCached(

@@ -27,8 +27,15 @@ export function createDirectoryWatcher({ deviceId, scopeOf, entityIdOf, active =
     generation += 1;
     watcher?.dispose(); watcher = null; signature = null;
   };
-  const wantsSubscription = () => !disposed && active() && lazyViewReadsEnabled(deviceId)
-    && (chooseFilePushKind(deviceId) === "files.hints" || shown());
+  const desiredSubscription = () => {
+    const scope = scopeOf();
+    if (disposed || !active() || !scope) return null;
+    const spec = directoryWatchSpec(scope, deviceId);
+    // Project-source pushes have dedicated subscriptions. The board sync
+    // worker cannot receive them, even when it is warming other checkouts.
+    if (!spec.scope && !lazyViewReadsEnabled(deviceId)) return null;
+    return spec.kinds.includes("files.hints") || shown() ? spec : null;
+  };
   const subscribe = (spec) => {
     const binding = generation;
     bindingCurrent = () => !disposed && active() && binding === generation;
@@ -44,7 +51,7 @@ export function createDirectoryWatcher({ deviceId, scopeOf, entityIdOf, active =
     });
   };
   const bind = (force = false) => {
-    const spec = wantsSubscription() ? directoryWatchSpec(scopeOf(), deviceId) : null;
+    const spec = desiredSubscription();
     const next = spec ? JSON.stringify(spec) : null;
     if (!force && next === signature) return;
     retire(); signature = next;
@@ -54,7 +61,7 @@ export function createDirectoryWatcher({ deviceId, scopeOf, entityIdOf, active =
     const next = shown(), returned = next && !wasShown;
     wasShown = next;
     bind();
-    if (returned && lazyViewReadsEnabled(deviceId) && active()) void onVisible(bindingCurrent);
+    if (returned && signature) void onVisible(bindingCurrent);
   };
   const stopGreet = onBridgeGreeted((changed) => { if (changed === deviceId) bind(true); });
   globalThis.document?.addEventListener("visibilitychange", visibilityChanged);

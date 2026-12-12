@@ -239,7 +239,7 @@ const metadataUses = {
     ["files.hints","=== true ? [\"files.hints\"] : \"files\" ;","e0b43d221518e8f485d3f8538fbc8d3f53d0610feb46a530cc29cc86a3e6b748"],
   ],
   "core/directoryWatcher.js": [
-    ["files.hints","deviceId ) === [\"files.hints\"] || shown (","d20875409ea449d811a8abcb8b700d9af29e7dc6d8326c443d3a203f2f42638a"],
+    ["files.hints",". includes ( [\"files.hints\"] ) || shown","0a7ebb27f61ac02966d35527123d96a9ee2c8db6f7e7ba94b1d9f37029974114"],
     ["files.hints",". includes ( [\"files.hints\"] ) , }","80ce1e7567d7b35f7f88f16ce06c4516c6f428a377448e5498128906bd83b824"],
   ],
   "core/taskReviewFiles.js": [
@@ -385,7 +385,7 @@ const sourceFingerprintParts = {
   // #1485: the existing board.list refresh also checks cached running project
   // workers via literal agent.list with include_project_workers. Both roster
   // paths use entity_id or run_id. The new background read only updates runtime fields.
-  "core/cacheSync.js": ["c5ee35bc", "2af01c9e", "179e8d7e", "a9b50afa", "831fb67d", "17f1318d", "ea727cb6", "9526a56b"],
+  "core/cacheSync.js": ["b59dd2e7", "57535e1d", "34e7d8ad", "4e694462", "bc2c52c7", "d9e24957", "ecf41a75", "d8532003"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["66de7f78", "fbbd155f", "c29e58b8", "da80c68a", "2069fabf", "03333d95", "69b155a6", "382df322"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -525,7 +525,7 @@ const sourceFingerprintParts = {
   "core/taskReviewCache.js": ["a8dd24bb", "d7fd739e", "5a3d7934", "1adb99bb", "daaeffe6", "58cdc0aa", "ddf24d77", "12edcaef"],
   "core/taskReviewChanges.js": ["b0e3e23b", "b0716f2d", "b4bd806c", "8ee1fb29", "04199fbe", "3f8f19dd", "56f4b1df", "946865bc"],
   "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
-  "core/taskReviewFiles.js": ["be5e8623", "6f9972a2", "17d879ed", "1dfd69a2", "c6ebcc95", "9dc7fa04", "dcce6eb3", "f251b418"],
+  "core/taskReviewFiles.js": ["7884c9df", "8c767910", "6f8a37a7", "f0964c8d", "2f74fab7", "3d35ce90", "05351bba", "9ef38f26"],
   "core/taskReviewLifecycle.js": ["78fb3824", "b3ac9dfd", "66316264", "05b68766", "b9e58ec0", "bb6d661a", "fc072202", "b23e50f3"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
   "core/taskReviewPage.js": ["2dea656c", "ba7f14bd", "d00c3bc3", "23f892c8", "e6cc3255", "3c4fd91a", "7e5d1d21", "f3950630"],
@@ -603,7 +603,7 @@ const sourceFingerprintParts = {
   "views/deviceSettings.js": ["ff192f53", "496b85f6", "50f01429", "9a797f58", "443cd757", "79b5ca5f", "9ba81fbd", "aa8d1847"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["08b0f804", "b07d81d8", "d68f1e0f", "7ccb1fec", "8d648af5", "4fb53bdb", "44a32a3f", "03581a20"],
-  "views/files.js": ["4a6515c7", "be50646d", "8c46580b", "44a13a47", "b6a6ad41", "2a324087", "6593df47", "697c5d7c"],
+  "views/files.js": ["17363c21", "5a321eb2", "1ca9257d", "07e92f89", "c6f2fc6a", "ffafe36a", "2e12ab47", "43828ac9"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
   "views/projectLifecycle.js": ["44458d80", "2decfca4", "95792030", "1f9d2d19", "fc7fef11", "25412889", "13d5f61a", "8c63c949"],
@@ -616,8 +616,8 @@ const sourceFingerprintParts = {
   "views/taskView.js": ["4b923ba1", "b951cd49", "cf886160", "2afd333d", "dd7b61bc", "40dbcdfb", "19494b00", "6f15dd58"],
   "views/workspaceView.js": ["c231dfe4", "25b9827f", "76205401", "d45022da", "20df0c39", "527894af", "d602f675", "5d5d8401"],
   "views/worktreeReview.js": ["85ee8f63", "e33ae091", "1057ec2b", "8bd416bd", "d4b709ba", "71953ecd", "05807b6d", "ee80f4db"],
-  "core/directoryPages.js": ["1114bcb9", "d7703490", "4542e5ef", "d06e4f25", "b52d6e2e", "4c206d81", "9586fd6a", "92ccc080"],
-  "core/directoryWatcher.js": ["3016199e", "f2ebe782", "5731fa24", "665dba3a", "6fd96a9e", "f5a4ee11", "c6841b70", "db07db4f"],
+  "core/directoryPages.js": ["289c1333", "b6ad144d", "178bf337", "73c67981", "031743bc", "7bae5976", "f186072d", "6cf0b955"],
+  "core/directoryWatcher.js": ["19fc5ed7", "a9995a51", "d3ff0b7c", "8b585f2b", "7c5f474e", "db54652f", "35b5f86f", "110599bf"],
   // #1289: secret-capable openings dispatch the existing bounded detail POST.
   "core/taskTimelinePages.js": ["b062577d", "3708c5d4", "2f0f1e89", "a43f9f49", "cb63751e", "7621821e", "d34012e9", "e42fdaff"],
 

@@ -69,7 +69,7 @@ async function withDiskFiles(check, tracked = true) {
       });
       await mountDiskFiles(page, basePath, tracked);
       const push = (path) => page.evaluate((name) => window.pushFile(name), path);
-      await check({ page, write, push, interceptRead: (callback) => { holdRead = callback; } });
+      await check({ page, basePath, write, push, interceptRead: (callback) => { holdRead = callback; } });
     }, { width: 1024, height: 768 });
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -78,13 +78,45 @@ async function withDiskFiles(check, tracked = true) {
 
 const expectText = (locator, text) => expect.poll(() => locator.textContent({ timeout: 800 }), { timeout: 2500 }).toBe(text);
 const frameHeading = (page) => page.frameLocator("iframe.fhtml").locator("h1");
+const waitForInvalidation = (page, path) => page.waitForFunction(async ({ deviceId, scope, path }) => {
+  const entityId = `project:${JSON.stringify([scope.project_id, scope.source_id, scope.source_path])}`;
+  const record = await window.__layoutModules.cache.readCached({ deviceId, entityId, kind: "file", sub: path });
+  return record?.value.stale;
+}, { deviceId, scope, path }, { timeout: 2500 });
 
-it("refreshes an open HTML preview when project-source hints arrive outside the sync owner", async () => {
-  await withDiskFiles(async ({ page, write, push }) => {
+async function expectSoftText(locator, text) {
+  await locator.filter({ hasText: text }).waitFor({ timeout: 1500 }).catch(() => {});
+  expect.soft(await locator.textContent({ timeout: 800 })).toBe(text);
+}
+
+it("refreshes project-source previews when scoped sync is unavailable", async () => {
+  await withDiskFiles(async ({ page, basePath, write, push }) => {
     await openFile(page, "page.html");
     await expectText(frameHeading(page), "First HTML");
     await write("page.html", heading("Second HTML"));
     await push("page.html");
+    await expectSoftText(frameHeading(page), "Second HTML");
+    await page.locator('[data-file-mode="source"]').click();
+    expect.soft(await page.locator(".fsrc-code").textContent()).toBe(heading("Second HTML"));
+    await page.locator('[data-file-mode="preview"]').click();
+    expect.soft(await frameHeading(page).textContent()).toBe("Second HTML");
+
+    await openFile(page, "notes.md");
+    await expectText(page.locator(".file-reading-layer .plan h1"), "First Markdown");
+    await write("notes.md", "# Second Markdown");
+    await push("notes.md");
+    await expectSoftText(page.locator(".plan h1"), "Second Markdown");
+
+    await openFile(page, "code.txt");
+    await expectText(page.locator(".file-reading-layer .fsrc-code"), "First source");
+    await write("code.txt", "Second source");
+    await push("code.txt");
+    await expectSoftText(page.locator(".fsrc-code"), "Second source");
+
+    await openFile(page, "page.html");
+    await expectText(frameHeading(page), "Second HTML");
+    await page.reload();
+    await mountDiskFiles(page, basePath, false);
     await expectText(frameHeading(page), "Second HTML");
   }, false);
 }, 30_000);
@@ -117,20 +149,56 @@ it("keeps the newest HTML bytes when two agent writes arrive during overlapping 
       await expectText(frameHeading(page), "Latest HTML");
       await page.locator('[data-file-mode="source"]').click();
       await expectText(page.locator(".file-reading-layer .fsrc-code"), heading("Latest HTML"));
+      await write("page.html", heading("HTML while in Source"));
+      expect(await push("page.html")).toBe(true);
+      await expectText(page.locator(".file-reading-layer .fsrc-code"), heading("HTML while in Source"));
       await page.locator('[data-file-mode="preview"]').click();
-      await expectText(frameHeading(page), "Latest HTML");
-      await openFile(page, "notes.md");
-      await expectText(page.locator(".file-reading-layer .plan h1"), "First Markdown");
-      await write("notes.md", "# Second Markdown");
-      expect(await push("notes.md")).toBe(true);
-      await expectText(page.locator(".file-reading-layer .plan h1"), "Second Markdown");
-      await openFile(page, "code.txt");
-      await expectText(page.locator(".file-reading-layer .fsrc-code"), "First source");
-      await write("code.txt", "Second source");
-      expect(await push("code.txt")).toBe(true);
-      await expectText(page.locator(".file-reading-layer .fsrc-code"), "Second source");
-      await openFile(page, "page.html");
-      await expectText(frameHeading(page), "Latest HTML");
+      await expectText(frameHeading(page), "HTML while in Source");
     } finally { releaseMiddle.resolve(); releaseLatest.resolve(); }
   });
+}, 30_000);
+
+it("reopens an invalidated file from fresh cached bytes after a reload", async () => {
+  await withDiskFiles(async ({ page, basePath, write, push, interceptRead }) => {
+    await openFile(page, "page.html");
+    await expectText(frameHeading(page), "First HTML");
+    await openFile(page, "notes.md");
+    await write("page.html", heading("While closed"));
+    expect(await push("page.html")).toBe(true);
+    await waitForInvalidation(page, "page.html");
+
+    await page.reload();
+    await mountDiskFiles(page, basePath);
+    const reading = Promise.withResolvers(), release = Promise.withResolvers();
+    interceptRead((path) => {
+      if (path !== "page.html") return;
+      reading.resolve();
+      return release.promise;
+    });
+    try {
+      await page.locator('.frow[data-path="page.html"]').dblclick();
+      await reading.promise;
+      expect(await page.locator("iframe.fhtml").count()).toBe(0);
+      release.resolve();
+      await expectText(frameHeading(page), "While closed");
+    } finally { release.resolve(); }
+  });
+}, 30_000);
+
+it("refreshes an open preview when the browser returns after a hidden filesystem change", async () => {
+  await withDiskFiles(async ({ page, write, push }) => {
+    await openFile(page, "page.html");
+    await expectText(frameHeading(page), "First HTML");
+    const setHidden = (value) => page.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+    await setHidden(true);
+    await write("page.html", heading("While hidden"));
+    expect(await push("page.html")).toBe(true);
+    await waitForInvalidation(page, "page.html");
+    expect(await frameHeading(page).textContent()).toBe("First HTML");
+    await setHidden(false);
+    await expectText(frameHeading(page), "While hidden");
+  }, false);
 }, 30_000);

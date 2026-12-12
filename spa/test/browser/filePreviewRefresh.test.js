@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { SHELL_HTML, SHELL_STYLES, openFile } from "./filesExplorerSeed.mjs";
+import { serveHtmlPreviewShell } from "./htmlPreviewShellFixture.mjs";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
 const deviceId = "preview-device";
@@ -57,6 +58,7 @@ async function withDiskFiles(check, tracked = true) {
     const write = (path, text) => writeFile(join(dir, path), text);
     await Promise.all([write("page.html", heading("First HTML")), write("notes.md", "# First Markdown"), write("code.txt", "First source")]);
     await withLayoutPage(async ({ page, basePath }) => {
+      await serveHtmlPreviewShell(page);
       let holdRead;
       await page.exposeFunction("diskRpc", async (method, { path }) => {
         if (method === "fs.tree") return { path, entries: (await readdir(dir)).map((name) => ({ name, kind: "file" })) };
@@ -77,7 +79,7 @@ async function withDiskFiles(check, tracked = true) {
 }
 
 const expectText = (locator, text) => expect.poll(() => locator.textContent({ timeout: 800 }), { timeout: 2500 }).toBe(text);
-const frameHeading = (page) => page.frameLocator("iframe.fhtml").locator("h1");
+const frameHeading = (page) => page.frameLocator("iframe.fhtml").frameLocator("iframe").locator("h1");
 const cacheEntityId = `project:${JSON.stringify([scope.project_id, scope.source_id, scope.source_path])}`;
 const cacheAddress = (kind, sub) => ({ deviceId, entityId: cacheEntityId, kind, sub });
 const readRecord = (page, address) => page.evaluate((key) => window.__layoutModules.cache.readCached(key), address);

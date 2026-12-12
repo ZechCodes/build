@@ -10,7 +10,7 @@
 import { mergeCachedAtomically } from "./localCache.js";
 import { mergeActivityDigests } from "./activityDigest.js";
 import { deviceKey } from "./deviceKey.js";
-import { differentThreadGeneration, threadActivityParam, threadGenerationParam } from "./threadSync.js";
+import { differentThreadGeneration, threadActivityParam, threadDismissalsParam, threadGenerationParam, threadPageWithDismissals } from "./threadSync.js";
 import { mergeThreadItems, threadPageFloor } from "./thread.js";
 import { trimThreadHistory } from "./threadRetention.js";
 
@@ -31,13 +31,14 @@ import { trimThreadHistory } from "./threadRetention.js";
  */
 export function widenCachedThread(address, page, beforeSequence) {
   if (!address || !page) return Promise.resolve();
+  const arrived = threadPageWithDismissals(page);
   return mergeCachedAtomically(address, (held) => {
     if (differentThreadGeneration(held, page)) return null;
     const items = held?.items || [];
     if (!items.length || threadPageFloor(items, held.activityDigests) !== beforeSequence) return trimThreadHistory(held, page);
     return trimThreadHistory({
       ...held,
-      items: mergeThreadItems(items, page.items || []),
+      items: mergeThreadItems(items, arrived.items || []),
       // What the page says about the far end replaces what the last one said:
       // it is the answer about the floor this window now has.
       olderItemsRemain: page.has_more === true,
@@ -55,6 +56,7 @@ async function olderThreadPage(call, { entityId, agentId, beforeSequence, addres
     ...(agentId ? { agent_id: agentId } : {}),
     ...threadGenerationParam(threadId),
     ...threadActivityParam(address?.deviceId),
+    ...threadDismissalsParam(address?.deviceId),
     before_sequence: beforeSequence,
   });
   await widenCachedThread(address, page, beforeSequence);

@@ -2,7 +2,7 @@ import { cachedAddresses, readCanonicalCached, recordWriteOf } from "./localCach
 import { captureTaskDetailRead, taskAddress, TRACKER_TASK_KIND } from "./trackerCache.js";
 import { captureTaskContentRead } from "./taskContentAuthority.js";
 import { threadCacheAddress } from "./conversationCache.js";
-import { threadWindow } from "./threadSync.js";
+import { threadDismissalsParam, threadPageWithDismissals, threadWindow } from "./threadSync.js";
 import { recordKey } from "./idbRecords.js";
 
 const paramsOf = (record) => record.request?.params || {};
@@ -34,12 +34,12 @@ const READERS = {
     if (result.task.id !== address.sub || result.task.project_id !== address.entityId) throw invalidTaskRefresh("Task refresh identity changed");
     return { task: result.task, timeline: result.timeline };
   },
-  thread: async (_address, record, authority, previous) => {
-    const params = threadParams(record);
+  thread: async (address, record, authority, previous) => {
+    const params = { ...threadParams(record), ...threadDismissalsParam(address.deviceId) };
     const page = await authority.call("thread.page", params);
     if (!Array.isArray(page?.items)) throw new Error("Conversation refresh is incomplete");
     assertThreadGeneration(params, page);
-    const window = threadWindow(previous?.value, page, { newest: true });
+    const window = threadWindow(previous?.value, threadPageWithDismissals(page), { newest: true });
     if (!window) throw new Error("Conversation generation changed during refresh");
     return window;
   },

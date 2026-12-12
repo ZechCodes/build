@@ -75,6 +75,19 @@ describe("a conversation that changed under the cursor while the device was away
     data: { sequence, updated_sequence: updated, role: "user", body: `m${sequence}`, delivery_status: status },
   });
 
+  it("opts in on a cold page and keeps a dismissal as a pagination boundary", async () => {
+    const { greetBridge } = await import("../src/core/changeEvents.js");
+    await greetBridge(async () => ({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
+    const dismissed = user(10, "dismissed", 11);
+    const call = vi.fn(async () => ({ thread_id: "generation", items: [], dismissed_items: [dismissed],
+      oldest_sequence: 10, thread_last_sequence: 11, has_more: true }));
+
+    await expect(syncThreadWindow({ ...address, conversationId: address.sub, call })).resolves.toBe(true);
+
+    expect(call).toHaveBeenCalledExactlyOnceWith("thread.page", expect.objectContaining({ include_dismissals: true }), expect.anything());
+    expect((await cache.readCached(address)).value).toMatchObject({ items: [dismissed], olderItemsRemain: true, deliveredSequence: 11 });
+  });
+
   it("merges an older dismissal into a cache that last saw the message queued", async () => {
     const { greetBridge } = await import("../src/core/changeEvents.js");
     await greetBridge(async () => ({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });

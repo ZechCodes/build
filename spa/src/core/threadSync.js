@@ -50,8 +50,10 @@ async function requestThreadPage(request, params, cold = false) {
   try {
     const activity = threadActivityParam(request.deviceId);
     const limit = cold && activity.activity === "newest" ? LEAN_COLD_THREAD_MESSAGES : params.limit;
-    const page = await request.call("thread.page", { ...params, ...activity, limit }, requestPriorityFields(requestPriority(request)));
-    return page ? { page, lean: activity.activity === "newest" } : null;
+    const page = await request.call("thread.page", {
+      ...params, ...activity, ...threadDismissalsParam(request.deviceId), limit,
+    }, requestPriorityFields(requestPriority(request)));
+    return page ? { page: threadPageWithDismissals(page, params.after_sequence), lean: activity.activity === "newest" } : null;
   } catch {
     return null;
   }
@@ -61,13 +63,22 @@ async function requestThreadPage(request, params, cold = false) {
 export const threadActivityParam = (deviceId) =>
   bridgeCapabilities(deviceId)?.threads?.leanActivity === true ? { activity: "newest" } : {};
 
-const dismissalsParam = (deviceId, after) =>
-  after > 0 && bridgeCapabilities(deviceId).threads.dismissFailed ? { include_dismissals: true } : {};
+export const threadDismissalsParam = (deviceId) =>
+  bridgeCapabilities(deviceId).threads.dismissFailed ? { include_dismissals: true } : {};
+
+/** Dismissed rows in the selection still mark its floor. A forward page
+ * can also carry mutations to earlier rows. Those merge into held copies
+ * separately and must not extend the page's coverage. */
+export function threadPageWithDismissals(page, after = 0) {
+  if (!page?.dismissed_items?.length) return page;
+  const floor = Math.max(after + 1, page.oldest_sequence || 0);
+  const selected = page.dismissed_items.filter((item) => isDismissedPost(item) && item.data.sequence >= floor);
+  return selected.length ? { ...page, items: mergeThreadItems(page.items, selected) } : page;
+}
 
 const requestForwardPage = (request, held, after) => requestThreadPage(request, {
   ...threadPageParams(request.entityId, request.agentId || "", after),
   ...threadGenerationParam(threadIdFor(request, held)),
-  ...dismissalsParam(request.deviceId, after),
 }, !after);
 
 /** One conversation, read forward from the sequence the cache holds — or the
@@ -218,12 +229,13 @@ async function readExactCopy(request, held, item) {
       entity_id: request.entityId,
       ...(request.agentId ? { agent_id: request.agentId } : {}),
       ...threadGenerationParam(threadIdFor(request, held)),
+      ...threadDismissalsParam(request.deviceId),
       after_sequence: sequence - 1,
       limit: 1,
     }, requestPriorityFields(requestPriority(request)));
     const threadId = threadIdFor(request, held);
     if (threadId && page.thread_id !== threadId) return null;
-    return repairCopyResult(request, held, page, sequence);
+    return repairCopyResult(request, held, threadPageWithDismissals(page, sequence - 1), sequence);
   } catch {
     return null;
   }

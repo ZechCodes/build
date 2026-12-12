@@ -150,6 +150,24 @@ describe("the page above the window", () => {
     expect(record.activityDigests.map((held) => held.from_sequence)).toEqual([1, 3]);
   });
 
+  it("advances through an older page containing only a dismissed message", async () => {
+    const { greetBridge } = await import("../src/core/changeEvents.js");
+    const { threadPageFloor } = await import("../src/core/thread.js");
+    await greetBridge(async () => ({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] }), { deviceId: address.deviceId });
+    await cache.writeCached(address, { items: [item(3)], deliveredSequence: 3, olderItemsRemain: true, activityDigests: [] });
+    const dismissed = { type: "message", data: { sequence: 2, updated_sequence: 4, role: "user", delivery_status: "dismissed" } };
+    const call = vi.fn(async () => ({ items: [], dismissed_items: [dismissed], oldest_sequence: 2, has_more: true }));
+    const context = createAgentRailContext({ kind: "branch", deviceId: address.deviceId, projectId: "p1", branch: "b" });
+
+    await context.olderPage(call, { entityId: address.entityId, agentId: address.sub, beforeSequence: 3, address });
+
+    expect(call).toHaveBeenCalledExactlyOnceWith("thread.page", expect.objectContaining({ before_sequence: 3, include_dismissals: true }));
+    const record = (await cache.readCached(address)).value;
+    expect(record.items).toEqual([dismissed, item(3)]);
+    expect(record.olderItemsRemain).toBe(true);
+    expect(threadPageFloor(record.items, record.activityDigests)).toBe(2);
+  });
+
   // A round trip is long enough for the window to be replaced under it — the
   // reader switched agents, or a fresh window opened on the newest items.
   // Folding the page in then would seat it under a floor it was never below,

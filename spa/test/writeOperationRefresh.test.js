@@ -18,7 +18,11 @@ vi.mock("../src/core/trackerCache.js", () => ({
 vi.mock("../src/core/conversationCache.js", () => ({
   threadCacheAddress: ({ deviceId, entityId, conversationId, agentId, threadId }) => ({ deviceId, entityId, kind: "thread", sub: conversationId || agentId || "", ...(threadId ? { threadId } : {}) }),
 }));
-vi.mock("../src/core/threadSync.js", () => ({ threadWindow: vi.fn(() => null) }));
+vi.mock("../src/core/threadSync.js", () => ({
+  threadDismissalsParam: () => ({}),
+  threadPageWithDismissals: (page) => page,
+  threadWindow: vi.fn(() => null),
+}));
 import { refreshWriteOperation } from "../src/core/writeOperationRefresh.js";
 
 const address = { deviceId: "device-A", entityId: "project-A", kind: "tracker-task", sub: "task-A" };

@@ -28,7 +28,7 @@
 // are a seed: painted at once, then read through anyway.
 //
 // SECURITY: every name/path is escaped. HTML previews render in a
-// `sandbox=""` iframe over a `data:` URL (no scripts, no same-origin); SVG and
+// `sandbox=""` iframe using `srcdoc` (no scripts, no same-origin); SVG and
 // images render via `<img src="blob:...">` — never inlined into the DOM. The
 // server fences the scope root and every path; this view never sends host paths.
 
@@ -47,7 +47,7 @@ import {
 } from "../core/pagedFileView.js";
 import { markdownHtml } from "../core/markdown.js";
 import { langForPath } from "../core/highlight.js";
-import { decodeBase64Text, mediaPreviewHtml, previewHasSourceToggle, previewModeFor, sourcePreviewHtml } from "../core/filePreview.js";
+import { decodeBase64Text, htmlPreviewHtml, mediaPreviewHtml, previewHasSourceToggle, previewModeFor, sourcePreviewHtml } from "../core/filePreview.js";
 export { decodeBase64Text, mediaPreviewHtml, previewHasSourceToggle, previewModeFor, sourcePreviewHtml } from "../core/filePreview.js";
 import { initPaneDrawer, paneDrawerHtml } from "../core/paneDrawer.js";
 import { isDotenvPath, renderDotenvSourceHtml, SPOILER_DOTS } from "../core/secrets.js";
@@ -103,7 +103,7 @@ function previewBodyHtml(path, file, showSource) {
     return `${sourcePreviewHtml(path, decodeBase64Text(file.content_b64))}${truncNotice}`;
   }
   if (mode === "markdown") return `<div class="plan markdown">${markdownHtml(decodeBase64Text(file.content_b64))}</div>${truncNotice}`;
-  if (mode === "html") return `<iframe class="fhtml" sandbox="" src="data:text/html;base64,${file.content_b64}"></iframe>`;
+  if (mode === "html") return htmlPreviewHtml(file.content_b64);
   if (mode === "svg") return '<img class="fimg" alt="">';
   if (mode === "image") return '<img class="fimg" alt="" style="max-width:100%">';
   if (mode === "audio" || mode === "video") return mediaPreviewHtml(mode);

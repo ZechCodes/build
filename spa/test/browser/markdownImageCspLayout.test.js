@@ -3,9 +3,8 @@ import { resolve } from "node:path";
 import { build } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
+import { productionCsp } from "./productionCsp.mjs";
 
-const config = readFileSync(resolve("../skriftapp/app.yaml"), "utf8");
-const productionCsp = JSON.parse(config.match(/^  content_security_policy: (".*")$/m)[1]);
 const documentHtml = readFileSync(resolve("test/browser/fixtures/markdownImageCsp.html"), "utf8");
 const image = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24"><rect width="32" height="24" fill="green"/></svg>';
 let session;

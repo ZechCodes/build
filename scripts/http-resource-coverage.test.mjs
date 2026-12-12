@@ -525,7 +525,7 @@ const sourceFingerprintParts = {
   "core/taskReviewCache.js": ["a8dd24bb", "d7fd739e", "5a3d7934", "1adb99bb", "daaeffe6", "58cdc0aa", "ddf24d77", "12edcaef"],
   "core/taskReviewChanges.js": ["b0e3e23b", "b0716f2d", "b4bd806c", "8ee1fb29", "04199fbe", "3f8f19dd", "56f4b1df", "946865bc"],
   "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
-  "core/taskReviewFiles.js": ["83db28dc", "66ec3f81", "1bf00bfe", "d2e1dc7b", "7b9ff81a", "04b9cc23", "26f9f9bb", "e21df135"],
+  "core/taskReviewFiles.js": ["e4474c1c", "584b58c5", "242b4f5a", "f8631778", "07f608a4", "77054030", "1548fb7a", "6667580d"],
   "core/taskReviewLifecycle.js": ["78fb3824", "b3ac9dfd", "66316264", "05b68766", "b9e58ec0", "bb6d661a", "fc072202", "b23e50f3"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
   "core/taskReviewPage.js": ["2dea656c", "ba7f14bd", "d00c3bc3", "23f892c8", "e6cc3255", "3c4fd91a", "7e5d1d21", "f3950630"],
@@ -603,7 +603,7 @@ const sourceFingerprintParts = {
   "views/deviceSettings.js": ["ff192f53", "496b85f6", "50f01429", "9a797f58", "443cd757", "79b5ca5f", "9ba81fbd", "aa8d1847"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["08b0f804", "b07d81d8", "d68f1e0f", "7ccb1fec", "8d648af5", "4fb53bdb", "44a32a3f", "03581a20"],
-  "views/files.js": ["211db034", "020a43d8", "de3dddd8", "de31eb4f", "7f8b2079", "ebe23947", "db165614", "20007ec3"],
+  "views/files.js": ["998d9b01", "86aa0975", "738ec014", "ed3b1d96", "3b99c15d", "b22d7e32", "210c2c72", "a50c47da"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
   "views/projectLifecycle.js": ["44458d80", "2decfca4", "95792030", "1f9d2d19", "fc7fef11", "25412889", "13d5f61a", "8c63c949"],

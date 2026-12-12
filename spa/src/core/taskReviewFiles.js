@@ -16,7 +16,7 @@ import { readCached, recordWriteOf, subscribeCache, writeCached } from "./localC
 import { onBridgeGreeted, watchChanges } from "./changeEvents.js";
 import { syncPaneShown } from "./syncVisibleScopes.js";
 import { esc } from "./text.js";
-import { decodeBase64Text, mediaPreviewHtml, previewModeFor, sourcePreviewHtml } from "./filePreview.js";
+import { decodeBase64Text, htmlPreviewHtml, mediaPreviewHtml, previewModeFor, sourcePreviewHtml } from "./filePreview.js";
 import { isDotenvPath, maskDotenvLine, SPOILER_DOTS } from "./secrets.js";
 import { paintInlineReviewRows, placeReviewComposer, reviewComposerMatches, reviewReplyAt } from "./taskReviewInline.js";
 
@@ -53,7 +53,7 @@ const previewBodyHtml = (path, file, mode) => {
   if (mode === "binary" || mode === "toolarge") return '<div class="fbinary">Binary file</div>';
   if (imageModes.has(mode)) return '<img class="trf-media" alt="">';
   if (avModes.has(mode)) return mediaPreviewHtml(mode);
-  if (mode === "html") return `<iframe class="fhtml" sandbox="" src="data:text/html;base64,${file.content_b64}"></iframe>`;
+  if (mode === "html") return htmlPreviewHtml(file.content_b64);
   const text = decodeBase64Text(file.content_b64);
   if (mode === "markdown") return `<div class="plan">${markdownHtml(text)}</div>`;
   const source = sourceHtml(path, text);
@@ -79,7 +79,7 @@ const pagedPainter = (path, file, showSource) => {
     }, { asPages: true });
   }
   if (mode === "html") return wholeBytesPainter((host, body) => {
-    host.innerHTML = `<iframe class="fhtml" sandbox="" src="data:text/html;base64,${body}"></iframe>`;
+    host.innerHTML = htmlPreviewHtml(body);
   });
   return sourceLinesPainter(langForPath(path));
 };

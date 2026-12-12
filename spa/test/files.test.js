@@ -11,8 +11,16 @@ import {
   shouldMaskDotenv,
 } from "../src/views/files.js";
 import { esc } from "../src/core/text.js";
+import { htmlPreviewHtml } from "../src/core/filePreview.js";
 
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
+
+it("escapes the UTF-8 document and its preview policy within sandboxed srcdoc", () => {
+  const markup = htmlPreviewHtml(b64(`<p title="L'été &amp; 雪">Café &lt; 雪</p>`));
+  expect(markup).toMatch(/^<iframe class="fhtml" sandbox="" srcdoc="&lt;!doctype html&gt;&lt;meta http-equiv=&quot;Content-Security-Policy&quot;/);
+  expect(markup).toContain("default-src &#39;none&#39;; img-src data:; style-src &#39;unsafe-inline&#39;");
+  expect(markup).toContain("&lt;p title=&quot;L&#39;été &amp;amp; 雪&quot;&gt;Café &amp;lt; 雪&lt;/p&gt;");
+});
 
 describe("previewModeFor", () => {
   it("maps the mime table to render modes", () => {

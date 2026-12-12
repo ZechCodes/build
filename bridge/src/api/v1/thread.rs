@@ -53,6 +53,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         ),
         v1_optional_context_method!("thread.post", thread_post, ThreadPostParams, PostReceipt),
         v1_method!(
+            "thread.dismiss_failed",
+            thread_dismiss_failed,
+            ThreadDismissFailedParams,
+            ThreadDismissed
+        ),
+        v1_method!(
             "thread.operation",
             thread_operation,
             ThreadOperationParams,
@@ -161,6 +167,9 @@ pub struct ThreadPageParams {
     /// its oldest page. Omitted or false keeps the original forward walk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest: Option<bool>,
+    /// Include versions of older messages dismissed since the forward cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_dismissals: Option<bool>,
     /// Since 3.20.0 (`threads.leanActivity`): ship only the newest item of each
     /// activity run beside its exact digest. Omission keeps the bounded mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -267,6 +276,22 @@ pub struct ThreadOperationParams {
     #[serde(flatten)]
     pub address: ConversationAddress,
     pub operation_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadDismissFailedParams {
+    pub entity_id: String,
+    pub agent_id: String,
+    pub conversation_id: String,
+    pub thread_id: String,
+    pub sequence: u64,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ThreadDismissed {
+    pub item: ThreadItem,
+    pub thread_id: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -476,6 +501,10 @@ pub struct ThreadPage {
     pub agent: AgentIdentity,
     pub sessions: Vec<SessionLineage>,
     pub items: Vec<ThreadItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_items: Vec<ThreadItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissals_truncated: Option<bool>,
     /// One per run of activity this page folded away.
     pub activity_digests: Vec<ActivityDigest>,
     pub revisions: Vec<RevisionSummary>,
@@ -870,6 +899,13 @@ fn thread_operation(
     answer(app.thread_operation(&params.wire())).map_err(refine)
 }
 
+fn thread_dismiss_failed(
+    app: &mut AppState,
+    params: ThreadDismissFailedParams,
+) -> Result<Answer<ThreadDismissed>, ApiError> {
+    answer(app.thread_dismiss_failed(&params.wire())).map_err(refine)
+}
+
 fn thread_attach(
     app: &mut AppState,
     params: ThreadAttachParams,
@@ -988,6 +1024,11 @@ mod tests {
     #[test]
     fn the_thread_operation_fixture_round_trips() {
         round_trips("thread.operation");
+    }
+
+    #[test]
+    fn the_thread_dismiss_failed_fixture_round_trips() {
+        round_trips("thread.dismiss_failed");
     }
 
     #[test]

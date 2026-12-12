@@ -31,13 +31,23 @@ pub(super) fn page(
     } else {
         thread_page_limit(params)
     };
-    if params.get("activity").and_then(Value::as_str) == Some("newest") {
-        return lean_page(transaction, thread, before, after, newest, limit);
+    let mut result = if params.get("activity").and_then(Value::as_str) == Some("newest") {
+        lean_page(transaction, thread, before, after, newest, limit)
+    } else {
+        match transaction {
+            Some(transaction) => stored_page(transaction, thread, before, after, newest, limit),
+            None => memory_page(thread, before, after, newest, limit),
+        }
+    }?;
+    if let Some(transaction) = transaction {
+        super::super::dismissals::attach_dismissal_delta(
+            &mut result,
+            params,
+            || thread.last_sequence(),
+            |after, through| transaction.thread_dismissals_after(&thread.agent.id, after, through),
+        )?;
     }
-    match transaction {
-        Some(transaction) => stored_page(transaction, thread, before, after, newest, limit),
-        None => memory_page(thread, before, after, newest, limit),
-    }
+    Ok(result)
 }
 
 fn lean_page(

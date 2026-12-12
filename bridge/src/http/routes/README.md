@@ -41,7 +41,7 @@ Run `nice -n 10 node scripts/http-resource-manifest.mjs` from the repository roo
 to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
-Manifest version 1 identifies the resource schema. Wire 3.49.0 has 175
+Manifest version 1 identifies the resource schema. Wire 3.50.0 has 176
 resources. Operation IDs are method names with dots replaced by underscores.
 Opening `transport` advertises the mounted operation IDs, plus
 `resource_manifest_version: 1`, `terminal: "webrtc"` and

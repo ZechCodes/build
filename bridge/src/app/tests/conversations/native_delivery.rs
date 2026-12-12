@@ -38,6 +38,78 @@ fn post_operation(state: &mut AppState, owner: &str, agent: &str, operation: &st
     assert_eq!(posted["ok"], true, "{posted:?}");
 }
 
+#[test]
+fn dismiss_failed_message_is_scoped_terminal_and_durable() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let owner = adopted_run(&mut state, &repo, dir.path(), "dismiss-failed-message");
+    let agent = primary_agent_id(&state, &owner);
+    let thread_id = state
+        .agent_conversation(&owner, Some(&agent))
+        .unwrap()
+        .id
+        .clone();
+    post_operation(
+        &mut state,
+        &owner,
+        &agent,
+        "failed-post",
+        "remove from history",
+    );
+    let sequence = operation_message(&state, &owner, &agent, "failed-post").sequence;
+    let params = json!({ "entity_id": owner, "agent_id": agent,
+        "conversation_id": agent, "thread_id": thread_id, "sequence": sequence });
+
+    let queued = state.handle(req("thread.dismiss_failed", params.clone()));
+    assert_eq!(queued["error_code"], "conflict", "{queued}");
+    state
+        .record_operation_delivery_status("failed-post", MessageDeliveryStatus::Failed)
+        .unwrap();
+    let mut stale = params.clone();
+    stale["thread_id"] = json!("retired-thread");
+    let refused = state.handle(req("thread.dismiss_failed", stale));
+    assert_eq!(refused["error_code"], "conflict", "{refused}");
+    let dismissed = state.handle(req("thread.dismiss_failed", params.clone()));
+    assert_eq!(dismissed["ok"], true, "{dismissed}");
+    let result = &dismissed["result"];
+    assert_eq!(result["thread_id"], thread_id);
+    assert_eq!(result["item"]["data"]["sequence"], sequence);
+    assert_eq!(result["item"]["data"]["delivery_status"], "dismissed");
+    assert_eq!(result["item"]["data"]["body"], "");
+    assert!(result["item"]["data"]["updated_sequence"].as_u64().unwrap() > sequence);
+
+    state
+        .record_operation_delivery_status("failed-post", MessageDeliveryStatus::Sent)
+        .unwrap();
+    drop(state);
+    let mut reloaded = qa_state(&repo, dir.path());
+    let replay = reloaded.handle(req("thread.dismiss_failed", params.clone()));
+    assert_eq!(replay["result"], *result, "{replay}");
+    let page = reloaded.handle(req(
+        "thread.page",
+        json!({
+            "entity_id": owner, "agent_id": agent, "thread_id": thread_id
+        }),
+    ));
+    assert!(page["result"]["items"]
+        .as_array()
+        .unwrap()
+        .contains(&result["item"]));
+}
+
+#[test]
+fn dismissed_legacy_message_stays_out_of_the_unread_mailbox() {
+    let mut thread = crate::thread::Thread::new("legacy-thread");
+    let time = "2026-12-11T23:30:00Z";
+    thread.post_user("failed legacy post", None, time);
+    thread.set_legacy_delivery_status(1, 1, MessageDeliveryStatus::Failed);
+    assert_eq!(thread.dismiss_failed_message(1), Some(true));
+    assert!(!thread.has_unread());
+    assert!(thread.read_unread(time).is_empty());
+    assert!(thread.read_native_legacy_messages(1, 1, time).is_empty());
+    assert_eq!(thread.dismiss_failed_message(1), Some(false));
+}
+
 fn message_by_body<'a>(
     state: &'a AppState,
     owner: &str,

@@ -1,6 +1,6 @@
 {
-  "api_version": "3.48.0",
-  "commit": "04460c39",
+  "api_version": "3.49.0",
+  "commit": "06ec50e2",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -328,6 +328,7 @@
     "secrets.environmentScope",
     "secrets.inventory",
     "secrets.list",
+    "secrets.management",
     "secrets.metadataEvents",
     "secrets.revoke",
     "secrets.sealedUpload",

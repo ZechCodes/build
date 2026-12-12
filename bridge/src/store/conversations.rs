@@ -19,6 +19,8 @@ use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use std::path::PathBuf;
 
+pub(crate) const THREAD_DISMISSAL_SYNC_LIMIT: usize = 128;
+
 /// How much of a conversation a load reads and the daemon then holds.
 ///
 /// The tail, never the whole: a conversation costs this process a constant
@@ -188,6 +190,15 @@ impl Store {
         after_sequence: u64,
     ) -> Result<Vec<ThreadItem>, StoreError> {
         ReadTransaction::new(&self.connection()).thread_items_after(agent_id, after_sequence)
+    }
+
+    pub(crate) fn thread_dismissals_after(
+        &self,
+        agent_id: &str,
+        after: u64,
+        through: u64,
+    ) -> Result<Vec<ThreadItem>, StoreError> {
+        ReadTransaction::new(&self.connection()).thread_dismissals_after(agent_id, after, through)
     }
     /// The whole of one conversation, history included — the deliberate
     /// exception to paging.
@@ -516,6 +527,32 @@ pub(super) fn count_decoded_items(count: usize) {
 pub(super) fn count_decoded_items(_count: usize) {}
 
 impl ReadTransaction<'_> {
+    pub(crate) fn thread_dismissals_after(
+        &self,
+        agent_id: &str,
+        after: u64,
+        through: u64,
+    ) -> Result<Vec<ThreadItem>, StoreError> {
+        let after = i64::try_from(after).unwrap_or(i64::MAX);
+        let through = i64::try_from(through).unwrap_or(i64::MAX);
+        let mut statement = self.connection().prepare(
+            "SELECT item FROM thread_items WHERE agent_id = ?1
+             AND updated_sequence > ?2 AND updated_sequence <= ?3
+             AND message = 1 AND json_extract(item, '$.data.delivery_status') = 'dismissed'
+             ORDER BY updated_sequence LIMIT ?4",
+        )?;
+        let rows = statement.query_map(
+            rusqlite::params![
+                agent_id,
+                after,
+                through,
+                (THREAD_DISMISSAL_SYNC_LIMIT + 1) as i64
+            ],
+            |row| row.get::<_, String>(0),
+        )?;
+        decode_thread_items(agent_id, rows)
+    }
+
     pub fn thread_page(
         &self,
         agent_id: &str,

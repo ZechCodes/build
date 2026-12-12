@@ -272,14 +272,28 @@ impl AppState {
     /// Ships exactly what a first page ships, so a client merges a page up the
     /// way it merges the page it opened on.
     pub(crate) fn thread_page(&self, params: &Value) -> Result<Value, String> {
-        let value = self.thread_page_contents(params)?;
-        self.thread_read_boundary(params, value)
-    }
-
-    fn thread_page_contents(&self, params: &Value) -> Result<Value, String> {
         let entity_id = conversation_owner_param(params)?;
         let address = self.resolve_conversation_params(&entity_id, params)?;
         let thread = self.conversation_at(&address)?;
+        let mut value = self.thread_page_contents(thread, params)?;
+        if let Some(store) = &self.store {
+            super::dismissals::attach_dismissal_delta(
+                &mut value,
+                params,
+                || self.snapshot_thread_sequence(thread),
+                |after, through| {
+                    store.thread_dismissals_after(&address.conversation_id, after, through)
+                },
+            )?;
+        }
+        self.thread_read_boundary(params, value)
+    }
+
+    fn thread_page_contents(
+        &self,
+        thread: &crate::thread::Thread,
+        params: &Value,
+    ) -> Result<Value, String> {
         let before = params.get("before_sequence").and_then(Value::as_u64);
         let after = params.get("after_sequence").and_then(Value::as_u64);
         let newest = params

@@ -887,7 +887,8 @@ impl Thread {
             matches!(item, ThreadItem::Message(message)
                 if message.role == MessageRole::User
                     && message.operation_id.is_none()
-                    && message.seen_at.is_none())
+                    && message.seen_at.is_none()
+                    && message.delivery_status != Some(MessageDeliveryStatus::Dismissed))
         })
     }
     pub fn read_unread(&mut self, now: &str) -> Vec<ThreadMessage> {
@@ -899,6 +900,7 @@ impl Thread {
             if message.role == MessageRole::User
                 && message.operation_id.is_none()
                 && message.seen_at.is_none()
+                && message.delivery_status != Some(MessageDeliveryStatus::Dismissed)
             {
                 message.seen_at = Some(now.to_string());
                 if message.delivery_status.is_some() {
@@ -961,6 +963,7 @@ impl Thread {
             if message.operation_id.as_deref() != Some(operation_id)
                 || message.sequence < from_sequence
                 || message.sequence > through_sequence
+                || message.delivery_status == Some(MessageDeliveryStatus::Dismissed)
             {
                 continue;
             }
@@ -999,6 +1002,7 @@ impl Thread {
                 || message.operation_id.is_some()
                 || message.sequence < from_sequence
                 || message.sequence > through_sequence
+                || message.delivery_status == Some(MessageDeliveryStatus::Dismissed)
             {
                 continue;
             }
@@ -1019,8 +1023,37 @@ impl Thread {
         }
         messages
     }
+    /// Leave a versioned marker at the original sequence so clients can
+    /// replace a previously cached copy without shifting thread cursors.
+    pub(crate) fn dismiss_failed_message(&mut self, sequence: u64) -> Option<bool> {
+        let message = self.items.iter_mut().find_map(|item| match item {
+            ThreadItem::Message(message)
+                if message.sequence == sequence && message.is_reviewer_message() =>
+            {
+                Some(message)
+            }
+            _ => None,
+        })?;
+        match message.delivery_status {
+            Some(MessageDeliveryStatus::Dismissed) => return Some(false),
+            Some(MessageDeliveryStatus::Failed) => {}
+            _ => return None,
+        }
+        message.delivery_status = Some(MessageDeliveryStatus::Dismissed);
+        message.body.clear();
+        message.attachments.clear();
+        message.secrets.clear();
+        message.links.clear();
+        message.viewing_context = None;
+        message.anchor = None;
+        message.metadata = Default::default();
+        self.next_sequence += 1;
+        message.updated_sequence = self.next_sequence;
+        Some(true)
+    }
+
     /// Update only the messages owned by an exact operation and sequence
-    /// range. Seen is terminal: delayed handoff callbacks cannot move it back.
+    /// range. Seen and dismissed are terminal.
     pub fn set_operation_delivery_status(
         &mut self,
         operation_id: &str,
@@ -1036,7 +1069,10 @@ impl Thread {
                 || message.sequence < from_sequence
                 || message.sequence > through_sequence
                 || message.delivery_status == Some(status)
-                || message.delivery_status == Some(MessageDeliveryStatus::Seen)
+                || matches!(
+                    message.delivery_status,
+                    Some(MessageDeliveryStatus::Seen | MessageDeliveryStatus::Dismissed)
+                )
                 || (status == MessageDeliveryStatus::Uncertain
                     && matches!(
                         message.delivery_status,
@@ -1067,7 +1103,10 @@ impl Thread {
                 || message.sequence < from_sequence
                 || message.sequence > through_sequence
                 || message.delivery_status == Some(status)
-                || message.delivery_status == Some(MessageDeliveryStatus::Seen)
+                || matches!(
+                    message.delivery_status,
+                    Some(MessageDeliveryStatus::Seen | MessageDeliveryStatus::Dismissed)
+                )
                 || (status == MessageDeliveryStatus::Uncertain
                     && matches!(
                         message.delivery_status,

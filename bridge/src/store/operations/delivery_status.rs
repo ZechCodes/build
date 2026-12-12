@@ -6,6 +6,26 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 impl Store {
+    pub(crate) fn dismiss_failed_message(
+        &self,
+        conversation_id: &str,
+        thread_id: &str,
+        sequence: u64,
+    ) -> Result<Option<CommittedThreadItems>, StoreError> {
+        self.in_transaction(|tx| {
+            let mut agent = read_agent(tx, conversation_id)?;
+            if agent.thread.id != thread_id {
+                return Ok(None);
+            }
+            agent.thread.items = read_range(tx, conversation_id, sequence, sequence)?;
+            match agent.thread.dismiss_failed_message(sequence) {
+                Some(true) => write_status(tx, conversation_id, agent).map(Some),
+                Some(false) => Ok(Some(committed_items(conversation_id, &mut agent))),
+                None => Ok(None),
+            }
+        })
+    }
+
     pub(crate) fn set_delivery_status(
         &self,
         conversation_id: &str,
@@ -135,13 +155,12 @@ fn write_status(
     conversation: &str,
     mut agent: Agent,
 ) -> Result<CommittedThreadItems, StoreError> {
-    let sequence = agent.thread.last_sequence();
     for item in &agent.thread.items {
         crate::store::sync::before_device_item(tx, conversation, sql_sequence(item.sequence()))?;
         tx.execute("UPDATE thread_items SET item = ?3, updated_sequence = ?4 WHERE agent_id = ?1 AND sequence = ?2",
             params![conversation, sql_sequence(item.sequence()), serde_json::to_string(item).expect("a thread item always serializes"), sql_sequence(item.latest_sequence())])?;
     }
-    let items = std::mem::take(&mut agent.thread.items);
+    let delta = committed_items(conversation, &mut agent);
     tx.execute(
         "UPDATE agents SET record = ?2 WHERE id = ?1",
         params![
@@ -149,13 +168,17 @@ fn write_status(
             serde_json::to_string(&agent).expect("an agent always serializes")
         ],
     )?;
-    Ok(CommittedThreadItems {
+    Ok(delta)
+}
+
+fn committed_items(conversation: &str, agent: &mut Agent) -> CommittedThreadItems {
+    CommittedThreadItems {
         conversation_id: conversation.into(),
-        thread_id: agent.thread.id,
+        thread_id: agent.thread.id.clone(),
         generation_revision: agent.thread.generation_revision,
-        sequence,
-        items,
-    })
+        sequence: agent.thread.last_sequence(),
+        items: std::mem::take(&mut agent.thread.items),
+    }
 }
 
 fn sql_sequence(sequence: u64) -> i64 {

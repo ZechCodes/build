@@ -121,6 +121,7 @@ pub use workspace_lifecycle::IdleDigestsSent;
 #[cfg(test)]
 pub use conversations::items_decoded;
 pub use conversations::RESIDENT_CONVERSATION_TAIL;
+pub(crate) use conversations::THREAD_DISMISSAL_SYNC_LIMIT;
 use conversations::{read_thread_page, stored_conversation_summary};
 use entities::{migrate_agents_to_v6, write_run, write_task};
 pub use entities::{

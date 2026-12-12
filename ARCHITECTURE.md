@@ -1166,7 +1166,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.49.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.50.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.50.0 advertises `threads.dismissFailed`. `thread.dismiss_failed` clears a
+  failed reviewer message's content and publishes a versioned marker at its
+  original sequence. Forward `thread.page` requests with `include_dismissals`
+  also receive the markers updated after their cursor, including from older
+  history. The page reports when a cursor exceeds its dismissal delta bounds.
   3.49.0 enables `secrets.management` on HTTP and WebRTC (#1339).
   3.48.0 registered `secrets.inventory`, `secrets.edit` and the tagged
   management selectors on `secrets.audit` and `secrets.revoke` behind the

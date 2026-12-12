@@ -222,6 +222,7 @@ const WRITE_METHODS: &[&str] = &[
     "term.input",
     "term.resize",
     "thread.attach",
+    "thread.dismiss_failed",
     "thread.post",
     "user.present",
     "workspace.add_directory",

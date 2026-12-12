@@ -809,6 +809,10 @@ function lostPostEditHtml(message, body) {
 
 const editablePost = (message) => message.delivery_status === "sending" && message.local_post?.attempted === false;
 
+export const retryableLocalPost = (message) => message.local_post && message.local_post.retryable !== false
+  && message.legacy_post !== "restore" && ["uncertain", "failed"].includes(message.delivery_status);
+
+const RETRY_POST_BUTTON = '<button type="button" class="thread-post-action" data-thread-post-action="retry">Retry</button>';
 const FAILED_POST_BUTTONS = '<button type="button" class="thread-post-action" data-thread-post-action="edit-failed">Edit</button>'
   + '<button type="button" class="thread-post-action" data-thread-post-action="cancel-failed">Cancel</button>';
 
@@ -816,7 +820,8 @@ function failedPostActionsHtml(message, canDismissFailed) {
   if (message.sequence != null && !canDismissFailed) return "";
   if (message.sequence == null && !(message.provisional && message.operation_id)) return "";
   const sequence = message.sequence == null ? "" : ` data-thread-failed-sequence="${esc(message.sequence)}"`;
-  return `<div class="thread-post-actions" data-thread-local-post="${esc(message.operation_id || "")}"${sequence}>${FAILED_POST_BUTTONS}</div>`;
+  const retry = message.sequence == null && retryableLocalPost(message) ? RETRY_POST_BUTTON : "";
+  return `<div class="thread-post-actions" data-thread-local-post="${esc(message.operation_id || "")}"${sequence}>${retry}${FAILED_POST_BUTTONS}</div>`;
 }
 
 function postButtonsHtml(message) {
@@ -825,8 +830,7 @@ function postButtonsHtml(message) {
   if (editablePost(message)) {
     return `${postEditorHtml(message)}<button type="button" class="thread-post-action" data-thread-post-action="delete">Delete</button>`;
   }
-  return message.local_post.retryable !== false && message.delivery_status === "uncertain"
-    ? '<button type="button" class="thread-post-action" data-thread-post-action="retry">Retry</button>' : "";
+  return retryableLocalPost(message) ? RETRY_POST_BUTTON : "";
 }
 
 const resolvedRevisionHtml = (message) => message.resolved_by_revision

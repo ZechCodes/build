@@ -313,7 +313,74 @@ describe("a message sent from this panel", () => {
     repository.dispose();
   });
 
-  it.each(["edit", "cancel", "occupied"])("handles a cached failure with %s", async (action) => {
+  it.each(["reconnect", "Retry", "Edit", "Cancel"])("handles a retryable failed post on %s", async (action) => {
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const address = { entityId: "run-3", agentId: "ag-1", conversationId: "ag-1" };
+    const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
+    const message = { body: "retryable message", attachments: [] };
+    await conversationCache.writeProvisionalMessage(threadAddress, "failed", message, { address, message, attempted: true });
+    await conversationCache.acknowledgeProvisionalMessage(threadAddress, "failed", null, "failed", {
+      retryable: true, resume: action !== "Retry",
+    });
+    const call = vi.fn(async (method, params) => {
+      if (method === "thread.operation") throw Object.assign(new Error("unknown operation_id"), { error_code: "not_found" });
+      return { ...params, posted_sequence: 7, operation_status: "queued" };
+    });
+    const repository = createChatRepository({ scope, call });
+    const controller = repository.controller(address);
+    const removed = action === "Edit" || action === "Cancel";
+    if (removed) await expect(controller.resolveFailedPost({ operationId: "failed", edit: action === "Edit" })).resolves.toBe(true);
+    repository.configureCapabilities({ api_version: "3.24.0", capabilities: ["threads.postOperations"] });
+    if (action === "Retry") await controller.retryCachedPost("failed");
+    await repository.resolveUncertainPosts();
+
+    if (removed) {
+      expect(call).not.toHaveBeenCalled();
+      expect(await sentItems()).toEqual([]);
+      expect(controller.readDraft().body).toBe(action === "Edit" ? message.body : "");
+    } else {
+      expect(call.mock.calls.map(([method]) => method)).toEqual(["thread.operation", "thread.post"]);
+      expect(call.mock.calls[1][1]).toMatchObject({ body: message.body, operation_id: "failed" });
+      expect(await sentItems()).toMatchObject([{ data: { sequence: 7, delivery_status: "queued" } }]);
+    }
+    repository.dispose();
+  });
+
+  it("does not resend a failure that Cancel removes while reconnect is posting its predecessor", async () => {
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const address = { entityId: "run-3", agentId: "ag-1", conversationId: "ag-1" };
+    const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
+    for (const [id, attempted] of [["first", false], ["failed", true]]) {
+      const message = { body: id, attachments: [] };
+      await conversationCache.writeProvisionalMessage(threadAddress, id, message, { address, message, attempted });
+    }
+    await conversationCache.acknowledgeProvisionalMessage(threadAddress, "failed", null, "failed", { retryable: true, resume: true });
+    const release = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const call = vi.fn(async (_method, params) => {
+      if (params.operation_id === "first") {
+        started.resolve();
+        await release.promise;
+      }
+      return { ...params, posted_sequence: 7 };
+    });
+    const repository = createChatRepository({ scope, call });
+    const controller = repository.controller(address);
+    repository.configureCapabilities({ api_version: "3.24.0" });
+    const reconnect = repository.resolveUncertainPosts();
+    await started.promise;
+    try {
+      await expect(controller.resolveFailedPost({ operationId: "failed", edit: false })).resolves.toBe(true);
+    } finally {
+      release.resolve();
+      await reconnect;
+    }
+    expect(call.mock.calls.map(([, params]) => params.operation_id)).toEqual(["first"]);
+    expect(await sentItems()).toMatchObject([{ data: { operation_id: "first", sequence: 7 } }]);
+    repository.dispose();
+  });
+
+  it.each(["edit", "cancel", "occupied", "context-only"])("handles a cached failure with %s", async (action) => {
     const { createChatRepository } = await import("../src/core/chatRepository.js");
     const address = { entityId: "run-3", agentId: "ag-1", conversationId: "ag-1" };
     const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
@@ -325,10 +392,11 @@ describe("a message sent from this panel", () => {
     const call = vi.fn();
     const repository = createChatRepository({ scope, call });
     const controller = repository.controller(address);
-    if (action !== "edit") controller.writeDraft({ body: "newer draft" });
+    const draft = action === "context-only" ? { viewing_context } : { body: "newer draft" };
+    if (action !== "edit") controller.writeDraft(draft);
 
     const result = controller.resolveFailedPost({ operationId: "legacy", edit: action !== "cancel" });
-    if (action === "occupied") {
+    if (["occupied", "context-only"].includes(action)) {
       await expect(result).rejects.toThrow("Save or clear the current draft");
       expect(await sentItems()).toContainEqual({ type: "message", data });
     } else {
@@ -346,7 +414,7 @@ describe("a message sent from this panel", () => {
       reopened.configureCapabilities({ api_version: "3.24.0", capabilities: ["messages.context"] });
       expect(restored.captureSubmission({ body: "revised" }).message).toMatchObject({ body: "revised", viewing_context });
     } else {
-      await vi.waitFor(() => expect(restored.readDraft().body).toBe("newer draft"));
+      await vi.waitFor(() => expect(restored.readDraft()).toMatchObject(draft));
     }
     expect(call).not.toHaveBeenCalled();
     reopened.dispose();
@@ -373,6 +441,40 @@ describe("a message sent from this panel", () => {
     await expect(controller.resolveFailedPost({ sequence: 8, edit: false })).resolves.toBe(false);
     expect(call).toHaveBeenCalledTimes(1);
     repository.dispose();
+  });
+
+  it("retries a bridge dismissal with Edit after the replacement draft has committed", async () => {
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
+    const threadId = "thread-generation";
+    const viewing_context = { version: 1, items: [{ kind: "file", path: "README.md" }] };
+    const attachment = { path: "photo.png", name: "photo.png", size: 12, mime: "image/png" };
+    const failed = { type: "message", data: { sequence: 8, role: "user", body: "failed", delivery_status: "failed",
+      viewing_context, attachments: [attachment] } };
+    const dismissed = { type: "message", data: { sequence: 8, updated_sequence: 10, role: "user", delivery_status: "dismissed" } };
+    const call = vi.fn().mockRejectedValueOnce(new Error("Temporary dismissal failure"))
+      .mockResolvedValueOnce({ item: dismissed, thread_id: threadId });
+    await cache.writeCached(threadAddress, { ...savedWindow, thread_id: threadId, items: [failed], deliveredSequence: 8 });
+    const openController = () => {
+      const repository = createChatRepository({ scope, call });
+      repository.configureCapabilities({ api_version: "3.50.0", capabilities: ["threads.dismissFailed"] });
+      return { repository, controller: repository.controller({ entityId: "run-3", agentId: "ag-1", conversationId: "ag-1", threadId }) };
+    };
+    const first = openController();
+    const edit = { sequence: 8, edit: true };
+    await expect(first.controller.resolveFailedPost(edit)).rejects.toThrow("Temporary dismissal failure");
+    expect(await sentItems()).toEqual([failed]);
+    first.repository.dispose();
+
+    const reopened = openController();
+    await vi.waitFor(() => expect(reopened.controller.readDraft()).toMatchObject({ body: "failed", viewing_context,
+      attachments: [{ descriptor: attachment, status: "ready" }] }));
+    const draft = reopened.controller.readDraft();
+    await expect(reopened.controller.resolveFailedPost(edit)).resolves.toBe(true);
+    expect(reopened.controller.readDraft()).toEqual(draft);
+    expect(await sentItems()).toEqual([dismissed]);
+    expect(call).toHaveBeenCalledTimes(2);
+    reopened.repository.dispose();
   });
 
   it("opens a record for the first thing ever said in a conversation", async () => {

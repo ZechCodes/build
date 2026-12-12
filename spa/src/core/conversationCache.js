@@ -157,6 +157,7 @@ export async function deletePendingPost(address, operationId) {
 export async function removeFailedPost(address, operationId) {
   let removed = false;
   const committed = await mergeCachedAtomically(address, (held) => {
+    removed = false;
     if (!acceptsProvisionalWrite(address, held)) return null;
     removed = Boolean(held?.items?.some(({ data }) => data.operation_id === operationId
       && data.provisional && data.sequence == null && isFailedUserPost(data)));

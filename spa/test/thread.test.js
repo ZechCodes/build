@@ -319,6 +319,7 @@ describe("local thread post actions", () => {
       post("waiting", "sending", { attempted: false }),
       post("in-flight", "sending", { attempted: true }),
       post("failed", "failed", null, "restore"),
+      post("retryable", "failed", { attempted: true, retryable: true, resume: true }),
       post("uncertain", "uncertain", { attempted: true }),
       post("accepted", "queued"),
       post("option", "sending", { attempted: false, message: { option_reply: {} } }),
@@ -329,6 +330,9 @@ describe("local thread post actions", () => {
     expect(document.querySelector('[data-thread-local-post="in-flight"]')).toBeNull();
     expect([...document.querySelectorAll('[data-thread-local-post="failed"] button')].map((button) => button.textContent))
       .toEqual(["Edit", "Cancel"]);
+    expect(actOn("retryable", "retry")).not.toBeNull();
+    expect([...document.querySelectorAll('[data-thread-local-post="retryable"] button')].map((button) => button.textContent))
+      .toEqual(["Retry", "Edit", "Cancel"]);
     expect(actOn("uncertain", "retry")).not.toBeNull();
     expect(actOn("uncertain", "delete")).toBeNull();
     expect(document.querySelector('[data-thread-local-post="accepted"]')).toBeNull();

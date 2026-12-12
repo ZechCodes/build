@@ -5633,6 +5633,15 @@ rail preserves the edit in the composer draft or offers it for copying beside
 the original. Older stand-ins without a complete saved intent can be
 checked against the bridge but cannot be replayed automatically.
 
+Failed posts offer Edit and Cancel. Edit first saves the message text,
+attachment descriptors and viewing context in an empty composer draft. An
+occupied draft leaves the failed post in place. Cancel leaves the draft alone.
+An unacknowledged failure is removed from the thread cache immediately.
+Accepted failures use the versioned bridge dismissal marker so other clients
+can remove cached copies. The timeline hides those markers. A forward read
+with a truncated dismissal delta discards the stale window and reloads
+the latest page while preserving the local outbox.
+
 Secret attachments follow the same cache rule without sharing the file path.
 `secretComposer.js` owns the accessible Agent/Project/This environment and TTL modal. Its live
 value exists only in the password field and the immediate sealed request: it is

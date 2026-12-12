@@ -11,15 +11,36 @@ import {
   shouldMaskDotenv,
 } from "../src/views/files.js";
 import { esc } from "../src/core/text.js";
-import { htmlPreviewHtml } from "../src/core/filePreview.js";
+import { bindHtmlPreviews, htmlPreviewHtml } from "../src/core/filePreview.js";
 
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
 
-it("escapes the UTF-8 document and its preview policy within sandboxed srcdoc", () => {
-  const markup = htmlPreviewHtml(b64(`<p title="L'été &amp; 雪">Café &lt; 雪</p>`));
-  expect(markup).toMatch(/^<iframe class="fhtml" sandbox="" srcdoc="&lt;!doctype html&gt;&lt;meta http-equiv=&quot;Content-Security-Policy&quot;/);
-  expect(markup).toContain("default-src &#39;none&#39;; img-src data:; style-src &#39;unsafe-inline&#39;");
-  expect(markup).toContain("&lt;p title=&quot;L&#39;été &amp;amp; 雪&quot;&gt;Café &amp;lt; 雪&lt;/p&gt;");
+it("sends UTF-8 HTML to the sandboxed shell once and escapes the outer attribute", () => {
+  const html = `<p title="L'été &amp; 雪">Café &lt; 雪</p>`;
+  const markup = htmlPreviewHtml(b64(html));
+  expect(markup).toContain('sandbox="allow-scripts"');
+  expect(markup).toContain('src="/app/static/html-preview-shell-v1.html"');
+  expect(markup).not.toContain("<p");
+  expect(htmlPreviewHtml('" & <')).toContain('data-preview-html="&quot; &amp; &lt;"');
+  const view = new EventTarget();
+  const source = {};
+  const messages = [];
+  const dataset = { previewHtml: b64(html) };
+  const frame = { dataset, contentWindow: source };
+  const unbind = bindHtmlPreviews({
+    ownerDocument: { defaultView: view },
+    querySelectorAll: () => dataset.previewHtml ? [frame] : [],
+  });
+  const send = (sender) => view.dispatchEvent(Object.assign(new Event("message"), {
+    source: sender, origin: "null", data: "build.html-preview-ready",
+    ports: [{ postMessage: (message) => messages.push(message), close() {} }],
+  }));
+  send({});
+  expect(messages).toEqual([]);
+  send(source);
+  send(source);
+  expect(messages).toEqual([html]);
+  unbind();
 });
 
 describe("previewModeFor", () => {

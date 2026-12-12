@@ -45,6 +45,9 @@ def test_channel_config_is_production_with_dev_endpoints_and_database_isolation(
     expected["email"]["public_base_url"] = "https://dev.getbuild.ing"
     expected["security_headers"]["content_security_policy"] = prod["security_headers"]["content_security_policy"].replace(
         "wss://relay.getbuild.ing", "wss://relay-dev.getbuild.ing"
+    ).replace(
+        "https://getbuild.ing/app/static/html-preview-shell-v1.html",
+        "https://dev.getbuild.ing/app/static/html-preview-shell-v1.html",
     )
     expected["db"].update(pool_size=2, pool_overflow=0)
     assert dev == expected

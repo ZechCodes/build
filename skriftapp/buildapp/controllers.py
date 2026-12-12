@@ -29,6 +29,18 @@ from buildapp.session_auth import login_redirect, require_user, session_user_id
 
 HERE = Path(__file__).parent
 STATIC_DIR = HERE / "static"
+HTML_PREVIEW_SHELL = "html-preview-shell-v1.html"
+HTML_PREVIEW_HEADERS = {
+    "Content-Security-Policy": (
+        "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
+        "style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'self'; webrtc 'block'"
+    ),
+    "Connection-Allowlist": "(); webrtc=block",
+    "X-Frame-Options": "SAMEORIGIN",
+    "X-DNS-Prefetch-Control": "off",
+    "Cache-Control": "public, max-age=31536000, immutable",
+}
 
 MEDIA_TYPES = {
     ".html": "text/html",
@@ -148,12 +160,15 @@ class BuildController(Controller):
     @get("/static/{asset_path:path}", sync_to_thread=True)
     def static_asset(self, asset_path: str) -> Response:
         """Hashed bundle assets, same-origin so the strict CSP allows them."""
-        resolved = (STATIC_DIR / asset_path.lstrip("/")).resolve()
-        if not resolved.is_relative_to(STATIC_DIR.resolve()) or not resolved.is_file():
+        root = STATIC_DIR.resolve()
+        resolved = (root / asset_path.lstrip("/")).resolve()
+        if not resolved.is_relative_to(root) or not resolved.is_file():
             raise NotFoundException()
         media_type = MEDIA_TYPES.get(resolved.suffix, "application/octet-stream")
         headers = {}
         if resolved.parent.name == "assets":
             # Content-hashed filenames never change content — cache forever.
             headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        if resolved == root / HTML_PREVIEW_SHELL:
+            headers.update(HTML_PREVIEW_HEADERS)
         return Response(resolved.read_bytes(), media_type=media_type, headers=headers)

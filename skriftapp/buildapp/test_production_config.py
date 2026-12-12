@@ -15,6 +15,7 @@ import yaml
 from skrift.config import RateLimitConfig
 from skrift.ratelimit import RateLimiter
 
+from buildapp import controllers
 from buildapp.devices_controller import HEARTBEAT_ROUTE_PATH
 from buildapp.invites import INVITE_PATH_PREFIX
 from buildapp.invites_admin import INVITES_ADMIN_PATH, OPEN_LINK_PATH
@@ -253,12 +254,15 @@ def test_production_disallows_internal_localhost_fallback():
 
 def test_production_csp_has_no_third_party_dependency_origins():
     directives = _csp_directives(load_config("app.yaml"))
-    allowed_external = {"wss://relay.getbuild.ing"}
+    allowed_url_sources = {
+        ("connect-src", "wss://relay.getbuild.ing"),
+        ("frame-src", f"{PRODUCTION_BASE_URL}/app/static/{controllers.HTML_PREVIEW_SHELL}"),
+    }
     for directive, sources in directives.items():
         for source in sources:
             # nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
             if source.startswith(("http://", "https://", "ws://", "wss://")):
-                assert source in allowed_external, f"{directive} allows {source}"
+                assert (directive, source) in allowed_url_sources, f"{directive} allows {source}"
             assert "esm.sh" not in source
             assert "googleapis" not in source and "gstatic" not in source
 
@@ -307,10 +311,33 @@ def test_production_csp_core_directives_are_self():
     assert directives["object-src"] == ["'none'"]
 
 
-@pytest.mark.parametrize("config_name", ("app.yaml", "app.channel-dev.yaml"))
-def test_hosted_csp_blocks_preview_frame_url_navigation(config_name):
+@pytest.mark.parametrize(
+    ("config_name", "origin"),
+    (("app.yaml", PRODUCTION_BASE_URL), ("app.channel-dev.yaml", "https://dev.getbuild.ing")),
+)
+def test_hosted_csp_allows_only_the_preview_shell(config_name, origin):
     directives = _csp_directives(load_config(config_name))
-    assert directives["frame-src"] == ["'none'"]
+    assert directives["frame-src"] == [f"{origin}/app/static/{controllers.HTML_PREVIEW_SHELL}"]
+    assert "'unsafe-inline'" not in directives["script-src"]
+    assert "'unsafe-eval'" not in directives["script-src"]
+
+
+def test_static_preview_shell_has_its_own_csp(tmp_path, monkeypatch):
+    monkeypatch.setattr(controllers, "STATIC_DIR", tmp_path)
+    shell = controllers.HTML_PREVIEW_SHELL
+    (tmp_path / shell).write_text("<title>HTML preview</title>")
+    response = controllers.BuildController.static_asset.fn(None, shell)
+    directives = _csp_directives({"security_headers": {
+        "content_security_policy": response.headers["Content-Security-Policy"],
+    }})
+    assert directives == {
+        "sandbox": ["allow-scripts"], "default-src": ["'none'"], "script-src": ["'unsafe-inline'"],
+        "style-src": ["'unsafe-inline'"], "img-src": ["data:"], "connect-src": ["'none'"],
+        "frame-src": ["'none'"], "base-uri": ["'none'"], "form-action": ["'none'"],
+        "frame-ancestors": ["'self'"], "webrtc": ["'block'"],
+    }
+    assert response.headers["X-Frame-Options"] == "SAMEORIGIN"
+    assert response.headers["Connection-Allowlist"] == "(); webrtc=block"
 
 
 def test_production_csp_nonce_enabled():

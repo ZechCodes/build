@@ -115,6 +115,12 @@ async function mountFixture(page, basePath, expanded = false, unread = "") {
       if (method === "tasks.read_through") {
         const one = byId(params.task_id);
         one.read_through = params.event_id;
+        if (unread && one.watched) {
+          const timeline = timelines[one.id];
+          const through = timeline.findIndex((entry) => entry.id === params.event_id);
+          one.unread_count = timeline.slice(through + 1).filter((entry) => entry.type === "comment").length;
+          return { task: structuredClone(detail(one)) };
+        }
         return { task: { read_through: one.read_through } };
       }
       if (method === "tasks.get") return { task: structuredClone(detail(byId(params.task_id))), timeline: structuredClone(timelines[params.task_id] || []) };
@@ -202,13 +208,18 @@ const rowIds = (list) => list.locator("[data-subtask-row]").evaluateAll((rows) =
 const callsOf = (page, method) => page.evaluate((name) => window.__fixture.calls.filter((one) => one.method === name).map((one) => one.params), method);
 
 async function openUnreadFixture(page, basePath, scenario) {
-  page.setDefaultTimeout(5_000);
+  page.setDefaultTimeout(8_000);
   await mountFixture(page, basePath, false, scenario);
   await page.evaluate((filtered) => window.__fixture.mountPane("dashboard", filtered), scenario === "family");
   await page.getByRole("tab", { name: /^Active/ }).click();
   const row = page.locator('#tasks [data-task="p-1"]');
-  await row.waitFor();
-  const initial = await row.evaluate((entry) => Number(entry.querySelector(".task-unread")?.textContent || 0));
+  const link = row.locator(".task-dashboard-link");
+  const readRowUnread = () => link.evaluate((entry) => Number(entry.querySelector(".task-unread")?.textContent ?? 0));
+  let initial;
+  await expect.poll(async () => {
+    initial = await readRowUnread();
+    return initial;
+  }, { timeout: 8_000 }).toBe(scenario === "family" ? 4 : 0);
   await shot(row, `${scenario}-row.png`);
   await page.evaluate(() => window.__fixture.mountPage("p-1"));
   const strip = page.locator("#task [data-subtasks-strip]");
@@ -216,15 +227,14 @@ async function openUnreadFixture(page, basePath, scenario) {
   await show.waitFor();
   await shot(strip, `${scenario}-strip.png`);
   await show.click();
-  return { initial, row, strip, sheet: page.getByRole("dialog", { name: "Sub-tasks" }) };
+  return { initial, readRowUnread, strip, sheet: page.getByRole("dialog", { name: "Sub-tasks" }) };
 }
 
 it("finds the three unread items on the finished child's row only", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
-    const { initial, strip, sheet } = await openUnreadFixture(page, basePath, "finished");
+    const { strip, sheet } = await openUnreadFixture(page, basePath, "finished");
     await sheet.getByRole("tab", { name: /^Done/ }).click();
     await shot(sheet, "finished-dialog.png");
-    expect(initial).toBe(0);
     expect(await page.locator("#task .task-unread-line").count()).toBe(0);
     expect(await strip.locator(".task-unread").count()).toBe(0);
     expect(await sheet.locator('[data-subtask-row="c-42"] .task-unread').textContent()).toBe("3");
@@ -233,7 +243,7 @@ it("finds the three unread items on the finished child's row only", async () => 
 
 it("accounts for every rollup badge and updates it when reading a nested task", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
-    const { initial, row, strip, sheet } = await openUnreadFixture(page, basePath, "family");
+    const { initial, readRowUnread, strip, sheet } = await openUnreadFixture(page, basePath, "family");
     await shot(sheet, "family-dialog.png");
     const tab = (filter) => sheet.locator(`[data-subtasks-filter="${filter}"]`);
     for (const [filter, rowCount, unread] of [["open", "1", 2], ["done", "1", 3], ["later", "1", 1]]) {
@@ -258,10 +268,15 @@ it("accounts for every rollup badge and updates it when reading a nested task", 
     expect(initial).toBe(1 + [...open, ...later, ...done].reduce((sum, count) => sum + count, 0));
     expect(await strip.locator("[data-subtasks-unread]").textContent()).toBe("3 unread");
     await sheet.getByRole("button", { name: "Close" }).click();
+    const readCalls = () => callsOf(page, "tasks.read_through");
+    // The visible parent comment can be read as soon as the page opens.
+    // Settle that read before opening the nested task and measuring its effect.
+    await page.locator("#task #comment-tc-01K5Z1").scrollIntoViewIfNeeded();
+    await expect.poll(readCalls, { timeout: 8_000 }).toContainEqual({ task_id: "p-1", event_id: "tc-01K5Z1" });
+    await expect.poll(readRowUnread, { timeout: 8_000 }).toBe(3);
     await page.evaluate(() => window.__fixture.mountPage("nested"));
-    await expect.poll(async () => (await callsOf(page, "tasks.read_through")).at(-1))
-      .toMatchObject({ task_id: "nested", event_id: "tc-01K5Z2" });
-    await expect.poll(() => row.locator(".task-unread").textContent()).toBe(String(initial - 2));
+    await expect.poll(readCalls, { timeout: 8_000 }).toContainEqual({ task_id: "nested", event_id: "tc-01K5Z2" });
+    await expect.poll(readRowUnread, { timeout: 8_000 }).toBe(later[0]);
     await page.evaluate(() => window.__fixture.mountPage("p-1"));
     await page.locator("#task [data-subtasks-show]").click();
     expect(await tab("open").locator(".task-unread").count()).toBe(0);

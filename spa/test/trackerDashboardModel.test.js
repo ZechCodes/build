@@ -67,6 +67,16 @@ describe("Dashboard sub-task roll-up", () => {
       .toEqual([["parent", 2], ["working", 1], ["later", 5]]);
   });
 
+  it("omits a finished grandchild's unread beneath an unfinished child", () => {
+    const parent = task("parent", { watched: true, unread_count: 1 });
+    const working = child("working", parent.id, { status: "in_progress", watched: true, unread_count: 2 });
+    const finished = child("finished", working.id, { status: "done", watched: true, unread_count: 3 });
+    const { active: [row] } = dashboardSections([parent, working, finished], { subtaskSupport: support });
+
+    expect(row.unread).toBe(3);
+    expect(row.unreadSources.map(({ task: source }) => source.id)).toEqual([parent.id, working.id]);
+  });
+
   it("shows a newly listed mention before its older cached timeline is refreshed", () => {
     const parent = task("parent");
     const ask = child("ask", parent.id, { watched: true, unread_mentions: 1, updated_at: "2026-12-09T12:00:00Z" });

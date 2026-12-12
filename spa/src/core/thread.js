@@ -161,7 +161,7 @@ export const provisionalItemKey = (operationId) => `${PROVISIONAL_KEY_PREFIX}${o
 export const isProvisionalItem = (item) => item?.data?.provisional === true && !!item?.data?.operation_id;
 
 export const isFailedUserPost = (message) => message?.delivery_status === "failed"
-  && isReaderMessage(message);
+  && isReaderMessage(message) && !message.from_task;
 
 export const isDismissedPost = (item) => item.type === "message" && item.data?.delivery_status === "dismissed";
 

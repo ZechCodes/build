@@ -396,6 +396,13 @@ describe("local thread post actions", () => {
     actions[1].click();
     expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "cancel-failed", operationId: "", sequence: 9 });
   });
+
+  it("does not offer failed post actions on a task-authored message", () => {
+    const data = { sequence: 9, role: "user", body: "Task hand-off", delivery_status: "failed",
+      from_task: { task_id: "task-a", number: 12, title: "Review" } };
+    document.body.innerHTML = threadHtml({ items: [{ type: "message", data }] }, { canDismissFailed: true });
+    expect(document.querySelector("[data-thread-failed-sequence]")).toBeNull();
+  });
 });
 
 describe("the startup events the status line has taken over", () => {

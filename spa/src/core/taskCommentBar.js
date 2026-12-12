@@ -22,12 +22,14 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
 
   // The visual viewport can shrink or pan independently of the task scroller.
   // Lift the bar and reserve the pane space hidden under it or the keyboard.
-  function placeBar() {
+  function placeBar(viewportOnly) {
     if (!column) return;
-    const pane = scroller.getBoundingClientRect();
-    const bounds = column.getBoundingClientRect();
     const height = visual?.height ?? view.innerHeight;
     const visibleBottom = (visual?.offsetTop ?? 0) + height;
+    const viewportChanged = viewportHeight !== height || viewportBottom !== visibleBottom;
+    if (viewportOnly && !viewportChanged) return;
+    const pane = scroller.getBoundingClientRect();
+    const bounds = column.getBoundingClientRect();
     const bottom = Math.min(pane.bottom, visibleBottom);
     dock.style.left = `${bounds.left}px`;
     dock.style.width = `${bounds.width}px`;
@@ -39,7 +41,7 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
     }
     // Keyboard geometry can change the input's height cap. Preserve the
     // scroll position during that resize, even for a reader at the end.
-    measureClearance(viewportHeight === height && viewportBottom === visibleBottom, pane.bottom - bottom);
+    measureClearance(!viewportChanged, pane.bottom - bottom);
     viewportHeight = height;
     viewportBottom = visibleBottom;
   }
@@ -73,6 +75,7 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
 
   return {
     sync, fit,
+    syncViewport: () => placeBar(true),
     dispose() {
       observer?.disconnect();
       view.cancelAnimationFrame(frame);

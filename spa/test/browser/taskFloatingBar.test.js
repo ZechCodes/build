@@ -203,7 +203,10 @@ it("keeps the old draft, nodes, focus and caret through cache writes and sending
   }, { width: 390, height: 844 });
 }, 25_000);
 
-it("lifts above the visual viewport without moving the task's scroll position", async () => {
+it.each([
+  ["", false],
+  [" during a feed repaint", true],
+])("lifts above the visual viewport without moving the task's scroll position%s", async (_scenario, withFeedRepaint) => {
   await session.withPage(async ({ page, basePath }) => {
     await mountTask(page, basePath);
     await parkAtTail(page);
@@ -214,11 +217,12 @@ it("lifts above the visual viewport without moving the task's scroll position", 
       return Math.abs(pane.scrollHeight - pane.clientHeight - pane.scrollTop) <= 1;
     });
     const before = await measure(page);
-    const changeViewport = (height) => page.evaluate((height) => {
+    const changeViewport = (height) => page.evaluate(({ height, withFeedRepaint }) => {
       const viewport = window.visualViewport;
       Object.defineProperty(viewport, "height", { value: height, configurable: true });
       viewport.dispatchEvent(new Event("resize"));
-    }, height);
+      if (withFeedRepaint) window.__floatingBar.mounted.feedMoved();
+    }, { height, withFeedRepaint });
 
     await changeViewport(530);
     await expect.poll(async () => (await measure(page)).bar.bottom).toBeCloseTo(530, 0);

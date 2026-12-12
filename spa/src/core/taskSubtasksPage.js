@@ -1,15 +1,19 @@
 // The strip and any open sheet share cached child records, including the
 // parent's scoped list once it lands and the project's list before it.
 
-import { readCached, subscribeCache } from "./localCache.js";
+import { readCachedMany, subscribeCache } from "./localCache.js";
+import { patchInnerHtml } from "./domPatch.js";
 import { messageOf } from "./text.js";
 import { patchList } from "./patchList.js";
 import { projectSyncScope, registerScopedSync } from "./scopedSyncRegistry.js";
 import { tasksAddress, tasksQueryAddress } from "./trackerCache.js";
-import { childrenOf, subtaskProgress } from "./trackerSubtaskProgress.js";
+import { childrenOf, parentIdOf, subtaskProgress } from "./trackerSubtaskProgress.js";
 import { readSubtaskSupport, subtaskSupportAddress } from "./taskSubtaskSupport.js";
 import { childListParams, createSubtaskActions } from "./taskSubtaskActions.js";
 import { createTaskSubtaskAsks } from "./taskSubtaskAsks.js";
+import { branchUnreadSources, subtaskBranches, sumUnread } from "./taskSubtaskUnread.js";
+import { countsInTotals, taskUnreadCount, unreadBubbleHtml } from "./taskUnread.js";
+import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
 import { subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
 import { isDoneSubtask, subtaskHref, subtaskLists, subtaskStripHtml } from "./taskSubtaskSectionRender.js";
 import { openSubtaskAsksSheet, openSubtaskSheet } from "./taskSubtaskSheet.js";
@@ -41,26 +45,32 @@ function detailProgress(task) {
 
 const overflowNotice = (count, visible) => visible ? `+${count} more need you` : `${count} need you`;
 
+function paintStripProgress(progress, count, { total, done }) {
+  progress.hidden = count.hidden = total === 0;
+  if (progress.max !== total && total) progress.max = total;
+  if (progress.value !== done) progress.value = done;
+  const accessibleCount = `${done} of ${total} sub-tasks done`;
+  if (progress.getAttribute("aria-valuetext") !== accessibleCount) progress.setAttribute("aria-valuetext", accessibleCount);
+  const words = `${done}/${total}`;
+  if (count.textContent !== words) count.textContent = words;
+}
+
 function mountStrip(host, place, open, asksOnly) {
   host.innerHTML = subtaskStripHtml();
   const strip = host.firstElementChild;
   const progress = strip.querySelector("progress");
   const count = strip.querySelector(".task-progress-count");
+  const badge = strip.querySelector("[data-subtasks-unread]");
   const more = strip.querySelector("[data-subtasks-more]");
   const list = strip.querySelector("[data-subtask-strip-asks]");
   const show = strip.querySelector("[data-subtasks-show]");
   show.onclick = () => open(show);
 
-  return ({ total, done }, asks, askCount) => {
-    strip.hidden = !total && !askCount;
-    progress.hidden = count.hidden = total === 0;
-    if (progress.max !== total && total) progress.max = total;
-    if (progress.value !== done) progress.value = done;
-    const accessibleCount = `${done} of ${total} sub-tasks done`;
-    if (progress.getAttribute("aria-valuetext") !== accessibleCount) progress.setAttribute("aria-valuetext", accessibleCount);
-    const words = `${done}/${total}`;
-    if (count.textContent !== words) count.textContent = words;
-
+  return (reading, asks, askCount, unread = 0) => {
+    strip.hidden = !reading.total && !askCount && !unread;
+    paintStripProgress(progress, count, reading);
+    badge.hidden = !unread;
+    patchInnerHtml(badge, unreadBubbleHtml(unread, { showUnit: true, description: "in sub-tasks" }));
     show.hidden = asksOnly && asks.length <= MAX_STRIP_ASKS;
     const shown = asks.slice(0, MAX_STRIP_ASKS);
     const extra = askCount - shown.length;
@@ -73,6 +83,29 @@ function mountStrip(host, place, open, asksOnly) {
     });
     list.hidden = !shown.length;
   };
+}
+
+function readSubtaskUnread(branches, details) {
+  const unreadOf = (task) => taskUnreadCount(task, details.get(task.id));
+  const unreadByChild = new Map();
+  const nested = { open: [], done: [], later: [] };
+  let total = 0;
+  for (const [id, branch] of branches) {
+    const child = branch[0];
+    const sources = branchUnreadSources(branch, unreadOf);
+    const contribution = sumUnread(sources);
+    total += contribution;
+    const finished = !countsInTotals(child);
+    if (finished) {
+      unreadByChild.set(id, { total: 0, own: unreadOf(child), finished });
+      for (const source of sources) {
+        if (source.total) nested[source.task.later === true ? "later" : "open"].push(source);
+      }
+    } else {
+      unreadByChild.set(id, { total: contribution, own: sources[0].total, finished });
+    }
+  }
+  return { total, unreadByChild, nested };
 }
 
 /** Mount once into the keyed task page region. Cache writes patch both
@@ -92,6 +125,8 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
   let sheet = null;
   const drawStrip = mountStrip(host, place, open, asksOnly);
   const asks = createTaskSubtaskAsks({ ...place, taskId, callRpc: call, onChange: paint });
+  const details = asksOnly ? null : createTrackerTaskDetailsFeed({ ...place, onChange: paint });
+  let branches = new Map();
 
   const columns = () => state.scoped?.columns?.length ? state.scoped.columns : (state.whole?.columns || []);
   const children = () => childrenOf(state.scoped?.tasks || state.whole?.tasks || [], taskId);
@@ -111,8 +146,9 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     }
     const lists = subtaskLists(children());
     const progress = countsRows() ? listProgress(lists) : detailProgress(state.task);
-    drawStrip(progress.total ? progress : listProgress(lists), rows, askCount);
-    sheet?.sync({ ...state, columns: columns(), lists, asks: rows });
+    const unread = readSubtaskUnread(branches, details.read());
+    drawStrip(progress.total ? progress : listProgress(lists), rows, askCount, unread.total);
+    sheet?.sync({ ...state, columns: columns(), lists, asks: rows, ...unread });
   }
 
   function open(opener) {
@@ -146,12 +182,22 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     state.support = support;
     syncScope();
   }
-  const readScoped = async () => { state.scoped = listedTasks(await readCached(scopedAddress)); };
-  const readWhole = async () => { state.whole = listedTasks(await readCached(wholeAddress)); };
+  async function readLists() {
+    const [scoped, whole] = await readCachedMany([scopedAddress, wholeAddress]);
+    if (state.disposed) return;
+    state.scoped = listedTasks(scoped);
+    state.whole = listedTasks(whole);
+    const catalogue = state.whole?.tasks || [];
+    const family = state.scoped
+      ? [...catalogue.filter((task) => parentIdOf(task) !== taskId), ...children()]
+      : catalogue;
+    branches = subtaskBranches(taskId, family);
+    await details.updateTasks([...branches.values()].flat().filter((task) => task.watched === true));
+  }
   const reread = (read) => () => void read().then(paint);
 
   const watchers = [subscribeCache(subtaskSupportAddress(deviceId), reread(readSupport))];
-  if (!asksOnly) watchers.push(subscribeCache(scopedAddress, reread(readScoped)), subscribeCache(wholeAddress, reread(readWhole)));
+  if (!asksOnly) watchers.push(subscribeCache(scopedAddress, reread(readLists)), subscribeCache(wholeAddress, reread(readLists)));
 
   async function placeChild(childId, action) {
     state.pending.add(childId);
@@ -184,7 +230,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     }
   }
 
-  const reads = asksOnly ? [readSupport()] : [readSupport(), readScoped(), readWhole()];
+  const reads = asksOnly ? [readSupport()] : [readSupport(), readLists()];
   const ready = Promise.all(reads).then(paint);
 
   return {
@@ -199,6 +245,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
       state.disposed = true;
       watchers.forEach((unwatch) => unwatch());
       asks.dispose();
+      details?.dispose();
       releaseScope?.();
       sheet?.dispose();
       sheet = null;

@@ -56,6 +56,24 @@ describe("subtaskRowHtml", () => {
     const html = subtaskRowHtml(child("a", 2, { title: "<b>x</b>" }), { place, columns, list: "required" });
     expect(html).not.toContain("<b>x</b>");
   });
+
+  it("keeps an ask's own unread beside its reason and shows unread from its children on the link", () => {
+    const ask = { labels: ["Mentioned you"], hasRequest: true, preview: "Can you confirm?" };
+    const row = host(subtaskRowHtml(child("a", 2), {
+      place, columns, list: "required", ask, unread: { own: 1, total: 3 },
+    })).firstElementChild;
+    expect(row.querySelector(".task-subtask-ask-context .subtask-ask-reason").textContent).toBe("Mentioned you · Can you confirm?");
+    expect(row.querySelector(".task-subtask-ask-context .task-unread").textContent).toBe("1 unread");
+    expect(row.querySelector("a .task-unread").textContent).toBe("2");
+  });
+
+  it("shows a finished child's own unread on its row", () => {
+    const row = host(subtaskRowHtml(child("a", 2, { status: "done" }), {
+      place, columns, list: "required", unread: { own: 3, total: 0, finished: true },
+    })).firstElementChild;
+    expect(row.querySelector("[data-subtask-own-unread] .task-unread").title).toBe("3 unread on this finished task");
+    expect(row.querySelector("[data-subtask-rollup-unread]")).toBeNull();
+  });
 });
 
 describe("the strip and sheet frames", () => {

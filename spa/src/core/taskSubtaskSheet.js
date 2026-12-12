@@ -2,9 +2,27 @@ import { patchInnerHtml } from "./domPatch.js";
 import { openModal } from "./modal.js";
 import { patchList } from "./patchList.js";
 import { subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
-import { subtaskAsksSheetHtml, subtaskHref, subtaskRowHtml, subtaskSheetHtml } from "./taskSubtaskSectionRender.js";
+import { subtaskAsksSheetHtml, subtaskFilterLabel, subtaskHref, subtaskRowHtml, subtaskSheetHtml } from "./taskSubtaskSectionRender.js";
+import { sumUnread } from "./taskSubtaskUnread.js";
+import { unreadBubbleHtml } from "./taskUnread.js";
 
-function paintTabs(tabs, lists, filter) {
+function tabUnread(rows, nested, unreadByChild) {
+  return rows.reduce((total, child) => {
+    const unread = unreadByChild.get(child.id);
+    if (!unread) return total;
+    return total + (unread.finished ? unread.own : unread.total);
+  }, sumUnread(nested));
+}
+
+function paintTabUnread(tab, rowCount, unread) {
+  const badge = tab.querySelector("[data-subtasks-filter-unread]");
+  badge.hidden = !unread;
+  patchInnerHtml(badge, unreadBubbleHtml(unread));
+  if (unread) tab.setAttribute("aria-label", `${subtaskFilterLabel(tab.dataset.subtasksFilter)} ${rowCount}, ${unread} unread`);
+  else tab.removeAttribute("aria-label");
+}
+
+function paintTabs(tabs, { lists, nested, unreadByChild }, filter) {
   for (const tab of tabs) {
     const id = tab.dataset.subtasksFilter;
     const selected = id === filter;
@@ -15,6 +33,7 @@ function paintTabs(tabs, lists, filter) {
     const count = tab.querySelector("[data-subtasks-filter-count]");
     const words = String(lists[id].length);
     if (count.textContent !== words) count.textContent = words;
+    paintTabUnread(tab, words, tabUnread(lists[id], nested[id], unreadByChild));
   }
 }
 
@@ -85,6 +104,8 @@ export function openSubtaskSheet({ place, opener, onClose, onPlace, onAdd, onDra
   const panel = pick('[role="tabpanel"]');
   const list = pick("[data-subtasks-list]");
   const empty = pick("[data-subtasks-empty]");
+  const nestedSection = pick("[data-subtasks-nested]");
+  const nestedList = pick("[data-subtasks-nested-list]");
   const extra = pick("[data-subtasks-extra-asks]");
   const reviews = pick("[data-subtasks-reviews]");
   const field = pick("[data-subtask-title]");
@@ -93,17 +114,30 @@ export function openSubtaskSheet({ place, opener, onClose, onPlace, onAdd, onDra
   let filter = "open";
   let current;
 
-  function paintRows({ lists, columns, asks, pending, readOnly, reviewsHtml }) {
+  function paintNested(rows, columns, askById) {
+    patchList(nestedList, rows, {
+      keyOf: ({ task }) => task.id,
+      render: ({ task, total }) => subtaskRowHtml(task, {
+        place, columns, list: "nested", ask: askById.get(task.id), unread: { total, own: total },
+      }),
+    });
+    nestedSection.hidden = rows.length === 0;
+  }
+
+  function paintRows({ lists, columns, asks, pending, readOnly, reviewsHtml, unreadByChild, nested }) {
     const askById = new Map(asks.map((ask) => [ask.task.id, ask]));
     patchList(list, lists[filter], {
       keyOf: (child) => child.id,
       render: (child) => subtaskRowHtml(child, {
         place, columns, list: filter === "later" ? "later" : "required",
         pending: readOnly || pending.has(child.id), ask: askById.get(child.id),
+        unread: unreadByChild.get(child.id),
       }),
     });
-    empty.hidden = lists[filter].length > 0;
+    paintNested(nested[filter], columns, askById);
+    empty.hidden = lists[filter].length > 0 || nested[filter].length > 0;
     const known = new Set(Object.values(lists).flat().map((child) => child.id));
+    for (const { task } of Object.values(nested).flat()) known.add(task.id);
     const remaining = asks.filter((ask) => !known.has(ask.task.id));
     paintAskRows(extra, remaining, place);
     extra.hidden = !remaining.length;
@@ -122,7 +156,7 @@ export function openSubtaskSheet({ place, opener, onClose, onPlace, onAdd, onDra
     const hadFocus = dialog.contains(active);
     const top = scroll.scrollTop;
     current = next;
-    paintTabs(tabs, next.lists, filter);
+    paintTabs(tabs, next, filter);
     paintRows(next);
     paintControls(next);
     if (scroll.scrollTop !== top) scroll.scrollTop = top;

@@ -20,6 +20,7 @@
 // No DOM, no app imports.
 
 import { isFinished } from "./trackerAgentTasks.js";
+import { esc } from "./text.js";
 import { changedSince } from "./trackerModel.js";
 import { timelineRows } from "./trackerTimeline.js";
 import { taskUnreadReading, latestTaskMark, taskWatchBaseline } from "./trackerUnread.js";
@@ -58,8 +59,11 @@ export function taskUnreadDisplayCount(task, detail, { unknown = false, previous
 
 /** The bubble a task wears where tasks are listed, and nothing at all for
  *  none. The inbox's own badge, so an unread count reads the same anywhere. */
-export const unreadBubbleHtml = (count, { showUnit = false } = {}) =>
-  (count > 0 ? `<span class="badge inbox-unread task-unread" title="${count} unread">${showUnit ? `${count} unread` : count}</span>` : "");
+export function unreadBubbleHtml(count, { showUnit = false, description = "" } = {}) {
+  if (!(count > 0)) return "";
+  const title = description ? `${count} unread ${description}` : `${count} unread`;
+  return `<span class="badge inbox-unread task-unread" title="${esc(title)}">${showUnit ? `${count} unread` : count}</span>`;
+}
 
 /** One task's bubble: `unreadOf` is the count the listing surface keeps
  *  (the Tasks pane reads its cached timelines), the list's own otherwise. */

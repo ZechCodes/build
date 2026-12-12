@@ -290,6 +290,13 @@ parent as a stage, because the PR flow already models it that way
    unread activity of the task it opens.
 4. A sub-task filed with `mention_user` also watches the top-level ancestor
    (rule 1), so the ask stays followed after the question is answered.
+5. The Dashboard parent badge includes the parent's own unread and unread
+   from unfinished descendants reachable through its Sub-tasks dialog. The
+   Sub-tasks strip shows the descendant subtotal. Each tab badge totals the
+   unread on its rows, including a finished task's own unread where it is
+   listed. A branch through an unfinished child carries its subtotal on that
+   child. For a branch through a finished child, Open and Later link directly
+   to the nested unfinished tasks with unread.
 
 ### 3.7 Who a user comment wakes
 

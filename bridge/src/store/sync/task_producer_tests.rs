@@ -398,3 +398,144 @@ fn dependencies_publish_both_endpoints_and_readiness_reconciliation() {
     let after_remove = events(&store);
     assert!(after_remove.last().unwrap().0 > after.last().unwrap().0);
 }
+
+fn tracker_asks_routes(store: &Store, task: &Task) -> i64 {
+    store
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM sync_routes WHERE stream_kind='task' AND stream_key=?1",
+            [&task.id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn tracker_asks_comment(
+    task: &Task,
+    number: u32,
+    author: Actor,
+    mentions_user: bool,
+) -> TaskComment {
+    serde_json::from_value(json!({
+        "id": format!("tc-{number:026}"), "task_id": task.id, "created_at": NOW,
+        "author": author, "body": "note", "mentions_user": mentions_user
+    }))
+    .unwrap()
+}
+
+fn tracker_asks_append(store: &Store, task: &Task, number: u32) -> TaskComment {
+    let ask = tracker_asks_comment(
+        task,
+        number,
+        Actor::Agent {
+            agent_id: "synthetic-agent".into(),
+        },
+        true,
+    );
+    store
+        .save_tracker_task_activity(task, std::slice::from_ref(&ask), &[])
+        .unwrap();
+    assert!(
+        store
+            .load_tracker_comment(&ask.id)
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
+    ask
+}
+
+#[test]
+fn tracker_asks_comment_insert_and_reply_publish_with_their_activity() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let task = create(&store);
+    let before = tracker_asks_routes(&store, &task);
+    let ask = tracker_asks_append(&store, &task, 1);
+    assert_eq!(tracker_asks_routes(&store, &task), before + 1);
+
+    let reply = tracker_asks_comment(&task, 2, Actor::User, false);
+    store
+        .save_tracker_task_activity(&task, std::slice::from_ref(&reply), &[])
+        .unwrap();
+    assert!(
+        !store
+            .load_tracker_comment(&ask.id)
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
+    assert_eq!(tracker_asks_routes(&store, &task), before + 2);
+    store
+        .save_tracker_task_activity(&task, &[reply], &[])
+        .unwrap();
+    assert_eq!(tracker_asks_routes(&store, &task), before + 2);
+}
+
+#[test]
+fn tracker_asks_dismissal_publishes_once_without_an_activity_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let task = create(&store);
+    let ask = tracker_asks_append(&store, &task, 1);
+    let before = tracker_asks_routes(&store, &task);
+
+    assert!(store.dismiss_task_ask(&task.id, &ask.id).unwrap().is_some());
+    assert!(
+        !store
+            .load_tracker_comment(&ask.id)
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
+    assert_eq!(tracker_asks_routes(&store, &task), before + 1);
+    assert!(store.dismiss_task_ask(&task.id, &ask.id).unwrap().is_none());
+    assert_eq!(tracker_asks_routes(&store, &task), before + 1);
+}
+
+#[test]
+fn tracker_asks_migration_publishes_the_pending_comment_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut task = create(&store);
+    task.watched = true;
+    store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    let mut legacy = tracker_asks_comment(
+        &task,
+        1,
+        Actor::Agent {
+            agent_id: "synthetic-agent".into(),
+        },
+        true,
+    );
+    let before = tracker_asks_routes(&store, &task);
+    {
+        let conn = store.connection();
+        conn.execute(
+            "INSERT INTO tracker_comments(id,task_id,created_at,record) VALUES(?1,?2,?3,?4)",
+            params![
+                legacy.id,
+                task.id,
+                legacy.created_at,
+                serde_json::to_string(&legacy).unwrap()
+            ],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "DELETE FROM meta WHERE key='task_asks_backfill';
+             UPDATE meta SET value='pre-sticky-asks' WHERE key IN ('task_summary_v1_ready','task_summary_v1_definition');",
+        ).unwrap();
+    }
+    drop(store);
+
+    let store = Store::new(dir.path()).unwrap();
+    legacy.ask_pending = true;
+    assert_eq!(
+        store.load_tracker_comment(&legacy.id).unwrap(),
+        Some(legacy)
+    );
+    assert_eq!(tracker_asks_routes(&store, &task), before + 1);
+    drop(store);
+    let reopened = Store::new(dir.path()).unwrap();
+    assert_eq!(tracker_asks_routes(&reopened, &task), before + 1);
+}

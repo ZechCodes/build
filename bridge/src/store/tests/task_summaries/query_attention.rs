@@ -664,20 +664,28 @@ fn agent_ask_survives_reading_and_a_later_user_comment_answers_it() {
 fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
-    let make = |title| {
+    let make = |title, watched, status: &str, state| {
         let mut draft = Task::drafted("/attention", title, Actor::User, support::NOW);
-        draft.watched = true;
+        draft.watched = watched;
+        draft.status = status.into();
+        draft.state = state;
         store.create_tracker_task(draft, &[]).unwrap()
     };
-    let mut read = make("read");
-    let pending = make("pending");
-    let answered = make("answered");
+    let mut read = make("read", true, "in_progress", TaskState::Open);
+    let pending = make("pending", true, "in_progress", TaskState::Open);
+    let answered = make("answered", true, "in_progress", TaskState::Open);
+    let done = make("done", true, "done", TaskState::Open);
+    let unwatched = make("unwatched", false, "in_progress", TaskState::Open);
+    let closed = make("closed", true, "in_progress", TaskState::Closed);
     let mut reply = comment(&answered, 40, false, false);
     reply.author = Actor::User;
     let asks = [
         (&read, comment(&read, 10, true, false)),
         (&pending, comment(&pending, 20, true, false)),
         (&answered, comment(&answered, 30, true, false)),
+        (&done, comment(&done, 50, true, false)),
+        (&unwatched, comment(&unwatched, 60, true, false)),
+        (&closed, comment(&closed, 70, true, false)),
     ];
     for (task, ask) in &asks {
         store
@@ -707,6 +715,9 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
         (&read, &ask_ids[0], false),
         (&pending, &ask_ids[1], true),
         (&answered, &ask_ids[2], false),
+        (&done, &ask_ids[3], false),
+        (&unwatched, &ask_ids[4], false),
+        (&closed, &ask_ids[5], false),
     ] {
         let saved = store.load_tracker_comment(id).unwrap().unwrap();
         assert_eq!(saved.ask_pending, expected, "{}", task.title);
@@ -723,6 +734,19 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
             expected,
             "{}",
             task.title
+        );
+    }
+    for (task, number) in [(&done, 80), (&unwatched, 90), (&closed, 100)] {
+        let ask = comment(task, number, true, false);
+        store
+            .save_tracker_task_activity(task, std::slice::from_ref(&ask), &[])
+            .unwrap();
+        assert!(
+            store
+                .load_tracker_comment(&ask.id)
+                .unwrap()
+                .unwrap()
+                .ask_pending
         );
     }
     store.dismiss_task_ask(&pending.id, &ask_ids[1]).unwrap();

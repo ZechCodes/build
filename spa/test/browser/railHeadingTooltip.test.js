@@ -259,7 +259,12 @@ it("shows on hover and Tab focus, then hides after mouse click and pointer leave
     await tooltip.waitFor({ state: "detached", timeout: 2000 });
     assert.equal(await button.evaluate((node) => document.activeElement === node), true,
       "mouse click leaves the button focused without retaining a hover tooltip");
-    await button.evaluate((node) => node.blur());
+    // Give Tab a known starting point instead of relying on where Chromium
+    // resumes sequential focus navigation after blurring the last control.
+    await page.locator("#bubble-fixture").evaluate((node) => {
+      node.tabIndex = 0;
+      node.focus();
+    });
     await page.keyboard.press("Tab");
     assert.equal(await button.evaluate((node) => node.matches(":focus-visible")), true);
     await tooltip.waitFor();

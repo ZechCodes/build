@@ -46,6 +46,30 @@ use std::time::Duration;
 /// before the project agent hears about it. A user only looking at it is not
 /// activity (Zech, #135).
 pub const DEFAULT_IDLE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The project-level idle thresholds for marking a task stalled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct TaskStallThresholds {
+    pub in_progress_secs: u64,
+    pub in_review_secs: u64,
+}
+
+impl Default for TaskStallThresholds {
+    fn default() -> Self {
+        Self {
+            in_progress_secs: 2 * 60 * 60,
+            in_review_secs: DEFAULT_IDLE_AFTER.as_secs(),
+        }
+    }
+}
+
+impl TaskStallThresholds {
+    pub(crate) fn is_supported_seconds(value: u64) -> bool {
+        // Keep the seconds exact on clients that use JavaScript numbers.
+        (1..=(1 << 53) - 1).contains(&value)
+    }
+}
+
 /// A quiet workspace's size is walked again when the last walk is this old,
 /// so each daily digest reads a size no older than a day.
 const SIZE_FOR_DIGEST_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;

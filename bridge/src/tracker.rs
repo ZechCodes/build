@@ -300,6 +300,9 @@ pub struct Task {
     /// enum, so a per-project column set later is a record change rather than a
     /// migration.
     pub status: String,
+    /// When Build observed an idle task. A task without a marker omits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalled: Option<String>,
     #[serde(default)]
     pub labels: Vec<String>,
     #[serde(default)]
@@ -558,6 +561,7 @@ impl Task {
             body: String::new(),
             state: TaskState::Open,
             status: DEFAULT_STATUS.to_string(),
+            stalled: None,
             labels: Vec::new(),
             priority: TaskPriority::None,
             assignee: None,
@@ -765,6 +769,10 @@ pub enum TaskEventKind {
     WorkspacePruned,
     /// A linked workspace was reclaimed: removed through `workspace.reclaim`.
     WorkspaceReclaimed,
+    /// Build observed a task with no agent activity for the configured period.
+    Stalled,
+    /// Activity or a board change ended a stalled period.
+    StallCleared,
     /// A review was explicitly completed, with the actor and action taken in
     /// its payload. This is distinct from task closure.
     ReviewCompleted,
@@ -810,6 +818,8 @@ impl TaskEventKind {
             TaskEventKind::WorkspaceIdle => "workspace_idle",
             TaskEventKind::WorkspacePruned => "workspace_pruned",
             TaskEventKind::WorkspaceReclaimed => "workspace_reclaimed",
+            TaskEventKind::Stalled => "stalled",
+            TaskEventKind::StallCleared => "stall_cleared",
             TaskEventKind::ReviewCompleted => "review_completed",
             TaskEventKind::Placed => "placed",
             TaskEventKind::SubtaskAdded => "subtask_added",

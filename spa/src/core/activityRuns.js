@@ -11,7 +11,7 @@
 // from the thread window. A bounded preview fetch can fill gaps left by lean
 // paging without fetching that whole live run.
 
-import { ACTIVITY_PREVIEW_ROWS } from "./activityDigest.js";
+import { ACTIVITY_PREVIEW_ROWS, FULL_ACTIVITY_PREVIEW_ROWS } from "./activityDigest.js";
 import { createCachedBodies } from "./cachedBodies.js";
 import { mergeCachedRecordsTogether } from "./localCache.js";
 import { createThreadHistoryGuard, historyGenerationMatches, retainedActivityItems } from "./threadHistoryGuard.js";
@@ -133,14 +133,19 @@ export function createActivityRuns({ deviceId, entityId, agentId, conversationId
 
   // Lean pages hold one event per bridge run. A bounded preview is keyed by
   // both ends, so extending a live digest cannot reuse a stale preview.
-  const previewKey = (digest) => `preview:${digest.from_sequence}:${digest.through_sequence}`;
+  // A six-row digest needs its own key to refill cached five-row previews.
+  const previewKey = (digest) => {
+    const span = `preview:${digest.from_sequence}:${digest.through_sequence}`;
+    return (digest.rows ?? digest.tool_calls) === FULL_ACTIVITY_PREVIEW_ROWS
+      ? `${span}:${FULL_ACTIVITY_PREVIEW_ROWS}` : span;
+  };
   const previews = createCachedBodies({
     guard,
     addressOf: bodyAddress,
     async fetchMissing(keys) {
       return Promise.all(keys.map(async (key) => {
-        const [, from, through] = key.split(":");
-        const page = await activityPage(Number(from), Number(through), null, ACTIVITY_PREVIEW_ROWS);
+        const [, from, through, limit = ACTIVITY_PREVIEW_ROWS] = key.split(":");
+        const page = await activityPage(Number(from), Number(through), null, Number(limit));
         if (!history.acceptsPage(page)) throw new Error("Conversation changed while loading activity");
         await history.observe(page);
         return { key, value: { items: history.filter(page.items) } };

@@ -629,6 +629,7 @@ mod tests {
                 thread_id: None,
                 resume_session_id: Some("session-1".into()),
                 was_working: true,
+                was_stall_maintenance: false,
             }],
         );
         // A separate holder keeps the writer unavailable until observation.

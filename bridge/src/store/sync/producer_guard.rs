@@ -306,6 +306,8 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "reviews.rs::write_header -> reviews",
         "secrets/schema_task.rs::rebuild -> <dynamic>", // Startup only: copies private vault tables before the store is published.
         "task_rename.rs::rewrite_table -> <dynamic>",
+        "task_stalls.rs::save_agent_stall_activity -> agents", // Private stall clock only; the status observer owns publication.
+        "task_stalls.rs::set_marker -> tracker_tasks",
         "task_summaries.rs::reset_table -> <dynamic>",
         "terminal_attention.rs::save_terminal_interaction -> attention",
         "tracker.rs::append_activity -> tracker_comments",
@@ -425,6 +427,10 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         (
             "tracker_asks.rs::migrate_task",
             &["touch_task", "ask_resolution_changed"][..],
+        ),
+        (
+            "task_stalls.rs::set_marker",
+            &["touch_task", "task_refresh", "append_activity"][..],
         ),
         (
             "tracker.rs::delete_tracker_tasks_with_checkpoint",

@@ -11,7 +11,7 @@ import { actorIdentityHtml, actorHref } from "./trackerIdentity.js";
 import { eventSentence, eventTaskLink } from "./trackerTimeline.js";
 import { advisoryReviewHtml, reviewNoticeText } from "./taskReviewOpinion.js";
 import { taskUnreadKey } from "./trackerUnread.js";
-import { ageHtml, ageText, numberHtml, stateMarkHtml } from "./trackerChips.js";
+import { ageHtml, ageText, numberHtml, stateMarkHtml, taskStalledHtml } from "./trackerChips.js";
 import { composerControlHtml, composerPartIds } from "./composer.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
 import { ICON_REPLY } from "./icons.js";
@@ -29,14 +29,13 @@ export const hasSubtasks = (context = {}) => context.subtaskSupport?.subtasks ==
 export const taskHeadingMarksHtml = (task, context) => {
   const review = isReviewTask(task, context);
   const reviewMark = taskReviewSummaryHtml(taskReviewSummaryFor(task, context.review), context.reviewSupport);
-  return review
-    ? `<div class="task-page-marks"><span>Review #${esc(task.number)}</span>${context.review ? "" : reviewMark}</div>`
-    : `<div class="task-page-marks">
-      ${stateMarkHtml(task)}<span class="task-page-state">${esc(stateLabel(task.state))}</span>
+  const marks = review
+    ? `<span>Review #${esc(task.number)}</span>${context.review ? "" : reviewMark}`
+    : `${stateMarkHtml(task)}<span class="task-page-state">${esc(stateLabel(task.state))}</span>
       ${numberHtml(task)}
       ${reviewMark}
-      ${ageHtml(task.updated_at)}
-    </div>`;
+      ${ageHtml(task.updated_at)}`;
+  return `<div class="task-page-marks">${marks}${taskStalledHtml(task)}</div>`;
 };
 
 export const taskHeadWorkHtml = (task, context) =>

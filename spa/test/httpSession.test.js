@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { openHttpSession } from "../src/core/httpSession.js";
 import resources from "../../fixtures/api/http/resource-manifest.json";
 import currentGreeting from "../../fixtures/api/v1/session.hello.json";
-import previousWire from "../../fixtures/api/verbs-3.49.json";
+import previousWire from "../../fixtures/api/history/verbs-3.48.json";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
 import { selectAdapter } from "../src/core/bridgeApi/index.js";
 
@@ -72,7 +72,7 @@ describe("HTTP session adapter and fences", () => {
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
     const baseline = resources.operations.filter(({ operationId }) =>
-      ![readId, "tasks_dismiss_ask", ...managementOperations].includes(operationId));
+      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask"].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };

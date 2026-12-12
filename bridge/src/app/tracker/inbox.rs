@@ -114,6 +114,9 @@ impl AppState {
             "muted": false,
             "done_until_next": self.task_is_done_until_next(task, timeline),
         });
+        if let Some(stalled) = &task.stalled {
+            row["stalled"] = json!(stalled);
+        }
         if let Some(summary) = &observation.review {
             row["review_summary"] = json!(summary);
         }

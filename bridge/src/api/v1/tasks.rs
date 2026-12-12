@@ -932,6 +932,9 @@ pub struct TaskLinks {
 /// One task, as every tracker verb answers it.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskView {
+    /// Since 3.50.0. When Build marked this open task stalled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalled: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<TaskDependenciesView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1257,6 +1260,8 @@ pub struct TaskSummaryReviewView {
 /// List/card/badge/navigation data only. Detail content stays on tasks.get.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskSummaryView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalled: Option<String>,
     #[serde(
         default,
         deserialize_with = "nullable_provided",

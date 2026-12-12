@@ -164,6 +164,10 @@
   font-size:11px; color:var(--ink2); background:var(--panel2);
   border-radius:999px; padding:1px 8px; white-space:nowrap;
 }
+.task-stalled {
+  font-size:11px; font-weight:600; color:var(--ink2); background:var(--panel2);
+  border:1px solid var(--line2); border-radius:999px; padding:1px 7px; white-space:nowrap;
+}
 .task-label {
   font-size:11px; color:var(--ink2); background:var(--line2);
   border:1px solid var(--line2); border-radius:999px; padding:1px 8px; white-space:nowrap;

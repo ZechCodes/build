@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
-use crate::harness::{AgentSession, AgentStatus, SessionOutput};
+use crate::harness::{AgentSession, AgentStatus, SessionOutput, SessionStatusSnapshot};
 use crate::reaper::Retirement;
 use crate::screen::{ScreenHandle, ScreenIdentity, TerminalHandle};
 use crate::thread::SessionInstance;
@@ -56,10 +56,40 @@ pub(in crate::app) struct SessionRegistry {
     /// A failed roster save cannot undo an agent binding's actual retirement.
     /// Agent IDs are shared by aliases; owner IDs only support deletion cleanup.
     retired_bindings: HashMap<String, String>,
+    stall_nudges: HashMap<String, StallNudge>,
     next_terminal: u64,
     /// Where the tabs' byte pumps paint: the daemon's push runtime, or — with
     /// none set, as in the tests — whatever runtime starts them.
     push_runtime: Option<tokio::runtime::Handle>,
+}
+
+struct StallNudge {
+    owner: String,
+    session: Option<Weak<dyn AgentSession>>,
+    before: Option<StallNudgeBoundary>,
+}
+
+struct StallNudgeBoundary {
+    ended_turns: u64,
+    last_worked_at: Option<String>,
+}
+
+impl StallNudge {
+    fn covers(&self, snapshot: Option<&SessionStatusSnapshot>) -> bool {
+        let Some((before, snapshot)) = self.before.as_ref().zip(snapshot) else {
+            return true;
+        };
+        // ADK counts parent turns even while background activity keeps its
+        // state Working. Codex and Pi also carry the previous departure from
+        // Working, which identifies a subsequent execution interval.
+        if snapshot.ended_turn_count > before.ended_turns {
+            snapshot.ended_turn_count == before.ended_turns.saturating_add(1)
+                && snapshot.turn_open != Some(true)
+        } else {
+            snapshot.status != AgentStatus::Working
+                || snapshot.last_worked_at == before.last_worked_at
+        }
+    }
 }
 
 struct SecretLaunchContext {
@@ -265,9 +295,83 @@ impl SessionRegistry {
             secret_authority: super::SecretSessionAuthority::new(),
             secret_launch: None,
             retired_bindings: HashMap::new(),
+            stall_nudges: HashMap::new(),
             next_terminal: 1,
             push_runtime: None,
         }
+    }
+
+    /// Remember which provider interval came from a stalled-task report or
+    /// restart notice. The caller fences this to the current session.
+    pub(in crate::app) fn remember_stall_nudge(
+        &mut self,
+        owner: &str,
+        agent: &str,
+        session: Option<&Arc<dyn AgentSession>>,
+        before: Option<&SessionStatusSnapshot>,
+    ) {
+        self.stall_nudges.insert(
+            agent.to_owned(),
+            StallNudge {
+                owner: owner.to_owned(),
+                session: session.map(Arc::downgrade),
+                before: before.map(|snapshot| StallNudgeBoundary {
+                    ended_turns: snapshot.ended_turn_count,
+                    last_worked_at: snapshot.last_worked_at.clone(),
+                }),
+            },
+        );
+    }
+
+    /// Resolve the origin against the registered process, its conversation
+    /// binding and its newest status. The status pump may not have observed
+    /// a real turn that followed the maintenance turn yet.
+    pub(in crate::app) fn stall_maintenance_for_resume(
+        &self,
+        owner: &str,
+        agent: &str,
+        conversation: &str,
+    ) -> bool {
+        let Some(notice) = self
+            .stall_nudges
+            .get(agent)
+            .filter(|notice| notice.owner == owner)
+        else {
+            return false;
+        };
+        let Some(session) = notice.session.as_ref().and_then(Weak::upgrade) else {
+            return false;
+        };
+        let current = self.tabs.values().any(|tab| {
+            tab.live
+                && Arc::ptr_eq(&tab.session, &session)
+                && tab.session_instance.as_ref().is_some_and(|instance| {
+                    instance.entity_id == owner
+                        && instance.agent_id == agent
+                        && instance.conversation_id == conversation
+                })
+        });
+        if !current {
+            return false;
+        }
+        let status = session.status_changed();
+        let snapshot = status.as_ref().map(|status| status.borrow());
+        notice.covers(snapshot.as_deref())
+    }
+
+    pub(in crate::app) fn stall_nudge_only(
+        &self,
+        owner: &str,
+        agent: &str,
+        snapshot: Option<&SessionStatusSnapshot>,
+    ) -> bool {
+        self.stall_nudges
+            .get(agent)
+            .is_some_and(|notice| notice.owner == owner && notice.covers(snapshot))
+    }
+
+    pub(in crate::app) fn forget_stall_nudge(&mut self, owner: &str, agent: &str) -> bool {
+        self.stall_nudge_only(owner, agent, None) && self.stall_nudges.remove(agent).is_some()
     }
 
     fn insert_tab(&mut self, key: TabKey, tab: Tab) -> Option<Tab> {

@@ -182,6 +182,7 @@ pub(crate) const MESSAGE_REVIEW_VERDICT_UNRECEIVED: &str =
 
 /// What an agent hears when Build restarted and brought its session back.
 pub(crate) const MESSAGE_RESTART: &str = template!("messages/restart.md");
+pub(crate) const RESTART_MESSAGE_PREFIX: &str = "Build restarted at ";
 
 /// The restart notice's sentence on the task rename (#190), with its leading space.
 pub(crate) const MESSAGE_RESTART_TASKS_RENAMED: &str =
@@ -216,6 +217,10 @@ pub(crate) const MESSAGE_REMINDER_HELD_MANY: &str = template!("messages/reminder
 
 /// One held task in the reminder's list.
 pub(crate) const MESSAGE_REMINDER_TASK: &str = template!("messages/reminder_task.md");
+
+/// The coordinator's notice for new or continuing stalls.
+pub(crate) const MESSAGE_STALLED_TASKS: &str = template!("messages/stalled_tasks.md");
+pub(crate) const STALLED_TASKS_MESSAGE_PREFIX: &str = "Build's stalled task report\n";
 
 /// The project agent's daily list of its quiet workspaces (#958).
 pub(crate) const MESSAGE_WORKSPACES_QUIET: &str = template!("messages/workspaces_quiet.md");

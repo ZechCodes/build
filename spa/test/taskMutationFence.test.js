@@ -136,7 +136,7 @@ it("sends an ask dismissal only on a greeting advertising the feature and verb",
   const dismiss = context.rpc(method, params);
   expect(session.call).not.toHaveBeenCalled();
   expect(fence.taskMutationsPending(deviceId)).toBe(1);
-  const capable = { api_version: "3.50.0", capabilities: ["tasks.asks", method] };
+  const capable = { api_version: "3.51.0", capabilities: ["tasks.asks", method] };
   for (const capabilities of [[], ["tasks.asks"], [method]]) {
     expect(capabilitiesOf({ ...capable, capabilities }).tasks.asks).toBe(false);
   }
@@ -147,7 +147,7 @@ it("sends an ask dismissal only on a greeting advertising the feature and verb",
 
   const older = fakeSession(deviceId);
   adoptDeviceSession(older);
-  adoptBridgeSelection(context, { version: "3.49.0" }, { capabilities: capabilitiesOf({ api_version: "3.49.0" }) });
+  adoptBridgeSelection(context, { version: "3.50.0" }, { capabilities: capabilitiesOf({ api_version: "3.50.0" }) });
   await expect(context.rpc(method, params)).rejects.toThrow(/Update.*bridge/);
   expect(older.call).not.toHaveBeenCalled();
 });

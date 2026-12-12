@@ -184,6 +184,22 @@ beforeEach(async () => {
   });
 });
 
+it("repaints a stalled header and its timeline from the cache while the device is away", async () => {
+  const at = "2026-08-21T12:00:00Z";
+  const clearAt = "2026-08-21T12:02:00Z";
+  const stalled = event({ id: "te-stalled", at, kind: "stalled", actor: { kind: "build" }, payload: { idle_secs: 7200 } });
+  const cleared = event({ id: "te-clear", at: clearAt, kind: "stall_cleared", actor: { kind: "build" } });
+  await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", answerFor({ stalled: at, updated_at: at }, [stalled]));
+  call = vi.fn(() => new Promise(() => {}));
+  await mount();
+  const marker = () => host.querySelector(".task-page-head .task-stalled");
+  expect(marker()?.textContent).toBe("Stalled");
+  expect(entries()).toEqual(["Build recorded no agent activity for 2h"]);
+  await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", answerFor({ updated_at: clearAt }, [stalled, cleared]));
+  await vi.waitFor(() => expect(marker()).toBeNull());
+  expect(entries()).toEqual(["Build recorded no agent activity for 2h", "Build cleared the stalled marker"]);
+});
+
 it("paints cached history before a bounded open read and prepends older pages on demand", async () => {
   carriesTimelinePaging = true;
   const local = await import("../src/core/localCache.js");

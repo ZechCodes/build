@@ -227,6 +227,7 @@ impl AppState {
         }) {
             eprintln!("record_agent_session_start {owner}: {error}");
         }
+        self.session_registry.forget_stall_nudge(owner, agent_id);
         self.note_board_changed();
         opened
     }
@@ -278,6 +279,7 @@ impl AppState {
         }
         self.close_turn_of_dead_agent(owner, agent_id);
         self.record_agent_working_since(owner, agent_id, None);
+        self.session_registry.forget_stall_nudge(owner, agent_id);
         // A compaction asked for this session goes with it: one still
         // waiting for its turn would otherwise hold the agent's queued turns.
         self.compactions.withdraw(owner, agent_id);
@@ -769,26 +771,96 @@ impl AppState {
         agent_id: &str,
         working_since: Option<String>,
     ) {
-        let starts_turn = working_since.is_some()
-            && self
-                .entity_agents(owner)
-                .ok()
-                .and_then(|agents| agents.by_id(agent_id))
-                .is_some_and(|agent| agent.working_since.is_none());
-        if starts_turn {
-            self.begin_task_completion_turn(agent_id);
-        }
-        let unchanged = self
+        let maintenance = self
+            .session_registry
+            .stall_nudge_only(owner, agent_id, None);
+        self.record_agent_turn_boundary(owner, agent_id, working_since, None, None, maintenance);
+    }
+
+    fn record_agent_turn_boundary(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        working_since: Option<String>,
+        last_worked_at: Option<&str>,
+        observed_at: Option<&str>,
+        maintenance: bool,
+    ) {
+        use crate::session_summary::message_millis;
+
+        let Some(agent) = self
             .entity_agents(owner)
             .ok()
             .and_then(|agents| agents.by_id(agent_id))
-            .is_some_and(|agent| agent.working_since == working_since);
-        if unchanged {
+        else {
+            return;
+        };
+        let starts_turn = working_since.is_some() && agent.working_since.is_none();
+        let ends_turn = working_since.is_none() && agent.working_since.is_some();
+        let completed_at = last_worked_at.and_then(message_millis).or_else(|| {
+            ends_turn
+                .then(|| observed_at.map_or_else(|| message_millis(&now_rfc3339()), message_millis))
+                .flatten()
+        });
+        let activity_at = if maintenance {
+            agent.last_turn_activity_ms
+        } else {
+            completed_at
+                .max(working_since.as_deref().and_then(message_millis))
+                .max(agent.last_turn_activity_ms)
+        };
+        let activity_advanced = activity_at > agent.last_turn_activity_ms;
+        if agent.working_since == working_since {
+            if let Some(at_ms) = activity_at.filter(|_| activity_advanced) {
+                self.record_agent_stall_activity_ms(owner, agent_id, at_ms);
+            }
             return;
         }
-        self.edit_agent_record("record_agent_working_since", owner, agent_id, |agent| {
-            agent.working_since = working_since;
-        });
+        if starts_turn {
+            self.begin_task_completion_turn(agent_id);
+        }
+        self.save_stall_activity(
+            owner,
+            agent_id,
+            !maintenance && (starts_turn || activity_advanced),
+            |agent| {
+                agent.working_since = working_since;
+                agent.last_turn_activity_ms = activity_at;
+            },
+        );
+    }
+
+    /// A provider's background work can outlive its parent turn.
+    pub(in crate::app) fn record_agent_stall_activity_at(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        at: &str,
+    ) {
+        if self
+            .session_registry
+            .stall_nudge_only(owner, agent_id, None)
+        {
+            return;
+        }
+        let Some(at_ms) = crate::session_summary::message_millis(at) else {
+            return;
+        };
+        self.record_agent_stall_activity_ms(owner, agent_id, at_ms);
+    }
+
+    fn save_stall_activity(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        wake: bool,
+        edit: impl FnOnce(&mut crate::agent::Agent),
+    ) {
+        match self.edit_agent_record_checked(owner, agent_id, edit) {
+            Ok(()) if wake => self.nudge_stall_sweep(),
+            Ok(()) => {}
+            Err(error) => eprintln!("record agent activity {owner}/{agent_id}: {error}"),
+        }
     }
 
     /// Write down what the agent's session said its last turn cost in
@@ -894,7 +966,21 @@ impl AppState {
                 .unwrap_or(&snapshot.changed_at)
                 .clone()
         });
-        self.record_agent_working_since(owner, agent_id, working_since);
+        let maintenance = self
+            .session_registry
+            .stall_nudge_only(owner, agent_id, Some(snapshot));
+        let promoted = !maintenance && self.session_registry.forget_stall_nudge(owner, agent_id);
+        self.record_agent_turn_boundary(
+            owner,
+            agent_id,
+            working_since,
+            snapshot.last_worked_at.as_deref(),
+            Some(&snapshot.changed_at),
+            maintenance,
+        );
+        if promoted {
+            self.publish_work_after_stall_maintenance(owner);
+        }
         let working = self.entity_agents_working(owner);
         self.board.attention_mut().observe_status(
             owner,

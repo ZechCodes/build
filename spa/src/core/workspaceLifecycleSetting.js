@@ -28,7 +28,7 @@ const SINGULAR = Object.freeze({ hours: "hour", minutes: "minute", seconds: "sec
 /** The saved seconds in the largest unit that holds them exactly, so what the
  *  panel shows is always what the bridge holds (review 1): 86400 is 24 hours,
  *  5400 is 90 minutes, 17 is 17 seconds. */
-function idleReading(seconds) {
+export function idleReading(seconds) {
   const [unit, size] = UNITS.find(([, unitSeconds]) => seconds % unitSeconds === 0);
   return { amount: seconds / size, unit };
 }
@@ -113,7 +113,7 @@ function paint(parts, settings) {
 
 /** The threshold the field asks for, in the unit it is showing, as the whole
  *  seconds the bridge holds, or null when that is not above zero. */
-function idleSecondsOf(value, unit) {
+export function idleSecondsOf(value, unit) {
   const seconds = Math.round(Number(value) * (UNIT_SECONDS[unit] || UNIT_SECONDS.hours));
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }

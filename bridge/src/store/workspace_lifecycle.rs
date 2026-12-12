@@ -6,6 +6,7 @@
 use super::{Store, StoreError};
 use crate::reclaim::LifecycleRecord;
 use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
@@ -15,6 +16,14 @@ const IDLE_DIGEST_SENT_KEY: &str = "idle_digest_sent";
 /// The local day, `YYYY-MM-DD`, each project's idle-workspace digest last
 /// went out for (#958), by project id.
 pub type IdleDigestsSent = BTreeMap<String, String>;
+
+/// The exact marker generation last reported for a task and the latest daily
+/// digest. Written with the coordinator message in the same transaction.
+#[derive(Default, Deserialize, Serialize)]
+pub(crate) struct TaskStallReports {
+    pub(crate) reported: BTreeMap<String, String>,
+    pub(crate) daily: Option<String>,
+}
 
 impl Store {
     pub fn load_workspace_lifecycle(&self) -> Result<HashMap<String, LifecycleRecord>, StoreError> {
@@ -42,6 +51,13 @@ impl Store {
     pub fn save_idle_digests_sent(&self, sent: &IdleDigestsSent) -> Result<(), StoreError> {
         let value = serde_json::to_string(sent).expect("digest days serialize");
         self.save_meta_json(IDLE_DIGEST_SENT_KEY, &value)
+    }
+
+    pub(crate) fn load_task_stall_reports(
+        &self,
+        project_key: &str,
+    ) -> Result<TaskStallReports, StoreError> {
+        self.load_meta_json(&stall_reports_key(project_key))
     }
 
     /// The JSON one `meta` row holds, or the empty value when there is none.
@@ -72,4 +88,22 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+pub(super) fn put_task_stall_reports(
+    tx: &rusqlite::Transaction<'_>,
+    project_key: &str,
+    reports: &TaskStallReports,
+) -> Result<(), StoreError> {
+    let value = serde_json::to_string(reports).expect("stall reports serialize");
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![stall_reports_key(project_key), value],
+    )?;
+    Ok(())
+}
+
+fn stall_reports_key(project_key: &str) -> String {
+    format!("task_stall_reports/{project_key}")
 }

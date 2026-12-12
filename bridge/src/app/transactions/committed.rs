@@ -44,6 +44,25 @@ impl CommittedEntities {
         self.runs.get(id)
     }
 
+    /// Stall timing commits on its own, so roster rollback must preserve it.
+    pub(in crate::app) fn apply_agent_stall_activity(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        at_ms: i64,
+    ) {
+        let roster = self
+            .plans
+            .get_mut(owner)
+            .map(|record| &mut record.agents)
+            .or_else(|| self.runs.get_mut(owner).map(|record| &mut record.agents));
+        if let Some(agent) =
+            roster.and_then(|agents| agents.iter_mut().find(|agent| agent.id == agent_id))
+        {
+            agent.last_turn_activity_ms = Some(at_ms);
+        }
+    }
+
     /// A separate Store message transaction already committed these rows.
     /// Rollback of a later roster save must preserve them and their allocator.
     pub(in crate::app) fn apply_thread_items(

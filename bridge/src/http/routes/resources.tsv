@@ -1,4 +1,4 @@
-# Wire 3.50.0. 176 explicit operations including optional task ask dismissal.
+# Wire 3.51.0. 177 explicit operations including stall thresholds and optional task ask dismissal.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -75,6 +75,7 @@ project.list	GET	/v1/projects
 project.remove_source	DELETE	/v1/projects/{project_id}/sources/{source_id}
 project.set_compaction	PUT	/v1/projects/{project_id}/compaction-policy
 project.set_isolation	PUT	/v1/projects/{project_id}/isolation
+project.set_task_stall_thresholds	PUT	/v1/projects/{project_id}/task-stall-thresholds
 project.set_remote	PUT	/v1/projects/{project_id}/remote
 project.sync_source	POST	/v1/projects/{project_id}/sources/{source_id}/synchronizations
 project.update_source	PATCH	/v1/projects/{project_id}/sources/{source_id}

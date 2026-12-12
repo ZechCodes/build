@@ -168,6 +168,36 @@ fn count(sample: &Value, phase: &str) -> u64 {
 }
 
 #[test]
+fn completion_without_a_working_transition_keeps_the_durable_stall_clock() {
+    let mut fixture = Fixture::passive();
+    {
+        let mut app = fixture.state.lock().unwrap();
+        let run = app.take_run(OWNER).unwrap();
+        app.finish_run_mutation(OWNER.into(), run).unwrap();
+    }
+    let mut waiting = snapshot(AgentStatus::Waiting, STOP);
+    waiting.last_worked_at = Some(STOP.into());
+    let phases = fixture.observe(&waiting);
+    let expected = crate::session_summary::message_millis(STOP);
+
+    assert_eq!(fixture.agent().last_turn_activity_ms, expected);
+    assert_eq!(fixture.durable_agent().last_turn_activity_ms, expected);
+    let committed = fixture
+        .state
+        .lock()
+        .unwrap()
+        .committed_run_snapshot(OWNER)
+        .unwrap();
+    let agent = committed
+        .agents
+        .iter()
+        .find(|agent| agent.id == fixture.agent)
+        .unwrap();
+    assert_eq!(agent.last_turn_activity_ms, expected);
+    assert_eq!(count(&phases, "finisher.snapshot"), 0);
+}
+
+#[test]
 fn status_attention_is_saved_once_and_joins_the_final_publication() {
     let mut fixture = Fixture::new();
     let old = fixture.state.lock().unwrap().read_view.load();

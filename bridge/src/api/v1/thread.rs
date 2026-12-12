@@ -167,7 +167,7 @@ pub struct ThreadPageParams {
     /// its oldest page. Omitted or false keeps the original forward walk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest: Option<bool>,
-    /// Include versions of older messages dismissed since the forward cursor.
+    /// Include dismissal markers for this page or since its forward cursor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_dismissals: Option<bool>,
     /// Since 3.20.0 (`threads.leanActivity`): ship only the newest item of each

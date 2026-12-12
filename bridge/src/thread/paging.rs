@@ -639,7 +639,10 @@ impl Thread {
         cut: &PageCut<T>,
         has_more: bool,
     ) -> Value {
-        let page: Vec<&ThreadItem> = cut.items.iter().map(Borrow::borrow).collect();
+        // The selection boundary also advances past dismissed rows. Keeping
+        // it lets a client page beyond a selection with no visible messages.
+        let oldest = cut.items.first().map(|item| item.borrow().sequence());
+        let page = super::wire_thread_items(cut.items.iter().map(Borrow::borrow));
         count_serialized_items(page.len());
         json!({
             "id": self.id,
@@ -653,7 +656,7 @@ impl Thread {
             "last_completion": self.last_completion,
             "thread_total": self.total_item_count(),
             "thread_last_sequence": self.last_sequence(),
-            "oldest_sequence": page.first().map(|item| item.sequence()),
+            "oldest_sequence": oldest,
             "has_more": has_more,
         })
     }

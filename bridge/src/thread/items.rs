@@ -1492,6 +1492,10 @@ impl ThreadMessage {
 }
 
 impl ThreadItem {
+    pub(crate) fn is_dismissed(&self) -> bool {
+        matches!(self, Self::Message(message) if message.delivery_status == Some(MessageDeliveryStatus::Dismissed))
+    }
+
     pub fn sequence(&self) -> u64 {
         match self {
             ThreadItem::Message(message) => message.sequence,

@@ -196,7 +196,14 @@ async fn forward_page_repairs_historical_failed_message_dismissal() {
         }),
     ));
     assert_eq!(result["ok"], true, "{result}");
-    fixture.assert_status("dismissed");
+    let snapshot = fixture.state.read_view.load();
+    let embedded = snapshot
+        .history(&fixture.agent)
+        .unwrap()
+        .render(&json!({ "thread_after_sequence": fixture.cursor }));
+    assert_eq!(embedded["items"], json!([]), "{embedded}");
+    assert!(embedded.get("dismissed_items").is_none());
+    assert!(embedded["thread_last_sequence"].as_u64().unwrap() > fixture.cursor);
 
     let params = json!({
         "entity_id": fixture.owner, "agent_id": fixture.agent, "thread_id": thread_id,

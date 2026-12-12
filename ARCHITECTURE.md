@@ -1169,9 +1169,15 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   `3.50.0`. `fixtures/api/versions.json` (`"current"`) must match it.
   3.50.0 advertises `threads.dismissFailed`. `thread.dismiss_failed` clears a
   failed reviewer message's content and publishes a versioned marker at its
-  original sequence. Forward `thread.page` requests with `include_dismissals`
-  also receive the markers updated after their cursor, including from older
-  history. The page reports when a cursor exceeds its dismissal delta bounds.
+  original sequence. Thread pages omit dismissed rows from `items` and retain
+  the selection's paging cursor when clients request markers. When a legacy
+  page would contain only dismissed rows, the bridge seeks earlier visible
+  history so the client can continue paging. `thread.page` requests with
+  `include_dismissals` receive markers for their page or, on forward reads,
+  for mutations after the cursor. The page reports when a cursor exceeds its
+  dismissal delta bounds.
+  Change notifications send a tip without an item body when a dismissal is
+  inside a subscriber's update window. Clients can then page from their cache.
   3.49.0 enables `secrets.management` on HTTP and WebRTC (#1339).
   3.48.0 registered `secrets.inventory`, `secrets.edit` and the tagged
   management selectors on `secrets.audit` and `secrets.revoke` behind the
@@ -5633,9 +5639,11 @@ rail preserves the edit in the composer draft or offers it for copying beside
 the original. Older stand-ins without a complete saved intent can be
 checked against the bridge but cannot be replayed automatically.
 
-Failed posts offer Edit and Cancel. Edit first saves the message text,
-attachment descriptors and viewing context in an empty composer draft. An
-occupied draft leaves the failed post in place. Cancel leaves the draft alone.
+Failed posts offer Edit and Cancel. Retryable failed posts also offer Retry
+and resume on reconnect when their saved state allows it. Edit first saves
+the message text, attachment descriptors and viewing context in an empty
+composer draft. An occupied draft leaves the failed post in place. Cancel
+leaves the draft alone.
 An unacknowledged failure is removed from the thread cache immediately.
 Accepted failures use the versioned bridge dismissal marker so other clients
 can remove cached copies. The timeline hides those markers. A forward read

@@ -152,7 +152,7 @@ impl SharedHistory {
             object.remove("thread_total");
             object.remove("thread_last_sequence");
         }
-        value["items"] = json!(items);
+        value["items"] = json!(crate::thread::wire_thread_items(items));
         value
     }
 
@@ -173,7 +173,7 @@ impl SharedHistory {
         let cut = cut_activity_runs(span.clone(), limit, census).expect("infallible memory census");
         let oldest = cut.items.first().map(|item| item.sequence());
         let mut value = self.metadata.clone();
-        value["items"] = json!(cut.items);
+        value["items"] = json!(crate::thread::wire_thread_items(cut.items.iter().copied()));
         value["activity_digests"] = json!(cut.digests);
         value["oldest_sequence"] = json!(oldest);
         value["has_more"] = json!(oldest.is_some_and(|oldest| self.root.as_ref().is_some_and(

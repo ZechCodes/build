@@ -276,16 +276,28 @@ impl AppState {
         let address = self.resolve_conversation_params(&entity_id, params)?;
         let thread = self.conversation_at(&address)?;
         let mut value = self.thread_page_contents(thread, params)?;
-        if let Some(store) = &self.store {
-            super::dismissals::attach_dismissal_delta(
-                &mut value,
-                params,
-                || self.snapshot_thread_sequence(thread),
-                |after, through| {
-                    store.thread_dismissals_after(&address.conversation_id, after, through)
-                },
-            )?;
-        }
+        super::dismissals::refill_legacy_page(
+            &mut value,
+            params,
+            |before| match &self.store {
+                Some(store) => {
+                    store.previous_visible_thread_sequence(&address.conversation_id, before)
+                }
+                None => Ok(super::dismissals::previous_resident_visible_sequence(
+                    thread, before,
+                )),
+            },
+            |params| self.thread_page_contents(thread, params),
+        )?;
+        super::dismissals::attach_page_dismissals(
+            &mut value,
+            params,
+            || self.snapshot_thread_sequence(thread),
+            |range| match &self.store {
+                Some(store) => store.thread_dismissals(&address.conversation_id, range),
+                None => Ok(super::dismissals::resident_dismissals(thread, range)),
+            },
+        )?;
         self.thread_read_boundary(params, value)
     }
 

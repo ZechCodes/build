@@ -106,7 +106,9 @@ describe("adapter selection", () => {
   });
 
   it("a supported bridge greeting enables each capability it names", () => {
-    const selected = selectAdapter(greetingV1());
+    const selected = selectAdapter(greetingV1({
+      api_version: "3.50.0", capabilities: [...ALL_FEATURES, "threads.dismissFailed"],
+    }));
     expect(selected.major).toBe(3);
     expect(selected.create(vi.fn()).capabilities).toEqual({
       writes: { epoch: false, ackConfirmMethods: [] },
@@ -131,7 +133,7 @@ describe("adapter selection", () => {
       conversations: { settings: true, reset: false },
       github: { repos: false },
       messages: { context: false },
-      threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: false },
+      threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true },
       branches: { finishDelete: false },
       push: { registerKey: false, revokeKey: false },
       agents: { createdBy: false, projectWorkers: false },

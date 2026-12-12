@@ -2,13 +2,13 @@ import { esc } from './text.js';
 import { fieldTraits } from './fieldTraits.js';
 import { deviceCall } from './inboxDevices.js';
 import { openBrowser } from '../sheets/browser.js';
+import { openFolderBrowserDialog } from '../sheets/folderBrowserDialog.js';
 import { uniqueSourceName, sourceDraftError } from './sourceDraft.js';
 import { addedFolderLabel } from './createWorkspaceWizardModel.js';
 
 export function folderDraftsHtml(sources, { deviceId, snapshot, advanced = false } = {}) {
   return `<div data-folder-drafts>${sources.map((source, index) => folderHtml(source, index, advanced ? addedFolderLabel(source, deviceId, snapshot) : '')).join('')}</div>
-    <div class="row create-row"><button class="btn" type="button" data-folder-add="remote">Add Git remote</button><button class="btn" type="button" data-folder-add="path">Add folder</button></div>
-    <div data-folder-browser></div>`;
+    <div class="row create-row"><button class="btn" type="button" data-folder-add="remote">Add Git remote</button><button class="btn" type="button" data-folder-add="path">Add folder</button></div>`;
 }
 function folderHtml(source, index, label) {
   const field = source.kind === 'remote'
@@ -31,49 +31,68 @@ export function folderDraftError(sources, required = false) {
 
 const activeBrowsers = new WeakMap();
 
-function keepFolderBrowser(host, previousBrowser, sources, deviceId) {
-  const opening = activeBrowsers.get(previousBrowser);
-  if (!opening || opening.deviceId !== deviceId || opening.sources !== sources || !sources.includes(opening.source)) return;
-  // Keep the mounted listing and its cache subscription when the sheet redraws.
-  host.querySelector('[data-folder-browser]').replaceWith(previousBrowser);
+export function closeFolderBrowser(host) {
+  const opening = activeBrowsers.get(host);
+  activeBrowsers.delete(host);
+  opening?.close();
 }
 
-// The embedded browser never offers mkdir. Only fs.list may cross this draft boundary.
-export function wireFolderDrafts(host, { sources, deviceId, changed, repaint, fail, previousBrowser }) {
-  keepFolderBrowser(host, previousBrowser, sources, deviceId);
+// Only fs.list crosses the draft boundary. Selecting a path edits the draft.
+async function browseForFolder(host, source, { deviceId, sources, onChoose, fail }) {
+  if (!deviceId) return fail('Choose a device.');
+  if (activeBrowsers.has(host)) return;
+  const current = () => dialog.open && dialog.isConnected && activeBrowsers.get(host) === opening;
+  const restoreFocus = () => {
+    if (activeBrowsers.get(host) !== opening) return null;
+    activeBrowsers.delete(host);
+    return host.querySelector(`[data-folder-choose="${sources.indexOf(source)}"]`);
+  };
+  const { dialog, close } = openFolderBrowserDialog(host.parentElement, {
+    title: 'Choose folder', headingId: 'create-folder-browser-title', bodyHtml: '<div data-folder-listing></div>',
+    className: 'wizard-folder-browser', dismissOnBackdrop: true, restoreFocus,
+  });
+  const opening = { deviceId, sources, source, close };
+  activeBrowsers.set(host, opening);
+  dialog.querySelector('h2').focus({ preventScroll: true });
+  try {
+    await openBrowser({
+      container: dialog.querySelector('[data-folder-listing]'), deviceId, callRpc: deviceCall(deviceId, 'browse folders'),
+      startPath: source.path || undefined, showCancel: true, onCancel: close,
+      onChoose: path => {
+        if (!current()) return;
+        onChoose(path);
+        close();
+      },
+    });
+  } catch (error) {
+    if (!current()) return;
+    fail(error.message);
+    close();
+  }
+}
+
+export function wireFolderDrafts(host, { sources, deviceId, changed, repaint, fail }) {
+  const opening = activeBrowsers.get(host);
+  if (opening && (opening.deviceId !== deviceId || opening.sources !== sources || !sources.includes(opening.source))) {
+    closeFolderBrowser(host);
+  }
   const rename = source => { if (source.automaticName) source.name = uniqueSourceName(source[source.kind], sources, source); };
-  const browse = async index => {
+  const browse = index => {
     const source = sources[index];
-    if (!deviceId) return fail('Choose a device.');
-    const container = host.querySelector('[data-folder-browser]');
-    const opening = { deviceId, sources, source };
-    activeBrowsers.set(container, opening);
-    const current = () => container.isConnected && activeBrowsers.get(container) === opening;
-    try {
-      await openBrowser({ container, deviceId, callRpc: deviceCall(deviceId, 'browse folders'), gitOnly: false,
-        startPath: source.path || undefined, onChoose: path => {
-          const sourceIndex = sources.indexOf(source);
-          if (!current() || sourceIndex === -1) return;
-          activeBrowsers.delete(container);
-          source.path = path; rename(source); changed(); repaint();
-          host.querySelector(`[data-folder-choose="${sourceIndex}"]`)?.focus();
-        } });
-    } catch (error) {
-      if (!current()) return;
-      activeBrowsers.delete(container);
-      fail(error.message);
-    }
+    void browseForFolder(host, source, { deviceId, sources, fail, onChoose: path => {
+      source.path = path; rename(source); changed(); repaint();
+    } });
   };
   host.querySelectorAll('[data-folder-add]').forEach(button => { button.onclick = () => {
     if (!deviceId) return fail('Choose a device.');
     const source = { kind: button.dataset.folderAdd, path: '', remote: '', name: '', base_branch: '', automaticName: true };
     sources.push(source); changed(); repaint();
-    if (source.kind === 'path') void browse(sources.length - 1);
+    if (source.kind === 'path') browse(sources.length - 1);
     else host.querySelector('[data-folder-value]:last-of-type')?.focus();
   }; });
   wireSourceInputs(host, sources, rename, changed);
   host.querySelectorAll('[data-folder-remove]').forEach(button => { button.onclick = () => { sources.splice(Number(button.dataset.folderRemove), 1); changed(); repaint(); }; });
-  host.querySelectorAll('[data-folder-choose]').forEach(button => { button.onclick = () => { void browse(Number(button.dataset.folderChoose)); }; });
+  host.querySelectorAll('[data-folder-choose]').forEach(button => { button.onclick = () => browse(Number(button.dataset.folderChoose)); });
 }
 function wireSourceInputs(host, sources, rename, changed) {
   for (const [attribute, property] of [['value', 'remote'], ['name', 'name'], ['branch', 'base_branch']]) {

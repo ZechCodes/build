@@ -53,16 +53,14 @@
   font-size: .9rem;
 }
 
-.project-settings-sources .row:not(:empty),
-.project-source-browser .row:not(:empty) {
+.project-settings-sources .row:not(:empty) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: .625rem;
 }
 
-.project-settings-sources .ps-section > .row,
-.project-source-browser .row {
+.project-settings-sources .ps-section > .row {
   margin-top: .75rem;
 }
 
@@ -73,25 +71,4 @@
 
 .project-settings-sources .ps-sync .row {
   margin-top: .375rem;
-}
-
-.project-source-browser {
-  box-sizing: border-box;
-  width: min(38rem, calc(100% - 2rem));
-  max-height: calc(100dvh - 2rem);
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  color: var(--ink);
-  overflow: auto;
-}
-
-.project-source-browser::backdrop {
-  background: rgb(0 0 0 / 55%);
-}
-
-.project-source-browser h2 {
-  margin: 0;
-  font-size: 1.1rem;
 }

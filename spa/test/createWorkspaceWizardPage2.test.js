@@ -55,16 +55,35 @@ it('chooses a folder in a separate dialog and restores the wizard draft and focu
  };
  const saved = await draft();
 
+ mocks.call.mockImplementation(async (_method, { path }) => ({
+  path, parent: path === '/code/api' ? '/code' : '/', entries: [],
+ }));
  for (const dismiss of [
   picker => [...picker.querySelectorAll('button')].find(button => button.textContent === 'Cancel').click(),
   picker => picker.dispatchEvent(new Event('cancel', { cancelable: true })),
  ]) {
   click(choose);
-  dismiss(query('dialog[open]'));
+  const picker = query('dialog[open]');
+  await vi.waitFor(() => expect(picker.querySelector('.browse-path')?.textContent).toBe('/code/api'));
+  picker.querySelector('.browse-nav').click();
+  await vi.waitFor(() => expect(picker.querySelector('.browse-path')?.textContent).toBe('/code'));
+  expect(await draft()).toEqual(saved);
+  dismiss(picker);
   expect(query('dialog[open]')).toBeNull();
   expect(document.activeElement).toBe(query(choose));
   expect(await draft()).toEqual(saved);
  }
+
+ click(choose);
+ const picker = query('dialog[open]');
+ await vi.waitFor(() => expect(picker.querySelector('#choosecur')).not.toBeNull());
+ picker.querySelector('.browse-nav').click();
+ await vi.waitFor(() => expect(picker.querySelector('.browse-path')?.textContent).toBe('/code'));
+ picker.querySelector('#choosecur').click();
+ expect(query('dialog[open]')).toBeNull();
+ expect(document.activeElement).toBe(query(choose));
+ saved.environmentDraft.sources[1].path = '/code';
+ expect(await draft()).toEqual(saved);
 });
 
 it('browses with fs.list only, keeps Back drafts and submits once only on Create',async()=>{

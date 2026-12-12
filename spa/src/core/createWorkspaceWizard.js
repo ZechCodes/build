@@ -1,4 +1,4 @@
-import { folderDraftError, wireFolderDrafts } from './createWorkspaceFolders.js';
+import { closeFolderBrowser, folderDraftError, wireFolderDrafts } from './createWorkspaceFolders.js';
 import { initialEnvironmentDraft, draftEnvironmentTarget, environmentDraftError, wireEnvironmentDraft, refusalDraftPage } from './createWorkspaceEnvironmentDraft.js';
 import { creationSupportForMethod, creationMethodForTarget } from './writeOperationProgress.js';
 import { environmentWizardSupported } from './environmentSupport.js';
@@ -150,7 +150,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     Object.assign(state,value);if(state.page===3)state.page=1;updateModel();paint();
   }
   function save() {syncEnvironmentTarget();void draft.write(draftOf(state));}
-  function dispose() {if(detached)return;detached=true;stop();draft.dispose();}
+  function dispose() {if(detached)return;detached=true;closeFolderBrowser(modal.body);stop();draft.dispose();}
   async function detach() {await draft.flush();dispose();await modal.close();}
   async function cancelled() {
     if(detached) return;
@@ -195,17 +195,13 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   function paint(keepPicker=false) {
     if(detached) return;
     const focus=rememberWizardFocus(modal.body);
-    const previousBrowser=modal.body.querySelector('[data-folder-browser]');
-    const folderList=previousBrowser?.querySelector('.browse-list');
-    const folderScrollTop=folderList?.scrollTop;
     const scrollTop=modal.body.querySelector('[data-create-scroll]')?.scrollTop || 0;
     state.pageTransition=modal.body.dataset.createPage !== String(state.page);
     modal.body.dataset.createPage=String(state.page);
     if(keepPicker)paintSelection();else modal.body.innerHTML=createWorkspaceWizardBodyHtml(state);
-    wire(previousBrowser);
+    wire();
     restoreWizardFocus(modal.body,focus);
     modal.body.querySelector('[data-create-scroll]').scrollTop=scrollTop;
-    if(folderList?.isConnected)folderList.scrollTop=folderScrollTop;
   }
   function paintSelection() {
     const template=document.createElement('template');template.innerHTML=createWorkspaceWizardBodyHtml(state);
@@ -234,7 +230,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     await cancel();
     legacyScreen=openCreateWorkspaceLegacy({projectId:target.id,deviceId:target.deviceId,projectName:target.name,navigate:options.navigate || go});
   }
-  function wire(previousBrowser) {
+  function wire() {
     const body=modal.body;
     body.onkeydown=event=>{
       if(event.key==='Tab')trapTab(event,body);
@@ -242,7 +238,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
       if(event.key==='Enter' && event.target.id==='create-work-input'){event.preventDefault();void submit();}
       if(event.key==='Enter' && event.target.hasAttribute('data-create-target')){event.preventDefault();event.target.click();}
     };
-    wirePicker();wireName();wireActions();wireFolders(previousBrowser);
+    wirePicker();wireName();wireActions();wireFolders();
   }
   function wireActions() {
     modal.body.querySelector('[data-create-cancel]').onclick=()=>{void cancel();};
@@ -251,14 +247,14 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     const create=modal.body.querySelector('[data-create-go]');if(create)create.onclick=()=>{void submit();};
     const resume=modal.body.querySelector('[data-create-resume]');if(resume)resume.onclick=()=>{void showProgress(state.operationId);};
   }
-  function wireFolders(previousBrowser) {
+  function wireFolders() {
     const fail=error=>{state.error=error;paint();};
-    if(state.page===2) {wireEnvironmentDraft(modal.body,state,{save,paint,fail,previousBrowser});return;}
+    if(state.page===2) {wireEnvironmentDraft(modal.body,state,{save,paint,fail});return;}
     const advanced=modal.body.querySelector('[data-create-advanced]');
-    if(!advanced)return;
+    if(!advanced)return closeFolderBrowser(modal.body);
     wireWizardAdvanced(modal.body,expanded=>{state.advancedExpanded=expanded;save();},state.busy);
-    if(!state.target || !state.showAdvanced)return;
-    wireFolderDrafts(modal.body,{sources:state.addedSources,deviceId:state.target.deviceId,changed:()=>{save();modal.body.querySelector('.create-sources').innerHTML=workspaceSourcesHtml(state);},repaint:paint,fail,previousBrowser});
+    if(!state.target || !state.showAdvanced)return closeFolderBrowser(modal.body);
+    wireFolderDrafts(modal.body,{sources:state.addedSources,deviceId:state.target.deviceId,changed:()=>{save();modal.body.querySelector('.create-sources').innerHTML=workspaceSourcesHtml(state);},repaint:paint,fail});
   }
   function nextPage() {
     if(!validEnvironmentDraft())return;

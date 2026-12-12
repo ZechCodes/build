@@ -2645,7 +2645,11 @@ visible and the outcome uses short task-board copy without repeating the name.
 Error and retained-progress regions scroll within three lines so their text
 cannot displace the actions.
 Page 2 edits a local new-environment
-draft, and Use environment selects it back on page 1. Existing page-3 drafts
+draft, and Use environment selects it back on page 1. The wizard's folder
+picker uses the same native dialog shell as project settings and mounts beside
+the wizard body so cached listing updates and wizard redraws can run
+independently. Choosing a folder updates its draft row. Dismissing the picker
+returns focus to that row's Choose folder button. Existing page-3 drafts
 migrate to page 1 on restore. For environment targets the SPA supplies a blank
 name from the target name with the lowest free cached sibling suffix; the
 bridge still requires a nonblank project name. Creation requests, immediate

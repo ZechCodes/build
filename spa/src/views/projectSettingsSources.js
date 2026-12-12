@@ -10,21 +10,15 @@ import {
 } from "../sheets/projectSourceControls.js";
 import { readSourceEdits, restoreSourceEdits, showSourceWriteError, sourceEditing, sourcesSectionHtml } from "../sheets/projectSources.js";
 import { disposeRepoPickers } from "../sheets/repoPicker.js";
+import { openFolderBrowserDialog } from "../sheets/folderBrowserDialog.js";
 
 function browseForFolder(overlay, host, project, options) {
   if (overlay.firstElementChild) return;
   const trigger = host.querySelector("#psaddfolder");
-  const dialog = overlay.ownerDocument.createElement("dialog");
-  dialog.className = "project-source-browser";
-  dialog.setAttribute("aria-labelledby", "psbrowse-heading");
-  dialog.innerHTML = '<h2 id="psbrowse-heading">Add folder</h2>' + folderBrowserHtml(project);
-  const close = () => dialog.close();
-  dialog.addEventListener("close", () => {
-    dialog.remove();
-    if (options.current() && trigger.isConnected) trigger.focus({ preventScroll: true });
-  }, { once: true });
-  overlay.append(dialog);
-  dialog.showModal();
+  const { dialog, close } = openFolderBrowserDialog(overlay, {
+    title: "Add folder", headingId: "psbrowse-heading", bodyHtml: folderBrowserHtml(project),
+    restoreFocus: () => options.current() && trigger.isConnected ? trigger : null,
+  });
   void mountFolderBrowser(dialog, project, {
     ...options, current: () => options.current() && dialog.open, onReturn: close,
   });

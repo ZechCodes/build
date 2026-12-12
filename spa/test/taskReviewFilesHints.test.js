@@ -115,6 +115,26 @@ it("keeps the legacy workspace files subscription and matching-file refresh", as
   expect(read.mock.calls.some(([method]) => method === "fs.read")).toBe(true);
 });
 
+it("renders the latest HTML body after overlapping live review refreshes", async () => {
+  const first = deferred(), latest = deferred();
+  const answer = (text) => ({ ...file("page.html", `<h1>${text}</h1>`), mime: "text/html" });
+  await mount();
+  const bodyReads = vi.fn().mockResolvedValueOnce(answer("Previous")).mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(latest.promise);
+  read.mockImplementation(async (method, params) => method === "fs.read" ? bodyReads() : listing(params.path));
+  await view.open("page.html");
+  const frame = () => host.querySelector("iframe.fhtml")?.getAttribute("srcdoc");
+  await vi.waitFor(() => expect(frame()).toContain("<h1>Previous</h1>"));
+  view.refresh();
+  await vi.waitFor(() => expect(bodyReads).toHaveBeenCalledTimes(2));
+  view.refresh();
+  await vi.waitFor(() => expect(bodyReads).toHaveBeenCalledTimes(3));
+  first.resolve(answer("Older answer"));
+  await drain();
+  latest.resolve(answer("Latest answer"));
+  await vi.waitFor(() => expect(frame()).toContain("<h1>Latest answer</h1>"));
+});
+
 it.each(["hidden", "disposed", "regreeted"])("rejects reconnect reads after their binding is %s", async (retired) => {
   await mount();
   const body = deferred(), tree = deferred();

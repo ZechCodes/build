@@ -381,7 +381,12 @@ impl<A: WebhookDeviceApi> HookControls<A> {
     }
 }
 
+mod reads;
+pub use reads::{CallList, HookList};
+
 #[cfg(test)]
 mod fake;
+#[cfg(test)]
+mod reads_tests;
 #[cfg(test)]
 mod tests;

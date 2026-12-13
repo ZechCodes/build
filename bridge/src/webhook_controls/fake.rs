@@ -21,6 +21,10 @@ pub(super) struct FakeState {
     pub lose_next_register: bool,
     pub lose_next_rotate: bool,
     pub unavailable: bool,
+    /// What the hosted list routes return, and the last query each saw.
+    pub listed_hooks: Vec<HostedHook>,
+    pub listed_calls: Vec<HostedCall>,
+    pub hooks_query: Option<(Option<String>, Option<String>, u32)>,
 }
 
 pub(super) struct FakeHosted {
@@ -179,11 +183,20 @@ impl WebhookDeviceApi for FakeHosted {
 
     async fn list_hooks(
         &self,
-        _project_id: Option<&str>,
-        _cursor: Option<&str>,
-        _limit: u32,
+        project_id: Option<&str>,
+        cursor: Option<&str>,
+        limit: u32,
     ) -> Result<HookPage, DeviceFailure> {
-        Err(DeviceFailure::Unavailable)
+        self.with(|s| {
+            s.hooks_query = Some((project_id.map(Into::into), cursor.map(Into::into), limit));
+            if s.unavailable {
+                return Err(DeviceFailure::Unavailable);
+            }
+            Ok(HookPage {
+                hooks: s.listed_hooks.clone(),
+                next_cursor: Some("next-hooks".into()),
+            })
+        })
     }
 
     async fn list_calls(
@@ -192,6 +205,14 @@ impl WebhookDeviceApi for FakeHosted {
         _cursor: Option<&str>,
         _limit: u32,
     ) -> Result<CallPage, DeviceFailure> {
-        Err(DeviceFailure::Unavailable)
+        self.with(|s| {
+            if s.unavailable {
+                return Err(DeviceFailure::Unavailable);
+            }
+            Ok(CallPage {
+                calls: s.listed_calls.clone(),
+                next_cursor: None,
+            })
+        })
     }
 }

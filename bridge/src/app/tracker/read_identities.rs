@@ -13,11 +13,13 @@ use std::path::{Path, PathBuf};
 pub(super) struct TaskIdentityContext {
     live: HashMap<String, LiveTaskLocation>,
     workspaces: HashMap<PathBuf, String>,
+    coordinator_by_project: HashMap<String, String>,
 }
 
 #[derive(Clone)]
 struct LiveTaskLocation {
     owner: String,
+    project_id: String,
     workspace_id: Option<String>,
     workspace_name: Option<String>,
     available: bool,
@@ -48,7 +50,20 @@ impl AppState {
             })
             .collect();
         let workspaces = context.task_paths().clone();
-        TaskIdentityContext { live, workspaces }
+        let coordinator_by_project = self
+            .projects
+            .iter()
+            .filter_map(|project| {
+                let owner = self.project_snapshot_conversation_run(&project.id)?;
+                let pin = self.project_pin(&owner)?;
+                Some((project.id.clone(), pin.to_owned()))
+            })
+            .collect();
+        TaskIdentityContext {
+            live,
+            workspaces,
+            coordinator_by_project,
+        }
     }
 
     fn task_live_location(
@@ -69,6 +84,11 @@ impl AppState {
         };
         Some(LiveTaskLocation {
             owner: owner.into(),
+            project_id: self
+                .projects
+                .project_id_of(owner)
+                .unwrap_or_default()
+                .to_owned(),
             workspace_id: workspace.map(|workspace| workspace.id.clone()),
             workspace_name: workspace.map(|workspace| workspace.name.clone()),
             available: !self.session_registry.agent_binding_retired(agent)
@@ -292,3 +312,62 @@ pub(super) fn unknown_identity(id: &str) -> TaskAgentIdentity {
 
 #[cfg(test)]
 mod tests;
+
+impl TaskIdentityContext {
+    pub(super) fn project_dependency_owners(
+        &self,
+        source: &impl TaskReadSource,
+        project: &str,
+        dependencies: &mut crate::store::DependencySummary,
+        row: &mut serde_json::Value,
+    ) -> Result<(), String> {
+        use super::StoredAnswer;
+        for edge in &mut dependencies.waiting_on {
+            let pin = self.coordinator_by_project.get(project).map(String::as_str);
+            let id = dependency_owner(edge, pin, |id| {
+                self.live
+                    .get(id)
+                    .is_some_and(|live| live.available && live.project_id == project)
+            });
+            let Some(id) = id else { continue };
+            let identity = source
+                .task_summary_identity_with_owner(&id)
+                .stored()?
+                .map_or_else(
+                    || unknown_identity(&id),
+                    |(durable, _)| self.identity(&id, &durable),
+                );
+            row["identities"][&id] = serde_json::json!(identity);
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn dependency_owner(
+    edge: &mut crate::store::DependencyDigest,
+    coordinator: Option<&str>,
+    current_member: impl Fn(&str) -> bool,
+) -> Option<String> {
+    use crate::tracker::Assignee;
+    match edge.responsible_actor.as_ref()? {
+        Assignee::User => None,
+        Assignee::Agent { agent_id } => Some(agent_id.clone()),
+        Assignee::ProjectAgent => {
+            let [assigner, filer] = &edge.owner_candidates;
+            let id = assigner
+                .as_deref()
+                .filter(|id| current_member(id))
+                .or_else(|| {
+                    filer
+                        .as_deref()
+                        .filter(|id| crate::agent::is_project_agent(id) && current_member(id))
+                })
+                .or_else(|| coordinator.filter(|id| current_member(id)))?
+                .to_owned();
+            edge.responsible_actor = Some(Assignee::Agent {
+                agent_id: id.clone(),
+            });
+            Some(id)
+        }
+    }
+}

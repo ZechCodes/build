@@ -417,7 +417,7 @@ pub enum BridgeAction {
     },
     TrackerWithWaitingOn {
         wrapped: Box<BridgeAction>,
-        waiting_on: Vec<String>,
+        waiting_on: Vec<crate::store::WaitingOnEdge>,
     },
     TrackerUnlinkWaitingOn {
         task_id: String,
@@ -1243,7 +1243,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "get_task",
-                "description": "One task and its whole timeline: every comment and everything that has happened to it, oldest first. Read this before you act on a task somebody handed you — the body says what is wanted and the timeline says what has already been tried. Attached secrets are listed as metadata. Read an eligible value privately with buildctl --env <channel> secrets get --id <secret_id>.",
+                "description": "One task and its whole timeline: every comment and everything that has happened to it, oldest first. Read this before you act on a task somebody handed you — the body says what is wanted and the timeline says what has already been tried. Prerequisite digests report their condition, current column, approval state and responsible actor. Attached secrets are listed as metadata. Read an eligible value privately with buildctl --env <channel> secrets get --id <secret_id>.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id },

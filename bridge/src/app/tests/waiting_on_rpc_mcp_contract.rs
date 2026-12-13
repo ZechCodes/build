@@ -473,3 +473,153 @@ fn waiting_on_rpc_mcp_contract_malformed_mcp_cursor_is_refused() {
         );
     }
 }
+
+#[test]
+fn waiting_on_rpc_mcp_contract_accepts_approval_edges_and_preserves_done_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut app, project) = tracked(tmp.path());
+    let work = filed(&mut app, &project, "work awaiting a deciding review");
+    let gate = filed(&mut app, &project, "integration gate");
+    let created = rpc(
+        &mut app,
+        "tasks.create",
+        json!({"project_id":project,"title":"synthetic downstream work","waiting_on":[
+            {"task_id":work["id"],"condition":"review_approved"}, gate["id"]
+        ]}),
+    );
+    let edges = &created["task"]["dependencies"]["waiting_on"];
+    assert_eq!(edges[0]["condition"], "review_approved");
+    assert_eq!(edges[0]["approval_state"], "no_review");
+    assert_eq!(edges[1]["condition"], "done");
+    assert_eq!(created["task"]["dependencies"]["blocked"], true);
+}
+
+#[test]
+fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owner() {
+    use crate::store::DeliveryIntent;
+    use crate::tracker::{Actor, Assignee, TaskComment};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut app, project) = tracked(tmp.path());
+    let assigner = coding_agent(&mut app, &project, "Workspace lead");
+    let author = coding_agent(&mut app, &project, "Work author");
+    let reviewer = coding_agent(&mut app, &project, "Deciding reviewer");
+    let work_id = filed(&mut app, &project, "Underlying work")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let review_id = filed(&mut app, &project, "Exact review")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let store = app.store.as_ref().unwrap().clone();
+    let mut work = store.load_tracker_task(&work_id).unwrap().unwrap();
+    work.assignee = Some(Assignee::Agent {
+        agent_id: author.1.clone(),
+    });
+    store
+        .accept_delivery_intent(
+            &work,
+            &[],
+            DeliveryIntent {
+                id: String::new(),
+                task_id: work_id.clone(),
+                project_path: work.project_path.clone(),
+                generation: 0,
+                target: json!(work.assignee),
+                actor: Actor::Agent {
+                    agent_id: assigner.1.clone(),
+                },
+                sender: None,
+                note: None,
+                operation_id: String::new(),
+                state: String::new(),
+                reservation: Value::Null,
+                admitted: None,
+                error: None,
+            },
+        )
+        .unwrap();
+
+    let mut review = store.load_tracker_task(&review_id).unwrap().unwrap();
+    review.links.parent_task_id = Some(work_id.clone());
+    review.status = "in_review".into();
+    review.assignee = Some(Assignee::Agent {
+        agent_id: reviewer.1.clone(),
+    });
+    store.save_tracker_task_activity(&review, &[], &[]).unwrap();
+    store
+        .save_review_snapshot(
+            &review_id,
+            "test-review-workspace",
+            0,
+            crate::reviews::model::ReviewSnapshot {
+                publication: None,
+                id: "revision-1".into(),
+                number: 0,
+                created_at: review.updated_at.clone(),
+                author: Actor::Agent {
+                    agent_id: author.1.clone(),
+                },
+                directories: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    let dependent = rpc(
+        &mut app,
+        "tasks.create",
+        json!({"project_id":project,"title":"Wait for integration","waiting_on":[review_id]}),
+    );
+    let dependent_id = &dependent["task"]["id"];
+    let details = rpc(
+        &mut app,
+        "tasks.get",
+        json!({"task_id":dependent_id,"timeline_paged":true}),
+    );
+    let pending = &details["task"]["dependencies"]["waiting_on"][0];
+    assert_eq!(pending["status"], "in_review");
+    assert_eq!(pending["condition"], "done");
+    assert_eq!(pending["approval_state"], "pending");
+    assert_eq!(
+        pending["responsible_actor"],
+        json!({"kind":"agent","agent_id":reviewer.1})
+    );
+    assert_eq!(
+        details["task"]["identities"][&reviewer.1]["agent_id"],
+        reviewer.1
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    store.take_waiting_on_changes(100).unwrap();
+
+    let comment: TaskComment = serde_json::from_value(json!({
+        "id":"comment-current-approval","task_id":review_id,"author":{"kind":"agent","agent_id":reviewer.1},
+        "body":"Approved", "created_at":review.updated_at, "opinion":{"snapshot_id":"revision-1","verdict":"approve"}
+    })).unwrap();
+    store
+        .save_tracker_task_activity(&review, &[comment], &[])
+        .unwrap();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    assert!(store
+        .take_waiting_on_changes(100)
+        .unwrap()
+        .iter()
+        .any(|(_, id)| Some(id.as_str()) == dependent_id.as_str()));
+    let details = call(
+        &mut app,
+        &reviewer,
+        tool("get_task", json!({"task_id":dependent_id})),
+    )
+    .unwrap();
+    assert_eq!(details["task"]["dependencies"]["blocked"], true);
+    let approved = &details["task"]["dependencies"]["waiting_on"][0];
+    assert_eq!(approved["approval_state"], "approved");
+    assert_eq!(
+        approved["responsible_actor"],
+        json!({"kind":"agent","agent_id":assigner.1})
+    );
+    assert_eq!(
+        details["task"]["identities"][&assigner.1]["agent_id"],
+        assigner.1
+    );
+}

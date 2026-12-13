@@ -1,22 +1,26 @@
-use super::{invalid, DependencyDigest, DependencySummary, DependentsPage};
+use super::{
+    approval, invalid, ApprovalState, DependencyCondition, DependencyDigest, DependencySummary,
+    DependentsPage,
+};
 use crate::store::ReadTransaction;
 use crate::store::{Store, StoreError};
-use crate::tracker::{TaskState, DONE_STATUS};
+use crate::tracker::{Assignee, TaskState, DONE_STATUS};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 const DIGEST_COLUMNS: &str = "t.id, t.number, json_extract(t.record, '$.title'), t.state, t.status";
 
-fn digest(row: &rusqlite::Row<'_>) -> rusqlite::Result<DependencyDigest> {
+fn digest(
+    row: &rusqlite::Row<'_>,
+    condition: DependencyCondition,
+    approval_state: ApprovalState,
+) -> rusqlite::Result<DependencyDigest> {
     let state: String = row.get(3)?;
     let status: String = row.get(4)?;
-    let resolved_by = match (status.as_str(), state.as_str()) {
-        (DONE_STATUS, _) => Some("done".to_string()),
-        (_, "closed") => Some("close".to_string()),
-        _ => None,
-    };
+    let resolved_by = approval::resolution(condition, &state, &status, approval_state);
     Ok(DependencyDigest {
         task_id: row.get(0)?,
         number: row.get::<_, i64>(1)? as u64,
@@ -25,15 +29,171 @@ fn digest(row: &rusqlite::Row<'_>) -> rusqlite::Result<DependencyDigest> {
         status,
         resolved: resolved_by.is_some(),
         resolved_by,
+        condition,
+        approval_state,
+        responsible_actor: None,
+        owner_candidates: Default::default(),
     })
 }
 
+fn forward_digest(row: &rusqlite::Row<'_>) -> rusqlite::Result<DependencyDigest> {
+    digest(
+        row,
+        DependencyCondition::from_storage(&row.get::<_, String>(5)?),
+        ApprovalState::from_storage(&row.get::<_, String>(6)?),
+    )
+}
+
 pub(super) fn forward(conn: &Connection, id: &str) -> Result<Vec<DependencyDigest>, StoreError> {
-    let mut statement = conn.prepare(&format!("SELECT {DIGEST_COLUMNS} FROM tracker_task_dependencies d JOIN tracker_tasks t ON t.id = d.waiting_on_task_id WHERE d.task_id = ?1 ORDER BY d.position"))?;
+    static SQL: OnceLock<String> = OnceLock::new();
+    let sql = SQL.get_or_init(|| {
+        let state = approval::state(&approval::review_id("t"));
+        format!("SELECT {DIGEST_COLUMNS}, d.condition, CASE WHEN d.condition='review_approved' THEN {state} ELSE 'no_review' END
+                 FROM tracker_task_dependencies d JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
+                 WHERE d.task_id=?1 ORDER BY d.position")
+    });
+    let mut statement = conn.prepare_cached(sql)?;
     let rows = statement
-        .query_map([id], digest)?
+        .query_map([id], forward_digest)?
         .collect::<Result<_, _>>()?;
     Ok(rows)
+}
+
+pub(in crate::store) fn is_blocked(
+    conn: &Connection,
+    id: &str,
+    project: &str,
+) -> Result<bool, StoreError> {
+    is_blocked_on(conn, id, project, None)
+}
+
+pub(super) fn is_blocked_on(
+    conn: &Connection,
+    id: &str,
+    project: &str,
+    prerequisite: Option<&str>,
+) -> Result<bool, StoreError> {
+    static SQL: OnceLock<String> = OnceLock::new();
+    let sql = SQL.get_or_init(|| {
+        let unresolved = approval::unresolved_sql("d", "t");
+        format!("SELECT EXISTS(SELECT 1 FROM tracker_task_dependencies d JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
+                 WHERE d.task_id=?1 AND t.project_key=?2 AND (?3 IS NULL OR t.id=?3) AND {unresolved})")
+    });
+    Ok(conn
+        .prepare_cached(sql)?
+        .query_row(params![id, project, prerequisite], |row| row.get(0))?)
+}
+
+fn responsible_actor(
+    conn: &Connection,
+    project: &str,
+    edge: &mut DependencyDigest,
+    review_id: Option<&str>,
+) -> Result<(), StoreError> {
+    if edge.resolved {
+        return Ok(());
+    }
+    let prerequisite = super::require_task(conn, project, &edge.task_id)?;
+    if prerequisite.assignee == Some(Assignee::User) {
+        edge.responsible_actor = Some(Assignee::User);
+        return Ok(());
+    }
+    if edge.approval_state == ApprovalState::Approved {
+        let merge_task = work_for_merge(conn, project, prerequisite, review_id)?;
+        edge.responsible_actor = merge_task
+            .assignee
+            .filter(|assignee| *assignee == Assignee::User)
+            .or(Some(Assignee::ProjectAgent));
+        if edge.responsible_actor != Some(Assignee::User) {
+            let assignment = crate::store::delivery_intents::current(conn, &merge_task.id)?;
+            edge.owner_candidates = [
+                assignment.and_then(|intent| intent.actor.agent_id().map(str::to_owned)),
+                merge_task.created_by.agent_id().map(str::to_owned),
+            ];
+        }
+        return Ok(());
+    }
+    if edge.approval_state == ApprovalState::ChangesRequested {
+        if let Some(author) = review_id
+            .map(|id| review_author(conn, id))
+            .transpose()?
+            .flatten()
+        {
+            edge.responsible_actor = Some(author);
+            return Ok(());
+        }
+    }
+    let actor_task = match review_id
+        .filter(|id| edge.approval_state == ApprovalState::Pending && *id != prerequisite.id)
+    {
+        Some(id) => super::require_task(conn, project, id)?,
+        None => prerequisite,
+    };
+    edge.responsible_actor = actor_task.assignee.or(Some(Assignee::ProjectAgent));
+    if edge.responsible_actor == Some(Assignee::ProjectAgent) {
+        edge.owner_candidates[1] = actor_task.created_by.agent_id().map(str::to_owned);
+    }
+    Ok(())
+}
+
+fn review_author(conn: &Connection, review_id: &str) -> Result<Option<Assignee>, StoreError> {
+    let author: Option<String> = conn
+        .prepare_cached(
+            "SELECT json_extract(record,'$.pull_request.author') FROM reviews WHERE task_id=?1",
+        )?
+        .query_row([review_id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    if let Some(agent_id) = author {
+        return Ok(Some(Assignee::Agent { agent_id }));
+    }
+    let actor: Option<String> = conn.prepare_cached(
+        "SELECT json_extract(record,'$.author') FROM review_snapshots WHERE task_id=?1 ORDER BY number DESC LIMIT 1",
+    )?.query_row([review_id], |row| row.get(0)).optional()?.flatten();
+    actor
+        .as_deref()
+        .map(|raw| {
+            crate::store::tracker::decode::<crate::tracker::Actor>(
+                raw,
+                "review_snapshots",
+                review_id,
+            )
+        })
+        .transpose()
+        .map(|actor| {
+            actor.and_then(|actor| match actor {
+                crate::tracker::Actor::User => Some(Assignee::User),
+                crate::tracker::Actor::Agent { agent_id } => Some(Assignee::Agent { agent_id }),
+                crate::tracker::Actor::Build => None,
+            })
+        })
+}
+
+fn work_for_merge(
+    conn: &Connection,
+    project: &str,
+    prerequisite: crate::tracker::Task,
+    review_id: Option<&str>,
+) -> Result<crate::tracker::Task, StoreError> {
+    let Some(parent) = prerequisite
+        .links
+        .parent_task_id
+        .as_deref()
+        .filter(|_| review_id == Some(prerequisite.id.as_str()))
+    else {
+        return Ok(prerequisite);
+    };
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT record FROM tracker_tasks WHERE id=?1 AND project_key=?2",
+            params![parent, project],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match raw {
+        Some(raw) => crate::store::tracker::decode(&raw, "tracker_tasks", parent),
+        None => Ok(prerequisite),
+    }
 }
 
 impl Store {
@@ -135,15 +295,25 @@ fn read_forward_chunk(
     summaries: &mut HashMap<String, DependencySummary>,
 ) -> Result<(), StoreError> {
     let marks = vec!["?"; ids.len()].join(",");
-    let mut statement = conn.prepare(&format!("SELECT {DIGEST_COLUMNS}, d.task_id FROM tracker_task_dependencies d
-        JOIN tracker_tasks t ON t.id = d.waiting_on_task_id WHERE t.project_key = ? AND d.task_id IN ({marks}) ORDER BY d.position"))?;
+    let review = approval::review_id("t");
+    let state = approval::state(&review);
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {DIGEST_COLUMNS}, d.condition, {state}, d.task_id, {review}
+        FROM tracker_task_dependencies d JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
+        WHERE t.project_key=? AND d.task_id IN ({marks}) ORDER BY d.position"
+    ))?;
     let binds = std::iter::once(project).chain(ids.iter().map(String::as_str));
     let rows = statement.query_map(rusqlite::params_from_iter(binds), |r| {
-        Ok((r.get::<_, String>(5)?, digest(r)?))
+        Ok((
+            r.get::<_, String>(7)?,
+            forward_digest(r)?,
+            r.get::<_, Option<String>>(8)?,
+        ))
     })?;
     for row in rows {
-        let (id, digest) = row?;
+        let (id, mut digest, review_id) = row?;
         if let Some(summary) = summaries.get_mut(&id) {
+            responsible_actor(conn, project, &mut digest, review_id.as_deref())?;
             summary.waiting_on.push(digest);
         }
     }
@@ -200,7 +370,7 @@ impl ReadTransaction<'_> {
         let mut blocks: Vec<_> = statement
             .query_map(
                 params![id, after as i64, project, (take + 1) as i64],
-                digest,
+                |row| digest(row, DependencyCondition::Done, ApprovalState::NoReview),
             )?
             .collect::<Result<_, _>>()?;
         let next_cursor = if blocks.len() > take {

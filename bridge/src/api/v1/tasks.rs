@@ -65,7 +65,7 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         v1_method!(
             "tasks.waiting_on.add",
             tasks_waiting_on_add,
-            TasksWaitingOnParams,
+            TasksWaitingOnAddParams,
             TaskAnswer
         ),
         v1_method!(
@@ -593,7 +593,7 @@ pub struct TasksCreateParams {
     pub project_id: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub waiting_on: Option<Vec<String>>,
+    pub waiting_on: Option<Vec<crate::store::WaitingOnEdge>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
     /// The column it starts in; `backlog` when absent.
@@ -860,6 +860,14 @@ pub struct TasksCloseParams {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+pub struct TasksWaitingOnAddParams {
+    #[serde(deserialize_with = "crate::renamed_ids::current")]
+    pub task_id: String,
+    pub waiting_on: Vec<crate::store::WaitingOnEdge>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TasksWaitingOnParams {
     #[serde(deserialize_with = "crate::renamed_ids::current")]
     pub task_id: String,
@@ -1660,13 +1668,18 @@ pub(crate) fn refine(error: ApiError) -> ApiError {
     error
 }
 
+fn edge_ids(edges: &[crate::store::WaitingOnEdge]) -> Vec<String> {
+    edges.iter().map(|edge| edge.task_id().to_owned()).collect()
+}
+
 fn tasks_waiting_on_add(
     app: &mut AppState,
-    params: TasksWaitingOnParams,
+    params: TasksWaitingOnAddParams,
 ) -> Result<Answer<TaskAnswer>, ApiError> {
     let wire = params.wire();
     answer(app.tasks_waiting_on_edit(&wire, true)).map_err(|error| {
-        refine_waiting(app, error, Some(&params.task_id), None, &params.waiting_on)
+        let ids = edge_ids(&params.waiting_on);
+        refine_waiting(app, error, Some(&params.task_id), None, &ids)
     })
 }
 fn tasks_waiting_on_remove(
@@ -1793,6 +1806,10 @@ fn proposed_waiting_blocker(
         status: prerequisite.status,
         resolved: false,
         resolved_by: None,
+        condition: crate::store::DependencyCondition::Done,
+        approval_state: crate::store::ApprovalState::NoReview,
+        responsible_actor: None,
+        owner_candidates: Default::default(),
     })
 }
 
@@ -1853,7 +1870,7 @@ fn tasks_create(
             error,
             None,
             Some(&params.project_id),
-            params.waiting_on.as_deref().unwrap_or_default(),
+            &edge_ids(params.waiting_on.as_deref().unwrap_or_default()),
         )
     })
 }

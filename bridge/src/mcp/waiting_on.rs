@@ -3,12 +3,17 @@ use super::*;
 
 pub(super) fn extend_tools(tools: &mut Vec<Value>) {
     let ids = json!({"type":"array","maxItems":20,"items":{"type":"string","minLength":1},"description":"Same-project prerequisite task IDs. Done or closed resolves each edge; closed work requires assessment."});
+    let edges = json!({"type":"array","maxItems":20,"items":{"oneOf":[
+        {"type":"string","minLength":1},
+        {"type":"object","additionalProperties":false,"required":["task_id","condition"],
+         "properties":{"task_id":{"type":"string","minLength":1},"condition":{"enum":["done","review_approved"]}}}
+    ]}});
     for tool in tools.iter_mut() {
         match tool["name"].as_str() {
             Some("create_task" | "link_task") => {
-                tool["inputSchema"]["properties"]["waiting_on"] = ids.clone();
+                tool["inputSchema"]["properties"]["waiting_on"] = edges.clone();
                 let description = tool["description"].as_str().unwrap_or_default().to_string();
-                tool["description"] = json!(format!("{description} waiting_on is atomic with the other links or creation. A held assignment creates no agent or workspace until every prerequisite is Done or closed."));
+                tool["description"] = json!(format!("{description} waiting_on is atomic with the other links or creation. A held assignment creates no worker until every edge resolves. A string ID waits for Done. If you choose Done, own getting that prerequisite to Done. Use a review_approved edge when the current deciding approval is enough. Closure requires assessment."));
             }
             Some("assign_task") => {
                 tool["inputSchema"]["properties"]["retry_deferred_id"] = json!({"type":"string","description":"Retry the exact saved failed delivery, preserving target, note, requester and generation. Mutually exclusive with assignee and note."});
@@ -130,7 +135,9 @@ fn ids(params: Option<&Value>) -> Result<Vec<String>, String> {
 fn action(name: &str, params: Option<&Value>) -> Result<BridgeAction, String> {
     match name {
         "create_task" | "link_task" => {
-            let waiting_on = ids(params)?;
+            let waiting_on = crate::store::parse_edges(
+                &argument(params, "waiting_on").ok_or("waiting_on is required")?,
+            )?;
             let mut without = params.cloned().unwrap_or(Value::Null);
             without["arguments"]
                 .as_object_mut()

@@ -51,6 +51,7 @@ impl Store {
             intent.reservation = Value::Null;
             intent.admitted = None;
             write(tx, &intent)?;
+            crate::store::waiting_on::note_assignment_change(tx, &task.id, &task.updated_at)?;
             if intent.state == "waiting" {
                 let event = TaskEvent::new(&task.id, intent.actor.clone(), TaskEventKind::DispatchDeferred, json!({"delivery_id":intent.id,"generation":intent.generation,"target":intent.target}), &task.updated_at);
                 tracker::append_activity(tx, &[], &[event])?;

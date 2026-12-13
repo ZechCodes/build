@@ -403,6 +403,7 @@ fn write_header(tx: &Transaction, header: &ReviewHeader) -> Result<(), StoreErro
             serde_json::to_string(header).expect("review header serializes")
         ],
     )?;
+    super::waiting_on::note_review_change(tx, &header.task_id, &now_rfc3339())?;
     super::task_summaries::metadata_refresh(tx, &header.task_id)
 }
 

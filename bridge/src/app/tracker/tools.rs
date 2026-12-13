@@ -218,12 +218,12 @@ impl AppState {
                     if waiting_on.is_empty() {
                         return Err("waiting_on needs one to 20 ids".into());
                     }
-                    self.check_scoped_waiting_ids(&scope, waiting_on)?;
+                    self.check_scoped_waiting_ids(&scope, waiting_on.iter().map(String::as_str))?;
                     self.edit_task_waiting_on(
                         &scope.project_id,
                         &task,
+                        &[],
                         waiting_on,
-                        false,
                         &scope.actor,
                     )
                 }),
@@ -590,10 +590,13 @@ impl AppState {
         notify_user: &Option<bool>,
         mention_user: &Option<bool>,
         placement: &Placement,
-        waiting_on: &[String],
+        waiting_on: &[crate::store::WaitingOnEdge],
         secret: Option<&TaskSecretRequest>,
     ) -> Result<Value, String> {
-        self.check_scoped_waiting_ids(scope, waiting_on)?;
+        self.check_scoped_waiting_ids(
+            scope,
+            waiting_on.iter().map(crate::store::WaitingOnEdge::task_id),
+        )?;
         let placement = self.agent_placement(scope, placement);
         let project_path = self.tracker_project_path(&scope.project_id)?;
         let now = crate::store::now_rfc3339();
@@ -941,10 +944,13 @@ impl AppState {
         scope: &TaskScope,
         task_id: &str,
         mut params: Value,
-        waiting_on: &[String],
+        waiting_on: &[crate::store::WaitingOnEdge],
     ) -> Result<Value, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
-        self.check_scoped_waiting_ids(scope, waiting_on)?;
+        self.check_scoped_waiting_ids(
+            scope,
+            waiting_on.iter().map(crate::store::WaitingOnEdge::task_id),
+        )?;
         if !waiting_on.is_empty() {
             params["waiting_on"] = json!(waiting_on)
         }
@@ -959,10 +965,10 @@ impl AppState {
         }
     }
 
-    fn check_scoped_waiting_ids(
+    fn check_scoped_waiting_ids<'a>(
         &mut self,
         scope: &TaskScope,
-        ids: &[String],
+        ids: impl IntoIterator<Item = &'a str>,
     ) -> Result<(), String> {
         for id in ids {
             self.task_of_this_agents_project(scope, id)?;

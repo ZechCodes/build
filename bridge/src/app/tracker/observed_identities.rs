@@ -24,7 +24,7 @@ impl AppState {
         task
     }
 
-    fn overlay_observed_task_identity(&self, identity: &mut TaskAgentIdentity) {
+    pub(super) fn overlay_observed_task_identity(&self, identity: &mut TaskAgentIdentity) {
         if self
             .session_registry
             .agent_binding_retired(&identity.agent_id)
@@ -141,5 +141,43 @@ impl AppState {
         }
         self.observed_actor_workspace(owner, identity)
             .map(|workspace| format!("the {} agent", workspace.name))
+    }
+}
+
+impl AppState {
+    pub(super) fn project_observed_dependency_owners(
+        &self,
+        project: &str,
+        observation: &crate::store::TrackerTaskObservation,
+        row: &mut serde_json::Value,
+    ) {
+        if observation.dependencies.waiting_on.is_empty() {
+            return;
+        }
+        let pin = self
+            .project_snapshot_conversation_run(project)
+            .and_then(|owner| self.project_pin(&owner).map(str::to_owned));
+        let mut waiting_on = observation.dependencies.waiting_on.clone();
+        for edge in &mut waiting_on {
+            let agent = super::read_identities::dependency_owner(edge, pin.as_deref(), |agent| {
+                self.entity_of_agent(agent).is_some_and(|owner| {
+                    self.projects.project_id_of(&owner) == Some(project)
+                        && !self.session_registry.agent_binding_retired(agent)
+                })
+            });
+            let Some(agent) = agent else { continue };
+            if row["identities"].get(&agent).is_none() {
+                let mut identity = unknown_identity(&agent);
+                if let Some(owner) = self
+                    .entity_of_agent(&agent)
+                    .filter(|owner| self.projects.project_id_of(owner) == Some(project))
+                {
+                    identity.name = self.agent_name(&owner, &agent);
+                    self.overlay_observed_task_identity(&mut identity);
+                }
+                row["identities"][&agent] = serde_json::json!(identity);
+            }
+        }
+        row["dependencies"]["waiting_on"] = serde_json::json!(waiting_on);
     }
 }

@@ -14,7 +14,10 @@
         "state": "open",
         "status": "backlog",
         "resolved": false,
-        "resolved_by": null
+        "resolved_by": null,
+        "condition": "done",
+        "approval_state": "no_review",
+        "responsible_actor": null
       }
     ],
     "next_cursor": "opaque-project-bound-cursor"

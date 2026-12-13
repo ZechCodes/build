@@ -52,7 +52,7 @@ impl TaskReadContext {
         let task = self
             .identities
             .read_task_bounded(source, task, &page.timeline)?;
-        let mut row = bounded_task_row(source, &project, &task, &page)?;
+        let mut row = self.bounded_task_row(source, &project, &task, &page)?;
         let mut timeline = json!(page.timeline);
         if let Some(descriptors) = page.secrets {
             row["secrets"] = json!(descriptors.body);
@@ -100,45 +100,48 @@ fn page_selectors(params: &Value) -> Result<(Option<&str>, Option<&str>, usize),
     Ok((before, anchor, limit))
 }
 
-fn bounded_task_row(
-    source: &impl TaskReadSource,
-    project: &str,
-    task: &crate::tracker::Task,
-    page: &crate::store::sync::TaskTimelinePage,
-) -> Result<Value, String> {
-    let mut row = views::task_json(project, task);
-    let summary = source
-        .task_summary_by_number(&task.project_path, task.number)
-        .stored()?
-        .ok_or("invalid task summary: task projection is incomplete")?;
-    for key in [
-        "unread_count",
-        "unread_agent_comments",
-        "unread_mentions",
-        "unread_service_mentions",
-        "has_pending_asks",
-        "has_unread_transient_mentions",
-        "ask_resolution",
-        "session_started_ms",
-        "last_activity_ms",
-        "done_at",
-    ] {
-        if let Some(value) = summary.row.get(key) {
-            row[key] = value.clone();
+impl TaskReadContext {
+    fn bounded_task_row(
+        &self,
+        source: &impl TaskReadSource,
+        project: &str,
+        task: &crate::tracker::Task,
+        page: &crate::store::sync::TaskTimelinePage,
+    ) -> Result<Value, String> {
+        let mut row = views::task_json(project, task);
+        let summary = source
+            .task_summary_by_number(&task.project_path, task.number)
+            .stored()?
+            .ok_or("invalid task summary: task projection is incomplete")?;
+        for key in [
+            "unread_count",
+            "unread_agent_comments",
+            "unread_mentions",
+            "unread_service_mentions",
+            "has_pending_asks",
+            "has_unread_transient_mentions",
+            "ask_resolution",
+            "session_started_ms",
+            "last_activity_ms",
+            "done_at",
+        ] {
+            if let Some(value) = summary.row.get(key) {
+                row[key] = value.clone();
+            }
         }
+        row["last_reviewed_snapshot_id"] = json!(page.last_reviewed_snapshot_id);
+        self.extend_task_summary(source, task, &mut row, super::read::Parent::Include)?;
+        let (linked, truncated) = source
+            .load_linked_review_summaries(&task.project_path, &task.id)
+            .stored()?;
+        if !linked.is_empty() {
+            row["linked_reviews"] = json!(linked);
+        }
+        if truncated {
+            row["linked_reviews_truncated"] = json!(true);
+        }
+        Ok(row)
     }
-    row["last_reviewed_snapshot_id"] = json!(page.last_reviewed_snapshot_id);
-    super::read::extend_task_summary(source, task, &mut row, super::read::Parent::Include)?;
-    let (linked, truncated) = source
-        .load_linked_review_summaries(&task.project_path, &task.id)
-        .stored()?;
-    if !linked.is_empty() {
-        row["linked_reviews"] = json!(linked);
-    }
-    if truncated {
-        row["linked_reviews_truncated"] = json!(true);
-    }
-    Ok(row)
 }
 
 // Preserve the domain refusal through existing legacy String adapters. The

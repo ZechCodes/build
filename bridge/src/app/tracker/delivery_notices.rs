@@ -63,7 +63,11 @@ impl AppState {
         // A saved holder release is checked again on every attempt: one a
         // new wait overtook is dropped, and that wait's release wakes it.
         if let Some(release) = message["holder_release"].as_str() {
-            if self.current_holder_release(project, task, release)?.as_deref() != Some(agent) {
+            if self
+                .current_holder_release(project, task, release)?
+                .as_deref()
+                != Some(agent)
+            {
                 return Ok(());
             }
         }
@@ -179,7 +183,11 @@ impl AppState {
         if event.kind != TaskEventKind::Unblocked {
             return Ok(ReleaseAudience::Tracker);
         }
-        if self.current_holder_release(project, task, &event.id)?.as_deref() == Some(agent) {
+        if self
+            .current_holder_release(project, task, &event.id)?
+            .as_deref()
+            == Some(agent)
+        {
             return Ok(ReleaseAudience::Holder);
         }
         if self.unassigned_task_needs_coordinator(task)?
@@ -387,7 +395,10 @@ impl AppState {
             .unwrap()
             .delivery_notices_ready_excluding_projects(100, &[])
             .unwrap();
-        for notice in notices.into_iter().filter(|notice| notice.admitted.is_none()) {
+        for notice in notices
+            .into_iter()
+            .filter(|notice| notice.admitted.is_none())
+        {
             let (project, task) = self.tracker_task(&notice.task_id).unwrap();
             let frozen = self
                 .freeze_task_delivery_notice(&project, &task, &notice)

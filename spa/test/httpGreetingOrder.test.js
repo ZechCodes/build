@@ -63,8 +63,9 @@ describe("HTTP greeting subscribes before refresh", () => {
     expect(call.mock.calls).not.toContainEqual(["changes.unsubscribe", { subscription_id: "s-thread" }]);
   });
 
-  it("retains a busy HTTP subscription and catches up after a later push triggers retry", async () => {
+  it("retains a busy HTTP subscription and catches up on its own timer, not on pushes", async () => {
     vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     const ready = vi.fn();
     const catchUp = vi.fn();
     let blocked = true;
@@ -85,23 +86,26 @@ describe("HTTP greeting subscribes before refresh", () => {
       dispatchChangeEvent({ type: "changes", subscription_id: "inbox", items: [{ entity_id: "thread", state: {} }] }, "device");
       await subscriptionsSettled();
     };
+    // Pushes never add an ask: the episode's timer alone owns the next one.
     for (let i = 0; i < 4; i += 1) await push();
     expect(attempts()).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(500);
     expect(attempts()).toHaveLength(2);
     for (let i = 0; i < 4; i += 1) await push();
     expect(attempts()).toHaveLength(2);
-    expect(connectionDiagnosticHistory().filter(({ event, subscription }) => event === "subscription" && subscription === "s-thread")).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(attempts()).toHaveLength(2);
-    blocked = false;
-    await push();
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(attempts()).toHaveLength(3);
+    expect(connectionDiagnosticHistory().filter(({ event, subscription }) => event === "subscription" && subscription === "s-thread")).toHaveLength(1);
+    blocked = false;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(attempts()).toHaveLength(4);
     expect(catchUp).toHaveBeenCalledOnce();
+    vi.restoreAllMocks();
   });
 
-  it("retries after a slot is released and gives an otherwise quiet refusal only one delayed retry", async () => {
+  it("retries after a slot is released and keeps an otherwise quiet refusal on a bounded timer", async () => {
     vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     const held = new Set();
     const freed = vi.fn();
     const waiting = watchChanges({ id: "waiting", deviceId: "device", scope: "all", kinds: ["state"], refresh() {} });
@@ -115,20 +119,23 @@ describe("HTTP greeting subscribes before refresh", () => {
     await greetBridge(call, { deviceId: "device", beforeRefresh() {} });
     const attempts = () => call.mock.calls.filter(([method, p]) => method === "changes.subscribe" && p.subscription_id === "contender");
     expect(attempts()).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(5_000);
-    const beforeRelease = attempts().length;
-    expect(beforeRelease).toBeGreaterThan(1);
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(attempts()).toHaveLength(beforeRelease);
+    // 500 ms, 1 s, 2 s, 4 s, then the ten-second ceiling.
+    await vi.advanceTimersByTimeAsync(7_500);
+    expect(attempts()).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(attempts()).toHaveLength(7);
     dispatchChangeEvent({ type: "changes", subscription_id: "waiting", items: [{ entity_id: "thread", state: {} }] }, "device");
     await subscriptionsSettled();
-    expect(attempts()).toHaveLength(beforeRelease + 1);
+    expect(attempts()).toHaveLength(7);
     // This release should retry immediately even though the last refusal is fresh.
     waiting.dispose();
     await subscriptionsSettled();
     expect(held).toEqual(new Set(["contender"]));
-    expect(attempts()).toHaveLength(beforeRelease + 2);
+    expect(attempts()).toHaveLength(8);
     expect(freed).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(attempts()).toHaveLength(8);
+    vi.restoreAllMocks();
   });
 
   it("ends a refusal episode when the mounted view goes back to the already held thread", async () => {

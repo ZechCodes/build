@@ -395,7 +395,8 @@ const sourceFingerprintParts = {
   // #1224: sub-task support record and top-level board; no new resources.
   // #1372: HTTPS timeouts reschedule the existing subscription diff for the
   // current opening. Subscribe/unsubscribe dispatch and push producers stay fixed.
-  "core/changeEvents.js": ["b16b3caa", "f06c5de8", "8a5bd732", "b068aa82", "cf00c94f", "7f83680a", "0ffa758b", "a4f1abba"],
+  // #1550 Retry timers reschedule the existing changes.subscribe and changes.unsubscribe calls.
+  "core/changeEvents.js": ["1446cded", "41302d4c", "b1c13094", "03a9dc22", "cc2c506e", "002b092d", "f0ad05ae", "569615bd"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["efa3d8fd", "2f936aea", "3c017fef", "5e7e463e", "5b6485cf", "abc5c809", "6e9a2636", "42ac75ec"],
@@ -430,11 +431,13 @@ const sourceFingerprintParts = {
   "core/githubRepos.js": ["4526fb16", "bfe42e0f", "57b963ea", "fe623873", "0fe9ccce", "521ecc83", "b9117e59", "af64462f"],
   "core/gitPane.js": ["3b9c66d1", "186e1669", "3ecc46b0", "0afe28d8", "10e87dd3", "55dfbb00", "44fa79f8", "88d71409"],
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
-  "core/httpBrowserEndpoint.js": ["6dbf2513", "c953c2cb", "1a3ccc74", "f16392a9", "245612eb", "df2e86a2", "f0d5b2de", "2962b792"],
+  // #1550 Renewal retries PATCH on the same session before its existing grant expires.
+  "core/httpBrowserEndpoint.js": ["d81dce96", "00741928", "90ab0049", "5e22803d", "f523aff7", "ed84fb4d", "c767ff20", "8145014d"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
-  "core/httpSession.js": ["a9c67d79", "477ef7bd", "17cb1149", "3f489ca9", "b1bd744c", "fb2f7887", "d934b928", "548360b1"],
+  // #1550 Only session.hello retries through wireCall on the same opening and route.
+  "core/httpSession.js": ["04f5443c", "368460d6", "dbdade72", "70345bba", "6fce388e", "484443b7", "baf8305a", "e674df73"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   "core/inboxCaptures.js": ["48a7f5fb", "b2132a83", "5901fb31", "4fb0c5ae", "97005297", "2d0b9db6", "be2c3e6d", "1271b663"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.

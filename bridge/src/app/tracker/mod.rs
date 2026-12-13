@@ -27,6 +27,7 @@ mod comment_addressee;
 mod comments;
 mod completion_authority;
 mod create;
+mod custody;
 pub(in crate::app) use completion_authority::{
     PendingTaskCompletionAuthority, TaskCompletionAuthority,
 };

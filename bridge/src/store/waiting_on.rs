@@ -29,6 +29,14 @@ pub(super) fn ensure_reconciliation_columns(conn: &Connection) -> Result<(), Sto
     Ok(())
 }
 
+/// Resolve only this card's bounded forward edges in the caller's snapshot.
+pub(super) fn forward_dependencies(
+    conn: &Connection,
+    task_id: &str,
+) -> Result<Vec<DependencyDigest>, StoreError> {
+    reads::forward(conn, task_id)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DependencyDigest {
     pub task_id: String,

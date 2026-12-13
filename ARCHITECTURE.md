@@ -1588,6 +1588,31 @@ and its controls are
   including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
 
+### Task custody
+
+The daemon starts the custody service alongside its other background services.
+A saved restart roster holds custody until the resume path has admitted its turns.
+A committed task publication wakes the service. A periodic pass also observes agent
+lifecycle changes and retries after a restart. The service reads indexed
+pages of active task facts on a read-only connection, checks the current
+project roster and runtime, and revalidates the facts in the transaction
+that saves each conversation notice and its private receipt. The receipt
+check reads the maintained required-child counts and seeks eligible linked
+reviews through a partial index on task summaries.
+
+Unassigned or unavailable work can notify a project agent immediately,
+including when it waits on a prerequisite or user decision. Active assignment
+provisioning suppresses nudges. Assigned work gives the holder five quiet
+minutes and respects observed work, dependencies, required children, user
+asks and current reviews. A linked review with requested changes carries the
+author's reminder. For approval, the merge owner is the current assignment
+actor of the review's current parent task, or of the review if it is standalone.
+A workspace agent can own the merge. Other notices go to a project-level
+agent. The filing project agent and pinned coordinator are fallbacks. User-held
+work is exempt. Receipts persist the current assignment or approval and repeat
+after 15, 30 and then 60 minutes while the same situation continues. Notices
+carry Build authorship and live in the recipient's conversation.
+
 ### Stores and persistence
 
 - **SQLite**: `bridge/src/store.rs` opens `build.db` in WAL mode in the tasks dir

@@ -4,6 +4,7 @@
 
 mod policy;
 mod report;
+pub(super) use report::idle_duration;
 
 use crate::app::{off_the_workers, AppState, DeliveryRunner};
 use crate::store::{Store, TaskStallFact};

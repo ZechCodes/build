@@ -1601,7 +1601,7 @@ The daemon starts the custody service alongside its other background services.
 A saved restart roster holds custody until the resume path has admitted its turns.
 A committed task publication wakes the service. A periodic pass also observes agent
 lifecycle changes and retries after a restart. The service reads indexed
-pages of active task facts on a read-only connection, checks the current
+pages of active task facts, plus parked prerequisites, on a read-only connection, checks the current
 project roster and runtime, and revalidates the facts in the transaction
 that saves each conversation notice and its private receipt. The receipt
 check reads the maintained required-child counts and seeks eligible linked
@@ -1619,6 +1619,17 @@ agent. The filing project agent and pinned coordinator are fallbacks. User-held
 work is exempt. Receipts persist the current assignment or approval and repeat
 after 15, 30 and then 60 minutes while the same situation continues. Notices
 carry Build authorship and live in the recipient's conversation.
+
+A prerequisite parked in Backlog (Later included) or Ready with no assignee
+gets the same notice as soon as held work (assigned, In progress or In review)
+waits on it, so a filed blocker cannot park silently; the action asks for an
+assignee or for the wait to be removed. The idle notice for an agent-held task
+quotes the holder's latest comment on the task, capped at 600 characters, as
+its stated reason. Agent templates tell an agent to record each blocker on its
+task first: a `waiting_on` link for other work (after moving its own task to
+Ready; the store refuses the link on an active task and its refusal names that
+move), a `mention_user` ask for the user's decision, or a comment before
+`Blocked` for a problem only the coordinator can fix.
 
 ### Stores and persistence
 

@@ -795,3 +795,49 @@ fn waiting_review_finished_unresolved_task_refuses_user_assignment() {
         );
     }
 }
+
+#[test]
+fn review1573_already_dispatched_holder_wakes() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "already dispatched"));
+    let blocker = id(&filed(&mut app, &project, "existing prerequisite"));
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    let started = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(started["task"]["status"], "in_progress", "{started:?}");
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[blocker]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":blocker,"status":"done"}),
+    );
+    pump(&mut app);
+    let released = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(
+        released["task"]["dependencies"]["blocked"], false,
+        "{released:?}"
+    );
+    let messages = task_messages(&mut app, &owner, &holder, &dependent);
+    assert!(
+        messages.len() > before,
+        "before={before} after={} {released:?}",
+        messages.len()
+    );
+}

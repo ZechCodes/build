@@ -189,6 +189,15 @@ pub enum StoreError {
     WaitingOnInvalid(String),
     #[error("conflict: unresolved waiting-on dependencies")]
     WaitingOnConflict,
+    /// A new unfinished wait on active work: the holder's way forward is
+    /// to put its task back in Ready first (#1571). Keeps the conflict
+    /// prefix clients classify on.
+    #[error(
+        "conflict: unresolved waiting-on dependencies: a task In progress or In review cannot \
+         start waiting on unfinished work. Call move_task with status \"ready\", then call \
+         link_task again"
+    )]
+    WaitingOnActiveTask,
     #[error("store io error: {0}")]
     Io(#[from] std::io::Error),
     /// A record file exists but cannot be parsed. Boot fails fast on this — a

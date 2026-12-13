@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS task_custody_receipts (
 );
 CREATE INDEX IF NOT EXISTS task_custody_active ON tracker_tasks(project_key,id)
 WHERE state='open' AND status IN ('in_progress','in_review');
+CREATE INDEX IF NOT EXISTS task_custody_parked ON tracker_tasks(project_key,id)
+WHERE state='open' AND status IN ('backlog','ready')
+AND CASE WHEN json_valid(record) THEN json_extract(record,'$.assignee') END IS NULL;
 CREATE INDEX IF NOT EXISTS task_custody_transitions ON tracker_events(task_id,at DESC,id DESC)
 WHERE CASE WHEN json_valid(record) THEN json_extract(record,'$.kind') IN
     ('moved','assigned','unassigned','dispatched','closed','reopened','placed','unblocked') END;
@@ -32,6 +35,19 @@ macro_rules! linked_review_wait {
            AND (json_extract(record,'$.review_summary.status') IN ('open','approved')
                 OR (json_extract(record,'$.review_summary.status')='changes_requested'
                     AND json_extract(record,'$.assignee.kind') IS NOT 'user'))"#
+    };
+}
+
+// An open dependent that somebody holds waits on prerequisite `t`. Shared by
+// the page read and the locked recheck so both see the same fact.
+macro_rules! held_dependent {
+    () => {
+        r#"EXISTS(SELECT 1 FROM tracker_task_dependencies d INDEXED BY tracker_dependencies_reverse
+           JOIN tracker_tasks w ON w.id=d.task_id
+           WHERE d.waiting_on_task_id=t.id AND w.state='open' AND w.status<>'done'
+           AND (w.status IN ('in_progress','in_review')
+                OR CASE WHEN json_valid(w.record) THEN json_extract(w.record,'$.assignee') END
+                   IS NOT NULL))"#
     };
 }
 
@@ -63,6 +79,12 @@ pub(crate) struct CustodyTask {
     pub required_children: bool,
     pub waiting_on_review: bool,
     pub blocked: bool,
+    /// Backlog or Ready, and a held task (assigned, or In progress or In
+    /// review) waits on it. Unheld, nothing would ever move it (#1571).
+    pub holds_up_work: bool,
+    /// The assigned agent's latest comment on this task: its own account of
+    /// where the work stands, carried into the idle notice (#1571).
+    pub holder_note: Option<String>,
     pub review: Option<CustodyReview>,
 }
 
@@ -99,6 +121,18 @@ pub(crate) struct CustodyDelivery<'a> {
     pub receipt: CustodyReceipt,
 }
 
+// Active work, plus parked prerequisites that held work waits on.
+const PAGE_IDS: &str = concat!(
+    "SELECT id FROM tracker_tasks INDEXED BY task_custody_active WHERE project_key=?1 AND id>?2
+     AND state='open' AND status IN ('in_progress','in_review')
+     UNION ALL
+     SELECT t.id FROM tracker_tasks t INDEXED BY task_custody_parked WHERE t.project_key=?1
+     AND t.id>?2 AND t.state='open' AND t.status IN ('backlog','ready')
+     AND CASE WHEN json_valid(t.record) THEN json_extract(t.record,'$.assignee') END IS NULL AND ",
+    held_dependent!(),
+    " ORDER BY id LIMIT ?3"
+);
+
 impl Store {
     pub(crate) fn custody_wakeup(&self) -> std::sync::Arc<tokio::sync::Notify> {
         self.writer.custody_wakeup.clone()
@@ -115,10 +149,7 @@ impl Store {
             .ok_or(StoreError::TaskStallReadBusy)?;
         reader.read(|tx| {
             let conn = tx.connection();
-            let mut page = conn.prepare_cached(
-                "SELECT id FROM tracker_tasks WHERE project_key=?1 AND id>?2
-                 AND state='open' AND status IN ('in_progress','in_review') ORDER BY id LIMIT ?3",
-            )?;
+            let mut page = conn.prepare_cached(PAGE_IDS)?;
             let ids = page
                 .query_map(params![project, after, PAGE as i64], |row| {
                     row.get::<_, String>(0)
@@ -269,6 +300,13 @@ fn card(
         .map(|status| review(row, status))
         .transpose()?;
     let blocked = state == "open" && status != "done" && waiting_for(conn, id, None)?;
+    let holds_up_work = state == "open"
+        && matches!(status.as_str(), "backlog" | "ready")
+        && holds_up_work(conn, id)?;
+    let holder_note = match &assignee {
+        Some(Assignee::Agent { agent_id }) => latest_comment_by(conn, id, agent_id)?,
+        _ => None,
+    };
     Ok(Some(CustodyTask {
         id: row.get(0)?,
         number: row.get(1)?,
@@ -288,6 +326,8 @@ fn card(
         required_children: row.get(20)?,
         waiting_on_review: row.get(21)?,
         blocked,
+        holds_up_work,
+        holder_note,
         review,
     }))
 }
@@ -352,6 +392,38 @@ fn downstream(
         }
     }
     Ok((waiting, more))
+}
+
+fn holds_up_work(conn: &Connection, id: &str) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached(concat!(
+            "SELECT EXISTS(SELECT 1 FROM tracker_tasks t WHERE t.id=?1 AND ",
+            held_dependent!(),
+            ")"
+        ))?
+        .query_row([id], |row| row.get(0))?)
+}
+
+const HOLDER_NOTE_LIMIT: i64 = 600;
+
+fn latest_comment_by(
+    conn: &Connection,
+    task_id: &str,
+    agent_id: &str,
+) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT substr(json_extract(record,'$.body'),1,?3) FROM tracker_comments
+             INDEXED BY tracker_comments_by_task
+             WHERE task_id=?1 AND CASE WHEN json_valid(record) THEN
+                 json_extract(record,'$.author.agent_id')=?2 END
+             ORDER BY created_at DESC,id DESC LIMIT 1",
+        )?
+        .query_row(params![task_id, agent_id, HOLDER_NOTE_LIMIT], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .optional()?
+        .flatten())
 }
 
 fn waiting_for(

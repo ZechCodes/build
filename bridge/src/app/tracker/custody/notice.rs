@@ -3,7 +3,7 @@ use crate::agent_message::MessageKind;
 use crate::app::AppState;
 use crate::store::task_custody::{CustodyDelivery, CustodyFacts};
 use crate::templates::{fill, MESSAGE_CUSTODY};
-use crate::tracker::COLUMNS;
+use crate::tracker::{Assignee, COLUMNS};
 
 impl AppState {
     pub(super) fn deliver_custody(
@@ -62,16 +62,25 @@ pub(super) fn body(facts: &CustodyFacts, watch: &Watch<'_>, now: i64) -> String 
             ("elapsed", &elapsed),
             ("reason", watch.reason),
             ("dependents", &downstream(facts)),
-            (
-                "action",
-                if watch.merge {
-                    "Check the current review and move the merge forward."
-                } else {
-                    "Check the task and arrange its next step."
-                },
-            ),
+            ("note", &holder_note(watch)),
+            ("action", watch.action),
         ],
     )
+}
+
+/// Only an idle holder's own words: a merge or an unassigned task has no
+/// holder whose comment explains it.
+fn holder_note(watch: &Watch<'_>) -> String {
+    match (
+        &watch.work.holder_note,
+        watch.merge,
+        watch.work.assignee.as_ref(),
+    ) {
+        (Some(note), false, Some(Assignee::Agent { .. })) => {
+            format!("Assignee's latest comment on the task: {}\n\n", note.trim())
+        }
+        _ => String::new(),
+    }
 }
 
 fn downstream(facts: &CustodyFacts) -> String {

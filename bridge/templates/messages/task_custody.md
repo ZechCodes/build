@@ -4,4 +4,4 @@ Build task custody
 
 {work}Assignee: {assignee}. Still for {elapsed}. Downstream tasks waiting: {dependents}.
 
-{action} This notice is from Build.
+{note}{action} This notice is from Build.

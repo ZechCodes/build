@@ -12,6 +12,7 @@ pub(super) struct Watch<'a> {
     pub since: i64,
     pub assignee: String,
     pub reason: &'static str,
+    pub action: &'static str,
     episode: String,
 }
 
@@ -56,7 +57,13 @@ impl AppState {
         now: i64,
     ) -> Option<Watch<'a>> {
         let task = &facts.task;
-        if !matches!(task.status.as_str(), "in_progress" | "in_review") || user_held(task) {
+        if user_held(task) {
+            return None;
+        }
+        if matches!(task.status.as_str(), "backlog" | "ready") {
+            return parked_prerequisite_watch(task);
+        }
+        if !matches!(task.status.as_str(), "in_progress" | "in_review") {
             return None;
         }
         if let Some(review) = &task.review {
@@ -85,6 +92,7 @@ impl AppState {
                 .custody_assignee(project, work)
                 .map_or_else(|| "unassigned".into(), |id| format!("@agent:{id}")),
             reason: "approved, yours to merge",
+            action: "Check the current review and move the merge forward.",
             episode: json!([
                 "merge",
                 snapshot,
@@ -132,6 +140,7 @@ impl AppState {
             merge: false,
             since,
             reason,
+            action: ARRANGE,
             assignee: assignee.map_or_else(|| "unassigned".into(), |id| format!("@agent:{id}")),
             episode: json!([
                 task.status,
@@ -228,6 +237,36 @@ impl AppState {
         (workspace_allowed || self.is_project_snapshot_conversation_owner(&owner))
             .then(|| (owner, agent.into()))
     }
+}
+
+const ARRANGE: &str = "Check the task and arrange its next step.";
+
+/// A prerequisite outside the active columns that held work waits on, with
+/// nobody assigned or being assigned: the waiting task recorded its blocker,
+/// and only a project agent can move it (#1571).
+fn parked_prerequisite_watch(task: &CustodyTask) -> Option<Watch<'_>> {
+    let handed = matches!(
+        task.assignment_state.as_deref(),
+        Some("queued" | "provisioning")
+    );
+    if !task.holds_up_work || task.assignee.is_some() || handed {
+        return None;
+    }
+    Some(Watch {
+        work: task,
+        merge: false,
+        since: task.entered_ms,
+        assignee: "unassigned".into(),
+        reason: "a prerequisite nobody holds",
+        action: "Assign it, or remove the wait if the downstream work no longer needs it.",
+        episode: json!([
+            "parked",
+            task.status,
+            task.transition,
+            task.assignment_generation
+        ])
+        .to_string(),
+    })
 }
 
 fn user_held(task: &CustodyTask) -> bool {

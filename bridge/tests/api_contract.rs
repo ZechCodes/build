@@ -2083,7 +2083,10 @@ fn waiting_on_contract_pins_delivery_states_and_resolution_provenance() {
         })
         .filter_map(|edge| edge["resolved_by"].as_str())
         .collect();
-    assert_eq!(reasons, BTreeSet::from(["close", "done"]));
+    assert_eq!(
+        reasons,
+        BTreeSet::from(["close", "done", "review_approved"])
+    );
 }
 
 #[test]
@@ -2953,14 +2956,31 @@ fn failed_message_dismissal_has_a_feature_capability_and_immediate_write() {
     let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
     assert_eq!(greeting["failed_message_dismissal"]["since"], "3.52.0");
     let capabilities = capabilities(false);
-    let previous = previous_release_manifest();
-    let previous_capabilities = previous["capabilities"].as_array().unwrap();
+    let before_dismissal = read_json(&fixtures_root().join("history/verbs-3.51.json"));
+    assert_eq!(before_dismissal["api_version"], "3.51.0");
+    let before_capabilities = string_set(&before_dismissal, "capabilities");
     for name in ["threads.dismissFailed", "thread.dismiss_failed"] {
         assert!(capabilities.contains(&name));
-        assert!(!previous_capabilities.contains(&Value::from(name)));
+        assert!(!before_capabilities.contains(name));
     }
     assert!(!greeting["result"]["ack_confirm_methods"]
         .as_array()
         .unwrap()
         .contains(&Value::from("thread.dismiss_failed")));
+}
+
+#[test]
+fn review_approval_waits_are_the_3_53_capability_addition() {
+    assert_eq!(API_VERSION, "3.53.0");
+    let previous = previous_release_manifest();
+    assert_eq!(previous["api_version"], "3.52.0");
+    let previous_capabilities = string_set(&previous, "capabilities");
+    for name in ["threads.dismissFailed", "thread.dismiss_failed"] {
+        assert!(previous_capabilities.contains(name));
+    }
+    let added: Vec<_> = capabilities(false)
+        .into_iter()
+        .filter(|name| !previous_capabilities.contains(*name))
+        .collect();
+    assert_eq!(added, ["tasks.waitingOnReviewApproval"]);
 }

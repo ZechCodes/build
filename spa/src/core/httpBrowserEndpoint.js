@@ -7,6 +7,10 @@ const LIFECYCLE_BYTES = 64 * 1024;
 const RESPONSE_BYTES = 8 * 1024 * 1024;
 const REQUEST_BYTES = 1024 * 1024;
 const OPEN_TIMEOUT_MS = 5000;
+const RENEWAL_ATTEMPT_MS = 5000;
+const RENEWAL_RETRY_MS = 1000;
+const RENEWAL_MIN_ATTEMPT_MS = 1000;
+const RENEWAL_JITTER = 0.2;
 const segment = (value) => encodeURIComponent(value);
 const sameOpening = (held, current) => held?.session_id === current?.session_id && held?.opening_generation === current?.opening_generation;
 const withBody = (encoded) => encoded === undefined ? {} : { body: encoded };
@@ -67,11 +71,11 @@ export function createBrowserHttpEndpoint({
     // Stop local delivery now and give the bridge's DELETEs a bounded head
     // start so the replacement can use the slot the old stream held.
     void close().then(() => {
-      if (isCurrent()) onLost(httpFailure("stream_reset"));
+      if (isCurrent()) onLost(atStage(httpFailure("stream_reset"), "stream"));
     });
   };
   const endOpening = () => {
-    lose();
+    lose(atStage(httpFailure("scope_ended"), "grant"));
     throw httpFailure("scope_ended");
   };
 
@@ -112,8 +116,24 @@ export function createBrowserHttpEndpoint({
     if (wait <= 0) endOpening();
     hardDeadline = monotonic() + wait;
     clearTimeout(hardTimer); clearTimeout(refreshTimer);
-    hardTimer = setTimeout(() => lose(), wait);
-    refreshTimer = setTimeout(() => { void refresh().catch(lose); }, Math.min(20000, wait * 2 / 3));
+    hardTimer = setTimeout(() => lose(atStage(httpFailure("scope_ended"), "deadline")), wait);
+    refreshTimer = setTimeout(() => { void renewBeforeDeadline().catch((error) => lose(atStage(error, "renewal"))); }, Math.min(20000, wait * 2 / 3));
+  };
+  const remaining = () => hardDeadline - monotonic();
+  const pause = (delay) => new Promise((resolve) => { refreshTimer = setTimeout(resolve, delay); });
+  // One renewal at a time. A transient failure retries with jittered backoff
+  // while the opening's existing deadline still leaves room for an attempt,
+  // the last one clamped to fit; the deadline timer then ends the opening.
+  // Anything else ends it now.
+  const renewBeforeDeadline = async () => {
+    for (let failures = 0; ; failures += 1) {
+      try { return await refresh(); } catch (error) {
+        if (!transientRenewalFailure(error)) throw error;
+        const room = remaining() - RENEWAL_MIN_ATTEMPT_MS;
+        if (room <= 0) return;
+        await pause(Math.min(renewalRetryDelay(failures), room));
+      }
+    }
   };
   const refresh = async () => {
     check();
@@ -124,7 +144,8 @@ export function createBrowserHttpEndpoint({
     }
     check();
     const started = monotonic();
-    const renewed = await json(`/v1/sessions/${segment(opening.session_id)}`, "PATCH", undefined, { timeoutMs: 5000 });
+    const timeoutMs = Math.max(1, Math.min(RENEWAL_ATTEMPT_MS, remaining()));
+    const renewed = await json(`/v1/sessions/${segment(opening.session_id)}`, "PATCH", undefined, { timeoutMs });
     assertLifecycle(renewed);
     if (renewed.session_id !== opening.session_id || renewed.opening_generation !== opening.opening_generation) throw httpFailure("protocol");
     armGrant(renewed, started);
@@ -166,7 +187,7 @@ export function createBrowserHttpEndpoint({
       }, watch.activity, signal);
       throw httpFailure("stream_reset");
     };
-    void read().catch((error) => { rejectReady(error); if (active()) lose(httpFailure("stream_reset")); });
+    void read().catch((error) => { rejectReady(error); if (active()) lose(atStage(httpFailure("stream_reset"), "stream")); });
     try {
       await httpRequest(() => ready, { signal, timeoutMs: OPEN_TIMEOUT_MS, isCurrent: active });
       watch.watchWake();
@@ -226,6 +247,17 @@ export function createBrowserHttpEndpoint({
     subscribe, openTerminal, close,
   };
 }
+
+const transientRenewalCodes = new Set(["timeout", "network", "busy", "overloaded", "unavailable"]);
+const transientRenewalFailure = (error) => error?.retryable === true || transientRenewalCodes.has(error?.code);
+
+function renewalRetryDelay(failures) {
+  const spread = 1 + RENEWAL_JITTER * (Math.random() * 2 - 1);
+  return Math.round(RENEWAL_RETRY_MS * 2 ** failures * spread);
+}
+
+/** Which step ended an opening, for the connection diagnostics. */
+const atStage = (error, stage) => Object.assign(error ?? httpFailure("scope_ended"), { stage: error?.stage ?? stage });
 
 function assertLifecycle(value) {
   if (typeof value?.error !== "string") return;

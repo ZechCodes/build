@@ -7,6 +7,7 @@ import { greetLiveBridge } from "../src/connection.js";
 import * as bridgeUpdates from "../src/core/bridgeUpdates.js";
 import { resetChangeEvents, subscriptionsSettled, watchChanges } from "../src/core/changeEvents.js";
 import { createDeviceConnectionAttempts } from "../src/core/deviceConnectionAttempts.js";
+import { clearConnectionDiagnosticHistory, connectionDiagnosticHistory } from "../src/core/connectionDiagnostics.js";
 import { contextFor, onDeviceStateChanged, resetDeviceContexts } from "../src/core/deviceContexts.js";
 import * as connections from "../src/core/httpConnections.js";
 import { openHttpDeviceConnection } from "../src/core/httpDeviceConnection.js";
@@ -45,12 +46,12 @@ function serveOpening(overrides = {}) {
   return endpoint;
 }
 
-function attemptConnection(greet = vi.fn()) {
+function attemptConnection(greet = vi.fn(), onLost = vi.fn()) {
   const owner = createDeviceConnectionAttempts().forDevice(deviceId);
   const selection = connections.deviceTransportFor(deviceId);
   let openingResult;
   const result = owner.connect((attempt) => {
-    openingResult = openHttpDeviceConnection(deviceId, attempt, { selection, greet, onAdopt: vi.fn() });
+    openingResult = openHttpDeviceConnection(deviceId, attempt, { selection, greet, onLost, onAdopt: vi.fn() });
     return openingResult;
   });
   return { selection, greet, openingResult, result, cancel: () => owner.cancel() };
@@ -81,6 +82,7 @@ it("keeps the authenticated opening through two subscription timeouts and catche
   // A live greeting starts a detached update-status refresh whose cache reread can outlive jsdom.
   vi.spyOn(bridgeUpdates, "refreshBridgeUpdateStatus").mockResolvedValue(null);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
   const hello = manifest.operations.find(({ method }) => method === "session.hello");
   const subscribe = manifest.operations.find(({ method }) => method === "changes.subscribe");
   const operations = [hello, subscribe];
@@ -125,7 +127,8 @@ it("keeps the authenticated opening through two subscription timeouts and catche
   expect(requests).toHaveLength(2);
   await vi.advanceTimersByTimeAsync(12_000);
   await subscriptionsSettled();
-  await vi.advanceTimersByTimeAsync(1_999);
+  // The second wait doubles to one second (jitter pinned to its midpoint).
+  await vi.advanceTimersByTimeAsync(999);
   expect(requests).toHaveLength(2);
   expect(catchUp).not.toHaveBeenCalled();
 
@@ -136,6 +139,23 @@ it("keeps the authenticated opening through two subscription timeouts and catche
   expect(catchUp).toHaveBeenCalledOnce();
   expect(endpoint.open).toHaveBeenCalledOnce();
   expect(endpoint.close).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["renewal", "unavailable"],
+  ["deadline", "scope_ended"],
+  ["stream", "stream_reset"],
+])("records which stage ended an established opening: %s", async (stage, code) => {
+  clearConnectionDiagnosticHistory();
+  let loseOpening;
+  serveOpening({ onLost: (listener) => { loseOpening = listener; } });
+  const onLost = vi.fn();
+  await attemptConnection(vi.fn(), onLost).result;
+  loseOpening(Object.assign(new Error("lost"), { code, stage }));
+  expect(onLost).toHaveBeenCalledOnce();
+  expect(connectionDiagnosticHistory()).toContainEqual(expect.objectContaining({
+    connection: `${deviceId}:${opening.session_id}`, event: "http-lost", stage, code,
+  }));
 });
 
 it("publishes WSS from the committed cache at the first observation of an adopted opening", async () => {

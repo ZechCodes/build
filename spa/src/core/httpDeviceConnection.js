@@ -4,6 +4,7 @@ import {
 import { httpEndpointFor, httpResourceRoutes, rememberHttpTerminalMode } from "./httpConnections.js";
 import { openHttpSession } from "./httpSession.js";
 import { dispatchChangeEvent } from "./changeEvents.js";
+import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 
 // Shares the existing device attempt and lifetime owners. An HTTP stream is
 // independent of terminal RTC; its failure replaces only this exact app bundle.
@@ -22,7 +23,11 @@ export async function openHttpDeviceConnection(deviceId, attempt, { greet, onLos
   if (!attempt.own(endpoint, (held) => held.close())) throw new Error("HTTP attempt superseded");
   const session = await openHttpSession({ endpoint, routes: httpResourceRoutes(), isCurrent: current, wssOnly: selection.wssOnly,
     onPush: (frame) => { if (current()) dispatchChangeEvent(frame, deviceId); },
-    onLost: (error) => { if (lifetime?.current()) onLost(lifetime, error); },
+    onLost: (error) => {
+      if (!lifetime?.current()) return;
+      recordHttpLoss(deviceId, session, error);
+      onLost(lifetime, error);
+    },
   });
   if (!attempt.own(session, closeQuietly)) throw new Error("HTTP attempt superseded");
   await rememberHttpTerminalMode(deviceId, session.terminalTransport, current, selection);
@@ -41,4 +46,12 @@ export async function openHttpDeviceConnection(deviceId, attempt, { greet, onLos
     blockDeviceConnection(deviceId, lifetime, error.blockedReason || "http-failed");
     throw error;
   }
+}
+
+// Names the stage that ended an established opening (renewal, deadline, stream,
+// protocol, epoch) so a report can tell a lost grant from a dropped stream.
+function recordHttpLoss(deviceId, session, error) {
+  recordConnectionDiagnostic(`${deviceId}:${session?.sessionId || "session"}`, "http-lost", {
+    stage: error?.stage ?? "unknown", code: error?.code ?? "unknown",
+  });
 }

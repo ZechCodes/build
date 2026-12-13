@@ -4,11 +4,19 @@ import { fieldTraits } from "./fieldTraits.js";
 import { esc } from "./text.js";
 import { hashFromRoute } from "./router.js";
 import { edgeResolutionLabel } from "./taskWaitingOnModel.js";
+import { columnName } from "./trackerModel.js";
 
-export function dependencyRowHtml(edge, place, removable = false) {
+function prerequisiteFactsHtml(edge, columns) {
+  const column = columnName(columns, edge.status) || "Column unavailable";
+  return `<span class="task-dependency-resolution">${esc(column)} · Wait for Done</span>
+    <span class="task-dependency-resolution">${edge.resolved ? "Approval unavailable" : "Approval unavailable · Next actor unavailable"}</span>`;
+}
+
+export function dependencyRowHtml(edge, place, { removable = false, prerequisite = false } = {}) {
   const href = hashFromRoute({ name: "trackerTask", ...place, taskId: edge.task_id });
   const remove = removable ? `<button class="btn" type="button" data-waiting-remove="${esc(edge.task_id)}" aria-label="Remove Waiting on #${esc(edge.number)}">Remove</button>` : "";
-  return `<li class="task-dependency"><div><a href="${esc(href)}">#${esc(edge.number)} ${esc(edge.title)}</a><span class="task-dependency-resolution" data-resolved-by="${esc(edge.resolved_by || "")}">${esc(edgeResolutionLabel(edge))}</span></div>${remove}</li>`;
+  const facts = prerequisite ? prerequisiteFactsHtml(edge, place.columns) : "";
+  return `<li class="task-dependency"><div><a href="${esc(href)}">#${esc(edge.number)} ${esc(edge.title)}</a>${facts}<span class="task-dependency-resolution" data-resolved-by="${esc(edge.resolved_by || "")}">${esc(edgeResolutionLabel(edge))}</span></div>${remove}</li>`;
 }
 
 export const blockerOptionsHtml = (choices) => '<option value="">Choose a task</option>' + choices.map((task) =>

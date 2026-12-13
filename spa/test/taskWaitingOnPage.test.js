@@ -23,6 +23,33 @@ beforeEach(() => {
 });
 
 describe("kept Waiting on editor", () => {
+  it("paints legacy facts at first update before capability reads settle and keeps them after a downgrade", async () => {
+    host = document.createElement("div");
+    document.body.replaceChildren(host);
+    const call = vi.fn();
+    view = mountTaskWaitingOn(host, { deviceId: "d", projectId: "p", taskId: "task", call });
+    const current = fixture({ dependencies: { waiting_on: [{ ...edge("b"), status: "review" }] } });
+    view.update(current, { columns: [{ id: "review", name: "Peer review" }] });
+    const row = find("[data-waiting-list] li");
+    expect(host.hidden).toBe(false);
+    expect(row.textContent).toContain("Peer review");
+    expect(row.textContent).toContain("Wait for Done");
+    expect(row.textContent).toContain("Next actor unavailable");
+    expect(find("[data-waiting-picker]").hidden).toBe(true);
+    expect(row.querySelector("[data-waiting-remove]")).toBeNull();
+
+    await flush();
+    expect(find("[data-waiting-picker]").hidden).toBe(false);
+    shared.supported = false;
+    await shared.subscribers.find((item) => item.address.kind === "support").handler();
+    expect(host.hidden).toBe(false);
+    expect(find("[data-waiting-list] li")).toBe(row);
+    expect(find("[data-waiting-picker]").hidden).toBe(true);
+    expect(row.querySelector("[data-waiting-remove]")).toBeNull();
+    expect(call).not.toHaveBeenCalled();
+    view.dispose();
+  });
+
   it("renders cached links and keeps picker nodes and text across task repaints and refusals", async () => {
     await mount();
     const input = find("[data-waiting-search]");
@@ -95,7 +122,7 @@ describe("kept Waiting on editor", () => {
     view.dispose();
   });
   it("draws no new controls for a cached unsupported bridge", async () => {
-    shared.supported = false; await mount();
+    shared.supported = false; await mount(fixture({ dependencies: undefined }));
     expect(host.hidden).toBe(true); expect(shared.add).not.toHaveBeenCalled(); view.dispose();
   });
 });

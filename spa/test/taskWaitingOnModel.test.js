@@ -23,7 +23,7 @@ describe("task-page dependency choices and consequences", () => {
     expect(waitingOnNotice(task({ deferred_assignment: { state: "waiting" } }))).toContain("Done or closed");
   });
   it("renders escaped task links and distinguishes closed resolution from Done", () => {
-    const html = [edge("b", true), { ...edge("c", true), resolved_by: "done" }].map((item) => dependencyRowHtml(item, { deviceId: "d", projectId: "p" }, true)).join("");
+    const html = [edge("b", true), { ...edge("c", true), resolved_by: "done" }].map((item) => dependencyRowHtml(item, { deviceId: "d", projectId: "p" }, { removable: true })).join("");
     expect(html).toContain("Closed · resolved");
     expect(html).toContain("Done · resolved");
     expect(html).toContain("&lt;img");

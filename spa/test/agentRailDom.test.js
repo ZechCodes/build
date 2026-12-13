@@ -2949,7 +2949,7 @@ describe("the bubble strip", () => {
     await flush();
     railHost().querySelector("#railinput").value = "start here";
     railHost().querySelector("#railsend").click();
-    await waitForCall("thread.post");
+    await called(refreshFeed);
     expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "codex" });
     expect(callsTo("agent.add")[0].params).not.toHaveProperty("made_by_agent");
     expect(callsTo("thread.post")[0].params).toMatchObject({ entity_id: "run-3", agent_id: "ag-2", body: "start here" });
@@ -6120,7 +6120,7 @@ describe("creating an agent, before the daemon has answered for it", () => {
     expect(timeline().textContent).toContain("start here");
 
     releasePost();
-    await waitForCall("agent.start");
+    await called(refreshFeed);
     expect(timeline().textContent).toContain("start here");
   });
 
@@ -6383,10 +6383,11 @@ describe("sending to an agent that is already there", () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
 
     release();
-    await waitForCall("thread.post", 2);
+    // The deleted send also settles after its turn on the send queue.
+    await called(refreshFeed, () => refreshFeed.mock.calls.length >= 3);
+    await waitForRailPaint(() => expect(rows()).toHaveLength(0));
     expect(callsTo("thread.post").map(({ params }) => params.body))
       .toEqual(["first on the wire", "edited on the wire"]);
-    await vi.waitFor(() => expect(rows()).toHaveLength(0));
   });
 
   it.each([
@@ -6481,12 +6482,11 @@ describe("sending to an agent that is already there", () => {
     });
 
     pressSend("look at the login flow");
-    await waitForCall("thread.post");
+    await called(notifyError);
 
     expect(callsTo("thread.post")).toHaveLength(1);
-    await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
+    await waitForRailPaint(() => expect(copiesOf("look at the login flow")).toBe(1));
     expect(composer().value).toBe("");
-    await called(notifyError);
     expect(notifyError).toHaveBeenCalledTimes(1);
   });
 
@@ -6532,7 +6532,8 @@ describe("sending to an agent that is already there", () => {
       throw timedOut;
     });
 
-    await press("look at the login flow");
+    pressSend("look at the login flow");
+    await called(refreshFeed);
 
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
     expect(composer().value).toBe("");
@@ -6557,7 +6558,7 @@ describe("sending to an agent that is already there", () => {
     });
 
     pressSend("look at the login flow");
-    await waitForCall("thread.post");
+    await called(refreshFeed);
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
 
     const operationId = callsTo("thread.post")[0].params.operation_id;

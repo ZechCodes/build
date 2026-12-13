@@ -57,20 +57,23 @@ const refusedHtml = message => `
 export function openRotateDialog({ rpc, hook, host = document.body, onClosed = () => {} }) {
   let credential = null;
   let sending = false;
+  let closed = false;
   let mode = "immediate";
   const { body, close } = openModal({
     dialogHtml: modalDialogHtml("", { className: "webhook-rotate", labelledBy: "webhook-rotate-title" }),
     host, trap: true, canDismiss: () => !sending && closing(),
     onClose: () => { forget(); onClosed(); },
   });
-  // The modal runs onClose after its hide animation; the credential goes the
-  // moment closing starts (Done, Escape or the scrim), not when it ends.
+  // The modal runs onClose after its hide animation, and the body stays
+  // attached until then. Closing starts here (Done, Escape, the scrim or
+  // dispose): the credential goes now and a reply landing later is ignored.
   function closing() {
+    closed = true;
     forget();
     return true;
   }
   const closeNow = () => closing() && close();
-  const show = html => { body.innerHTML = html; };
+  const show = html => { if (!closed) body.innerHTML = html; };
   function forget() {
     credential = null;
     const field = body.querySelector("#webhook-rotate-value");
@@ -78,6 +81,7 @@ export function openRotateDialog({ rpc, hook, host = document.body, onClosed = (
     body.replaceChildren();
   }
   function reveal(result) {
+    if (closed) return;
     if (result?.credential_state !== "shown" || typeof result.credential !== "string") return show(lostHtml());
     credential = result.credential;
     show(shownHtml(result));
@@ -92,9 +96,9 @@ export function openRotateDialog({ rpc, hook, host = document.body, onClosed = (
     show(sendingHtml());
     try {
       const result = await rpc("webhooks.rotate", { hook_id: hook.hook_id, mode, operation_id: crypto.randomUUID() });
-      if (body.isConnected) reveal(result);
+      reveal(result);
     } catch (error) {
-      if (body.isConnected) show(REFUSALS.has(error?.code) ? refusedHtml(error.message) : lostHtml());
+      show(REFUSALS.has(error?.code) ? refusedHtml(error.message) : lostHtml());
     } finally {
       sending = false;
     }

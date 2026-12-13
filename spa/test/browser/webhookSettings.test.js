@@ -24,9 +24,10 @@ async function openPanel(page, basePath, { projectId = PROJECT, support = true, 
     cache: "src/core/webhookCache.js",
     events: "src/core/webhookEvents.js",
   }, basePath);
-  await page.evaluate(async ({ projectId, support, inventory }) => {
+  await page.evaluate(async ({ projectId, support, inventory, rotated }) => {
     const { panel, cache } = window.__layoutModules;
     window.__calls = [];
+    window.__rotated = rotated;
     const context = {
       deviceId: "laptop",
       active: () => true,
@@ -38,7 +39,7 @@ async function openPanel(page, basePath, { projectId = PROJECT, support = true, 
       context, projectId: scope, overlay: document.querySelector("#overlay"),
     });
     window.__panel = window.__mount();
-  }, { projectId, support, inventory });
+  }, { projectId, support, inventory, rotated });
 }
 
 const callCount = page => page.evaluate(() => window.__calls.length);
@@ -290,6 +291,30 @@ it("shows a rotated credential once and keeps it out of storage, the page and th
     expect(logged.join("\n")).not.toContain(CREDENTIAL);
     await waitForCall(page, 3);
     expect((await callAt(page, 2)).method).toBe("webhooks.list");
+  });
+}, 30_000);
+
+it("ignores a rotation reply that arrives after the panel was disposed", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await openPanel(page, basePath, { inventory: inventoryPage(listed) });
+    await waitForCall(page, 1);
+    await hookRow(page).getByRole("button", { name: "Rotate credential…" }).click();
+    const dialog = page.locator(".webhook-rotate");
+    await dialog.getByRole("button", { name: "Rotate" }).click();
+    await waitForCall(page, 2);
+    expect((await callAt(page, 1)).method).toBe("webhooks.rotate");
+    // The reply lands while the closing modal is still attached and animating.
+    const held = await page.evaluate(async credential => {
+      window.__panel.dispose();
+      const attached = document.querySelector(".webhook-rotate")?.isConnected === true;
+      window.__calls[1].resolve({ ...window.__rotated, credential });
+      await Promise.resolve(); await Promise.resolve(); await new Promise(requestAnimationFrame);
+      return { attached, painted: document.body.innerHTML.includes(credential)
+        || [...document.querySelectorAll("input")].some(input => input.value === credential) };
+    }, CREDENTIAL);
+    expect(held).toEqual({ attached: true, painted: false });
+    await dialog.waitFor({ state: "detached" });
+    expect(await browserSinkContains(page, CREDENTIAL)).toBe(false);
   });
 }, 30_000);
 

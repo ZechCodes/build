@@ -23,7 +23,7 @@ WHERE CASE WHEN json_valid(record) THEN json_extract(record,'$.kind') IN
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CustodyTask {
     pub id: String,
-    pub number: u64,
+    pub number: i64,
     pub title: String,
     pub status: String,
     pub assignee: Option<Assignee>,
@@ -67,7 +67,8 @@ pub(crate) struct CustodyFacts {
     pub task: CustodyTask,
     pub parent: Option<CustodyTask>,
     pub receipt: Option<CustodyReceipt>,
-    pub dependents: Vec<(u64, String)>,
+    pub dependents: Vec<(i64, String)>,
+    pub more_dependents: bool,
 }
 
 pub(crate) struct CustodyDelivery<'a> {
@@ -96,11 +97,13 @@ impl Store {
                  AND state='open' AND status IN ('in_progress','in_review') ORDER BY id LIMIT ?3",
             )?;
             let ids = page
-                .query_map(params![project, after, PAGE], |row| row.get::<_, String>(0))?
+                .query_map(params![project, after, PAGE as i64], |row| {
+                    row.get::<_, String>(0)
+                })?
                 .collect::<Result<Vec<_>, _>>()?;
             ids.into_iter()
                 .map(|id| {
-                    facts(conn, project, &id)?
+                    facts(conn, project, &id, true)?
                         .ok_or_else(|| rusqlite::Error::QueryReturnedNoRows.into())
                 })
                 .collect()
@@ -112,8 +115,12 @@ impl CustodyDelivery<'_> {
     /// The conversation and receipt share a transaction. If a writer changed
     /// the assignment, approval or waits during observation, neither lands.
     pub(super) fn persist(&self, tx: &Transaction<'_>) -> Result<(), StoreError> {
-        let current = facts(tx, &self.facts.project, &self.facts.task.id)?;
-        if current.as_ref() != Some(self.facts) {
+        let current = facts(tx, &self.facts.project, &self.facts.task.id, false)?;
+        if !current.as_ref().is_some_and(|current| {
+            current.task == self.facts.task
+                && current.parent == self.facts.parent
+                && current.receipt == self.facts.receipt
+        }) {
             return Err(StoreError::CustodyChanged);
         }
         tx.prepare_cached(
@@ -130,7 +137,12 @@ impl CustodyDelivery<'_> {
     }
 }
 
-fn facts(conn: &Connection, project: &str, id: &str) -> Result<Option<CustodyFacts>, StoreError> {
+fn facts(
+    conn: &Connection,
+    project: &str,
+    id: &str,
+    include_dependents: bool,
+) -> Result<Option<CustodyFacts>, StoreError> {
     let read = ReadTransaction::new(conn);
     let Some(task) = card(&read, project, id)? else {
         return Ok(None);
@@ -154,19 +166,18 @@ fn facts(conn: &Connection, project: &str, id: &str) -> Result<Option<CustodyFac
             })
         })
         .optional()?;
-    let mut dependents = downstream(conn, project, id)?;
-    if let Some(work) = &parent {
-        dependents.extend(downstream(conn, project, &work.id)?);
-    }
-    dependents.sort_unstable_by_key(|(number, _)| *number);
-    dependents.dedup_by_key(|(number, _)| *number);
-    dependents.truncate(DOWNSTREAM_LIMIT + 1);
+    let (dependents, more_dependents) = if include_dependents {
+        pending_dependents(&read, project, id, parent.as_ref())?
+    } else {
+        (Vec::new(), false)
+    };
     Ok(Some(CustodyFacts {
         project: project.into(),
         task,
         parent,
         receipt,
         dependents,
+        more_dependents,
     }))
 }
 
@@ -270,21 +281,64 @@ fn review(row: &Row<'_>, status: String) -> rusqlite::Result<CustodyReview> {
     })
 }
 
-pub(crate) const DOWNSTREAM_LIMIT: usize = 5;
+const DOWNSTREAM_LIMIT: usize = 5;
 
-fn downstream(
-    conn: &Connection,
+fn pending_dependents(
+    read: &ReadTransaction<'_>,
     project: &str,
     id: &str,
-) -> Result<Vec<(u64, String)>, StoreError> {
-    let mut query = conn.prepare_cached(
-        "SELECT t.number,substr(json_extract(t.record,'$.title'),1,256)
+    parent: Option<&CustodyTask>,
+) -> Result<PendingDependents, StoreError> {
+    let (mut waiting, mut more) = downstream(read, project, id)?;
+    if let Some(work) = parent {
+        let (work_waiting, work_more) = downstream(read, project, &work.id)?;
+        waiting.extend(work_waiting);
+        more |= work_more;
+    }
+    waiting.sort_unstable_by_key(|(number, _)| *number);
+    waiting.dedup_by_key(|(number, _)| *number);
+    more |= waiting.len() > DOWNSTREAM_LIMIT;
+    waiting.truncate(DOWNSTREAM_LIMIT);
+    Ok((waiting, more))
+}
+
+type PendingDependents = (Vec<(i64, String)>, bool);
+
+fn downstream(
+    read: &ReadTransaction<'_>,
+    project: &str,
+    prerequisite: &str,
+) -> Result<PendingDependents, StoreError> {
+    let mut query = read.connection().prepare_cached(
+        "SELECT t.id,t.number,substr(json_extract(t.record,'$.title'),1,256)
          FROM tracker_task_dependencies d JOIN tracker_tasks t ON t.id=d.task_id
          WHERE d.waiting_on_task_id=?1 AND t.project_key=?2 AND t.state='open' AND t.status<>'done'
          ORDER BY d.task_number LIMIT ?3",
     )?;
-    let rows = query.query_map(params![id, project, DOWNSTREAM_LIMIT + 1], |row| {
-        Ok((row.get(0)?, row.get(1)?))
-    })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut candidates = query
+        .query_map(params![prerequisite, project, PAGE as i64 + 1], |row| {
+            Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let more = candidates.len() > PAGE;
+    candidates.truncate(PAGE);
+    let ids = candidates
+        .iter()
+        .map(|(id, _, _)| id.clone())
+        .collect::<Vec<_>>();
+    // Read the canonical forward resolution for each reverse candidate.
+    // An open dependent might already have had its condition satisfied.
+    let summaries = read.waiting_on_summaries(project, &ids)?;
+    let waiting = candidates
+        .into_iter()
+        .filter_map(|(id, number, title)| {
+            summaries
+                .get(&id)?
+                .waiting_on
+                .iter()
+                .any(|edge| edge.task_id == prerequisite && !edge.resolved)
+                .then_some((number, title))
+        })
+        .collect();
+    Ok((waiting, more))
 }

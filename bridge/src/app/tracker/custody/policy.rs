@@ -100,13 +100,10 @@ impl AppState {
     }
 
     fn idle_watch<'a>(&self, project: &str, task: &'a CustodyTask, now: i64) -> Option<Watch<'a>> {
-        if task.blocked
-            || task.pending_ask
-            || matches!(
-                task.assignment_state.as_deref(),
-                Some("waiting" | "queued" | "provisioning")
-            )
-        {
+        if matches!(
+            task.assignment_state.as_deref(),
+            Some("queued" | "provisioning")
+        ) {
             return None;
         }
         let assignee = self.custody_assignee(project, task);
@@ -130,7 +127,6 @@ impl AppState {
                 task.review
                     .as_ref()
                     .and_then(|review| review.snapshot.as_deref()),
-                since,
                 reason
             ])
             .to_string(),
@@ -150,7 +146,7 @@ impl AppState {
         let Ok(owner) = self.live_task_delivery_agent(project, agent) else {
             return Some((task.entered_ms, "assigned agent unavailable"));
         };
-        if task.required_children || task.waiting_on_review {
+        if task.blocked || task.pending_ask || task.required_children || task.waiting_on_review {
             return None;
         }
         let evidence = self.custody_agent_activity(&owner, agent)?;
@@ -175,7 +171,8 @@ impl AppState {
     fn custody_pin(&self, project: &str) -> Option<(String, String)> {
         let owner = self.project_snapshot_conversation_run(project)?;
         let agent = self.project_pin(&owner)?.to_owned();
-        Some((owner, agent))
+        let live_owner = self.live_task_delivery_agent(project, &agent).ok()?;
+        (live_owner == owner).then_some((owner, agent))
     }
 
     pub(super) fn custody_recipient(
@@ -208,7 +205,7 @@ impl AppState {
         workspace_allowed: bool,
     ) -> Option<(String, String)> {
         let owner = self.live_task_delivery_agent(project, agent).ok()?;
-        (workspace_allowed || self.is_project_conversation_owner(&owner))
+        (workspace_allowed || self.is_project_snapshot_conversation_owner(&owner))
             .then(|| (owner, agent.into()))
     }
 }

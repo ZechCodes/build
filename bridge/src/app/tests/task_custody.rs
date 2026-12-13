@@ -87,14 +87,13 @@ fn unassigned_custody_is_immediate_repeats_and_cancels() {
 }
 
 #[test]
-fn custody_waits_for_live_work_and_never_chases_user_or_blocked_tasks() {
+fn custody_waits_for_live_work_and_never_chases_user_held_tasks() {
     use crate::tracker::Assignee;
 
     let temp = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(temp.path());
     let (owner, coordinator) = project_agent(&mut app, &project);
     let store = app.store.clone().unwrap();
-    let prerequisite = task(&app, &project, "Prerequisite");
     let now = crate::session_summary::message_millis(AT).unwrap();
 
     let mut held = task(&app, &project, "Agent held");
@@ -105,22 +104,35 @@ fn custody_waits_for_live_work_and_never_chases_user_or_blocked_tasks() {
     let mut user = task(&app, &project, "User held");
     user.assignee = Some(Assignee::User);
     store.save_tracker_task_activity(&user, &[], &[]).unwrap();
-    let blocker = task(&app, &project, "Blocked card");
-    store
-        .edit_waiting_on(
-            &blocker.project_path,
-            &blocker.id,
-            std::slice::from_ref(&prerequisite.id),
+    let provisioning = task(&app, &project, "Provisioning");
+    let intent = store
+        .accept_delivery_intent(
+            &provisioning,
             &[],
-            &Actor::User,
-            AT,
+            crate::store::DeliveryIntent {
+                id: String::new(),
+                task_id: provisioning.id.clone(),
+                project_path: provisioning.project_path.clone(),
+                generation: 0,
+                actor: Actor::User,
+                sender: None,
+                note: None,
+                target: serde_json::json!({"kind":"new_workspace"}),
+                operation_id: String::new(),
+                state: String::new(),
+                reservation: serde_json::Value::Null,
+                admitted: None,
+                error: None,
+            },
         )
         .unwrap();
-
+    let claimed = store
+        .claim_delivery_intent(&intent.id, intent.generation)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.state, "provisioning");
     app.scan_task_custody_at(now + 4 * MINUTE);
-    let notice = notices(&app, &owner, &coordinator);
-    assert_eq!(notice.len(), 1, "{notice:?}");
-    assert!(notice[0].contains("#3 Blocked card"), "{notice:?}");
+    assert!(notices(&app, &owner, &coordinator).is_empty());
     let queue = app.delivery_queue.checkpoint();
     let addressed = app.current_service_agent(&owner, &coordinator).unwrap();
     app.delivery_queue.enqueue(super::PendingAgentTurn {
@@ -138,15 +150,95 @@ fn custody_waits_for_live_work_and_never_chases_user_or_blocked_tasks() {
         survives_refusal: false,
     });
     app.scan_task_custody_at(now + 5 * MINUTE);
-    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    assert!(notices(&app, &owner, &coordinator).is_empty());
     app.delivery_queue.refuse_since(queue);
 
     app.scan_task_custody_at(now + 5 * MINUTE);
     let notice = notices(&app, &owner, &coordinator);
-    assert_eq!(notice.len(), 2, "{notice:?}");
-    assert!(notice[1].contains("#2 Agent held"), "{notice:?}");
-    assert!(notice[1].contains("5m"), "{notice:?}");
+    assert_eq!(notice.len(), 1, "{notice:?}");
+    assert!(notice[0].contains("#1 Agent held"), "{notice:?}");
+    assert!(notice[0].contains("5m"), "{notice:?}");
     assert!(store.load_tracker_timeline(&held.id).unwrap().is_empty());
+
+    // A recipient's next turn can also carry real activity. That activity
+    // changes when the holder last worked but must not re-arm the backoff.
+    app.runs
+        .get_mut(&owner)
+        .unwrap()
+        .agents
+        .by_id_mut(&coordinator)
+        .unwrap()
+        .last_turn_activity_ms = Some(now + 6 * MINUTE);
+    app.scan_task_custody_at(now + 12 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    app.scan_task_custody_at(now + 20 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 2);
+}
+
+#[test]
+fn unassigned_custody_still_nudges_while_an_assigned_holder_can_wait() {
+    use crate::mcp::BridgeAction;
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let mut prerequisite = task(&app, &project, "Earlier prerequisite");
+    prerequisite.status = "done".into();
+    store
+        .save_tracker_task_activity(&prerequisite, &[], &[])
+        .unwrap();
+    let unassigned = task(&app, &project, "No holder");
+    let mut assigned = task(&app, &project, "Legitimately waiting");
+    assigned.assignee = Some(Assignee::Agent {
+        agent_id: coordinator.clone(),
+    });
+    store
+        .save_tracker_task_activity(&assigned, &[], &[])
+        .unwrap();
+    for work in [&unassigned, &assigned] {
+        store
+            .edit_waiting_on(
+                &work.project_path,
+                &work.id,
+                std::slice::from_ref(&prerequisite.id),
+                &[],
+                &Actor::User,
+                AT,
+            )
+            .unwrap();
+    }
+    prerequisite.status = "backlog".into();
+    store
+        .save_tracker_task_activity(&prerequisite, &[], &[])
+        .unwrap();
+    app.on_agent_mcp_action(
+        &owner,
+        &coordinator,
+        BridgeAction::TrackerCommentTask {
+            task_id: unassigned.id.clone(),
+            body: "What should this do?".into(),
+            refs: Vec::new(),
+            track: None,
+            attachments: Vec::new(),
+            notify_user: None,
+            mention_user: Some(true),
+        },
+    )
+    .unwrap();
+    let history = store.load_tracker_timeline(&unassigned.id).unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("#2 No holder"), "{messages:?}");
+    app.scan_task_custody_at(now + 6 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    assert_eq!(
+        store.load_tracker_timeline(&unassigned.id).unwrap(),
+        history
+    );
 }
 
 #[test]

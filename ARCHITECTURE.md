@@ -1593,10 +1593,11 @@ pages of active task facts on a read-only connection, checks the current
 project roster and runtime, and revalidates the facts in the transaction
 that saves each conversation notice and its private receipt.
 
-Unassigned or unavailable work can notify a project agent immediately.
-Assigned work gives the holder five quiet minutes and respects observed
-work, provisioning, dependencies, required children, user asks and current
-reviews. An approved review uses the underlying work's current assignment
+Unassigned or unavailable work can notify a project agent immediately,
+including when it waits on a prerequisite or user decision. Active assignment
+provisioning suppresses nudges. Assigned work gives the holder five quiet
+minutes and respects observed work, dependencies, required children, user
+asks and current reviews. An approved review uses the underlying work's current assignment
 actor as merge owner. For a standalone review, use its own assignment actor.
 A workspace agent can own the merge. Other notices go to a project-level
 agent. The filing project agent and pinned coordinator are fallbacks. User-held

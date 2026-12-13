@@ -1,7 +1,7 @@
 use super::policy::Watch;
 use crate::agent_message::MessageKind;
 use crate::app::AppState;
-use crate::store::task_custody::{CustodyDelivery, CustodyFacts, DOWNSTREAM_LIMIT};
+use crate::store::task_custody::{CustodyDelivery, CustodyFacts};
 use crate::templates::{fill, MESSAGE_CUSTODY};
 use crate::tracker::COLUMNS;
 
@@ -75,17 +75,16 @@ pub(super) fn body(facts: &CustodyFacts, watch: &Watch<'_>, now: i64) -> String 
 }
 
 fn downstream(facts: &CustodyFacts) -> String {
-    if facts.dependents.is_empty() {
+    if facts.dependents.is_empty() && !facts.more_dependents {
         return "none".into();
     }
     let mut names = facts
         .dependents
         .iter()
-        .take(DOWNSTREAM_LIMIT)
         .map(|(number, title)| format!("#{number} {title}"))
         .collect::<Vec<_>>();
-    if facts.dependents.len() > DOWNSTREAM_LIMIT {
-        names.push("more on the task".into());
+    if facts.more_dependents {
+        names.push("see the task for additional dependencies".into());
     }
     names.join(", ")
 }

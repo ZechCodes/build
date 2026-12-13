@@ -270,7 +270,7 @@ fn a_post_to_a_closed_run_is_refused_at_once_and_the_live_target_still_delivers(
         let store = state.require_store().unwrap().clone();
         accept_webhook(&store, "old", &closed, &closed_agent, 1_000);
         accept_webhook(&store, "new", &live, &live_agent, 2_000);
-        state.runs.get_mut(&closed).unwrap().run.state = closed_state.clone();
+        state.runs.get_mut(&closed).unwrap().run.state = closed_state;
 
         let inbox = WebhookInbox::new(&store);
         let first = inbox

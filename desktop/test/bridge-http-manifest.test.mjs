@@ -15,7 +15,7 @@ import { networkOptions } from "../src/bridge-http-network.mjs";
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 const expectedHash =
-  "0d72cae22cb33572b6b540a12a3029138d96897159d0fb628a781ca9027a4f2f";
+  "26e594a2574b58c4fcceaaba04cf66ec01effe03f9959221ed86a56f0c87ad82";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -31,12 +31,12 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 1464,
-    sourceCommit: "16b3a2ed5fc5d2a3445dcf58824e3156cfb417a2",
-    sha256: "4e2c70f9f4bf92d65ea0b531f9d779deef391d9db09d17c4e3308066a7e28a0d",
+    sourceTask: 1480,
+    sourceCommit: "5e4f1010ce6859abb0a6089e1066439d9790d582",
+    sha256: "0d72cae22cb33572b6b540a12a3029138d96897159d0fb628a781ca9027a4f2f",
   });
-  assert.equal(provenance.sourceTask, 1480);
-  assert.equal(provenance.sourceCommit, "5e4f1010ce6859abb0a6089e1066439d9790d582");
+  assert.equal(provenance.sourceTask, 1535);
+  assert.equal(provenance.sourceCommit, "ae311b0cf6b648b8aa0f144db3382587e6a57be1");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });

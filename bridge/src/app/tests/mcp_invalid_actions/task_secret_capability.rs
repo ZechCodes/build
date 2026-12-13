@@ -312,6 +312,15 @@ fn assert_tool_refused(reply: &Value) {
     );
 }
 
+fn assert_approval_call_refused(reply: &Value) {
+    assert_eq!(reply["id"], 4);
+    assert_eq!(reply["result"]["isError"], true);
+    assert_eq!(
+        reply["result"]["content"][0]["text"],
+        "Update the Build daemon to use conditional prerequisites."
+    );
+}
+
 fn assert_tool_topic(reply: &Value, expected: &str) {
     assert_eq!(reply["result"]["isError"], false, "{reply}");
     let result: Value =
@@ -368,6 +377,30 @@ async fn task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
         assert_tool_topic(&replies[2], LEGACY_TOPIC);
         assert_eq!(topic(&state, &agent).as_deref(), Some(LEGACY_TOPIC));
     }
+}
+
+#[tokio::test]
+async fn approval_waits_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
+    let (dir, state, agent) = fixture(Surface::Coding);
+    let [secret_tools, approval_tools] = inventory_probes(&agent);
+    let replies = run_against_daemon(
+        dir.path(),
+        &state,
+        &agent,
+        [
+            secret_tools,
+            approval_tools,
+            (discover(&agent, TASK_APPROVAL_EDGES), false),
+            (invocation(&agent, CALL_ORDINARY), false),
+        ],
+        &[LIST_TOOLS, CALL_APPROVAL_EDGE, CALL_ORDINARY],
+    )
+    .await;
+    assert_eq!(replies.len(), 3);
+    assert_capable_inventory(&replies[0], &agent);
+    assert_approval_call_refused(&replies[1]);
+    assert_tool_topic(&replies[2], LEGACY_TOPIC);
+    assert_eq!(topic(&state, &agent).as_deref(), Some(LEGACY_TOPIC));
 }
 
 #[tokio::test]
@@ -477,12 +510,7 @@ async fn task_secret_mcp_stdio_legacy_and_failed_discovery_preserve_ordinary_cal
         assert_eq!(replies.len(), 4);
         assert_inventory(&replies[0], agent);
         assert_tool_refused(&replies[1]);
-        assert_eq!(replies[2]["id"], 4);
-        assert_eq!(replies[2]["result"]["isError"], true);
-        assert_eq!(
-            replies[2]["result"]["content"][0]["text"],
-            "Update the Build daemon to use conditional prerequisites."
-        );
+        assert_approval_call_refused(&replies[2]);
         assert_tool_topic(&replies[3], LEGACY_TOPIC);
     }
 }

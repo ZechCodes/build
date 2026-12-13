@@ -6036,6 +6036,7 @@ describe("a workspace's conversation", () => {
     const retryReply = Promise.withResolvers();
     const refusalReported = Promise.withResolvers();
     const recoveredPosts = [Promise.withResolvers(), Promise.withResolvers()];
+    const creationSettled = Promise.withResolvers();
     const answer = bridge.call;
     const typeDraft = (body) => {
       const input = railHost().querySelector("#railinput");
@@ -6062,6 +6063,12 @@ describe("a workspace's conversation", () => {
         if (callsTo(method).length === 1) throw new Error("first refusal");
         retryStarted.resolve();
         return retryReply.promise;
+      }
+      if (method === "agent.start" && !callsTo(method).length) {
+        refreshFeed.mockImplementationOnce(async () => {
+          creationSettled.resolve();
+          return [];
+        });
       }
       const reply = await answer(method, params);
       if (method === "thread.post") recoveredPosts[callsTo(method).length - 1]?.resolve(params);
@@ -6107,6 +6114,7 @@ describe("a workspace's conversation", () => {
         body, attachments: [{ path: `uploads/${filename}`, name: filename }],
       });
       if (queued) {
+        await creationSettled.promise;
         retryRecovery("draft to retry");
         expect(await recoveredPosts[1].promise).toMatchObject({
           agent_id: "ag-2", body: "draft to retry", attachments: [{ path: "uploads/retry.txt", name: "retry.txt" }],
@@ -6117,6 +6125,82 @@ describe("a workspace's conversation", () => {
     } finally {
       notifyError.mockReset();
       heldRefresh.resolve([]);
+    }
+  });
+
+  it("keeps recovery pending when a separate queued send repaints the rail", async () => {
+    const initialAdd = Promise.withResolvers();
+    const initialReply = Promise.withResolvers();
+    const refusal = Promise.withResolvers();
+    const recoveryAdd = Promise.withResolvers();
+    const recoveryReply = Promise.withResolvers();
+    const recoveryPost = Promise.withResolvers();
+    const postReply = Promise.withResolvers();
+    const queuedPost = Promise.withResolvers();
+    const answer = bridge.call;
+    const created = { agent: agent({ id: "ag-2", state: "idle" }) };
+    const type = (body) => {
+      const input = railHost().querySelector("#railinput");
+      input.value = body;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const send = () => railHost().querySelector("#railsend").click();
+    const retry = () => railHost().querySelector('[data-recovery-action="retry"]');
+    bridge.call = vi.fn(async (method, params) => {
+      if (method === "workspace.ensure_conversation") return { entity_id: "run-workspace" };
+      if (method === "agent.add") {
+        calls.push({ method, params });
+        if (callsTo(method).length === 1) {
+          initialAdd.resolve();
+          return initialReply.promise;
+        }
+        recoveryAdd.resolve();
+        return recoveryReply.promise;
+      }
+      if (method === "thread.post" && params.body === "recovered draft") {
+        calls.push({ method, params });
+        recoveryPost.resolve();
+        return postReply.promise;
+      }
+      const reply = await answer(method, params);
+      if (method === "thread.post") queuedPost.resolve();
+      return reply;
+    });
+    notifyError.mockImplementation((_heading, reason) => {
+      if (reason === "first refusal") refusal.resolve();
+    });
+
+    try {
+      await mount({ kind: "workspace", projectId: "p1", workspaceId: "workspace-1", autofocusComposer: true },
+        () => waitForRailPaint(() => expect(railHost().querySelector("#railinput")).toBeTruthy()));
+      type("recovered draft");
+      send();
+      await initialAdd.promise;
+      type("separate queued draft");
+      initialReply.reject(new Error("first refusal"));
+      await refusal.promise;
+
+      const firstButton = retry();
+      firstButton.click();
+      await recoveryAdd.promise;
+      send();
+      expect(retry()).not.toBe(firstButton);
+      expect(retry()?.disabled).toBe(true);
+      expect(retry()?.textContent).toBe("Retrying…");
+      retry().click();
+
+      recoveryReply.resolve(created);
+      await recoveryPost.promise;
+      expect(retry()?.disabled).toBe(true);
+      retry().click();
+      postReply.resolve({ posted_sequence: 6 });
+      await queuedPost.promise;
+      expect(callsTo("agent.add")).toHaveLength(2);
+      expect(callsTo("thread.post").map(({ params }) => params.body)).toEqual(["recovered draft", "separate queued draft"]);
+    } finally {
+      recoveryReply.resolve(created);
+      postReply.resolve({ posted_sequence: 6 });
+      notifyError.mockReset();
     }
   });
 });

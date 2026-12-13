@@ -78,13 +78,20 @@ def pairing_replaced() -> ColumnElement[bool]:
 
 @dataclass(frozen=True)
 class DeviceActor:
-    """An authenticated bridge at its current pairing epoch."""
+    """An authenticated bridge at its current pairing epoch.
+
+    ``pairing_created_at`` pins the device row the bridge authenticated against: a
+    row deleted and re-created with the same id and epoch is then not current."""
 
     device_id: UUID
     authorization_epoch: int
+    pairing_created_at: datetime | None = None
 
     async def current(self, db: AsyncSession, *, exclusive: bool = False) -> CurrentPairing | None:
-        return await current_pairing(db, self.device_id, self.authorization_epoch, exclusive=exclusive)
+        pairing = await current_pairing(db, self.device_id, self.authorization_epoch, exclusive=exclusive)
+        if pairing is None or self.pairing_created_at in (None, pairing.created_at):
+            return pairing
+        return None
 
     async def pairing(self, db: AsyncSession, *, exclusive: bool = False) -> CurrentPairing:
         pairing = await self.current(db, exclusive=exclusive)

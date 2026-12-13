@@ -61,4 +61,4 @@ async def authenticate_device_request(
     if not _binds_request(claims, device, method, path, body):
         refuse()
     await _record_replay(db, device, claims, now)
-    return DeviceActor(device.id, device.authorization_epoch)
+    return DeviceActor(device.id, device.authorization_epoch, pairing_created_at=device.created_at)

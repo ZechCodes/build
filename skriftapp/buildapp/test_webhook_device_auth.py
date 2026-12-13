@@ -41,10 +41,10 @@ async def authenticate(db, device, token, *, method="POST", path=None, body=BODY
     )
 
 
-async def test_a_signed_request_names_the_device_at_its_current_epoch(db):
+async def test_a_signed_request_names_the_device_row_at_its_current_epoch(db):
     _, device, key = await paired(db)
     actor = await authenticate(db, device, proof(key, device))
-    assert actor == DeviceActor(device.id, device.authorization_epoch)
+    assert actor == DeviceActor(device.id, device.authorization_epoch, pairing_created_at=device.created_at)
 
 
 async def test_the_epoch_claim_is_optional_but_must_match_when_present(db):

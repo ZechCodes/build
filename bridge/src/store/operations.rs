@@ -385,12 +385,13 @@ impl Store {
         record: &PersistedPlan,
         receipt: &OperationReceipt,
     ) -> Result<OperationReceipt, StoreError> {
-        self.save_task_plan_accepting_operation_with_secrets(record, receipt, None)
+        self.save_task_plan_accepting_operation_with_secrets(record, &record.agents, receipt, None)
     }
 
     pub(crate) fn save_task_plan_accepting_operation_with_secrets(
         &self,
         record: &PersistedPlan,
+        agents: &[crate::agent::Agent],
         receipt: &OperationReceipt,
         secrets: Option<&crate::secrets::SecretPostBinding>,
     ) -> Result<OperationReceipt, StoreError> {
@@ -404,7 +405,7 @@ impl Store {
                 }
                 secret_acceptance::claim_secrets_in(tx, secrets, receipt, clock)?;
                 write_task(tx, record)?;
-                let retired = Store::write_agents(tx, &record.id, &record.agents)?;
+                let retired = Store::write_agents(tx, &record.id, agents)?;
                 insert_operation(tx, receipt)?;
                 Ok((receipt.clone(), retired))
             })
@@ -419,12 +420,13 @@ impl Store {
         record: &PersistedRun,
         receipt: &OperationReceipt,
     ) -> Result<OperationReceipt, StoreError> {
-        self.save_run_accepting_operation_with_secrets(record, receipt, None)
+        self.save_run_accepting_operation_with_secrets(record, &record.agents, receipt, None)
     }
 
     pub(crate) fn save_run_accepting_operation_with_secrets(
         &self,
         record: &PersistedRun,
+        agents: &[crate::agent::Agent],
         receipt: &OperationReceipt,
         secrets: Option<&crate::secrets::SecretPostBinding>,
     ) -> Result<OperationReceipt, StoreError> {
@@ -438,7 +440,7 @@ impl Store {
                 }
                 secret_acceptance::claim_secrets_in(tx, secrets, receipt, clock)?;
                 write_run(tx, record)?;
-                let retired = Store::write_agents(tx, &record.id, &record.agents)?;
+                let retired = Store::write_agents(tx, &record.id, agents)?;
                 insert_operation(tx, receipt)?;
                 Ok((receipt.clone(), retired))
             })

@@ -128,6 +128,28 @@ fn replace_reset_agent(agents: &mut [Agent], replacement: &Agent) {
     }
 }
 
+/// The committed copy of a live roster: each conversation's newest
+/// [`RESIDENT_CONVERSATION_TAIL`] items, exactly what [`bound_histories`]
+/// leaves of a whole copy, without first copying the since-boot history.
+pub(in crate::app) fn committed_roster(agents: &[crate::agent::Agent]) -> Vec<crate::agent::Agent> {
+    agents.iter().map(committed_agent).collect()
+}
+
+fn committed_agent(agent: &crate::agent::Agent) -> crate::agent::Agent {
+    let mut copy = agent.clone_without_conversation_items();
+    let thread = &agent.thread;
+    if thread.items.len() <= RESIDENT_CONVERSATION_TAIL {
+        copy.thread.items = thread.items.clone();
+        return copy;
+    }
+    copy.thread.adopt_stored_tail(
+        thread.items[thread.items.len() - RESIDENT_CONVERSATION_TAIL..].to_vec(),
+        thread.total_item_count() - RESIDENT_CONVERSATION_TAIL as u64,
+        thread.last_sequence(),
+    );
+    copy
+}
+
 fn bound_histories(agents: &mut [crate::agent::Agent]) {
     for agent in agents {
         let thread = &mut agent.thread;

@@ -48,17 +48,19 @@ impl AppState {
             self.operation_ledger.remember_in_memory_acceptance(plan_id);
             return Ok(());
         };
-        let record = self.plan_record(plan_id, active, clock);
+        let mut record = self.plan_record(plan_id, active, clock);
+        let roster = active.agents.agents();
         let acceptance = self.operation_ledger.consume_acceptance_for(plan_id);
         match acceptance.as_ref() {
             Some(acceptance) => store
                 .save_task_plan_accepting_operation_with_secrets(
                     &record,
+                    roster,
                     &acceptance.receipt,
                     acceptance.secrets.as_ref(),
                 )
                 .map(|_| ()),
-            None => store.save_task_plan(&record),
+            None => store.save_task_plan_with_roster(&record, roster),
         }
         .map_err(|e| format!("task store: {e}"))?;
         self.notify_bound_post_secrets(
@@ -69,6 +71,7 @@ impl AppState {
         self.board
             .attention_mut()
             .record_created_if_absent(plan_id, record.created_at.clone());
+        record.agents = committed::committed_roster(roster);
         self.committed_entities.remember_plan(record);
         Ok(())
     }
@@ -92,7 +95,9 @@ impl AppState {
             provider: active.model_choice.provider,
             model: active.model_choice.model.clone(),
             effort: active.model_choice.effort.clone(),
-            agents: active.agents.agents().to_vec(),
+            // Saved from the live roster and committed as its bounded tail,
+            // never copied whole: see `persist_*_record_at`.
+            agents: Vec::new(),
             legacy_thread: crate::thread::Thread::default(),
             last_summary: active.last_summary.clone(),
             last_error: active.last_error.clone(),
@@ -131,17 +136,23 @@ impl AppState {
             self.note_run_messages(run_id, active);
             return Ok(());
         };
-        let record = self.run_record(run_id, active, clock);
+        let mut record = {
+            #[cfg(test)]
+            let _phase = crate::timing::phase_samples::phase("finisher.save.record");
+            self.run_record(run_id, active, clock)
+        };
+        let roster = active.agents.agents();
         let acceptance = self.operation_ledger.consume_acceptance_for(run_id);
         match acceptance.as_ref() {
             Some(acceptance) => store
                 .save_run_accepting_operation_with_secrets(
                     &record,
+                    roster,
                     &acceptance.receipt,
                     acceptance.secrets.as_ref(),
                 )
                 .map(|_| ()),
-            None => store.save_run_with_notice(&record, notice),
+            None => store.save_run_with_roster(&record, roster, notice),
         }
         .map_err(|e| format!("run store: {e}"))?;
         self.notify_bound_post_secrets(
@@ -152,7 +163,14 @@ impl AppState {
         self.board
             .attention_mut()
             .record_created_if_absent(run_id, record.created_at.clone());
-        self.committed_entities.remember_run(record);
+        {
+            #[cfg(test)]
+            let _phase = crate::timing::phase_samples::phase("finisher.save.remember");
+            record.agents = committed::committed_roster(roster);
+            self.committed_entities.remember_run(record);
+        }
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("finisher.save.note_messages");
         self.note_run_messages(run_id, active);
         Ok(())
     }
@@ -188,7 +206,9 @@ impl AppState {
             provider: active.model_choice.provider,
             model: active.model_choice.model.clone(),
             effort: active.model_choice.effort.clone(),
-            agents: active.agents.agents().to_vec(),
+            // Saved from the live roster and committed as its bounded tail,
+            // never copied whole: see `persist_*_record_at`.
+            agents: Vec::new(),
             legacy_thread: crate::thread::Thread::default(),
             pinned_agent_id: active.pinned_agent_id.clone(),
             last_summary: active.last_summary.clone(),

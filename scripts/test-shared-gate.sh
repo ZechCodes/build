@@ -7,6 +7,20 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 export HOME="$scratch" PATH="$scratch:$PATH"
 cd "$scratch"
+# At priority 19 the process can't be niced any further. Verify the
+# adjustment was requested as well as the resulting priority.
+cat > ./nice <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == -n && $2 == 10 ]] || exit 1
+export NICE_REQUESTED=1
+exec /usr/bin/nice "$@"
+STUB
+cat > nproc <<'STUB'
+#!/usr/bin/env bash
+echo "${TEST_CPUS:-32}"
+STUB
+chmod +x nice nproc
+unset NICE_REQUESTED TEST_CPUS
 cat > cargo <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -17,7 +31,8 @@ if [[ $status != 77 ]]; then
   echo "gate was not locked" >&2
   exit 1
 fi
-test "$(nice)" -ge 10
+test "${NICE_REQUESTED:-}" = 1
+test "$(/usr/bin/nice)" -ge 10
 echo "${PWD##*/} ${0##*/} $*"
 if [[ ${0##*/} == cargo ]]; then
   echo "jobs=$CARGO_BUILD_JOBS threads=$RUST_TEST_THREADS"
@@ -35,6 +50,12 @@ status=0
 STUB_EXIT=23 "$gate" spa-test > actual || status=$?
 test "$status" -eq 23
 diff -u <(echo 'spa npm test -- --maxWorkers=4') actual
+TEST_CPUS=4 "$gate" spa-test > actual
+diff -u <(echo 'spa npm test -- --maxWorkers=2') actual
+TEST_CPUS=1 "$gate" spa-test > actual
+diff -u <(echo 'spa npm test -- --maxWorkers=1') actual
+TEST_CPUS=2 "$gate" bridge-test > actual
+diff -u <(printf '%s\n' 'bridge cargo test' 'jobs=2 threads=2') actual
 flock -n "$HOME/.cache/build/shared-gate" true
 if "$gate" unknown 2>/dev/null || "$gate" bridge-test unexpected 2>/dev/null; then
   echo "unexpected gate or arguments accepted" >&2

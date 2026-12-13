@@ -9,17 +9,26 @@ usage() {
 
 [[ $# == 1 ]] || usage
 cd "$(dirname "$0")/.."
+cpus=$(nproc)
 case "$1" in
   bridge-test) cd bridge; set -- cargo test ;;
   bridge-clippy) cd bridge; set -- cargo clippy --all-targets -- -D warnings ;;
-  spa-test) cd spa; set -- npm test -- --maxWorkers=4 ;;
+  spa-test)
+    cd spa
+    # Match the suite's half-CPU budget on smaller hosts.
+    workers=$((cpus / 2))
+    if ((workers < 1)); then workers=1; fi
+    if ((workers > 4)); then workers=4; fi
+    set -- npm test -- "--maxWorkers=$workers"
+    ;;
   *) usage ;;
 esac
 
 # Respect tighter local limits on small machines.
 if [[ $1 == cargo ]]; then
-  [[ ${CARGO_BUILD_JOBS:-} =~ ^[1-4]$ ]] || export CARGO_BUILD_JOBS=4
-  [[ ${RUST_TEST_THREADS:-} =~ ^[1-4]$ ]] || export RUST_TEST_THREADS=4
+  if ((cpus > 4)); then cpus=4; fi
+  [[ ${CARGO_BUILD_JOBS:-} =~ ^[1-$cpus]$ ]] || export CARGO_BUILD_JOBS="$cpus"
+  [[ ${RUST_TEST_THREADS:-} =~ ^[1-$cpus]$ ]] || export RUST_TEST_THREADS="$cpus"
 fi
 
 # Lock a stable directory outside any checkout. Only flock keeps the descriptor

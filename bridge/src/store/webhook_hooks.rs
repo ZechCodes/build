@@ -216,6 +216,33 @@ impl Store {
         })
     }
 
+    /// This bridge's progress on some of a hook's calls, by delivery id: the
+    /// inbox state, attempt, failure code and settlement time, never the
+    /// sealed body or agent input. Ids the inbox doesn't hold are absent; a
+    /// delivery id kept across pairing epochs reads from the newest one.
+    pub fn webhook_call_progress(
+        &self,
+        hook_id: &str,
+        delivery_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, WebhookCallProgress>, StoreError> {
+        let conn = self.connection();
+        let mut statement = conn.prepare_cached(
+            "SELECT state, attempt, failure_code, settled_at_ms FROM webhook_inbox
+             WHERE hook_id=?1 AND delivery_id=?2
+             ORDER BY device_epoch DESC LIMIT 1",
+        )?;
+        let mut found = std::collections::HashMap::new();
+        for delivery_id in delivery_ids {
+            let progress = statement
+                .query_row(params![hook_id, delivery_id], progress_from_row)
+                .optional()?;
+            if let Some(progress) = progress {
+                found.insert(delivery_id.clone(), progress);
+            }
+        }
+        Ok(found)
+    }
+
     pub fn webhook_hook_operation(
         &self,
         operation_id: &str,

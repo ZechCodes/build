@@ -194,3 +194,12 @@ pub struct WebhookHookOperation {
     pub hook_id: String,
     pub result: serde_json::Value,
 }
+
+/// The inbox's progress on one call, as the settings views overlay it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebhookCallProgress {
+    pub state: String,
+    pub attempt: u32,
+    pub failure_code: Option<String>,
+    pub settled_at_ms: Option<u64>,
+}

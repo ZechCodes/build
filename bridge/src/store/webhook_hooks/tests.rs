@@ -337,3 +337,42 @@ fn a_superseded_rotation_reply_never_replaces_the_current_credential() {
         Some(v3_op)
     );
 }
+
+fn inbox_call(delivery_id: &str, epoch: u64) -> crate::store::webhook_inbox::SealedWebhookCall {
+    use crate::store::webhook_inbox::*;
+    SealedWebhookCall {
+        id: WebhookCallId {
+            device_id: "dev-1".into(),
+            device_epoch: epoch,
+            delivery_id: delivery_id.into(),
+        },
+        binding: WebhookBinding {
+            hook_id: "hk_1".into(),
+            handler_revision: format!("sha256:{}", "ab".repeat(32)),
+            key_version: 1,
+            target: target("agent-1"),
+        },
+        received_at_ms: 2_000,
+        sealed: b"sealed".to_vec(),
+    }
+}
+
+#[test]
+fn call_progress_reads_the_inbox_by_hook_and_delivery_without_its_contents() {
+    let (_dir, store) = store();
+    store.webhook_accept(&inbox_call("d-1", 4)).unwrap();
+    store.webhook_accept(&inbox_call("d-2", 4)).unwrap();
+    let claimed = store.webhook_claim_next(3_000, 60_000).unwrap().unwrap();
+    assert_eq!(claimed.id.delivery_id, "d-1");
+
+    let ids = ["d-1".to_owned(), "d-2".to_owned(), "d-unknown".to_owned()];
+    let progress = store.webhook_call_progress("hk_1", &ids).unwrap();
+    assert_eq!(progress.len(), 2);
+    let running = &progress["d-1"];
+    assert_eq!((running.state.as_str(), running.attempt), ("running", 1));
+    assert_eq!(progress["d-2"].state, "pending");
+    assert!(store
+        .webhook_call_progress("hk_other", &ids)
+        .unwrap()
+        .is_empty());
+}

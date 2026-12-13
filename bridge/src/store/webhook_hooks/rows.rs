@@ -205,3 +205,13 @@ pub(super) fn same_hook(existing: &WebhookHookRecord, hook: &NewWebhookHook) -> 
         && existing.handler_revision == hook.handler_revision
         && existing.label == hook.label
 }
+
+pub(super) fn progress_from_row(row: &Row<'_>) -> rusqlite::Result<WebhookCallProgress> {
+    let settled_at_ms: Option<i64> = row.get(3)?;
+    Ok(WebhookCallProgress {
+        state: row.get(0)?,
+        attempt: row.get(1)?,
+        failure_code: row.get(2)?,
+        settled_at_ms: settled_at_ms.and_then(|value| u64::try_from(value).ok()),
+    })
+}

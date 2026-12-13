@@ -116,7 +116,7 @@ pub fn save(path: &Path, identity: &StoredIdentity) -> Result<()> {
 
 /// Write `bytes` to a file that is `0600` from the moment it exists — the mode
 /// rides the `open(2)` call, so there is no world-readable window at all.
-fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 

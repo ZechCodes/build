@@ -73,7 +73,7 @@ pub struct StoredRecipientKeyring {
     pub keys: Vec<StoredRecipientKey>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredRecipientKey {
     pub version: u64,
     pub device_epoch: u64,
@@ -82,6 +82,19 @@ pub struct StoredRecipientKey {
     pub created_at_ms: u64,
     pub published_at_ms: Option<u64>,
     pub retired_at_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for StoredRecipientKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredRecipientKey")
+            .field("version", &self.version)
+            .field("device_epoch", &self.device_epoch)
+            .field("private_key", &"[redacted]")
+            .field("created_at_ms", &self.created_at_ms)
+            .field("published_at_ms", &self.published_at_ms)
+            .field("retired_at_ms", &self.retired_at_ms)
+            .finish()
+    }
 }
 
 struct RecipientKey {
@@ -161,6 +174,36 @@ impl RecipientKeyring {
         };
         self.keys.insert(version, key);
         Ok(registration)
+    }
+
+    /// The registration of `device_epoch`'s newest key while it is still
+    /// unpublished and unretired, rebuilt from the kept private key so a
+    /// lost publication reply re-sends exactly the same key and version.
+    pub fn pending_registration(&self, device_epoch: u64) -> Option<RecipientKeyRegistration> {
+        let (version, key) = self.newest_for(device_epoch)?;
+        let pending = key.published_at_ms.is_none() && key.retired_at_ms.is_none();
+        pending.then(|| RecipientKeyRegistration {
+            device_id: self.device_id.clone(),
+            device_epoch,
+            key_version: version,
+            public_key_b64url: URL_SAFE_NO_PAD.encode(key.public_key()),
+            created_at_ms: key.created_at_ms,
+        })
+    }
+
+    /// `device_epoch`'s newest key when the hosted side already seals to it.
+    pub fn published_version(&self, device_epoch: u64) -> Option<u64> {
+        let (version, key) = self.newest_for(device_epoch)?;
+        let current = key.published_at_ms.is_some() && key.retired_at_ms.is_none();
+        current.then_some(version)
+    }
+
+    fn newest_for(&self, device_epoch: u64) -> Option<(u64, &RecipientKey)> {
+        self.keys
+            .iter()
+            .rev()
+            .find(|(_, key)| key.device_epoch == device_epoch)
+            .map(|(version, key)| (*version, key))
     }
 
     /// Records that the hosted side now seals to `version`, and retires every

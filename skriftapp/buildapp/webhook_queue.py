@@ -268,6 +268,42 @@ def _same_target(hook: HostedWebhookHook, request: HookRegistration) -> bool:
     )
 
 
+async def rotate_credentials(
+    db: AsyncSession, hook: HostedWebhookHook, previous_valid_until: datetime | None, now: datetime,
+) -> Rotation:
+    """Issue the next credential for a hook the caller holds locked. The newest previous
+    one stays valid until ``previous_valid_until`` (or is revoked now when None); older
+    ones are revoked now."""
+    current = await db.scalar(
+        select(HostedWebhookCredential).where(HostedWebhookCredential.hook_id == hook.id)
+        .order_by(HostedWebhookCredential.version.desc()).limit(1)
+    )
+    await db.execute(update(HostedWebhookCredential).where(
+        HostedWebhookCredential.hook_id == hook.id, HostedWebhookCredential.revoked_at.is_(None),
+        HostedWebhookCredential.id != current.id,
+    ).values(revoked_at=now))
+    if previous_valid_until is None:
+        current.revoked_at = now
+    else:
+        current.expires_at = previous_valid_until
+    secret = _new_secret()
+    db.add(_new_credential(hook.id, current.version + 1, secret, now))
+    return Rotation(secret, current.version + 1, previous_valid_until)
+
+
+async def delete_hook(db: AsyncSession, hook: HostedWebhookHook, now: datetime) -> int:
+    """Delete a hook the caller holds locked: revoke its credentials and cancel its
+    open calls, purging their envelopes. Returns how many calls were cancelled."""
+    hook.deleted_at = now
+    await db.execute(update(HostedWebhookCredential).where(
+        HostedWebhookCredential.hook_id == hook.id, HostedWebhookCredential.revoked_at.is_(None),
+    ).values(revoked_at=now))
+    cancelled = await db.execute(update(HostedWebhookDelivery).where(
+        HostedWebhookDelivery.hook_id == hook.id, HostedWebhookDelivery.status.in_(OPEN_STATUSES),
+    ).values(status="cancelled", closed_at=now, closed_code="hook_revoked", envelope=None))
+    return cancelled.rowcount
+
+
 class WebhookQueue:
     def __init__(
         self,
@@ -288,20 +324,23 @@ class WebhookQueue:
 
     async def register(self, actor: DeviceActor, request: HookRegistration) -> RegisteredHook:
         """Create a hook pinned to this pairing, or return the existing one for a
-        repeated registration key (without a second secret)."""
+        repeated registration key (without a second secret). A key whose hook was
+        deleted stays used while the deleted hook is kept."""
         async with self._sessions.begin() as db:
             pairing = await actor.pairing(db, exclusive=True)
             existing = await db.scalar(select(HostedWebhookHook).where(
                 actor.pinned_hooks(pairing),
                 HostedWebhookHook.registration_key == request.registration_key,
-                HostedWebhookHook.deleted_at.is_(None),
-            ))
+            ).order_by(HostedWebhookHook.deleted_at.is_not(None)).limit(1))
             if existing is not None:
                 return self._repeated(existing, request)
             return await self._create_hook(db, actor, pairing, request)
 
     @staticmethod
     def _repeated(hook: HostedWebhookHook, request: HookRegistration) -> RegisteredHook:
+        # A retry that arrives after the hook was deleted must not bring it back.
+        if hook.deleted_at is not None:
+            raise RegistrationConflict("registration key names a deleted hook")
         if not _same_target(hook, request):
             raise RegistrationConflict("registration key already names another target")
         return RegisteredHook(str(hook.id), None, False)
@@ -334,21 +373,7 @@ class WebhookQueue:
         previous_valid_until = _overlap_until(overlap, now)
         async with self._sessions.begin() as db:
             hook = await self._live_hook(db, actor, hook_id)
-            current = await db.scalar(
-                select(HostedWebhookCredential).where(HostedWebhookCredential.hook_id == hook.id)
-                .order_by(HostedWebhookCredential.version.desc()).limit(1)
-            )
-            await db.execute(update(HostedWebhookCredential).where(
-                HostedWebhookCredential.hook_id == hook.id, HostedWebhookCredential.revoked_at.is_(None),
-                HostedWebhookCredential.id != current.id,
-            ).values(revoked_at=now))
-            if previous_valid_until is None:
-                current.revoked_at = now
-            else:
-                current.expires_at = previous_valid_until
-            secret = _new_secret()
-            db.add(_new_credential(hook.id, current.version + 1, secret, now))
-        return Rotation(secret, current.version + 1, previous_valid_until)
+            return await rotate_credentials(db, hook, previous_valid_until, now)
 
     async def authenticate(self, secret: str) -> AuthenticatedHook | None:
         if not isinstance(secret, str) or not secret.startswith(SECRET_PREFIX):
@@ -369,15 +394,7 @@ class WebhookQueue:
         envelope). Returns how many calls were cancelled."""
         async with self._sessions.begin() as db:
             hook = await self._live_hook(db, actor, hook_id)
-            now = self._clock()
-            hook.deleted_at = now
-            await db.execute(update(HostedWebhookCredential).where(
-                HostedWebhookCredential.hook_id == hook.id, HostedWebhookCredential.revoked_at.is_(None),
-            ).values(revoked_at=now))
-            cancelled = await db.execute(update(HostedWebhookDelivery).where(
-                HostedWebhookDelivery.hook_id == hook.id, HostedWebhookDelivery.status.in_(OPEN_STATUSES),
-            ).values(status="cancelled", closed_at=now, closed_code="hook_revoked", envelope=None))
-        return cancelled.rowcount
+            return await delete_hook(db, hook, self._clock())
 
     async def _live_hook(self, db: AsyncSession, actor: Actor, hook_id: UUID | str) -> HostedWebhookHook:
         hook = await db.scalar(select(HostedWebhookHook).where(

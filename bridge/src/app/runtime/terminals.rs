@@ -175,10 +175,7 @@ pub(in crate::app) fn session_hello(
     // another it did not have to.
     let greeting = timer.lock(state).session_greeting(sender.bridge_epoch());
     if sender.has_events() {
-        let mut app = timer.lock(state);
-        app.subscribe_update_status(sender);
-        app.subscribe_models_changed(sender);
-        app.subscribe_harnesses_changed(sender);
+        timer.lock(state).subscribe_session_pushes(sender);
     }
     timer.clock().clients().record(
         sender.session_id(),
@@ -801,14 +798,12 @@ mod greeting_tests {
         session_id: &str,
         scope: (u64, Option<u64>),
     ) -> [tokio::task::AbortHandle; 3] {
-        let subscriptions = [
-            &app.update_subscriptions,
-            &app.models_subscriptions,
-            &app.harnesses_subscriptions,
-        ];
+        let pushes = &app.session_pushes;
+        let subscriptions = [&pushes.update, &pushes.models, &pushes.harnesses];
         std::array::from_fn(|index| {
-            assert_eq!(subscriptions[index].len(), 1);
-            let (context, task) = subscriptions[index].get(session_id).unwrap();
+            let subscriptions = subscriptions[index].lock().unwrap();
+            assert_eq!(subscriptions.len(), 1);
+            let (context, task) = subscriptions.get(session_id).unwrap();
             assert_eq!(context.read_scope(), scope);
             assert!(context.events_are_live());
             assert!(!task.is_finished());
@@ -864,9 +859,9 @@ mod greeting_tests {
             assert_eq!(greeting["bridge_epoch"], crate::bridge_epoch::current());
             assert_eq!(greeting["api_version"], API_VERSION);
             let app = state.lock().unwrap();
-            assert!(app.update_subscriptions.is_empty());
-            assert!(app.models_subscriptions.is_empty());
-            assert!(app.harnesses_subscriptions.is_empty());
+            assert!(app.session_pushes.update.lock().unwrap().is_empty());
+            assert!(app.session_pushes.models.lock().unwrap().is_empty());
+            assert!(app.session_pushes.harnesses.lock().unwrap().is_empty());
         }
     }
 
@@ -946,9 +941,9 @@ mod greeting_tests {
         handler.cleanup_outputs();
         retired(&retained).await;
         let app = state.lock().unwrap();
-        assert!(app.update_subscriptions.is_empty());
-        assert!(app.models_subscriptions.is_empty());
-        assert!(app.harnesses_subscriptions.is_empty());
+        assert!(app.session_pushes.update.lock().unwrap().is_empty());
+        assert!(app.session_pushes.models.lock().unwrap().is_empty());
+        assert!(app.session_pushes.harnesses.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -965,9 +960,9 @@ mod greeting_tests {
         let timer = crate::timing::FrameClock::new().frame("session.hello");
         session_hello(&state, &sender, &json!({}), &timer).unwrap();
         let app = state.lock().unwrap();
-        assert!(app.update_subscriptions.is_empty());
-        assert!(app.models_subscriptions.is_empty());
-        assert!(app.harnesses_subscriptions.is_empty());
+        assert!(app.session_pushes.update.lock().unwrap().is_empty());
+        assert!(app.session_pushes.models.lock().unwrap().is_empty());
+        assert!(app.session_pushes.harnesses.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -982,13 +977,20 @@ mod greeting_tests {
         assert!(sender.has_events());
         let timer = crate::timing::FrameClock::new().frame("session.hello");
         session_hello(&state, &sender, &json!({}), &timer).unwrap();
-        let mut app = state.lock().unwrap();
-        assert!(app.models_subscriptions.contains_key(sender.session_id()));
+        let app = state.lock().unwrap();
         assert!(app
-            .harnesses_subscriptions
+            .session_pushes
+            .models
+            .lock()
+            .unwrap()
             .contains_key(sender.session_id()));
-        app.unsubscribe_models_changed(sender.session_id());
-        app.unsubscribe_harnesses_changed(sender.session_id());
+        assert!(app
+            .session_pushes
+            .harnesses
+            .lock()
+            .unwrap()
+            .contains_key(sender.session_id()));
+        app.session_pushes.unsubscribe(sender.session_id());
     }
 
     #[tokio::test]
@@ -1015,7 +1017,10 @@ mod greeting_tests {
         let old_task = state
             .lock()
             .unwrap()
-            .models_subscriptions
+            .session_pushes
+            .models
+            .lock()
+            .unwrap()
             .get(old.session_id())
             .unwrap()
             .1
@@ -1025,7 +1030,10 @@ mod greeting_tests {
         let new_task = state
             .lock()
             .unwrap()
-            .models_subscriptions
+            .session_pushes
+            .models
+            .lock()
+            .unwrap()
             .get(new.session_id())
             .unwrap()
             .1
@@ -1041,17 +1049,19 @@ mod greeting_tests {
             !new_task.is_finished(),
             "old cleanup cannot abort its successor"
         );
-        let mut app = state.lock().unwrap();
+        let app = state.lock().unwrap();
         assert_eq!(
-            app.models_subscriptions
+            app.session_pushes
+                .models
+                .lock()
+                .unwrap()
                 .get(new.session_id())
                 .unwrap()
                 .0
                 .read_scope(),
             new.read_scope()
         );
-        app.unsubscribe_models_changed(new.session_id());
-        app.unsubscribe_harnesses_changed(new.session_id());
+        app.session_pushes.unsubscribe(new.session_id());
     }
 
     #[test]

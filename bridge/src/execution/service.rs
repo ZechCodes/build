@@ -129,6 +129,9 @@ impl ExecutionService {
             }
             Err(arrived) => arrived,
         };
+        let Err(arrived) = handler.session_control(&sender, &frame, arrived) else {
+            return;
+        };
         if frame.payload["method"] == "bridge.stats" {
             if sender.read_is_live() {
                 sender.push_read_reply(handler.call_since(sender.clone(), frame, arrived));

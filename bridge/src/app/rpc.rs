@@ -192,9 +192,7 @@ fn dispatch_frame(
         let (changes, watchers) = {
             let mut app = timer.lock(state);
             app.drop_session(sender.session_id());
-            app.unsubscribe_update_status(sender.session_id());
-            app.unsubscribe_models_changed(sender.session_id());
-            app.unsubscribe_harnesses_changed(sender.session_id());
+            app.session_pushes.unsubscribe(sender.session_id());
             (app.changes(), app.watchers())
         };
         changes.unsubscribe(sender.session_id());
@@ -749,6 +747,7 @@ impl AppState {
             secret_reads,
             inventory,
             management,
+            control,
         ) = {
             let mut app = state.lock().unwrap();
             app.initialize_snapshot_projection();
@@ -765,8 +764,10 @@ impl AppState {
                 app.secret_read_service(),
                 app.secret_inventory_reader(),
                 app.secret_management,
+                app.session_control_services(&state),
             )
         };
+        let control = super::session_control::SessionControl::start(control);
         super::creation::start(&state);
         let ending = Arc::clone(&state);
         let cleanup_state = Arc::clone(&state);
@@ -813,6 +814,7 @@ impl AppState {
             }
         })
         .with_snapshot_reads(move |frame| snapshots.call(frame))
+        .with_session_control(move |sender, frame, arrived| control.offer(sender, frame, arrived))
         .with_greeting_reads(move |epoch| {
             let mut greeting = greeting.clone();
             greeting["bridge_epoch"] = json!(epoch);
@@ -842,20 +844,7 @@ impl AppState {
         for screen in self.session_registry.screen_handles() {
             screen.prune_closed_clients();
         }
-        for subscriptions in [
-            &mut self.update_subscriptions,
-            &mut self.models_subscriptions,
-            &mut self.harnesses_subscriptions,
-        ] {
-            subscriptions.retain(|_, (context, task)| {
-                if context.events_are_live() {
-                    true
-                } else {
-                    task.abort();
-                    false
-                }
-            });
-        }
+        self.session_pushes.prune_closed();
         self.drop_retired_uploads()
     }
 

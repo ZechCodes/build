@@ -118,9 +118,9 @@ impl Store {
         })
     }
 
-    /// A newly closed prerequisite invalidates an unadmitted brief. Keep its
+    /// A change to required closure assessments invalidates an unadmitted brief. Keep its
     /// resources and operation identity, and never replace an admitted receipt.
-    pub(crate) fn reset_unassessed_delivery(
+    pub(crate) fn reset_stale_assessment(
         &self,
         id: &str,
         generation: u64,
@@ -302,9 +302,15 @@ fn assesses_current_closures(
         .as_ref()
         .and_then(|frozen| frozen["assessed_prerequisite_ids"].as_array());
     let closed = crate::store::waiting_on::closed_approval_prerequisite_ids(tx, &intent.task_id)?;
-    Ok(closed.iter().all(|id| {
-        assessed.is_some_and(|ids| ids.iter().any(|value| value.as_str() == Some(id.as_str())))
-    }))
+    let Some(assessed) = assessed else {
+        return Ok(closed.is_empty());
+    };
+    Ok(assessed.len() == closed.len()
+        && closed.iter().all(|id| {
+            assessed
+                .iter()
+                .any(|value| value.as_str() == Some(id.as_str()))
+        }))
 }
 
 fn check_frozen_receipt(

@@ -262,8 +262,8 @@ startup without a client, claims bounded work, runs checkout work off the app
 lock, and revalidates scope and generation before admission. Explicit immediate
 assignments use the same delivery steps. Frozen message parameters and origin
 land before receipt admission, whose transaction checks current graph and
-authority. A newly closed approval prerequisite invalidates an unadmitted
-frozen brief so the next attempt includes closure assessment. Recovery settles
+authority. The conditional closure assessment set must still match when the
+receipt is admitted. A closure or reopening can invalidate an unadmitted brief. Recovery settles
 an existing receipt without rebuilding its message.
 The durable notice outbox tells the coordinator about unassigned releases and
 holders about reblocking. Assignment and coordinator briefs list every retained
@@ -4617,7 +4617,8 @@ M3.3 consumer; clients use the advertised capabilities to enable each action.
 those edges atomically with its ordinary links. A string ID waits for Done.
 Choose a `review_approved` edge when the downstream work can start on approval.
 This uses the exact review or a unique active review linked to the work.
-A confirmed merge preserves release while the work remains open. A closed
+A confirmed merge preserves release while the work remains open. Task detail
+reports `merged` and names the work's assignee for an outstanding Done wait. A closed
 or rejected exact PR triggers the prerequisite assessment path. Agents choosing
 Done own getting the prerequisite to Done. `unlink_task` removes only
 waiting-on edges, and `list_task_dependents` pages same-project reverse digests

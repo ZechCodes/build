@@ -253,7 +253,7 @@ impl AppState {
             stop_after!(Agent);
         }
         self.guard_task_delivery(intent)?;
-        if intent.admitted.is_some() && self.reset_unassessed_delivery(intent)? {
+        if intent.admitted.is_some() && self.reset_stale_assessment(intent)? {
             intent.admitted = None;
         }
         if intent.admitted.is_none() {
@@ -524,9 +524,9 @@ impl AppState {
         Ok(())
     }
 
-    fn reset_unassessed_delivery(&self, intent: &DeliveryIntent) -> Result<bool, String> {
+    fn reset_stale_assessment(&self, intent: &DeliveryIntent) -> Result<bool, String> {
         self.tracker_store()?
-            .reset_unassessed_delivery(&intent.id, intent.generation)
+            .reset_stale_assessment(&intent.id, intent.generation)
             .stored()
     }
 
@@ -535,9 +535,9 @@ impl AppState {
         intent: &DeliveryIntent,
         error: &str,
     ) -> Result<(), String> {
-        // Admission may have observed a close after the last worker check.
+        // Admission may have observed a closure or reopening after the last worker check.
         // A fresh turn of the delivery service will freeze the assessed brief.
-        if intent.admitted.is_some() && self.reset_unassessed_delivery(intent)? {
+        if intent.admitted.is_some() && self.reset_stale_assessment(intent)? {
             return Ok(());
         }
         let store = self.tracker_store()?;

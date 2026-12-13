@@ -313,6 +313,7 @@ fn approval_waits_terminal_review_outcomes_preserve_merge_and_assess_closures() 
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path()).unwrap();
         let work = task(&store, "Open work");
+        delivery(&store, work.clone(), agent("workspace-lead"), "author");
         let published = linked_review(&store, &work, "review-workspace", "revision");
         let review = store
             .load_tracker_task(&published.task_id)
@@ -321,6 +322,7 @@ fn approval_waits_terminal_review_outcomes_preserve_merge_and_assess_closures() 
         let exact = wait(&store, "Exact approval", &[(&review, ReviewApproved)]);
         let linked = wait(&store, "Linked approval", &[(&work, ReviewApproved)]);
         let done = wait(&store, "Legacy Done", &[(&review, Done)]);
+        let work_done = wait(&store, "Finish the underlying work", &[(&work, Done)]);
         approval(&store, &review, Actor::User, "revision", "user-approval");
         settle(&store);
         assert!(
@@ -357,6 +359,20 @@ fn approval_waits_terminal_review_outcomes_preserve_merge_and_assess_closures() 
             Some("done")
         );
         if terminal == PullRequestStatus::Merged {
+            let remaining = store.waiting_on_summary(PROJECT, &work_done.id).unwrap();
+            assert!(remaining.blocked);
+            assert_eq!(
+                remaining.waiting_on[0].approval_state,
+                ApprovalState::Merged
+            );
+            assert_eq!(
+                remaining.waiting_on[0].responsible_actor,
+                Some(assigned("author"))
+            );
+            assert!(remaining.waiting_on[0]
+                .owner_candidates
+                .iter()
+                .all(Option::is_none));
             assert_eq!(
                 store.load_tracker_task(&work.id).unwrap().unwrap().status,
                 work.status

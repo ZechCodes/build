@@ -28,7 +28,7 @@ pub(super) fn state(review_id: &str) -> String {
     format!(
         "CASE {review_id} WHEN '' THEN 'ambiguous' ELSE COALESCE((
            SELECT CASE
-             WHEN json_extract(r.record,'$.pull_request.status')='merged' THEN 'approved'
+             WHEN json_extract(r.record,'$.pull_request.status')='merged' THEN 'merged'
              WHEN json_extract(r.record,'$.pull_request.status')='rejected' THEN 'rejected'
              WHEN review_task.state<>'open' THEN 'pending'
              WHEN json_extract(r.record,'$.mode')='pull_request' THEN
@@ -77,7 +77,7 @@ pub(super) fn resolution_sql(condition: &str, task: &str, approval: &str) -> Str
               ) THEN 'close'
               WHEN {task}.status='done' THEN 'done'
               WHEN {task}.state='closed' THEN 'close'
-              WHEN {condition}='review_approved' AND ({approval})='approved' THEN 'review_approved'
+              WHEN {condition}='review_approved' AND ({approval}) IN ('approved','merged') THEN 'review_approved'
          END"
     )
 }

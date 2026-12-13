@@ -401,11 +401,11 @@
                 "number": 10,
                 "title": "Finish change",
                 "state": "open",
-                "status": "done",
+                "status": "in_review",
                 "resolved": true,
-                "resolved_by": "done",
-                "condition": "done",
-                "approval_state": "no_review",
+                "resolved_by": "review_approved",
+                "condition": "review_approved",
+                "approval_state": "merged",
                 "responsible_actor": null
               },
               {

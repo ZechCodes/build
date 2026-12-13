@@ -33,6 +33,7 @@ pub enum ApprovalState {
     NoReview,
     Pending,
     Approved,
+    Merged,
     ChangesRequested,
     Rejected,
     Ambiguous,
@@ -43,6 +44,7 @@ impl ApprovalState {
         match value {
             "pending" => Self::Pending,
             "approved" => Self::Approved,
+            "merged" => Self::Merged,
             "changes_requested" => Self::ChangesRequested,
             "rejected" => Self::Rejected,
             "ambiguous" => Self::Ambiguous,

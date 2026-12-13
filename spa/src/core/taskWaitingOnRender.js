@@ -15,6 +15,7 @@ const approvalLabels = new Map([
   ["no_review", "No review"],
   ["pending", "Approval pending"],
   ["approved", "Review approved"],
+  ["merged", "Review merged"],
   ["changes_requested", "Changes requested"],
   ["rejected", "Review rejected"],
   ["ambiguous", "Multiple matching reviews"],

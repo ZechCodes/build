@@ -1,5 +1,6 @@
 use super::StoredAnswer;
 use crate::app::AppState;
+use crate::store::DependencyCondition;
 use crate::tracker::Task;
 
 impl AppState {
@@ -9,6 +10,8 @@ impl AppState {
         self.assignment_closure(task).map(|(context, _)| context)
     }
 
+    /// The receipt fence tracks assessment IDs for conditional waits. The
+    /// message keeps the existing brief for legacy Done waits.
     pub(super) fn assignment_closure(&self, task: &Task) -> Result<(String, Vec<String>), String> {
         let summary = self
             .tracker_store()?
@@ -30,7 +33,15 @@ impl AppState {
             return Ok((String::new(), Vec::new()));
         }
         let context = super::notice_words::prerequisites_closed(&closed, task);
-        let ids = closed.iter().map(|(_, _, id)| (*id).to_owned()).collect();
+        let ids = summary
+            .waiting_on
+            .iter()
+            .filter(|edge| {
+                edge.condition == DependencyCondition::ReviewApproved
+                    && edge.resolved_by.as_deref() == Some("close")
+            })
+            .map(|edge| edge.task_id.clone())
+            .collect();
         Ok((context, ids))
     }
 }

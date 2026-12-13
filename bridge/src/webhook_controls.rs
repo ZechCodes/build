@@ -123,13 +123,16 @@ pub struct CreatedHook {
     pub created: bool,
 }
 
-/// A rotation's result. `secret` is present only on the first reply.
+/// A rotation's result. `secret` is present only on the first reply, and
+/// never once a newer rotation has superseded it: `credential` is then the
+/// current one the settings row shows.
 #[derive(Debug)]
 pub struct IssuedCredential {
     pub hook_id: String,
     pub credential: WebhookCredentialMeta,
     pub secret: Option<OneTimeSecret>,
     pub replayed: bool,
+    pub superseded: bool,
 }
 
 impl<A: WebhookDeviceApi> HookControls<A> {
@@ -299,11 +302,17 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         };
         self.store
             .webhook_hook_finish_operation(&operation, None, Some(&credential))?;
+        let current = self
+            .store
+            .webhook_hook(hook_id)?
+            .map_or(credential.clone(), |hook| hook.credential);
+        let superseded = current.key_version > credential.key_version;
         Ok(IssuedCredential {
             hook_id: rotation.hook_id.clone(),
-            credential,
-            secret: rotation.secret,
+            credential: if superseded { current } else { credential },
+            secret: rotation.secret.filter(|_| !superseded),
             replayed: rotation.replayed,
+            superseded,
         })
     }
 

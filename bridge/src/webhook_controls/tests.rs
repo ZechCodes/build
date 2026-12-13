@@ -328,3 +328,53 @@ async fn removing_a_target_marks_its_hooks_target_missing() {
     let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
     assert_eq!(record.state, WebhookHookState::TargetMissing);
 }
+
+#[tokio::test]
+async fn a_late_first_reply_superseded_by_a_newer_rotation_reveals_nothing() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    // v3 committed and recorded while v2's first reply was still in flight.
+    let newer = WebhookCredentialMeta {
+        key_version: 3,
+        rotated_at_ms: 9_000,
+        previous_valid_until_ms: None,
+    };
+    fx.controls
+        .store
+        .webhook_hook_record_rotation("hk_1", &newer)
+        .unwrap();
+
+    let late = fx
+        .controls
+        .rotate("hk_1", RotationMode::Immediate, "op-v2")
+        .await
+        .unwrap();
+    assert!(
+        late.secret.is_none(),
+        "a superseded credential is never shown"
+    );
+    assert!(late.superseded);
+    assert_eq!(
+        late.credential, newer,
+        "the settings row shows the current one"
+    );
+    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    assert_eq!(record.credential, newer);
+
+    let replay = fx
+        .controls
+        .rotate("hk_1", RotationMode::Immediate, "op-v2")
+        .await
+        .unwrap();
+    assert!(replay.replayed && replay.secret.is_none() && replay.superseded);
+    assert!(fx
+        .controls
+        .store
+        .webhook_hook_operation("op-v2")
+        .unwrap()
+        .is_some());
+}

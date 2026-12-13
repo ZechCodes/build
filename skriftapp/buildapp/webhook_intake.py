@@ -11,6 +11,7 @@ device also recovers pending calls on its own.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib
 import inspect
@@ -35,6 +36,8 @@ WAKE_MODULE = "buildapp.webhook_socket_wakeups"
 DEFAULT_RATE_LIMIT = 120
 DEFAULT_RATE_WINDOW = timedelta(minutes=1)
 DEFAULT_MAX_TRACKED_HOOKS = 10_000
+# The wake only shortens the device's wait; the 202 never waits longer than this for it.
+DEFAULT_WAKE_TIMEOUT = 1.0
 
 logger = logging.getLogger(__name__)
 
@@ -143,8 +146,11 @@ def checked_headers(headers: RawHeaders) -> list[tuple[str, bytes]]:
 
 
 class WebhookIntake:
-    def __init__(self, queue: WebhookQueue, *, wake: Wake | None = None, rate: HookRateLimit | None = None):
-        self._queue = queue
+    def __init__(
+        self, queue: WebhookQueue, *, wake: Wake | None = None, rate: HookRateLimit | None = None,
+        wake_timeout: float = DEFAULT_WAKE_TIMEOUT,
+    ):
+        self._queue, self._wake_timeout = queue, wake_timeout
         self._wake = wake or module_wake(queue.sessions)
         self._rate = rate or HookRateLimit()
 
@@ -165,9 +171,10 @@ class WebhookIntake:
 
     async def _wake_safely(self, device_id: UUID) -> None:
         try:
-            woken = self._wake(device_id)
-            if inspect.isawaitable(woken):
-                await woken
+            async with asyncio.timeout(self._wake_timeout):
+                woken = self._wake(device_id)
+                if inspect.isawaitable(woken):
+                    await woken
         except Exception as error:  # noqa: BLE001 - the call is committed; only the wake failed
             logger.warning("webhook wake failed after commit: %s", type(error).__name__)
 

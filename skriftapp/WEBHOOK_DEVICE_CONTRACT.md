@@ -108,8 +108,9 @@ no acceptance seals to it afterwards.
 
 After a newly stored call commits, intake calls
 `buildapp.webhook_socket_wakeups.notify_delivery_committed(sessions, device_id)`
-(awaited if it returns an awaitable). A missing module or any failure is logged
-by exception type only and never changes the receipt.
+(awaited if it returns an awaitable), for at most one second. A missing module, a
+failure or a stall past that bound is logged by exception type only and never
+changes or delays the receipt beyond it.
 
 ## Logging
 

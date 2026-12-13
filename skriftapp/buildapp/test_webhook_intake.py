@@ -2,6 +2,7 @@
 headers and rate, sealed to the device's current recipient key before anything is
 stored, and 202 with a receipt only after the commit."""
 
+import asyncio
 import base64
 import json
 import logging
@@ -19,7 +20,7 @@ from buildapp.db_test_support import asgi_app, create_skrift_tables, engine_for,
 from buildapp.test_webhook_crypto import _decode_plaintext, _open
 from buildapp.webhook_crypto import MAX_BODY_BYTES, epoch_milliseconds
 from buildapp.webhook_ingress_test_support import repair_signing_device, signing_device
-from buildapp.webhook_intake import HookRateLimit, WebhookIntake
+from buildapp.webhook_intake import DEFAULT_WAKE_TIMEOUT, HookRateLimit, WebhookIntake
 from buildapp.webhook_intake_controller import INTAKE_PATH, TOKEN_HEADER, WebhookIntakeController
 from buildapp.webhook_models import HostedWebhookDelivery
 from buildapp.webhook_queue import WebhookQueue
@@ -341,6 +342,26 @@ async def test_a_failing_wake_still_returns_the_committed_receipt(client, world)
     again = await post(client, world, **{"idempotency-key": "k-1"})
     assert again.json() == {**first.json(), "duplicate": True}
     assert await delivery_count(world) == 1
+
+
+async def test_a_stalled_wake_is_abandoned_without_holding_the_receipt(world):
+    abandoned = asyncio.Event()
+
+    async def stalled(_device_id):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            abandoned.set()
+
+    intake = WebhookIntake(world.queue, wake=stalled, wake_timeout=0.05)
+    receiving = intake.receive(world.hook.secret, BODY, [("idempotency-key", b"k-1")])
+    receipt = await asyncio.wait_for(receiving, 5)
+    assert receipt.duplicate is False and abandoned.is_set()
+    assert await delivery_count(world) == 1
+
+
+def test_the_default_wake_bound_is_short():
+    assert 0 < DEFAULT_WAKE_TIMEOUT <= 2
 
 
 async def test_without_a_wake_module_the_receipt_is_unchanged(world, monkeypatch):

@@ -174,24 +174,34 @@ class HookLifecycle:
         await db.execute(delete(Operation).where(
             Operation.device_id == actor.device_id, Operation.created_at <= now - OPERATION_RETENTION,
         ))
-        db.add(Operation(
-            id=uuid4(), device_id=actor.device_id, device_epoch=actor.authorization_epoch,
-            pairing_created_at=hook.pairing_created_at, operation_id=operation_id, kind=request.kind,
-            hook_id=hook.id, request=request.detail, result=result, created_at=now,
-        ))
         try:
-            await db.flush()
+            async with db.begin_nested():
+                db.add(Operation(
+                    id=uuid4(), device_id=actor.device_id, device_epoch=actor.authorization_epoch,
+                    pairing_created_at=hook.pairing_created_at, operation_id=operation_id,
+                    kind=request.kind, hook_id=hook.id, request=request.detail, result=result,
+                    created_at=now,
+                ))
         except IntegrityError:
             # Requests naming different hooks lock different rows, so a concurrent one
-            # can claim this id after ``_prior`` looked; the whole change rolls back.
+            # can claim this id after ``_prior`` looked. Only that is a conflict; the
+            # caller's transaction then rolls back the whole change.
+            if await _operation_row(db, actor, hook.pairing_created_at, operation_id) is None:
+                raise
             raise OperationConflict("operation id already used for another request") from None
 
 
 async def _prior(db: AsyncSession, actor: DeviceActor, pairing: CurrentPairing, operation_id: str) -> Operation | None:
+    return await _operation_row(db, actor, pairing.created_at, operation_id)
+
+
+async def _operation_row(
+    db: AsyncSession, actor: DeviceActor, pairing_created_at: datetime, operation_id: str,
+) -> Operation | None:
     return await db.scalar(select(Operation).where(
         Operation.device_id == actor.device_id,
         Operation.device_epoch == actor.authorization_epoch,
-        Operation.pairing_created_at == pairing.created_at,
+        Operation.pairing_created_at == pairing_created_at,
         Operation.operation_id == operation_id,
     ))
 

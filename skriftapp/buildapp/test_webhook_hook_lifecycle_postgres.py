@@ -7,11 +7,14 @@ import asyncio
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 import buildapp.webhook_hook_lifecycle as lifecycle_module
 from buildapp.db_test_support import create_skrift_tables, session_maker_for
 from buildapp.test_webhook_queue_postgres import count, fresh_database
 from buildapp.webhook_hook_lifecycle import HookLifecycle, OperationConflict
+from buildapp.webhook_ingress_models import HostedWebhookOperation
 from buildapp.webhook_models import HostedWebhookCredential
 from buildapp.webhook_queue_test_support import (
     FakeClock,
@@ -76,3 +79,21 @@ async def test_racing_requests_for_one_operation_id_leave_one_winner(
     assert await count(sessions, HostedWebhookCredential) == 2 + (
         getattr(winner, "secret", None) is not None
     )
+
+
+async def test_an_unrelated_integrity_error_propagates_and_changes_nothing(
+    sessions, monkeypatch
+):
+    clock = FakeClock()
+    queue, lifecycle = queue_over(sessions, clock), HookLifecycle(sessions, clock=clock)
+    device = await paired_device(sessions)
+    first_hook = await queue.register(device.actor, registration("reg-1"))
+    second_hook = await queue.register(device.actor, registration("reg-2"))
+    await lifecycle.rotate(device.actor, first_hook.hook_id, "immediate", "op-1")
+    async with sessions() as db:
+        taken = await db.scalar(select(HostedWebhookOperation.id))
+    monkeypatch.setattr(lifecycle_module, "uuid4", lambda: taken)
+    with pytest.raises(IntegrityError):
+        await lifecycle.rotate(device.actor, second_hook.hook_id, "immediate", "op-2")
+    assert await queue.authenticate(second_hook.secret) is not None
+    assert await count(sessions, HostedWebhookCredential) == 3

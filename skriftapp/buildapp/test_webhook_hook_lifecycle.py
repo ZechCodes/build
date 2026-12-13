@@ -7,6 +7,7 @@ from datetime import timedelta
 import pytest
 import pytest_asyncio
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from buildapp import webhook_hook_lifecycle as lifecycle_module
 from buildapp.db_test_support import create_skrift_tables, engine_for, in_memory_session_maker
@@ -145,6 +146,22 @@ async def test_losing_a_race_for_an_operation_id_conflicts_and_changes_nothing(
     }
     with pytest.raises(OperationConflict):
         await racing[change]()
+    assert await queue.authenticate(other.secret) is not None
+    assert await count(sessions, HostedWebhookCredential) == 3
+
+
+async def test_an_unrelated_integrity_error_is_not_reported_as_a_conflict(
+    queue, lifecycle, sessions, device, hook, monkeypatch,
+):
+    """Only a committed row holding this operation id makes a conflict: a different
+    violation (here a reused primary key) propagates and still changes nothing."""
+    other = await queue.register(device.actor, registration("reg-2"))
+    await lifecycle.rotate(device.actor, hook.hook_id, "immediate", "op-1")
+    async with sessions() as db:
+        taken = await db.scalar(select(HostedWebhookOperation.id))
+    monkeypatch.setattr(lifecycle_module, "uuid4", lambda: taken)
+    with pytest.raises(IntegrityError):
+        await lifecycle.rotate(device.actor, other.hook_id, "immediate", "op-2")
     assert await queue.authenticate(other.secret) is not None
     assert await count(sessions, HostedWebhookCredential) == 3
 

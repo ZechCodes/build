@@ -61,6 +61,7 @@ const metadataUses = {
     ["tasks.asks",". has ( [\"tasks.asks\"] ) && names","eddcae38c6b309ddfd33e6a27319b58632d4824366ac97e91f2240b8910a644d"],
     ["tasks.secretAttachments","greeting , [ [\"tasks.secretAttachments\"] , \"tasks.secretDetail\" ]","3543fc632b79107ba49a218713d5afc0c2303ba24030932115ff59001c839388"],
     ["tasks.secretDetail","[ \"tasks.secretAttachments\" , [\"tasks.secretDetail\"] ] ) ;","3543fc632b79107ba49a218713d5afc0c2303ba24030932115ff59001c839388"],
+    ["tasks.waitingOnReviewApproval",". has ( [\"tasks.waitingOnReviewApproval\"] ) ; const","21952369ea546b7b4357bd8f3f10d3600062ef5b566a7c25344382dcad37ed96"],
     ["changes.subscriptions",". has ( [\"changes.subscriptions\"] ) ; const","44d664fb9679f90836ed574cfbc0fb74fdd4b7f8ef358b0452764b3502b47030"],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) , ackConfirmMethods",["2bba0c84", "1b2406fe", "f778b8d2", "57685bb8", "c85e1707", "7cb7da57", "5e64757a", "cda9f13c"].join("")],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) ) }",["2bba0c84", "1b2406fe", "f778b8d2", "57685bb8", "c85e1707", "7cb7da57", "5e64757a", "cda9f13c"].join("")],
@@ -374,7 +375,7 @@ const sourceFingerprintParts = {
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
-  "core/bridgeApi/v1/index.js": ["1b72a672", "ab2c71ae", "ae0cfd55", "dd1076ce", "f4101557", "a647093a", "decd0e57", "b9aa18b9"],
+  "core/bridgeApi/v1/index.js": ["c2105fd5", "cc3c1e14", "bbf6fbee", "5a35cd4c", "a3352ab8", "c69e4f56", "3937a997", "b092e674"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -414,7 +415,7 @@ const sourceFingerprintParts = {
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["bcda45e8", "ebdd563f", "6ffea994", "7af3d011", "aa23ec28", "47f43566", "3230ff41", "e906f2bc"],
+  "core/deviceContexts.js": ["388d6a41", "7d50a113", "5cde27ce", "94d4d25e", "cd360ddf", "f2e7805e", "88c55b26", "198af833"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
   "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
@@ -517,6 +518,7 @@ const sourceFingerprintParts = {
   "core/taskComposer.js": ["e05fbc50", "6cf2d9d0", "ac76b0a9", "97ad7e2c", "bcb6e67c", "37f62a1e", "71bd4d7f", "19e10d94"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
+  "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],
   "core/taskMutationFence.js": ["8fc6118d", "0a181d23", "1500081f", "13028d1e", "76a00e03", "b134ec62", "91472ba0", "5c77ddae"],
   "core/taskPaneSummaryReads.js": ["38940784", "0edcdfa7", "9b24a843", "58a0edf6", "142d6012", "742d2793", "d3f0c487", "d74a2d8e"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],

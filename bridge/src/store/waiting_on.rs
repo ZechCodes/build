@@ -1,6 +1,8 @@
 //! Same-project dependency graph and durable lifecycle reconciliation (W1).
 //! No assignment or delivery authority is inferred from task reads.
 
+mod approval;
+mod edges;
 mod graph;
 mod observed;
 mod reads;
@@ -11,7 +13,13 @@ use crate::tracker::{Actor, Task, TaskComment, TaskEvent};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-pub(super) use reconciliation::{note_activity, note_task_write};
+pub(crate) use approval::unresolved_sql;
+pub(crate) use edges::parse_edges;
+pub use edges::{ApprovalState, ConditionalEdge, DependencyCondition, WaitingOnEdge};
+pub(super) use reads::{closed_approval_prerequisite_ids, is_blocked};
+pub(super) use reconciliation::{
+    note_activity, note_assignment_change, note_review_change, note_task_write,
+};
 
 /// Support databases written by earlier W1 snapshots before the schema batch
 /// creates the resolution-cause index. The released schema-15 store has no table.
@@ -23,6 +31,16 @@ pub(super) fn ensure_reconciliation_columns(conn: &Connection) -> Result<(), Sto
     if !columns.is_empty() && !columns.iter().any(|column| column == "resolution_changed") {
         conn.execute(
             "ALTER TABLE tracker_dependency_reconcile ADD COLUMN resolution_changed INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    let mut statement = conn.prepare("PRAGMA table_info(tracker_task_dependencies)")?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if !columns.is_empty() && !columns.iter().any(|column| column == "condition") {
+        conn.execute(
+            "ALTER TABLE tracker_task_dependencies ADD COLUMN condition TEXT NOT NULL DEFAULT 'done' CHECK(condition IN ('done', 'review_approved'))",
             [],
         )?;
     }
@@ -46,6 +64,14 @@ pub struct DependencyDigest {
     pub status: String,
     pub resolved: bool,
     pub resolved_by: Option<String>,
+    #[serde(default)]
+    pub condition: DependencyCondition,
+    #[serde(default)]
+    pub approval_state: ApprovalState,
+    #[serde(default)]
+    pub responsible_actor: Option<crate::tracker::Assignee>,
+    #[serde(skip)]
+    pub(crate) owner_candidates: [Option<String>; 2],
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,7 +102,9 @@ impl Store {
         events: &[TaskEvent],
         waiting_on: &[String],
     ) -> Result<Task, StoreError> {
-        self.in_waiting_on_transaction(|tx| create_task_in_tx(tx, draft, events, waiting_on))
+        self.in_waiting_on_transaction(|tx| {
+            create_task_in_tx(tx, draft, events, &WaitingOnEdge::done_edges(waiting_on))
+        })
     }
 
     /// Seed a fixture in one commit while validating each task and its edges.
@@ -88,7 +116,9 @@ impl Store {
         self.in_waiting_on_transaction(|tx| {
             drafts
                 .into_iter()
-                .map(|(draft, blockers)| create_task_in_tx(tx, draft, &[], &blockers))
+                .map(|(draft, blockers)| {
+                    create_task_in_tx(tx, draft, &[], &WaitingOnEdge::done_edges(&blockers))
+                })
                 .collect()
         })
     }
@@ -118,7 +148,14 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.in_waiting_on_transaction(|tx| {
             let task = require_task(tx, project, task_id)?;
-            graph::edit(tx, &task, add, remove, actor, now)
+            graph::edit(
+                tx,
+                &task,
+                &WaitingOnEdge::done_edges(add),
+                remove,
+                actor,
+                now,
+            )
         })
     }
 
@@ -134,8 +171,16 @@ impl Store {
         actor: &Actor,
     ) -> Result<(), StoreError> {
         self.in_waiting_on_transaction(|tx| {
-            save_activity_and_dependencies(tx, task, comments, events, add, remove, actor)
-                .map(|_| ())
+            save_activity_and_dependencies(
+                tx,
+                task,
+                comments,
+                events,
+                &WaitingOnEdge::done_edges(add),
+                remove,
+                actor,
+            )
+            .map(|_| ())
         })
     }
 
@@ -185,7 +230,7 @@ fn create_task_in_tx(
     tx: &rusqlite::Transaction,
     draft: Task,
     events: &[TaskEvent],
-    waiting_on: &[String],
+    waiting_on: &[WaitingOnEdge],
 ) -> Result<Task, StoreError> {
     let number = super::tracker::next_task_number(tx, &draft.project_path)?;
     let task = Task { number, ..draft };
@@ -207,7 +252,7 @@ fn save_activity_and_dependencies(
     task: &Task,
     comments: &[TaskComment],
     events: &[TaskEvent],
-    add: &[String],
+    add: &[WaitingOnEdge],
     remove: &[String],
     actor: &Actor,
 ) -> Result<(Task, Vec<TaskEvent>), StoreError> {

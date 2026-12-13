@@ -13,7 +13,7 @@ impl Store {
         &self,
         draft: Task,
         events: &[TaskEvent],
-        waiting_on: &[String],
+        waiting_on: &[WaitingOnEdge],
     ) -> Result<TrackerTaskPublication, StoreError> {
         self.create_tracker_task_waiting_on_with_receipt(
             None,
@@ -67,7 +67,7 @@ impl Store {
     pub(crate) fn edit_waiting_on_observed(
         &self,
         prepared: &Task,
-        add: &[String],
+        add: &[WaitingOnEdge],
         remove: &[String],
         actor: &Actor,
         now: &str,
@@ -87,7 +87,7 @@ impl Store {
         task: &Task,
         comments: &[TaskComment],
         events: &[TaskEvent],
-        add: &[String],
+        add: &[WaitingOnEdge],
         remove: &[String],
         actor: &Actor,
     ) -> Result<(TrackerTaskPublication, Vec<TaskEvent>), StoreError> {

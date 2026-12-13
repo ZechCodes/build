@@ -300,6 +300,7 @@ CREATE TABLE IF NOT EXISTS tracker_task_dependencies (
     waiting_on_task_id TEXT NOT NULL REFERENCES tracker_tasks(id) ON DELETE CASCADE,
     position INTEGER NOT NULL,
     task_number INTEGER NOT NULL,
+    condition TEXT NOT NULL DEFAULT 'done' CHECK(condition IN ('done', 'review_approved')),
     PRIMARY KEY(task_id, waiting_on_task_id),
     CHECK(task_id <> waiting_on_task_id)
 );

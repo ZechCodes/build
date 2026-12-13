@@ -11,6 +11,7 @@
 // `error.code` whatever it is talking to.
 
 import { managementCallSupported, usesSecretManagement } from "../../secretManagementSupport.js";
+import { needsTaskApprovalWait, TASK_APPROVAL_WAIT_UPDATE } from "../../taskApprovalWaits.js";
 import { usesTaskSecrets } from "../../taskSecretSupport.js";
 import { satisfies } from "../semver.js";
 import { compactionWriteError } from "./compactionParams.js";
@@ -190,8 +191,9 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
   const secretAttachments = taskSecretRoute && base.secrets.attachments
     && supportsSecretFeature(names, greeting, ["tasks.secretAttachments", "tasks.secretDetail"]);
   const asks = supportsTaskAsks(names);
+  const waitingOnReviewApproval = names.has("tasks.waitingOnReviewApproval");
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
-  return { ...base, tasks: { ...base.tasks, secretAttachments, asks }, secrets: { ...base.secrets, management } };
+  return { ...base, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
 }
 
 function baseCapabilitiesOf(greeting, names, version) {
@@ -310,6 +312,12 @@ function guardManagement(capabilities, [method, params]) {
   }
 }
 
+function guardApprovalWait(capabilities, [method, params]) {
+  if (needsTaskApprovalWait(method, params) && !capabilities.tasks.waitingOnReviewApproval) {
+    throw new ApiError("unknown_method", TASK_APPROVAL_WAIT_UPDATE);
+  }
+}
+
 /** The pushes the greeting names. A greeting that names none claims none. */
 function eventsOf(greeting) {
   return Array.isArray(greeting?.events) ? greeting.events.filter((name) => typeof name === "string") : [];
@@ -329,6 +337,7 @@ export function create(call, greeting, { writeOperations, taskSecretRoute, manag
   const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes });
   const wrapped = async (...args) => {
     guardManagement(capabilities, args);
+    guardApprovalWait(capabilities, args);
     const refusal = compactionWriteError(args[0], args[1], capabilities.compaction.harnessThresholds);
     if (refusal) throw new ApiError(refusal.code, refusal.message);
     let reply;

@@ -312,9 +312,10 @@ fn invalid_metadata_refs() -> &'static str {
 }
 
 fn dependencies(id: &str) -> String {
+    let unresolved = crate::store::waiting_on::unresolved_sql("d", "b");
     format!("json_object('blocked',json(CASE WHEN (SELECT state='open' AND status<>'done' FROM tracker_tasks WHERE id={id}) AND
         EXISTS(SELECT 1 FROM tracker_task_dependencies d JOIN tracker_tasks b ON b.id=d.waiting_on_task_id
-            WHERE d.task_id={id} AND b.state<>'closed' AND b.status<>'done') THEN 'true' ELSE 'false' END),
+            WHERE d.task_id={id} AND {unresolved}) THEN 'true' ELSE 'false' END),
         'waiting_on_count',(SELECT COUNT(*) FROM tracker_task_dependencies WHERE task_id={id}),
         'blocks_count',(SELECT COUNT(*) FROM tracker_task_dependencies WHERE waiting_on_task_id={id}))")
 }

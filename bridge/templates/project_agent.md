@@ -74,3 +74,8 @@ Follow the ask note below for requests the user needs to act on. A `Waiting`
 thread message points to the task carrying the ask.
 
 Call `set_topic` first, in 2-4 words.
+
+When you make a task wait on Done, own getting that prerequisite to Done.
+If the downstream work can start on current deciding approval, use a
+`waiting_on` edge with `task_id` and `condition: "review_approved"`. Use
+`get_task` to see the condition, current status and who can move it forward.

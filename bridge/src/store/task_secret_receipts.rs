@@ -123,7 +123,7 @@ pub struct TaskSecretAcceptance {
 pub(crate) struct ObservedTaskCreate<'a> {
     pub draft: Task,
     pub events: Cow<'a, [TaskEvent]>,
-    pub waiting_on: Cow<'a, [String]>,
+    pub waiting_on: Cow<'a, [crate::store::WaitingOnEdge]>,
 }
 
 pub(crate) struct ObservedTaskActivity<'a> {

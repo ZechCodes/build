@@ -7,6 +7,7 @@
 // state lives in appState.js, so this registry never imports the app shell
 // or the connection layer that consumes it.
 
+import { needsTaskApprovalWait, TASK_APPROVAL_WAIT_UPDATE } from "./taskApprovalWaits.js";
 import { retireFileUploads } from "./fileUploads.js";
 import { App } from "../appState.js";
 import { releaseScope, scopeFor } from "./cacheScope.js";
@@ -167,6 +168,7 @@ function requireTaskSecretGreeting(greeting, method, params) {
   if (needsTaskWaitingOn(method, params) && !greeting.capabilities.tasks.waitingOn) {
     throw new ApiError("unknown_method", TASK_WAITING_ON_UPDATE);
   }
+  requireTaskApprovalWait(greeting.capabilities, method, params);
   requireTaskSecretPlacement(greeting.capabilities, method, params);
 }
 
@@ -209,9 +211,16 @@ async function askCompaction(context, transport, asked) {
 
 // Unlike a legacy assignment, a prerequisite or retry request can be silently
 // misread by an older decoder. Wait for its current greeting before sending.
+function requireTaskApprovalWait(capabilities, method, params) {
+  if (needsTaskApprovalWait(method, params) && capabilities?.tasks?.waitingOnReviewApproval !== true) {
+    throw new ApiError("unknown_method", TASK_APPROVAL_WAIT_UPDATE);
+  }
+}
+
 async function askTaskWaitingOn(context, transport, asked) {
   const request = await whenGreeted(context, () => {
     if (context.adapter?.capabilities?.tasks?.waitingOn !== true) throw new Error(TASK_WAITING_ON_UPDATE);
+    requireTaskApprovalWait(context.adapter.capabilities, asked[0], asked[1]);
     return transport()(...asked);
   });
   if (!request) throw new Error(deviceAwayMark(context));

@@ -6,6 +6,11 @@ pub(in crate::store) fn cancel_task(tx: &Transaction, task_id: &str) -> Result<(
     if let Some(mut intent) = current(tx, task_id)? {
         intent.state = "cancelled".into();
         write(tx, &intent)?;
+        crate::store::waiting_on::note_assignment_change(
+            tx,
+            task_id,
+            &crate::store::now_rfc3339(),
+        )?;
     }
     Ok(())
 }

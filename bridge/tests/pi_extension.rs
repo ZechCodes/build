@@ -386,14 +386,17 @@ fn missing_runtime_environment_aborts_before_spawning_mcp() {
     }
 }
 
+const REAL_MCP_DISCOVERIES: [&str; 2] =
+    ["tasks.secretAttachments", "tasks.waitingOnReviewApproval"];
+
 fn real_mcp_daemon_reply(index: usize, frame: &Value) -> Option<Value> {
-    if index == 0 {
+    if let Some(capability) = REAL_MCP_DISCOVERIES.get(index) {
         assert_eq!(
             frame,
             &serde_json::json!({
                 "task_id": "agent-real-mcp",
                 "session_token": "rotated-real-token",
-                "discover": "tasks.secretAttachments"
+                "discover": capability
             })
         );
         return Some(serde_json::json!({
@@ -419,14 +422,14 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
     let received = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut frames = Vec::new();
-        while frames.len() < 3 {
+        while frames.len() < REAL_MCP_DISCOVERIES.len() + 2 {
             let (mut stream, _) = loop {
                 match listener.accept() {
                     Ok(accepted) => break accepted,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         assert!(
                             Instant::now() < deadline,
-                            "real MCP child did not send discovery, the message action and report"
+                            "real MCP child did not send both discoveries, the message action and report"
                         );
                         std::thread::sleep(Duration::from_millis(10));
                     }
@@ -468,8 +471,8 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
         r#"{"message_id":"message-real-mcp"}"#
     );
     let forwarded = received.join().unwrap();
-    let [_, request, report] = forwarded.as_slice() else {
-        panic!("expected discovery, action and report: {forwarded:?}");
+    let [_, _, request, report] = forwarded.as_slice() else {
+        panic!("expected secret discovery, approval discovery, action and report: {forwarded:?}");
     };
     assert_eq!(request["task_id"], "agent-real-mcp");
     assert_eq!(request["session_token"], "rotated-real-token");

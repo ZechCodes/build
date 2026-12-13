@@ -359,6 +359,16 @@ it("shows cached approval custody and keeps a superseded approval from repaintin
   expect(row(21).querySelectorAll("a")).toHaveLength(1);
   expect(row(21).textContent).toContain("Waiting");
 
+  const merged = { ...approved, dependencies: { blocked: true, waiting_on: [
+    { ...approved.dependencies.waiting_on[0], approval_state: "merged" },
+    { ...done, approval_state: "merged", responsible_actor: reviewer },
+  ] } };
+  await publish(merged);
+  await vi.waitFor(() => expect(row(21).textContent).toContain("Review merged"));
+  expect(row(20).textContent).toContain("Approved · resolved");
+  expect(row(21).textContent).toContain("Next actor · Reviewer One");
+  expect(row(21).textContent).not.toContain("Merge owner");
+
   const reblocked = { ...initial, status: "in_progress", deferred_assignment: { id: "held", state: "consumed" } };
   await publish(reblocked);
   await vi.waitFor(() => expect(row(20).textContent).toContain("Reviewer · Reviewer One"));

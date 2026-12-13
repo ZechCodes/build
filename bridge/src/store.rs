@@ -117,7 +117,11 @@ pub use task_summaries::{
     TaskQueryPosition, TaskSummaryCandidate, MAX_SUMMARY_CANDIDATES,
 };
 mod waiting_on;
-pub use waiting_on::{DependencyDigest, DependencySummary, DependentsPage, WaitingOnPage};
+pub(crate) use waiting_on::parse_edges;
+pub use waiting_on::{
+    ApprovalState, ConditionalEdge, DependencyCondition, DependencyDigest, DependencySummary,
+    DependentsPage, WaitingOnEdge, WaitingOnPage,
+};
 mod terminal_attention;
 mod user_session;
 mod workspace_lifecycle;

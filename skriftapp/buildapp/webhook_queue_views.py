@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Row, Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from buildapp.webhook_models import HostedWebhookCredential, HostedWebhookDelivery, HostedWebhookHook
@@ -226,7 +226,22 @@ async def calls(db: AsyncSession, actor: Actor, hook_id: UUID | str, after: str 
     return CallPage([call_view(row) for row in rows[:limit]], _next_cursor(rows, limit))
 
 
-def call_view(row: HostedWebhookDelivery) -> CallView:
+CALL_METADATA = (
+    HostedWebhookDelivery.id, HostedWebhookDelivery.hook_id, HostedWebhookDelivery.status,
+    HostedWebhookDelivery.received_at, HostedWebhookDelivery.expires_at, HostedWebhookDelivery.stored_at,
+    HostedWebhookDelivery.closed_at, HostedWebhookDelivery.closed_code, HostedWebhookDelivery.settled_at,
+    HostedWebhookDelivery.failure_code, HostedWebhookDelivery.body_bytes, HostedWebhookDelivery.key_version,
+)
+"""The delivery columns a ``CallView`` and its ordering/grouping need, never the
+envelope or MACs: select these for metadata reads rather than whole rows."""
+
+
+def call_metadata() -> Select:
+    return select(*CALL_METADATA)
+
+
+def call_view(row: HostedWebhookDelivery | Row) -> CallView:
+    """A call's view from a whole delivery row or a ``call_metadata()`` row."""
     return CallView(
         delivery_id=str(row.id), status=row.status, received_at=row.received_at,
         expires_at=row.expires_at, stored_at=row.stored_at, closed_at=row.closed_at, closed_code=row.closed_code,

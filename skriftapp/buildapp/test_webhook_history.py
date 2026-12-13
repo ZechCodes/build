@@ -1,11 +1,13 @@
 """The device's bounded history reads: one hook's calls newest first and the
 pairing's hook inventory, each paged by cursors bound to the request that issued them."""
 
+from contextlib import contextmanager
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import event
 
 from buildapp.db_test_support import create_skrift_tables, engine_for, in_memory_session_maker
 from buildapp.webhook_history import MAX_PAGE, WebhookHistory
@@ -281,6 +283,39 @@ async def test_call_views_never_hold_payload_or_fingerprints(history, queue, dev
     [view] = (await history.calls(device.actor, hook.hook_id, None, 10)).calls
     fields = set(vars(view))
     assert not fields & {"envelope", "sender_key_mac", "content_mac", "secret", "body", "headers"}
+
+
+@contextmanager
+def statements_on(sessions):
+    """Every SQL statement the history reads issue while inside the block."""
+    issued = []
+    sync_engine = engine_for(sessions).sync_engine
+
+    def record(_conn, _cursor, statement, *_rest):
+        issued.append(statement)
+
+    event.listen(sync_engine, "before_cursor_execute", record)
+    try:
+        yield issued
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", record)
+
+
+PAYLOAD_COLUMNS = ("envelope", "sender_key_mac", "content_mac")
+
+
+async def test_history_reads_never_load_a_pending_calls_envelope_or_macs(history, queue, sessions, device, hook):
+    receipt = await accepted(queue, hook, sender_key="sender-1")
+    [expected] = (await queue.calls(device.actor, hook.hook_id)).calls
+    with statements_on(sessions) as issued:
+        [listed] = (await history.calls(device.actor, hook.hook_id, None, 10)).calls
+        [entry] = (await history.hooks(device.actor, None, None, 10)).hooks
+    delivery_reads = [sql for sql in issued if "hosted_webhook_deliveries" in sql]
+    assert len(delivery_reads) >= 2
+    for sql in delivery_reads:
+        assert not [column for column in PAYLOAD_COLUMNS if column in sql], sql
+    assert listed == entry.last_call == expected
+    assert (listed.delivery_id, listed.status, listed.body_bytes) == (receipt.delivery_id, "pending", 10)
 
 
 # Inventory

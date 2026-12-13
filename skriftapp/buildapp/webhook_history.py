@@ -126,8 +126,8 @@ async def _last_calls(db: AsyncSession, hook_ids: list[UUID]) -> dict[UUID, Call
         order_by=(HostedWebhookDelivery.received_at.desc(), HostedWebhookDelivery.id.desc()),
     ).label("rank")
     ranked = select(HostedWebhookDelivery.id, rank).where(HostedWebhookDelivery.hook_id.in_(hook_ids)).subquery()
-    newest = select(HostedWebhookDelivery).join(ranked, ranked.c.id == HostedWebhookDelivery.id).where(ranked.c.rank == 1)
-    return {row.hook_id: views.call_view(row) for row in await db.scalars(newest)}
+    newest = views.call_metadata().join(ranked, ranked.c.id == HostedWebhookDelivery.id).where(ranked.c.rank == 1)
+    return {row.hook_id: views.call_view(row) for row in await db.execute(newest)}
 
 
 class WebhookHistory:
@@ -161,13 +161,13 @@ class WebhookHistory:
             position = self._position(binding, cursor)
             await self._require_hook(db, actor, pairing, hook, hook_id)
             statement = (
-                select(HostedWebhookDelivery).where(HostedWebhookDelivery.hook_id == hook)
+                views.call_metadata().where(HostedWebhookDelivery.hook_id == hook)
                 .order_by(HostedWebhookDelivery.received_at.desc(), HostedWebhookDelivery.id.desc())
                 .limit(limit + 1)
             )
             if position is not None:
                 statement = statement.where(_newer_calls_than(position))
-            rows = list(await db.scalars(statement))
+            rows = (await db.execute(statement)).all()
         return CallHistoryPage(
             [views.call_view(row) for row in rows[:limit]],
             self._next_cursor(binding, rows, limit, lambda row: Position(row.received_at, row.id)),

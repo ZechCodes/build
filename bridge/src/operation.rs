@@ -16,8 +16,8 @@ use crate::models::{AgentProvider, ModelChoice};
 use crate::templates::{
     fill, MESSAGE_AGENT_NAME, MESSAGE_DELIVERY_EMPTY_BODY, MESSAGE_DELIVERY_HANDED_TASK,
     MESSAGE_DELIVERY_NATIVE_PAYLOAD, MESSAGE_DELIVERY_PRIOR_CONTEXT,
-    MESSAGE_DELIVERY_SCOPE_OPERATION, MESSAGE_DELIVERY_SCOPE_UNREAD, MESSAGE_DELIVERY_VIEWED_TASK,
-    MESSAGE_DELIVERY_WORKSPACE,
+    MESSAGE_DELIVERY_SCOPE_OPERATION, MESSAGE_DELIVERY_SCOPE_UNREAD,
+    MESSAGE_DELIVERY_SCOPE_WEBHOOK, MESSAGE_DELIVERY_VIEWED_TASK, MESSAGE_DELIVERY_WORKSPACE,
 };
 use crate::thread::ThreadMessage;
 
@@ -110,11 +110,21 @@ impl OperationPayload {
         cold: bool,
         provider: AgentProvider,
     ) -> String {
-        self.render_delivery_prompt(
-            self.scoped(MESSAGE_DELIVERY_SCOPE_OPERATION, operation_id),
-            cold,
-            provider,
-        )
+        let scope = if self.relays_a_webhook() {
+            MESSAGE_DELIVERY_SCOPE_WEBHOOK
+        } else {
+            MESSAGE_DELIVERY_SCOPE_OPERATION
+        };
+        self.render_delivery_prompt(self.scoped(scope, operation_id), cold, provider)
+    }
+
+    /// Whether a webhook, not a person or an agent, sent every message here.
+    fn relays_a_webhook(&self) -> bool {
+        !self.messages.is_empty()
+            && self
+                .messages
+                .iter()
+                .all(|message| message.from_webhook.is_some())
     }
 
     pub fn legacy_delivery_prompt(&self, cold: bool, provider: AgentProvider) -> String {

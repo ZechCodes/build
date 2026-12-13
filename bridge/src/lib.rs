@@ -127,5 +127,7 @@ pub mod transport_report;
 pub mod update;
 pub mod watch;
 pub mod webhook_crypto;
+pub mod webhook_handler;
+pub mod webhook_inbox;
 pub mod workspace;
 pub mod worktree;

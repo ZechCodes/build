@@ -53,6 +53,7 @@ mod tracker;
 mod transactions;
 mod updates;
 mod watchers;
+mod webhook_delivery;
 mod workspaces;
 mod worktrees;
 

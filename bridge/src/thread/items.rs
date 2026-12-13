@@ -86,6 +86,21 @@ impl AgentIdentity {
 /// task, and the field is what lets a client draw the message as a task card
 /// and link `#12` without a second read.
 ///
+/// Where a webhook message came from: the hook, the delivery and the pinned
+/// handler revision that wrote it, and when the call arrived.
+///
+/// Carried on the message itself so every reader — the agent's envelope, a
+/// replay after restart, a client drawing the thread — sees the same
+/// provenance. Every field is an ASCII-graphic identifier the inbox validated,
+/// so none of them can break a line of the envelope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookProvenance {
+    pub hook_id: String,
+    pub delivery_id: String,
+    pub handler_revision: String,
+    pub received_at: String,
+}
+
 /// Absent on every other message, so a client that has never heard of it reads
 /// a conversation exactly as it always has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -624,6 +639,13 @@ pub struct ThreadMessage {
     /// so a client that has never heard of it reads those exactly as it has.
     #[serde(default, skip_serializing_if = "is_false")]
     pub from_build: bool,
+    /// The webhook this message relays, when a hook's handler wrote it.
+    ///
+    /// Always beside `from_build`: Build relays it, but its words are an
+    /// outside request's, neither the user's nor Build's own. Boxed for the
+    /// reason `from_agent` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_webhook: Option<Box<WebhookProvenance>>,
     /// The task this message handed over, when assigning one is what sent it.
     ///
     /// Boxed for the reason `from_agent` is: almost every message on almost

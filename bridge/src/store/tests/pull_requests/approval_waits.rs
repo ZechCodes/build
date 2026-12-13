@@ -216,7 +216,13 @@ fn approval_waits_release_the_synthetic_chain_without_releasing_done_waiters() {
         .unwrap()
         .unwrap();
     let approved = store.load_review(&review.id).unwrap().unwrap();
-    let (next, bindings) = received_snapshot();
+    let (next, mut bindings) = received_snapshot();
+    bindings[0]
+        .dedicated_branch_ref
+        .clone_from(&approved.bindings[0].dedicated_branch_ref);
+    bindings[0]
+        .receiving_ref
+        .clone_from(&approved.bindings[0].receiving_ref);
     store
         .save_review_received_snapshot(&review.id, approved.version, next, &bindings)
         .unwrap();

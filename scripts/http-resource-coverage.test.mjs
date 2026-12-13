@@ -29,7 +29,6 @@ const metadataUses = {
     ["build.agentDefaults","const AGENT_DEFAULTS_KEY = [\"build.agentDefaults\"] ; const NO_PREFERENCE","0948c02e682985320b70eb74656594986171f9c647c57de29ba950da34507beb"],
   ],
   "core/bridgeApi/v1/index.js": [
-    ["tasks.waitingOnReviewApproval",". has ( [\"tasks.waitingOnReviewApproval\"] ) ; const","21952369ea546b7b4357bd8f3f10d3600062ef5b566a7c25344382dcad37ed96"],
     // #1073 review: separate project/environment rename negotiation;
     // all occurrences remain finite capability metadata, not method producers.
     ["term.output","[ \"changes\" , [\"term.output\"] , \"term.reset\" ,","b8e7be171636f28e5b878f03d8bce6204bdeb46e57af38c774b5af07e1640e17"],
@@ -62,6 +61,7 @@ const metadataUses = {
     ["tasks.asks",". has ( [\"tasks.asks\"] ) && names","eddcae38c6b309ddfd33e6a27319b58632d4824366ac97e91f2240b8910a644d"],
     ["tasks.secretAttachments","greeting , [ [\"tasks.secretAttachments\"] , \"tasks.secretDetail\" ]","3543fc632b79107ba49a218713d5afc0c2303ba24030932115ff59001c839388"],
     ["tasks.secretDetail","[ \"tasks.secretAttachments\" , [\"tasks.secretDetail\"] ] ) ;","3543fc632b79107ba49a218713d5afc0c2303ba24030932115ff59001c839388"],
+    ["tasks.waitingOnReviewApproval",". has ( [\"tasks.waitingOnReviewApproval\"] ) ; const","21952369ea546b7b4357bd8f3f10d3600062ef5b566a7c25344382dcad37ed96"],
     ["changes.subscriptions",". has ( [\"changes.subscriptions\"] ) ; const","44d664fb9679f90836ed574cfbc0fb74fdd4b7f8ef358b0452764b3502b47030"],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) , ackConfirmMethods",["2bba0c84", "1b2406fe", "f778b8d2", "57685bb8", "c85e1707", "7cb7da57", "5e64757a", "cda9f13c"].join("")],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) ) }",["2bba0c84", "1b2406fe", "f778b8d2", "57685bb8", "c85e1707", "7cb7da57", "5e64757a", "cda9f13c"].join("")],

@@ -3,17 +3,12 @@ use super::*;
 
 pub(super) fn extend_tools(tools: &mut Vec<Value>) {
     let ids = json!({"type":"array","maxItems":20,"items":{"type":"string","minLength":1},"description":"Same-project prerequisite task IDs. Done or closed resolves each edge; closed work requires assessment."});
-    let edges = json!({"type":"array","maxItems":20,"items":{"oneOf":[
-        {"type":"string","minLength":1},
-        {"type":"object","additionalProperties":false,"required":["task_id","condition"],
-         "properties":{"task_id":{"type":"string","minLength":1},"condition":{"enum":["done","review_approved"]}}}
-    ]}});
     for tool in tools.iter_mut() {
         match tool["name"].as_str() {
             Some("create_task" | "link_task") => {
-                tool["inputSchema"]["properties"]["waiting_on"] = edges.clone();
+                tool["inputSchema"]["properties"]["waiting_on"] = ids.clone();
                 let description = tool["description"].as_str().unwrap_or_default().to_string();
-                tool["description"] = json!(format!("{description} waiting_on is atomic with the other links or creation. A held assignment creates no worker until every edge resolves. A string ID waits for Done. If you choose Done, own getting that prerequisite to Done. Use a review_approved edge when the current deciding approval is enough. Closure requires assessment."));
+                tool["description"] = json!(format!("{description} waiting_on is atomic with the other links or creation. A held assignment creates no worker until every edge resolves. A string ID waits for Done. If you choose Done, own getting that prerequisite to Done. Closure requires assessment."));
             }
             Some("assign_task") => {
                 tool["inputSchema"]["properties"]["retry_deferred_id"] = json!({"type":"string","description":"Retry the exact saved failed delivery, preserving target, note, requester and generation. Mutually exclusive with assignee and note."});
@@ -25,6 +20,24 @@ pub(super) fn extend_tools(tools: &mut Vec<Value>) {
     }
     tools.push(json!({"name":"unlink_task","description":"Remove waiting-on edges only. Last-edge removal releases an existing deferred assignment; an unassigned task starts no worker.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string"},"waiting_on":ids,"track":{"type":"boolean"}},"required":["task_id","waiting_on"]}}));
     tools.push(json!({"name":"list_task_dependents","description":"Read the tasks waiting on this same-project task. Bounded cursor pages include task summaries.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}},"required":["task_id"]}}));
+}
+
+pub(super) fn extend_approval_tools(tools: &mut Value) {
+    let edges = json!({"type":"array","maxItems":20,"items":{"oneOf":[
+        {"type":"string","minLength":1},
+        {"type":"object","additionalProperties":false,"required":["task_id","condition"],
+         "properties":{"task_id":{"type":"string","minLength":1},"condition":{"enum":["done","review_approved"]}}}
+    ]}});
+    for tool in tools.as_array_mut().expect("tools are an array") {
+        if !matches!(tool["name"].as_str(), Some("create_task" | "link_task")) {
+            continue;
+        }
+        tool["inputSchema"]["properties"]["waiting_on"] = edges.clone();
+        let description = tool["description"].as_str().unwrap_or_default();
+        tool["description"] = json!(format!(
+            "{description} Use a review_approved edge when current deciding approval is enough."
+        ));
+    }
 }
 
 pub(super) fn handle_call(id: &Value, name: &str, params: Option<&Value>) -> Option<Handled> {

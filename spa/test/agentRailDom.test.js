@@ -5986,6 +5986,47 @@ describe("a workspace's conversation", () => {
     expect(callsTo("workspace.ensure_conversation")).toHaveLength(2);
     expect(callsTo("agent.add")).toHaveLength(1);
   });
+
+  it("sends the restored workspace draft while the failed creation is refreshing", async () => {
+    const refreshStarted = Promise.withResolvers();
+    const heldRefresh = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const answer = bridge.call;
+    bridge.call = vi.fn(async (method, params) => {
+      if (method === "workspace.ensure_conversation") {
+        calls.push({ method, params });
+        if (callsTo(method).length === 1) throw new Error("workspace unavailable");
+        return { entity_id: "run-workspace" };
+      }
+      const reply = await answer(method, params);
+      if (method === "agent.start") started.resolve();
+      return reply;
+    });
+
+    await mount({ kind: "workspace", projectId: "p1", workspaceId: "workspace-1", autofocusComposer: true },
+      () => waitForRailPaint(() => expect(railHost().querySelector("#railinput")).toBeTruthy()));
+    refreshFeed.mockImplementationOnce(() => {
+      refreshStarted.resolve();
+      return heldRefresh.promise;
+    });
+    try {
+      railHost().querySelector("#railinput").value = "keep this draft";
+      railHost().querySelector("#railsend").click();
+      await refreshStarted.promise;
+      expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "workspace unavailable");
+      expect(railHost().querySelector("#railinput").value).toBe("keep this draft");
+
+      railHost().querySelector("#railsend").click();
+      expect(bubbles().some((bubble) => bubble.dataset.bubble === "agent")).toBe(true);
+      await started.promise;
+      expect(callsTo("workspace.ensure_conversation")).toHaveLength(2);
+      expect(callsTo("thread.post").map(({ params }) => params)).toEqual([
+        expect.objectContaining({ entity_id: "run-workspace", agent_id: "ag-2", body: "keep this draft" }),
+      ]);
+    } finally {
+      heldRefresh.resolve([]);
+    }
+  });
 });
 
 describe("creating an agent, before the daemon has answered for it", () => {

@@ -473,8 +473,10 @@ ordinary pool is full. Bounds and refusals, all retryable `busy`:
   only through `try_lock`.
 - A subscribe whose kinds need a worktree waits on a separate reconcile thread
   that answers every waiter of a pass at once. Waiting is capped at 256 waiters
-  and 5 s. An expired waiter's registration is withdrawn unless a later request
-  for the same subscription replaced it.
+  and 5 s. Expiry or a panicking watcher pass returns `busy` and withdraws
+  only registrations that have not been replaced. A panicking request gets
+  `handler failed` as in ordinary dispatch. Both workers continue serving
+  subsequent requests.
 
 Within a session, the three verbs keep their order relative to each other, but not
 relative to ordinary verbs. `FrameHandler::call` and the CLOSE path keep using the

@@ -20,6 +20,9 @@ struct Fixture {
 impl Fixture {
     /// A lane whose reconcile passes stop until [`Self::release`].
     fn holding_passes() -> Self {
+        Self::with_wait(WAIT)
+    }
+    fn with_wait(wait: Duration) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let state = AppState::new_unrooted(temp.path(), "main", true, "unused.sock").shared();
         let released = Arc::new(AtomicBool::new(false));
@@ -33,7 +36,7 @@ impl Fixture {
             }));
             app.session_control_services(&state)
         };
-        let control = SessionControl::start_with(services, 8, WAIT);
+        let control = SessionControl::start_with(services, 8, wait);
         Self {
             _temp: temp,
             state,
@@ -43,7 +46,7 @@ impl Fixture {
     }
 
     fn passing() -> Self {
-        let fixture = Self::holding_passes();
+        let fixture = Self::with_wait(2 * PROMPT);
         fixture.release();
         fixture
     }
@@ -208,4 +211,128 @@ fn an_answered_pass_forgets_its_waiters() {
     assert_eq!(answered["result"]["subscription_id"], "s-git");
     assert_eq!(fixture.held("client"), vec![("s-git".to_string(), true)]);
     assert_eq!(fixture.tracked(), 0);
+}
+
+#[test]
+fn a_panicking_request_does_not_stop_the_next_greeting() {
+    let fixture = Fixture::passing();
+    let (client, received) = session("client", 1);
+    let first = AtomicBool::new(true);
+    let client = client.bound(
+        1,
+        Arc::new(move || {
+            assert!(!first.swap(false, Ordering::AcqRel), "failed event check");
+            true
+        }),
+        Arc::new(Mutex::new(())),
+    );
+    fixture.send(
+        &client,
+        "bad",
+        "changes.subscribe",
+        subscription("s", "state"),
+    );
+    assert_eq!(reply(&received, "bad")["error"], "handler failed");
+    fixture.send(&client, "next", "session.hello", json!({}));
+    assert_eq!(reply(&received, "next")["ok"], true);
+}
+
+#[test]
+fn a_panicking_pass_withdraws_the_subscription_and_the_next_pass_succeeds() {
+    let fixture = Fixture::passing();
+    let (client, received) = session("client", 1);
+    let first = AtomicBool::new(true);
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .watchers()
+        .hold_passes(Arc::new(move || {
+            assert!(!first.swap(false, Ordering::AcqRel), "failed pass");
+        }));
+    fixture.send(
+        &client,
+        "bad",
+        "changes.subscribe",
+        subscription("s", "git"),
+    );
+    assert!(is_busy(&reply(&received, "bad")));
+    assert!(fixture.held("client").is_empty());
+    assert_eq!(fixture.tracked(), 0);
+
+    fixture.send(
+        &client,
+        "next",
+        "changes.subscribe",
+        subscription("s", "git"),
+    );
+    assert_eq!(reply(&received, "next")["ok"], true);
+    assert_eq!(fixture.held("client"), vec![("s".to_string(), true)]);
+}
+
+#[tokio::test]
+async fn greetings_do_not_wake_worktree_watchers() {
+    let fixture = Fixture::passing();
+    let watchers = fixture.state.lock().unwrap().watchers();
+    watchers.take_wake();
+    let (client, received) = session("client", 1);
+    for id in ["first", "second"] {
+        fixture.send(&client, id, "session.hello", json!({}));
+        assert_eq!(reply(&received, id)["ok"], true);
+    }
+    assert!(!watchers.take_wake());
+}
+
+#[test]
+fn failed_pass_preserves_a_superseding_subscription() {
+    let fixture = Fixture::passing();
+    let (sender, received) = session("client", 1);
+    let (started, entered) = channel();
+    let (release, resume) = channel();
+    let resume = Mutex::new(resume);
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .watchers()
+        .hold_passes(Arc::new(move || {
+            started.send(()).unwrap();
+            resume.lock().unwrap().recv_timeout(PROMPT).unwrap();
+            panic!("pass failed after replacement");
+        }));
+    fixture.send(
+        &sender,
+        "old",
+        "changes.subscribe",
+        subscription("s", "git"),
+    );
+    entered.recv_timeout(PROMPT).unwrap();
+    fixture.send(
+        &sender,
+        "new",
+        "changes.subscribe",
+        subscription("s", "state"),
+    );
+    assert_eq!(reply(&received, "new")["ok"], true);
+    release.send(()).unwrap();
+    assert!(is_busy(&reply(&received, "old")));
+    assert_eq!(fixture.held("client"), vec![("s".to_string(), false)]);
+    assert_eq!(fixture.tracked(), 0);
+}
+
+#[test]
+fn poisoned_waiter_bookkeeping_does_not_stop_reconnects() {
+    let fixture = Fixture::passing();
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = fixture.control.reconciles.waiting.lock().unwrap();
+        panic!("interrupted waiter");
+    }));
+    let (client, received) = session("client", 1);
+    fixture.send(
+        &client,
+        "next",
+        "changes.subscribe",
+        subscription("s", "git"),
+    );
+    assert_eq!(reply(&received, "next")["ok"], true);
 }

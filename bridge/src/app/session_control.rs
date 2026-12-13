@@ -26,7 +26,8 @@
 //! waits for the app, so nothing queued behind it does either.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -106,6 +107,9 @@ struct Waiting {
     next: Vec<Waiter>,
     /// Waiters the running pass will answer.
     running: Vec<Waiter>,
+    /// Failed passes return their waiters to the lane. Only the lane may
+    /// withdraw a registration, in order with replacements and expiry.
+    failed: Vec<Waiter>,
     /// The newest lane request for each (session, subscription id) that has
     /// a waiter, so an expired waiter withdraws its registration only while
     /// no later request has replaced it.
@@ -143,7 +147,7 @@ impl Waiting {
     }
 
     fn len(&self) -> usize {
-        self.next.len() + self.running.len()
+        self.next.len() + self.running.len() + self.failed.len()
     }
 
     fn earliest_deadline(&self) -> Option<Instant> {
@@ -154,8 +158,14 @@ impl Waiting {
             .min()
     }
 
-    fn take_expired(&mut self, now: Instant) -> Vec<Waiter> {
-        let mut expired = Vec::new();
+    fn take_refused(&mut self, now: Instant) -> Vec<Waiter> {
+        let mut expired = std::mem::take(&mut self.failed);
+        if self
+            .earliest_deadline()
+            .is_none_or(|deadline| deadline > now)
+        {
+            return expired;
+        }
         for list in [&mut self.next, &mut self.running] {
             let (late, waiting): (Vec<_>, Vec<_>) =
                 list.drain(..).partition(|waiter| waiter.deadline <= now);
@@ -173,9 +183,18 @@ struct Reconciles {
     rung: Condvar,
 }
 
+impl Reconciles {
+    fn waiting(&self) -> std::sync::MutexGuard<'_, Waiting> {
+        self.waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// The lane: its bounded queue and the services behind it.
 pub(crate) struct SessionControl {
-    jobs: SyncSender<Job>,
+    /// None wakes the lane to handle a failed reconcile pass.
+    jobs: SyncSender<Option<Job>>,
     #[cfg(test)]
     reconciles: Arc<Reconciles>,
 }
@@ -200,21 +219,22 @@ impl SessionControl {
             reconcile_wait,
         });
         let reconciler = Arc::downgrade(&lane);
+        let control = Arc::new(Self {
+            jobs,
+            #[cfg(test)]
+            reconciles,
+        });
+        // The reconciler must not keep the job channel open on shutdown.
+        let wake = Arc::downgrade(&control);
         std::thread::Builder::new()
             .name("session-control".into())
             .spawn(move || lane.run(&queued))
             .expect("the session-control thread starts");
         std::thread::Builder::new()
             .name("session-control-reconcile".into())
-            .spawn(move || reconcile_loop(&reconciler))
+            .spawn(move || reconcile_loop(&reconciler, &wake))
             .expect("the session-control reconcile thread starts");
-        #[cfg(not(test))]
-        drop(reconciles);
-        Arc::new(Self {
-            jobs,
-            #[cfg(test)]
-            reconciles,
-        })
+        control
     }
 
     /// Take `frame` if it is one of the lane's, answering through `sender`.
@@ -238,12 +258,9 @@ impl SessionControl {
             arrived,
             runtime: tokio::runtime::Handle::try_current().ok(),
         };
-        match self.jobs.try_send(job) {
-            Ok(()) => {}
-            Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) => {
-                let id = job.frame.payload["id"].clone();
-                job.sender.push_reply(ApiError::busy(BUSY).into_reply(id));
-            }
+        if self.jobs.try_send(Some(job)).is_err() {
+            let id = frame.payload["id"].clone();
+            sender.push_reply(ApiError::busy(BUSY).into_reply(id));
         }
         Ok(())
     }
@@ -263,22 +280,22 @@ enum Outcome {
 }
 
 impl Lane {
-    fn run(self: Arc<Self>, queued: &Receiver<Job>) {
+    fn run(self: Arc<Self>, queued: &Receiver<Option<Job>>) {
         loop {
             let wait = self.until_next_deadline();
             match queued.recv_timeout(wait) {
-                Ok(job) => self.answer(job),
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(Some(job)) => self.run_job(job),
+                Ok(None) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
-            self.expire_waiters();
+            self.refuse_waiters();
         }
         // The handler is gone; nobody will ring for the waiters again.
         self.reconciles.rung.notify_all();
     }
 
     fn until_next_deadline(&self) -> Duration {
-        let waiting = self.reconciles.waiting.lock().unwrap();
+        let waiting = self.reconciles.waiting();
         waiting
             .earliest_deadline()
             .map_or(Duration::from_secs(3600), |at| {
@@ -286,25 +303,36 @@ impl Lane {
             })
     }
 
-    /// Refuse the waiters whose time is up, withdrawing each registration
-    /// no later request has replaced: the client was told it has none.
-    fn expire_waiters(&self) {
-        let mut waiting = self.reconciles.waiting.lock().unwrap();
-        let expired = waiting.take_expired(Instant::now());
-        let withdrawn: Vec<bool> = expired.iter().map(|w| waiting.settle(w)).collect();
+    /// Refuse expired waiters and failed passes together. A replacement
+    /// wins even if it arrived while the failed pass was running.
+    fn refuse_waiters(&self) {
+        let mut waiting = self.reconciles.waiting();
+        let refused = waiting.take_refused(Instant::now());
+        let withdraw: Vec<_> = refused.iter().map(|w| waiting.settle(w)).collect();
         drop(waiting);
-        for (waiter, withdraw) in expired.into_iter().zip(withdrawn) {
-            if withdraw {
-                self.services
-                    .bus
-                    .unsubscribe_one_scoped(&waiter.sender, &waiter.spec.id);
-            }
-            waiter
-                .sender
-                .push_reply(ApiError::busy(BUSY).into_reply(waiter.id));
+        let mut changed = false;
+        for (waiter, newest) in refused.into_iter().zip(withdraw) {
+            guard_request(&waiter.sender, &waiter.id, || {
+                if newest {
+                    self.services
+                        .bus
+                        .unsubscribe_one_scoped(&waiter.sender, &waiter.spec.id);
+                    changed = true;
+                }
+                waiter
+                    .sender
+                    .push_reply(ApiError::busy(BUSY).into_reply(waiter.id.clone()));
+            });
         }
-        // A watcher the withdrawn subscriptions covered can go.
-        self.services.watchers.wake();
+        if changed {
+            self.services.watchers.wake();
+        }
+    }
+
+    fn run_job(&self, job: Job) {
+        let sender = job.sender.clone();
+        let id = job.frame.payload["id"].clone();
+        guard_request(&sender, &id, || self.answer(job));
     }
 
     fn answer(&self, job: Job) {
@@ -394,7 +422,7 @@ impl Lane {
         };
         // Refuse before registering, so a refusal never leaves one behind.
         let waits = spec.kinds.needs_worktree();
-        if waits && self.reconciles.waiting.lock().unwrap().len() >= MAX_RECONCILE_WAITERS {
+        if waits && self.reconciles.waiting().len() >= MAX_RECONCILE_WAITERS {
             return Outcome::Answered(Err(ApiError::busy(BUSY)));
         }
         let outcome = match self.services.bus.try_subscribe(sender, spec.clone()) {
@@ -407,7 +435,7 @@ impl Lane {
             self.services.bus.unsubscribe_one_scoped(sender, &spec.id);
             return Outcome::Answered(Err(ApiError::unavailable(EVENTS_ENDED)));
         }
-        let mut waiting = self.reconciles.waiting.lock().unwrap();
+        let mut waiting = self.reconciles.waiting();
         if !waits {
             waiting.supersede(&key(sender, &spec.id));
             drop(waiting);
@@ -475,9 +503,7 @@ impl Lane {
         }
         let params = crate::api::v1::parse_params::<UnsubscribeParams>(params)?;
         self.reconciles
-            .waiting
-            .lock()
-            .unwrap()
+            .waiting()
             .supersede(&key(sender, &params.subscription_id));
         self.services
             .bus
@@ -485,6 +511,16 @@ impl Lane {
         // Dropping a watcher nobody covers is not something to wait for.
         self.services.watchers.wake();
         to_value(Unsubscribed { ok: true })
+    }
+}
+
+/// Isolate each request, including the reply sink. A broken sink may also
+/// panic when sent the error, but it cannot take the worker down with it.
+fn guard_request(sender: &SessionSender, id: &Value, run: impl FnOnce()) {
+    if catch_unwind(AssertUnwindSafe(run)).is_err() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            sender.push_reply(json!({"id": id, "ok": false, "error": "handler failed"}));
+        }));
     }
 }
 
@@ -505,7 +541,7 @@ fn to_value(result: impl serde::Serialize) -> Result<Value, ApiError> {
 /// Answer subscribers a pass at a time: everyone waiting when a pass starts
 /// is answered from that pass, and everyone who came during it from the
 /// next. Ends with the lane.
-fn reconcile_loop(lane: &Weak<Lane>) {
+fn reconcile_loop(lane: &Weak<Lane>, wake: &Weak<SessionControl>) {
     loop {
         let Some(lane) = lane.upgrade() else {
             return;
@@ -517,13 +553,13 @@ fn reconcile_loop(lane: &Weak<Lane>) {
         );
         drop(lane);
         {
-            let mut waiting = reconciles.waiting.lock().unwrap();
+            let mut waiting = reconciles.waiting();
             if waiting.next.is_empty() {
                 // Wake now and then to notice the lane has gone.
                 let (guard, _) = reconciles
                     .rung
                     .wait_timeout(waiting, Duration::from_secs(1))
-                    .unwrap();
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 waiting = guard;
                 if waiting.next.is_empty() {
                     continue;
@@ -532,19 +568,28 @@ fn reconcile_loop(lane: &Weak<Lane>) {
             let next = std::mem::take(&mut waiting.next);
             waiting.running.extend(next);
         }
-        watchers.reconcile(&bus);
-        let answered = {
-            let mut waiting = reconciles.waiting.lock().unwrap();
-            let answered = std::mem::take(&mut waiting.running);
-            for waiter in &answered {
-                waiting.settle(waiter);
+        let failed = catch_unwind(AssertUnwindSafe(|| watchers.reconcile(&bus))).is_err();
+        let mut waiting = reconciles.waiting();
+        let answered = std::mem::take(&mut waiting.running);
+        if failed {
+            waiting.failed.extend(answered);
+            drop(waiting);
+            if let Some(control) = wake.upgrade() {
+                // A full queue already guarantees a pass through refuse_waiters.
+                let _ = control.jobs.try_send(None);
             }
-            answered
-        };
+            continue;
+        }
+        for waiter in &answered {
+            waiting.settle(waiter);
+        }
+        drop(waiting);
         for waiter in answered {
-            let watch = bus.watch_state(&waiter.spec);
-            let reply = crate::api::reply(waiter.id, subscribed(waiter.spec.id, watch));
-            waiter.sender.push_reply(reply);
+            guard_request(&waiter.sender, &waiter.id, || {
+                let watch = bus.watch_state(&waiter.spec);
+                let reply = crate::api::reply(waiter.id.clone(), subscribed(waiter.spec.id, watch));
+                waiter.sender.push_reply(reply);
+            });
         }
     }
 }

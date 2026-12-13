@@ -284,7 +284,7 @@ impl FrameHandler {
         Ok(())
     }
 
-    /// Immutable reads execute synchronously at intake, before any capacity gate.
+    /// Route reconnect calls to their bounded queue before ordinary dispatch.
     pub(crate) fn with_session_control(
         mut self,
         offer: impl Fn(&SessionSender, &Frame, WaitTimer) -> Result<(), WaitTimer>
@@ -311,6 +311,7 @@ impl FrameHandler {
         }
     }
 
+    /// Immutable reads execute synchronously at intake, before any capacity gate.
     pub(crate) fn with_snapshot_reads(
         mut self,
         dispatch: impl Fn(Frame) -> Value + Send + Sync + 'static,

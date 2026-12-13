@@ -11,10 +11,10 @@
 //! code path.
 //!
 //! Reconciling starts watchers, and starting one walks the tree to register
-//! inotify watches, so it never runs under the app mutex: the subscribe
-//! verbs hand it to the off-lock drain ([`crate::app::runtime::deferred`]) so
-//! the reply can say `live` or `polled` truthfully, and every other trigger
-//! wakes the reconciler task spawned by [`WorktreeWatchers::spawn_reconciler`].
+//! inotify watches, so it never runs under the app mutex. Session control
+//! runs passes on its own reconcile thread. Ordinary dispatch uses the
+//! off-lock drain. Both wait for the pass before reporting `live` or `polled`.
+//! Other triggers wake [`WorktreeWatchers::spawn_reconciler`].
 
 use crate::changes::ChangeBus;
 use crate::watch::{WatchError, WorktreeWatcher};
@@ -96,6 +96,13 @@ impl WorktreeWatchers {
         self.wake.notify_one();
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn take_wake(&self) -> bool {
+        let wake = self.wake.notified();
+        tokio::pin!(wake);
+        wake.as_mut().enable()
+    }
+
     /// Run `hold` inside every reconcile pass, between reading its inputs
     /// and applying them.
     #[cfg(test)]
@@ -112,18 +119,28 @@ impl WorktreeWatchers {
     /// The worktrees whose watcher could not start, each logged once.
     #[cfg(test)]
     pub(in crate::app) fn warned(&self) -> Vec<String> {
-        self.warned.lock().unwrap().iter().cloned().collect()
+        self.warned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Bring the running set in line with what is covered and on the board.
     /// BLOCKING: starting a watcher registers a watch per directory. Runs on
-    /// the off-lock drain or on `spawn_blocking`, never under the app mutex.
+    /// the reconcile thread, the off-lock drain or `spawn_blocking`.
     ///
     /// The running set is locked BEFORE the inputs are read, so passes apply
     /// in the order they read: a pass holding an older snapshot can never
     /// apply it after a newer one and restart a watcher that one stopped.
     pub(in crate::app) fn reconcile(&self, bus: &Arc<ChangeBus>) {
-        let mut running = self.running.lock().unwrap();
+        // Each pass recomputes coverage from scratch, so the next pass can
+        // repair a partial set left by a panic while holding this guard.
+        let mut running = self
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let roots = self.roots.lock().unwrap().clone();
         let covered = bus.covered_worktrees();
         let wanted: BTreeMap<&str, &PathBuf> = roots
@@ -170,7 +187,10 @@ impl WorktreeWatchers {
         roots: &WorktreeRoots,
         wanted: &BTreeMap<&str, &PathBuf>,
     ) {
-        let mut warned = self.warned.lock().unwrap();
+        let mut warned = self
+            .warned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         warned.retain(|id| wanted.contains_key(id.as_str()));
         for id in roots.keys().filter(|id| !wanted.contains_key(id.as_str())) {
             bus.clear_polled(id);
@@ -178,7 +198,12 @@ impl WorktreeWatchers {
     }
 
     fn warn_once(&self, entity_id: &str, error: &WatchError) {
-        if self.warned.lock().unwrap().insert(entity_id.to_string()) {
+        if self
+            .warned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(entity_id.to_string())
+        {
             eprintln!("[watch] {error}; git and files for {entity_id} come from the TTL refresh");
         }
     }

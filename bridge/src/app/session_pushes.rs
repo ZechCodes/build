@@ -6,7 +6,7 @@
 //! reconnecting client while the app mutex is held by someone else.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
@@ -28,7 +28,13 @@ pub(in crate::app) struct PushSources {
 
 /// One push per greeted session: the context it pushes through and the task
 /// following its service.
-type Producers = Mutex<HashMap<String, (SessionSender, JoinHandle<()>)>>;
+type ProducerMap = HashMap<String, (SessionSender, JoinHandle<()>)>;
+type Producers = Mutex<ProducerMap>;
+
+// A failed registration cannot disable cleanup or subsequent greetings.
+fn registry(producers: &Producers) -> MutexGuard<'_, ProducerMap> {
+    producers.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Default)]
 pub(in crate::app) struct SessionPushes {
@@ -63,7 +69,7 @@ impl SessionPushes {
     /// Stop every push for `session_id`.
     pub(in crate::app) fn unsubscribe(&self, session_id: &str) {
         for producers in self.all() {
-            if let Some((_, task)) = producers.lock().unwrap().remove(session_id) {
+            if let Some((_, task)) = registry(producers).remove(session_id) {
                 task.abort();
             }
         }
@@ -72,7 +78,7 @@ impl SessionPushes {
     /// Stop the pushes whose event binding has ended.
     pub(in crate::app) fn prune_closed(&self) {
         for producers in self.all() {
-            producers.lock().unwrap().retain(|_, (context, task)| {
+            registry(producers).retain(|_, (context, task)| {
                 if context.events_are_live() {
                     true
                 } else {
@@ -161,10 +167,15 @@ impl SessionPushes {
     ) {
         let context = sender.event_context();
         let task = spawn(context.clone());
-        let previous = producers
-            .lock()
-            .unwrap()
-            .insert(sender.session_id().to_string(), (context, task));
+        // Close removes entries under this lock. If it already ran while
+        // spawning, discard this task without displacing a newer binding.
+        let mut entries = registry(producers);
+        if !context.events_are_live() {
+            task.abort();
+            return;
+        }
+        let previous = entries.insert(sender.session_id().to_string(), (context, task));
+        drop(entries);
         if let Some((_, previous)) = previous {
             previous.abort();
         }
@@ -186,5 +197,44 @@ impl super::AppState {
         let runtime = Handle::try_current().ok();
         self.session_pushes
             .subscribe(&self.push_sources(), sender, runtime.as_ref());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::execution::session::Opening;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[tokio::test]
+    async fn close_during_spawn_leaves_no_producer() {
+        let pushes = SessionPushes::default();
+        let live = Arc::new(AtomicBool::new(true));
+        let check = Arc::clone(&live);
+        let sender = SessionSender::legacy("client", Opening::new(), Arc::new(|_| true)).bound(
+            1,
+            Arc::new(move || check.load(Ordering::Acquire)),
+            Arc::new(Mutex::new(())),
+        );
+        assert!(sender.events_are_live());
+        SessionPushes::replace(&pushes.models, &sender, |_| {
+            live.store(false, Ordering::Release);
+            pushes.unsubscribe("client");
+            tokio::spawn(std::future::pending())
+        });
+        assert!(pushes.models.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn producer_cleanup_recovers_from_poisoned_maps() {
+        let pushes = SessionPushes::default();
+        for producers in pushes.all() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _guard = producers.lock().unwrap();
+                panic!("interrupted producer");
+            }));
+        }
+        pushes.prune_closed();
+        pushes.unsubscribe("client");
     }
 }

@@ -577,8 +577,14 @@ impl AppState {
     }
 
     fn push_thread_tails(&self, owner: &str, previous: &PushFacts) -> Vec<PushThread> {
-        self.thread_tips(owner, &[])
-            .into_iter()
+        let tips = {
+            #[cfg(test)]
+            let _phase = crate::timing::phase_samples::phase("publication.push_facts.thread_tips");
+            self.thread_tips(owner, &[])
+        };
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("publication.push_facts.thread_recapture");
+        tips.into_iter()
             .filter_map(|tip| {
                 let agent = self
                     .entity_agents(owner)

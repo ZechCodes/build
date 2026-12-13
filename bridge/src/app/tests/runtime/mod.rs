@@ -1,6 +1,7 @@
 use super::*;
 
 mod activity_publication;
+mod activity_resident_history;
 mod archive_session_admission;
 
 pub(in crate::app::tests) mod agent_tabs;

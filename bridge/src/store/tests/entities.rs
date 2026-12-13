@@ -580,3 +580,40 @@ fn the_roster_reads_name_every_agent_the_full_reads_do_without_a_conversation() 
         .chain(plan_rosters.iter().flat_map(|plan| &plan.agents))
         .all(|agent| agent.thread.items.is_empty()));
 }
+
+/// The owner commit hands the live roster over beside a run record that holds
+/// none of it, so a since-boot conversation is never copied just to be saved.
+/// What lands is exactly what saving the whole record writes.
+#[test]
+fn a_run_saved_beside_its_live_roster_matches_a_whole_record_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut whole = run_record("run-1", None, NOW);
+    for n in 0..5 {
+        whole.agents[0]
+            .thread
+            .post_user(format!("message {n}"), None, NOW);
+    }
+    let whole_store = Store::new(dir.path().join("whole")).unwrap();
+    whole_store.save_run(&whole).unwrap();
+
+    let skeleton = PersistedRun {
+        agents: Vec::new(),
+        ..whole.clone()
+    };
+    let roster_store = Store::new(dir.path().join("roster")).unwrap();
+    roster_store
+        .save_run_with_roster(&skeleton, &whole.agents, None)
+        .unwrap();
+
+    assert_eq!(
+        reload_run(&roster_store, "run-1"),
+        reload_run(&whole_store, "run-1")
+    );
+    assert_eq!(
+        roster_store
+            .thread_page(&whole.agents[0].id, None, 50)
+            .unwrap()
+            .len(),
+        5
+    );
+}

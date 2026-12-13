@@ -93,7 +93,7 @@ fn secret_atomic_operation_rechecks_generation_before_saving_candidate() {
     changed.agents[0].thread.items.clear();
     store.save_run(&changed).unwrap();
     assert!(store
-        .save_run_accepting_operation_with_secrets(&record, &receipt, Some(&claim))
+        .save_run_accepting_operation_with_secrets(&record, &record.agents, &receipt, Some(&claim))
         .is_err());
     assert!(store.operation(&receipt.operation_id).unwrap().is_none());
     assert!(store
@@ -124,7 +124,12 @@ fn secret_atomic_operation_rolls_back_at_message_and_receipt_boundaries() {
         store.writer_for_test().execute_batch(&format!("CREATE TRIGGER reject_secret_admission BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'injected persistence boundary'); END")).unwrap();
         assert!(
             store
-                .save_run_accepting_operation_with_secrets(&record, &receipt, Some(&claim))
+                .save_run_accepting_operation_with_secrets(
+                    &record,
+                    &record.agents,
+                    &receipt,
+                    Some(&claim)
+                )
                 .is_err(),
             "{table}"
         );
@@ -150,7 +155,12 @@ fn secret_atomic_operation_rolls_back_at_message_and_receipt_boundaries() {
             .execute_batch("DROP TRIGGER reject_secret_admission")
             .unwrap();
         assert!(store
-            .save_run_accepting_operation_with_secrets(&record, &receipt, Some(&claim))
+            .save_run_accepting_operation_with_secrets(
+                &record,
+                &record.agents,
+                &receipt,
+                Some(&claim)
+            )
             .is_ok());
     }
 }
@@ -169,7 +179,12 @@ fn secret_atomic_operation_refuses_ended_recipients_and_changed_project_membersh
             store.writer_for_test().execute("UPDATE device_project_ids SET project_id='other-project' WHERE project_id='test-project'", []).unwrap();
         }
         assert!(store
-            .save_run_accepting_operation_with_secrets(&record, &receipt, Some(&claim))
+            .save_run_accepting_operation_with_secrets(
+                &record,
+                &record.agents,
+                &receipt,
+                Some(&claim)
+            )
             .is_err());
         assert!(store.operation(&receipt.operation_id).unwrap().is_none());
         assert!(store
@@ -188,13 +203,13 @@ fn secret_atomic_operation_cold_replay_preserves_binding_and_metadata() {
     let store = Store::new(dir.path()).unwrap();
     let (record, receipt, mut claim, id) = setup(&store);
     let accepted = store
-        .save_run_accepting_operation_with_secrets(&record, &receipt, Some(&claim))
+        .save_run_accepting_operation_with_secrets(&record, &record.agents, &receipt, Some(&claim))
         .unwrap();
     drop(store);
     let restarted = Store::new(dir.path()).unwrap();
     claim.attached_at = 500;
     let retried = restarted
-        .save_run_accepting_operation_with_secrets(&record, &receipt, Some(&claim))
+        .save_run_accepting_operation_with_secrets(&record, &record.agents, &receipt, Some(&claim))
         .unwrap();
     assert_eq!(retried, accepted);
     let secret = restarted.writer().secret_record(&id).unwrap().unwrap();

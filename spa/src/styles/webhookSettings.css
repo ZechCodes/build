@@ -1,0 +1,66 @@
+.webhook-settings {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.webhook-list,
+.webhook-call-list {
+  list-style: none;
+  padding: 0;
+  margin: .6rem 0;
+}
+
+.webhook-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: start;
+  gap: .5rem 1rem;
+  padding: .65rem 0;
+  border-block-start: 1px solid var(--line);
+}
+
+.webhook-state,
+.webhook-facts {
+  color: var(--dim);
+  font-size: .875em;
+}
+
+.webhook-facts,
+.webhook-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .35rem .65rem;
+  margin: .25rem 0 0;
+}
+
+.webhook-actions {
+  justify-content: flex-end;
+}
+
+.webhook-calls {
+  grid-column: 1 / -1;
+}
+
+.webhook-call-list li {
+  padding: .25rem 0;
+  font-size: .875em;
+}
+
+.webhook-rotate-modes {
+  display: grid;
+  gap: .4rem;
+  border: 0;
+  padding: 0;
+  margin: .75rem 0;
+}
+
+@media (max-width: 680px) {
+  .webhook-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .webhook-actions {
+    justify-content: flex-start;
+  }
+}

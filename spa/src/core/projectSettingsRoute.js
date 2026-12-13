@@ -5,6 +5,7 @@ export const PROJECT_SETTINGS_SECTIONS = new Map([
   ["sources", "Sources"],
   ["agent-defaults", "Agent defaults"],
   ["secrets", "Secrets"],
+  ["webhooks", "Webhooks"],
   ["lifecycle", "Project lifecycle"],
 ]);
 

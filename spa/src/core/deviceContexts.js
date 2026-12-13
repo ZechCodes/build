@@ -91,6 +91,7 @@ export const announceDeviceTransport = () => announceDeviceState();
 const ownerRequests = new Set(["project.ensure_conversation", "workspace.ensure_conversation"]);
 const asking = (context, transport) => (...asked) => {
   if (usesSecretManagement(asked[0], asked[1])) return askSecretManagement(context, transport, asked);
+  if (usesWebhooks(asked[0])) return askWebhooks(context, transport, asked);
   const dispatch = () => asked[0] === "tasks.dismiss_ask"
     ? askTaskDismissal(context, transport, asked) : askContext(context, transport, asked);
   return context.active() ? wrapTaskMutationCall(context.deviceId, asked[0], dispatch) : dispatch();
@@ -196,6 +197,19 @@ async function askTaskSecrets(context, transport, [method, params, options]) {
 
 const taskSecretCallOptions = options => typeof options === "number" || options === null
   ? { timeoutMs: options } : options;
+
+export const WEBHOOKS_UPDATE_REQUIRED = "Update this device's bridge to manage webhooks.";
+const usesWebhooks = method => typeof method === "string" && method.startsWith("webhooks.");
+
+// Cached support paints the webhook settings; only the current greeting sends.
+async function askWebhooks(context, transport, asked) {
+  const request = await whenGreeted(context, () => {
+    if (context.adapter?.capabilities?.webhooks?.v1 !== true) throw new ApiError("unsupported_feature", WEBHOOKS_UPDATE_REQUIRED);
+    return transport()(...asked);
+  });
+  if (!request) throw new ApiError("unavailable", deviceAwayMark(context));
+  return request.sent;
+}
 
 // Cached support paints controls; only the current greeting admits writes.
 async function askCompaction(context, transport, asked) {

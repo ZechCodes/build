@@ -1,0 +1,468 @@
+{
+  "contract": "webhooks.settings",
+  "version": 1,
+  "capability": "webhooks.v1",
+  "status": "draft: the SPA settings surface (#1515) is written against these shapes; the bridge RPC task moves each method into fixtures/api/v1/<method>.json when it serves it",
+  "conventions": {
+    "timestamps": "Every *_at_ms field is an integer count of milliseconds since 1970-01-01T00:00:00Z (UTC). The SPA formats them; the bridge never sends local time or strings.",
+    "server_now_ms": "Every read result carries the bridge's clock, so ages (oldest pending, expiry countdowns) are measured against the bridge and not the browser.",
+    "ids": "hook_id and delivery_id are opaque strings. Clients compare them for equality only and never parse them.",
+    "pagination": "cursor is opaque and bound to the method, scope and hook it was issued for. A first page sends cursor null. next_cursor null means the last page. A cursor that no longer applies (scope changed, hook deleted, retention moved past it) is refused with error conflict; the client restarts from the first page.",
+    "limit": "Optional, 1..100, default 50. The bridge may return fewer rows than asked and still return a next_cursor.",
+    "scope": "webhooks.list without project_id lists every hook on the device; with project_id only that project's hooks. The result echoes scope exactly; a client drops a result whose scope differs from what it asked.",
+    "redaction": "No result, event or error carries a request body, header values, sender idempotency keys, script stdout or stderr, agent message text, the Build credential or its hash. failure_code is the only failure detail.",
+    "credentials": "A plaintext credential appears only in a webhooks.rotate result, once. webhooks.rotate is never listed in session.hello ack_confirm_methods: the durable write service persists acknowledged results, so the SPA refuses to send rotate through it and sends a direct session call. A retry with the same operation_id returns the rotation's metadata with credential null and credential_state already_shown. If a rotate reply is lost (timeout, disconnect, already_shown), the value cannot be recovered: the recovery is to rotate again with a new operation_id. The SPA's dialog says so and keeps nothing to retry with.",
+    "registration": "Agents create hooks through their own tools. Settings never creates or edits a hook.",
+    "pending_count": "hook.pending.count counts every unsettled call: pending, stored and running. oldest_received_at_ms is the oldest of those. webhooks.delete cancels all of them.",
+    "unknown_values": "A client that meets a call.state, hook.state or failure_code it does not know shows a generic label (\"Unknown state\" / \"Failed: reason not recognised\") and the raw token is not rendered; it never treats an unknown state as delivered or as pending."
+  },
+  "states": {
+    "hook.state": {
+      "active": "Accepting calls.",
+      "revoked": "Deleted by the user or the agent. Calls are refused at ingress; pending calls were cancelled and never dispatch.",
+      "target_missing": "The target agent no longer exists. Pending calls are held and never dispatched; they expire on schedule.",
+      "pairing_replaced": "The device pairing that held this hook was replaced. The hook is inactive: calls are refused at ingress, its pending calls were cancelled, and it cannot be rotated. It stays listed with its redacted call history for its original owner."
+    },
+    "call.state": {
+      "pending": "The hosted queue committed the encrypted bytes; the device has not yet acknowledged receipt.",
+      "stored": "Bridge receipt: the device committed the call locally. The script has not started.",
+      "running": "The pinned script is running for this call. Scripts may run more than once after a bridge restart.",
+      "delivered": "The script succeeded and the bridge committed exactly one message to the target agent's thread (admitted to the agent queue). It does not mean the agent's turn ran; that is tracked on the message's own receipt.",
+      "script_failed": "The handler did not produce agent input: the script failed, or its setup failed before it launched (script_setup_failed). Nothing reached the agent. See failure_code; only script_exit_nonzero, script_timeout and script_output_invalid mean the script ran; script_interrupted leaves it unknown.",
+      "expired": "Seven days passed while the call still awaited device receipt. Nothing reached the agent.",
+      "cancelled": "Cancelled by hook deletion or target removal before dispatch, or by a replaced device pairing, which may come after the device stored the call (see failure_code pairing_replaced).",
+      "refused": "Delivery was refused on the device before the script ran. See failure_code."
+    },
+    "call.failure_code": {
+      "script_exit_nonzero": "script_failed: the script exited non-zero.",
+      "script_timeout": "script_failed: the script exceeded its time limit.",
+      "script_output_invalid": "script_failed: stdout was empty, too large or not valid UTF-8.",
+      "script_setup_failed": "script_failed: the script never launched; the pinned revision was unavailable, setup failed, or this platform cannot launch the pinned script safely.",
+      "script_interrupted": "script_failed: processing was interrupted three times (the bridge stopped after claiming the call). Whether the script ran is unknown; the call was given up without another attempt.",
+      "target_missing": "refused or cancelled: the target agent no longer exists.",
+      "target_mismatch": "refused: the stored target no longer matches the hook registry for this hook and revision.",
+      "hook_revoked": "refused or cancelled: the hook was deleted.",
+      "decrypt_failed": "refused: the envelope did not open for this device.",
+      "retention_elapsed": "expired: seven days passed without device receipt.",
+      "pairing_replaced": "cancelled: the device pairing was replaced. For a call the device had already stored, cancellation only ends tracking: whether its script ran cannot be established."
+    },
+    "rotate.mode": {
+      "immediate": "The previous credential stops authenticating at rotated_at_ms.",
+      "overlap": "The previous credential keeps authenticating until previous_valid_until_ms: at most 15 minutes after rotated_at_ms. The SPA labels the option with that cap."
+    },
+    "rotate.credential_state": {
+      "shown": "credential holds the new plaintext value. This is the only response that will ever carry it.",
+      "already_shown": "A retried operation_id: credential is null. Rotate again for a new value."
+    },
+    "handler_code_mapping": {
+      "note": "The runner's handler_* codes (#1513) never reach this contract; the service boundary (#1520) translates them to the public script_* codes.",
+      "handler_revision_unavailable": "script_setup_failed",
+      "handler_setup_failed": "script_setup_failed",
+      "handler_timed_out": "script_timeout",
+      "handler_exit_failed": "script_exit_nonzero",
+      "handler_output_too_large": "script_output_invalid",
+      "handler_output_invalid": "script_output_invalid",
+      "handler_output_empty": "script_output_invalid",
+      "handler_runner_unsupported": "script_setup_failed"
+    }
+  },
+  "methods": {
+    "webhooks.list": {
+      "params": {
+        "project_id": "project-synthetic",
+        "cursor": null,
+        "limit": 50
+      },
+      "result": {
+        "scope": {
+          "project_id": "project-synthetic"
+        },
+        "hooks": [
+          {
+            "hook_id": "hook-synthetic-1",
+            "project_id": "project-synthetic",
+            "label": "Synthetic deploys",
+            "state": "active",
+            "target": {
+              "agent_id": "agent-synthetic",
+              "agent_name": "Synthetic agent"
+            },
+            "created_at_ms": 1800000000000,
+            "credential": {
+              "key_version": 2,
+              "rotated_at_ms": 1800000300000,
+              "previous_valid_until_ms": null
+            },
+            "pending": {
+              "count": 2,
+              "oldest_received_at_ms": 1800000400000
+            },
+            "last_call": {
+              "delivery_id": "delivery-synthetic-3",
+              "state": "script_failed",
+              "failure_code": "script_timeout",
+              "received_at_ms": 1800000500000,
+              "settled_at_ms": 1800000530000
+            },
+            "revision": 7
+          }
+        ],
+        "next_cursor": "cursor-synthetic-2",
+        "server_now_ms": 1800000600000
+      },
+      "errors": [
+        "invalid_params",
+        "not_found",
+        "conflict",
+        "unavailable",
+        "busy",
+        "internal",
+        "unsupported_feature"
+      ],
+      "examples": [
+        {
+          "name": "device_scope_last_page",
+          "params": {
+            "cursor": "cursor-synthetic-2"
+          },
+          "result": {
+            "scope": {
+              "project_id": null
+            },
+            "hooks": [
+              {
+                "hook_id": "hook-synthetic-2",
+                "project_id": "project-other",
+                "label": "Synthetic issues",
+                "state": "target_missing",
+                "target": {
+                  "agent_id": "agent-removed",
+                  "agent_name": null
+                },
+                "created_at_ms": 1800000000000,
+                "credential": {
+                  "key_version": 1,
+                  "rotated_at_ms": 1800000000000,
+                  "previous_valid_until_ms": null
+                },
+                "pending": {
+                  "count": 0,
+                  "oldest_received_at_ms": null
+                },
+                "last_call": null,
+                "revision": 3
+              }
+            ],
+            "next_cursor": null,
+            "server_now_ms": 1800000600000
+          }
+        },
+        {
+          "name": "pairing_replaced",
+          "params": {
+            "project_id": "project-synthetic",
+            "cursor": null,
+            "limit": 50
+          },
+          "result": {
+            "scope": {
+              "project_id": "project-synthetic"
+            },
+            "hooks": [
+              {
+                "hook_id": "hook-synthetic-3",
+                "project_id": "project-synthetic",
+                "label": "Synthetic deploys",
+                "state": "pairing_replaced",
+                "target": {
+                  "agent_id": "agent-synthetic",
+                  "agent_name": "Synthetic agent"
+                },
+                "created_at_ms": 1800000000000,
+                "credential": {
+                  "key_version": 1,
+                  "rotated_at_ms": 1800000000000,
+                  "previous_valid_until_ms": null
+                },
+                "pending": {
+                  "count": 0,
+                  "oldest_received_at_ms": null
+                },
+                "last_call": {
+                  "delivery_id": "delivery-synthetic-5",
+                  "state": "cancelled",
+                  "failure_code": "pairing_replaced",
+                  "received_at_ms": 1800000300000,
+                  "settled_at_ms": 1800000550000
+                },
+                "revision": 5
+              }
+            ],
+            "next_cursor": null,
+            "server_now_ms": 1800000600000
+          }
+        }
+      ]
+    },
+    "webhooks.calls": {
+      "params": {
+        "hook_id": "hook-synthetic-1",
+        "cursor": null,
+        "limit": 20
+      },
+      "result": {
+        "hook_id": "hook-synthetic-1",
+        "calls": [
+          {
+            "delivery_id": "delivery-synthetic-3",
+            "state": "script_failed",
+            "failure_code": "script_timeout",
+            "received_at_ms": 1800000500000,
+            "settled_at_ms": 1800000530000,
+            "expires_at_ms": 1800605300000,
+            "body_bytes": 2048,
+            "attempts": 1
+          },
+          {
+            "delivery_id": "delivery-synthetic-2",
+            "state": "pending",
+            "failure_code": null,
+            "received_at_ms": 1800000400000,
+            "settled_at_ms": null,
+            "expires_at_ms": 1800605200000,
+            "body_bytes": 512,
+            "attempts": 0
+          },
+          {
+            "delivery_id": "delivery-synthetic-1",
+            "state": "expired",
+            "failure_code": "retention_elapsed",
+            "received_at_ms": 1799395200000,
+            "settled_at_ms": 1800000000000,
+            "expires_at_ms": 1800000000000,
+            "body_bytes": 128,
+            "attempts": 0
+          }
+        ],
+        "next_cursor": "cursor-synthetic-calls-2",
+        "server_now_ms": 1800000600000
+      },
+      "errors": [
+        "invalid_params",
+        "not_found",
+        "conflict",
+        "unavailable",
+        "busy",
+        "internal",
+        "unsupported_feature"
+      ],
+      "examples": [
+        {
+          "name": "delivered_last_page",
+          "params": {
+            "hook_id": "hook-synthetic-1",
+            "cursor": "cursor-synthetic-calls-2"
+          },
+          "result": {
+            "hook_id": "hook-synthetic-1",
+            "calls": [
+              {
+                "delivery_id": "delivery-synthetic-0",
+                "state": "delivered",
+                "failure_code": null,
+                "received_at_ms": 1799990000000,
+                "settled_at_ms": 1799990004000,
+                "expires_at_ms": 1800594800000,
+                "body_bytes": 64,
+                "attempts": 1
+              }
+            ],
+            "next_cursor": null,
+            "server_now_ms": 1800000600000
+          }
+        },
+        {
+          "name": "on_device",
+          "params": {
+            "hook_id": "hook-synthetic-1",
+            "cursor": null
+          },
+          "result": {
+            "hook_id": "hook-synthetic-1",
+            "calls": [
+              {
+                "delivery_id": "delivery-synthetic-5",
+                "state": "running",
+                "failure_code": null,
+                "received_at_ms": 1800000580000,
+                "settled_at_ms": null,
+                "expires_at_ms": 1800605380000,
+                "body_bytes": 256,
+                "attempts": 1
+              },
+              {
+                "delivery_id": "delivery-synthetic-4",
+                "state": "stored",
+                "failure_code": null,
+                "received_at_ms": 1800000570000,
+                "settled_at_ms": null,
+                "expires_at_ms": 1800605370000,
+                "body_bytes": 256,
+                "attempts": 0
+              },
+              {
+                "delivery_id": "delivery-synthetic-6",
+                "state": "refused",
+                "failure_code": "target_mismatch",
+                "received_at_ms": 1800000560000,
+                "settled_at_ms": 1800000561000,
+                "expires_at_ms": 1800605360000,
+                "body_bytes": 64,
+                "attempts": 0
+              },
+              {
+                "delivery_id": "delivery-synthetic-7",
+                "state": "script_failed",
+                "failure_code": "script_interrupted",
+                "received_at_ms": 1800000550000,
+                "settled_at_ms": 1800000590000,
+                "expires_at_ms": 1800605350000,
+                "body_bytes": 64,
+                "attempts": 3
+              }
+            ],
+            "next_cursor": null,
+            "server_now_ms": 1800000600000
+          }
+        },
+        {
+          "name": "pairing_replaced",
+          "params": {
+            "hook_id": "hook-synthetic-3",
+            "cursor": null,
+            "limit": 20
+          },
+          "result": {
+            "hook_id": "hook-synthetic-3",
+            "calls": [
+              {
+                "delivery_id": "delivery-synthetic-5",
+                "state": "cancelled",
+                "failure_code": "pairing_replaced",
+                "received_at_ms": 1800000300000,
+                "settled_at_ms": 1800000550000,
+                "expires_at_ms": 1800605100000,
+                "body_bytes": 256,
+                "attempts": 1
+              },
+              {
+                "delivery_id": "delivery-synthetic-4",
+                "state": "cancelled",
+                "failure_code": "pairing_replaced",
+                "received_at_ms": 1800000200000,
+                "settled_at_ms": 1800000550000,
+                "expires_at_ms": 1800605000000,
+                "body_bytes": 64,
+                "attempts": 0
+              }
+            ],
+            "next_cursor": null,
+            "server_now_ms": 1800000600000
+          }
+        }
+      ]
+    },
+    "webhooks.delete": {
+      "params": {
+        "hook_id": "hook-synthetic-1",
+        "expected_pending": 2,
+        "operation_id": "33333333-3333-4333-8333-333333333333"
+      },
+      "result": {
+        "hook_id": "hook-synthetic-1",
+        "state": "revoked",
+        "cancelled_pending": 2,
+        "revoked_at_ms": 1800000610000,
+        "revision": 8
+      },
+      "errors": [
+        "invalid_params",
+        "not_found",
+        "conflict",
+        "unavailable",
+        "busy",
+        "internal",
+        "unsupported_feature"
+      ],
+      "notes": "expected_pending is the pending count the user confirmed. If the hook's pending count differs when the bridge commits, it refuses with conflict and changes nothing; the client re-reads and asks again with the new count. A retry with the same operation_id returns the first result."
+    },
+    "webhooks.rotate": {
+      "params": {
+        "hook_id": "hook-synthetic-1",
+        "mode": "overlap",
+        "operation_id": "44444444-4444-4444-8444-444444444444"
+      },
+      "result": {
+        "hook_id": "hook-synthetic-1",
+        "key_version": 3,
+        "rotated_at_ms": 1800000620000,
+        "previous_valid_until_ms": 1800001520000,
+        "header_name": "X-Build-Webhook-Token",
+        "credential_state": "shown",
+        "credential": "synthetic-one-time-credential",
+        "revision": 9
+      },
+      "errors": [
+        "invalid_params",
+        "not_found",
+        "conflict",
+        "unavailable",
+        "busy",
+        "internal",
+        "unsupported_feature"
+      ],
+      "examples": [
+        {
+          "name": "immediate_retry",
+          "params": {
+            "hook_id": "hook-synthetic-1",
+            "mode": "immediate",
+            "operation_id": "55555555-5555-4555-8555-555555555555"
+          },
+          "result": {
+            "hook_id": "hook-synthetic-1",
+            "key_version": 4,
+            "rotated_at_ms": 1800000700000,
+            "previous_valid_until_ms": null,
+            "header_name": "X-Build-Webhook-Token",
+            "credential_state": "already_shown",
+            "credential": null,
+            "revision": 10
+          }
+        }
+      ],
+      "notes": "Refused with conflict on a revoked hook. The SPA shows credential in a dialog held only in memory, offers Copy, and drops it when the dialog closes; it never reaches the cache, the durable write service, a log line or a notification. A lost reply is recovered by rotating again with a new operation_id."
+    }
+  },
+  "events": [
+    {
+      "type": "webhooks.changed",
+      "project_id": "project-synthetic",
+      "hook_ids": [
+        "hook-synthetic-1"
+      ],
+      "revision": 8,
+      "truncated": false,
+      "bridge_epoch": "88e0bcde-2db2-4f8c-96dd-d8aca78065b6"
+    },
+    {
+      "type": "webhooks.changed",
+      "project_id": null,
+      "hook_ids": [],
+      "revision": 1001,
+      "truncated": true,
+      "bridge_epoch": "88e0bcde-2db2-4f8c-96dd-d8aca78065b6"
+    }
+  ],
+  "event_notes": "Sent when a hook is created, deleted, rotated, retargeted or its pending count or last call changes. A client re-reads the affected scope; truncated true means re-read every scope it holds."
+}

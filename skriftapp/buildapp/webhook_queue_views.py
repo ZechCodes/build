@@ -74,6 +74,7 @@ class CallView:
     delivery_id: str
     status: str
     received_at: datetime
+    expires_at: datetime
     stored_at: datetime | None
     closed_at: datetime | None
     closed_code: str | None
@@ -134,6 +135,13 @@ async def hooks(db: AsyncSession, actor: Actor, now: datetime, project_id: str |
     if project_id is not None:
         statement = statement.where(HostedWebhookHook.project_id == project_id)
     rows = (await db.execute(statement.order_by(HostedWebhookHook.created_at, HostedWebhookHook.id))).all()
+    return await summaries(db, [tuple(row) for row in rows], now)
+
+
+async def summaries(
+    db: AsyncSession, rows: list[tuple[HostedWebhookHook, bool]], now: datetime,
+) -> list[HookSummary]:
+    """Summaries of hooks already read with their ``pairing_replaced()`` flag, in order."""
     ids = [row.id for row, _ in rows]
     backlog = await _open_backlog(db, ids)
     credentials = await _credentials_by_hook(db, ids)
@@ -215,13 +223,13 @@ async def calls(db: AsyncSession, actor: Actor, hook_id: UUID | str, after: str 
     if after is not None:
         statement = statement.where(before_in_receipt_order(after))
     rows = list(await db.scalars(statement))
-    return CallPage([_call_view(row) for row in rows[:limit]], _next_cursor(rows, limit))
+    return CallPage([call_view(row) for row in rows[:limit]], _next_cursor(rows, limit))
 
 
-def _call_view(row: HostedWebhookDelivery) -> CallView:
+def call_view(row: HostedWebhookDelivery) -> CallView:
     return CallView(
         delivery_id=str(row.id), status=row.status, received_at=row.received_at,
-        stored_at=row.stored_at, closed_at=row.closed_at, closed_code=row.closed_code,
+        expires_at=row.expires_at, stored_at=row.stored_at, closed_at=row.closed_at, closed_code=row.closed_code,
         settled_at=row.settled_at, failure_code=row.failure_code,
         body_bytes=row.body_bytes, key_version=row.key_version,
     )

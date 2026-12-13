@@ -113,7 +113,7 @@ class AckResult(enum.Enum):
     REFUSED = "refused"
 
 
-def _identifier(value: str, field: str) -> None:
+def require_identifier(value: str, field: str) -> None:
     if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
         raise ValueError(f"{field} must match [A-Za-z0-9._:-]{{1,128}}")
 
@@ -128,7 +128,7 @@ class HookRegistration:
 
     def __post_init__(self) -> None:
         for field in ("registration_key", "project_id", "target_agent_id", "handler_revision"):
-            _identifier(getattr(self, field), field)
+            require_identifier(getattr(self, field), field)
         if not isinstance(self.label, str) or not 1 <= len(self.label) <= 128 or not self.label.isprintable():
             raise ValueError("label must be 1-128 printable characters")
 
@@ -379,6 +379,15 @@ class WebhookQueue:
     @property
     def sessions(self) -> async_sessionmaker[AsyncSession]:
         return self._sessions
+
+    @property
+    def clock(self) -> Callable[[], datetime]:
+        return self._clock
+
+    def derived_key(self, purpose: bytes) -> bytes:
+        """A key for another use of the deployed fingerprint key, separate from the call
+        MACs (whose inputs start ``sender\0`` or ``content\0``)."""
+        return hmac.new(self._fingerprint_key, b"derive\0" + purpose, hashlib.sha256).digest()
 
     async def authenticate(self, secret: str) -> AuthenticatedHook | None:
         if not isinstance(secret, str) or not secret.startswith(SECRET_PREFIX):

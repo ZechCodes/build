@@ -27,7 +27,7 @@
       "stored": "Bridge receipt: the device committed the call locally. The script has not started.",
       "running": "The pinned script is running for this call. Scripts may run more than once after a bridge restart.",
       "delivered": "The script succeeded and the bridge committed exactly one message to the target agent's thread (admitted to the agent queue). It does not mean the agent's turn ran; that is tracked on the message's own receipt.",
-      "script_failed": "The script ran and failed; nothing reached the agent. See failure_code.",
+      "script_failed": "The handler did not produce agent input: the script failed, or its setup failed before it launched (script_setup_failed). Nothing reached the agent. See failure_code; only script_exit_nonzero, script_timeout, script_output_invalid and script_interrupted mean the script ran.",
       "expired": "Seven days passed while the call still awaited device receipt. Nothing reached the agent.",
       "cancelled": "Cancelled by hook deletion or target removal before dispatch.",
       "refused": "Delivery was refused on the device before the script ran. See failure_code."
@@ -36,7 +36,7 @@
       "script_exit_nonzero": "script_failed: the script exited non-zero.",
       "script_timeout": "script_failed: the script exceeded its time limit.",
       "script_output_invalid": "script_failed: stdout was empty, too large or not valid UTF-8.",
-      "script_setup_failed": "script_failed: the pinned script revision was unavailable or could not be started.",
+      "script_setup_failed": "script_failed: the script never launched; the pinned revision was unavailable, setup failed, or this platform cannot launch the pinned script safely.",
       "script_interrupted": "script_failed: the bridge stopped while the script ran, three times; the call was given up without another run.",
       "target_missing": "refused or cancelled: the target agent no longer exists.",
       "target_mismatch": "refused: the stored target no longer matches the hook registry for this hook and revision.",
@@ -60,7 +60,8 @@
       "handler_exit_failed": "script_exit_nonzero",
       "handler_output_too_large": "script_output_invalid",
       "handler_output_invalid": "script_output_invalid",
-      "handler_output_empty": "script_output_invalid"
+      "handler_output_empty": "script_output_invalid",
+      "handler_runner_unsupported": "script_setup_failed"
     }
   },
   "methods": {

@@ -410,3 +410,10 @@ impl AppState {
         }
     }
 }
+
+#[cfg(test)]
+impl AppState {
+    pub(in crate::app) fn round3_pump_one_notice(&mut self) -> Result<bool, String> {
+        self.pump_task_delivery_notices()
+    }
+}

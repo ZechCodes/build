@@ -103,6 +103,7 @@ pub struct HookControls<A> {
     identity_private_key_b64: zeroize::Zeroizing<String>,
     issuer: String,
     registration: tokio::sync::Mutex<()>,
+    changes: WebhookChangeFeed,
 }
 
 /// A hook an agent asked for.
@@ -157,7 +158,19 @@ impl<A: WebhookDeviceApi> HookControls<A> {
             identity_private_key_b64: zeroize::Zeroizing::new(config.identity_private_key_b64),
             issuer: config.issuer,
             registration: tokio::sync::Mutex::new(()),
+            changes: WebhookChangeFeed::default(),
         }
+    }
+
+    /// Every committed hook change, for `webhooks.changed`.
+    pub fn changes(&self) -> &WebhookChangeFeed {
+        &self.changes
+    }
+
+    fn publish_change(&self, record: &WebhookHookRecord) {
+        let hook_ids = record.hook_id.iter().cloned().collect();
+        self.changes
+            .publish(&record.project_id, hook_ids, record.revision);
     }
 
     pub fn supported(&self) -> bool {
@@ -223,6 +236,7 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         drop(registration);
         self.store
             .webhook_hook_activate(&reservation.registration_key, &hook_id, now_ms)?;
+        self.publish_change(&self.recorded(&hook_id)?);
         Ok(self.created(hook_id, true))
     }
 
@@ -315,6 +329,9 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         self.store
             .webhook_hook_finish_operation(&operation, None, Some(&credential))?;
         let record = self.recorded(hook_id)?;
+        if !rotation.replayed {
+            self.publish_change(&record);
+        }
         let current = record.credential;
         let superseded = current.key_version > credential.key_version;
         Ok(IssuedCredential {
@@ -355,11 +372,13 @@ impl<A: WebhookDeviceApi> HookControls<A> {
             Some(WebhookHookState::Revoked),
             None,
         )?;
+        let record = self.recorded(hook_id)?;
+        self.publish_change(&record);
         Ok(HookDeletion {
             hook_id: hook_id.to_owned(),
             cancelled_pending: deletion.cancelled,
             revoked_at_ms: deletion.deleted_at_ms,
-            revision: self.recorded(hook_id)?.revision,
+            revision: record.revision,
         })
     }
 
@@ -408,10 +427,14 @@ impl<A: WebhookDeviceApi> HookControls<A> {
     /// The target agent is gone. Returns the hooks that changed.
     pub fn target_removed(&self, target: &WebhookTarget) -> Result<Vec<String>, ControlError> {
         let changed = self.store.webhook_hooks_target_removed(target)?;
-        Ok(changed
+        let hook_ids: Vec<String> = changed
             .into_iter()
             .filter_map(|hook| hook.hook_id)
-            .collect())
+            .collect();
+        for hook_id in &hook_ids {
+            self.publish_change(&self.recorded(hook_id)?);
+        }
+        Ok(hook_ids)
     }
 
     /// A hook that can still change: an unknown one is not found, a revoked
@@ -431,8 +454,10 @@ impl<A: WebhookDeviceApi> HookControls<A> {
     }
 }
 
+mod changes;
 mod reads;
 mod service;
+pub use changes::{WebhookChange, WebhookChangeFeed, WebhookChanges};
 pub use reads::{CallList, HookList};
 pub(crate) use service::WebhookSettings;
 

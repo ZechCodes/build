@@ -445,3 +445,41 @@ async fn a_rotation_reports_the_registry_revision_it_left() {
     let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
     assert_eq!(issued.revision, record.revision);
 }
+
+#[tokio::test]
+async fn every_registry_change_is_published_once_for_its_project() {
+    let fx = Fixture::new();
+    let mut changes = fx.controls.changes().subscribe();
+    let script = fx.script("ci.sh", "cat");
+    let changed = |hook_id: &str| WebhookChange {
+        project_id: Some("proj-1".into()),
+        hook_ids: vec![hook_id.to_owned()],
+        revision: fx.controls.store.webhook_hooks_revision().unwrap(),
+        truncated: false,
+    };
+
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    assert_eq!(changes.next().await, Some(changed("hk_1")));
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    fx.controls
+        .rotate("hk_1", RotationMode::Immediate, "op-1")
+        .await
+        .unwrap();
+    assert_eq!(changes.next().await, Some(changed("hk_1")));
+    fx.controls.delete("hk_1", 0, "op-2").await.unwrap();
+    assert_eq!(changes.next().await, Some(changed("hk_1")));
+    fx.controls.delete("hk_1", 0, "op-2").await.unwrap();
+
+    let other = fx.request("agent-2", "Deploys", &script);
+    let target = other.target.clone();
+    fx.controls.register(other, 2_000).await.unwrap();
+    assert_eq!(changes.next().await, Some(changed("hk_2")));
+    fx.controls.target_removed(&target).unwrap();
+    assert_eq!(changes.next().await, Some(changed("hk_2")));
+}

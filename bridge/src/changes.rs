@@ -163,6 +163,10 @@ pub fn compaction_changed_payload(scope: &str, owner_id: Option<&str>) -> Value 
 
 pub const SECRETS_CHANGED_EVENT: &str = "secrets.changed";
 
+/// This device's webhook registry moved (#1519): which project's hooks, at
+/// what registry revision. Carries no hook contents; a client re-reads.
+pub const WEBHOOKS_CHANGED_EVENT: &str = "webhooks.changed";
+
 mod secrets;
 pub(crate) use secrets::{SecretPublication, SecretPublicationSource};
 

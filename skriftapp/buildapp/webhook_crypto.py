@@ -270,7 +270,13 @@ def recipient_key_challenge(
 
 
 def _b64url_decode(value: str) -> bytes:
-    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    """Unpadded base64url, accepted only in its one canonical spelling."""
+    decoded = base64.b64decode(
+        value + "=" * (-len(value) % 4), altchars=b"-_", validate=True
+    )
+    if base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii") != value:
+        raise ValueError("public key is not canonical unpadded base64url")
+    return decoded
 
 
 def verify_recipient_key(

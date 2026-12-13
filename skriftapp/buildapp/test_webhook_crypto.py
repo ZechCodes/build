@@ -225,6 +225,11 @@ def test_select_signature_headers_filters_and_lowercases():
     assert selected == (("stripe-signature", b"t=1,v1=x"), ("svix-id", b"msg_1"))
 
 
+def test_a_repeated_signature_header_is_refused_rather_than_overwritten():
+    with pytest.raises(ValueError):
+        wc.select_signature_headers([("Webhook-Id", b"a"), ("webhook-id", b"b")])
+
+
 def test_header_values_that_are_not_latin1_are_refused():
     with pytest.raises(ValueError):
         wc.select_signature_headers([("webhook-id", "☃")])
@@ -301,6 +306,38 @@ def test_verify_recipient_key_refuses_another_identity_and_junk(recipient_privat
     assert wc.verify_recipient_key("!!", signature_b64="!!", **fields) is None
     short = dict(fields, public_key_b64="AAAA")
     assert wc.verify_recipient_key(other, signature_b64=signature, **short) is None
+
+
+_B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+
+def _spare_bits_set(canonical: str) -> str:
+    index = _B64URL.index(canonical[-1])
+    return canonical[:-1] + _B64URL[index ^ 1]
+
+
+@pytest.mark.parametrize(
+    "reencode",
+    [
+        lambda canonical: canonical + "=",
+        lambda canonical: canonical[:10] + "*" + canonical[10:],
+        lambda canonical: canonical[:10] + "\n" + canonical[10:],
+        _spare_bits_set,
+    ],
+    ids=["padded", "stray-character", "newline", "spare-bits-set"],
+)
+def test_verify_recipient_key_accepts_only_the_canonical_key_encoding(
+    recipient_private, reencode
+):
+    identity = Ed25519PrivateKey.generate()
+    public_key = _raw_public(recipient_private)
+    canonical = base64.urlsafe_b64encode(public_key).rstrip(b"=").decode()
+    fields, identity_b64, signature = _registration(
+        identity, public_key, public_key_b64=reencode(canonical)
+    )
+    assert (
+        wc.verify_recipient_key(identity_b64, signature_b64=signature, **fields) is None
+    )
 
 
 def _fixture() -> dict:

@@ -22,14 +22,18 @@ pub(super) fn dependents(id: &str) -> String {
          WHERE edge.waiting_on_task_id={id} AND c.project_key={}",
         project(id),
     );
+    let other_unresolved = crate::store::waiting_on::unresolved_sql("other", "b");
+    let own_unresolved = crate::store::waiting_on::unresolved_sql("own", "b");
     let blocked = format!(
         "CASE WHEN state='done' OR NOT open THEN NULL
          WHEN EXISTS(SELECT 1 FROM tracker_task_dependencies other
              JOIN tracker_tasks b ON b.id=other.waiting_on_task_id
              WHERE other.task_id=related.id AND b.id<>{id} AND b.project_key=related.project_key
-                 AND b.state='open' AND b.status<>'done') THEN 'other'
-         WHEN EXISTS(SELECT 1 FROM tracker_tasks b WHERE b.id={id} AND b.project_key=related.project_key
-                 AND b.state='open' AND b.status<>'done') THEN 'this'
+                 AND {other_unresolved}) THEN 'other'
+         WHEN EXISTS(SELECT 1 FROM tracker_tasks b
+             JOIN tracker_task_dependencies own ON own.waiting_on_task_id=b.id
+             WHERE b.id={id} AND b.project_key=related.project_key AND own.task_id=related.id
+                 AND {own_unresolved}) THEN 'this'
          END",
     );
     let fields = format!("'status',state,'blocked',{blocked}");

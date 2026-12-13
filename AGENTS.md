@@ -178,6 +178,15 @@ exit non-zero.
 cmd > /tmp/gate.log 2>&1; echo "exit=$?"
 ```
 
+On a busy Linux bridge host, agents can queue the heaviest gates across
+workspaces with `scripts/shared-gate.sh bridge-test`, `scripts/shared-gate.sh
+bridge-clippy` or `scripts/shared-gate.sh spa-test` from the repo root after
+the usual dependency setup. These run the corresponding niced commands below
+with up to four Cargo jobs, Rust test threads or Vitest workers. Only invocations
+of this helper sharing the same home directory queue behind each other. The
+helper uses util-linux `flock` and returns the gate's exit code. Run
+`nice -n 10 scripts/test-shared-gate.sh` to check the helper offline.
+
 | tier | from | commands |
 | --- | --- | --- |
 | bridge | `bridge/` | `nice -n 10 cargo test` · `nice -n 10 cargo clippy --all-targets -- -D warnings` · `nice -n 10 cargo fmt --check` |

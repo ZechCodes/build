@@ -320,6 +320,12 @@ fn retain_agent_message_times(
 type ReadAgents =
     fn(&Connection, &str, &ModelChoice, Option<&str>) -> Result<Vec<Agent>, StoreError>;
 
+/// Private delivery state committed with the Build message it describes.
+pub(crate) enum RunNotice<'a> {
+    StallReports(&'a str, &'a super::TaskStallReports),
+    Custody(&'a super::task_custody::CustodyDelivery<'a>),
+}
+
 impl Store {
     /// Calls to the record-only and conversation-loading agent readers on this
     /// test thread. A snapshot around an app call measures its store work
@@ -852,12 +858,16 @@ impl Store {
         &self,
         record: &PersistedRun,
         agents: &[Agent],
-        stall_reports: Option<(&str, &super::TaskStallReports)>,
+        notice: Option<RunNotice<'_>>,
     ) -> Result<(), StoreError> {
         let retired = self.in_transaction(|tx| {
             write_run(tx, record)?;
-            if let Some((project_key, reports)) = stall_reports {
-                super::workspace_lifecycle::put_task_stall_reports(tx, project_key, reports)?;
+            match notice {
+                Some(RunNotice::StallReports(project_key, reports)) => {
+                    super::workspace_lifecycle::put_task_stall_reports(tx, project_key, reports)?;
+                }
+                Some(RunNotice::Custody(delivery)) => delivery.persist(tx)?,
+                None => {}
             }
             Store::write_agents(tx, &record.id, agents)
         })?;

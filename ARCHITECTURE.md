@@ -262,7 +262,9 @@ startup without a client, claims bounded work, runs checkout work off the app
 lock, and revalidates scope and generation before admission. Explicit immediate
 assignments use the same delivery steps. Frozen message parameters and origin
 land before receipt admission, whose transaction checks current graph and
-authority. Recovery settles an existing receipt without rebuilding its message.
+authority. The conditional closure assessment set must still match when the
+receipt is admitted. A closure or reopening can invalidate an unadmitted brief. Recovery settles
+an existing receipt without rebuilding its message.
 The durable notice outbox tells the coordinator about unassigned releases and
 holders about reblocking. Assignment and coordinator briefs list every retained
 prerequisite closed without Done and direct assessment and user escalation.
@@ -1170,7 +1172,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.52.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.53.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.53.0 advertises `tasks.waitingOnReviewApproval`. Task creation and
+  dependency addition accept `{task_id, condition: "review_approved"}` alongside
+  string IDs, which keep the Done condition. Prerequisite detail includes
+  `condition`, `approval_state` and `responsible_actor`. Existing task
+  invalidations refresh dependent detail on review and assignment changes.
   3.52.0 advertises `threads.dismissFailed`. `thread.dismiss_failed` clears a
   failed reviewer message's content and publishes a versioned marker at its
   original sequence. Thread pages omit dismissed rows from `items` and retain
@@ -1587,6 +1594,31 @@ and its controls are
   bridge connection. A TLS terminator can see the registered public key,
   including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
+
+### Task custody
+
+The daemon starts the custody service alongside its other background services.
+A saved restart roster holds custody until the resume path has admitted its turns.
+A committed task publication wakes the service. A periodic pass also observes agent
+lifecycle changes and retries after a restart. The service reads indexed
+pages of active task facts on a read-only connection, checks the current
+project roster and runtime, and revalidates the facts in the transaction
+that saves each conversation notice and its private receipt. The receipt
+check reads the maintained required-child counts and seeks eligible linked
+reviews through a partial index on task summaries.
+
+Unassigned or unavailable work can notify a project agent immediately,
+including when it waits on a prerequisite or user decision. Active assignment
+provisioning suppresses nudges. Assigned work gives the holder five quiet
+minutes and respects observed work, dependencies, required children, user
+asks and current reviews. A linked review with requested changes carries the
+author's reminder. For approval, the merge owner is the current assignment
+actor of the review's current parent task, or of the review if it is standalone.
+A workspace agent can own the merge. Other notices go to a project-level
+agent. The filing project agent and pinned coordinator are fallbacks. User-held
+work is exempt. Receipts persist the current assignment or approval and repeat
+after 15, 30 and then 60 minutes while the same situation continues. Notices
+carry Build authorship and live in the recipient's conversation.
 
 ### Stores and persistence
 
@@ -4611,7 +4643,13 @@ editing). Those capabilities and method advertisements shipped with the
 M3.3 consumer; clients use the advertised capabilities to enable each action.
 
 **Waiting-on tools.** `create_task` accepts `waiting_on`; `link_task` adds
-those edges atomically with its ordinary links. `unlink_task` removes only
+those edges atomically with its ordinary links. A string ID waits for Done.
+Choose a `review_approved` edge when the downstream work can start on approval.
+This uses the exact review or a unique active review linked to the work.
+A confirmed merge preserves release while the work remains open. Task detail
+reports `merged` and names the work's assignee for an outstanding Done wait. A closed
+or rejected exact PR triggers the prerequisite assessment path. Agents choosing
+Done own getting the prerequisite to Done. `unlink_task` removes only
 waiting-on edges, and `list_task_dependents` pages same-project reverse digests
 with an opaque scoped cursor and a maximum of 100 rows. Every endpoint is
 validated before a write lands. `assign_task` accepts `retry_deferred_id` alone

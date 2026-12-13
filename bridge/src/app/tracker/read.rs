@@ -393,7 +393,7 @@ impl TaskReadContext {
                 let timeline = timelines.remove(&task.id).unwrap_or_default();
                 let task = self.read_task(source, task, &timeline, &rosters);
                 let mut row = views::read_task_json(project_id, &task, &timeline);
-                extend_task_summary(source, &task, &mut row, Parent::Omit)?;
+                self.extend_task_summary(source, &task, &mut row, Parent::Omit)?;
                 Ok(row)
             })
             .collect()
@@ -415,7 +415,7 @@ impl TaskReadContext {
         if let Some(resolution) = source.task_ask_resolution(&task.id).stored()? {
             answer["task"]["ask_resolution"] = json!(resolution);
         }
-        extend_task_summary(source, &task, &mut answer["task"], Parent::Include)?;
+        self.extend_task_summary(source, &task, &mut answer["task"], Parent::Include)?;
         let (linked_reviews, truncated) = source
             .load_linked_review_summaries(&task.project_path, &task.id)
             .stored()?;
@@ -505,29 +505,40 @@ pub(super) enum Parent {
     Omit,
 }
 
-pub(super) fn extend_task_summary(
-    source: &impl TaskReadSource,
-    task: &Task,
-    row: &mut Value,
-    parent: Parent,
-) -> Result<(), String> {
-    #[cfg(test)]
-    let _phase = crate::timing::phase_samples::phase("task.summary");
-    if let Some(review) = source.load_review_summary(&task.id).stored()? {
-        row["review_summary"] = json!(review);
+impl TaskReadContext {
+    pub(super) fn extend_task_summary(
+        &self,
+        source: &impl TaskReadSource,
+        task: &Task,
+        row: &mut Value,
+        parent: Parent,
+    ) -> Result<(), String> {
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("task.summary");
+        if let Some(review) = source.load_review_summary(&task.id).stored()? {
+            row["review_summary"] = json!(review);
+        }
+        let mut dependencies = source
+            .waiting_on_summary(&task.project_path, &task.id)
+            .stored()?;
+        let project = self
+            .project_ids
+            .get(&task.project_path)
+            .map(String::as_str)
+            .unwrap_or_default();
+        self.identities
+            .project_dependency_owners(source, project, &mut dependencies, row)?;
+        row["dependencies"] = json!(dependencies);
+        let page = source
+            .waiting_on_blocks(&task.project_path, &task.id, 20, None)
+            .stored()?;
+        row["dependencies"]["blocks"] = json!(page.blocks);
+        if let Some(cursor) = page.next_cursor {
+            row["dependencies"]["blocks_next_cursor"] = json!(cursor);
+        }
+        extend_subtasks(source, task, row, parent)?;
+        extend_assignment(source, &task.id, row)
     }
-    row["dependencies"] = json!(source
-        .waiting_on_summary(&task.project_path, &task.id)
-        .stored()?);
-    let page = source
-        .waiting_on_blocks(&task.project_path, &task.id, 20, None)
-        .stored()?;
-    row["dependencies"]["blocks"] = json!(page.blocks);
-    if let Some(cursor) = page.next_cursor {
-        row["dependencies"]["blocks_next_cursor"] = json!(cursor);
-    }
-    extend_subtasks(source, task, row, parent)?;
-    extend_assignment(source, &task.id, row)
 }
 
 /// The relationship progress, child counts and, on detail, the same-project

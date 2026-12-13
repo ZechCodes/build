@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use socket2::{Domain, SockAddr, Socket, Type};
 
-use super::{McpSurface, TASK_SECRET_ATTACHMENTS};
+use super::McpSurface;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -24,23 +24,21 @@ struct DiscoveryReply {
 
 /// An older daemon can reject discovery, close the socket or remain silent.
 /// Every failure selects the legacy inventory and denies protected calls.
-pub(super) fn discovers_task_secret_attachments(
+pub(super) fn discovers_capability(
     path: &str,
     owner: &str,
     token: &str,
     surface: McpSurface,
+    capability: &str,
 ) -> bool {
     let request = json!({
         "task_id": owner,
         "session_token": token,
-        "discover": TASK_SECRET_ATTACHMENTS,
+        "discover": capability,
     });
     discovery_reply(path, &request.to_string()).is_some_and(|reply| {
         reply.surface == surface.as_str()
-            && reply
-                .capabilities
-                .iter()
-                .any(|name| name == TASK_SECRET_ATTACHMENTS)
+            && reply.capabilities.iter().any(|name| name == capability)
     })
 }
 

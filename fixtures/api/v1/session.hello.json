@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.52.0",
+    "api_version": "3.53.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -255,6 +255,7 @@
       "tasks.unwatch",
       "tasks.update",
       "tasks.waitingOn",
+      "tasks.waitingOnReviewApproval",
       "tasks.waiting_on.add",
       "tasks.waiting_on.blocks",
       "tasks.waiting_on.remove",

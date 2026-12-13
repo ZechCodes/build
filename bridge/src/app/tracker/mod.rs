@@ -27,6 +27,7 @@ mod comment_addressee;
 mod comments;
 mod completion_authority;
 mod create;
+mod custody;
 pub(in crate::app) use completion_authority::{
     PendingTaskCompletionAuthority, TaskCompletionAuthority,
 };
@@ -433,6 +434,7 @@ impl AppState {
             row["ask_resolution"] = json!(resolution);
         }
         inbox::extend_observed_waiting_summary(observation, &mut row);
+        self.project_observed_dependency_owners(project, observation, &mut row);
         if let Some(review) = &observation.review {
             row["review_summary"] = json!(review);
         }

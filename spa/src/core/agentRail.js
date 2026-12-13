@@ -4107,6 +4107,22 @@ function mountRailOnContext(host, context, swap) {
     paintPanel();
   };
 
+  const restoreSubmissionDraft = (controller, submission, error) => {
+    const restored = controller.restoreRejected(submission, error);
+    if (!standing() || controllerInFocus() !== controller) return;
+    if (restored === "restored") repaintComposerFromDraft();
+    else syncChatRecovery();
+  };
+
+  const refreshAfterSend = async () => {
+    try {
+      await refreshFeed();
+      await refresh();
+    } catch (error) {
+      if (standing()) notifyError("Could not refresh the conversation", error.message);
+    }
+  };
+
   const renameAgentIdentity = (fromAgentId, toAgentId, controller) => {
     if (!fromAgentId || !toAgentId || fromAgentId === toAgentId) return;
     const renamedAgentIsSelected = selectedId === fromAgentId;
@@ -4181,6 +4197,7 @@ function mountRailOnContext(host, context, swap) {
     openConversation(provisionalAgentId);
     adoptPanelBody(controller);
     let messageDelivered = false;
+    let creationError = null;
 
     const creationCall = retry ? chatRepository.currentCall() : submission.call;
     controller.markOperationKind(submission, "creation");
@@ -4225,6 +4242,7 @@ function mountRailOnContext(host, context, swap) {
       return shown;
     };
     const onRevert = (error) => {
+      creationError = error;
       if (operationIsUncertain(error)) {
         controller.recordOperationFailure(submission, error);
         if (leaveProvisional()) { selectKind("add"); paint(); }
@@ -4235,10 +4253,7 @@ function mountRailOnContext(host, context, swap) {
         openConversation(selectedBeforeCreate);
       }
       if (messageDelivered) return;
-      const restored = controller.restoreRejected(submission, error);
-      if (controllerInFocus() !== controller) return;
-      if (restored === "restored") repaintComposerFromDraft();
-      else syncChatRecovery();
+      restoreSubmissionDraft(controller, submission, error);
     };
 
     const settling = runOptimistic({
@@ -4254,16 +4269,16 @@ function mountRailOnContext(host, context, swap) {
       operation: () => controller.writeOperation(submission),
       failureSummary: "Could not start the agent",
       onRevert,
-    }).then(async () => {
-      await refreshFeed();
-      await refresh();
+    }).then(() => creationError).finally(() => {
+      if (creating?.promise !== settling) return;
+      creating = null;
+      if (controller.isBound()) chatOwnership.releaseProvisional();
     });
     creating = { controller, promise: settling };
-    settling.finally(() => {
-      if (creating && creating.promise === settling) {
-        creating = null;
-        if (controller.isBound()) chatOwnership.releaseProvisional();
-      }
+    // Draft restoration makes Send available as soon as the attempt settles.
+    // A background refresh must never keep the failed attempt in charge.
+    void settling.then(refreshAfterSend).catch((error) => {
+      if (standing()) notifyError("Could not start the agent", error.message);
     });
     return undefined;
   };
@@ -4310,15 +4325,9 @@ function mountRailOnContext(host, context, swap) {
       onRevert: (error) => {
         if (messageDelivered || !chatRepository.active) return;
         if (address) void withdrawProvisionalMessage(address, submission.operationId);
-        const restored = controller.restoreRejected(preparedSubmission, error);
-        if (controllerInFocus() !== controller) return;
-        if (restored === "restored") repaintComposerFromDraft();
-        else syncChatRecovery();
+        restoreSubmissionDraft(controller, preparedSubmission, error);
       },
-    }).then(async () => {
-      await refreshFeed();
-      await refresh();
-    });
+    }).then(refreshAfterSend);
     paintChat();
     return undefined;
   };
@@ -4326,9 +4335,14 @@ function mountRailOnContext(host, context, swap) {
   const postProvisional = (controller, submission) => {
     if (!creating) return createAgentWithMessage(controller, submission);
     if (creating.controller !== controller) throw new Error("Another agent creation is already in flight");
-    creating.promise.then(() => {
-      const addressed = controller.addressSubmission(submission);
-      deliverSubmission(controller, addressed);
+    void creating.promise.then((error) => {
+      if (!chatRepository.active) return;
+      if (!controller.isBound()) throw error || new Error("Agent creation did not finish");
+      deliverSubmission(controller, controller.addressSubmission(submission));
+    }).catch((error) => {
+      if (!chatRepository.active) return;
+      restoreSubmissionDraft(controller, submission, error);
+      if (standing()) notifyError("Message failed", error.message);
     });
     return undefined;
   };

@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from skrift.db.models.user import User
 
+from buildapp.db_test_support import add_member
 from buildapp.models import Device
 from buildapp.webhook_crypto import recipient_key_challenge
 from buildapp.webhook_queue_test_support import START, PairedDevice
@@ -54,9 +55,12 @@ def _device_row(device_id, owner_user_id, identity, **fields) -> Device:
 
 async def signing_device(sessions) -> SigningDevice:
     owner_user_id, device_id, identity = uuid4(), uuid4(), Ed25519PrivateKey.generate()
-    async with sessions.begin() as db:
-        db.add(User(id=owner_user_id, email=f"{owner_user_id.hex}@example.com", name="Owner"))
+    email = f"{owner_user_id.hex}@example.com"
+    async with sessions() as db:
+        db.add(User(id=owner_user_id, email=email, name="Owner"))
         await db.flush()
+        await add_member(db, owner_user_id, email)  # device-signed requests need a member
+    async with sessions.begin() as db:
         db.add(_device_row(device_id, owner_user_id, identity))
     return SigningDevice(owner_user_id, device_id, 0, identity)
 

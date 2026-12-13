@@ -150,6 +150,86 @@ async fn periodic_maintenance_loads_review_sql_while_app_mutex_is_held_elsewhere
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn periodic_board_maintenance_waiting_for_store_stalls_delivery() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let (owner, agent) = project_agent(&mut app, &project);
+    app.post_from_build_and_wake_as(
+        &owner,
+        &agent,
+        ("maintenance-repro", None),
+        |thread, now| {
+            thread.post_user_from_build("Wake the project agent", now.to_string());
+        },
+    )
+    .unwrap();
+    app.delivery_queue.lapse_settle_windows();
+    let (clock, lines) = recording_clock();
+    app.frame_clock = Arc::clone(&clock);
+    let turns = app.take_pending_turns();
+    assert!(!turns.is_empty());
+    // The queued delivery still enters preflight, then defers without a harness.
+    app.projects.at_mut(0).archived_at = Some(1);
+    app.initialize_snapshot_projection();
+    let store = app.store.clone().unwrap();
+    let state = Arc::new(Mutex::new(app));
+    state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
+
+    let (locked, writer_locked) = mpsc::channel();
+    let (release, writer_released) = mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let _guard = store.writer_for_test();
+        locked.send(()).unwrap();
+        let _ = writer_released.recv();
+    });
+    writer_locked.recv_timeout(Duration::from_secs(5)).unwrap();
+    AppState::spawn_snapshot_maintenance(&state);
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(10)).await;
+    // Snapshot maintenance is the only service started on this state. Its
+    // first section cannot finish board task counts while the writer is held.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while state.try_lock().is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "maintenance never took AppState"
+        );
+        tokio::task::yield_now().await;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let (signal, contended) = mpsc::channel();
+    let (finished, complete) = mpsc::channel();
+    let delivery = std::thread::spawn(move || {
+        crate::timing::install_test_lock_witness(signal);
+        DeliveryRunner::run(&state, turns);
+        finished.send(()).unwrap();
+    });
+    contended.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        clock.stats()["lock_holder"].is_null(),
+        "maintenance uses a raw guard"
+    );
+    let held = SLOW_FRAME + Duration::from_millis(50);
+    let while_writer_held = complete.recv_timeout(held);
+    release.send(()).unwrap();
+    writer.join().unwrap();
+    delivery.join().unwrap();
+    assert_eq!(while_writer_held, Err(mpsc::RecvTimeoutError::Timeout));
+
+    let lines = lines.lock().unwrap();
+    let line = lines
+        .iter()
+        .find(|line| line.starts_with("slow frame agent.deliver "))
+        .unwrap();
+    println!("{line}");
+    let wait = clock.stats()["methods"]["agent.deliver"]["lock_wait"]["max_ms"]
+        .as_f64()
+        .unwrap();
+    assert!(wait >= SLOW_FRAME.as_secs_f64() * 1_000.0, "{line}");
+}
+
 fn summary(shared: &Arc<Mutex<AppState>>, workspace: &str) -> Value {
     shared
         .lock()

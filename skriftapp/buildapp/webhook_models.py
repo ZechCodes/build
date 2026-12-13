@@ -33,14 +33,17 @@ DELIVERY_STATUSES = (
 @Base.registry.mapped
 class HostedWebhookHook:
     """One registered hook. Its target and handler revision never change; a new
-    target is a new hook. ``device_epoch`` pins the device pairing it was registered
-    under, so a re-paired device never receives the previous pairing's calls."""
+    target is a new hook. ``device_epoch`` and ``pairing_created_at`` (the device
+    row's ``created_at``) pin the pairing it was registered under: the epoch alone
+    starts over at 0 when a deleted device id registers again, the pair never repeats.
+    A re-paired or re-created device never receives the previous pairing's calls."""
 
     __tablename__ = "hosted_webhook_hooks"
     __table_args__ = (
         # One live hook per registration key and pairing; a deleted hook frees its key.
         Index(
-            "uq_hosted_webhook_hooks_registration", "device_id", "device_epoch", "registration_key",
+            "uq_hosted_webhook_hooks_registration",
+            "device_id", "device_epoch", "pairing_created_at", "registration_key",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
             sqlite_where=text("deleted_at IS NULL"),
@@ -51,6 +54,7 @@ class HostedWebhookHook:
     owner_user_id: Mapped[UUID] = mapped_column(GUID(length=16))
     device_id: Mapped[UUID] = mapped_column(GUID(length=16), index=True)
     device_epoch: Mapped[int] = mapped_column(Integer)
+    pairing_created_at: Mapped[datetime] = mapped_column(DateTimeUTC(timezone=True))
     registration_key: Mapped[str] = mapped_column(String(128))
     label: Mapped[str] = mapped_column(String(128))
     project_id: Mapped[str] = mapped_column(String(128))
@@ -80,8 +84,9 @@ class HostedWebhookCredential:
 
 @Base.registry.mapped
 class HostedWebhookDelivery:
-    """One accepted call. ``device_id``, ``device_epoch`` and ``handler_revision`` are
-    copied from the hook at acceptance and are part of the sealed binding."""
+    """One accepted call. ``device_id``, ``device_epoch``, ``pairing_created_at`` and
+    ``handler_revision`` are copied from the hook at acceptance; all but
+    ``pairing_created_at`` are part of the sealed binding."""
 
     __tablename__ = "hosted_webhook_deliveries"
     __table_args__ = (
@@ -109,6 +114,7 @@ class HostedWebhookDelivery:
     hook_id: Mapped[UUID] = mapped_column(ForeignKey("hosted_webhook_hooks.id", ondelete="CASCADE"))
     device_id: Mapped[UUID] = mapped_column(GUID(length=16))
     device_epoch: Mapped[int] = mapped_column(Integer)
+    pairing_created_at: Mapped[datetime] = mapped_column(DateTimeUTC(timezone=True))
     handler_revision: Mapped[str] = mapped_column(String(128))
     sender_key_mac: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     content_mac: Mapped[bytes] = mapped_column(LargeBinary(32))

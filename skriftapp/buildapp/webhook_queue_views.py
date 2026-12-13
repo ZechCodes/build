@@ -105,12 +105,11 @@ def _next_cursor(rows: list[HostedWebhookDelivery], limit: int) -> str | None:
 async def recover(db: AsyncSession, actor: DeviceActor, now: datetime, after: str | None, limit: int) -> RecoveryPage:
     """Pending, unexpired calls for this pairing, oldest first."""
     limit = _page_bounds(limit)
-    if not await actor.is_current(db):
-        raise HookNotFound("device pairing is not current")
+    pairing = await actor.pairing(db)
     statement = (
         select(HostedWebhookDelivery, HostedWebhookHook)
         .join(HostedWebhookHook, HostedWebhookHook.id == HostedWebhookDelivery.hook_id)
-        .where(actor.delivery_scope(), HostedWebhookDelivery.status == "pending", HostedWebhookDelivery.expires_at > now)
+        .where(actor.delivery_scope(pairing), HostedWebhookDelivery.status == "pending", HostedWebhookDelivery.expires_at > now)
         .order_by(HostedWebhookDelivery.received_at, HostedWebhookDelivery.id)
         .limit(limit + 1)
     )

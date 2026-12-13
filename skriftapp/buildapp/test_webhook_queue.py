@@ -36,6 +36,7 @@ from buildapp.webhook_queue_test_support import (
     paired_device,
     queue_over,
     registration,
+    recreate_device,
     repair_device,
     seal,
 )
@@ -491,6 +492,31 @@ async def test_sweep_closes_calls_a_replaced_pairing_can_no_longer_finish(queue,
     [survivor] = (await queue.calls(other.actor, other_hook.hook_id)).calls
     assert survivor.status == "stored"
     assert (await queue.sweep()).pairing_replaced == 0
+
+
+async def test_a_recreated_device_row_never_revives_the_old_pairing(queue, sessions, device, hook):
+    waiting = await accepted(queue, hook, sender_key="pending")
+    kept = await accepted(queue, hook, sender_key="stored")
+    await queue.mark_stored(device.actor, kept.delivery_id)
+    old_credential = await queue.authenticate(hook.secret)
+    recreated = await recreate_device(sessions, device)
+    assert recreated.actor == device.actor
+    owner = OwnerActor(device.owner_user_id)
+    [summary] = await queue.hooks(owner)
+    assert summary.state == "pairing_replaced"
+    assert (await queue.recover(recreated.actor)).deliveries == []
+    assert await queue.hooks(recreated.actor) == []
+    assert await queue.mark_stored(recreated.actor, waiting.delivery_id) is AckResult.REFUSED
+    assert await queue.settle(recreated.actor, kept.delivery_id, DELIVERED) is AckResult.REFUSED
+    with pytest.raises(NotAccepting):
+        await queue.accept(old_credential, call("new"), seal)
+    assert (await queue.sweep()).pairing_replaced == 2
+    assert await queue.settle(recreated.actor, kept.delivery_id, DELIVERED) is AckResult.REFUSED
+    statuses = {view.delivery_id: (view.status, view.closed_code) for view in (await queue.calls(owner, hook.hook_id)).calls}
+    assert statuses == {d.delivery_id: ("cancelled", "pairing_replaced") for d in (waiting, kept)}
+    fresh = await queue.register(recreated.actor, registration())
+    assert fresh.created and fresh.hook_id != hook.hook_id
+    assert [s.hook_id for s in await queue.hooks(recreated.actor)] == [fresh.hook_id]
 
 
 async def test_summaries_mark_hooks_of_a_replaced_pairing(queue, sessions, device, hook):

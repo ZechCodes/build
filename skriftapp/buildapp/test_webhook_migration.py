@@ -58,11 +58,11 @@ def check_constraints_hold(db):
     hooks = Base.metadata.tables["hosted_webhook_hooks"]
     deliveries = Base.metadata.tables["hosted_webhook_deliveries"]
     db.execute(hooks.insert().values(
-        id=hook_id, owner_user_id=uuid4(), device_id=uuid4(), device_epoch=0, registration_key="k",
+        id=hook_id, owner_user_id=uuid4(), device_id=uuid4(), device_epoch=0, pairing_created_at=NOW, registration_key="k",
         label="l", project_id="p", target_agent_id="a", handler_revision="r", created_at=NOW,
     ))
     row = dict(
-        hook_id=hook_id, device_id=uuid4(), device_epoch=0, handler_revision="r", content_mac=b"m" * 32,
+        hook_id=hook_id, device_id=uuid4(), device_epoch=0, pairing_created_at=NOW, handler_revision="r", content_mac=b"m" * 32,
         key_version=1, body_bytes=1, received_at=NOW, expires_at=NOW,
     )
     db.execute(deliveries.insert().values(id=uuid4(), status="pending", envelope=b"x", **row))

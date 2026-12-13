@@ -32,6 +32,7 @@ from buildapp.webhook_queue_test_support import (
     call,
     paired_device,
     queue_over,
+    recreate_device,
     registration,
     repair_device,
     seal,
@@ -175,6 +176,27 @@ async def test_a_replaced_pairing_closes_its_stored_calls(queue, sessions, devic
     assert (view.status, view.closed_code) == ("cancelled", "pairing_replaced")
     [summary] = await queue.hooks(OwnerActor(device.owner_user_id))
     assert (summary.state, summary.pending_count, summary.stored_count) == ("pairing_replaced", 0, 0)
+
+
+async def test_a_recreated_device_row_never_revives_the_old_pairing(queue, sessions, device, hook):
+    credential = await queue.authenticate(hook.secret)
+    waiting = await queue.accept(credential, call("pending"), seal)
+    kept = await queue.accept(credential, call("stored"), seal)
+    await queue.mark_stored(device.actor, kept.delivery_id)
+    recreated = await recreate_device(sessions, device)
+    assert recreated.actor == device.actor
+    [summary] = await queue.hooks(OwnerActor(device.owner_user_id))
+    assert summary.state == "pairing_replaced"
+    assert (await queue.recover(recreated.actor)).deliveries == []
+    assert await queue.mark_stored(recreated.actor, waiting.delivery_id) is AckResult.REFUSED
+    assert await queue.settle(recreated.actor, kept.delivery_id, FinalOutcome("delivered")) is AckResult.REFUSED
+    with pytest.raises(NotAccepting):
+        await queue.accept(credential, call("new"), seal)
+    assert (await queue.sweep()).pairing_replaced == 2
+    views = (await queue.calls(OwnerActor(device.owner_user_id), hook.hook_id)).calls
+    assert {(view.status, view.closed_code) for view in views} == {("cancelled", "pairing_replaced")}
+    fresh = await queue.register(recreated.actor, registration())
+    assert fresh.created and fresh.hook_id != hook.hook_id
 
 
 async def test_an_outcome_racing_a_repair_and_sweep_lands_in_exactly_one_end_state(queue, sessions, device, hook):

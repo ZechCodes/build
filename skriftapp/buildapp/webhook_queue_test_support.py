@@ -77,6 +77,22 @@ async def repair_device(sessions, device: PairedDevice) -> PairedDevice:
     return PairedDevice(device.owner_user_id, device.device_id, device.epoch + 1)
 
 
+async def recreate_device(sessions, device: PairedDevice) -> PairedDevice:
+    """Revoke the device, delete its row (as the stale-device purge does) and register
+    the same device id again: a new row whose epoch starts over at 0."""
+    async with sessions.begin() as db:
+        row = await db.get(Device, device.device_id)
+        created_at = row.created_at
+        await db.delete(row)
+    async with sessions.begin() as db:
+        db.add(Device(
+            id=device.device_id, name="laptop", owner_user_id=device.owner_user_id, approved=True,
+            identity_public_key_b64="identity", transport_public_key_b64="transport",
+            authorization_epoch=0, created_at=created_at + timedelta(minutes=20),
+        ))
+    return PairedDevice(device.owner_user_id, device.device_id, 0)
+
+
 def registration(key: str = "reg-1", **overrides) -> HookRegistration:
     fields = dict(
         registration_key=key, project_id="project-1", target_agent_id="agent-1",

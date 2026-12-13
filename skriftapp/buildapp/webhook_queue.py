@@ -50,7 +50,8 @@ from buildapp.webhook_queue_scope import (
     HookNotFound,
     OwnerActor,
     as_uuid,
-    current_device_owner,
+    CurrentPairing,
+    current_pairing,
     pairing_replaced,
     whole_milliseconds,
 )
@@ -289,16 +290,15 @@ class WebhookQueue:
         """Create a hook pinned to this pairing, or return the existing one for a
         repeated registration key (without a second secret)."""
         async with self._sessions.begin() as db:
-            owner = await actor.owner(db, exclusive=True)
+            pairing = await actor.pairing(db, exclusive=True)
             existing = await db.scalar(select(HostedWebhookHook).where(
-                HostedWebhookHook.device_id == actor.device_id,
-                HostedWebhookHook.device_epoch == actor.authorization_epoch,
+                actor.pinned_hooks(pairing),
                 HostedWebhookHook.registration_key == request.registration_key,
                 HostedWebhookHook.deleted_at.is_(None),
             ))
             if existing is not None:
                 return self._repeated(existing, request)
-            return await self._create_hook(db, actor, owner, request)
+            return await self._create_hook(db, actor, pairing, request)
 
     @staticmethod
     def _repeated(hook: HostedWebhookHook, request: HookRegistration) -> RegisteredHook:
@@ -306,11 +306,14 @@ class WebhookQueue:
             raise RegistrationConflict("registration key already names another target")
         return RegisteredHook(str(hook.id), None, False)
 
-    async def _create_hook(self, db: AsyncSession, actor: DeviceActor, owner: UUID, request: HookRegistration) -> RegisteredHook:
+    async def _create_hook(
+        self, db: AsyncSession, actor: DeviceActor, pairing: CurrentPairing, request: HookRegistration,
+    ) -> RegisteredHook:
         now = self._clock()
         hook = HostedWebhookHook(
-            id=uuid4(), owner_user_id=owner, device_id=actor.device_id,
-            device_epoch=actor.authorization_epoch, registration_key=request.registration_key,
+            id=uuid4(), owner_user_id=pairing.owner_user_id, device_id=actor.device_id,
+            device_epoch=actor.authorization_epoch, pairing_created_at=pairing.created_at,
+            registration_key=request.registration_key,
             label=request.label, project_id=request.project_id,
             target_agent_id=request.target_agent_id, handler_revision=request.handler_revision,
             created_at=now,
@@ -413,8 +416,8 @@ class WebhookQueue:
             HostedWebhookCredential.id == credential_id, HostedWebhookCredential.hook_id == hook.id,
             _credential_is_valid(self._clock()),
         ))
-        owner = await current_device_owner(db, hook.device_id, hook.device_epoch)
-        return valid is not None and owner == hook.owner_user_id
+        pairing = await current_pairing(db, hook.device_id, hook.device_epoch)
+        return valid is not None and pairing is not None and pairing.holds(hook)
 
     def _mac(self, purpose: bytes, hook_id: UUID, value: bytes) -> bytes:
         return hmac.new(self._fingerprint_key, purpose + b"\0" + hook_id.bytes + value, hashlib.sha256).digest()
@@ -459,6 +462,7 @@ class WebhookQueue:
             raise InvalidSeal("sealer did not return an envelope for this binding")
         return HostedWebhookDelivery(
             id=delivery_id, hook_id=hook.id, device_id=hook.device_id, device_epoch=hook.device_epoch,
+            pairing_created_at=hook.pairing_created_at,
             handler_revision=hook.handler_revision, sender_key_mac=macs.sender_key,
             content_mac=macs.content, envelope=sealed.envelope, key_version=sealed.key_version,
             body_bytes=call.body_bytes, received_at=received_at, expires_at=received_at + DELIVERY_TTL,
@@ -496,9 +500,10 @@ class WebhookQueue:
     ) -> AckResult:
         row_id = as_uuid(delivery_id)
         async with self._sessions.begin() as db:
-            if row_id is None or not await actor.is_current(db):
+            pairing = None if row_id is None else await actor.current(db)
+            if pairing is None:
                 return AckResult.REFUSED
-            mine = and_(HostedWebhookDelivery.id == row_id, actor.delivery_scope())
+            mine = and_(HostedWebhookDelivery.id == row_id, actor.delivery_scope(pairing))
             moved = await db.execute(
                 update(HostedWebhookDelivery).where(mine, HostedWebhookDelivery.status.in_(from_statuses)).values(**values)
             )

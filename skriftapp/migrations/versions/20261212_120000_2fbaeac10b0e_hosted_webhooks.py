@@ -29,6 +29,7 @@ def _create_hooks():
         sa.Column("owner_user_id", GUID(length=16), nullable=False),
         sa.Column("device_id", GUID(length=16), nullable=False),
         sa.Column("device_epoch", sa.Integer(), nullable=False),
+        _moment("pairing_created_at", nullable=False),
         sa.Column("registration_key", sa.String(128), nullable=False),
         sa.Column("label", sa.String(128), nullable=False),
         sa.Column("project_id", sa.String(128), nullable=False),
@@ -41,7 +42,7 @@ def _create_hooks():
     op.create_index(op.f("ix_hosted_webhook_hooks_device_id"), "hosted_webhook_hooks", ["device_id"])
     op.create_index(
         "uq_hosted_webhook_hooks_registration", "hosted_webhook_hooks",
-        ["device_id", "device_epoch", "registration_key"], unique=True,
+        ["device_id", "device_epoch", "pairing_created_at", "registration_key"], unique=True,
         postgresql_where=sa.text("deleted_at IS NULL"), sqlite_where=sa.text("deleted_at IS NULL"),
     )
 
@@ -74,6 +75,7 @@ def _create_deliveries():
         sa.Column("hook_id", GUID(length=16), nullable=False),
         sa.Column("device_id", GUID(length=16), nullable=False),
         sa.Column("device_epoch", sa.Integer(), nullable=False),
+        _moment("pairing_created_at", nullable=False),
         sa.Column("handler_revision", sa.String(128), nullable=False),
         sa.Column("sender_key_mac", sa.LargeBinary(32), nullable=True),
         sa.Column("content_mac", sa.LargeBinary(32), nullable=False),

@@ -1,7 +1,9 @@
 """Who may touch which hosted webhook rows.
 
-A device acts only for the pairing it holds now: its ``authorization_epoch`` must
-match the device row and the hook's pinned epoch, so a re-paired device never sees or
+A device acts only for the pairing it holds now. A pairing is the device row's
+``(id, created_at, authorization_epoch)`` while it is approved; the epoch alone is not
+enough, because a deleted device id that registers again starts over at epoch 0. Hooks
+and calls pin all three, so a re-paired or re-created device never sees or
 acknowledges the previous pairing's calls. An owner acts for every hook they own,
 whatever its pairing, so they can always rotate, delete and read history.
 """
@@ -38,23 +40,38 @@ def as_uuid(value: UUID | str) -> UUID | None:
         return None
 
 
-async def current_device_owner(db: AsyncSession, device_id: UUID, epoch: int, *, exclusive: bool = False) -> UUID | None:
-    """The owner of an approved device at exactly this pairing epoch, or None.
+@dataclass(frozen=True)
+class CurrentPairing:
+    """The approved device row a pairing epoch currently belongs to."""
+
+    owner_user_id: UUID
+    created_at: datetime
+
+    def holds(self, hook: HostedWebhookHook) -> bool:
+        return (self.owner_user_id, self.created_at) == (hook.owner_user_id, hook.pairing_created_at)
+
+
+async def current_pairing(
+    db: AsyncSession, device_id: UUID, epoch: int, *, exclusive: bool = False,
+) -> CurrentPairing | None:
+    """The approved device row at exactly this pairing epoch, or None.
 
     The row lock serialises with re-pairing: exclusive for registration, shared for
     every other device action."""
-    statement = select(Device.owner_user_id).where(
+    statement = select(Device.owner_user_id, Device.created_at).where(
         Device.id == device_id, Device.authorization_epoch == epoch, Device.approved.is_(True),
     )
-    return await db.scalar(statement.with_for_update(read=not exclusive))
+    row = (await db.execute(statement.with_for_update(read=not exclusive))).first()
+    return None if row is None else CurrentPairing(row.owner_user_id, row.created_at)
 
 
 def pairing_replaced() -> ColumnElement[bool]:
     """True for a hook whose device no longer holds the pairing it was registered
-    under: re-paired, unapproved or gone. No device can act for its calls again."""
+    under: re-paired, unapproved, gone or re-created. No device can act for its calls again."""
     return ~exists().where(
         Device.id == HostedWebhookHook.device_id,
         Device.authorization_epoch == HostedWebhookHook.device_epoch,
+        Device.created_at == HostedWebhookHook.pairing_created_at,
         Device.approved.is_(True),
     )
 
@@ -66,27 +83,31 @@ class DeviceActor:
     device_id: UUID
     authorization_epoch: int
 
-    async def owner(self, db: AsyncSession, *, exclusive: bool = False) -> UUID:
-        owner = await current_device_owner(db, self.device_id, self.authorization_epoch, exclusive=exclusive)
-        if owner is None:
+    async def current(self, db: AsyncSession, *, exclusive: bool = False) -> CurrentPairing | None:
+        return await current_pairing(db, self.device_id, self.authorization_epoch, exclusive=exclusive)
+
+    async def pairing(self, db: AsyncSession, *, exclusive: bool = False) -> CurrentPairing:
+        pairing = await self.current(db, exclusive=exclusive)
+        if pairing is None:
             raise HookNotFound("device pairing is not current")
-        return owner
+        return pairing
 
     async def hook_scope(self, db: AsyncSession) -> ColumnElement[bool]:
-        await self.owner(db)
+        return self.pinned_hooks(await self.pairing(db))
+
+    def pinned_hooks(self, pairing: CurrentPairing) -> ColumnElement[bool]:
         return and_(
             HostedWebhookHook.device_id == self.device_id,
             HostedWebhookHook.device_epoch == self.authorization_epoch,
+            HostedWebhookHook.pairing_created_at == pairing.created_at,
         )
 
-    def delivery_scope(self) -> ColumnElement[bool]:
+    def delivery_scope(self, pairing: CurrentPairing) -> ColumnElement[bool]:
         return and_(
             HostedWebhookDelivery.device_id == self.device_id,
             HostedWebhookDelivery.device_epoch == self.authorization_epoch,
+            HostedWebhookDelivery.pairing_created_at == pairing.created_at,
         )
-
-    async def is_current(self, db: AsyncSession) -> bool:
-        return await current_device_owner(db, self.device_id, self.authorization_epoch) is not None
 
 
 @dataclass(frozen=True)

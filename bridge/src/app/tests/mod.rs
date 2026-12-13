@@ -269,6 +269,7 @@ mod push_keys;
 mod push_project_sources;
 mod reconnect_storm;
 mod renamed_ids;
+mod webhook_agent_tools;
 mod resume;
 mod review_done;
 mod reviews;

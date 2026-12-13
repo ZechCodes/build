@@ -989,6 +989,9 @@ impl AppState {
         if let Some(answered) = self.project_scoped_action(entity_id, agent_id, &action) {
             return answered;
         }
+        if let Some(answered) = self.webhook_tool_action(entity_id, agent_id, &action) {
+            return answered;
+        }
         let sender = crate::app::AgentSender {
             entity_id,
             agent_id,

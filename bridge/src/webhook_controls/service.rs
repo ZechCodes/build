@@ -6,8 +6,10 @@ use std::collections::HashMap;
 use std::future::Future;
 
 use super::{
-    CallList, ControlError, HookControls, HookDeletion, HookList, IssuedCredential, WebhookChanges,
+    CallList, ControlError, CreatedHook, HookControls, HookDeletion, HookList, HookRequest,
+    IssuedCredential, WebhookChanges,
 };
+use crate::store::webhook_inbox::WebhookTarget;
 use crate::http::hosted::webhook_device::{RotationMode, WebhookDeviceApi};
 
 /// What settings may ask of this device's hooks.
@@ -41,6 +43,17 @@ pub(crate) trait WebhookSettings: Send + Sync {
         mode: RotationMode,
         operation_id: &str,
     ) -> Result<IssuedCredential, ControlError>;
+    /// An agent's own hook, targeting that agent.
+    fn register(&self, request: HookRequest, now_ms: u64) -> Result<CreatedHook, ControlError>;
+    /// An agent's delete of a hook that targets it.
+    fn delete_own(
+        &self,
+        owner: &WebhookTarget,
+        hook_id: &str,
+        operation_id: &str,
+    ) -> Result<HookDeletion, ControlError>;
+    /// The target agent is gone; returns the hooks that changed.
+    fn target_removed(&self, target: &WebhookTarget) -> Result<Vec<String>, ControlError>;
 }
 
 impl<A: WebhookDeviceApi + Send + Sync> WebhookSettings for HookControls<A> {
@@ -98,6 +111,23 @@ impl<A: WebhookDeviceApi + Send + Sync> WebhookSettings for HookControls<A> {
         operation_id: &str,
     ) -> Result<IssuedCredential, ControlError> {
         block_on(HookControls::rotate(self, hook_id, mode, operation_id))?
+    }
+
+    fn register(&self, request: HookRequest, now_ms: u64) -> Result<CreatedHook, ControlError> {
+        block_on(HookControls::register(self, request, now_ms))?
+    }
+
+    fn delete_own(
+        &self,
+        owner: &WebhookTarget,
+        hook_id: &str,
+        operation_id: &str,
+    ) -> Result<HookDeletion, ControlError> {
+        block_on(HookControls::delete_own(self, owner, hook_id, operation_id))?
+    }
+
+    fn target_removed(&self, target: &WebhookTarget) -> Result<Vec<String>, ControlError> {
+        HookControls::target_removed(self, target)
     }
 }
 

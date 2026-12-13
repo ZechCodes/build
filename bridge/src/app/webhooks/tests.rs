@@ -6,8 +6,10 @@ use serde_json::{json, Value};
 use super::*;
 use crate::http::hosted::webhook_device::{OneTimeSecret, RotationMode};
 use crate::store::webhook_hooks::WebhookCredentialMeta;
+use crate::store::webhook_inbox::WebhookTarget;
 use crate::webhook_controls::{
-    CallList, HookDeletion, HookList, WebhookChange, WebhookChangeFeed, WebhookChanges,
+    CallList, CreatedHook, HookDeletion, HookList, HookRequest, WebhookChange, WebhookChangeFeed,
+    WebhookChanges,
 };
 
 const DEVICE: &str = "dev-1";
@@ -107,6 +109,23 @@ impl WebhookSettings for FakeSettings {
             superseded: self.superseded,
             revision: 9,
         })
+    }
+
+    fn register(&self, _: HookRequest, _: u64) -> Result<CreatedHook, ControlError> {
+        unreachable!("settings never registers a hook")
+    }
+
+    fn delete_own(
+        &self,
+        _: &WebhookTarget,
+        _: &str,
+        _: &str,
+    ) -> Result<HookDeletion, ControlError> {
+        unreachable!("settings deletes through delete")
+    }
+
+    fn target_removed(&self, _: &WebhookTarget) -> Result<Vec<String>, ControlError> {
+        unreachable!("settings never removes a target")
     }
 }
 

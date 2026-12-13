@@ -197,7 +197,11 @@ links with a count for the rest, and a count of dependent tasks.
 
 Task info holds all metadata controls, including adding labels with
 suggestions from the project, removing individual labels, and managing
-prerequisites. From Task info, readers can also open linked records and
+prerequisites. Each prerequisite shows its cached column, wait condition,
+approval state and next actor. Approval satisfies an approval wait. An approved
+prerequisite with an unresolved Done wait shows the merge owner. Cached rows
+remain readable offline and when an older bridge cannot edit the links.
+From Task info, readers can also open linked records and
 close or reopen the task. On phones up to 640px wide it opens as a full-width
 bottom sheet with internal scrolling and a maximum height of 90% of the
 viewport. Wider screens use a centered dialog. Focus stays in Task info

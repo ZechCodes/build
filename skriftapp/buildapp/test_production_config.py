@@ -25,6 +25,7 @@ from buildapp.rtc_controller import ICE_SERVERS_ROUTE_PATH
 from buildapp.transport_controller import REPORT_ROUTE_PATH
 from buildapp.waitlist_admin import SEND_PATH, WAITLIST_ADMIN_PATH
 from buildapp.waitlist_controller import JOIN_ROUTE_PATH
+from buildapp.webhook_intake_controller import INTAKE_PATH
 
 SKRIFTAPP_DIR = Path(__file__).resolve().parent.parent
 PRODUCTION_BASE_URL = "https://getbuild.ing"
@@ -45,6 +46,10 @@ BRIDGE_REPORT_RATE_LIMIT_WINDOWS = [(600, 60.0)]
 BRIDGE_NOTIFY_RATE_LIMIT_WINDOWS = [(300, 60.0)]
 # The relay's lookups all come from its one pod address (#173).
 RELAY_INTERNAL_RATE_LIMIT_WINDOWS = [(6000, 60.0)]
+# Webhook senders deliver from shared pools (GitHub's, Stripe's): one address
+# carries many people's hooks. Each hook also has its own in-process budget.
+WEBHOOK_CALL_RATE_LIMIT_WINDOWS = [(3000, 60.0)]
+WEBHOOK_INTAKE_CONTROLLER = "buildapp.webhook_intake_controller:WebhookIntakeController"
 INVITE_CONTROLLERS = (
     "buildapp.invites_controller:InvitesController",
     "buildapp.invites_admin:InvitesAdminController",
@@ -394,3 +399,16 @@ def test_each_invite_creation_route_has_the_send_budget(path):
     assert policy.key == "ip"
     assert policy.limits == INVITE_CREATE_RATE_LIMIT_WINDOWS
     assert rate_limit.resolve(path, "GET").name != "invite_create"
+
+
+def test_webhook_intake_is_registered_in_every_config():
+    for config_name in ("app.yaml", "app.dev.yaml", "app.channel-dev.yaml", "app.mail.yaml"):
+        assert WEBHOOK_INTAKE_CONTROLLER in load_config(config_name)["controllers"], config_name
+
+
+@pytest.mark.parametrize("config_name", ["app.yaml", "app.channel-dev.yaml"])
+def test_webhook_calls_have_a_budget_for_shared_sender_pools(config_name):
+    rate_limit = RateLimitConfig(**load_config(config_name)["rate_limit"])
+    policy = rate_limit.resolve(INTAKE_PATH, "POST")
+    assert (policy.name, policy.key, policy.limits) == ("webhook_calls", "ip", WEBHOOK_CALL_RATE_LIMIT_WINDOWS)
+    assert rate_limit.resolve(INTAKE_PATH, "GET").name == "spa_api"

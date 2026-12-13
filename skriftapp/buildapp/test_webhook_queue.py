@@ -195,6 +195,25 @@ async def test_accept_binds_and_stores_only_the_sealed_envelope(queue, sessions,
     assert b"sender-1" not in row.sender_key_mac and row.content_mac != b"d" * 32
 
 
+async def test_a_transaction_sealer_reads_inside_the_acceptance_transaction(queue, sessions, hook):
+    """It sees the hook row the acceptance holds, and a failure while sealing rolls the
+    whole acceptance back."""
+    seen = []
+
+    async def reading_seal(db, binding):
+        seen.append(await db.scalar(select(HostedWebhookHook.handler_revision).where(
+            HostedWebhookHook.id == UUID(binding.hook_id))))
+        if len(seen) == 2:
+            raise LookupError("no key")
+        return seal(binding)
+
+    credential = await queue.authenticate(hook.secret)
+    await queue.accept_sealing_in_transaction(credential, call("one"), reading_seal)
+    with pytest.raises(LookupError):
+        await queue.accept_sealing_in_transaction(credential, call("two"), reading_seal)
+    assert seen == ["rev-1", "rev-1"] and len(await rows(sessions, HostedWebhookDelivery)) == 1
+
+
 async def test_sender_retry_returns_the_original_receipt(queue, sessions, hook):
     first = await accepted(queue, hook)
     again = await accepted(queue, hook)

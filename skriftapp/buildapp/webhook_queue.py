@@ -204,6 +204,7 @@ class SealedPayload:
 
 
 Sealer = Callable[[DeliveryBinding], SealedPayload | Awaitable[SealedPayload]]
+TransactionSealer = Callable[[AsyncSession, DeliveryBinding], SealedPayload | Awaitable[SealedPayload]]
 
 
 @dataclass(frozen=True)
@@ -375,6 +376,10 @@ class WebhookQueue:
             hook = await self._live_hook(db, actor, hook_id)
             return await rotate_credentials(db, hook, previous_valid_until, now)
 
+    @property
+    def sessions(self) -> async_sessionmaker[AsyncSession]:
+        return self._sessions
+
     async def authenticate(self, secret: str) -> AuthenticatedHook | None:
         if not isinstance(secret, str) or not secret.startswith(SECRET_PREFIX):
             return None
@@ -409,6 +414,14 @@ class WebhookQueue:
     async def accept(self, credential: AuthenticatedHook, call: IncomingCall, sealer: Sealer) -> AcceptReceipt:
         """Store one call sealed for the hook's device. A retry with the same sender key
         and body returns the original receipt, even after the payload was purged."""
+        return await self.accept_sealing_in_transaction(credential, call, lambda _db, binding: sealer(binding))
+
+    async def accept_sealing_in_transaction(
+        self, credential: AuthenticatedHook, call: IncomingCall, sealer: TransactionSealer,
+    ) -> AcceptReceipt:
+        """``accept``, with the sealer reading inside the acceptance transaction while the
+        hook is locked and the device row held shared, so a key withdrawal or pairing
+        change committed first is always seen."""
         async with self._sessions.begin() as db:
             hook = await self._accepting_hook(db, credential)
             macs = self._macs(hook.id, call)
@@ -416,7 +429,7 @@ class WebhookQueue:
             if duplicate is not None:
                 return duplicate
             await self._require_room(db, hook.id)
-            delivery = await self._sealed_delivery(hook, call, macs, sealer)
+            delivery = await self._sealed_delivery(db, hook, call, macs, sealer)
             db.add(delivery)
         return AcceptReceipt(str(delivery.id), delivery.received_at, False)
 
@@ -464,7 +477,8 @@ class WebhookQueue:
             raise QueueFull("hook backlog is full")
 
     async def _sealed_delivery(
-        self, hook: HostedWebhookHook, call: IncomingCall, macs: _CallMacs, sealer: Sealer,
+        self, db: AsyncSession, hook: HostedWebhookHook, call: IncomingCall, macs: _CallMacs,
+        sealer: TransactionSealer,
     ) -> HostedWebhookDelivery:
         delivery_id = uuid4()
         received_at = whole_milliseconds(self._clock())
@@ -472,7 +486,7 @@ class WebhookQueue:
             device_id=str(hook.device_id), device_epoch=hook.device_epoch, hook_id=str(hook.id),
             delivery_id=str(delivery_id), handler_revision=hook.handler_revision, received_at=received_at,
         )
-        sealed = sealer(binding)
+        sealed = sealer(db, binding)
         if inspect.isawaitable(sealed):
             sealed = await sealed
         if not isinstance(sealed, SealedPayload) or not sealed.is_valid_for(binding):

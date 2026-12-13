@@ -25,6 +25,7 @@ from buildapp.webhook_queue_scope import (
     as_uuid,
     before_in_receipt_order,
     encode_cursor,
+    pairing_replaced,
 )
 
 
@@ -59,6 +60,8 @@ class HookSummary:
     created_at: datetime
     pending_count: int
     oldest_pending_received_at: datetime | None
+    stored_count: int
+    oldest_stored_received_at: datetime | None
     credential_version: int
     rotated_at: datetime | None
     previous_valid_until: datetime | None
@@ -128,23 +131,39 @@ def _recovered(delivery: HostedWebhookDelivery, hook: HostedWebhookHook) -> Reco
 
 
 async def hooks(db: AsyncSession, actor: Actor, now: datetime, project_id: str | None) -> list[HookSummary]:
-    statement: Select = select(HostedWebhookHook).where(await actor.hook_scope(db))
+    statement: Select = select(HostedWebhookHook, pairing_replaced()).where(await actor.hook_scope(db))
     if project_id is not None:
         statement = statement.where(HostedWebhookHook.project_id == project_id)
-    rows = list(await db.scalars(statement.order_by(HostedWebhookHook.created_at, HostedWebhookHook.id)))
-    ids = [row.id for row in rows]
+    rows = (await db.execute(statement.order_by(HostedWebhookHook.created_at, HostedWebhookHook.id))).all()
+    ids = [row.id for row, _ in rows]
     backlog = await _open_backlog(db, ids)
     credentials = await _credentials_by_hook(db, ids)
-    return [_summary(row, backlog.get(row.id, (0, None)), credentials[row.id], now) for row in rows]
+    return [
+        _summary(row, _state(row, replaced), backlog[row.id], credentials[row.id], now)
+        for row, replaced in rows
+    ]
 
 
-async def _open_backlog(db: AsyncSession, ids: list[UUID]) -> dict[UUID, tuple[int, datetime | None]]:
+def _state(hook: HostedWebhookHook, replaced: bool) -> str:
+    if hook.deleted_at is not None:
+        return "revoked"
+    return "pairing_replaced" if replaced else "active"
+
+
+async def _open_backlog(db: AsyncSession, ids: list[UUID]) -> dict[UUID, dict[str, tuple[int, datetime]]]:
+    """Per hook, the count and oldest receipt time of its ``pending`` and ``stored`` calls."""
     statement = (
-        select(HostedWebhookDelivery.hook_id, func.count(), func.min(HostedWebhookDelivery.received_at))
+        select(
+            HostedWebhookDelivery.hook_id, HostedWebhookDelivery.status,
+            func.count(), func.min(HostedWebhookDelivery.received_at),
+        )
         .where(HostedWebhookDelivery.hook_id.in_(ids), HostedWebhookDelivery.status.in_(OPEN_STATUSES))
-        .group_by(HostedWebhookDelivery.hook_id)
+        .group_by(HostedWebhookDelivery.hook_id, HostedWebhookDelivery.status)
     )
-    return {hook_id: (count, oldest) for hook_id, count, oldest in (await db.execute(statement)).all()}
+    grouped: dict[UUID, dict[str, tuple[int, datetime]]] = defaultdict(dict)
+    for hook_id, status, count, oldest in (await db.execute(statement)).all():
+        grouped[hook_id][status] = (count, oldest)
+    return grouped
 
 
 async def _credentials_by_hook(db: AsyncSession, ids: list[UUID]) -> dict[UUID, dict[int, HostedWebhookCredential]]:
@@ -154,17 +173,23 @@ async def _credentials_by_hook(db: AsyncSession, ids: list[UUID]) -> dict[UUID, 
     return grouped
 
 
+_NO_CALLS: tuple[int, datetime | None] = (0, None)
+
+
 def _summary(
-    hook: HostedWebhookHook, backlog: tuple[int, datetime | None],
+    hook: HostedWebhookHook, state: str, backlog: dict[str, tuple[int, datetime]],
     credentials: dict[int, HostedWebhookCredential], now: datetime,
 ) -> HookSummary:
     version = max(credentials)
     current = credentials[version]
+    pending = backlog.get("pending", _NO_CALLS)
+    stored = backlog.get("stored", _NO_CALLS)
     return HookSummary(
-        hook_id=str(hook.id), label=hook.label, state="revoked" if hook.deleted_at else "active",
+        hook_id=str(hook.id), label=hook.label, state=state,
         project_id=hook.project_id, target_agent_id=hook.target_agent_id,
         handler_revision=hook.handler_revision, created_at=hook.created_at,
-        pending_count=backlog[0], oldest_pending_received_at=backlog[1],
+        pending_count=pending[0], oldest_pending_received_at=pending[1],
+        stored_count=stored[0], oldest_stored_received_at=stored[1],
         credential_version=version, rotated_at=current.created_at if version > 1 else None,
         previous_valid_until=_overlap_end(credentials.get(version - 1), now),
     )

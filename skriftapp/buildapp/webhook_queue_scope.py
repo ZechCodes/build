@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from buildapp.models import Device
@@ -47,6 +47,16 @@ async def current_device_owner(db: AsyncSession, device_id: UUID, epoch: int, *,
         Device.id == device_id, Device.authorization_epoch == epoch, Device.approved.is_(True),
     )
     return await db.scalar(statement.with_for_update(read=not exclusive))
+
+
+def pairing_replaced() -> ColumnElement[bool]:
+    """True for a hook whose device no longer holds the pairing it was registered
+    under: re-paired, unapproved or gone. No device can act for its calls again."""
+    return ~exists().where(
+        Device.id == HostedWebhookHook.device_id,
+        Device.authorization_epoch == HostedWebhookHook.device_epoch,
+        Device.approved.is_(True),
+    )
 
 
 @dataclass(frozen=True)

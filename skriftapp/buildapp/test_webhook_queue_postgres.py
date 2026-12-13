@@ -24,6 +24,7 @@ from buildapp.webhook_queue import (
     AckResult,
     FinalOutcome,
     NotAccepting,
+    OwnerActor,
     QueueFull,
 )
 from buildapp.webhook_queue_test_support import (
@@ -162,6 +163,37 @@ async def test_repairing_waits_for_an_acceptance_and_the_new_pairing_never_sees_
     assert (await queue.recover(repaired.actor)).deliveries == []
     assert await queue.mark_stored(repaired.actor, receipt.delivery_id) is AckResult.REFUSED
     assert await queue.mark_stored(device.actor, receipt.delivery_id) is AckResult.REFUSED
+
+
+async def test_a_replaced_pairing_closes_its_stored_calls(queue, sessions, device, hook):
+    credential = await queue.authenticate(hook.secret)
+    receipt = await queue.accept(credential, call(), seal)
+    await queue.mark_stored(device.actor, receipt.delivery_id)
+    await repair_device(sessions, device)
+    assert (await queue.sweep()).pairing_replaced == 1
+    [view] = (await queue.calls(OwnerActor(device.owner_user_id), hook.hook_id)).calls
+    assert (view.status, view.closed_code) == ("cancelled", "pairing_replaced")
+    [summary] = await queue.hooks(OwnerActor(device.owner_user_id))
+    assert (summary.state, summary.pending_count, summary.stored_count) == ("pairing_replaced", 0, 0)
+
+
+async def test_an_outcome_racing_a_repair_and_sweep_lands_in_exactly_one_end_state(queue, sessions, device, hook):
+    credential = await queue.authenticate(hook.secret)
+    receipt = await queue.accept(credential, call(), seal)
+    await queue.mark_stored(device.actor, receipt.delivery_id)
+
+    async def repair_then_sweep():
+        await repair_device(sessions, device)
+        return await queue.sweep()
+
+    settled, swept = await asyncio.gather(
+        queue.settle(device.actor, receipt.delivery_id, FinalOutcome("delivered")), repair_then_sweep(),
+    )
+    [view] = (await queue.calls(OwnerActor(device.owner_user_id), hook.hook_id)).calls
+    if settled is AckResult.APPLIED:
+        assert (view.status, swept.pairing_replaced) == ("delivered", 0)
+    else:
+        assert (view.status, view.closed_code, swept.pairing_replaced) == ("cancelled", "pairing_replaced", 1)
 
 
 async def test_conflicting_final_outcomes_settle_once(queue, device, hook):

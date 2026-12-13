@@ -3,6 +3,7 @@ acknowledgement and retention. Concurrency witnesses live in
 ``test_webhook_queue_postgres`` (SQLite takes no row locks)."""
 
 from datetime import timedelta
+from uuid import UUID
 
 import pytest
 import pytest_asyncio
@@ -461,6 +462,50 @@ async def test_expired_calls_stay_visible_and_purge_their_envelope(queue, sessio
     assert (row.status, row.envelope, row.closed_code) == ("expired", None, "retention_elapsed")
 
 
+async def test_sweep_closes_calls_a_replaced_pairing_can_no_longer_finish(queue, sessions, clock, device, hook):
+    waiting = await accepted(queue, hook, sender_key="pending")
+    kept = await accepted(queue, hook, sender_key="stored")
+    await queue.mark_stored(device.actor, kept.delivery_id)
+    finished = await accepted(queue, hook, sender_key="finished")
+    await queue.settle(device.actor, finished.delivery_id, DELIVERED)
+    other = await paired_device(sessions)
+    other_hook = await queue.register(other.actor, registration())
+    untouched = await accepted(queue, other_hook)
+    await queue.mark_stored(other.actor, untouched.delivery_id)
+    repaired = await repair_device(sessions, device)
+    clock.advance(timedelta(seconds=1))
+    result = await queue.sweep()
+    assert (result.pairing_replaced, result.expired) == (2, 0)
+    closed = {str(r.id): r for r in await rows(sessions, HostedWebhookDelivery) if r.hook_id == UUID(hook.hook_id)}
+    for receipt in (waiting, kept):
+        row = closed[receipt.delivery_id]
+        assert (row.status, row.closed_code, row.envelope, row.closed_at) == ("cancelled", "pairing_replaced", None, clock.now)
+    assert (closed[finished.delivery_id].status, closed[finished.delivery_id].closed_code) == ("delivered", None)
+    with pytest.raises(HookNotFound):
+        await queue.recover(device.actor)
+    assert (await queue.recover(repaired.actor)).deliveries == []
+    for actor in (device.actor, repaired.actor):
+        for receipt in (waiting, kept):
+            assert await queue.mark_stored(actor, receipt.delivery_id) is AckResult.REFUSED
+            assert await queue.settle(actor, receipt.delivery_id, DELIVERED) is AckResult.REFUSED
+    [survivor] = (await queue.calls(other.actor, other_hook.hook_id)).calls
+    assert survivor.status == "stored"
+    assert (await queue.sweep()).pairing_replaced == 0
+
+
+async def test_summaries_mark_hooks_of_a_replaced_pairing(queue, sessions, device, hook):
+    await accepted(queue, hook)
+    await repair_device(sessions, device)
+    [summary] = await queue.hooks(OwnerActor(device.owner_user_id))
+    assert summary.state == "pairing_replaced"
+    await queue.sweep()
+    [summary] = await queue.hooks(OwnerActor(device.owner_user_id))
+    assert (summary.state, summary.pending_count, summary.stored_count) == ("pairing_replaced", 0, 0)
+    await queue.delete(OwnerActor(device.owner_user_id), hook.hook_id)
+    [summary] = await queue.hooks(OwnerActor(device.owner_user_id))
+    assert summary.state == "revoked"
+
+
 async def test_retention_purges_finished_rows_but_never_open_ones(queue, sessions, clock, device, hook):
     await accepted(queue, hook, sender_key="pending")
     stored_call = await accepted(queue, hook, sender_key="stored")
@@ -504,7 +549,8 @@ async def test_summaries_count_open_calls_and_show_credentials(queue, clock, dev
     rotation = await queue.rotate(device.actor, hook.hook_id, overlap=timedelta(minutes=1))
     [summary] = await queue.hooks(device.actor)
     assert (summary.hook_id, summary.label, summary.state) == (str(hook.hook_id), "Deploys", "active")
-    assert (summary.pending_count, summary.oldest_pending_received_at) == (2, first.received_at)
+    assert (summary.pending_count, summary.oldest_pending_received_at) == (1, first.received_at)
+    assert (summary.stored_count, summary.oldest_stored_received_at) == (1, second.received_at)
     assert (summary.credential_version, summary.rotated_at) == (2, clock.now)
     assert summary.previous_valid_until == rotation.previous_valid_until
     assert await queue.hooks(device.actor, project_id="other") == []

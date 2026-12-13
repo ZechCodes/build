@@ -51,6 +51,7 @@ from buildapp.webhook_queue_scope import (
     OwnerActor,
     as_uuid,
     current_device_owner,
+    pairing_replaced,
     whole_milliseconds,
 )
 from buildapp.webhook_queue_views import CallPage, HookSummary, RecoveryPage
@@ -226,6 +227,7 @@ class SweepResult:
     expired: int
     purged: int
     hooks_removed: int
+    pairing_replaced: int = 0
 
 
 @dataclass(frozen=True)
@@ -321,9 +323,10 @@ class WebhookQueue:
         return RegisteredHook(str(hook.id), secret, True)
 
     async def rotate(self, actor: Actor, hook_id: UUID | str, overlap: timedelta | None) -> Rotation:
-        """Issue a new credential. With ``overlap`` the newest previous credential stays
-        valid for that long; without, it is revoked now. Older ones are revoked now.
-        Accepted calls are kept either way."""
+        """Issue a new credential. With ``overlap`` (more than zero, at most
+        ``MAX_CREDENTIAL_OVERLAP``) the newest previous credential stays valid for that
+        long; pass ``None`` to revoke it now. Older ones are revoked now. Accepted calls
+        are kept either way."""
         now = self._clock()
         previous_valid_until = _overlap_until(overlap, now)
         async with self._sessions.begin() as db:
@@ -507,14 +510,19 @@ class WebhookQueue:
     # Retention
 
     async def sweep(self) -> SweepResult:
-        """Expire pending calls past their window, purge finished rows whose last event
-        is older than ``DEDUPE_RETENTION``, and remove deleted hooks with no calls left."""
+        """Expire pending calls past their window, cancel open calls whose pairing was
+        replaced (no device can finish them any more), purge finished rows whose last
+        event is older than ``DEDUPE_RETENTION``, and remove deleted hooks with no calls left."""
         now = self._clock()
         cutoff = now - DEDUPE_RETENTION
         async with self._sessions.begin() as db:
             expired = await db.execute(update(HostedWebhookDelivery).where(
                 HostedWebhookDelivery.status == "pending", HostedWebhookDelivery.expires_at <= now,
             ).values(status="expired", closed_at=now, closed_code="retention_elapsed", envelope=None))
+            stranded = await db.execute(update(HostedWebhookDelivery).where(
+                HostedWebhookDelivery.status.in_(OPEN_STATUSES),
+                HostedWebhookDelivery.hook_id.in_(select(HostedWebhookHook.id).where(pairing_replaced())),
+            ).values(status="cancelled", closed_at=now, closed_code="pairing_replaced", envelope=None))
             purged = await db.execute(delete(HostedWebhookDelivery).where(
                 HostedWebhookDelivery.status.in_(CLOSED_STATUSES + SETTLED_STATUSES),
                 HostedWebhookDelivery.received_at <= cutoff,
@@ -522,7 +530,7 @@ class WebhookQueue:
                 or_(HostedWebhookDelivery.settled_at.is_(None), HostedWebhookDelivery.settled_at <= cutoff),
             ))
             removed = await self._remove_emptied_hooks(db)
-        return SweepResult(expired.rowcount, purged.rowcount, removed)
+        return SweepResult(expired.rowcount, purged.rowcount, removed, stranded.rowcount)
 
     @staticmethod
     async def _remove_emptied_hooks(db: AsyncSession) -> int:

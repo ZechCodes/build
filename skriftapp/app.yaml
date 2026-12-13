@@ -21,6 +21,7 @@ controllers:
   - buildapp.bridge_http_controller:BridgeHttpController
   - buildapp.webhook_intake_controller:WebhookIntakeController
   - buildapp.webhook_device_controller:WebhookDeviceController
+  - buildapp.webhook_socket_controller:WebhookSocketController
   - buildapp.health_controller:HealthController
   - buildapp.health_controller:ReadinessController
   - buildapp.devices_controller:DevicesController

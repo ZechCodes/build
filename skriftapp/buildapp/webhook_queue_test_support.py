@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
+from advanced_alchemy.extensions.litestar import SQLAlchemyAsyncConfig, SQLAlchemyPlugin
+from litestar import Litestar
 from skrift.db.models.user import User
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -104,3 +106,27 @@ def registration(key: str = "reg-1", **overrides) -> HookRegistration:
 
 def call(sender_key: str | None = "sender-1", digest: bytes = b"d" * 32, body_bytes: int = 10) -> IncomingCall:
     return IncomingCall(sender_key=sender_key, content_digest=digest, body_bytes=body_bytes)
+
+
+def default_key_app(maker: async_sessionmaker[AsyncSession], **options) -> Litestar:
+    """An app keeping its maker under the default ``session_maker_class`` state key, as
+    the first Skrift app in a process and the test apps do."""
+    app = Litestar(**options)
+    app.state.session_maker_class = maker
+    return app
+
+
+def renamed_key_app(maker: async_sessionmaker[AsyncSession], **options) -> Litestar:
+    """An app whose SQLAlchemy plugin keeps its maker under a renamed state key, as
+    advanced_alchemy does for every config after the first in a process; nothing is
+    left under the default key."""
+    config = SQLAlchemyAsyncConfig(
+        engine_instance=maker.kw["bind"],
+        session_maker_app_state_key="session_maker_class_7",
+    )
+    app = Litestar(plugins=[SQLAlchemyPlugin(config=config)], **options)
+    app.state[config.session_maker_app_state_key] = maker
+    return app
+
+
+APPS_BY_STATE_KEY = [default_key_app, renamed_key_app]

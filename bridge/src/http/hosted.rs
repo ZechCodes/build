@@ -11,6 +11,8 @@ mod connector;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod session;
+mod webhook_socket_proof;
+pub(crate) use webhook_socket_proof::WebhookSocketProof;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};

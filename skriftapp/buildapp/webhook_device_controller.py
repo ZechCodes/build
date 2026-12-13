@@ -39,7 +39,7 @@ from buildapp.webhook_queue import (
     RegistrationConflict,
     WebhookQueue,
 )
-from buildapp.webhook_queue_provider import webhook_queue_for_app
+from buildapp.webhook_queue_provider import app_session_maker, webhook_queue_for_app
 from buildapp.webhook_queue_scope import DeviceActor
 from buildapp.webhook_recipient_keys import (
     InvalidKeyRegistration,
@@ -107,7 +107,7 @@ class Services:
     """The management services an app uses; tests may preset any on ``app.state``."""
 
     def __init__(self, app):
-        sessions = app.state.session_maker_class
+        sessions = app_session_maker(app)
         state = app.state
         self.keys: RecipientKeys = getattr(
             state, "webhook_recipient_keys", None

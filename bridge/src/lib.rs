@@ -129,5 +129,6 @@ pub mod watch;
 pub mod webhook_crypto;
 pub mod webhook_handler;
 pub mod webhook_inbox;
+pub mod webhook_socket;
 pub mod workspace;
 pub mod worktree;

@@ -52,6 +52,7 @@ WEBHOOK_CALL_RATE_LIMIT_WINDOWS = [(3000, 60.0)]
 WEBHOOK_CONTROLLERS = (
     "buildapp.webhook_intake_controller:WebhookIntakeController",
     "buildapp.webhook_device_controller:WebhookDeviceController",
+    "buildapp.webhook_socket_controller:WebhookSocketController",
 )
 INVITE_CONTROLLERS = (
     "buildapp.invites_controller:InvitesController",

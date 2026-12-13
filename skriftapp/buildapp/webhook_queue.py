@@ -83,7 +83,10 @@ FAILURE_CODES = {
         "script_exit_nonzero", "script_timeout", "script_output_invalid",
         "script_setup_failed", "script_interrupted",
     }),
-    "refused": frozenset({"target_missing", "hook_revoked", "decrypt_failed", "target_mismatch"}),
+    "refused": frozenset({
+        "target_missing", "hook_revoked", "decrypt_failed", "target_mismatch",
+        "target_closed", "delivery_failed",
+    }),
 }
 
 

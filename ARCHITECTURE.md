@@ -961,6 +961,12 @@ thread identities and replace only advancing leaves, updating cached row
 fragments in the same atomic delta. Preparing or rejecting a candidate cannot
 change the accepted fragments, and direct aggregate replacements invalidate
 their reuse cache. Watched task observations retain unchanged payloads by `Arc`.
+Periodic snapshot maintenance captures each project's task store key and
+publication generation under AppState, then loads counts and watched-task
+observations in one read-only SQLite transaction per project. The apply phase
+installs both from a successful load only while the project is still registered
+with the captured key and generation. Failed reads leave the accepted rows and
+counts available for the next pass.
 
 ### Liveness and signaling
 

@@ -355,12 +355,8 @@ impl Store {
         ReadTransaction::new(&self.connection()).task_project_authority(task_id)
     }
 
-    /// Counts for project-list publication, without loading task bodies/history.
     pub fn tracker_project_counts(&self, project_key: &str) -> Result<(u64, u64), StoreError> {
-        Ok(self.connection().query_row(
-            "SELECT COUNT(*) FILTER (WHERE state='open' AND status!='done'), COUNT(*) FROM tracker_tasks WHERE project_key=?1",
-            [project_key], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
-        )?)
+        ReadTransaction::new(&self.connection()).tracker_project_counts(project_key)
     }
 
     /// One project's tasks, newest first, in descending number order.
@@ -914,6 +910,17 @@ pub(super) fn decode<T: serde::de::DeserializeOwned>(
 }
 
 impl ReadTransaction<'_> {
+    /// Counts for project-list publication, without loading task bodies/history.
+    pub(crate) fn tracker_project_counts(
+        &self,
+        project_key: &str,
+    ) -> Result<(u64, u64), StoreError> {
+        Ok(self.connection().query_row(
+            "SELECT COUNT(*) FILTER (WHERE state='open' AND status!='done'), COUNT(*) FROM tracker_tasks WHERE project_key=?1",
+            [project_key], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
+        )?)
+    }
+
     /// Refuse oversized imported records before copying or decoding their body.
     /// Normal task body writes already enforce MAX_BODY_BYTES (32,000 bytes).
     pub fn load_tracker_task_bounded(&self, task_id: &str) -> Result<Option<Task>, StoreError> {

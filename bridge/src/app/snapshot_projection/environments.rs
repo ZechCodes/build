@@ -179,31 +179,6 @@ impl AppState {
             "project_ids":projects.iter().map(|p|p.id.as_str()).collect::<Vec<_>>(), "device":self.device_name,
         })
     }
-
-    pub(in crate::app) fn refresh_project_task_counts(&self, project: &str) -> Result<(), String> {
-        let counts = match &self.store {
-            Some(store) => store
-                .tracker_project_counts(&self.tracker_project_path(project)?)
-                .map_err(|e| e.to_string())?,
-            None => (0, 0),
-        };
-        self.snapshot_observations
-            .project_task_counts
-            .lock()
-            .unwrap()
-            .insert(project.to_owned(), counts);
-        Ok(())
-    }
-
-    pub(in crate::app) fn project_task_counts(&self, project: &str) -> (u64, u64) {
-        self.snapshot_observations
-            .project_task_counts
-            .lock()
-            .unwrap()
-            .get(project)
-            .copied()
-            .unwrap_or_default()
-    }
 }
 
 fn environment_source_remote(

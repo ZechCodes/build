@@ -32,8 +32,7 @@ pub(in crate::app) struct SnapshotObservations {
     paths: BTreeMap<PathBuf, PathBuf>,
     existing_paths: BTreeSet<PathBuf>,
     branches: BTreeMap<String, String>,
-    watched_tasks: Mutex<BTreeMap<String, Vec<Arc<Value>>>>,
-    project_task_counts: Mutex<BTreeMap<String, (u64, u64)>>,
+    project_tasks: Mutex<BTreeMap<String, task_observations::ProjectTaskRows>>,
     projects: Mutex<BTreeMap<String, ProjectObservation>>,
     environments: Mutex<BTreeMap<String, ProjectObservation>>,
     workspace_reviews: BTreeMap<String, WorkspaceReviewObservation>,
@@ -489,6 +488,7 @@ mod observations;
 mod ownership;
 mod plan_docs;
 mod projects;
+mod task_observations;
 mod workspace_reviews;
 
 #[cfg(test)]

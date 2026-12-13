@@ -1,4 +1,4 @@
-//! Maintenance must not query review SQL while holding application state.
+//! Periodic maintenance loads task and review observations outside AppState.
 use super::*;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -78,18 +78,24 @@ fn maintenance_review_refresh_native_hold_samples() {
         let timer = clock.frame("other");
         timer.sample_tool("maintenance-turn");
         // These are the complete capture/apply sections of the maintenance loop.
-        let (refresh, reviews) = {
+        let (refresh, tasks, reviews) = {
             let mut app = timer.lock(&shared);
             app.revive_parked_projects();
             app.refresh_workspace_snapshot_observations();
-            app.board_list();
+            app.refresh_board_observations();
             let reviews = app.refresh_snapshot_observations();
-            (app.capture_project_snapshot_refresh(), reviews)
+            (
+                app.capture_project_snapshot_refresh(),
+                app.capture_project_task_refresh(),
+                reviews,
+            )
         };
         let rendered = refresh.render();
+        let tasks = tasks.load();
         let reviews = reviews.load();
         let mut app = timer.lock(&shared);
         app.install_workspace_review_refresh(reviews);
+        app.install_project_task_refresh(tasks);
         app.install_project_snapshot_refresh(rendered);
         app.publish_snapshot_projection();
     }
@@ -336,4 +342,104 @@ fn maintenance_failure_preserves_accepted_summary_and_next_turn_repairs_it() {
     let after = summary(&shared, &workspace);
     assert_eq!(after["task_id"], before["task_id"]);
     assert_eq!(after["version"], repaired["version"]);
+}
+
+#[test]
+fn delayed_maintenance_task_load_preserves_newer_task_publication() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    filed(&mut app, &project, "Original task");
+    app.initialize_snapshot_projection();
+    let delayed = app.capture_project_task_refresh().load();
+
+    let newer = filed(&mut app, &project, "New task");
+    let expected = app.snapshot_watched_task_rows();
+    assert!(expected.iter().any(|row| row["task_id"] == newer["id"]));
+    assert_eq!(app.project_task_counts(&project), (2, 2));
+
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+    assert_eq!(app.snapshot_watched_task_rows(), expected);
+    assert_eq!(app.project_task_counts(&project), (2, 2));
+}
+
+#[test]
+fn delayed_maintenance_task_load_does_not_restore_a_removed_project() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    filed(&mut app, &project, "Task in removed project");
+    app.initialize_snapshot_projection();
+    assert_eq!(app.project_task_counts(&project), (1, 1));
+    assert_eq!(app.snapshot_watched_task_rows().len(), 1);
+    let delayed = app.capture_project_task_refresh().load();
+
+    app.projects.remove(&project);
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+    assert!(app.snapshot_watched_task_rows().is_empty());
+}
+
+#[test]
+fn failed_maintenance_task_load_preserves_counts_and_watched_rows() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let task = filed(&mut app, &project, "Task with a broken timeline");
+    app.initialize_snapshot_projection();
+    let store = app.store.clone().unwrap();
+    let before = app.snapshot_watched_task_rows();
+    assert_eq!(before.len(), 1);
+    assert_eq!(app.project_task_counts(&project), (1, 1));
+
+    let id = task["id"].as_str().unwrap();
+    let (event_id, record): (String, String) = {
+        let writer = store.writer_for_test();
+        let event = writer
+            .query_row(
+                "SELECT id, record FROM tracker_events WHERE task_id = ?1 ORDER BY id LIMIT 1",
+                [id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "UPDATE tracker_events SET record = '{}' WHERE id = ?1",
+                [&event.0],
+            )
+            .unwrap();
+        writer
+            .execute(
+                "UPDATE tracker_tasks SET status = 'done', record = json_set(record, '$.status', 'done') WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        event
+    };
+
+    app.install_project_task_refresh(app.capture_project_task_refresh().load());
+    app.publish_snapshot_projection();
+    assert_eq!(app.snapshot_watched_task_rows(), before);
+    assert_eq!(app.project_task_counts(&project), (1, 1));
+
+    store
+        .writer_for_test()
+        .execute(
+            "UPDATE tracker_events SET record = ?1 WHERE id = ?2",
+            [record, event_id],
+        )
+        .unwrap();
+    app.install_project_task_refresh(app.capture_project_task_refresh().load());
+    app.publish_snapshot_projection();
+    let after = app.snapshot_watched_task_rows();
+    assert_eq!(after[0]["status"], "done");
+    assert_eq!(app.project_task_counts(&project), (0, 1));
+    let view = app.read_view.load();
+    let projects = view.get("project.list", "").unwrap();
+    assert_eq!(projects["projects"][0]["open_tasks"], 0);
+    let board = view.get("board.list", "").unwrap();
+    assert!(board["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["task_id"] == id && row["status"] == "done"));
 }

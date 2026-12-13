@@ -918,6 +918,7 @@ mod tests {
         let line = slow_frame_line("board.list", &timer.spent(), 0);
         assert!(!line.contains("permit_wait="), "{line}");
         assert!(!line.contains("pool_wait="), "{line}");
+        assert!(!line.contains("spawn_wait_ms="), "{line}");
     }
 
     #[test]
@@ -1114,6 +1115,58 @@ mod tests {
     }
 
     #[test]
+    fn named_app_lock_logs_only_long_holds_after_unlocking() {
+        let state = Arc::new(Mutex::new(()));
+        let sink_state = Arc::clone(&state);
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink_lines = Arc::clone(&lines);
+        let clock = FrameClock::reporting_to(Arc::new(move |line| {
+            assert!(sink_state.try_lock().is_ok(), "log sink must run off-lock");
+            sink_lines.lock().unwrap().push(line.to_owned());
+        }));
+        let timer = clock.frame("agent.deliver");
+        let time = TestLockClock::start();
+
+        let guard = timer.lock(&state);
+        time.advance_ms(100);
+        drop(guard);
+        assert!(lines.lock().unwrap().is_empty());
+
+        let guard = timer.lock(&state);
+        time.advance_ms(125);
+        assert!(lines.lock().unwrap().is_empty());
+        drop(guard);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            ["app_lock_hold=agent.deliver/125.0"]
+        );
+    }
+
+    #[test]
+    fn raw_app_lock_logs_the_static_callsite_after_unlocking() {
+        let state = Mutex::new(());
+        let lines = std::cell::RefCell::new(Vec::new());
+        let sink = |line: &str| {
+            assert!(state.try_lock().is_ok(), "log sink must run off-lock");
+            lines.borrow_mut().push(line.to_owned());
+        };
+        let time = TestLockClock::start();
+
+        let guard = LoggedAppLock::with_sink(&state, "snapshot.maintenance.capture", sink);
+        time.advance_ms(99);
+        drop(guard);
+        assert!(lines.borrow().is_empty());
+
+        let guard = LoggedAppLock::with_sink(&state, "snapshot.maintenance.capture", sink);
+        time.advance_ms(151);
+        drop(guard);
+        assert_eq!(
+            *lines.borrow(),
+            ["app_lock_hold=snapshot.maintenance.capture/151.0"]
+        );
+    }
+
+    #[test]
     fn each_lock_acquisition_and_hold_is_counted_before_frame_completion() {
         let (clock, _) = recording_clock();
         let state = Arc::new(Mutex::new(false));
@@ -1145,7 +1198,7 @@ mod tests {
     }
 
     #[test]
-    fn condvar_release_splits_lock_holds_and_wait_samples() {
+    fn condvar_release_splits_lock_holds_without_adding_an_acquisition_sample() {
         let (clock, _) = recording_clock();
         let state = Arc::new(Mutex::new(false));
         let timer = clock.frame("agent.deliver");
@@ -1155,7 +1208,7 @@ mod tests {
         let live = clock.stats();
         assert_eq!(
             live["methods"]["agent.deliver"]["lock_acquisition_wait"]["count"],
-            2
+            1
         );
         assert_eq!(live["methods"]["agent.deliver"]["lock_hold"]["count"], 1);
         drop(held);
@@ -1208,38 +1261,43 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_waiting_on_a_condvar_holds_nothing_and_charges_the_wait_to_the_lock() {
-        let (clock, _) = recording_clock();
+    fn a_frame_waiting_on_a_condvar_holds_nothing_and_reports_spawn_wait() {
+        let (clock, lines) = recording_clock();
         let state = Arc::new(Mutex::new(false));
-        let woken = Arc::new(Condvar::new());
+        let woken = Condvar::new();
+        let time = TestLockClock::start();
+        let timer = clock.frame("agent.deliver");
+        let held = timer.lock(&state);
+        let before_wait = timer.spent().lock_wait;
+        time.advance_ms(125);
 
-        let waker_state = Arc::clone(&state);
-        let waker = Arc::clone(&woken);
-        let sampling_clock = Arc::clone(&clock);
-        let holder_while_waiting = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            let seen = sampling_clock.stats()["lock_holder"].clone();
-            *waker_state.lock().unwrap() = true;
-            waker.notify_all();
-            seen
+        std::thread::scope(|scope| {
+            let publisher = scope.spawn(|| {
+                let mut guard = state.lock().unwrap();
+                assert!(clock.stats()["lock_holder"].is_null());
+                time.advance_ms(300);
+                *guard = true;
+                woken.notify_all();
+            });
+            let held = held.wait_until(&woken, Duration::from_secs(5), |ready| *ready);
+            assert!(*held, "the waiter woke on the condition");
+            assert!(
+                lines.lock().unwrap().is_empty(),
+                "the waiter still has AppState"
+            );
+            drop(held);
+            publisher.join().unwrap();
         });
 
-        let timer = clock.frame("agent.deliver");
-        let held = timer
-            .lock(&state)
-            .wait_until(&woken, Duration::from_secs(5), |ready| *ready);
-        assert!(*held, "the waiter woke on the condition, not the timeout");
-        drop(held);
-
-        assert_eq!(
-            holder_while_waiting.join().unwrap(),
-            Value::Null,
-            "a waiting frame holds the mutex for nobody"
-        );
-        assert!(
-            timer.spent().lock_wait >= Duration::from_millis(15),
-            "the wait is charged to lock wait, not to the hold"
-        );
+        let spent = timer.spent();
+        assert_eq!(spent.lock_wait, before_wait);
+        assert_eq!(spent.held, Duration::from_millis(125));
+        assert_eq!(spent.spawn_wait, Some(Duration::from_millis(300)));
+        let line = slow_frame_line("agent.deliver", &spent, 0);
+        assert!(line.contains(" spawn_wait_ms=300.0"), "{line}");
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("app_lock_hold=agent.deliver/125.0 released_at="));
     }
 
     #[test]

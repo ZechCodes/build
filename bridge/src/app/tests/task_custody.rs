@@ -1198,3 +1198,54 @@ fn review1573_rearm_for_same_wait() {
     assert_eq!(messages.len(), 2, "{messages:?}");
     assert!(messages[1].contains("Blocked work"), "{messages:?}");
 }
+
+/// #1571: a waiter joining and leaving while another waits continuously is
+/// the same episode; its backoff holds.
+#[test]
+fn parked_backoff_holds_while_another_waiter_stays() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    let held = |title: &str| {
+        let mut draft = Task::drafted(&key, title, Actor::User, AT);
+        draft.status = "ready".into();
+        let mut task = store
+            .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+            .unwrap();
+        task.assignee = Some(Assignee::Agent {
+            agent_id: "builder-test-agent".into(),
+        });
+        store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+        task
+    };
+    held("Staying");
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    app.scan_task_custody_at(now);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+
+    let passing = held("Passing");
+    app.scan_task_custody_at(now + MINUTE);
+    store
+        .edit_waiting_on(
+            &key,
+            &passing.id,
+            &[],
+            std::slice::from_ref(&prerequisite.id),
+            &Actor::User,
+            "2026-12-13T14:02:00Z",
+        )
+        .unwrap();
+    app.scan_task_custody_at(now + 2 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    app.scan_task_custody_at(now + 15 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 2);
+}

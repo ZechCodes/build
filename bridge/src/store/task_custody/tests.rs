@@ -1,4 +1,4 @@
-use super::{facts, page_ids, CustodyDelivery, CustodyPass, CustodyReceipt};
+use super::{facts, latest_comment_by, page_ids, CustodyDelivery, CustodyPass, CustodyReceipt};
 use crate::store::Store;
 use crate::tracker::{Actor, Task};
 use rusqlite::trace::{TraceEvent, TraceEventCodes};
@@ -181,6 +181,7 @@ fn custody_parked_page_and_recheck_do_not_scan_unrelated_backlog_or_unheld_waits
         [&held.id, &prerequisite.id],
     )
     .unwrap();
+    crate::store::task_summaries::dependency_refresh(&conn, &prerequisite.id).unwrap();
     let page = |conn: &Connection| {
         let ids = page_ids(conn, "project", CustodyPass::Parked, "").unwrap();
         assert_eq!(ids, vec![prerequisite.id.clone()]);
@@ -292,4 +293,44 @@ fn review1573_review_receipt_skips_the_parents_reverse_edges() {
         large < small + 1_000,
         "review receipt steps {small} -> {large}"
     );
+}
+
+/// #1571: the holder's quote is read by author, so other authors' comments
+/// on the same task cost nothing.
+#[test]
+fn custody_holder_note_reads_by_author() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let task = store
+        .create_tracker_task_waiting_on(
+            Task::drafted("project", "Work", Actor::User, "2026-12-13T14:00:00Z"),
+            &[],
+            &[],
+        )
+        .unwrap();
+    let mut conn = store.writer_for_test();
+    conn.execute(
+        "INSERT INTO tracker_comments(id,task_id,created_at,record) VALUES('tc-holder',?1,'2026-12-13T14:00:00Z',
+           json_object('body','Waiting on #2.','author',json_object('kind','agent','agent_id','holder')))",
+        [&task.id],
+    )
+    .unwrap();
+    let read = |conn: &Connection| {
+        let note = latest_comment_by(conn, &task.id, "holder").unwrap();
+        assert_eq!(note.as_deref(), Some("Waiting on #2."));
+    };
+    conn.flush_prepared_statement_cache();
+    let small = traced_steps(&mut conn, read);
+    conn.execute(
+        "WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<10000)
+         INSERT INTO tracker_comments(id,task_id,created_at,record)
+         SELECT 'tc-other-'||n,?1,'2026-12-13T15:00:00Z',
+           json_object('body','other','author',json_object('kind','agent','agent_id','other-'||n))
+         FROM numbers",
+        [&task.id],
+    )
+    .unwrap();
+    conn.flush_prepared_statement_cache();
+    let large = traced_steps(&mut conn, read);
+    assert!(large < small + 100, "holder note steps {small} -> {large}");
 }

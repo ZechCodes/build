@@ -1654,13 +1654,20 @@ silently; the action asks for an assignee or for the wait to be removed. A
 pending held assignment on the prerequisite counts as assigned. The edge test
 is the same unresolved predicate dependency reads use, so a `review_approved`
 wait stops counting once its review is approved. Parked candidates are paged
-from the reverse dependency index on their own cursor, after the active pass,
-so Backlog tasks nothing waits on cost nothing. The card records the first
-qualifying wait (dependent and edge row); the episode includes it, so a wait
-that starts after the prerequisite had no waiters gets a fresh first notice,
-and the locked recheck reads that one edge by key. The idle notice quotes the
+on their own cursor, after the active pass, from a partial index on the
+project's task summaries (open Backlog or Ready with a nonzero
+`blocks_count`), so Backlog tasks nothing waits on and other projects' edges
+cost nothing. The card records the first qualifying wait (dependent and edge
+row) only so the locked recheck can read that one edge by key; a review's
+parent card reads no waits at all. The episode is the run of qualifying waits:
+waiters joining or leaving while others wait keep its backoff, and each sweep
+first deletes (`end_parked_custody`, found on a reader, rechecked in the
+writer) the parked receipts in the project whose prerequisite has no
+qualifying wait, so a wait that starts after a sweep saw none gets a fresh
+first notice even if SQLite reuses the edge's row id. The idle notice quotes the
 latest comment on the task by the assignee it names (the pinned coordinator
-for a project-agent assignee), capped at 600 characters, as
+for a project-agent assignee), capped at 600 characters, read on a reader
+through an author-keyed comment index only once backoff makes a notice due, as
 its stated reason: the task is where the blocker rule puts that reason, and a
 `Blocked` thread report is private to the holder's conversation and need not
 be its last word on the task. Agent templates, and the cold prompt of a direct delivery
@@ -4712,14 +4719,23 @@ moves exclude blocked or undelivered assignments. A blocked user assignment
 is not an assignment-only ask; explicit questions and existing watch/read/
 dismissal marks remain effective, and unblock makes the assignment actionable.
 An agent holder that records a blocker moves its task back to Ready, which
-cancels its delivered assignment, and then stops. When the task's last
+cancels its delivered assignment, and calls `link_task`. If the task it
+returns is blocked, it stops; if not, the prerequisite finished meanwhile, so
+it checks how with `get_task`, moves its task back to In progress and
+continues. When the task's last
 unresolved prerequisite becomes Done or closed, the `unblocked` release
 (`bridge/src/app/tracker/delivery_notices.rs`) is its one wake-up: an agent
 assignee, or the pinned coordinator for a project-agent assignee, of a Ready
 task with no live assignment gets a notice telling it to move the task back
 to In progress and continue. A prerequisite closed without Done is named in
 it, as in an assignment brief. Releases are per blocked-to-unblocked
-transition, so prerequisites clearing in turn wake it once, on the last. A
+transition, so prerequisites clearing in turn wake it once, on the last.
+The holder is checked when the notice is frozen and again before each
+delivery attempt, saved-message retries included: the task must be open,
+Ready and held by that agent with no live assignment, with nothing it waits
+on unresolved now, and the release must be the task's latest `unblocked`
+event. A release overtaken by a new wait is dropped, and the release that
+ends the later wait wakes the holder once. A
 holder whose assignment is still waiting is woken by the dispatch instead,
 and other trackers' releases stay informational.
 

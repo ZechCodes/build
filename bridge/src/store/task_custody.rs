@@ -22,15 +22,16 @@ CREATE INDEX IF NOT EXISTS task_custody_transitions ON tracker_events(task_id,at
 WHERE CASE WHEN json_valid(record) THEN json_extract(record,'$.kind') IN
     ('moved','assigned','unassigned','dispatched','closed','reopened','placed','unblocked') END;
 CREATE INDEX IF NOT EXISTS task_custody_parked_receipts ON task_custody_receipts(task_id)
-WHERE substr(episode,1,11)='[["parked",';
+WHERE substr(episode,1,13)='["[\"parked\"';
 CREATE INDEX IF NOT EXISTS task_custody_comments_by_author ON tracker_comments(task_id,
     CASE WHEN json_valid(record) THEN json_extract(record,'$.author.agent_id') END,
     created_at,id);
 "#;
 
-/// Parked episodes are addressed `[["parked",...],agent]`; the receipt index
-/// and the episode-ending sweep share the prefix.
-const PARKED_RECEIPT: &str = "substr(episode,1,11)='[[\"parked\",'";
+/// A parked episode `["parked",...]` is addressed as the JSON string inside
+/// `[episode,agent]`; the receipt index and the episode-ending sweep share
+/// the prefix.
+const PARKED_RECEIPT: &str = r#"substr(episode,1,13)='["[\"parked\"'"#;
 
 // Share the partial-index predicate with the locked read. The index is
 // installed after the existing task summary projection has been initialized.

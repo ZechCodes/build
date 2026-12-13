@@ -406,6 +406,18 @@ impl Thread {
         id
     }
 
+    /// Mark the message just posted as a webhook's: relayed by Build, written
+    /// by an outside request. Like a sender, it is not the human speaking, so
+    /// the line a dismissal is judged against goes back where it was.
+    pub fn wear_webhook(&mut self, provenance: super::WebhookProvenance) {
+        let Some(ThreadItem::Message(message)) = self.items.last_mut() else {
+            return;
+        };
+        message.from_build = true;
+        message.from_webhook = Some(Box::new(provenance));
+        self.unclaim_own_message_line();
+    }
+
     pub fn wear_task(&mut self, from_task: super::TaskEnvelope) {
         let Some(ThreadItem::Message(message)) = self.items.last_mut() else {
             return;
@@ -838,6 +850,7 @@ impl Thread {
             sent_to: None,
             from_build: false,
             from_task: None,
+            from_webhook: None,
             task_action: None,
             task_notice: None,
             done: false,

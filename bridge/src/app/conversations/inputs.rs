@@ -17,6 +17,9 @@ pub(in crate::app) struct ReviewerMessage {
     /// The task these words handed over, when assigning one is what sent
     /// them. Every parser leaves it `None`; only a dispatch fills it in.
     pub from_task: Option<crate::thread::TaskEnvelope>,
+    /// The webhook these words relay, when a hook's handler wrote them. Every
+    /// parser leaves it `None`; only the webhook inbox fills it in.
+    pub from_webhook: Option<crate::thread::WebhookProvenance>,
 }
 
 impl ReviewerMessage {
@@ -31,6 +34,16 @@ impl ReviewerMessage {
     /// the same reason: a task arriving is an instruction arriving.
     pub(in crate::app) fn about_task(mut self, task: Option<&crate::thread::TaskEnvelope>) -> Self {
         self.from_task = task.cloned();
+        self
+    }
+
+    /// Say which webhook these words relay. The role stays the user's side
+    /// of the conversation; `from_build` and the provenance say whose they are.
+    pub(in crate::app) fn relaying(
+        mut self,
+        webhook: Option<&crate::thread::WebhookProvenance>,
+    ) -> Self {
+        self.from_webhook = webhook.cloned();
         self
     }
 }
@@ -56,6 +69,10 @@ pub(in crate::app) struct PostOrigin {
     /// Independent of the two above: the human assigning a task carries an
     /// envelope and no sender, an agent assigning one carries both.
     pub from_task: Option<crate::thread::TaskEnvelope>,
+    /// The webhook this post relays, when the webhook inbox is what sent it.
+    /// Neither the human nor an agent: it does not move the user's attention
+    /// and does not answer a parked run.
+    pub from_webhook: Option<crate::thread::WebhookProvenance>,
 }
 
 impl PostOrigin {
@@ -70,6 +87,7 @@ impl PostOrigin {
             from_agent: None,
             from_task: None,
             requested_by: None,
+            from_webhook: None,
         }
     }
 
@@ -88,7 +106,44 @@ impl PostOrigin {
             from_agent: Some(sender),
             requested_by: Some(requester),
             from_task: None,
+            from_webhook: None,
         }
+    }
+
+    /// A post the webhook inbox relays for one hook's call.
+    pub(in crate::app) fn relaying_webhook(provenance: crate::thread::WebhookProvenance) -> Self {
+        PostOrigin {
+            from_webhook: Some(provenance),
+            ..PostOrigin::default()
+        }
+    }
+
+    /// Whether these are the human's own words: no agent wrote them and no
+    /// webhook sent them. Only those move the user's attention anchor.
+    pub(in crate::app) fn is_the_user(&self) -> bool {
+        self.from_agent.is_none() && self.from_webhook.is_none()
+    }
+
+    /// Whether this post answers a Blocked or Failed run and resumes it. A
+    /// webhook is not an answer: a parked run stays parked for its human.
+    pub(in crate::app) fn answers_a_parked_run(&self) -> bool {
+        self.from_webhook.is_none()
+    }
+
+    /// Mark each message with who sent it: the agent, the task it hands
+    /// over, or the webhook it relays.
+    pub(in crate::app) fn dress(&self, messages: Vec<ReviewerMessage>) -> Vec<ReviewerMessage> {
+        let sender = self.sender();
+        let handed_over = self.task();
+        messages
+            .into_iter()
+            .map(|message| {
+                message
+                    .sent_by(sender.as_ref())
+                    .about_task(handed_over.as_ref())
+                    .relaying(self.from_webhook.as_ref())
+            })
+            .collect()
     }
 
     /// The sender as a message wears it.
@@ -190,6 +245,7 @@ pub(in crate::app) fn parse_thread_inputs(
                     viewing_context,
                     from_agent: None,
                     from_task: None,
+                    from_webhook: None,
                 })
             })
             .collect();
@@ -209,6 +265,7 @@ pub(in crate::app) fn parse_thread_inputs(
         viewing_context: parse_viewing_context(params.get("viewing_context"))?,
         from_agent: None,
         from_task: None,
+        from_webhook: None,
     }])
 }
 
@@ -299,6 +356,7 @@ pub(in crate::app) fn parse_thread_post_input(
             viewing_context: parse_viewing_context(params.get("viewing_context"))?,
             from_agent: None,
             from_task: None,
+            from_webhook: None,
         }]);
     }
     parse_thread_inputs(
@@ -469,6 +527,7 @@ pub(in crate::app) fn append_user_thread_messages_with_attachments(
     for (index, message) in messages.into_iter().enumerate() {
         let from_agent = message.from_agent;
         let from_task = message.from_task;
+        let from_webhook = message.from_webhook;
         if index == last && !attachments.is_empty() {
             thread.post_user_with_context_and_attachments(
                 message.body,
@@ -493,6 +552,9 @@ pub(in crate::app) fn append_user_thread_messages_with_attachments(
         }
         if let Some(from_task) = from_task {
             thread.wear_task(from_task);
+        }
+        if let Some(from_webhook) = from_webhook {
+            thread.wear_webhook(from_webhook);
         }
     }
     last_appended_sequence(thread)

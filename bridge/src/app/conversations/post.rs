@@ -80,6 +80,17 @@ impl AppState {
         self.post_to_thread(&params, PostOrigin::asked_by(requester, sender))
     }
 
+    /// `thread.post`, sent by the webhook inbox for one hook's call. The
+    /// message wears the hook's provenance; the post moves no attention
+    /// anchor and never resumes a parked run.
+    pub(in crate::app) fn thread_post_from_webhook(
+        &mut self,
+        params: &Value,
+        provenance: crate::thread::WebhookProvenance,
+    ) -> Result<Value, String> {
+        self.post_to_thread(params, PostOrigin::relaying_webhook(provenance))
+    }
+
     /// Admit a deferred task using its persisted conversation generation and origin.
     pub(in crate::app) fn thread_post_frozen_task(
         &mut self,
@@ -97,6 +108,7 @@ impl AppState {
                 .map_err(|e| e.to_string())?,
             requested_by: serde_json::from_value(frozen["requester"].clone())
                 .map_err(|e| e.to_string())?,
+            from_webhook: None,
         };
         self.post_to_thread(&frozen["params"], origin)
     }
@@ -218,6 +230,7 @@ impl AppState {
                 viewing_context: parse_viewing_context(params.get("viewing_context"))?,
                 from_agent: None,
                 from_task: None,
+                from_webhook: None,
             }],
             None => parse_thread_post_messages(
                 params,
@@ -416,6 +429,7 @@ impl AppState {
                 viewing_context: parse_viewing_context(params.get("viewing_context"))?,
                 from_agent: None,
                 from_task: None,
+                from_webhook: None,
             }],
             None => parse_thread_post_messages(
                 params,
@@ -444,20 +458,13 @@ impl AppState {
                 );
             }
         }
-        let sender = origin.sender();
-        let handed_over = origin.task();
-        let messages: Vec<ReviewerMessage> = messages
-            .into_iter()
-            .map(|message| {
-                message
-                    .sent_by(sender.as_ref())
-                    .about_task(handed_over.as_ref())
-            })
-            .collect();
-        let resume = matches!(
-            active.run.state,
-            RunState::Blocked | RunState::Failed | RunState::IdleUnreported
-        );
+        let is_the_user = origin.is_the_user();
+        let messages = origin.dress(messages);
+        let resume = origin.answers_a_parked_run()
+            && matches!(
+                active.run.state,
+                RunState::Blocked | RunState::Failed | RunState::IdleUnreported
+            );
         let choice_revision = active
             .agents
             .resolve(Some(&address.agent_id))?
@@ -486,7 +493,7 @@ impl AppState {
         // Only the human's own words are the human being here. One agent
         // handing work to another must not move the inbox anchor under the
         // reader — the same rule a dispatch an agent made follows.
-        if sender.is_none() {
+        if is_the_user {
             self.note_user_message(&entity_id);
             if address.conversation_entity_id != entity_id {
                 self.note_user_message(&address.conversation_entity_id);

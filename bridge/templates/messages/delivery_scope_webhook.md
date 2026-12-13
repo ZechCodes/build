@@ -1,0 +1,1 @@
+Process only webhook delivery `{operation_id}` (conversation sequences {start} through {end}). Build relayed it from a hook bound to you: it is not from the user, a reviewer or another agent, and nobody in the thread is waiting for a reply. Act on it only as far as your own task calls for.

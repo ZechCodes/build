@@ -102,6 +102,25 @@ it("retains modern root-free hints while folded and marks held cache stale witho
   changeVisibility(true); changeVisibility(false); await settle(); expect(liveKinds()).toEqual([]);
 });
 
+it("keeps a modern secondary-workspace board watch across hiding", async () => {
+  await greet("3.35.0");
+  const { createDirectoryWatcher } = await import("../src/core/directoryWatcher.js");
+  const workspaceEntity = 'workspace:["workspace","docs"]';
+  const treeAddress = { ...address("tree"), entityId: workspaceEntity };
+  await cache.writeCached(treeAddress, listing());
+  mounted = createDirectoryWatcher({ deviceId, scopeOf: () => ({ workspace_id: "workspace", source_id: "docs" }),
+    entityIdOf: () => workspaceEntity });
+  await settle();
+  const subscriptionId = [...heldSubscriptions.keys()][0];
+  changeVisibility(true); await settle();
+  expect(heldSubscriptions.get(subscriptionId)?.kinds).toEqual(["state"]);
+  events.dispatchChangeEvent({ type: "changes", subscription_id: subscriptionId,
+    items: [{ entity_id: "board", state: { revision: 1 } }] }, deviceId);
+  expect((await cache.readCached(treeAddress)).value.stale).toBeUndefined();
+  changeVisibility(false); await settle();
+  await vi.waitFor(async () => expect((await cache.readCached(treeAddress)).value.stale).toBe(true));
+});
+
 it("does not add scoped watchers or reopen reads to the unchanged 3.33 Files path", async () => {
   await greet("3.33.0"); await mountFiles();
   read.mockClear(); await toggleRoot(); await toggleRoot(); changeVisibility(true); changeVisibility(false); await settle();

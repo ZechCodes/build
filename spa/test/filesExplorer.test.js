@@ -312,6 +312,20 @@ describe("the open files' tabs", () => {
     document.querySelector("#confirm-scrim [data-confirm-cancel]").click();
   });
 
+  it("keeps a clean editor's selection when the cached body changes", async () => {
+    const { host } = mountFiles();
+    await openByTap(host, "README.md");
+    await vi.waitFor(() => expect(host.querySelector('[data-file-mode="edit"]')).toBeTruthy());
+    host.querySelector('[data-file-mode="edit"]').click();
+    host.querySelector(".file-editor").setSelectionRange(2, 5);
+    const file = { path: "README.md", mime: "text/plain", size: 10, editable: true, encoding: "utf-8",
+      revision: "README.md@2", content_b64: b64("fresh text") };
+    await writeCached({ deviceId: "dev-1", entityId: "run-1", kind: "file", sub: "README.md" }, { file });
+    await vi.waitFor(() => expect(host.querySelector(".file-editor").value).toBe("fresh text"));
+    const editor = host.querySelector(".file-editor");
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 5]);
+  });
+
   it("finishes a save that lands while another tab is shown, and saves that file's next edits", async () => {
     let land;
     writeAnswer = (params) => new Promise((resolve) => {

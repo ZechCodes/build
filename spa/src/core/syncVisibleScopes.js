@@ -68,6 +68,17 @@ export function visibleSyncReads(deviceId) {
   return [...jobs.values()];
 }
 
+/** Hidden file selections can still have a first read in flight. File hints
+ *  fence their cache addresses without starting any hidden reads. */
+export function mountedFilePaths(deviceId, entityId) {
+  const paths = new Set();
+  for (const scope of reads) {
+    const key = addressOf(scope.address);
+    if (key && key.deviceId === deviceId && key.entityId === entityId && key.kind === "file") paths.add(key.sub);
+  }
+  return paths;
+}
+
 /** The mounted chat may remember a different agent than the URL names. */
 export function visibleSyncThread(deviceId) {
   for (const scope of threads) {

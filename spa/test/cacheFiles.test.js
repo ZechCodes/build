@@ -252,6 +252,19 @@ describe("a file body", () => {
     expect(call.mock.calls.filter(([method]) => method === "fs.read")).toHaveLength(0);
   });
 
+  it("keeps a reopened stale body visible when its refresh fails", async () => {
+    const address = { deviceId: "dev-1", entityId: "run-1", kind: "file", sub: "README.md" };
+    await writeCached(address, {
+      file: fileAnswer({ content_b64: b64("cached before disconnect") }), openedAt: 42, stale: true,
+    });
+    const call = vi.fn(async () => { throw new Error("bridge offline"); });
+    const { host } = await openReadme(call);
+    expect(call.mock.calls.filter(([method]) => method === "fs.read")).toHaveLength(1);
+    expect(host.querySelector(".fpdoc").textContent).toContain("cached before disconnect");
+    expect(host.querySelector(".fpdoc .throbber, .fpdoc .fpidle-error")).toBeNull();
+    expect((await readCached(address)).value).toMatchObject({ stale: true, openedAt: 42 });
+  });
+
   it("opens when another writer fills the selected file record and the pull never answers", async () => {
     const call = vi.fn((method) => method === "fs.read" ? new Promise(() => {}) : Promise.resolve({ path: "", entries: [] }));
     const { host, files } = mountFiles(call);
@@ -334,6 +347,25 @@ describe("a file body", () => {
     expect(host.querySelector(".file-editor").value).toBe("saved value");
     expect(host.querySelector(".file-save").disabled).toBe(true);
     files.dispose();
+  });
+
+  it("keeps a file invalidated by a disk change while a save acknowledgment was pending", async () => {
+    const saved = Promise.withResolvers();
+    const call = vi.fn(async (method) => method === "fs.write" ? saved.promise : fileAnswer());
+    const { host } = await openReadme(call);
+    host.querySelector('[data-file-mode="edit"]').click();
+    const editor = host.querySelector(".file-editor");
+    editor.value = "saved value";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector(".file-save").click();
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("fs.write", expect.any(Object)));
+
+    const address = { deviceId: "dev-1", entityId: "run-1", kind: "file", sub: "README.md" };
+    const held = await readCached(address);
+    await writeCached(address, { ...held.value, stale: true });
+    saved.resolve(fileAnswer({ revision: "r-2", size: 11, content_b64: b64("saved value") }));
+    await settle();
+    expect((await readCached(address)).value).toEqual({ ...held.value, stale: true });
   });
 
   it("re-stamps what it opened off the disk, so the five kept are the five last read", async () => {

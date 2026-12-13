@@ -185,7 +185,11 @@ fn delivery_receipt(operation_id: &str) -> OperationReceipt {
 fn attaching_an_operation_rebuilds_one_scoped_cold_protocol() {
     let mut queue = DeliveryQueue::default();
     let mut pending = turn("owner", "agent", true, false);
-    let warm = format!("do planned work\n\n{}", crate::templates::USER_ASK_NOTE);
+    let warm = format!(
+        "do planned work\n\n{}\n\n{}",
+        crate::templates::BLOCKER_NOTE,
+        crate::templates::USER_ASK_NOTE
+    );
     pending.say = Some(TurnText {
         attachments: Default::default(),
         kind: None,
@@ -204,6 +208,7 @@ fn attaching_an_operation_rebuilds_one_scoped_cold_protocol() {
         said.cold.matches(crate::templates::USER_ASK_NOTE).count(),
         1
     );
+    assert_eq!(said.cold.matches("**When you are blocked**").count(), 1);
     assert!(said.cold.contains("do planned work"), "{}", said.cold);
     assert!(
         said.cold.contains("reviewer operation `operation-7`"),

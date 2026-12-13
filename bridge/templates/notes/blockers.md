@@ -10,4 +10,6 @@ whoever checks on the task will read it:
   `mention_user: true`, as the ask note below describes, then stop.
 - Blocked on something only your coordinator can fix (the environment, access,
   a broken tool): say on your task with `comment_task` what is wrong and what
-  would fix it, then send status="Blocked".
+  would fix it, then send status="Blocked". If you are the project's
+  coordinator and cannot fix it yourself, ask the user on the task instead,
+  with `mention_user: true`.

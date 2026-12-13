@@ -394,17 +394,21 @@ const TASK_TOOLS_NOTE: &str = template!("notes/task_tools.md");
 /// reason left only in a thread is one custody cannot see: other work becomes
 /// a `waiting_on` link, the user's decision an ask on the task, and a problem
 /// only the coordinator can fix a task comment before `Blocked`.
-const BLOCKER_NOTE: &str = template!("notes/blockers.md");
+pub(crate) const BLOCKER_NOTE: &str = template!("notes/blockers.md");
 
 /// Shared by the task-capable role templates, cold workspace deliveries and MCP.
 pub(crate) const USER_ASK_NOTE: &str = template!("notes/user_ask.md");
 
-/// Drop the cold protocol's copy when the other prompt already carries it.
-pub(crate) fn without_trailing_user_ask_note(prompt: &str) -> &str {
-    prompt
+/// Drop the cold protocol's copy of the standing notes (the blocker note,
+/// then the ask note) when the other prompt already carries them.
+pub(crate) fn without_trailing_standing_notes(prompt: &str) -> &str {
+    let rest = prompt
         .strip_suffix(USER_ASK_NOTE)
         .map(str::trim_end)
-        .unwrap_or(prompt)
+        .unwrap_or(prompt);
+    rest.strip_suffix(BLOCKER_NOTE)
+        .map(str::trim_end)
+        .unwrap_or(rest)
 }
 
 /// The reference shapes an agent can write, so a link into Build costs a few
@@ -768,6 +772,7 @@ mod tests {
                 "Blocked on the user's decision: ask on your task with `comment_task` and `mention_user: true`",
                 "Blocked on something only your coordinator can fix",
                 "say on your task with `comment_task` what is wrong",
+                "If you are the project's coordinator and cannot fix it yourself, ask the user on the task instead",
             ] {
                 assert!(text.contains(step), "{name} lacks {step:?}: {template}");
             }

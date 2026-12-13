@@ -688,6 +688,11 @@ fn an_idle_project_agent_hears_its_prompt_on_a_native_post_after_a_restart() {
         1,
         "{cold}"
     );
+    assert_eq!(
+        cold.matches("**When you are blocked**").count(),
+        1,
+        "{cold}"
+    );
     assert!(
         cold.starts_with("what changed overnight?"),
         "the user's words come first: {cold}"
@@ -762,6 +767,12 @@ fn a_workspace_agents_native_post_is_not_given_the_project_prompt() {
         said.cold
             .matches("Write one self-contained ask per comment.")
             .count(),
+        1,
+        "{}",
+        said.cold
+    );
+    assert_eq!(
+        said.cold.matches("**When you are blocked**").count(),
         1,
         "{}",
         said.cold

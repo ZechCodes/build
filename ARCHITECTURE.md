@@ -1625,11 +1625,15 @@ gets the same notice as soon as held work (assigned, In progress or In review)
 waits on it, so a filed blocker cannot park silently; the action asks for an
 assignee or for the wait to be removed. The idle notice for an agent-held task
 quotes the holder's latest comment on the task, capped at 600 characters, as
-its stated reason. Agent templates tell an agent to record each blocker on its
+its stated reason: the task is where the blocker rule puts that reason, and a
+`Blocked` thread report is private to the holder's conversation and need not
+be its last word on the task. Agent templates, and the cold prompt of a direct delivery
+such as a task assignment, tell an agent to record each blocker on its
 task first: a `waiting_on` link for other work (after moving its own task to
 Ready; the store refuses the link on an active task and its refusal names that
 move), a `mention_user` ask for the user's decision, or a comment before
-`Blocked` for a problem only the coordinator can fix.
+`Blocked` for a problem only the coordinator can fix (a coordinator that
+cannot fix it asks the user on the task).
 
 ### Stores and persistence
 

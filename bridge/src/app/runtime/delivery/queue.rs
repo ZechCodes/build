@@ -10,7 +10,7 @@ use super::types::PendingAgentTurn;
 use crate::app::runtime::resume::RESUME_PHASE;
 use crate::app::TabKey;
 use crate::operation::OperationReceipt;
-use crate::templates::{without_trailing_user_ask_note, USER_ASK_NOTE};
+use crate::templates::{without_trailing_standing_notes, USER_ASK_NOTE};
 
 mod settling;
 
@@ -371,7 +371,7 @@ impl DeliveryQueue {
             // operation gets exactly one protocol block. The payload itself is
             // already fenced to the receipt being attached.
             let cold = if say.warm.contains(USER_ASK_NOTE.trim()) {
-                without_trailing_user_ask_note(&exact_cold)
+                without_trailing_standing_notes(&exact_cold)
             } else {
                 &exact_cold
             };

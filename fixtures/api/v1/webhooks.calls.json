@@ -1,6 +1,6 @@
 {
   "method": "webhooks.calls",
-  "since": "3.53.0",
+  "since": "3.54.0",
   "params": {
     "hook_id": "hook-synthetic-1",
     "cursor": null,

@@ -1197,7 +1197,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.53.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.54.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.54.0 serves `webhooks.list`, `webhooks.calls`, `webhooks.delete` and
+  `webhooks.rotate` as explicit HTTP resources but advertises nothing new:
+  the verbs and `webhooks.v1` stay withheld until delivery is wired (#1520).
   3.53.0 advertises `tasks.waitingOnReviewApproval`. Task creation and
   dependency addition accept `{task_id, condition: "review_approved"}` alongside
   string IDs, which keep the Done condition. Prerequisite detail includes

@@ -772,7 +772,7 @@ impl<T> Drop for LockedFor<'_, T> {
             });
         }
         if let Some(held) = held {
-            report_app_lock_hold(method, held, |line| sink(line));
+            report_app_lock_hold(method, held, sink.as_ref());
         }
     }
 }

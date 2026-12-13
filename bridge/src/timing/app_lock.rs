@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc,
+    Arc, Weak,
 };
 
 /// A single AppState acquisition held past the read latency budget.
@@ -70,7 +70,9 @@ pub(super) fn report_app_lock_hold(callsite: &str, held: Duration, sink: impl Fn
 
 pub(super) fn app_lock_now() -> Instant {
     #[cfg(test)]
-    if let Some(now) = TEST_LOCK_CLOCK.with(|clock| clock.get().map(|clock| clock.now())) {
+    if let Some(now) =
+        TEST_LOCK_CLOCK.with(|clock| clock.borrow().upgrade().map(|clock| clock.now()))
+    {
         return now;
     }
     Instant::now()
@@ -78,7 +80,8 @@ pub(super) fn app_lock_now() -> Instant {
 
 #[cfg(test)]
 thread_local! {
-    static TEST_LOCK_CLOCK: std::cell::OnceCell<Arc<TestLockClock>> = const { std::cell::OnceCell::new() };
+    static TEST_LOCK_CLOCK: std::cell::RefCell<Weak<TestLockClock>> =
+        const { std::cell::RefCell::new(Weak::new()) };
 }
 
 #[cfg(test)]
@@ -94,7 +97,7 @@ impl TestLockClock {
             start: Instant::now(),
             elapsed_ms: AtomicU64::new(0),
         });
-        TEST_LOCK_CLOCK.with(|slot| assert!(slot.set(Arc::clone(&clock)).is_ok()));
+        TEST_LOCK_CLOCK.with(|slot| slot.replace(Arc::downgrade(&clock)));
         clock
     }
 

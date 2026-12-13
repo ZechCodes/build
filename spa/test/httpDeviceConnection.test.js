@@ -81,6 +81,7 @@ it("keeps the authenticated opening through two subscription timeouts and catche
   // A live greeting starts a detached update-status refresh whose cache reread can outlive jsdom.
   vi.spyOn(bridgeUpdates, "refreshBridgeUpdateStatus").mockResolvedValue(null);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
   const hello = manifest.operations.find(({ method }) => method === "session.hello");
   const subscribe = manifest.operations.find(({ method }) => method === "changes.subscribe");
   const operations = [hello, subscribe];
@@ -125,7 +126,8 @@ it("keeps the authenticated opening through two subscription timeouts and catche
   expect(requests).toHaveLength(2);
   await vi.advanceTimersByTimeAsync(12_000);
   await subscriptionsSettled();
-  await vi.advanceTimersByTimeAsync(1_999);
+  // The second wait doubles to one second (jitter pinned to its midpoint).
+  await vi.advanceTimersByTimeAsync(999);
   expect(requests).toHaveLength(2);
   expect(catchUp).not.toHaveBeenCalled();
 

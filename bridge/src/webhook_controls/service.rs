@@ -1,0 +1,139 @@
+//! The settings operations as blocking calls, for RPC work that runs off the
+//! app lock on the blocking pool. Each call drives the hosted request on the
+//! bridge's runtime from that thread; never call these from async code.
+
+use std::collections::HashMap;
+use std::future::Future;
+
+use super::{CallList, ControlError, HookControls, HookDeletion, HookList, IssuedCredential};
+use crate::http::hosted::webhook_device::{RotationMode, WebhookDeviceApi};
+
+/// What settings may ask of this device's hooks.
+pub(crate) trait WebhookSettings: Send + Sync {
+    /// The device whose paired user may manage these hooks.
+    fn device_id(&self) -> &str;
+    fn list(
+        &self,
+        project_id: Option<&str>,
+        cursor: Option<&str>,
+        limit: u32,
+        agent_names: &HashMap<String, String>,
+    ) -> Result<HookList, ControlError>;
+    fn calls(
+        &self,
+        hook_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<CallList, ControlError>;
+    fn delete(
+        &self,
+        hook_id: &str,
+        expected_pending: u64,
+        operation_id: &str,
+    ) -> Result<HookDeletion, ControlError>;
+    fn rotate(
+        &self,
+        hook_id: &str,
+        mode: RotationMode,
+        operation_id: &str,
+    ) -> Result<IssuedCredential, ControlError>;
+}
+
+impl<A: WebhookDeviceApi + Send + Sync> WebhookSettings for HookControls<A> {
+    fn device_id(&self) -> &str {
+        self.keys.device_id()
+    }
+
+    fn list(
+        &self,
+        project_id: Option<&str>,
+        cursor: Option<&str>,
+        limit: u32,
+        agent_names: &HashMap<String, String>,
+    ) -> Result<HookList, ControlError> {
+        block_on(HookControls::list(
+            self,
+            project_id,
+            cursor,
+            limit,
+            agent_names,
+        ))?
+    }
+
+    fn calls(
+        &self,
+        hook_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<CallList, ControlError> {
+        block_on(HookControls::calls(self, hook_id, cursor, limit))?
+    }
+
+    fn delete(
+        &self,
+        hook_id: &str,
+        expected_pending: u64,
+        operation_id: &str,
+    ) -> Result<HookDeletion, ControlError> {
+        block_on(HookControls::delete(
+            self,
+            hook_id,
+            expected_pending,
+            operation_id,
+        ))?
+    }
+
+    fn rotate(
+        &self,
+        hook_id: &str,
+        mode: RotationMode,
+        operation_id: &str,
+    ) -> Result<IssuedCredential, ControlError> {
+        block_on(HookControls::rotate(self, hook_id, mode, operation_id))?
+    }
+}
+
+/// Run `work` to completion on the bridge's runtime, or on a private one
+/// where there is none (a synchronous test).
+fn block_on<F: Future>(work: F) -> Result<F::Output, ControlError> {
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        return Ok(runtime.block_on(work));
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| ControlError::Unavailable)?;
+    Ok(runtime.block_on(work))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::webhook_controls::fake::FakeHosted;
+
+    fn controls(dir: &std::path::Path) -> HookControls<FakeHosted> {
+        crate::webhook_controls::reads_tests::controls(dir)
+    }
+
+    #[test]
+    fn a_synchronous_caller_reads_without_a_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = controls(dir.path());
+        let page = WebhookSettings::calls(&settings, "hk_1", None, 20).unwrap();
+        assert!(page.calls.is_empty());
+        assert_eq!(WebhookSettings::device_id(&settings), "dev-1");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn the_blocking_pool_drives_the_bridge_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = std::sync::Arc::new(controls(dir.path()));
+        settings.api.with(|s| s.unavailable = true);
+        let refused = tokio::task::spawn_blocking(move || {
+            WebhookSettings::list(&*settings, None, None, 50, &HashMap::new())
+        })
+        .await
+        .unwrap();
+        assert_eq!(refused.unwrap_err(), ControlError::Unavailable);
+    }
+}

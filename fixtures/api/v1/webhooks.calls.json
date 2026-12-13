@@ -1,0 +1,205 @@
+{
+  "method": "webhooks.calls",
+  "since": "3.53.0",
+  "params": {
+    "hook_id": "hook-synthetic-1",
+    "cursor": null,
+    "limit": 20
+  },
+  "result": {
+    "hook_id": "hook-synthetic-1",
+    "calls": [
+      {
+        "delivery_id": "delivery-synthetic-3",
+        "state": "script_failed",
+        "failure_code": "script_timeout",
+        "received_at_ms": 1800000500000,
+        "settled_at_ms": 1800000530000,
+        "expires_at_ms": 1800605300000,
+        "body_bytes": 2048,
+        "attempts": 1
+      },
+      {
+        "delivery_id": "delivery-synthetic-2",
+        "state": "pending",
+        "failure_code": null,
+        "received_at_ms": 1800000400000,
+        "settled_at_ms": null,
+        "expires_at_ms": 1800605200000,
+        "body_bytes": 512,
+        "attempts": 0
+      },
+      {
+        "delivery_id": "delivery-synthetic-1",
+        "state": "expired",
+        "failure_code": "retention_elapsed",
+        "received_at_ms": 1799395200000,
+        "settled_at_ms": 1800000000000,
+        "expires_at_ms": 1800000000000,
+        "body_bytes": 128,
+        "attempts": 0
+      }
+    ],
+    "next_cursor": "cursor-synthetic-calls-2",
+    "server_now_ms": 1800000600000
+  },
+  "errors": [
+    "invalid_params",
+    "not_found",
+    "conflict",
+    "unavailable",
+    "busy",
+    "internal",
+    "unsupported_feature"
+  ],
+  "examples": [
+    {
+      "name": "delivered_last_page",
+      "params": {
+        "hook_id": "hook-synthetic-1",
+        "cursor": "cursor-synthetic-calls-2"
+      },
+      "result": {
+        "hook_id": "hook-synthetic-1",
+        "calls": [
+          {
+            "delivery_id": "delivery-synthetic-0",
+            "state": "delivered",
+            "failure_code": null,
+            "received_at_ms": 1799990000000,
+            "settled_at_ms": 1799990004000,
+            "expires_at_ms": 1800594800000,
+            "body_bytes": 64,
+            "attempts": 1
+          }
+        ],
+        "next_cursor": null,
+        "server_now_ms": 1800000600000
+      }
+    },
+    {
+      "name": "on_device",
+      "params": {
+        "hook_id": "hook-synthetic-1",
+        "cursor": null
+      },
+      "result": {
+        "hook_id": "hook-synthetic-1",
+        "calls": [
+          {
+            "delivery_id": "delivery-synthetic-5",
+            "state": "running",
+            "failure_code": null,
+            "received_at_ms": 1800000580000,
+            "settled_at_ms": null,
+            "expires_at_ms": 1800605380000,
+            "body_bytes": 256,
+            "attempts": 1
+          },
+          {
+            "delivery_id": "delivery-synthetic-4",
+            "state": "stored",
+            "failure_code": null,
+            "received_at_ms": 1800000570000,
+            "settled_at_ms": null,
+            "expires_at_ms": 1800605370000,
+            "body_bytes": 256,
+            "attempts": 0
+          },
+          {
+            "delivery_id": "delivery-synthetic-6",
+            "state": "refused",
+            "failure_code": "target_mismatch",
+            "received_at_ms": 1800000560000,
+            "settled_at_ms": 1800000561000,
+            "expires_at_ms": 1800605360000,
+            "body_bytes": 64,
+            "attempts": 0
+          },
+          {
+            "delivery_id": "delivery-synthetic-7",
+            "state": "script_failed",
+            "failure_code": "script_interrupted",
+            "received_at_ms": 1800000550000,
+            "settled_at_ms": 1800000590000,
+            "expires_at_ms": 1800605350000,
+            "body_bytes": 64,
+            "attempts": 3
+          }
+        ],
+        "next_cursor": null,
+        "server_now_ms": 1800000600000
+      }
+    },
+    {
+      "name": "pairing_replaced",
+      "params": {
+        "hook_id": "hook-synthetic-3",
+        "cursor": null,
+        "limit": 20
+      },
+      "result": {
+        "hook_id": "hook-synthetic-3",
+        "calls": [
+          {
+            "delivery_id": "delivery-synthetic-5",
+            "state": "cancelled",
+            "failure_code": "pairing_replaced",
+            "received_at_ms": 1800000300000,
+            "settled_at_ms": 1800000550000,
+            "expires_at_ms": 1800605100000,
+            "body_bytes": 256,
+            "attempts": 1
+          },
+          {
+            "delivery_id": "delivery-synthetic-4",
+            "state": "cancelled",
+            "failure_code": "pairing_replaced",
+            "received_at_ms": 1800000200000,
+            "settled_at_ms": 1800000550000,
+            "expires_at_ms": 1800605000000,
+            "body_bytes": 64,
+            "attempts": 0
+          }
+        ],
+        "next_cursor": null,
+        "server_now_ms": 1800000600000
+      }
+    },
+    {
+      "name": "handoff_refused",
+      "params": {
+        "hook_id": "hook-synthetic-1",
+        "cursor": null,
+        "limit": 20
+      },
+      "result": {
+        "hook_id": "hook-synthetic-1",
+        "calls": [
+          {
+            "delivery_id": "delivery-synthetic-9",
+            "state": "refused",
+            "failure_code": "delivery_failed",
+            "received_at_ms": 1800000500000,
+            "settled_at_ms": 1800000560000,
+            "expires_at_ms": 1800605300000,
+            "body_bytes": 128,
+            "attempts": 10
+          },
+          {
+            "delivery_id": "delivery-synthetic-8",
+            "state": "refused",
+            "failure_code": "target_closed",
+            "received_at_ms": 1800000450000,
+            "settled_at_ms": 1800000451000,
+            "expires_at_ms": 1800605250000,
+            "body_bytes": 128,
+            "attempts": 1
+          }
+        ],
+        "next_cursor": null,
+        "server_now_ms": 1800000600000
+      }
+    }
+  ]
+}

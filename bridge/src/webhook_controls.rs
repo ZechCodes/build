@@ -432,7 +432,9 @@ impl<A: WebhookDeviceApi> HookControls<A> {
 }
 
 mod reads;
+mod service;
 pub use reads::{CallList, HookList};
+pub(crate) use service::WebhookSettings;
 
 #[cfg(test)]
 mod fake;

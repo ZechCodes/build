@@ -489,8 +489,8 @@ fn every_fixture_verb_has_an_advertised_or_explicitly_withheld_capability() {
     }
     for feature in FEATURE_CAPABILITIES {
         assert!(
-            normal.contains(feature),
-            "{feature}: feature absent from greeting"
+            normal.contains(feature) || UNADVERTISED_CAPABILITIES.contains(feature),
+            "{feature}: feature absent from greeting and not explicitly withheld"
         );
     }
 }

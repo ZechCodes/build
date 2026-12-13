@@ -7,7 +7,7 @@
 //! fills in calls the hosted side still shows as `pending` or `stored`; it
 //! never replaces a hosted terminal outcome.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::http::hosted::webhook_device::{HostedCall, HostedHook};
 use crate::store::webhook_hooks::WebhookCredentialMeta;
@@ -97,7 +97,7 @@ fn settings_failure_code(code: &str) -> String {
     .to_owned()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallView {
     pub delivery_id: String,
     pub state: String,
@@ -107,6 +107,29 @@ pub struct CallView {
     pub expires_at_ms: u64,
     pub body_bytes: u64,
     pub attempts: u32,
+}
+
+/// A hook row's summary of its latest call: the outcome and when, without
+/// the size and retention details the call list shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastCallView {
+    pub delivery_id: String,
+    pub state: String,
+    pub failure_code: Option<String>,
+    pub received_at_ms: u64,
+    pub settled_at_ms: Option<u64>,
+}
+
+impl From<CallView> for LastCallView {
+    fn from(call: CallView) -> Self {
+        Self {
+            delivery_id: call.delivery_id,
+            state: call.state,
+            failure_code: call.failure_code,
+            received_at_ms: call.received_at_ms,
+            settled_at_ms: call.settled_at_ms,
+        }
+    }
 }
 
 /// One call as settings show it, by its current status.
@@ -162,13 +185,13 @@ pub struct HookContext {
     pub last_call_progress: Option<LocalProgress>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetView {
     pub agent_id: String,
     pub agent_name: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialView {
     pub key_version: u64,
     pub rotated_at_ms: Option<u64>,
@@ -180,13 +203,13 @@ pub struct CredentialView {
     pub issued: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingView {
     pub count: u64,
     pub oldest_received_at_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookView {
     pub hook_id: String,
     pub project_id: String,
@@ -196,7 +219,7 @@ pub struct HookView {
     pub created_at_ms: u64,
     pub credential: CredentialView,
     pub pending: PendingView,
-    pub last_call: Option<CallView>,
+    pub last_call: Option<LastCallView>,
     pub revision: u64,
 }
 
@@ -216,7 +239,7 @@ pub fn hook_view(hosted: &HostedHook, context: &HookContext) -> HookView {
         last_call: hosted
             .last_call
             .as_ref()
-            .map(|call| call_view(call, context.last_call_progress.as_ref())),
+            .map(|call| call_view(call, context.last_call_progress.as_ref()).into()),
         revision: context.revision,
     }
 }

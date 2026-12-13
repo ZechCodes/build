@@ -56,6 +56,7 @@ mod transactions;
 mod updates;
 mod watchers;
 mod webhook_delivery;
+mod webhooks;
 mod workspaces;
 mod worktrees;
 
@@ -382,6 +383,8 @@ pub struct AppState {
     secret_service: Option<crate::secrets::SecretService>,
     secret_edit: Option<Arc<crate::secrets::EditAdmission>>,
     secret_management: crate::api::v1::secrets::ManagementRollout,
+    webhook_settings: Option<Arc<dyn crate::webhook_controls::WebhookSettings>>,
+    webhooks: crate::api::v1::webhooks::WebhookRollout,
     secret_upload_opener: Option<Arc<dyn crate::secrets::upload::UploadOpener>>,
     task_secret_upload_opener:
         Option<Arc<dyn crate::secrets::upload::UploadOpener<crate::secrets::TaskStageContext>>>,
@@ -845,6 +848,8 @@ impl AppState {
             secret_service: None,
             secret_edit: None,
             secret_management: Default::default(),
+            webhook_settings: None,
+            webhooks: Default::default(),
             secret_upload_opener: None,
             task_secret_upload_opener: None,
             secret_state_root: None,

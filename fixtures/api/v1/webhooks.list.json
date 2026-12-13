@@ -1,0 +1,182 @@
+{
+  "method": "webhooks.list",
+  "since": "3.53.0",
+  "params": {
+    "project_id": "project-synthetic",
+    "cursor": null,
+    "limit": 50
+  },
+  "result": {
+    "scope": {
+      "project_id": "project-synthetic"
+    },
+    "hooks": [
+      {
+        "hook_id": "hook-synthetic-1",
+        "project_id": "project-synthetic",
+        "label": "Synthetic deploys",
+        "state": "active",
+        "target": {
+          "agent_id": "agent-synthetic",
+          "agent_name": "Synthetic agent"
+        },
+        "created_at_ms": 1800000000000,
+        "credential": {
+          "key_version": 2,
+          "rotated_at_ms": 1800000300000,
+          "previous_valid_until_ms": null,
+          "issued": true
+        },
+        "pending": {
+          "count": 2,
+          "oldest_received_at_ms": 1800000400000
+        },
+        "last_call": {
+          "delivery_id": "delivery-synthetic-3",
+          "state": "script_failed",
+          "failure_code": "script_timeout",
+          "received_at_ms": 1800000500000,
+          "settled_at_ms": 1800000530000
+        },
+        "revision": 7
+      }
+    ],
+    "next_cursor": "cursor-synthetic-2",
+    "server_now_ms": 1800000600000
+  },
+  "errors": [
+    "invalid_params",
+    "not_found",
+    "conflict",
+    "unavailable",
+    "busy",
+    "internal",
+    "unsupported_feature"
+  ],
+  "examples": [
+    {
+      "name": "device_scope_last_page",
+      "params": {
+        "cursor": "cursor-synthetic-2"
+      },
+      "result": {
+        "scope": {
+          "project_id": null
+        },
+        "hooks": [
+          {
+            "hook_id": "hook-synthetic-2",
+            "project_id": "project-other",
+            "label": "Synthetic issues",
+            "state": "target_missing",
+            "target": {
+              "agent_id": "agent-removed",
+              "agent_name": null
+            },
+            "created_at_ms": 1800000000000,
+            "credential": {
+              "key_version": 1,
+              "rotated_at_ms": 1800000000000,
+              "previous_valid_until_ms": null,
+              "issued": true
+            },
+            "pending": {
+              "count": 0,
+              "oldest_received_at_ms": null
+            },
+            "last_call": null,
+            "revision": 3
+          }
+        ],
+        "next_cursor": null,
+        "server_now_ms": 1800000600000
+      }
+    },
+    {
+      "name": "pairing_replaced",
+      "params": {
+        "project_id": "project-synthetic",
+        "cursor": null,
+        "limit": 50
+      },
+      "result": {
+        "scope": {
+          "project_id": "project-synthetic"
+        },
+        "hooks": [
+          {
+            "hook_id": "hook-synthetic-3",
+            "project_id": "project-synthetic",
+            "label": "Synthetic deploys",
+            "state": "pairing_replaced",
+            "target": {
+              "agent_id": "agent-synthetic",
+              "agent_name": "Synthetic agent"
+            },
+            "created_at_ms": 1800000000000,
+            "credential": {
+              "key_version": 1,
+              "rotated_at_ms": 1800000000000,
+              "previous_valid_until_ms": null,
+              "issued": true
+            },
+            "pending": {
+              "count": 0,
+              "oldest_received_at_ms": null
+            },
+            "last_call": {
+              "delivery_id": "delivery-synthetic-5",
+              "state": "cancelled",
+              "failure_code": "pairing_replaced",
+              "received_at_ms": 1800000300000,
+              "settled_at_ms": 1800000550000
+            },
+            "revision": 5
+          }
+        ],
+        "next_cursor": null,
+        "server_now_ms": 1800000600000
+      }
+    },
+    {
+      "name": "credential_not_issued",
+      "params": {
+        "project_id": "project-synthetic",
+        "cursor": null,
+        "limit": 50
+      },
+      "result": {
+        "scope": {
+          "project_id": "project-synthetic"
+        },
+        "hooks": [
+          {
+            "hook_id": "hook-synthetic-4",
+            "project_id": "project-synthetic",
+            "label": "Synthetic releases",
+            "state": "active",
+            "target": {
+              "agent_id": "agent-synthetic",
+              "agent_name": "Synthetic agent"
+            },
+            "created_at_ms": 1800000000000,
+            "credential": {
+              "key_version": 0,
+              "rotated_at_ms": null,
+              "previous_valid_until_ms": null,
+              "issued": false
+            },
+            "pending": {
+              "count": 0,
+              "oldest_received_at_ms": null
+            },
+            "last_call": null,
+            "revision": 1
+          }
+        ],
+        "next_cursor": null,
+        "server_now_ms": 1800000600000
+      }
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "method": "webhooks.rotate",
+  "since": "3.53.0",
+  "params": {
+    "hook_id": "hook-synthetic-1",
+    "mode": "overlap",
+    "operation_id": "44444444-4444-4444-8444-444444444444"
+  },
+  "result": {
+    "hook_id": "hook-synthetic-1",
+    "key_version": 3,
+    "rotated_at_ms": 1800000620000,
+    "previous_valid_until_ms": 1800001520000,
+    "header_name": "X-Build-Webhook-Token",
+    "credential_state": "shown",
+    "credential": "synthetic-one-time-credential",
+    "revision": 9
+  },
+  "errors": [
+    "invalid_params",
+    "not_found",
+    "conflict",
+    "unavailable",
+    "busy",
+    "internal",
+    "unsupported_feature"
+  ],
+  "examples": [
+    {
+      "name": "immediate_retry",
+      "params": {
+        "hook_id": "hook-synthetic-1",
+        "mode": "immediate",
+        "operation_id": "55555555-5555-4555-8555-555555555555"
+      },
+      "result": {
+        "hook_id": "hook-synthetic-1",
+        "key_version": 4,
+        "rotated_at_ms": 1800000700000,
+        "previous_valid_until_ms": null,
+        "header_name": "X-Build-Webhook-Token",
+        "credential_state": "already_shown",
+        "credential": null,
+        "revision": 10
+      }
+    },
+    {
+      "name": "superseded",
+      "params": {
+        "hook_id": "hook-synthetic-1",
+        "mode": "immediate",
+        "operation_id": "66666666-6666-4666-8666-666666666666"
+      },
+      "result": {
+        "hook_id": "hook-synthetic-1",
+        "key_version": 3,
+        "rotated_at_ms": 1800000620000,
+        "previous_valid_until_ms": 1800001520000,
+        "header_name": "X-Build-Webhook-Token",
+        "credential_state": "superseded",
+        "credential": null,
+        "revision": 9
+      }
+    }
+  ],
+  "notes": "Refused with conflict on a revoked hook. The SPA shows credential in a dialog held only in memory, offers Copy, and drops it when the dialog closes; it never reaches the cache, the durable write service, a log line or a notification. A lost reply is recovered by rotating again with a new operation_id."
+}

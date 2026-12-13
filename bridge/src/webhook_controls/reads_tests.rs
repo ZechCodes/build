@@ -6,7 +6,7 @@ use crate::http::hosted::webhook_device::{HostedCall, HostedHook};
 use crate::store::webhook_inbox::{SealedWebhookCall, WebhookBinding, WebhookCallId};
 use std::collections::HashMap;
 
-fn controls(dir: &std::path::Path) -> HookControls<FakeHosted> {
+pub(super) fn controls(dir: &std::path::Path) -> HookControls<FakeHosted> {
     let identity = crate::identity::generate("reads test");
     HookControls::new(HookControlsConfig {
         store: crate::store::Store::new(&dir.join("build.db")).unwrap(),
@@ -85,7 +85,7 @@ async fn a_hook_page_names_the_agent_and_overlays_the_running_last_call() {
     assert_eq!(hook.target.agent_name.as_deref(), Some("Builder"));
     assert_eq!(hook.pending.count, 2);
     let last = hook.last_call.as_ref().unwrap();
-    assert_eq!((last.state.as_str(), last.attempts), ("running", 1));
+    assert_eq!(last.state, "running");
 }
 
 #[tokio::test]

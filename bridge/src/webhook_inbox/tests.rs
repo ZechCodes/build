@@ -72,6 +72,8 @@ struct Sink {
     posted: RefCell<BTreeMap<String, String>>,
     lose_replies: bool,
     refuse: bool,
+    /// Agents whose posts fail transiently every time.
+    unreachable: BTreeSet<String>,
 }
 
 impl WebhookMessageSink for Sink {
@@ -80,7 +82,7 @@ impl WebhookMessageSink for Sink {
     }
 
     fn enqueue(&mut self, message: &PendingWebhookMessage) -> Result<(), EnqueueError> {
-        if self.refuse {
+        if self.refuse || self.unreachable.contains(&message.binding.target.agent_id) {
             return Err(EnqueueError::Retry("downstream unavailable".into()));
         }
         self.posted
@@ -347,4 +349,130 @@ fn a_downstream_refusal_is_retried_not_dropped() {
         1
     );
     assert_eq!(store.webhook_pending_messages(10).unwrap().len(), 1);
+}
+
+#[test]
+fn messages_that_keep_failing_do_not_starve_newer_ones() {
+    let (_dir, store) = store();
+    let inbox = WebhookInbox::new(&store);
+    let targets = Targets::with_agents(&["stuck", "healthy"]);
+    let mut sink = Sink {
+        unreachable: BTreeSet::from(["stuck".to_string()]),
+        ..Sink::default()
+    };
+    for (delivery, agent) in [("d1", "stuck"), ("d2", "stuck"), ("d3", "healthy")] {
+        store.webhook_accept(&call(delivery, agent)).unwrap();
+        run_once(&inbox, &targets, Ok("hello"));
+    }
+    let first = inbox.drain_messages(&targets, &mut sink, 300, 2).unwrap();
+    assert_eq!((first.delivered, first.retry), (0, 2));
+    let second = inbox.drain_messages(&targets, &mut sink, 400, 2).unwrap();
+    assert_eq!(second.delivered, 1, "the healthy call is reached next");
+    let third = inbox.drain_messages(&targets, &mut sink, 500, 2).unwrap();
+    assert_eq!((third.delivered, third.retry), (0, 2));
+    assert_eq!(store.webhook_pending_messages(10).unwrap().len(), 2);
+}
+
+fn queue_ready(store: &Store, targets: &Targets, delivery: &str, agent: &str) {
+    store.webhook_accept(&call(delivery, agent)).unwrap();
+    run_once(&WebhookInbox::new(store), targets, Ok("hello"));
+}
+
+fn sink_failing_for(agent: &str) -> Sink {
+    Sink {
+        unreachable: BTreeSet::from([agent.to_string()]),
+        ..Sink::default()
+    }
+}
+
+fn posted_deliveries(store: &Store) -> Vec<String> {
+    store
+        .webhook_unreported_outcomes(100)
+        .unwrap()
+        .into_iter()
+        .filter(|outcome| outcome.state == WebhookCallState::Delivered)
+        .map(|outcome| outcome.id.delivery_id)
+        .collect()
+}
+
+#[test]
+fn with_limit_one_a_failing_message_yields_to_the_next() {
+    let (_dir, store) = store();
+    let inbox = WebhookInbox::new(&store);
+    let targets = Targets::with_agents(&["stuck", "healthy"]);
+    let mut sink = sink_failing_for("stuck");
+    queue_ready(&store, &targets, "d1", "stuck");
+    queue_ready(&store, &targets, "d2", "healthy");
+    assert_eq!(
+        inbox
+            .drain_messages(&targets, &mut sink, 300, 1)
+            .unwrap()
+            .retry,
+        1
+    );
+    assert_eq!(
+        inbox
+            .drain_messages(&targets, &mut sink, 300, 1)
+            .unwrap()
+            .delivered,
+        1
+    );
+    assert_eq!(posted_deliveries(&store), ["d2"]);
+}
+
+#[test]
+fn a_recovered_retry_is_delivered_while_new_calls_keep_arriving() {
+    let (_dir, store) = store();
+    let inbox = WebhookInbox::new(&store);
+    let targets = Targets::with_agents(&["flaky", "healthy"]);
+    let mut sink = sink_failing_for("flaky");
+    queue_ready(&store, &targets, "flaky-1", "flaky");
+    assert_eq!(
+        inbox
+            .drain_messages(&targets, &mut sink, 300, 1)
+            .unwrap()
+            .retry,
+        1
+    );
+    sink.unreachable.clear();
+    for round in 0..4 {
+        queue_ready(&store, &targets, &format!("new-{round}"), "healthy");
+        inbox.drain_messages(&targets, &mut sink, 300, 1).unwrap();
+    }
+    let delivered = posted_deliveries(&store);
+    assert!(delivered.contains(&"flaky-1".to_string()), "{delivered:?}");
+    assert!(delivered.contains(&"new-0".to_string()), "{delivered:?}");
+}
+
+#[test]
+fn the_retry_order_survives_a_restart() {
+    let (dir, store) = store();
+    let targets = Targets::with_agents(&["stuck", "healthy"]);
+    let mut sink = sink_failing_for("stuck");
+    queue_ready(&store, &targets, "d1", "stuck");
+    queue_ready(&store, &targets, "d2", "healthy");
+    WebhookInbox::new(&store)
+        .drain_messages(&targets, &mut sink, 300, 1)
+        .unwrap();
+    drop(store);
+    let reopened = Store::new(dir.path()).unwrap();
+    let next = reopened.webhook_pending_messages(1).unwrap();
+    assert_eq!(next[0].id.delivery_id, "d2");
+    let message = &reopened.webhook_pending_messages(10).unwrap()[1];
+    assert_eq!(message.operation_id, webhook_operation_id(&message.id));
+}
+
+#[test]
+fn only_a_waiting_message_can_be_deferred() {
+    let (_dir, store) = store();
+    let inbox = WebhookInbox::new(&store);
+    let targets = Targets::with_agents(&["agent-1"]);
+    queue_ready(&store, &targets, "d1", "agent-1");
+    inbox
+        .drain_messages(&targets, &mut Sink::default(), 300, 10)
+        .unwrap();
+    assert!(matches!(
+        store.webhook_defer_message(&call("d1", "agent-1").id),
+        Err(StoreError::WebhookInbox(WebhookInboxError::StaleClaim))
+    ));
 }

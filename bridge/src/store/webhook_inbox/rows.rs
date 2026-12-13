@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS webhook_inbox (
  lease_until_ms INTEGER,
  agent_input TEXT,
  operation_id TEXT,
+ queue_position INTEGER,
  failure_code TEXT,
  settled_at_ms INTEGER,
  reported INTEGER NOT NULL DEFAULT 0,
@@ -34,6 +35,8 @@ CREATE INDEX IF NOT EXISTS webhook_inbox_by_state
  ON webhook_inbox(state, received_at_ms, device_id, device_epoch, delivery_id);
 CREATE INDEX IF NOT EXISTS webhook_inbox_by_hook
  ON webhook_inbox(device_id, hook_id, state, received_at_ms);
+CREATE INDEX IF NOT EXISTS webhook_inbox_queue
+ ON webhook_inbox(queue_position) WHERE state='delivering';
 CREATE INDEX IF NOT EXISTS webhook_inbox_unreported
  ON webhook_inbox(settled_at_ms) WHERE reported=0;";
 
@@ -42,6 +45,11 @@ pub(super) const KEY_MATCH: &str = "device_id=?1 AND device_epoch=?2 AND deliver
 pub(super) const BINDING_COLUMNS: &str =
     "device_id, device_epoch, delivery_id, hook_id, handler_revision, key_version, \
      target_entity_id, target_agent_id, received_at_ms";
+/// The next tail position in the outbox, behind every message waiting.
+/// Evaluated inside the statement that moves a row there, so allocation and
+/// the move share one transaction.
+pub(super) const NEXT_QUEUE_POSITION: &str = "(SELECT COALESCE(MAX(queue_position), 0) + 1
+ FROM webhook_inbox WHERE state='delivering')";
 pub(super) const TERMINAL_STATES: &str = "('delivered','script_failed','refused')";
 pub(super) const UNSETTLED_STATES: &str = "('pending','running','delivering')";
 /// States whose rows still hold sealed bytes, and so still need their key.

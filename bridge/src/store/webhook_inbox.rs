@@ -153,8 +153,7 @@ impl Store {
     ) -> Result<Vec<PendingWebhookMessage>, StoreError> {
         let sql = format!(
             "SELECT {BINDING_COLUMNS}, agent_input, operation_id FROM webhook_inbox
-             WHERE state='delivering'
-             ORDER BY received_at_ms, device_id, device_epoch, delivery_id LIMIT ?1"
+             WHERE state='delivering' ORDER BY queue_position LIMIT ?1"
         );
         let conn = self.connection();
         let messages = conn
@@ -192,7 +191,7 @@ impl Store {
                     tx.execute(
                         &format!(
                             "UPDATE webhook_inbox SET state='delivered', settled_at_ms=?4,
-                             agent_input=NULL WHERE {KEY_MATCH}"
+                             agent_input=NULL, queue_position=NULL WHERE {KEY_MATCH}"
                         ),
                         params![device, epoch, delivery, now],
                     )?;
@@ -200,6 +199,23 @@ impl Store {
                 }
                 _ => Err(stale()),
             }
+        })
+    }
+
+    /// A post that may succeed later goes to the back of the outbox, behind
+    /// every message already waiting, so a target that keeps failing cannot
+    /// hold the front. Its message and operation id are unchanged.
+    pub fn webhook_defer_message(&self, id: &WebhookCallId) -> Result<(), StoreError> {
+        let (device, epoch, delivery) = id_params(id)?;
+        self.in_transaction(|tx| {
+            let moved = tx.execute(
+                &format!(
+                    "UPDATE webhook_inbox SET queue_position={NEXT_QUEUE_POSITION}
+                     WHERE {KEY_MATCH} AND state='delivering'"
+                ),
+                params![device, epoch, delivery],
+            )?;
+            (moved == 1).then_some(()).ok_or_else(stale)
         })
     }
 
@@ -363,7 +379,8 @@ impl Keyed<'_, '_> {
         self.tx.execute(
             &format!(
                 "UPDATE webhook_inbox SET state='delivering', agent_input=?4, operation_id=?5,
-                 sealed=NULL, lease_until_ms=NULL WHERE {KEY_MATCH}"
+                 queue_position={NEXT_QUEUE_POSITION}, sealed=NULL, lease_until_ms=NULL
+                 WHERE {KEY_MATCH}"
             ),
             params![
                 device,
@@ -382,8 +399,8 @@ impl Keyed<'_, '_> {
         self.tx.execute(
             &format!(
                 "UPDATE webhook_inbox SET state=?4, failure_code=?5, settled_at_ms=?6,
-                 sealed=NULL, agent_input=NULL, operation_id=NULL, lease_until_ms=NULL
-                 WHERE {KEY_MATCH}"
+                 sealed=NULL, agent_input=NULL, operation_id=NULL, lease_until_ms=NULL,
+                 queue_position=NULL WHERE {KEY_MATCH}"
             ),
             params![
                 device,

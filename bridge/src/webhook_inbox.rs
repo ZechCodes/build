@@ -151,7 +151,10 @@ impl<'a> WebhookInbox<'a> {
                         .webhook_refuse_message(&message.id, code, now_ms)?;
                     report.refused += 1;
                 }
-                Step::Retry => report.retry += 1,
+                Step::Retry => {
+                    self.store.webhook_defer_message(&message.id)?;
+                    report.retry += 1;
+                }
             }
         }
         Ok(report)

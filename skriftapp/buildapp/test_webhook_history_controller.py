@@ -31,7 +31,7 @@ async def registered(bridge, **fields):
     return (await bridge.call("POST", "/hooks", {**HOOK, **fields})).json()
 
 
-async def send(client, hook, delivery="d-1"):
+async def send(client, hook, delivery="sender-key-one"):
     reply = await client.post(INTAKE_PATH, content=BODY, headers={
         TOKEN_HEADER: hook["secret"], "X-Hub-Signature-256": SENDER_SIGNATURE, "X-GitHub-Delivery": delivery,
     })
@@ -49,9 +49,9 @@ def hooks_of(bridge, project_id=None, cursor=None, limit=10):
 
 async def test_recent_calls_are_redacted_and_newest_first(bridge, client, clock):
     hook = await registered(bridge)
-    first = await send(client, hook, "d-1")
+    first = await send(client, hook, "sender-key-one")
     clock.advance(timedelta(seconds=1))
-    second = await send(client, hook, "d-2")
+    second = await send(client, hook, "sender-key-two")
     reply = await calls_of(bridge, hook["hook_id"])
     assert reply.status_code == 200
     assert reply.headers["cache-control"] == "no-store" and reply.headers["referrer-policy"] == "no-referrer"
@@ -63,7 +63,7 @@ async def test_recent_calls_are_redacted_and_newest_first(bridge, client, clock)
     assert newest["status"] == "pending" and newest["received_at_ms"] == second["received_at_ms"]
     assert newest["expires_at_ms"] == second["received_at_ms"] + DELIVERY_TTL // timedelta(milliseconds=1)
     assert newest["body_bytes"] == len(BODY)
-    for value in ("body-secret-value", SENDER_SIGNATURE, "d-1", hook["secret"]):
+    for value in ("body-secret-value", SENDER_SIGNATURE, "sender-key-one", hook["secret"]):
         assert value not in reply.text
 
 
@@ -82,9 +82,9 @@ async def test_calls_page_with_a_cursor_and_a_deleted_hook_keeps_its_history(bri
 
 async def test_inventory_rows_carry_the_newest_call(bridge, client, clock):
     hook = await registered(bridge)
-    await send(client, hook, "d-1")
+    await send(client, hook, "sender-key-one")
     clock.advance(timedelta(seconds=1))
-    newest = await send(client, hook, "d-2")
+    newest = await send(client, hook, "sender-key-two")
     [row] = (await hooks_of(bridge)).json()["hooks"]
     [call] = (await calls_of(bridge, hook["hook_id"], limit=1)).json()["calls"]
     assert row["last_call"] == call and call["delivery_id"] == newest["delivery_id"]

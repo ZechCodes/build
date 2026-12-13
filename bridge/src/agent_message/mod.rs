@@ -54,6 +54,8 @@ pub enum MessageKind {
     IdleWorkspaces,
     /// A project task stalled, or is still stalled in the daily digest.
     StalledTasks,
+    /// A stalled task or approved review needs its custodian to act.
+    TaskCustody,
     /// The bridge restarted under the agent.
     Restarted,
     /// The provider's usage limit lifted.

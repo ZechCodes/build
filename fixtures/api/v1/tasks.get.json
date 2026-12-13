@@ -401,9 +401,12 @@
                 "number": 10,
                 "title": "Finish change",
                 "state": "open",
-                "status": "done",
+                "status": "in_review",
                 "resolved": true,
-                "resolved_by": "done"
+                "resolved_by": "review_approved",
+                "condition": "review_approved",
+                "approval_state": "merged",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-prerequisite-2",
@@ -412,7 +415,10 @@
                 "state": "closed",
                 "status": "backlog",
                 "resolved": true,
-                "resolved_by": "close"
+                "resolved_by": "close",
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               }
             ],
             "blocks_count": 0,
@@ -524,7 +530,10 @@
                 "state": "open",
                 "status": "done",
                 "resolved": true,
-                "resolved_by": "done"
+                "resolved_by": "done",
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-prerequisite-2",
@@ -533,7 +542,10 @@
                 "state": "closed",
                 "status": "backlog",
                 "resolved": true,
-                "resolved_by": "close"
+                "resolved_by": "close",
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               }
             ],
             "blocks_count": 21,
@@ -545,7 +557,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-2",
@@ -554,7 +569,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-3",
@@ -563,7 +581,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-4",
@@ -572,7 +593,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-5",
@@ -581,7 +605,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-6",
@@ -590,7 +617,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-7",
@@ -599,7 +629,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-8",
@@ -608,7 +641,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-9",
@@ -617,7 +653,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-10",
@@ -626,7 +665,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-11",
@@ -635,7 +677,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-12",
@@ -644,7 +689,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-13",
@@ -653,7 +701,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-14",
@@ -662,7 +713,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-15",
@@ -671,7 +725,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-16",
@@ -680,7 +737,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-17",
@@ -689,7 +749,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-18",
@@ -698,7 +761,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-19",
@@ -707,7 +773,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               },
               {
                 "task_id": "task-dependent-20",
@@ -716,7 +785,10 @@
                 "state": "open",
                 "status": "backlog",
                 "resolved": false,
-                "resolved_by": null
+                "resolved_by": null,
+                "condition": "done",
+                "approval_state": "no_review",
+                "responsible_actor": null
               }
             ],
             "blocks_next_cursor": "opaque-project-bound-cursor"

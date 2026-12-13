@@ -253,6 +253,9 @@ impl AppState {
             stop_after!(Agent);
         }
         self.guard_task_delivery(intent)?;
+        if intent.admitted.is_some() && self.reset_stale_assessment(intent)? {
+            intent.admitted = None;
+        }
         if intent.admitted.is_none() {
             intent.admitted = Some(self.freeze_task_delivery(intent, &task)?);
             self.checkpoint_task_delivery(intent)?;
@@ -409,7 +412,7 @@ impl AppState {
             body.push_str("\n\n");
             body.push_str(&released);
         }
-        let closure = self.assignment_closure_context(task)?;
+        let (closure, assessed_prerequisite_ids) = self.assignment_closure(task)?;
         if !closure.is_empty() {
             body.push_str("\n\n");
             body.push_str(&closure);
@@ -423,6 +426,7 @@ impl AppState {
                 "thread_id":self.conversation_at(&address)?.id,"body":body,"operation_id":intent.operation_id},
             "envelope":envelope_of(task), "sender":identity,"requester":requester,
             "intent_id":intent.id,"generation":intent.generation,
+            "assessed_prerequisite_ids":assessed_prerequisite_ids,
         }))
     }
 
@@ -520,11 +524,22 @@ impl AppState {
         Ok(())
     }
 
+    fn reset_stale_assessment(&self, intent: &DeliveryIntent) -> Result<bool, String> {
+        self.tracker_store()?
+            .reset_stale_assessment(&intent.id, intent.generation)
+            .stored()
+    }
+
     pub(super) fn fail_task_delivery(
         &self,
         intent: &DeliveryIntent,
         error: &str,
     ) -> Result<(), String> {
+        // Admission may have observed a closure or reopening after the last worker check.
+        // A fresh turn of the delivery service will freeze the assessed brief.
+        if intent.admitted.is_some() && self.reset_stale_assessment(intent)? {
+            return Ok(());
+        }
         let store = self.tracker_store()?;
         let authorized = store
             .delivery_intent_is_current(&intent.id, intent.generation)

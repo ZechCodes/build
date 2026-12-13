@@ -51,6 +51,7 @@ impl Store {
             intent.reservation = Value::Null;
             intent.admitted = None;
             write(tx, &intent)?;
+            crate::store::waiting_on::note_assignment_change(tx, &task.id, &task.updated_at)?;
             if intent.state == "waiting" {
                 let event = TaskEvent::new(&task.id, intent.actor.clone(), TaskEventKind::DispatchDeferred, json!({"delivery_id":intent.id,"generation":intent.generation,"target":intent.target}), &task.updated_at);
                 tracker::append_activity(tx, &[], &[event])?;
@@ -114,6 +115,31 @@ impl Store {
             intent.admitted = admitted;
             write(tx, &intent)?;
             Ok(intent)
+        })
+    }
+
+    /// A change to required closure assessments invalidates an unadmitted brief. Keep its
+    /// resources and operation identity, and never replace an admitted receipt.
+    pub(crate) fn reset_stale_assessment(
+        &self,
+        id: &str,
+        generation: u64,
+    ) -> Result<bool, StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            let Some(mut intent) = load(tx, id)? else {
+                return Ok(false);
+            };
+            if intent.generation != generation
+                || intent.admitted.is_none()
+                || !authority(tx, &intent)?
+                || has_receipt(tx, &intent)?
+                || assesses_current_closures(tx, &intent)?
+            {
+                return Ok(false);
+            }
+            intent.admitted = None;
+            write(tx, &intent)?;
+            Ok(true)
         })
     }
 
@@ -261,7 +287,30 @@ pub(in crate::store) fn check_operation_admission(
     {
         return Err(invalid("delivery no longer authorized for admission"));
     }
+    if !assesses_current_closures(tx, &intent)? {
+        return Err(StoreError::WaitingOnConflict);
+    }
     check_frozen_receipt(&intent, receipt)
+}
+
+fn assesses_current_closures(
+    tx: &Transaction,
+    intent: &DeliveryIntent,
+) -> Result<bool, StoreError> {
+    let assessed = intent
+        .admitted
+        .as_ref()
+        .and_then(|frozen| frozen["assessed_prerequisite_ids"].as_array());
+    let closed = crate::store::waiting_on::closed_approval_prerequisite_ids(tx, &intent.task_id)?;
+    let Some(assessed) = assessed else {
+        return Ok(closed.is_empty());
+    };
+    Ok(assessed.len() == closed.len()
+        && closed.iter().all(|id| {
+            assessed
+                .iter()
+                .any(|value| value.as_str() == Some(id.as_str()))
+        }))
 }
 
 fn check_frozen_receipt(

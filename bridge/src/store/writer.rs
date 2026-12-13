@@ -14,6 +14,7 @@ type TaskSecretCleanup = Arc<dyn Fn(&TaskSecretRecord) + Send + Sync>;
 pub struct StoreWriter {
     pub(super) connection: Arc<Mutex<Connection>>,
     pub(super) wakeup: Arc<tokio::sync::Notify>,
+    pub(super) custody_wakeup: Arc<tokio::sync::Notify>,
     pub(crate) secret_read_retries: Arc<super::secrets::SecretReadRetries>,
     pub(super) secret_clock: Arc<SecretReadClock>,
     secret_change_observer: Arc<Mutex<Option<SecretChangeObserver>>>,
@@ -28,6 +29,7 @@ impl StoreWriter {
         Self {
             connection: Arc::new(Mutex::new(connection)),
             wakeup: Arc::new(tokio::sync::Notify::new()),
+            custody_wakeup: Arc::new(tokio::sync::Notify::new()),
             secret_read_retries: Arc::new(super::secrets::SecretReadRetries::default()),
             secret_clock: Arc::new(SecretReadClock::default()),
             secret_change_observer: Arc::new(Mutex::new(None)),
@@ -186,6 +188,9 @@ impl StoreWriter {
                 batch.publish(&transaction, super::sync::now_ms())?;
                 before_commit(&transaction, &result)?;
                 transaction.commit()?;
+                if batch.touches_task() {
+                    self.custody_wakeup.notify_one();
+                }
                 Ok(result)
             })();
             if result.is_err() && connection.is_autocommit() {

@@ -4,8 +4,8 @@ import { fakeSession } from "./deviceSessionFixture.js";
 import { capabilitiesOf } from "../src/core/bridgeApi/v1/index.js";
 
 beforeEach(() => resetDeviceContexts());
-const select = (context, waitingOn, authority) => adoptBridgeSelection(context,
-  { version: "3.21.0", unsupported: null }, { capabilities: { tasks: { waitingOn } } }, authority);
+const select = (context, waitingOn, authority, waitingOnReviewApproval = false) => adoptBridgeSelection(context,
+  { version: "3.21.0", unsupported: null }, { capabilities: { tasks: { waitingOn, waitingOnReviewApproval } } }, authority);
 
 it("recognizes waiting-on by announcement rather than version", () => {
   expect(capabilitiesOf({ api_version: "3.24.0", capabilities: [] }).tasks.waitingOn).toBe(false);
@@ -52,4 +52,24 @@ it("a re-greeting to an old bridge supersedes cached capable dispatch authority"
   select(context, false, authority);
   await expect(request).rejects.toThrow(/Update.*bridge/);
   expect(session.call).not.toHaveBeenCalled();
+});
+
+it("preserves legacy Done waits and negotiates review approval separately", async () => {
+  const legacy = { api_version: "3.52.0", capabilities: ["tasks.waitingOn"] };
+  const current = { api_version: "3.53.0", capabilities: [...legacy.capabilities, "tasks.waitingOnReviewApproval"] };
+  expect(capabilitiesOf(legacy).tasks.waitingOnReviewApproval).toBe(false);
+  expect(capabilitiesOf(current).tasks.waitingOnReviewApproval).toBe(true);
+  const session = fakeSession("review-approval-wait");
+  const context = adoptDeviceSession(session);
+  const edges = [{ task_id: "approval", condition: "review_approved" }, "done"];
+  const params = { task_id: "dependent", waiting_on: edges };
+  select(context, true);
+  await expect(context.rpc("tasks.waiting_on.add", params)).rejects.toThrow(/Update.*bridge/);
+  expect(session.call).not.toHaveBeenCalled();
+  const done = { ...params, waiting_on: ["done"] };
+  await context.rpc("tasks.waiting_on.add", done);
+  expect(session.call).toHaveBeenLastCalledWith("tasks.waiting_on.add", done);
+  select(context, true, undefined, true);
+  await context.rpc("tasks.waiting_on.add", params);
+  expect(session.call).toHaveBeenLastCalledWith("tasks.waiting_on.add", params);
 });

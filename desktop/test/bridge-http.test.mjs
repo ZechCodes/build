@@ -295,11 +295,12 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   assert.equal(stalled.api_version, "3.50.0");
   assert.ok(stalled.capabilities.includes("tasks.stalled"));
   assert.ok(!stalled.capabilities.includes("tasks.asks"));
-  const predecessor = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.51.json", import.meta.url)));
+  const predecessor = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.51.json", import.meta.url)));
   assert.equal(predecessor.api_version, "3.51.0");
   assert.ok(predecessor.capabilities.includes("tasks.asks"));
   assert.ok(!predecessor.capabilities.includes("threads.dismissFailed"));
-  assert.equal(greeting.api_version, "3.52.0");
+  assert.equal(greeting.api_version, "3.53.0");
+  assert.ok(greeting.capabilities.includes("tasks.waitingOnReviewApproval"));
   assert.ok(greeting.capabilities.includes("tasks.stalled"));
   assert.ok(greeting.capabilities.includes("secrets.management"));
   assert.ok(greeting.capabilities.includes("tasks.asks"));

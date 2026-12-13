@@ -551,3 +551,84 @@ async fn pending_provisioning_does_not_self_wake_idle_reconciliation() {
             .is_ok()
     );
 }
+
+#[test]
+fn approval_waits_fence_frozen_assignment_at_receipt_admission() {
+    use crate::reviews::model::ReviewSnapshot;
+    use crate::store::{ConditionalEdge, DependencyCondition, WaitingOnEdge};
+    use crate::tracker::TaskComment;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let review = store
+        .create_tracker_task(
+            Task::drafted(PROJECT, "Review pending", Actor::User, NOW),
+            &[],
+        )
+        .unwrap();
+    let snapshot = ReviewSnapshot {
+        publication: None,
+        id: "approved-revision".into(),
+        number: 0,
+        created_at: NOW.into(),
+        author: Actor::Build,
+        directories: Vec::new(),
+    };
+    store
+        .save_review_snapshot(&review.id, "review-workspace", 0, snapshot.clone())
+        .unwrap();
+    let approve = |id: &str, snapshot_id: &str| {
+        let opinion: TaskComment = serde_json::from_value(json!({
+            "id":id,"task_id":review.id,"author":{"kind":"user"},"body":"Approved","created_at":NOW,
+            "opinion":{"snapshot_id":snapshot_id,"verdict":"approve"}
+        }))
+        .unwrap();
+        store
+            .save_tracker_task_activity(&review, &[opinion], &[])
+            .unwrap();
+    };
+    let (task, intent) = assignment(&store);
+    store
+        .edit_waiting_on_observed(
+            &task,
+            &[WaitingOnEdge::Conditional(ConditionalEdge {
+                task_id: review.id.clone(),
+                condition: DependencyCondition::ReviewApproved,
+            })],
+            &[],
+            &Actor::User,
+            NOW,
+        )
+        .unwrap();
+    approve("approval-1", "approved-revision");
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    assert!(store
+        .claim_delivery_intent(&intent.id, intent.generation)
+        .unwrap()
+        .is_some());
+    let (plan, receipt) = freeze_post(&store, &task, &intent, "owner-approval-fence");
+    store
+        .save_review_snapshot(
+            &review.id,
+            "review-workspace",
+            1,
+            ReviewSnapshot {
+                id: "replacement-revision".into(),
+                ..snapshot
+            },
+        )
+        .unwrap();
+    // Check the receipt boundary before the watcher gets a chance to reblock.
+    assert!(matches!(
+        store.accept_thread_post("owner-approval-fence", &plan.agents, &receipt),
+        Err(StoreError::WaitingOnInvalid(_))
+    ));
+    assert!(store.operation(&intent.operation_id).unwrap().is_none());
+
+    approve("approval-2", "replacement-revision");
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    store
+        .accept_thread_post("owner-approval-fence", &plan.agents, &receipt)
+        .unwrap();
+    assert!(store.operation(&intent.operation_id).unwrap().is_some());
+}

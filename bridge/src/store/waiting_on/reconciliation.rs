@@ -57,6 +57,45 @@ fn invalidate_reverse_blocks(
     Ok(())
 }
 
+/// A review may change the digest of both its own task and its work task.
+pub(in crate::store) fn note_review_change(
+    tx: &Transaction,
+    id: &str,
+    at: &str,
+) -> Result<(), StoreError> {
+    tx.prepare_cached(
+        "INSERT INTO tracker_dependency_reconcile(source_task_id, at, self_done)
+         SELECT prereq.id, ?2, 1 FROM tracker_tasks review
+         JOIN tracker_tasks prereq ON prereq.id IN (review.id, json_extract(review.record,'$.links.parent_task_id'))
+              AND prereq.project_key=review.project_key
+         WHERE review.id=?1 AND EXISTS(SELECT 1 FROM reviews WHERE task_id=review.id)
+           AND EXISTS(SELECT 1 FROM tracker_task_dependencies WHERE waiting_on_task_id=prereq.id)",
+    )?.execute(params![id, at])?;
+    Ok(())
+}
+
+/// Assignment on the work task can also change who lands its child review.
+pub(in crate::store) fn note_assignment_change(
+    tx: &Transaction,
+    id: &str,
+    at: &str,
+) -> Result<(), StoreError> {
+    note_review_change(tx, id, at)?;
+    tx.prepare_cached(
+        "INSERT INTO tracker_dependency_reconcile(source_task_id, at, self_done)
+         SELECT source.id, ?2, 1 FROM tracker_tasks source WHERE source.id=?1
+           AND EXISTS(SELECT 1 FROM tracker_task_dependencies WHERE waiting_on_task_id=source.id)
+         UNION
+         SELECT child.id, ?2, 1 FROM tracker_tasks source
+         JOIN tracker_tasks child INDEXED BY tracker_tasks_by_parent ON child.project_key=source.project_key
+            AND CASE WHEN json_valid(child.record) THEN json_extract(child.record,'$.links.parent_task_id') END=source.id
+         JOIN reviews r ON r.task_id=child.id
+         WHERE source.id=?1
+           AND EXISTS(SELECT 1 FROM tracker_task_dependencies WHERE waiting_on_task_id=child.id)",
+    )?.execute(params![id, at])?;
+    Ok(())
+}
+
 /// Record causes only for a write that changed prerequisite resolution.
 /// Later moves/closes that leave it resolved cannot replace its release.
 /// Additional review events append to the same recorded transition.
@@ -301,7 +340,10 @@ pub(super) fn page(
     for task in tasks.iter().take(limit) {
         page.transitions
             .extend(reconcile_task(tx, task, &marker.causes, &now)?);
-        // Title/state/status edits invalidate digests even without a transition.
+        // A digest can change even while the dependent stays blocked.
+        crate::store::task_summaries::dependency_refresh(tx, &task.id)?;
+        crate::store::task_summaries::task_prerequisites_refresh(tx, &task.id)?;
+        crate::store::sync::touch_task(tx, &task.id, true)?;
         changed(tx, &task.id)?;
     }
     if tasks.len() > limit {

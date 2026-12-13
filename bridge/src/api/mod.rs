@@ -90,8 +90,8 @@ use std::collections::BTreeSet;
 /// 3.49.0 releases project and agent secret management (#1339).
 /// 3.50.0 adds project task stall thresholds and markers (#1460).
 /// 3.51.0 adds persistent task asks and explicit comment dismissal (#1464).
-/// 3.52.0 adds durable dismissal of failed reviewer messages (#1480).
-pub const API_VERSION: &str = "3.52.0";
+/// 3.53.0 adds per-prerequisite review approval conditions (#1535).
+pub const API_VERSION: &str = "3.53.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -201,6 +201,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "tasks.timelinePaged", // Since 3.35.0: opted-in bounded task detail/history reads (#894).
     "tasks.listPaged",     // Since 1.25.0: limit/cursor and next_cursor on tasks.list.
     "tasks.unreadCounts",  // Since 1.29.0: unread_count on a watched task (tasks.list, tasks.get).
+    "tasks.waitingOnReviewApproval", // Since 3.53.0: conditional dependency edges and custody facts.
     "tasks.waitingOn", // Since 3.21.0: scoped graph, deferred assignment and bounded dependency reads (#562).
     "tasks.watching",
     "messages.context",

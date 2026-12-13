@@ -256,14 +256,23 @@ describe("a route the client is watching", () => {
 
   it("projects the pending row from a cache write after create answers", async () => {
     const { readCached, writeCached } = await import("../src/core/localCache.js");
+    // The refresh after create asks capture.get once. Hold that read open until
+    // the cache write below, so its older text cannot land after the write.
+    let answerRead;
+    const answer = bridge.call.getMockImplementation();
+    bridge.call.mockImplementation((method, ...args) => method === "capture.get"
+      ? new Promise((resolve) => { answerRead = resolve; })
+      : answer(method, ...args));
     press("c");
     type("#compose-text", "fix the login redirect");
     $("#compose-send").click();
     await vi.waitFor(async () => expect((await readCached({ deviceId: "dev-1", entityId: "capture-1", kind: "capture" }))?.value.text).toBe("fix the login redirect"));
     const address = { deviceId: "dev-1", entityId: "capture-1", kind: "capture" };
     expect((await readCached(address))?.value.text).toBe("fix the login redirect");
+    await called(bridge.call, () => answerRead !== undefined);
 
     await writeCached(address, captureRecord({ text: "the cache changed this capture" }));
+    answerRead(captureRecord());
     await vi.waitFor(() => expect(pendingCaptureRows()[0]?.title).toContain("the cache changed this capture"));
     expect(pendingCaptureRows()[0].title).toContain("the cache changed this capture");
   });

@@ -955,6 +955,13 @@ impl FrameIntake {
             }
             Err(arrived) => arrived,
         };
+        let Err(arrived) = self
+            .dispatcher
+            .handler()
+            .session_control(&sender, &frame, arrived)
+        else {
+            return Ok(());
+        };
         // Signaling goes the same way as an attachment: an offer or a
         // candidate is answered from the peers alone, off the app lock
         // (`app/rpc.rs`), so nothing it could wait for in the queue is a wait

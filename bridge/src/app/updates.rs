@@ -70,42 +70,6 @@ impl AppState {
             .values()
             .any(|run| run.agents.iter().any(|agent| agent.working_since.is_some()))
     }
-
-    pub(in crate::app) fn subscribe_update_status(&mut self, sender: &SessionSender) {
-        if !sender.events_are_live() {
-            return;
-        }
-        let Some(service) = self.update_service() else {
-            return;
-        };
-        if let Some((_, previous)) = self.update_subscriptions.remove(sender.session_id()) {
-            previous.abort();
-        }
-        let mut updates = service.subscribe();
-        let session_id = sender.session_id().to_string();
-        let context = sender.event_context();
-        let sender = context.clone();
-        let task = tokio::spawn(async move {
-            let first = updates.borrow_and_update().clone();
-            if !push_status(&sender, &first) {
-                return;
-            }
-            while updates.changed().await.is_ok() {
-                let next = updates.borrow_and_update().clone();
-                if !push_status(&sender, &next) {
-                    break;
-                }
-            }
-        });
-        self.update_subscriptions
-            .insert(session_id, (context, task));
-    }
-
-    pub(in crate::app) fn unsubscribe_update_status(&mut self, session_id: &str) {
-        if let Some((_, task)) = self.update_subscriptions.remove(session_id) {
-            task.abort();
-        }
-    }
 }
 
 pub(super) fn push_status(sender: &SessionSender, status: &UpdateStatus) -> bool {

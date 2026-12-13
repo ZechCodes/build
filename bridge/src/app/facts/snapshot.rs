@@ -293,6 +293,25 @@ impl FactsSource {
         }
     }
 
+    /// Whether the last committed facts list `source` where the client
+    /// opened it, with Git when `git` is asked for: the source subscription
+    /// check answered without the app mutex (#1549). `false` is not a
+    /// refusal — the facts may not have caught up with a source just added.
+    pub(in crate::app) fn lists_project_source(
+        &self,
+        source: &crate::changes::ProjectSourceScope,
+        git: bool,
+    ) -> bool {
+        self.view
+            .load()
+            .facts
+            .subjects
+            .get(source.entity_id())
+            .is_some_and(|subject| {
+                subject.terminal_source.as_ref() == Some(source) && (!git || subject.diff.is_some())
+            })
+    }
+
     pub(super) fn entity_ids(&self) -> Vec<String> {
         // This callback defines board membership, including departure notices.
         // A surviving terminal-only workspace alias must not keep its removed

@@ -1,5 +1,5 @@
 use super::*;
-use crate::tracker::{TaskEvent, TaskEventKind};
+use crate::tracker::{Assignee, TaskEvent, TaskEventKind};
 use rusqlite::Transaction;
 
 pub(in crate::store) fn cancel_task(tx: &Transaction, task_id: &str) -> Result<(), StoreError> {
@@ -75,11 +75,25 @@ pub(in crate::store) fn reconcile_task(
         let consumed_holder = has_admitted_holder(tx, current.as_ref())?;
         let blocked_notice =
             event.kind == TaskEventKind::Blocked && (consumed_holder || !task.trackers.is_empty());
-        if blocked_notice || unassigned_release || tracker_release {
+        let stopped_holder_release = event.kind == TaskEventKind::Unblocked
+            && current.is_none()
+            && holder_stopped_on_a_blocker(task);
+        if blocked_notice || unassigned_release || tracker_release || stopped_holder_release {
             notices::enqueue(tx, &task.project_path, event)?;
         }
     }
     Ok(())
+}
+
+/// An agent holder of a Ready task with no live assignment stopped on its
+/// waits: its earlier assignment was cancelled when it moved back to Ready.
+/// The release is the one turn that tells it to resume.
+pub(crate) fn holder_stopped_on_a_blocker(task: &Task) -> bool {
+    task.status == "ready"
+        && matches!(
+            task.assignee,
+            Some(Assignee::Agent { .. } | Assignee::ProjectAgent)
+        )
 }
 
 fn has_admitted_holder(

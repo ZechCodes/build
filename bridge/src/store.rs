@@ -65,6 +65,7 @@ mod conversations;
 mod delivery_intents;
 mod documents;
 mod project_archive;
+pub(crate) use delivery_intents::holder_stopped_on_a_blocker;
 pub use delivery_intents::{DeliveryIntent, DeliveryNotice};
 mod entities;
 pub(crate) use entities::RunNotice;
@@ -198,6 +199,14 @@ pub enum StoreError {
          link_task again"
     )]
     WaitingOnActiveTask,
+    /// The same refusal for a task created active with an unfinished wait:
+    /// it is created Ready instead (#1571).
+    #[error(
+        "conflict: unresolved waiting-on dependencies: a task cannot be created In progress or \
+         In review while it waits on unfinished work. Call create_task again with status \
+         \"ready\""
+    )]
+    WaitingOnActiveCreation,
     #[error("store io error: {0}")]
     Io(#[from] std::io::Error),
     /// A record file exists but cannot be parsed. Boot fails fast on this — a

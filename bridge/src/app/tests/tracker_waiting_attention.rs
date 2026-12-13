@@ -841,3 +841,73 @@ fn review1573_already_dispatched_holder_wakes() {
         messages.len()
     );
 }
+
+/// A holder that recorded a blocker and stopped is woken once, on the last of
+/// its prerequisites, and a prerequisite closed without Done is named.
+#[test]
+fn stopped_holder_is_woken_once_when_its_last_wait_clears() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    let second = id(&filed(&mut app, &project, "second prerequisite"));
+    let third = id(&filed(&mut app, &project, "abandoned prerequisite"));
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first, second, third]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":second,"status":"done"}),
+    );
+    pump(&mut app);
+    assert!(wakes(&mut app).is_empty(), "{:?}", wakes(&mut app));
+
+    call(&mut app, "tasks.close", json!({"task_id":third}));
+    pump(&mut app);
+    pump(&mut app);
+    let woken = wakes(&mut app);
+    assert_eq!(woken.len(), 1, "{woken:?}");
+    for text in [
+        "which you hold",
+        "move_task",
+        "closed without Done",
+        "abandoned prerequisite",
+    ] {
+        assert!(woken[0].contains(text), "{text}: {woken:?}");
+    }
+    let read = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(
+        read["task"]["status"], "ready",
+        "the wake-up assigns nothing"
+    );
+}

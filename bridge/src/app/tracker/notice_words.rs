@@ -8,7 +8,7 @@
 use crate::templates::{
     fill, MESSAGE_PREREQUISITES_CLOSED, MESSAGE_PREREQUISITES_REMOVED, MESSAGE_PREREQUISITE_CLOSED,
     MESSAGE_PREREQUISITE_REMOVED, MESSAGE_TASK_BLOCKED_AGAIN, MESSAGE_TASK_DISPATCH_FAILED,
-    MESSAGE_TASK_RELEASED_TO_COORDINATOR, MESSAGE_TASK_UNBLOCKED,
+    MESSAGE_TASK_RELEASED_TO_COORDINATOR, MESSAGE_TASK_RELEASED_TO_HOLDER, MESSAGE_TASK_UNBLOCKED,
 };
 use crate::tracker::{Task, TaskEvent, TaskEventKind};
 
@@ -42,6 +42,19 @@ pub(super) fn dependency_line(task: &Task, event: &TaskEvent, coordinator_releas
             )
         }
     }
+}
+
+/// The release line for the holder that stopped on its waits.
+pub(super) fn holder_release_line(task: &Task) -> String {
+    let number = task.number.to_string();
+    fill(
+        MESSAGE_TASK_RELEASED_TO_HOLDER,
+        &[
+            ("number", number.as_str()),
+            ("title", task.title.as_str()),
+            ("task_id", task.id.as_str()),
+        ],
+    )
 }
 
 /// A removed prerequisite as the release names it: `#7 — Title (task-id)`.

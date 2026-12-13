@@ -1,0 +1,1 @@
+Task #{number} — {title} ({task_id}), which you hold and stopped on its prerequisites, has none unresolved now. Pick it up again: read it with get_task, move it to In progress with move_task, and continue the work.

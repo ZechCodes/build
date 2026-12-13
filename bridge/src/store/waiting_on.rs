@@ -243,7 +243,11 @@ fn create_task_in_tx(
         &[],
         &task.created_by,
         &task.created_at,
-    )?;
+    )
+    .map_err(|error| match error {
+        StoreError::WaitingOnActiveTask => StoreError::WaitingOnActiveCreation,
+        error => error,
+    })?;
     require_task(tx, &task.project_path, &task.id)
 }
 

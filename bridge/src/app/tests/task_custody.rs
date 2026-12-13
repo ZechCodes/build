@@ -1044,3 +1044,80 @@ fn review1573_rearm_for_new_wait() {
     assert_eq!(messages.len(), 2, "{messages:?}");
     assert!(messages[1].contains("New downstream"), "{messages:?}");
 }
+
+fn deferred_new_workspace(app: &AppState, task: &Task) {
+    app.store
+        .as_ref()
+        .unwrap()
+        .accept_delivery_intent(
+            task,
+            &[],
+            crate::store::DeliveryIntent {
+                id: String::new(),
+                task_id: task.id.clone(),
+                project_path: task.project_path.clone(),
+                generation: 0,
+                actor: Actor::User,
+                sender: None,
+                note: None,
+                target: serde_json::json!({"kind":"new_workspace"}),
+                operation_id: String::new(),
+                state: String::new(),
+                reservation: serde_json::Value::Null,
+                admitted: None,
+                error: None,
+            },
+        )
+        .unwrap();
+}
+
+/// #1571: a deferred `new_workspace` assignment has no assignee until it is
+/// dispatched. A waiter with one is held; a prerequisite with one is taken.
+#[test]
+fn a_pending_held_assignment_counts_as_held_on_both_sides_of_a_wait() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    let mut draft = Task::drafted(&key, "Blocked work", Actor::User, AT);
+    draft.status = "ready".into();
+    let blocked = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    deferred_new_workspace(&app, &blocked);
+    let blocked = store.load_tracker_task(&blocked.id).unwrap().unwrap();
+    assert_eq!(blocked.assignee, None, "deferred until dispatch");
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(
+        messages.len(),
+        1,
+        "a pending held waiter is held: {messages:?}"
+    );
+    assert!(
+        messages[0].contains("#1 Parked prerequisite"),
+        "{messages:?}"
+    );
+
+    let prerequisite = store.load_tracker_task(&prerequisite.id).unwrap().unwrap();
+    deferred_new_workspace(&app, &prerequisite);
+    assert!(store
+        .custody_page(&key, "")
+        .unwrap()
+        .iter()
+        .all(|f| f.task.id != prerequisite.id));
+    app.scan_task_custody_at(now + 120 * MINUTE);
+    assert_eq!(
+        notices(&app, &owner, &coordinator).len(),
+        1,
+        "a prerequisite being assigned is not parked"
+    );
+}

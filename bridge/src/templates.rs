@@ -117,6 +117,10 @@ pub(crate) const MESSAGE_NEW_THREAD_MESSAGES: &str = template!("messages/new_thr
 pub(crate) const MESSAGE_TASK_RELEASED_TO_COORDINATOR: &str =
     template!("messages/task_released_to_coordinator.md");
 
+/// The holder that stopped on its waits, told to resume: its one wake-up.
+pub(crate) const MESSAGE_TASK_RELEASED_TO_HOLDER: &str =
+    template!("messages/task_released_to_holder.md");
+
 /// A task's prerequisites resolved, said as information.
 pub(crate) const MESSAGE_TASK_UNBLOCKED: &str = template!("messages/task_unblocked.md");
 

@@ -1621,17 +1621,28 @@ after 15, 30 and then 60 minutes while the same situation continues. Notices
 carry Build authorship and live in the recipient's conversation.
 
 A prerequisite parked in Backlog (Later included) or Ready with no assignee
-gets the same notice as soon as held work (assigned, In progress or In review)
-waits on it, so a filed blocker cannot park silently; the action asks for an
-assignee or for the wait to be removed. The idle notice for an agent-held task
-quotes the holder's latest comment on the task, capped at 600 characters, as
+gets the same notice as soon as held work (assigned, In progress or In review,
+or with a deferred held assignment such as `new_workspace` still pending)
+waits on it through an unresolved edge, so a filed blocker cannot park
+silently; the action asks for an assignee or for the wait to be removed. A
+pending held assignment on the prerequisite counts as assigned. The edge test
+is the same unresolved predicate dependency reads use, so a `review_approved`
+wait stops counting once its review is approved. Parked candidates are paged
+from the reverse dependency index on their own cursor, after the active pass,
+so Backlog tasks nothing waits on cost nothing. The card records the first
+qualifying wait (dependent and edge row); the episode includes it, so a wait
+that starts after the prerequisite had no waiters gets a fresh first notice,
+and the locked recheck reads that one edge by key. The idle notice quotes the
+latest comment on the task by the assignee it names (the pinned coordinator
+for a project-agent assignee), capped at 600 characters, as
 its stated reason: the task is where the blocker rule puts that reason, and a
 `Blocked` thread report is private to the holder's conversation and need not
 be its last word on the task. Agent templates, and the cold prompt of a direct delivery
 such as a task assignment, tell an agent to record each blocker on its
 task first: a `waiting_on` link for other work (after moving its own task to
 Ready; the store refuses the link on an active task and its refusal names that
-move), a `mention_user` ask for the user's decision, or a comment before
+move, and creating an active task with an unfinished wait is refused with a
+retry as Ready; both keep the `conflict:` prefix), a `mention_user` ask for the user's decision, or a comment before
 `Blocked` for a problem only the coordinator can fix (a coordinator that
 cannot fix it asks the user on the task).
 
@@ -4674,6 +4685,17 @@ waking its holder. Comments still arrive; Complete reminders and automatic
 moves exclude blocked or undelivered assignments. A blocked user assignment
 is not an assignment-only ask; explicit questions and existing watch/read/
 dismissal marks remain effective, and unblock makes the assignment actionable.
+An agent holder that records a blocker moves its task back to Ready, which
+cancels its delivered assignment, and then stops. When the task's last
+unresolved prerequisite becomes Done or closed, the `unblocked` release
+(`bridge/src/app/tracker/delivery_notices.rs`) is its one wake-up: an agent
+assignee, or the pinned coordinator for a project-agent assignee, of a Ready
+task with no live assignment gets a notice telling it to move the task back
+to In progress and continue. A prerequisite closed without Done is named in
+it, as in an assignment brief. Releases are per blocked-to-unblocked
+transition, so prerequisites clearing in turn wake it once, on the last. A
+holder whose assignment is still waiting is woken by the dispatch instead,
+and other trackers' releases stay informational.
 
 **Placement.** Where a task sits is its parent and its `later` flag
 (`bridge/src/tracker/placement.rs`; writes in

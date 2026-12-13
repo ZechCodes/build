@@ -1,4 +1,4 @@
-use super::{facts, CustodyDelivery, CustodyReceipt};
+use super::{facts, page_ids, CustodyDelivery, CustodyPass, CustodyReceipt};
 use crate::store::Store;
 use crate::tracker::{Actor, Task};
 use rusqlite::trace::{TraceEvent, TraceEventCodes};
@@ -42,7 +42,7 @@ fn custody_receipt_revalidation_does_not_scan_reverse_edges_or_later_children() 
         .create_tracker_task_waiting_on(draft, &[], &[])
         .unwrap();
     let mut conn = store.writer_for_test();
-    let snapshot = facts(&conn, &task.project_path, &task.id, false)
+    let snapshot = facts(&conn, &task.project_path, &task.id, None)
         .unwrap()
         .unwrap();
     let delivery = CustodyDelivery {
@@ -125,7 +125,7 @@ fn custody_linked_review_wait_tracks_status_and_reviewer() {
             rusqlite::params![child.id, status, assignee],
         )
         .unwrap();
-        let parent = facts(&conn, &parent.project_path, &parent.id, false)
+        let parent = facts(&conn, &parent.project_path, &parent.id, None)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -133,4 +133,91 @@ fn custody_linked_review_wait_tracks_status_and_reviewer() {
             "{status} / {assignee}"
         );
     }
+}
+
+fn traced_steps(conn: &mut Connection, read: impl FnOnce(&Connection)) -> u64 {
+    STEPS.set(0);
+    conn.trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(count_reads));
+    read(conn);
+    conn.trace_v2(TraceEventCodes::empty(), None);
+    STEPS.get()
+}
+
+fn insert_backlog(conn: &Connection, prefix: &str, from: i64, to: i64, record: &str) {
+    conn.execute(
+        &format!(
+            "WITH RECURSIVE numbers(n) AS (VALUES({from}) UNION ALL SELECT n+1 FROM numbers WHERE n<{to})
+             INSERT INTO tracker_tasks(id,project_key,number,state,status,created_at,updated_at,record)
+             SELECT '{prefix}-'||printf('%06d',n),'project',n,'open','backlog','at','at',?1 FROM numbers"
+        ),
+        [record],
+    )
+    .unwrap();
+}
+
+/// #1571: the parked page is found from the waits, and the locked recheck
+/// reads the observed wait by key. Neither grows with unrelated Backlog
+/// tasks or with the unheld dependents ahead of the held one.
+#[test]
+fn custody_parked_page_and_recheck_do_not_scan_unrelated_backlog_or_unheld_waits() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let prerequisite = store
+        .create_tracker_task_waiting_on(
+            Task::drafted("project", "Parked", Actor::User, "2026-12-13T14:00:00Z"),
+            &[],
+            &[],
+        )
+        .unwrap();
+    let mut held = Task::drafted("project", "Held", Actor::User, "2026-12-13T14:00:00Z");
+    held.status = "in_progress".into();
+    let held = store
+        .create_tracker_task_waiting_on(held, &[], &[])
+        .unwrap();
+    let mut conn = store.writer_for_test();
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+         VALUES(?1,?2,0,1000000)",
+        [&held.id, &prerequisite.id],
+    )
+    .unwrap();
+    let page = |conn: &Connection| {
+        let ids = page_ids(conn, "project", CustodyPass::Parked, "").unwrap();
+        assert_eq!(ids, vec![prerequisite.id.clone()]);
+    };
+    let observed = facts(&conn, "project", &prerequisite.id, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        observed.task.held_wait.as_ref().map(|w| w.waiter.as_str()),
+        Some(held.id.as_str())
+    );
+    let delivery = CustodyDelivery {
+        facts: &observed,
+        receipt: CustodyReceipt {
+            episode: "test".into(),
+            sent_ms: 1,
+            count: 1,
+        },
+    };
+    let small_page = traced_steps(&mut conn, page);
+    let small_recheck = receipt_read_steps(&mut conn, &delivery);
+
+    // Unrelated parked Backlog, sorted before and after the prerequisite.
+    insert_backlog(&conn, "0", 10, 5_010, "{}");
+    insert_backlog(&conn, "z", 5_011, 10_010, "{}");
+    let big_page = traced_steps(&mut conn, page);
+    // Unheld dependents ahead of the held one on the reverse index.
+    insert_backlog(&conn, "waiter", 10_011, 20_010, "{}");
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+         SELECT id,?1,0,number FROM tracker_tasks WHERE id LIKE 'waiter-%'",
+        [&prerequisite.id],
+    )
+    .unwrap();
+    let big_recheck = receipt_read_steps(&mut conn, &delivery);
+    assert!(
+        big_page < small_page + 2_000 && big_recheck < small_recheck + 1_000,
+        "parked page steps {small_page} -> {big_page}; recheck steps {small_recheck} -> {big_recheck}"
+    );
 }

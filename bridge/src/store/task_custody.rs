@@ -18,9 +18,6 @@ CREATE TABLE IF NOT EXISTS task_custody_receipts (
 );
 CREATE INDEX IF NOT EXISTS task_custody_active ON tracker_tasks(project_key,id)
 WHERE state='open' AND status IN ('in_progress','in_review');
-CREATE INDEX IF NOT EXISTS task_custody_parked ON tracker_tasks(project_key,id)
-WHERE state='open' AND status IN ('backlog','ready')
-AND CASE WHEN json_valid(record) THEN json_extract(record,'$.assignee') END IS NULL;
 CREATE INDEX IF NOT EXISTS task_custody_transitions ON tracker_events(task_id,at DESC,id DESC)
 WHERE CASE WHEN json_valid(record) THEN json_extract(record,'$.kind') IN
     ('moved','assigned','unassigned','dispatched','closed','reopened','placed','unblocked') END;
@@ -38,17 +35,31 @@ macro_rules! linked_review_wait {
     };
 }
 
-// An open dependent that somebody holds waits on prerequisite `t`. Shared by
-// the page read and the locked recheck so both see the same fact.
-macro_rules! held_dependent {
-    () => {
-        r#"EXISTS(SELECT 1 FROM tracker_task_dependencies d INDEXED BY tracker_dependencies_reverse
-           JOIN tracker_tasks w ON w.id=d.task_id
-           WHERE d.waiting_on_task_id=t.id AND w.state='open' AND w.status<>'done'
-           AND (w.status IN ('in_progress','in_review')
-                OR CASE WHEN json_valid(w.record) THEN json_extract(w.record,'$.assignee') END
-                   IS NOT NULL))"#
-    };
+// A held dependent `w` (In progress or In review, assigned, or with a held
+// assignment still being delivered) whose edge `d` to prerequisite `t` is
+// still unresolved. Shared by the parked page and the card's edge reads.
+fn held_wait_sql() -> &'static str {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "w.state='open' AND w.status<>'done'
+             AND (w.status IN ('in_progress','in_review')
+                  OR CASE WHEN json_valid(w.record) THEN json_extract(w.record,'$.assignee') END
+                     IS NOT NULL
+                  OR {})
+             AND {}",
+            pending_held("w"),
+            super::waiting_on::unresolved_sql("d", "t")
+        )
+    })
+}
+
+// A held assignment not yet delivered (#1571): a deferred `new_workspace`
+// assignment has no assignee until dispatch, but somebody is taking it.
+fn pending_held(task: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM tracker_task_query_sources q WHERE q.task_id={task}.id AND q.pending_held=1)"
+    )
 }
 
 pub(super) const SUMMARY_SCHEMA: &str = concat!(
@@ -79,13 +90,20 @@ pub(crate) struct CustodyTask {
     pub required_children: bool,
     pub waiting_on_review: bool,
     pub blocked: bool,
-    /// Backlog or Ready, and a held task (assigned, or In progress or In
-    /// review) waits on it. Unheld, nothing would ever move it (#1571).
-    pub holds_up_work: bool,
-    /// The assigned agent's latest comment on this task: its own account of
-    /// where the work stands, carried into the idle notice (#1571).
-    pub holder_note: Option<String>,
+    /// A held assignment not yet delivered: somebody is taking the task.
+    pub pending_held: bool,
+    /// Backlog or Ready, and this held dependent's unresolved wait is one
+    /// that nothing would ever move while the task stays unheld (#1571).
+    pub held_wait: Option<HeldWait>,
     pub review: Option<CustodyReview>,
+}
+
+/// One qualifying wait on a parked prerequisite: the dependent and the edge's
+/// row. A wait added again after the prerequisite had no waiters is a new row.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct HeldWait {
+    pub waiter: String,
+    pub edge: i64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -121,26 +139,64 @@ pub(crate) struct CustodyDelivery<'a> {
     pub receipt: CustodyReceipt,
 }
 
-// Active work, plus parked prerequisites that held work waits on.
-const PAGE_IDS: &str = concat!(
-    "SELECT id FROM tracker_tasks INDEXED BY task_custody_active WHERE project_key=?1 AND id>?2
-     AND state='open' AND status IN ('in_progress','in_review')
-     UNION ALL
-     SELECT t.id FROM tracker_tasks t INDEXED BY task_custody_parked WHERE t.project_key=?1
-     AND t.id>?2 AND t.state='open' AND t.status IN ('backlog','ready')
-     AND CASE WHEN json_valid(t.record) THEN json_extract(t.record,'$.assignee') END IS NULL AND ",
-    held_dependent!(),
-    " ORDER BY id LIMIT ?3"
-);
+const ACTIVE_PAGE: &str = "SELECT id FROM tracker_tasks INDEXED BY task_custody_active
+     WHERE project_key=?1 AND id>?2 AND state='open' AND status IN ('in_progress','in_review')
+     ORDER BY id LIMIT ?3";
+
+// Parked prerequisites that held work waits on, found from the waits
+// themselves: Backlog tasks that nothing waits on cost nothing.
+fn parked_page_sql() -> &'static str {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "SELECT DISTINCT d.waiting_on_task_id FROM tracker_task_dependencies d
+               INDEXED BY tracker_dependencies_reverse
+             CROSS JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
+             CROSS JOIN tracker_tasks w ON w.id=d.task_id
+             WHERE d.waiting_on_task_id>?2 AND t.project_key=?1 AND t.state='open'
+             AND t.status IN ('backlog','ready')
+             AND CASE WHEN json_valid(t.record) THEN json_extract(t.record,'$.assignee') END IS NULL
+             AND NOT {} AND {}
+             ORDER BY d.waiting_on_task_id LIMIT ?3",
+            pending_held("t"),
+            held_wait_sql()
+        )
+    })
+}
+
+/// Which custody candidates a page reads. Each keeps its own cursor, so
+/// neither kind re-reads the other's rows on every page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CustodyPass {
+    Active,
+    Parked,
+}
 
 impl Store {
     pub(crate) fn custody_wakeup(&self) -> std::sync::Arc<tokio::sync::Notify> {
         self.writer.custody_wakeup.clone()
     }
 
+    /// Active work and parked prerequisites after `after`, one page of each
+    /// merged by id. The service sweeps each pass with its own cursor.
+    #[cfg(test)]
     pub(crate) fn custody_page(
         &self,
         project: &str,
+        after: &str,
+    ) -> Result<Vec<CustodyFacts>, StoreError> {
+        let mut page = self.custody_pass_page(project, CustodyPass::Active, after)?;
+        page.extend(self.custody_pass_page(project, CustodyPass::Parked, after)?);
+        page.sort_by(|a, b| a.task.id.cmp(&b.task.id));
+        page.dedup_by(|a, b| a.task.id == b.task.id);
+        page.truncate(PAGE);
+        Ok(page)
+    }
+
+    pub(crate) fn custody_pass_page(
+        &self,
+        project: &str,
+        pass: CustodyPass,
         after: &str,
     ) -> Result<Vec<CustodyFacts>, StoreError> {
         let mut reader = self
@@ -149,27 +205,55 @@ impl Store {
             .ok_or(StoreError::TaskStallReadBusy)?;
         reader.read(|tx| {
             let conn = tx.connection();
-            let mut page = conn.prepare_cached(PAGE_IDS)?;
-            let ids = page
-                .query_map(params![project, after, PAGE as i64], |row| {
-                    row.get::<_, String>(0)
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            ids.into_iter()
+            page_ids(conn, project, pass, after)?
+                .into_iter()
                 .map(|id| {
-                    facts(conn, project, &id, true)?
+                    facts(conn, project, &id, None)?
                         .ok_or_else(|| rusqlite::Error::QueryReturnedNoRows.into())
                 })
                 .collect()
         })?
     }
+
+    /// The agent's latest comment on the task: a holder's own account of
+    /// where the work stands, read for the agent the notice names (#1571).
+    pub(crate) fn custody_holder_note(
+        &self,
+        task_id: &str,
+        agent_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        latest_comment_by(&self.connection(), task_id, agent_id)
+    }
+}
+
+fn page_ids(
+    conn: &Connection,
+    project: &str,
+    pass: CustodyPass,
+    after: &str,
+) -> Result<Vec<String>, StoreError> {
+    let sql = match pass {
+        CustodyPass::Active => ACTIVE_PAGE,
+        CustodyPass::Parked => parked_page_sql(),
+    };
+    Ok(conn
+        .prepare_cached(sql)?
+        .query_map(params![project, after, PAGE as i64], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 impl CustodyDelivery<'_> {
     /// The conversation and receipt share a transaction. If a writer changed
     /// the assignment, approval or waits during observation, neither lands.
     pub(super) fn persist(&self, tx: &Transaction<'_>) -> Result<(), StoreError> {
-        let current = facts(tx, &self.facts.project, &self.facts.task.id, false)?;
+        let current = facts(
+            tx,
+            &self.facts.project,
+            &self.facts.task.id,
+            Some(&self.facts.task),
+        )?;
         if !current.as_ref().is_some_and(|current| {
             current.task == self.facts.task
                 && current.parent == self.facts.parent
@@ -191,20 +275,23 @@ impl CustodyDelivery<'_> {
     }
 }
 
+/// `observed` is the card a delivery was decided on: the locked recheck
+/// revalidates its qualifying wait by key and skips the dependents list.
 fn facts(
     conn: &Connection,
     project: &str,
     id: &str,
-    include_dependents: bool,
+    observed: Option<&CustodyTask>,
 ) -> Result<Option<CustodyFacts>, StoreError> {
     let read = ReadTransaction::new(conn);
-    let Some(task) = card(&read, project, id)? else {
+    let observed_wait = observed.and_then(|task| task.held_wait.as_ref());
+    let Some(task) = card(&read, project, id, observed_wait)? else {
         return Ok(None);
     };
     let parent = if task.review.is_some() {
         task.parent_id
             .as_deref()
-            .map(|id| card(&read, project, id))
+            .map(|id| card(&read, project, id, None))
             .transpose()?
             .flatten()
     } else {
@@ -220,7 +307,7 @@ fn facts(
             })
         })
         .optional()?;
-    let (dependents, more_dependents) = if include_dependents {
+    let (dependents, more_dependents) = if observed.is_none() {
         pending_dependents(&read, project, id, parent.as_ref())?
     } else {
         (Vec::new(), false)
@@ -260,7 +347,8 @@ SELECT t.id,t.number,substr(json_extract(t.record,'$.title'),1,512),t.status,
            AND "#,
     linked_review_wait!(),
     r#"),
-       t.state,v.comment_id,task_summary_message_millis(v.created_at)
+       t.state,v.comment_id,task_summary_message_millis(v.created_at),
+       COALESCE((SELECT pending_held FROM tracker_task_query_sources WHERE task_id=t.id),0)
 FROM tracker_tasks t LEFT JOIN tracker_delivery_intents i ON i.task_id=t.id AND i.state<>'cancelled'
 LEFT JOIN reviews r ON r.task_id=t.id AND json_extract(r.record,'$.mode')='pull_request'
 LEFT JOIN review_verdict_deliveries v ON v.comment_id=(SELECT comment_id FROM review_verdict_deliveries
@@ -282,6 +370,7 @@ fn card(
     read: &ReadTransaction<'_>,
     project: &str,
     id: &str,
+    observed_wait: Option<&HeldWait>,
 ) -> Result<Option<CustodyTask>, StoreError> {
     let conn = read.connection();
     let mut statement = conn.prepare_cached(CARD)?;
@@ -300,12 +389,10 @@ fn card(
         .map(|status| review(row, status))
         .transpose()?;
     let blocked = state == "open" && status != "done" && waiting_for(conn, id, None)?;
-    let holds_up_work = state == "open"
-        && matches!(status.as_str(), "backlog" | "ready")
-        && holds_up_work(conn, id)?;
-    let holder_note = match &assignee {
-        Some(Assignee::Agent { agent_id }) => latest_comment_by(conn, id, agent_id)?,
-        _ => None,
+    let held_wait = if state == "open" && matches!(status.as_str(), "backlog" | "ready") {
+        held_wait(conn, id, observed_wait)?
+    } else {
+        None
     };
     Ok(Some(CustodyTask {
         id: row.get(0)?,
@@ -326,8 +413,8 @@ fn card(
         required_children: row.get(20)?,
         waiting_on_review: row.get(21)?,
         blocked,
-        holds_up_work,
-        holder_note,
+        pending_held: row.get(25)?,
+        held_wait,
         review,
     }))
 }
@@ -394,14 +481,56 @@ fn downstream(
     Ok((waiting, more))
 }
 
-fn holds_up_work(conn: &Connection, id: &str) -> Result<bool, StoreError> {
-    Ok(conn
-        .prepare_cached(concat!(
-            "SELECT EXISTS(SELECT 1 FROM tracker_tasks t WHERE t.id=?1 AND ",
-            held_dependent!(),
-            ")"
-        ))?
-        .query_row([id], |row| row.get(0))?)
+/// The first held dependent still waiting on `id`, or, when rechecking a
+/// delivery, whether the observed wait still qualifies, read by its key.
+fn held_wait(
+    conn: &Connection,
+    id: &str,
+    observed: Option<&HeldWait>,
+) -> Result<Option<HeldWait>, StoreError> {
+    let row = |row: &Row<'_>| {
+        Ok(HeldWait {
+            waiter: row.get(0)?,
+            edge: row.get(1)?,
+        })
+    };
+    Ok(match observed {
+        Some(wait) => conn
+            .prepare_cached(held_wait_by_key_sql())?
+            .query_row(params![id, wait.waiter, wait.edge], row),
+        None => conn
+            .prepare_cached(first_held_wait_sql())?
+            .query_row([id], row),
+    }
+    .optional()?)
+}
+
+fn first_held_wait_sql() -> &'static str {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "SELECT d.task_id,d.rowid FROM tracker_task_dependencies d
+               INDEXED BY tracker_dependencies_reverse
+             JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
+             JOIN tracker_tasks w ON w.id=d.task_id
+             WHERE d.waiting_on_task_id=?1 AND {}
+             ORDER BY d.task_number,d.task_id LIMIT 1",
+            held_wait_sql()
+        )
+    })
+}
+
+fn held_wait_by_key_sql() -> &'static str {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "SELECT d.task_id,d.rowid FROM tracker_task_dependencies d
+             JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
+             JOIN tracker_tasks w ON w.id=d.task_id
+             WHERE d.task_id=?2 AND d.waiting_on_task_id=?1 AND d.rowid=?3 AND {}",
+            held_wait_sql()
+        )
+    })
 }
 
 const HOLDER_NOTE_LIMIT: i64 = 600;

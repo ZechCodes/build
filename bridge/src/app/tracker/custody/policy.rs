@@ -13,6 +13,8 @@ pub(super) struct Watch<'a> {
     pub assignee: String,
     pub reason: &'static str,
     pub action: &'static str,
+    /// The named assignee's latest comment on the work: why it stopped.
+    pub note: Option<String>,
     episode: String,
 }
 
@@ -93,6 +95,7 @@ impl AppState {
                 .map_or_else(|| "unassigned".into(), |id| format!("@agent:{id}")),
             reason: "approved, yours to merge",
             action: "Check the current review and move the merge forward.",
+            note: None,
             episode: json!([
                 "merge",
                 snapshot,
@@ -135,12 +138,19 @@ impl AppState {
             .and_then(|review| review.author.as_deref())
             .or(assignee.as_deref());
         let (since, reason) = self.custody_idle_since(project, task, holder, now)?;
+        let note = assignee.as_deref().and_then(|agent| {
+            self.tracker_store()
+                .ok()?
+                .custody_holder_note(&work.id, agent)
+                .ok()?
+        });
         Some(Watch {
             work,
             merge: false,
             since,
             reason,
             action: ARRANGE,
+            note,
             assignee: assignee.map_or_else(|| "unassigned".into(), |id| format!("@agent:{id}")),
             episode: json!([
                 task.status,
@@ -249,9 +259,12 @@ fn parked_prerequisite_watch(task: &CustodyTask) -> Option<Watch<'_>> {
         task.assignment_state.as_deref(),
         Some("queued" | "provisioning")
     );
-    if !task.holds_up_work || task.assignee.is_some() || handed {
+    if task.assignee.is_some() || task.pending_held || handed {
         return None;
     }
+    // A wait that starts after the prerequisite had no waiters is a new
+    // episode: it gets its own first notice rather than the old backoff.
+    let wait = task.held_wait.as_ref()?;
     Some(Watch {
         work: task,
         merge: false,
@@ -263,9 +276,11 @@ fn parked_prerequisite_watch(task: &CustodyTask) -> Option<Watch<'_>> {
             "parked",
             task.status,
             task.transition,
-            task.assignment_generation
+            task.assignment_generation,
+            wait
         ])
         .to_string(),
+        note: None,
     })
 }
 

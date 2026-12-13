@@ -791,3 +791,42 @@ fn waiting_on_rpc_mcp_contract_active_task_refusal_names_the_move_to_ready() {
         blocker["id"]
     );
 }
+
+#[test]
+fn waiting_on_rpc_mcp_contract_active_creation_refusal_names_creation_as_ready() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut app, project) = tracked(tmp.path());
+    let who = coding_agent(&mut app, &project, "creating-builder");
+    let blocker = filed(&mut app, &project, "missing piece");
+    let error = call(
+        &mut app,
+        &who,
+        tool(
+            "create_task",
+            json!({"title":"blocked work","status":"in_progress",
+                   "waiting_on":[blocker["id"]]}),
+        ),
+    )
+    .unwrap_err();
+    for words in [
+        "conflict: unresolved waiting-on dependencies",
+        "create_task",
+        "\"ready\"",
+    ] {
+        assert!(error.contains(words), "{words}: {error}");
+    }
+    assert!(!error.contains("link_task"), "{error}");
+    let refused = app.handle(req(
+        "tasks.create",
+        json!({"project_id":project,"title":"blocked work","status":"in_review",
+               "waiting_on":[blocker["id"]]}),
+    ));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("conflict: unresolved waiting-on dependencies"),
+        "{refused}"
+    );
+}

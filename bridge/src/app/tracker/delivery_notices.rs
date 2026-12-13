@@ -99,13 +99,8 @@ impl AppState {
                 continue;
             };
             let address = self.resolve_conversation_address(&entity, Some(&agent))?;
-            let body = self.task_delivery_notice_body(
-                task,
-                &event,
-                event.kind == TaskEventKind::Unblocked
-                    && self.unassigned_task_needs_coordinator(task)?
-                    && self.is_project_coordinator(&entity, &agent),
-            )?;
+            let audience = self.release_audience(project, task, &event, &entity, &agent)?;
+            let body = self.task_delivery_notice_body(task, &event, audience)?;
             messages.push(json!({
                 "params":{"entity_id":entity,"agent_id":agent,"conversation_id":address.conversation_id,
                     "thread_id":self.conversation_at(&address)?.id,"body":body,
@@ -156,16 +151,58 @@ impl AppState {
     }
 
     fn unassigned_task_needs_coordinator(&self, task: &Task) -> Result<bool, String> {
-        Ok(task.assignee.is_none()
-            && self
-                .tracker_store()?
-                .current_delivery_intent(&task.id)
-                .stored()?
-                .is_none())
+        Ok(task.assignee.is_none() && self.has_no_live_assignment(task)?)
     }
 
-    /// The final release is informational to other trackers. The holder's
-    /// assignment brief is the work; a release never grants another turn.
+    fn release_audience(
+        &self,
+        project: &str,
+        task: &Task,
+        event: &TaskEvent,
+        entity: &str,
+        agent: &str,
+    ) -> Result<ReleaseAudience, String> {
+        if event.kind != TaskEventKind::Unblocked {
+            return Ok(ReleaseAudience::Tracker);
+        }
+        if self.stopped_holder(project, task)?.as_deref() == Some(agent) {
+            return Ok(ReleaseAudience::Holder);
+        }
+        if self.unassigned_task_needs_coordinator(task)?
+            && self.is_project_coordinator(entity, agent)
+        {
+            return Ok(ReleaseAudience::Coordinator);
+        }
+        Ok(ReleaseAudience::Tracker)
+    }
+
+    /// The agent holder of a Ready task with no live assignment: it moved the
+    /// task back to Ready to wait, which cancelled its assignment. The
+    /// release that clears its last wait is its one wake-up.
+    fn stopped_holder(&self, project: &str, task: &Task) -> Result<Option<String>, String> {
+        if !crate::store::holder_stopped_on_a_blocker(task) || !self.has_no_live_assignment(task)? {
+            return Ok(None);
+        }
+        Ok(match &task.assignee {
+            Some(Assignee::Agent { agent_id }) => Some(agent_id.clone()),
+            Some(Assignee::ProjectAgent) => self
+                .project_conversation_run(project)
+                .and_then(|entity| self.project_pin(&entity).map(str::to_string)),
+            _ => None,
+        })
+    }
+
+    fn has_no_live_assignment(&self, task: &Task) -> Result<bool, String> {
+        Ok(self
+            .tracker_store()?
+            .current_delivery_intent(&task.id)
+            .stored()?
+            .is_none())
+    }
+
+    /// The release is informational to other trackers. A holder with a live
+    /// assignment gets its brief from dispatch, so a release never grants it
+    /// another turn; a holder that stopped on its waits is woken once here.
     fn unblocked_notice_recipients(
         &mut self,
         project: &str,
@@ -190,6 +227,9 @@ impl AppState {
             .filter(|agent| Some(agent.as_str()) != holder.as_deref())
             .cloned()
             .collect::<Vec<_>>();
+        if let Some(stopped) = self.stopped_holder(project, task)? {
+            recipients.push(stopped);
+        }
         if self.unassigned_task_needs_coordinator(task)? {
             let owner = self.project_ensure_conversation(&json!({"project_id":project}))?;
             let entity = owner["run_id"].as_str().ok_or("coordinator has no owner")?;
@@ -269,9 +309,14 @@ impl AppState {
         &self,
         task: &Task,
         event: &TaskEvent,
-        coordinator_release: bool,
+        audience: ReleaseAudience,
     ) -> Result<String, String> {
-        let mut body = notice_words::dependency_line(task, event, coordinator_release);
+        let mut body = match audience {
+            ReleaseAudience::Holder => notice_words::holder_release_line(task),
+            _ => {
+                notice_words::dependency_line(task, event, audience == ReleaseAudience::Coordinator)
+            }
+        };
         if event.kind == TaskEventKind::Unblocked {
             let removed = self.removed_prerequisite_context(event)?;
             if !removed.is_empty() {
@@ -286,4 +331,12 @@ impl AppState {
         }
         Ok(body)
     }
+}
+
+/// Who a dependency notice speaks to, which picks its opening line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReleaseAudience {
+    Tracker,
+    Coordinator,
+    Holder,
 }

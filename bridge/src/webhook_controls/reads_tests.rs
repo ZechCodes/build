@@ -9,7 +9,7 @@ use std::collections::HashMap;
 pub(super) fn controls(dir: &std::path::Path) -> HookControls<FakeHosted> {
     let identity = crate::identity::generate("reads test");
     HookControls::new(HookControlsConfig {
-        store: crate::store::Store::new(&dir.join("build.db")).unwrap(),
+        store: crate::store::Store::new(dir.join("build.db")).unwrap(),
         api: FakeHosted::new(4),
         keys: crate::webhook_crypto::RecipientKeyStore::new(dir.join("keys.json"), "dev-1"),
         scripts: crate::webhook_handler::ScriptStore::open(&dir.join("handlers")).unwrap(),

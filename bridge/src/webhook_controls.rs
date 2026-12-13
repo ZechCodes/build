@@ -162,11 +162,6 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         }
     }
 
-    /// Every committed hook change, for `webhooks.changed`.
-    pub fn changes(&self) -> &WebhookChangeFeed {
-        &self.changes
-    }
-
     fn publish_change(&self, record: &WebhookHookRecord) {
         let hook_ids = record.hook_id.iter().cloned().collect();
         self.changes
@@ -232,8 +227,7 @@ impl<A: WebhookDeviceApi> HookControls<A> {
                 return Err(failure.into());
             }
         };
-        let hook_id = registration.hook_id.clone();
-        drop(registration);
+        let hook_id = registration.hook_id;
         self.store
             .webhook_hook_activate(&reservation.registration_key, &hook_id, now_ms)?;
         self.publish_change(&self.recorded(&hook_id)?);

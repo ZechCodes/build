@@ -26,7 +26,7 @@ impl Fixture {
         open: impl FnOnce(&std::path::Path) -> crate::webhook_handler::ScriptStore,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let store = crate::store::Store::new(&dir.path().join("build.db")).unwrap();
+        let store = crate::store::Store::new(dir.path().join("build.db")).unwrap();
         let identity = crate::identity::generate("controls test");
         let controls = HookControls::new(HookControlsConfig {
             store,
@@ -152,6 +152,10 @@ async fn a_lost_registration_reply_recovers_the_same_hook() {
         .await
         .unwrap();
     assert_eq!(again.hook_id, "hk_1");
+    assert!(
+        again.created,
+        "the agent's first success reports the hook new"
+    );
     fx.hosted().with(|s| {
         assert_eq!(s.hooks.len(), 1, "never a second hook");
         assert_eq!(s.register_calls, 2);
@@ -336,7 +340,7 @@ async fn removing_an_entity_marks_its_hooks_and_announces_them() {
     let request = fx.request("agent-1", "CI", &script);
     let entity_id = request.target.entity_id.clone();
     fx.controls.register(request, 1_000).await.unwrap();
-    let mut changes = fx.controls.changes().subscribe();
+    let mut changes = WebhookSettings::changes(&*fx.controls);
 
     let changed = fx.controls.entity_removed(&entity_id).unwrap();
 
@@ -467,7 +471,7 @@ async fn a_rotation_reports_the_registry_revision_it_left() {
 #[tokio::test]
 async fn every_registry_change_is_published_once_for_its_project() {
     let fx = Fixture::new();
-    let mut changes = fx.controls.changes().subscribe();
+    let mut changes = WebhookSettings::changes(&*fx.controls);
     let script = fx.script("ci.sh", "cat");
     let changed = |hook_id: &str| WebhookChange {
         project_id: Some("proj-1".into()),

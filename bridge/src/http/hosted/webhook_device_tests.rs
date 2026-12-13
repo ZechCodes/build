@@ -151,13 +151,21 @@ fn hosted_errors_map_to_typed_failures() {
 }
 
 #[test]
-fn a_one_time_secret_never_shows_in_debug() {
+fn a_registration_reply_keeps_no_secret() {
     let reply: Registration =
         serde_json::from_str(r#"{"hook_id":"hk_1","secret":"whsec_live_value","created":true}"#)
             .unwrap();
     let shown = format!("{reply:?}");
+    assert_eq!(reply.hook_id, "hk_1");
     assert!(!shown.contains("whsec_live_value"), "{shown}");
-    assert_eq!(reply.secret.as_ref().unwrap().expose(), "whsec_live_value");
+}
+
+#[test]
+fn a_one_time_secret_never_shows_in_debug() {
+    let secret: OneTimeSecret = serde_json::from_str(r#""whsec_live_value""#).unwrap();
+    let shown = format!("{secret:?}");
+    assert!(!shown.contains("whsec_live_value"), "{shown}");
+    assert_eq!(secret.expose(), "whsec_live_value");
 }
 
 #[test]

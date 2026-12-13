@@ -1580,6 +1580,18 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   uses it to determine whether the device can claim a hosted address before
   an application session opens.
 
+Webhook settings (#1519) are four optional methods behind the `webhooks.v1`
+capability: `webhooks.list` (optional `project_id`, cursor pages),
+`webhooks.calls` (one hook's redacted call metadata, cursor pages),
+`webhooks.delete` and `webhooks.rotate` (each under a client `operation_id`
+whose retry replays). Only the verified paired device's user may call them;
+the hosted reads are authoritative, with local progress overlaid by delivery
+id. A rotation's secret crosses only in that one reply, never in a cache,
+log or ACK-confirmed method. `webhooks.changed` (`{project_id, hook_ids,
+revision, truncated}`) is metadata only: it invalidates a scope and clients
+re-read. The controls stay gated until delivery is wired (#1520). Request and
+response fixtures live in `fixtures/api/v1/`.
+
 ### Sealed push content
 
 A browser push (#191) says what happened (#200): a task's `#N title` and the
@@ -4307,6 +4319,20 @@ one reset; cancelling the chooser keeps the conversation. Detail and compact
 settings are retained, and the empty conversation opens in the same place.
 
 ### MCP tools
+
+While webhooks are offered (the bridge's `WEBHOOKS_ENABLED` rollout, off until
+#1520 wires delivery), Coding and Project sessions list `create_webhook`
+(`label`, absolute `script`) and `delete_webhook` (`hook_id`); otherwise both
+are unknown tools and the bridge refuses them too. The project and the target
+agent come from the calling session's binding, never from an argument. Create
+pins the script (`#!`, at most 256 KiB), reserves the hook by label so a retry
+after a lost reply recovers the same one, and replies with the hook id,
+endpoint and header name only: the hosted registration secret is discarded,
+and the user gets a credential once from Settings, Webhooks. Delete reaches
+only the caller's own hooks under the fixed operation `agent-delete-<hook_id>`,
+so a retry replays. Hosted calls run off the app lock as deferred work.
+Removing an agent, or forgetting its whole run, marks its hooks
+`target_missing` whether or not webhooks are offered.
 
 With wire 3.46 or later, an agent's local producer feeds
 `buildctl --env <channel> secrets stage-task` via stdin. Staging and status

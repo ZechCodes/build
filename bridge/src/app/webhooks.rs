@@ -18,6 +18,7 @@ use crate::execution::CallContext;
 use crate::webhook_controls::{ControlError, IssuedCredential, WebhookSettings, CREDENTIAL_HEADER};
 
 mod agent_hooks;
+mod device;
 #[cfg(test)]
 mod tests;
 

@@ -221,11 +221,11 @@ pub(crate) struct NewHostedHook {
     pub label: String,
 }
 
+/// The hosted reply to a registration. Its one-time secret is never read:
+/// no agent may see it, and the user gets a credential from settings.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Registration {
     pub hook_id: String,
-    pub secret: Option<OneTimeSecret>,
-    pub created: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

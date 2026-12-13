@@ -113,15 +113,7 @@ impl WebhookDeviceApi for FakeHosted {
                 return Err(DeviceFailure::Conflict);
             }
             lost(&mut s.lose_next_register)?;
-            Ok(Registration {
-                hook_id,
-                secret: if created {
-                    Self::secret("whsec_registration")
-                } else {
-                    None
-                },
-                created,
-            })
+            Ok(Registration { hook_id })
         })
     }
 

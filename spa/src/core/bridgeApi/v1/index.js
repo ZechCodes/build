@@ -75,6 +75,7 @@ export const EVENT_TYPES = Object.freeze([
   "writes.confirmed",
   "writes.progress",
   "bridge.restarting",
+  "webhooks.changed",
 ]);
 
 /** A refusal, whichever shape it arrived in. */
@@ -295,6 +296,7 @@ function baseCapabilitiesOf(greeting, names, version) {
       deleteProject: names.has("projects.deleteTasks"),
     },
     workspaces: { measureSizes: names.has("workspace.measure_sizes"), setLocked: names.has("workspace.set_locked") },
+    webhooks: { v1: names.has("webhooks.v1") && eventsOf(greeting).includes("webhooks.changed") },
   };
 }
 
@@ -302,6 +304,14 @@ function usesGenericWrite(capabilities, [method, params]) {
   // Uploads and task-secret receipts have their own immediate wire path.
   return method !== "secrets.create" && !usesTaskSecrets(method, params) && !usesSecretManagement(method, params)
     && capabilities.writes.ackConfirmMethods.includes(method);
+}
+
+// The write service persists acknowledged results, and a rotate result holds
+// a one-time credential. It is only ever sent as a direct session call.
+function guardWebhookRotate(capabilities, [method]) {
+  if (method === "webhooks.rotate" && capabilities.writes.ackConfirmMethods.includes(method)) {
+    throw new ApiError("unsupported_feature", "This bridge would store the new webhook credential. Update the bridge to rotate it.");
+  }
 }
 
 function guardManagement(capabilities, [method, params]) {
@@ -329,6 +339,7 @@ export function create(call, greeting, { writeOperations, taskSecretRoute, manag
   const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes });
   const wrapped = async (...args) => {
     guardManagement(capabilities, args);
+    guardWebhookRotate(capabilities, args);
     const refusal = compactionWriteError(args[0], args[1], capabilities.compaction.harnessThresholds);
     if (refusal) throw new ApiError(refusal.code, refusal.message);
     let reply;

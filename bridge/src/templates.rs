@@ -773,6 +773,8 @@ mod tests {
             for step in [
                 "Blocked on other work",
                 "Move your own task to Ready with `move_task`, call `link_task` with `waiting_on`",
+                "read whether the task it returns is blocked. If it is, stop",
+                "If it is not, that work finished meanwhile: check with `get_task` how it ended, move your task back to In progress, and continue.",
                 "Blocked on the user's decision: ask on your task with `comment_task` and `mention_user: true`",
                 "Blocked on something only your coordinator can fix",
                 "say on your task with `comment_task` what is wrong",

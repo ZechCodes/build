@@ -224,6 +224,27 @@ impl Store {
             Ok(changes)
         })
     }
+
+    /// Whether `release` is still the task's latest `unblocked` event with no
+    /// wait unresolved now. A release overtaken by a new wait is stale: the
+    /// later wait's own release is the one that counts (#1571).
+    pub(crate) fn unblocked_release_is_current(
+        &self,
+        project: &str,
+        task_id: &str,
+        release: &str,
+    ) -> Result<bool, StoreError> {
+        let conn = self.connection();
+        let latest: Option<String> = conn
+            .prepare_cached(
+                "SELECT id FROM tracker_events WHERE task_id=?1
+                 AND CASE WHEN json_valid(record) THEN json_extract(record,'$.kind')='unblocked' END
+                 ORDER BY at DESC,id DESC LIMIT 1",
+            )?
+            .query_row([task_id], |row| row.get(0))
+            .optional()?;
+        Ok(latest.as_deref() == Some(release) && !is_blocked(&conn, task_id, project)?)
+    }
 }
 
 fn create_task_in_tx(

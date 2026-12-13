@@ -42,7 +42,7 @@ impl AppState {
             .as_array()
             .ok_or("invalid saved dependency notice")?
         {
-            self.post_saved_delivery_notice(&project, message)?;
+            self.post_saved_delivery_notice(&project, &task, message)?;
         }
         self.tracker_store()?
             .settle_delivery_notice(&notice.id)
@@ -50,11 +50,23 @@ impl AppState {
         Ok(true)
     }
 
-    fn post_saved_delivery_notice(&mut self, project: &str, message: &Value) -> Result<(), String> {
+    fn post_saved_delivery_notice(
+        &mut self,
+        project: &str,
+        task: &Task,
+        message: &Value,
+    ) -> Result<(), String> {
         let params = &message["params"];
         let Some(agent) = params["agent_id"].as_str() else {
             return Ok(());
         };
+        // A saved holder release is checked again on every attempt: one a
+        // new wait overtook is dropped, and that wait's release wakes it.
+        if let Some(release) = message["holder_release"].as_str() {
+            if self.current_holder_release(project, task, release)?.as_deref() != Some(agent) {
+                return Ok(());
+            }
+        }
         if self
             .live_task_delivery_agent(project, agent)
             .ok()
@@ -101,11 +113,13 @@ impl AppState {
             let address = self.resolve_conversation_address(&entity, Some(&agent))?;
             let audience = self.release_audience(project, task, &event, &entity, &agent)?;
             let body = self.task_delivery_notice_body(task, &event, audience)?;
+            let holder_release = (audience == ReleaseAudience::Holder).then_some(&event.id);
             messages.push(json!({
                 "params":{"entity_id":entity,"agent_id":agent,"conversation_id":address.conversation_id,
                     "thread_id":self.conversation_at(&address)?.id,"body":body,
                     "operation_id":format!("{}-{}",notice.operation_id,agent)},
                 "envelope":envelope_of(task),"sender":null,"requester":null,
+                "holder_release":holder_release,
             }));
         }
         Ok(json!(messages))
@@ -118,7 +132,7 @@ impl AppState {
         event: &TaskEvent,
     ) -> Result<Vec<String>, String> {
         if event.kind == TaskEventKind::Unblocked {
-            return self.unblocked_notice_recipients(project, task);
+            return self.unblocked_notice_recipients(project, task, event);
         }
         if event.kind == TaskEventKind::DispatchFailed {
             let owner = self.project_ensure_conversation(&json!({"project_id":project}))?;
@@ -165,7 +179,7 @@ impl AppState {
         if event.kind != TaskEventKind::Unblocked {
             return Ok(ReleaseAudience::Tracker);
         }
-        if self.stopped_holder(project, task)?.as_deref() == Some(agent) {
+        if self.current_holder_release(project, task, &event.id)?.as_deref() == Some(agent) {
             return Ok(ReleaseAudience::Holder);
         }
         if self.unassigned_task_needs_coordinator(task)?
@@ -192,6 +206,27 @@ impl AppState {
         })
     }
 
+    /// The stopped holder `release` still wakes: the task is open, Ready and
+    /// held by it with no live assignment, nothing it waits on is unresolved
+    /// now, and no later release replaced this one. Checked when the notice
+    /// is frozen and again before each delivery attempt.
+    fn current_holder_release(
+        &self,
+        project: &str,
+        task: &Task,
+        release: &str,
+    ) -> Result<Option<String>, String> {
+        if task.state != crate::tracker::TaskState::Open
+            || !self
+                .tracker_store()?
+                .unblocked_release_is_current(&task.project_path, &task.id, release)
+                .stored()?
+        {
+            return Ok(None);
+        }
+        self.stopped_holder(project, task)
+    }
+
     fn has_no_live_assignment(&self, task: &Task) -> Result<bool, String> {
         Ok(self
             .tracker_store()?
@@ -207,6 +242,7 @@ impl AppState {
         &mut self,
         project: &str,
         task: &Task,
+        event: &TaskEvent,
     ) -> Result<Vec<String>, String> {
         let intent = self
             .tracker_store()?
@@ -227,7 +263,7 @@ impl AppState {
             .filter(|agent| Some(agent.as_str()) != holder.as_deref())
             .cloned()
             .collect::<Vec<_>>();
-        if let Some(stopped) = self.stopped_holder(project, task)? {
+        if let Some(stopped) = self.current_holder_release(project, task, &event.id)? {
             recipients.push(stopped);
         }
         if self.unassigned_task_needs_coordinator(task)? {

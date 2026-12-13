@@ -456,3 +456,49 @@ fn custody_leaves_archived_projects_quiet() {
     app.scan_task_custody_at(now);
     assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
 }
+
+#[test]
+fn custody_waits_for_required_children_then_nudges_the_idle_parent() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let mut parent = task(&app, &project, "Parent with required work");
+    parent.assignee = Some(Assignee::Agent {
+        agent_id: coordinator.clone(),
+    });
+    store.save_tracker_task_activity(&parent, &[], &[]).unwrap();
+
+    let mut draft = Task::drafted(&parent.project_path, "Required child", Actor::User, AT);
+    draft.status = "in_progress".into();
+    draft.links.parent_task_id = Some(parent.id.clone());
+    draft.assignee = Some(Assignee::User);
+    let mut child = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    app.scan_task_custody_at(now + 10 * MINUTE);
+    assert!(notices(&app, &owner, &coordinator).is_empty());
+
+    child.status = "done".into();
+    child.updated_at = "2026-12-13T14:10:00Z".into();
+    let moved = TaskEvent::new(
+        &child.id,
+        Actor::User,
+        TaskEventKind::Moved,
+        serde_json::json!({"from":"in_progress","to":"done"}),
+        &child.updated_at,
+    );
+    store
+        .save_tracker_task_waiting_on(&child, &[], &[moved], &[], &[], &Actor::User)
+        .unwrap();
+    app.scan_task_custody_at(now + 16 * MINUTE);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains("#1 Parent with required work"),
+        "{messages:?}"
+    );
+}

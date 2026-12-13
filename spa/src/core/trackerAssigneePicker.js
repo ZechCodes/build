@@ -61,13 +61,13 @@ const titleOf = (task) => `Assign #${task.number ?? ""}`;
 
 function prerequisiteHint(state) {
   if (!state.task.dependencies?.blocked || !draftStartsWork(state.options, state.draft)) return undefined;
-  return "Saves this assignment until its prerequisites are Done or closed.";
+  return "Saves this assignment until the task unblocks.";
 }
 
 function prerequisiteCopy(state) {
   if (!state.task.dependencies) return "";
   const user = state.draft.optionId === "user" ? " No agent starts for a user assignment." : "";
-  return `<p class="sub task-assign-prerequisites">Prerequisites must be Done or closed. Requested workspaces and agents are created when the task unblocks. The assigned agent assesses prerequisites closed without Done before proceeding.${user}</p>`;
+  return `<p class="sub task-assign-prerequisites">Each prerequisite must meet its wait condition or close. Requested workspaces and agents are created when the task unblocks. The assigned agent assesses prerequisites closed without Done before proceeding.${user}</p>`;
 }
 
 export function assigneePickerBodyHtml(state) {

@@ -35,7 +35,7 @@ export function removalConsequence(task, blockerId) {
 }
 
 const SAVED_NOTICES = {
-  waiting: "Assignment saved. It starts after every prerequisite is Done or closed. The receiving agent assesses closed prerequisites before proceeding.",
+  waiting: "Assignment saved. It starts once every prerequisite meets its wait condition or closes. The receiving agent assesses closed prerequisites before proceeding.",
   queued: "Assignment saved and queued for delivery.",
   failed: "The saved assignment could not be delivered. Retry uses the same saved assignment.",
 };

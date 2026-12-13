@@ -26,6 +26,8 @@ from buildapp.clock import utc_now
 from buildapp.email_message import provide_public_base_url
 from buildapp.webhook_crypto import epoch_milliseconds
 from buildapp.webhook_device_auth import authenticate_device_request
+from buildapp.webhook_history import HookEntry, WebhookHistory
+from buildapp.webhook_history_cursor import CursorConflict
 from buildapp.webhook_hook_lifecycle import (
     HookLifecycle,
     OperationConflict,
@@ -75,6 +77,7 @@ REFUSALS: dict[type[Exception], Callable[[Exception], Refusal]] = {
     OperationConflict: lambda _: Refusal(409, "operation_conflict"),
     PendingChanged: lambda error: Refusal(409, "pending_changed", pending=error.actual),
     HookNotFound: lambda _: Refusal(404, "hook_not_found"),
+    CursorConflict: lambda _: Refusal(409, "cursor_conflict"),
     ValueError: lambda _: Refusal(400, "invalid_request"),
     TypeError: lambda _: Refusal(400, "invalid_request"),
 }
@@ -121,6 +124,10 @@ class Services:
         except ValueError as error:  # names the setting only
             logger.error("webhook management unavailable: %s", error)
             raise Refusal(503, "webhooks_unavailable") from None
+
+    @property
+    def history(self) -> WebhookHistory:
+        return WebhookHistory.for_queue(self.queue)
 
 
 async def _body(request: Request) -> bytes:
@@ -213,6 +220,26 @@ def _summary_json(summary) -> dict:
     }
 
 
+def _call_json(call) -> dict:
+    return {
+        "delivery_id": call.delivery_id,
+        "status": call.status,
+        "received_at_ms": _ms(call.received_at),
+        "expires_at_ms": _ms(call.expires_at),
+        "stored_at_ms": _ms(call.stored_at),
+        "closed_at_ms": _ms(call.closed_at),
+        "closed_code": call.closed_code,
+        "settled_at_ms": _ms(call.settled_at),
+        "failure_code": call.failure_code,
+        "body_bytes": call.body_bytes,
+    }
+
+
+def _entry_json(entry: HookEntry) -> dict:
+    last_call = None if entry.last_call is None else _call_json(entry.last_call)
+    return {**_summary_json(entry.summary), "last_call": last_call}
+
+
 def _fields(payload: dict, names: tuple[str, ...]) -> list:
     if set(payload) != set(names):
         raise Refusal(400, "invalid_request")
@@ -252,6 +279,35 @@ async def _list_hooks(services: Services, actor: DeviceActor, _body: bytes) -> R
             ]
         }
     )
+
+
+async def _hook_inventory(
+    services: Services, actor: DeviceActor, body: bytes
+) -> Response:
+    project_id, cursor, limit = _fields(
+        _object(body), ("project_id", "cursor", "limit")
+    )
+    page = await services.history.hooks(actor, project_id, cursor, limit)
+    return _reply(
+        {
+            "hooks": [_entry_json(entry) for entry in page.hooks],
+            "next_cursor": page.next_cursor,
+        }
+    )
+
+
+def _call_history(hook_id: str) -> Operation:
+    async def calls(services: Services, actor: DeviceActor, body: bytes) -> Response:
+        cursor, limit = _fields(_object(body), ("cursor", "limit"))
+        page = await services.history.calls(actor, hook_id, cursor, limit)
+        return _reply(
+            {
+                "calls": [_call_json(call) for call in page.calls],
+                "next_cursor": page.next_cursor,
+            }
+        )
+
+    return calls
 
 
 async def _register_hook(
@@ -378,6 +434,31 @@ class WebhookDeviceController(Controller):
     ) -> Response:
         return await _signed(
             request, db_session, device_id, public_base_url, _register_hook
+        )
+
+    @post("/hooks/list", status_code=200)
+    async def list_hooks_page(
+        self,
+        device_id: UUID,
+        request: Request,
+        db_session: AsyncSession,
+        public_base_url: str,
+    ) -> Response:
+        return await _signed(
+            request, db_session, device_id, public_base_url, _hook_inventory
+        )
+
+    @post("/hooks/{hook_id:str}/calls", status_code=200)
+    async def hook_calls(
+        self,
+        device_id: UUID,
+        hook_id: str,
+        request: Request,
+        db_session: AsyncSession,
+        public_base_url: str,
+    ) -> Response:
+        return await _signed(
+            request, db_session, device_id, public_base_url, _call_history(hook_id)
         )
 
     @post("/hooks/{hook_id:str}/rotate", status_code=200)

@@ -16,6 +16,7 @@ TYPES = {
     for purpose in (
         "registration", "registration-challenge", "discovery", "introspection",
         "hosted-tunnel-challenge", "hosted-tunnel-claim",
+        "webhook-device",
     )
 }
 
@@ -77,6 +78,7 @@ def audience(issuer, purpose, device_id=""):
         "introspection": "/api/bridge-http/introspect",
         "hosted-tunnel-challenge": f"/api/devices/{device_id}/hosted-tunnel/challenge",
         "hosted-tunnel-claim": f"/api/devices/{device_id}/hosted-tunnel",
+        "webhook-device": f"/api/devices/{device_id}/webhooks",
     }
     return canonical_origin(issuer) + paths[purpose]
 

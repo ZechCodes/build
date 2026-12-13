@@ -55,7 +55,7 @@ def test_hosted_mode_advances_only_the_buildapp_migration_head():
         str(MIGRATIONS_DIR.parent), version_locations=[str(MIGRATIONS_DIR), str(skrift_versions)],
     )
     # Skrift's parallel content-areas branch still has its own head.
-    assert set(revisions.get_heads()) == {"2fbaeac10b0e", "b0c1d2e3f4a5"}
+    assert set(revisions.get_heads()) == {"7d41c0e9a2b3", "b0c1d2e3f4a5"}
     assert revisions.get_revision("4ac3e7d238b1").down_revision == "c3d4e5f6a7b8"
 
 

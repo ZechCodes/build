@@ -19,6 +19,8 @@ controllers:
   - buildapp.root_controller:RootController
   - buildapp.controllers:BuildController
   - buildapp.bridge_http_controller:BridgeHttpController
+  - buildapp.webhook_intake_controller:WebhookIntakeController
+  - buildapp.webhook_device_controller:WebhookDeviceController
   - buildapp.health_controller:HealthController
   - buildapp.health_controller:ReadinessController
   - buildapp.devices_controller:DevicesController
@@ -149,6 +151,17 @@ rate_limit:
       key: ip
       limits:
         - limit: 600
+          per: minute
+    # Hosted webhook calls. Senders deliver from shared pools (GitHub's,
+    # Stripe's), so one address carries many people's hooks: 3000 a minute is
+    # 25 busy hooks at their own in-process budget of 120 (webhook_intake.py).
+    - name: webhook_calls
+      match:
+        path: /api/webhooks/calls
+        method: POST
+      key: ip
+      limits:
+        - limit: 3000
           per: minute
     # A bridge pushes at most once per task a minute (NOTIFY_DEBOUNCE_SECONDS);
     # 50 bridges each with 6 tasks needing their person in the same minute.

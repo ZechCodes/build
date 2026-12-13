@@ -49,7 +49,10 @@ RELAY_INTERNAL_RATE_LIMIT_WINDOWS = [(6000, 60.0)]
 # Webhook senders deliver from shared pools (GitHub's, Stripe's): one address
 # carries many people's hooks. Each hook also has its own in-process budget.
 WEBHOOK_CALL_RATE_LIMIT_WINDOWS = [(3000, 60.0)]
-WEBHOOK_INTAKE_CONTROLLER = "buildapp.webhook_intake_controller:WebhookIntakeController"
+WEBHOOK_CONTROLLERS = (
+    "buildapp.webhook_intake_controller:WebhookIntakeController",
+    "buildapp.webhook_device_controller:WebhookDeviceController",
+)
 INVITE_CONTROLLERS = (
     "buildapp.invites_controller:InvitesController",
     "buildapp.invites_admin:InvitesAdminController",
@@ -401,9 +404,10 @@ def test_each_invite_creation_route_has_the_send_budget(path):
     assert rate_limit.resolve(path, "GET").name != "invite_create"
 
 
-def test_webhook_intake_is_registered_in_every_config():
+@pytest.mark.parametrize("controller", WEBHOOK_CONTROLLERS)
+def test_webhook_controllers_are_registered_in_every_config(controller):
     for config_name in ("app.yaml", "app.dev.yaml", "app.channel-dev.yaml", "app.mail.yaml"):
-        assert WEBHOOK_INTAKE_CONTROLLER in load_config(config_name)["controllers"], config_name
+        assert controller in load_config(config_name)["controllers"], config_name
 
 
 @pytest.mark.parametrize("config_name", ["app.yaml", "app.channel-dev.yaml"])

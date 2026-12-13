@@ -4,6 +4,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import * as v1 from "../src/core/bridgeApi/v1/index.js";
 import contract from "../../fixtures/webhooks/settings-v1.json";
 import epochGreeting from "../../fixtures/api/v1/writes/epoch-greeting.json";
+import greetingFixture from "../../fixtures/api/v1/session.hello.json";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -12,6 +13,7 @@ const model = await import("../src/core/webhookModel.js");
 const cache = await import("../src/core/webhookCache.js");
 const events = await import("../src/core/webhookEvents.js");
 const { readCached } = await import("../src/core/localCache.js");
+const { dispatchChangeEvent, greetBridge, resetChangeEvents } = await import("../src/core/changeEvents.js");
 
 const method = name => contract.methods[name];
 const example = (name, label) => method(name).examples.find(row => row.name === label);
@@ -155,5 +157,31 @@ describe("webhooks.changed", () => {
     expect(events.touchesScope(contract.events[0], null)).toBe(true);
     expect(events.touchesScope(contract.events[0], "project-other")).toBe(false);
     expect(events.touchesScope(contract.events[1], "project-other")).toBe(true);
+  });
+});
+
+describe("greeting and push wiring", () => {
+  const greet = (capabilities, events = ["webhooks.changed"]) => greetBridge(async name =>
+    name === "session.hello" ? { ...greetingFixture.result, capabilities, events } : {}, { deviceId: "dev-1", strict: true });
+  afterEach(() => resetChangeEvents());
+
+  it("remembers webhooks.v1 from an accepted greeting", async () => {
+    await greet(["webhooks.v1"]);
+    await vi.waitFor(async () => expect(await cache.readWebhookSupport("dev-1")).toBe(true));
+    resetChangeEvents();
+    await greet([]);
+    await vi.waitFor(async () => expect(await cache.readWebhookSupport("dev-1")).toBe(false));
+  });
+
+  it("hands webhooks.changed to listeners only while the live greeting supports it", async () => {
+    const heard = vi.fn();
+    events.onWebhooksChanged("dev-1", heard);
+    await greet([]);
+    dispatchChangeEvent(contract.events[0], "dev-1");
+    expect(heard).not.toHaveBeenCalled();
+    resetChangeEvents();
+    await greet(["webhooks.v1"]);
+    dispatchChangeEvent(contract.events[0], "dev-1");
+    expect(heard).toHaveBeenCalledTimes(1);
   });
 });

@@ -68,6 +68,8 @@ import { rememberBridgeUpdateStatus } from "./bridgeUpdates.js";
 import { modelsChangedOn } from "./modelCatalog.js";
 import { harnessesChangedOn } from "./harnessInventoryEvents.js";
 import { secretsChangedOn } from "./secretMetadataEvents.js";
+import { webhooksChangedOn } from "./webhookEvents.js";
+import { rememberWebhookSupport } from "./webhookCache.js";
 import { secretManagementSupport, supportsManagementCoverage } from "./secretManagementSupport.js";
 import { rememberNeedsYouRule } from "./needsYouRule.js";
 import { rememberBranchDelete } from "./branchDeleteSupport.js";
@@ -126,6 +128,7 @@ const NO_CAPABILITIES = Object.freeze({
   projects: Object.freeze({ updateSource: false, syncBase: false, syncBasePath: false }),
   environments: Object.freeze({ list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false }),
   workspaces: Object.freeze({ measureSizes: false, setLocked: false }),
+  webhooks: Object.freeze({ v1: false }),
 });
 
 // Event mode is a fact about one bridge, so it is held per device: one machine
@@ -959,6 +962,10 @@ const DEVICE_EVENTS = new Map([
     const state = bridgeFor(deviceId);
     if (state?.current() && state.adapter?.capabilities.secrets?.metadataEvents) secretsChangedOn(deviceId, payload);
   }],
+  ["webhooks.changed", (payload, deviceId) => {
+    const state = bridgeFor(deviceId);
+    if (state?.current() && state.adapter?.capabilities.webhooks?.v1) webhooksChangedOn(deviceId, payload);
+  }],
 ]);
 
 function refreshCompactionOn(deviceId, event) {
@@ -1115,6 +1122,7 @@ function rememberGreetingEvidence(deviceId, greeting, adapter, isCurrent, isHist
   void rememberEnvironmentSupport(deviceId, adapter.capabilities, current, greeting.bridge_epoch ?? null);
   void rememberCompactionSupport(deviceId, adapter.capabilities, current);
   void rememberSubtaskSupport(deviceId, adapter.capabilities, current);
+  void rememberWebhookSupport(deviceId, adapter.capabilities, current);
 }
 
 function acceptCurrentGreeting(current, isCurrent, acceptGreeting, greeting) {

@@ -71,11 +71,11 @@ export function createBrowserHttpEndpoint({
     // Stop local delivery now and give the bridge's DELETEs a bounded head
     // start so the replacement can use the slot the old stream held.
     void close().then(() => {
-      if (isCurrent()) onLost(httpFailure("stream_reset"));
+      if (isCurrent()) onLost(atStage(httpFailure("stream_reset"), "stream"));
     });
   };
   const endOpening = () => {
-    lose();
+    lose(atStage(httpFailure("scope_ended"), "grant"));
     throw httpFailure("scope_ended");
   };
 
@@ -187,7 +187,7 @@ export function createBrowserHttpEndpoint({
       }, watch.activity, signal);
       throw httpFailure("stream_reset");
     };
-    void read().catch((error) => { rejectReady(error); if (active()) lose(httpFailure("stream_reset")); });
+    void read().catch((error) => { rejectReady(error); if (active()) lose(atStage(httpFailure("stream_reset"), "stream")); });
     try {
       await httpRequest(() => ready, { signal, timeoutMs: OPEN_TIMEOUT_MS, isCurrent: active });
       watch.watchWake();

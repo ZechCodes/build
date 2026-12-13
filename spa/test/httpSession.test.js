@@ -203,6 +203,7 @@ describe("HTTP session adapter and fences", () => {
     resolve({ ok: true, result: { obsolete: true }, bridge_epoch: "epoch" });
     await rejected;
     expect(lost).toHaveBeenCalledTimes(1);
+    expect(lost).toHaveBeenCalledWith(expect.objectContaining({ code: "stream_reset", stage: "stream" }));
     await event({ event: "event", data: { type: "changes", bridge_epoch: "epoch" } });
     expect(pushed).not.toHaveBeenCalled();
   });
@@ -237,6 +238,13 @@ describe("HTTP session adapter and fences", () => {
     expect(lost).toHaveBeenCalledWith(expect.objectContaining({ code: "authentication" }));
     const closed = vi.fn(); session.onClose(closed);
     expect(closed).toHaveBeenCalledOnce();
+  });
+
+  it("names the epoch stage when a push carries another bridge epoch", async () => {
+    const { endpoint, event } = make(); const lost = vi.fn();
+    await open(endpoint, { onLost: lost });
+    await event({ event: "event", data: { type: "changes", bridge_epoch: "other" } });
+    expect(lost).toHaveBeenCalledWith(expect.objectContaining({ code: "stream_reset", stage: "epoch" }));
   });
 
   it("rejects wrong epoch push/reply and wrong opening hello", async () => {

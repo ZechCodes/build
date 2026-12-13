@@ -118,15 +118,15 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     if (!current()) return;
     if (event === "hello") {
       if (hello || !validHello(data, opening)) {
-        lose(httpFailure("protocol")); throw httpFailure("protocol");
+        lose(stagedFailure("protocol", "protocol")); throw httpFailure("protocol");
       }
       hello = true;
       return;
     }
-    if (!hello) { lose(httpFailure("protocol")); throw httpFailure("protocol"); }
+    if (!hello) { lose(stagedFailure("protocol", "protocol")); throw httpFailure("protocol"); }
     if (["reset_required", "closing"].includes(event)) { lose(streamFailure(data)); return; }
     if (!["changes", "operation", "event"].includes(event)) return;
-    if (!bridgeEpoch.accepts(data)) { lose(); return; }
+    if (!bridgeEpoch.accepts(data)) { lose(stagedFailure("stream_reset", "epoch")); return; }
     publishWrite(data);
     for (const listener of [...pushListeners]) await listener(data);
   };
@@ -174,7 +174,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
         sent = true;
         const frame = await endpoint.request(opening, route, { ...heldOptions, timeoutMs, signal: requestSignal, subscriptionId: subscription.binding });
         assertReplyCurrent();
-        if (requiresEpoch(frame) && !bridgeEpoch.accepts(frame)) { lose(); throw endedOpeningError(method, true); }
+        if (requiresEpoch(frame) && !bridgeEpoch.accepts(frame)) { lose(stagedFailure("stream_reset", "epoch")); throw endedOpeningError(method, true); }
         if (typeof frame.error === "string") throw refusal(frame);
         if (frame.ok !== true) throw httpFailure("protocol", true);
         publishWrite(frame);
@@ -228,4 +228,5 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
 
 const defaultTimeout = (method) => method === "workspace.get" ? null : 12000;
 const requiresEpoch = (frame) => typeof frame?.error !== "string" || frame.bridge_epoch !== undefined;
-const streamFailure = (data) => httpFailure(data?.reason === "credentials_closed" ? "authentication" : "stream_reset");
+const stagedFailure = (code, stage) => Object.assign(httpFailure(code), { stage });
+const streamFailure = (data) => stagedFailure(data?.reason === "credentials_closed" ? "authentication" : "stream_reset", "stream");

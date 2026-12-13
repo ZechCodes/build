@@ -67,6 +67,7 @@ mod documents;
 mod project_archive;
 pub use delivery_intents::{DeliveryIntent, DeliveryNotice};
 mod entities;
+pub(crate) use entities::RunNotice;
 mod legacy;
 mod maintenance;
 pub use maintenance::{StorageMaintenanceHandle, StorageMaintenanceProgress};
@@ -104,6 +105,7 @@ mod task_observation;
 mod task_rename;
 pub(crate) mod task_secret_receipts;
 pub use task_secret_receipts::{TaskSecretAcceptance, TaskSecretMethod, TaskSecretRequest};
+pub(crate) mod task_custody;
 mod task_stalls;
 pub(crate) use task_stalls::{TaskStallChange, TaskStallFact};
 mod task_summaries;
@@ -116,7 +118,11 @@ pub use task_summaries::{
     TaskQueryPosition, TaskSummaryCandidate, MAX_SUMMARY_CANDIDATES,
 };
 mod waiting_on;
-pub use waiting_on::{DependencyDigest, DependencySummary, DependentsPage, WaitingOnPage};
+pub(crate) use waiting_on::parse_edges;
+pub use waiting_on::{
+    ApprovalState, ConditionalEdge, DependencyCondition, DependencyDigest, DependencySummary,
+    DependentsPage, WaitingOnEdge, WaitingOnPage,
+};
 mod terminal_attention;
 mod user_session;
 mod workspace_lifecycle;
@@ -158,6 +164,8 @@ pub enum StoreError {
     TaskTimelineCursorInvalid,
     #[error("task stall read pool is busy")]
     TaskStallReadBusy,
+    #[error("task custody changed since observation")]
+    CustodyChanged,
     #[error("invalid retention policy: {0}")]
     RetentionInvalid(String),
     #[error("mutation journal: {0}")]
@@ -511,6 +519,7 @@ impl Store {
         retention::upgrade_thread_retention_indexes(&conn)?;
         retention::upgrade_agent_conversation_index(&conn)?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(task_custody::SCHEMA)?;
         ensure_operation_receipt_columns(&conn)?;
         retention::ensure_upload_retention_columns(&conn)?;
         let journal_incarnation = mutations::initialize(&conn, stored.unwrap_or(0))?;
@@ -539,6 +548,7 @@ impl Store {
         tracker_asks::install(&conn)?;
         webhook_inbox::install(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;
+        conn.execute_batch(task_custody::SUMMARY_SCHEMA)?;
         sync::initialize(&mut conn, &dir.join(DB_FILE), restored)?;
         secrets::inventory::projection::initialize(&mut conn)?;
         maintenance::configure_incremental_vacuum(&conn)?;

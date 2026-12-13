@@ -3036,8 +3036,12 @@
       "requires_events": false,
       "contract": {
         "source": "bridge/src/api/v1/tasks.rs",
-        "params": "TasksWaitingOnParams",
-        "result": "TaskAnswer"
+        "params": "TasksWaitingOnAddParams",
+        "result": "TaskAnswer",
+        "fixture": "fixtures/api/v1/tasks.waiting_on.add.json",
+        "examples": [
+          "review_approved"
+        ]
       }
     },
     {

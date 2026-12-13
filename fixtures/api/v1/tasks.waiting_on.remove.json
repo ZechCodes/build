@@ -69,7 +69,10 @@
             "state": "open",
             "status": "done",
             "resolved": true,
-            "resolved_by": "done"
+            "resolved_by": "done",
+            "condition": "done",
+            "approval_state": "no_review",
+            "responsible_actor": null
           },
           {
             "task_id": "task-prerequisite-2",
@@ -78,7 +81,10 @@
             "state": "closed",
             "status": "backlog",
             "resolved": true,
-            "resolved_by": "close"
+            "resolved_by": "close",
+            "condition": "done",
+            "approval_state": "no_review",
+            "responsible_actor": null
           }
         ],
         "blocks_count": 0

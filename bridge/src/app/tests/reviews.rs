@@ -503,3 +503,150 @@ fn review_mcp_get_fences_task_projects() {
     .unwrap_err();
     assert!(refused.starts_with("unknown task_id"), "{refused}");
 }
+
+#[test]
+fn approval_waits_refresh_frozen_brief_when_exact_pr_closes_before_receipt() {
+    assert_frozen_review_assessment_refreshes(false);
+}
+
+#[test]
+fn approval_waits_refresh_frozen_brief_when_exact_pr_reopens_before_receipt() {
+    assert_frozen_review_assessment_refreshes(true);
+}
+
+fn assert_frozen_review_assessment_refreshes(start_closed: bool) {
+    use crate::tracker::Actor;
+
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, pin) = project_agent(&mut app, &project);
+    let workspace_id = workspace(&mut app, &project, "Review before delivery");
+    let opened = opening::open_direct(&mut app, opening::params(&workspace_id), Actor::User);
+    let review_id = opened["task"]["id"].as_str().unwrap();
+    let created = review_call(
+        &mut app,
+        "tasks.create",
+        json!({"project_id":project,"title":"Downstream","waiting_on":[{"task_id":review_id,"condition":"review_approved"}]}),
+    );
+    let task_id = created["task"]["id"].as_str().unwrap();
+    let assigned = review_call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":task_id,"assignee":{"kind":"agent","agent_id":pin}}),
+    );
+    assert!(assigned["dispatch"].is_null());
+    let store = app.tracker_store().unwrap().clone();
+    let close = || {
+        let review = store.load_review(review_id).unwrap().unwrap();
+        store
+            .finish_review(
+                review_id,
+                review.version,
+                &Actor::User,
+                "Closed without merge",
+            )
+            .unwrap()
+    };
+    if start_closed {
+        close();
+    } else {
+        let snapshot_id = opened["review"]["snapshots"][0]["id"].as_str().unwrap();
+        approve_delivery_review(&mut app, review_id, snapshot_id);
+    }
+    let before = freeze_review_delivery(&mut app, task_id);
+    let frozen = before.admitted.as_ref().unwrap();
+    let closed_ids = json!([review_id]);
+    let open_ids = json!([]);
+    assert_eq!(
+        &frozen["assessed_prerequisite_ids"],
+        if start_closed { &closed_ids } else { &open_ids }
+    );
+
+    if start_closed {
+        let review = store.load_review(review_id).unwrap().unwrap();
+        let mut reopened = review.snapshots.last().unwrap().clone();
+        reopened.id = "reapproved-revision".into();
+        store
+            .reopen_review_received_snapshot(
+                review_id,
+                review.version,
+                reopened,
+                &review.bindings,
+                &Actor::User,
+            )
+            .unwrap();
+        approve_delivery_review(&mut app, review_id, "reapproved-revision");
+    } else {
+        close();
+    }
+
+    let assessed = if start_closed { &open_ids } else { &closed_ids };
+    assert_review_delivery_replayed(&mut app, &before, &owner, &pin, assessed);
+}
+
+fn freeze_review_delivery(app: &mut AppState, task_id: &str) -> crate::store::DeliveryIntent {
+    use crate::app::tracker::DeferredDeliveryBoundary;
+
+    let store = app.tracker_store().unwrap().clone();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.stop_task_delivery_after_for_test(DeferredDeliveryBoundary::Frozen);
+    assert!(app.pump_task_deliveries_for_test().unwrap());
+    store.current_delivery_intent(task_id).unwrap().unwrap()
+}
+
+fn assert_review_delivery_replayed(
+    app: &mut AppState,
+    before: &crate::store::DeliveryIntent,
+    owner: &str,
+    pin: &str,
+    assessed: &Value,
+) {
+    let store = app.tracker_store().unwrap().clone();
+    let frozen = before.admitted.as_ref().unwrap();
+    // An old worker cannot admit its stale brief before reconciliation.
+    assert!(app.thread_post_frozen_task(frozen).is_err());
+    assert!(store.operation(&before.operation_id).unwrap().is_none());
+    for _ in 0..20 {
+        if !app.pump_task_deliveries_for_test().unwrap() {
+            break;
+        }
+    }
+    let settled = store
+        .current_delivery_intent(&before.task_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(settled.state, "delivered");
+    assert_eq!(settled.operation_id, before.operation_id);
+    assert_eq!(
+        &settled.admitted.unwrap()["assessed_prerequisite_ids"],
+        assessed
+    );
+    let page = review_call(
+        app,
+        "thread.page",
+        json!({"entity_id":owner,"agent_id":pin,"limit":100}),
+    );
+    let delivered: Vec<_> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["data"]["operation_id"] == before.operation_id)
+        .collect();
+    assert_eq!(delivered.len(), 1);
+    let brief = delivered[0]["data"]["body"].as_str().unwrap();
+    assert_eq!(
+        brief.contains("Prerequisites closed without Done"),
+        !assessed.as_array().unwrap().is_empty(),
+        "{brief}"
+    );
+}
+
+fn approve_delivery_review(app: &mut AppState, review_id: &str, snapshot_id: &str) {
+    review_call(
+        app,
+        "tasks.comment",
+        json!({"task_id":review_id,"body":"Approved","opinion":{
+            "snapshot_id":snapshot_id,"verdict":"approve"
+        }}),
+    );
+}

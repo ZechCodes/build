@@ -275,6 +275,7 @@ mod routing;
 mod rtc;
 mod runtime;
 mod shell;
+mod task_custody;
 mod task_stall_service;
 mod tracker;
 mod tracker_activity;

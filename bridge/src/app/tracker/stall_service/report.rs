@@ -132,7 +132,7 @@ fn report_line(
     )
 }
 
-fn idle_duration(seconds: u64) -> String {
+pub(in crate::app::tracker) fn idle_duration(seconds: u64) -> String {
     [(3600, "h"), (60, "m"), (1, "s")]
         .into_iter()
         .scan(seconds, |remaining, (unit, suffix)| {

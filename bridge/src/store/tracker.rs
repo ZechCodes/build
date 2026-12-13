@@ -729,6 +729,7 @@ pub(super) fn write_tracker_task(tx: &Transaction, task: &Task) -> Result<(), St
         )?;
         super::task_summaries::task_written(tx, task)?;
         super::subtask_events::note_child_write(tx, before.as_ref(), task)?;
+        note_dependency_custody(tx, before.as_ref(), task)?;
         let after = (task.state.as_str(), task.status.as_str());
         if before
             .as_ref()
@@ -737,6 +738,29 @@ pub(super) fn write_tracker_task(tx: &Transaction, task: &Task) -> Result<(), St
         {
             super::task_summaries::task_dependents_refresh(tx, &task.id)?;
             super::task_summaries::task_prerequisites_refresh(tx, &task.id)?;
+        }
+    }
+    Ok(())
+}
+
+fn note_dependency_custody(
+    tx: &Transaction,
+    before: Option<&Task>,
+    task: &Task,
+) -> Result<(), StoreError> {
+    let Some(before) = before else { return Ok(()) };
+    if before.assignee != task.assignee {
+        super::waiting_on::note_assignment_change(tx, &task.id, &task.updated_at)?;
+    }
+    if before.state != task.state
+        || before.status != task.status
+        || before.links.parent_task_id != task.links.parent_task_id
+    {
+        super::waiting_on::note_review_change(tx, &task.id, &task.updated_at)?;
+    }
+    if before.links.parent_task_id != task.links.parent_task_id {
+        if let Some(parent) = &before.links.parent_task_id {
+            super::waiting_on::note_assignment_change(tx, parent, &task.updated_at)?;
         }
     }
     Ok(())
@@ -779,6 +803,9 @@ pub(super) fn append_activity(
             ])?;
         if inserted != 0 {
             super::tracker_asks::on_comment_inserted(tx, comment)?;
+            if comment.opinion.is_some() {
+                super::waiting_on::note_review_change(tx, &comment.task_id, &comment.created_at)?;
+            }
             stall_activity.comment(comment);
             super::task_summaries::history_append(
                 tx,

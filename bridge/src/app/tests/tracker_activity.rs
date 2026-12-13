@@ -52,6 +52,36 @@ fn report(status: DoneStatus, summary: &str) -> DoneReport {
     }
 }
 
+fn complete_dispatched_task(state: &mut AppState, id: &str, workspace_id: &str) -> String {
+    let handed = state.handle(req(
+        "tasks.assign",
+        json!({
+            "task_id": id,
+            "assignee": { "kind": "new_agent", "workspace_id": workspace_id }
+        }),
+    ));
+    assert_eq!(handed["ok"], true, "{handed:?}");
+    let dispatch = &handed["result"]["dispatch"];
+    let entity_id = dispatch["entity_id"].as_str().unwrap();
+    let agent_id = dispatch["agent_id"].as_str().unwrap();
+    consume_assignment_turns(state);
+    state.done_deferring_for_agent(
+        entity_id,
+        agent_id,
+        report(DoneStatus::Completed, "My part is finished."),
+    );
+    agent_id.to_string()
+}
+
+fn subtask(state: &mut AppState, project: &str, parent: &str, title: &str, later: bool) -> String {
+    let created = state.handle(req(
+        "tasks.create",
+        json!({ "project_id": project, "title": title, "parent_task_id": parent, "later": later }),
+    ));
+    assert_eq!(created["ok"], true, "{created:?}");
+    task_id(&created["result"]["task"])
+}
+
 fn start_review(state: &AppState, task_id: &str, workspace_id: &str) {
     state
         .tracker_store()
@@ -159,24 +189,7 @@ fn a_complete_from_the_agent_holding_a_task_moves_it_and_says_nothing() {
     let (_home, mut state, project_id) = tracked(&state_root);
     let ws = workspace(&mut state, &project_id, "here");
     let id = task_id(&filed(&mut state, &project_id, "Kanban drag"));
-    let handed = state.handle(req(
-        "tasks.assign",
-        json!({
-            "task_id": id,
-            "assignee": { "kind": "new_agent", "workspace_id": ws }
-        }),
-    ));
-    assert_eq!(handed["ok"], true, "{handed:?}");
-    let dispatch = &handed["result"]["dispatch"];
-    let entity_id = dispatch["entity_id"].as_str().unwrap().to_string();
-    let agent_id = dispatch["agent_id"].as_str().unwrap().to_string();
-
-    consume_assignment_turns(&mut state);
-    state.done_deferring_for_agent(
-        &entity_id,
-        &agent_id,
-        report(DoneStatus::Completed, "Fixed the drop handler race."),
-    );
+    let agent_id = complete_dispatched_task(&mut state, &id, &ws);
 
     assert_eq!(
         comment_bodies(&mut state, &id),
@@ -204,6 +217,76 @@ fn a_complete_from_the_agent_holding_a_task_moves_it_and_says_nothing() {
         moved["actor"],
         json!({ "kind": "agent", "agent_id": agent_id })
     );
+}
+
+#[test]
+fn a_dispatched_complete_leaves_a_parent_in_progress_while_required_work_is_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let (_home, mut state, project) = tracked(&state_root);
+    let ws = workspace(&mut state, &project, "here");
+    let parent = task_id(&filed(&mut state, &project, "parent"));
+    let child = subtask(&mut state, &project, &parent, "required work", false);
+    let moved = state.handle(req(
+        "tasks.update",
+        json!({ "task_id": child, "status": "in_review" }),
+    ));
+    assert_eq!(moved["ok"], true, "{moved:?}");
+
+    let agent_id = complete_dispatched_task(&mut state, &parent, &ws);
+
+    let read = state.handle(req("tasks.get", json!({ "task_id": parent })));
+    assert_eq!(read["result"]["task"]["subtasks"]["required"], 1);
+    assert_eq!(read["result"]["task"]["subtasks"]["required_done"], 0);
+    assert_eq!(read["result"]["task"]["status"], "in_progress");
+    assert!(!read["result"]["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["kind"] == "moved" && entry["payload"]["by"] == "report"));
+    assert!(!state.dispatched_task.contains_key(&agent_id));
+
+    let explicit = state.handle(req(
+        "tasks.update",
+        json!({ "task_id": parent, "status": "in_review" }),
+    ));
+    assert_eq!(explicit["ok"], true, "{explicit:?}");
+    assert_eq!(explicit["result"]["task"]["status"], "in_review");
+}
+
+#[test]
+fn a_dispatched_complete_moves_a_parent_when_all_required_children_are_finished() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let (_home, mut state, project) = tracked(&state_root);
+    let ws = workspace(&mut state, &project, "here");
+    let parent = task_id(&filed(&mut state, &project, "parent"));
+    let done = subtask(&mut state, &project, &parent, "finished work", false);
+    let closed = subtask(&mut state, &project, &parent, "abandoned work", false);
+    subtask(&mut state, &project, &parent, "optional work", true);
+    let review = subtask(&mut state, &project, &parent, "review work", false);
+    start_review(&state, &review, &ws);
+    for (method, params) in [
+        ("tasks.update", json!({ "task_id": done, "status": "done" })),
+        ("tasks.close", json!({ "task_id": closed })),
+    ] {
+        let changed = state.handle(req(method, params));
+        assert_eq!(changed["ok"], true, "{changed:?}");
+    }
+
+    complete_dispatched_task(&mut state, &parent, &ws);
+
+    let read = state.handle(req("tasks.get", json!({ "task_id": parent })));
+    assert_eq!(
+        read["result"]["task"]["subtasks"],
+        json!({ "required": 1, "required_done": 1, "later_open": 1, "reviews_open": 1, "asks_open": 0 })
+    );
+    assert_eq!(read["result"]["task"]["status"], "in_review");
+    assert!(read["result"]["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["kind"] == "moved" && entry["payload"]["by"] == "report"));
 }
 
 #[test]

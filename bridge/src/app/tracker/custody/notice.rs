@@ -1,0 +1,90 @@
+use super::policy::Watch;
+use crate::agent_message::MessageKind;
+use crate::app::AppState;
+use crate::store::task_custody::{CustodyDelivery, CustodyFacts};
+use crate::templates::{fill, MESSAGE_CUSTODY};
+use crate::tracker::COLUMNS;
+
+impl AppState {
+    pub(super) fn deliver_custody(
+        &mut self,
+        owner: &str,
+        agent: &str,
+        body: String,
+        delivery: &CustodyDelivery<'_>,
+    ) -> Result<(), String> {
+        self.refuse_run_recovery(owner)?;
+        let addressed = self.current_service_agent(owner, agent)?;
+        let address = self.resolve_conversation_address(owner, Some(agent))?;
+        self.guard_conversation_reservation(&address)?;
+        let owner = address.conversation_entity_id;
+        let mut run = self.take_run(&owner)?;
+        let write = run
+            .agents
+            .resolve_mut(Some(&address.conversation_id))
+            .map(|agent| {
+                agent
+                    .thread
+                    .post_user_from_build(body, crate::store::now_rfc3339());
+            });
+        if let Err(error) = write {
+            self.runs.insert(owner, run);
+            return Err(error);
+        }
+        self.finish_task_custody_notice(owner, run, delivery)?;
+        self.enqueue_build_notice(addressed, "task_custody", Some(MessageKind::TaskCustody));
+        Ok(())
+    }
+}
+
+pub(super) fn body(facts: &CustodyFacts, watch: &Watch<'_>, now: i64) -> String {
+    let task = &facts.task;
+    let column = COLUMNS
+        .iter()
+        .find(|column| column.id == task.status)
+        .map_or(task.status.as_str(), |c| c.name);
+    let elapsed = super::super::stall_service::idle_duration(
+        now.saturating_sub(watch.since).max(0) as u64 / 1_000,
+    );
+    let work = if watch.work.id == task.id {
+        String::new()
+    } else {
+        format!("Work task #{} {}. ", watch.work.number, watch.work.title)
+    };
+    fill(
+        MESSAGE_CUSTODY,
+        &[
+            ("number", &task.number.to_string()),
+            ("title", &task.title),
+            ("status", column),
+            ("work", &work),
+            ("assignee", &watch.assignee),
+            ("elapsed", &elapsed),
+            ("reason", watch.reason),
+            ("dependents", &downstream(facts)),
+            (
+                "action",
+                if watch.merge {
+                    "Check the current review and move the merge forward."
+                } else {
+                    "Check the task and arrange its next step."
+                },
+            ),
+        ],
+    )
+}
+
+fn downstream(facts: &CustodyFacts) -> String {
+    if facts.dependents.is_empty() && !facts.more_dependents {
+        return "none".into();
+    }
+    let mut names = facts
+        .dependents
+        .iter()
+        .map(|(number, title)| format!("#{number} {title}"))
+        .collect::<Vec<_>>();
+    if facts.more_dependents {
+        names.push("see the task for additional dependencies".into());
+    }
+    names.join(", ")
+}

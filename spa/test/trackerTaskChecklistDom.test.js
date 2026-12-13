@@ -305,6 +305,87 @@ it.each(["edge addition", "saved assignment"])("a pre-mutation detail read canno
   expect((await cached()).task.deferred_assignment).toEqual(next.deferred_assignment);
 });
 
+it("shows cached approval custody and keeps a superseded approval from repainting a reblocked wait", async () => {
+  const reviewer = { kind: "agent", agent_id: "agent-reviewer" };
+  const mergeOwner = { kind: "agent", agent_id: "agent-merger" };
+  const prerequisite = (number, condition) => ({
+    task_id: `prerequisite-${number}`, number, title: `Review ${number}`, state: "open", status: "in_review",
+    condition, approval_state: "pending", resolved: false, resolved_by: null, responsible_actor: reviewer,
+  });
+  const approval = prerequisite(20, "review_approved");
+  const done = prerequisite(21, "done");
+  const initial = {
+    ...saved.task,
+    dependencies: { blocked: true, waiting_on: [approval, done] },
+    deferred_assignment: { id: "held", state: "waiting" },
+    identities: {
+      [reviewer.agent_id]: { name: "Reviewer One", available: true },
+      [mergeOwner.agent_id]: { name: "Merge Owner Two", available: false },
+    },
+  };
+  const { captureTaskContentRead } = await import("../src/core/taskContentAuthority.js");
+  const initialRead = await captureTaskContentRead(cache.taskAddress(DEVICE, PROJECT, TASK), { revalidate: "full" });
+  expect(await cache.writeTaskRecord(DEVICE, PROJECT, TASK, { ...saved, task: initial }, { contentRead: initialRead })).toBe(true);
+  await mount();
+  await vi.waitFor(() => expect(reads).toHaveLength(1));
+  const info = openTaskInfo(host);
+  const row = (number) => info.querySelector(`[data-waiting-list] [data-key="prerequisite-${number}"]`);
+  expect(info.querySelector("[data-task-waiting-on]").hidden).toBe(false);
+  expect(info.querySelector("[data-waiting-picker]").hidden).toBe(true);
+  expect(row(20).textContent).toContain("In review · Wait for review approval");
+  expect(row(20).textContent).toContain("Reviewer · Reviewer One");
+  expect(row(21).textContent).toContain("In review · Wait for Done");
+  expect(row(21).textContent).toContain("Approval pending");
+  expect(row(21).textContent).toContain("Reviewer · Reviewer One");
+
+  const { cacheTaskWaitingOnResponse } = await import("../src/core/taskWaitingOnCache.js");
+  async function publish(task) {
+    const contentRead = await captureTaskContentRead({ deviceId: DEVICE, projectId: PROJECT });
+    expect(await cacheTaskWaitingOnResponse(DEVICE, PROJECT, { task }, { contentRead, issuedRead: contentRead.readOrder })).toBe(true);
+    expect((await cached()).task.dependencies).toEqual(task.dependencies);
+  }
+  const approved = { ...initial, dependencies: { blocked: true, waiting_on: [
+    { ...approval, approval_state: "approved", resolved: true, resolved_by: "review_approved", responsible_actor: null },
+    { ...done, approval_state: "approved", responsible_actor: mergeOwner },
+  ] } };
+  const kept = row(20);
+  await publish(approved);
+  await vi.waitFor(() => expect(row(20).textContent).toContain("Approved · resolved"));
+  expect(row(20)).toBe(kept);
+  expect(row(20).textContent).not.toContain("Reviewer One");
+  expect(row(21).textContent).toContain("Review approved");
+  expect(row(21).textContent).toContain("Merge owner · Merge Owner Two (unavailable)");
+  expect(row(21).textContent).not.toContain("Reviewer One");
+  expect(row(21).querySelectorAll("a")).toHaveLength(1);
+  expect(row(21).textContent).toContain("Waiting");
+
+  const merged = { ...approved, dependencies: { blocked: true, waiting_on: [
+    { ...approved.dependencies.waiting_on[0], approval_state: "merged" },
+    { ...done, approval_state: "merged", responsible_actor: reviewer },
+  ] } };
+  await publish(merged);
+  await vi.waitFor(() => expect(row(21).textContent).toContain("Review merged"));
+  expect(row(20).textContent).toContain("Approved · resolved");
+  expect(row(21).textContent).toContain("Next actor · Reviewer One");
+  expect(row(21).textContent).not.toContain("Merge owner");
+
+  const reblocked = { ...initial, status: "in_progress", deferred_assignment: { id: "held", state: "consumed" } };
+  await publish(reblocked);
+  await vi.waitFor(() => expect(row(20).textContent).toContain("Reviewer · Reviewer One"));
+  expect(info.querySelector("[data-waiting-notice]").textContent).toContain("unresolved after work started");
+  const admission = vi.spyOn(cache, "writeTaskRecord");
+  try {
+    reads[0].resolve({ ...saved, task: approved });
+    await vi.waitFor(() => expect(admission).toHaveBeenCalled());
+    await admission.mock.results[0].value;
+    expect((await cached()).task.dependencies).toEqual(reblocked.dependencies);
+    expect(row(20).textContent).toContain("Approval pending");
+    expect(row(21).textContent).not.toContain("Merge owner");
+  } finally {
+    admission.mockRestore();
+  }
+});
+
 it("refreshes the timeline after an edge mutation fences out the push-triggered detail read", async () => {
   const { rememberTaskWaitingOnSupport } = await import("../src/core/taskWaitingOnSupport.js");
   await rememberTaskWaitingOnSupport(DEVICE, { tasks: { waitingOn: true } });

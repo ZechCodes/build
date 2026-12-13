@@ -229,6 +229,9 @@ pub(crate) const MESSAGE_REMINDER_HELD_MANY: &str = template!("messages/reminder
 /// One held task in the reminder's list.
 pub(crate) const MESSAGE_REMINDER_TASK: &str = template!("messages/reminder_task.md");
 
+pub(crate) const MESSAGE_CUSTODY: &str = template!("messages/task_custody.md");
+pub(crate) const CUSTODY_MESSAGE_PREFIX: &str = "Build task custody\n";
+
 /// The coordinator's notice for new or continuing stalls.
 pub(crate) const MESSAGE_STALLED_TASKS: &str = template!("messages/stalled_tasks.md");
 pub(crate) const STALLED_TASKS_MESSAGE_PREFIX: &str = "Build's stalled task report\n";

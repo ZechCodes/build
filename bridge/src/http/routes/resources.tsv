@@ -1,4 +1,4 @@
-# Wire 3.52.0. 178 explicit operations including stall thresholds and the two dismissal resources.
+# Wire 3.53.0. 178 explicit operations. Task creation and dependency addition accept conditional edges.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model

@@ -97,9 +97,9 @@ describe("waiting assignment form", () => {
 });
 
 describe("waiting assignment copy", () => {
-  it("explains Done or closed, delayed creation and closure assessment", () => {
+  it("explains wait conditions, delayed creation and closure assessment", () => {
     const html = picker({ dependencies: { blocked: true, waiting_on: [{ task_id: "task-two", resolved: false }] } });
-    expect(html).toContain("Done or closed");
+    expect(html).toContain("meet its wait condition or close");
     expect(html).toContain("created when the task unblocks");
     expect(html).toContain("assesses prerequisites closed without Done");
     expect(html).toContain("Assign when ready");
@@ -121,7 +121,7 @@ describe("waiting assignment copy", () => {
 
   it("does not promise a worker for a user assignment", () => {
     const html = picker({ dependencies: { blocked: true } }, "user");
-    expect(html).toContain("Done or closed");
+    expect(html).toContain("meet its wait condition or close");
     expect(html).toContain("No agent starts for a user assignment");
   });
 });

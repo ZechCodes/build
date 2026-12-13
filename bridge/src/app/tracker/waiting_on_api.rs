@@ -1,39 +1,32 @@
 //! Narrow transport adapters over the durable dependency and delivery services.
 use super::{StoredAnswer, TaskWrite};
 use crate::app::{require_str, AppState};
+use crate::store::WaitingOnEdge;
 use crate::tracker::Actor;
 use serde_json::{json, Value};
 
-pub(super) fn waiting_ids(params: &Value) -> Result<Vec<String>, String> {
-    let Some(values) = params.get("waiting_on") else {
-        return Ok(Vec::new());
-    };
-    let values = values.as_array().ok_or("waiting_on must be an array")?;
-    if values.len() > 100 {
-        return Err("waiting_on exceeds 100 input ids".into());
-    }
-    let mut ids = values
-        .iter()
-        .map(|id| {
-            let id = id
-                .as_str()
-                .filter(|id| !id.trim().is_empty())
-                .ok_or("waiting_on must contain nonempty task ids")?;
-            if id.len() > 128 {
-                return Err("waiting_on task id exceeds 128 bytes".into());
-            }
-            Ok(id.to_string())
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let mut seen = std::collections::HashSet::new();
-    ids.retain(|id| seen.insert(id.clone()));
-    if ids.len() > 20 {
-        return Err("waiting_on exceeds 20 distinct tasks".into());
-    }
-    Ok(ids)
+pub(super) fn waiting_edges(params: &Value) -> Result<Vec<WaitingOnEdge>, String> {
+    params
+        .get("waiting_on")
+        .map(crate::store::parse_edges)
+        .transpose()
+        .map(Option::unwrap_or_default)
 }
 
 impl AppState {
+    pub(crate) fn proposed_waiting_blocker(
+        &self,
+        project: &str,
+        edge: &WaitingOnEdge,
+    ) -> Option<crate::store::DependencyDigest> {
+        let key = self.tracker_project_path(project).ok()?;
+        self.tracker_store()
+            .ok()?
+            .proposed_dependency(&key, edge)
+            .ok()?
+            .filter(|digest| !digest.resolved)
+    }
+
     pub(crate) fn tasks_waiting_on_edit(
         &mut self,
         params: &Value,
@@ -41,18 +34,30 @@ impl AppState {
     ) -> Result<Value, String> {
         let task_id = require_str(params, "task_id")?;
         let (project, task) = self.tracker_task(&task_id)?;
-        let ids = waiting_ids(params)?;
-        self.validate_task_waiting_ids(&task.project_path, &ids)?;
-        if ids.is_empty() {
+        let edges = waiting_edges(params)?;
+        if edges.is_empty() {
             return Err("waiting_on needs one to 20 ids".into());
         }
-        self.edit_task_waiting_on(&project, &task, &ids, add, &Actor::User)
+        let ids = edges.iter().map(WaitingOnEdge::task_id).collect::<Vec<_>>();
+        self.validate_task_waiting_ids(&task.project_path, ids.iter().copied())?;
+        let removed = if add {
+            Vec::new()
+        } else {
+            ids.into_iter().map(str::to_owned).collect()
+        };
+        self.edit_task_waiting_on(
+            &project,
+            &task,
+            if add { &edges } else { &[] },
+            &removed,
+            &Actor::User,
+        )
     }
 
-    pub(super) fn validate_task_waiting_ids(
+    pub(super) fn validate_task_waiting_ids<'a>(
         &mut self,
         path: &str,
-        ids: &[String],
+        ids: impl IntoIterator<Item = &'a str>,
     ) -> Result<(), String> {
         for id in ids {
             let (_, task) = self.tracker_task(id)?;
@@ -67,8 +72,8 @@ impl AppState {
         &mut self,
         project: &str,
         task: &crate::tracker::Task,
-        ids: &[String],
-        add: bool,
+        add: &[WaitingOnEdge],
+        remove: &[String],
         actor: &Actor,
     ) -> Result<Value, String> {
         let timeline = self
@@ -79,13 +84,7 @@ impl AppState {
         self.capture_task_identities_and_actor(&mut prepared, &timeline, actor);
         let publication = self
             .tracker_store()?
-            .edit_waiting_on_observed(
-                &prepared,
-                if add { ids } else { &[] },
-                if add { &[] } else { ids },
-                actor,
-                &crate::store::now_rfc3339(),
-            )
+            .edit_waiting_on_observed(&prepared, add, remove, actor, &crate::store::now_rfc3339())
             .stored()?;
         self.note_observed_tasks_changed(project, &publication);
         Ok(json!({"task":self.observed_task_json(project, &publication.current)}))
@@ -105,7 +104,7 @@ impl AppState {
         &mut self,
         project: &str,
         mut write: TaskWrite,
-        ids: &[String],
+        ids: &[WaitingOnEdge],
         now: &str,
     ) -> Result<Value, String> {
         write.task.updated_at = now.to_string();

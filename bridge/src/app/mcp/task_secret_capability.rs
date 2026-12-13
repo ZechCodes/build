@@ -1,4 +1,4 @@
-//! Session-bound discovery and admission for MCP task-secret actions.
+//! Session-bound MCP capability discovery and task-secret admission.
 
 use super::{AppState, McpConversationGeneration};
 use crate::app::read_context::IssuedCodingAddress;
@@ -11,13 +11,18 @@ const UNAUTHORIZED: &str = "unauthorized MCP session";
 
 pub(super) fn discover(app: &AppState, frame: &Value) -> Result<Value, String> {
     let session = authorized_session(app, frame)?;
-    if frame["discover"] != TASK_SECRET_ATTACHMENTS
-        || frame.get("request").is_some()
+    let capability = frame["discover"]
+        .as_str()
+        .ok_or("invalid MCP capability request")?;
+    if !matches!(
+        capability,
+        TASK_SECRET_ATTACHMENTS | crate::mcp::TASK_APPROVAL_EDGES
+    ) || frame.get("request").is_some()
         || frame.get("report").is_some()
     {
         return Err("invalid MCP capability request".into());
     }
-    Ok(json!({ "surface": session.surface.as_str(), "capabilities": [TASK_SECRET_ATTACHMENTS] }))
+    Ok(json!({ "surface": session.surface.as_str(), "capabilities": [capability] }))
 }
 
 pub(super) fn guard_action(

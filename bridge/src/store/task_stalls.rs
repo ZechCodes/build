@@ -122,7 +122,7 @@ SELECT t.id, t.number, substr(json_extract(t.record, '$.title'), 1, 1024), t.sta
      WHERE a.task_id=t.id),
     json_extract(t.record, '$.assignee'), json_extract(t.record, '$.stalled'),
     EXISTS(SELECT 1 FROM tracker_task_dependencies d CROSS JOIN tracker_tasks p ON p.id=d.waiting_on_task_id
-        WHERE d.task_id=t.id AND p.state<>'closed' AND p.status<>'done'),
+        WHERE d.task_id=t.id AND %UNRESOLVED%),
     task_summary_message_millis(t.created_at),
     (SELECT MAX(task_summary_message_millis(created_at)) FROM tracker_comments WHERE task_id=t.id),
     (SELECT MAX(task_summary_message_millis(at)) FROM tracker_events WHERE task_id=t.id
@@ -137,7 +137,14 @@ FROM open_tasks o JOIN tracker_tasks t ON t.id=o.id
 ORDER BY t.number"#;
 
 fn facts(conn: &Connection, project: &str) -> Result<Vec<TaskStallFact>, StoreError> {
-    let mut statement = conn.prepare_cached(FACTS)?;
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let sql = SQL.get_or_init(|| {
+        FACTS.replace(
+            "%UNRESOLVED%",
+            &crate::store::waiting_on::unresolved_sql("d", "p"),
+        )
+    });
+    let mut statement = conn.prepare_cached(sql)?;
     let mut rows = statement.query([project])?;
     let mut facts = Vec::new();
     while let Some(row) = rows.next()? {

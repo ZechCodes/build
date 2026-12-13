@@ -55,6 +55,9 @@ pub use client::request_daemon;
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 
 pub(crate) const TASK_SECRET_ATTACHMENTS: &str = "tasks.secretAttachments";
+pub(crate) const TASK_APPROVAL_EDGES: &str = "tasks.waitingOnReviewApproval";
+const TASK_APPROVAL_EDGES_UNAVAILABLE: &str =
+    "Update the Build daemon to use conditional prerequisites.";
 pub(crate) const TASK_SECRET_MCP_UNAVAILABLE: &str = "MCP task secret attachments are unavailable";
 
 /// The agent's claim about how its turn ended.
@@ -417,7 +420,7 @@ pub enum BridgeAction {
     },
     TrackerWithWaitingOn {
         wrapped: Box<BridgeAction>,
-        waiting_on: Vec<String>,
+        waiting_on: Vec<crate::store::WaitingOnEdge>,
     },
     TrackerUnlinkWaitingOn {
         task_id: String,
@@ -778,6 +781,18 @@ impl BridgeAction {
             }
             #[cfg(test)]
             Self::TaskSecretProbe { .. } => true,
+            _ => false,
+        }
+    }
+
+    fn requires_task_approval_edges(&self) -> bool {
+        match self {
+            Self::TrackerWithWaitingOn { waiting_on, .. } => waiting_on
+                .iter()
+                .any(|edge| matches!(edge, crate::store::WaitingOnEdge::Conditional(_))),
+            Self::TrackerCreateTaskWithSecrets(write) => {
+                write.mutation.requires_task_approval_edges()
+            }
             _ => false,
         }
     }
@@ -1243,7 +1258,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "get_task",
-                "description": "One task and its whole timeline: every comment and everything that has happened to it, oldest first. Read this before you act on a task somebody handed you — the body says what is wanted and the timeline says what has already been tried. Attached secrets are listed as metadata. Read an eligible value privately with buildctl --env <channel> secrets get --id <secret_id>.",
+                "description": "One task and its whole timeline: every comment and everything that has happened to it, oldest first. Read this before you act on a task somebody handed you — the body says what is wanted and the timeline says what has already been tried. Prerequisite digests report their condition, current column, approval state and responsible actor. Attached secrets are listed as metadata. Read an eligible value privately with buildctl --env <channel> secrets get --id <secret_id>.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id },
@@ -1913,17 +1928,31 @@ impl DoneServer {
 
     /// Handle one newline-delimited JSON-RPC message.
     pub fn handle_message(&self, line: &str) -> Handled {
-        self.handle_message_with_discovery(line, || false)
+        self.handle_message_with_discovery(line, |_| false)
     }
 
-    fn task_secret_attachments_available(&self, discover: impl FnOnce() -> bool) -> bool {
-        self.surface.supports_task_secret_attachments() && discover()
+    fn task_secret_attachments_available(&self, discover: impl FnOnce(&str) -> bool) -> bool {
+        self.surface.supports_task_secret_attachments() && discover(TASK_SECRET_ATTACHMENTS)
+    }
+
+    fn task_approval_edges_available(&self, discover: impl FnOnce(&str) -> bool) -> bool {
+        matches!(self.surface, McpSurface::Coding | McpSurface::Project)
+            && discover(TASK_APPROVAL_EDGES)
+    }
+
+    fn negotiated_tools(&self, mut discover: impl FnMut(&str) -> bool) -> Value {
+        let mut tools =
+            self.tools_for_session(self.task_secret_attachments_available(&mut discover));
+        if self.task_approval_edges_available(discover) {
+            waiting_on::extend_approval_tools(&mut tools);
+        }
+        tools
     }
 
     fn handle_message_with_discovery(
         &self,
         line: &str,
-        discover: impl FnOnce() -> bool,
+        discover: impl FnMut(&str) -> bool,
     ) -> Handled {
         let msg: Value = match serde_json::from_str(line) {
             Ok(v) => v,
@@ -1965,16 +1994,13 @@ impl DoneServer {
                     ..Handled::default()
                 }
             }
-            "tools/list" => {
-                let available = self.task_secret_attachments_available(discover);
-                Handled {
-                    reply: Some(result(
-                        id,
-                        json!({ "tools": self.tools_for_session(available) }),
-                    )),
-                    ..Handled::default()
-                }
-            }
+            "tools/list" => Handled {
+                reply: Some(result(
+                    id,
+                    json!({ "tools": self.negotiated_tools(discover) }),
+                )),
+                ..Handled::default()
+            },
             "tools/call" => self.handle_tools_call(id, msg.get("params")),
             _ => Handled {
                 reply: Some(error(id, -32601, "method not found")),
@@ -2294,7 +2320,7 @@ impl DoneServer {
         on_report: impl FnMut(DoneReport),
         on_action: impl FnMut(BridgeAction) -> Result<Value, String>,
     ) -> std::io::Result<()> {
-        self.run_stdio_with_discovery(input, output, on_report, on_action, || false)
+        self.run_stdio_with_discovery(input, output, on_report, on_action, |_| false)
     }
 
     /// Serve a launched session, negotiating against its daemon socket when
@@ -2320,13 +2346,14 @@ impl DoneServer {
                 });
                 request_daemon(path, &request.to_string())
             },
-            || {
+            |capability| {
                 socket.zip(session_token).is_some_and(|(path, token)| {
-                    client::discovers_task_secret_attachments(
+                    client::discovers_capability(
                         path,
                         &self.owner_id,
                         token,
                         self.surface,
+                        capability,
                     )
                 })
             },
@@ -2337,8 +2364,13 @@ impl DoneServer {
         &self,
         action: BridgeAction,
         forward: impl FnOnce(BridgeAction) -> Result<Value, String>,
-        discover: impl FnOnce() -> bool,
+        mut discover: impl FnMut(&str) -> bool,
     ) -> Result<Value, String> {
+        if action.requires_task_approval_edges()
+            && !self.task_approval_edges_available(&mut discover)
+        {
+            return Err(TASK_APPROVAL_EDGES_UNAVAILABLE.into());
+        }
         if action.requires_task_secret_attachments()
             && !self.task_secret_attachments_available(discover)
         {
@@ -2353,7 +2385,7 @@ impl DoneServer {
         mut output: impl Write,
         mut on_report: impl FnMut(DoneReport),
         mut on_action: impl FnMut(BridgeAction) -> Result<Value, String>,
-        mut discover: impl FnMut() -> bool,
+        mut discover: impl FnMut(&str) -> bool,
     ) -> std::io::Result<()> {
         for line in input.lines() {
             let line = line?;
@@ -3108,6 +3140,65 @@ pub fn daemon_action_result(value: Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_waits_negotiate_mcp_mutations_with_the_current_daemon() {
+        let server = server();
+        let list = r#"{"jsonrpc":"2.0","id":0,"method":"tools/list"}"#;
+        let request = |id, waiting_on: Value| {
+            json!({
+                "jsonrpc":"2.0", "id":id, "method":"tools/call", "params":{
+                    "name":"create_task", "arguments":{"title":"Dependent task","waiting_on":waiting_on}
+                }
+            })
+        };
+        let conditional = request(
+            2,
+            json!([{"task_id":"task-review","condition":"review_approved"}]),
+        );
+        let input = format!(
+            "{list}\n{}\n{conditional}\n",
+            request(1, json!(["task-work"]))
+        );
+        for capable in [false, true] {
+            let mut output = Vec::new();
+            let mut forwarded = Vec::new();
+            server
+                .run_stdio_with_discovery(
+                    input.as_bytes(),
+                    &mut output,
+                    |_| {},
+                    |action| {
+                        forwarded.push(serde_json::to_value(action).unwrap());
+                        Ok(json!({}))
+                    },
+                    |capability| capable && capability == TASK_APPROVAL_EDGES,
+                )
+                .unwrap();
+            let replies = std::str::from_utf8(&output)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                replies[0]["result"].to_string().contains("review_approved"),
+                capable
+            );
+            assert_eq!(forwarded.len(), if capable { 2 } else { 1 });
+            assert_eq!(forwarded[0]["waiting_on"], json!(["task-work"]));
+            if capable {
+                assert_eq!(
+                    forwarded[1]["waiting_on"],
+                    conditional["params"]["arguments"]["waiting_on"]
+                );
+            } else {
+                assert_eq!(replies[2]["result"]["isError"], true);
+                assert!(replies[2]
+                    .to_string()
+                    .contains(TASK_APPROVAL_EDGES_UNAVAILABLE));
+            }
+        }
+    }
 
     fn server() -> DoneServer {
         DoneServer::new("task-123")

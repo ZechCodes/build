@@ -13,8 +13,8 @@ import { patchList } from "./patchList.js";
 export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, onEdgesChanged = () => {} }) {
   const actions = createTaskWaitingOnActions({ deviceId, projectId, taskId, call });
   const place = { deviceId, projectId };
-  let task = null, tasks = [], pages = null;
-  let supported = false, busy = false, readOnly = false, disposed = false, removing = null;
+  let task = null, tasks = [], pages = null, context = {};
+  let supported = false, busy = false, disposed = false, removing = null;
   host.innerHTML = waitingOnFrameHtml();
   host.hidden = true;
   const find = (selector) => host.querySelector(selector);
@@ -31,20 +31,21 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
       select.value = selection;
       optionsPainted = html;
     }
-    find("[data-waiting-add]").disabled = busy || readOnly || !select.value || waitingOnEdges(task).length >= 20;
+    find("[data-waiting-add]").disabled = busy || context.readOnly || !select.value || waitingOnEdges(task).length >= 20;
   }
 
-  function patchEdges(selector, edges, removable = false) {
+  function patchEdges(selector, edges, options) {
     patchList(find(selector), edges, {
       keyOf: (edge) => edge.task_id,
-      render: (edge) => dependencyRowHtml(edge, place, removable),
+      render: (edge) => dependencyRowHtml(edge, { ...context, ...place }, options),
     });
   }
 
   function paintForwardRows() {
     const edges = waitingOnEdges(task);
-    patchEdges("[data-waiting-list]", edges, true);
+    patchEdges("[data-waiting-list]", edges, { removable: supported, prerequisite: true });
     find("[data-waiting-empty]").hidden = Boolean(edges.length);
+    find("[data-waiting-picker]").hidden = !supported;
   }
 
   function paintReverseRows() {
@@ -53,7 +54,7 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
     patchEdges("[data-blocks-list]", edges);
     find("[data-blocks-empty]").hidden = Boolean(edges.length);
     find("[data-blocks-count]").textContent = dependencies.blocks_count ? `(${dependencies.blocks_count})` : "";
-    find("[data-blocks-more]").hidden = !nextCursor();
+    find("[data-blocks-more]").hidden = !supported || !nextCursor();
   }
 
   function nextCursor() {
@@ -67,23 +68,23 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
     const error = task?.deferred_assignment?.error || "";
     find("[data-waiting-delivery-error]").textContent = error;
     find("[data-waiting-delivery-error]").hidden = !error;
-    find("[data-waiting-retry]").hidden = task?.deferred_assignment?.state !== "failed";
+    find("[data-waiting-retry]").hidden = !supported || task?.deferred_assignment?.state !== "failed";
   }
 
   function paintPending() {
     host.querySelectorAll("button, select").forEach((control) => { control.disabled = busy; });
     host.querySelectorAll("form select, [data-waiting-remove], [data-waiting-retry], [data-waiting-confirm-remove]")
-      .forEach((control) => { control.disabled = busy || readOnly; });
+      .forEach((control) => { control.disabled = busy || context.readOnly; });
     paintChoices();
     const confirm = find("[data-waiting-confirm]");
-    confirm.hidden = !removing;
+    confirm.hidden = !supported || !removing;
     find("[data-waiting-consequence]").textContent = removing ? removalConsequence(task, removing) : "";
   }
 
   function paint() {
     if (disposed) return;
-    host.hidden = !supported;
-    if (!supported) return;
+    host.hidden = !supported && !waitingOnEdges(task).length && !task?.deferred_assignment;
+    if (host.hidden) return;
     paintForwardRows();
     paintReverseRows();
     paintDelivery();
@@ -162,10 +163,10 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
   ];
   void Promise.all([readSupport(), readChoices(), readPages()]);
   return {
-    update(value, archived = false) {
+    update(value, reading = {}) {
       const signature = JSON.stringify(value?.dependencies || null);
       task = value;
-      readOnly = archived;
+      context = reading;
       if (signature !== detailSignature) {
         detailSignature = signature;
         pages = null;

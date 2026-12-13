@@ -4,6 +4,7 @@ use crate::reviews::records::ReviewState;
 use crate::tracker::{Actor, Task};
 use std::collections::BTreeMap;
 
+mod approval_waits;
 mod for_task;
 mod lifecycle;
 mod linked;

@@ -194,8 +194,11 @@ fn has_receipt(conn: &Connection, intent: &DeliveryIntent) -> Result<bool, Store
 }
 
 fn is_ready(conn: &Connection, intent: &DeliveryIntent) -> Result<bool, StoreError> {
-    let blocked: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tracker_task_dependencies d JOIN tracker_tasks p ON p.id = d.waiting_on_task_id WHERE d.task_id = ?1 AND p.project_key = ?2 AND p.state = 'open' AND p.status <> 'done')", params![intent.task_id, intent.project_path], |r| r.get(0))?;
-    Ok(!blocked)
+    Ok(!super::waiting_on::is_blocked(
+        conn,
+        &intent.task_id,
+        &intent.project_path,
+    )?)
 }
 
 fn write(conn: &Connection, intent: &DeliveryIntent) -> Result<(), StoreError> {

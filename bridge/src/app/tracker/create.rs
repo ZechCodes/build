@@ -46,8 +46,11 @@ impl AppState {
             self.validate_task_delivery_target(project, target)?;
         }
         let note = crate::app::optional_nonempty_string(params, "note")?.map(str::to_string);
-        let waiting_on = waiting_on_api::waiting_ids(params)?;
-        self.validate_task_waiting_ids(&project_key, &waiting_on)?;
+        let waiting_on = waiting_on_api::waiting_edges(params)?;
+        self.validate_task_waiting_ids(
+            &project_key,
+            waiting_on.iter().map(crate::store::WaitingOnEdge::task_id),
+        )?;
         let placement = Placement::from_params(params)?;
         let created = TaskEvent::new(
             &draft.id,

@@ -102,6 +102,19 @@ impl AppState {
         result
     }
 
+    /// Project membership has already been resolved by the custody watcher.
+    pub(in crate::app) fn custody_agent_activity(
+        &self,
+        owner: &str,
+        id: &str,
+    ) -> Option<StallAgentActivity> {
+        let agent = self.entity_agents(owner).ok()?.by_id(id)?;
+        let key = self
+            .entity_agent_snapshot_root(owner)
+            .map(|root| TabKey::agent(&root, id));
+        Some(self.stall_activity_of(owner, agent, key))
+    }
+
     fn stall_activity_of(
         &self,
         owner: &str,
@@ -311,6 +324,9 @@ pub(in crate::app) fn is_stall_maintenance_message(message: &ThreadMessage) -> b
         && (message
             .body
             .starts_with(crate::templates::STALLED_TASKS_MESSAGE_PREFIX)
+            || message
+                .body
+                .starts_with(crate::templates::CUSTODY_MESSAGE_PREFIX)
             || message
                 .body
                 .starts_with(crate::templates::RESTART_MESSAGE_PREFIX))

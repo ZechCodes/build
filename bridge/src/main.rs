@@ -927,6 +927,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     let startup_resume =
         spawn_resume_after_restart(app.clone(), runtime.tasks_dir.clone(), reachable.clone());
     let stall_service = AppState::spawn_task_stall_service(app.clone(), startup_resume).await;
+    let custody = AppState::spawn_task_custody_service(app.clone()).await;
 
     let mut going_down = shutdown_signals();
     await_daemon_stop(
@@ -943,6 +944,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     // Cancellation is a held atomic handle: shutdown never waits on the app mutex.
     drop(review_sync);
     drop(stall_service);
+    drop(custody);
     drop(retention);
     drop(receiver_maintenance);
     daemon_secrets::stop_sweeper(secret_sweeper).await;

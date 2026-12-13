@@ -21,6 +21,10 @@ struct Publication {
 pub struct PublicationBatch(BTreeMap<Entity, Publication>);
 
 impl PublicationBatch {
+    pub(in crate::store) fn touches_task(&self) -> bool {
+        self.0.keys().any(|entity| entity.kind == "task")
+    }
+
     pub fn upsert(&mut self, entity: Entity, visible: Value, streams: &[Stream]) {
         self.0.insert(
             entity,

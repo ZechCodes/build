@@ -109,7 +109,7 @@ impl PendingAgentTurn {
 
     /// An automatic wake that does not itself advance the stalled-task clock.
     pub(in crate::app) fn is_stall_maintenance(&self) -> bool {
-        self.phase == "stalled_tasks"
+        matches!(self.phase, "stalled_tasks" | "task_custody")
             || self
                 .say
                 .as_ref()

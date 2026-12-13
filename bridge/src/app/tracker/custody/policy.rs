@@ -1,0 +1,218 @@
+use crate::app::AppState;
+use crate::store::task_custody::{CustodyFacts, CustodyReceipt, CustodyTask};
+use crate::tracker::Assignee;
+use serde_json::json;
+
+const MINUTE: i64 = 60_000;
+const QUIET_MS: i64 = 5 * MINUTE;
+
+pub(super) struct Watch<'a> {
+    pub work: &'a CustodyTask,
+    pub merge: bool,
+    pub since: i64,
+    pub assignee: String,
+    pub reason: &'static str,
+    episode: String,
+}
+
+impl Watch<'_> {
+    pub(super) fn addressed_to(mut self, agent: &str) -> Self {
+        self.episode = json!([self.episode, agent]).to_string();
+        self
+    }
+
+    pub(super) fn next_receipt(
+        &self,
+        last: Option<&CustodyReceipt>,
+        now: i64,
+    ) -> Option<CustodyReceipt> {
+        let count = match last.filter(|last| last.episode == self.episode) {
+            None => 1,
+            Some(last) => {
+                let delay = match last.count {
+                    1 => 15 * MINUTE,
+                    2 => 30 * MINUTE,
+                    _ => 60 * MINUTE,
+                };
+                if now.saturating_sub(last.sent_ms) < delay {
+                    return None;
+                }
+                last.count.saturating_add(1).min(3)
+            }
+        };
+        Some(CustodyReceipt {
+            episode: self.episode.clone(),
+            sent_ms: now,
+            count,
+        })
+    }
+}
+
+impl AppState {
+    pub(super) fn custody_watch<'a>(
+        &self,
+        project: &str,
+        facts: &'a CustodyFacts,
+        now: i64,
+    ) -> Option<Watch<'a>> {
+        let task = &facts.task;
+        if !matches!(task.status.as_str(), "in_progress" | "in_review") || user_held(task) {
+            return None;
+        }
+        if let Some(review) = &task.review {
+            match review.status.as_str() {
+                "approved" => return self.merge_watch(project, facts),
+                "open" | "changes_requested" => {}
+                _ => return None,
+            }
+        }
+        self.idle_watch(project, task, now)
+    }
+
+    fn merge_watch<'a>(&self, project: &str, facts: &'a CustodyFacts) -> Option<Watch<'a>> {
+        let task = &facts.task;
+        let work = facts.parent.as_ref().unwrap_or(task);
+        let review = task.review.as_ref()?;
+        let snapshot = review.snapshot.as_deref()?;
+        if review.merging || user_held(work) || matches!(work.status.as_str(), "done" | "closed") {
+            return None;
+        }
+        Some(Watch {
+            work,
+            merge: true,
+            since: review.approved_ms.unwrap_or(task.entered_ms),
+            assignee: self
+                .custody_assignee(project, work)
+                .map_or_else(|| "unassigned".into(), |id| format!("@agent:{id}")),
+            reason: "approved, yours to merge",
+            episode: json!([
+                "merge",
+                snapshot,
+                review.approval_id,
+                task.transition,
+                task.assignment_generation,
+                work.id,
+                work.transition,
+                work.assignment_generation
+            ])
+            .to_string(),
+        })
+    }
+
+    fn idle_watch<'a>(&self, project: &str, task: &'a CustodyTask, now: i64) -> Option<Watch<'a>> {
+        if task.blocked
+            || task.pending_ask
+            || matches!(
+                task.assignment_state.as_deref(),
+                Some("waiting" | "queued" | "provisioning")
+            )
+        {
+            return None;
+        }
+        let assignee = self.custody_assignee(project, task);
+        let holder = task
+            .review
+            .as_ref()
+            .filter(|review| review.status == "changes_requested")
+            .map_or(assignee.as_deref(), |review| review.author.as_deref());
+        let (since, reason) = self.custody_idle_since(project, task, holder, now)?;
+        Some(Watch {
+            work: task,
+            merge: false,
+            since,
+            reason,
+            assignee: assignee.map_or_else(|| "unassigned".into(), |id| format!("@agent:{id}")),
+            episode: json!([
+                task.status,
+                task.transition,
+                task.assignment_generation,
+                task.assignee,
+                task.review
+                    .as_ref()
+                    .and_then(|review| review.snapshot.as_deref()),
+                since,
+                reason
+            ])
+            .to_string(),
+        })
+    }
+
+    fn custody_idle_since(
+        &self,
+        project: &str,
+        task: &CustodyTask,
+        id: Option<&str>,
+        now: i64,
+    ) -> Option<(i64, &'static str)> {
+        let Some(agent) = id else {
+            return Some((task.entered_ms, "no agent assigned"));
+        };
+        let Ok(owner) = self.live_task_delivery_agent(project, agent) else {
+            return Some((task.entered_ms, "assigned agent unavailable"));
+        };
+        if task.required_children || task.waiting_on_review {
+            return None;
+        }
+        let evidence = self.custody_agent_activity(&owner, agent)?;
+        if evidence.active {
+            return None;
+        }
+        let since = task
+            .activity_ms
+            .max(task.entered_ms)
+            .max(evidence.last_activity_ms.unwrap_or_default());
+        (now.saturating_sub(since) >= QUIET_MS).then_some((since, "assigned agent idle"))
+    }
+
+    fn custody_assignee(&self, project: &str, task: &CustodyTask) -> Option<String> {
+        match task.assignee.as_ref()? {
+            Assignee::Agent { agent_id } => Some(agent_id.clone()),
+            Assignee::ProjectAgent => self.custody_pin(project).map(|(_, agent)| agent),
+            Assignee::User => None,
+        }
+    }
+
+    fn custody_pin(&self, project: &str) -> Option<(String, String)> {
+        let owner = self.project_snapshot_conversation_run(project)?;
+        let agent = self.project_pin(&owner)?.to_owned();
+        Some((owner, agent))
+    }
+
+    pub(super) fn custody_recipient(
+        &mut self,
+        project: &str,
+        work: &CustodyTask,
+        merge: bool,
+    ) -> Result<Option<(String, String)>, String> {
+        if let Some(target) = work
+            .assignment_agent
+            .as_deref()
+            .and_then(|agent| self.custody_route(project, agent, merge))
+            .or_else(|| {
+                work.filing_agent
+                    .as_deref()
+                    .and_then(|agent| self.custody_route(project, agent, false))
+            })
+            .or_else(|| self.custody_pin(project))
+        {
+            return Ok(Some(target));
+        }
+        self.project_ensure_conversation(&json!({"project_id":project}))?;
+        Ok(self.custody_pin(project))
+    }
+
+    fn custody_route(
+        &self,
+        project: &str,
+        agent: &str,
+        workspace_allowed: bool,
+    ) -> Option<(String, String)> {
+        let owner = self.live_task_delivery_agent(project, agent).ok()?;
+        (workspace_allowed || self.is_project_conversation_owner(&owner))
+            .then(|| (owner, agent.into()))
+    }
+}
+
+fn user_held(task: &CustodyTask) -> bool {
+    task.assignee == Some(Assignee::User) || task.target_user
+}

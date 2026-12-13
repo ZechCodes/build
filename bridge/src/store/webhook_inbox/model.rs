@@ -11,6 +11,12 @@ pub const MAX_SEALED_BYTES: usize = 1_114_112;
 pub const MAX_AGENT_INPUT_BYTES: usize = 32_000;
 /// Claims a call may use before the inbox gives up on it.
 pub const MAX_ATTEMPTS: u32 = 3;
+/// Failed thread posts a message may use before the outbox gives up on it.
+pub const MAX_POST_FAILURES: u32 = 10;
+/// Wait after a message's first failed post; each further failure doubles it.
+pub const FIRST_POST_RETRY_MS: u64 = 5_000;
+/// Longest wait between two posts of one message.
+pub const MAX_POST_RETRY_MS: u64 = 600_000;
 /// Longest identifier in a call's clear binding.
 pub const MAX_IDENTIFIER_BYTES: usize = 128;
 
@@ -130,8 +136,13 @@ pub enum WebhookFailureCode {
     HandlerInterrupted,
     DecryptFailed,
     TargetMissing,
+    /// The target run is Merged, Abandoned or Archived: its conversation is
+    /// closed, so no post to it can ever land.
+    TargetClosed,
     HookRevoked,
     TargetMismatch,
+    /// Posting kept failing until the outbox gave up on the message.
+    DeliveryFailed,
 }
 
 /// A message waiting in the outbox. `operation_id` is fixed when the
@@ -143,6 +154,35 @@ pub struct PendingWebhookMessage {
     pub received_at_ms: u64,
     pub agent_input: String,
     pub operation_id: String,
+}
+
+impl PendingWebhookMessage {
+    /// Who sent this message, as the conversation records it.
+    pub fn provenance(&self) -> crate::thread::WebhookProvenance {
+        crate::thread::WebhookProvenance {
+            hook_id: self.binding.hook_id.clone(),
+            delivery_id: self.id.delivery_id.clone(),
+            handler_revision: self.binding.handler_revision.clone(),
+            received_at: crate::webhook_inbox::rfc3339_ms(self.received_at_ms),
+        }
+    }
+}
+
+/// What became of a message whose post failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebhookRetry {
+    /// It stays queued, at the back of the rotation, until `retry_at_ms`.
+    Later { retry_at_ms: u64 },
+    /// It failed `MAX_POST_FAILURES` times and settled as refused.
+    GaveUp,
+}
+
+/// How long a message waits after its `failures`-th failed post.
+pub fn post_retry_delay_ms(failures: u32) -> u64 {
+    let doublings = failures.saturating_sub(1).min(16);
+    FIRST_POST_RETRY_MS
+        .saturating_mul(1 << doublings)
+        .min(MAX_POST_RETRY_MS)
 }
 
 /// A settled call that has not yet been reported. Carries no payload.
@@ -217,6 +257,8 @@ wire_names!(WebhookFailureCode {
     HandlerInterrupted => "handler_interrupted",
     DecryptFailed => "decrypt_failed",
     TargetMissing => "target_missing",
+    TargetClosed => "target_closed",
     HookRevoked => "hook_revoked",
     TargetMismatch => "target_mismatch",
+    DeliveryFailed => "delivery_failed",
 });

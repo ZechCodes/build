@@ -15,7 +15,7 @@
 
 use crate::store::webhook_inbox::{
     ClaimedWebhookCall, PendingWebhookMessage, WebhookBinding, WebhookCallId, WebhookFailureCode,
-    WebhookSettlement,
+    WebhookRetry, WebhookSettlement,
 };
 use crate::store::{Store, StoreError};
 use crate::templates;
@@ -50,7 +50,8 @@ pub enum EnqueueError {
     /// The destination can never take it, e.g. the agent was deleted; the
     /// call settles as refused with this code.
     Refused(WebhookFailureCode),
-    /// Transient or ambiguous; the message stays queued for the next drain.
+    /// Transient or ambiguous; the message stays queued and is tried again
+    /// after a backoff.
     Retry(String),
 }
 
@@ -59,7 +60,8 @@ pub enum EnqueueError {
 pub struct DrainReport {
     pub delivered: usize,
     pub refused: usize,
-    /// Messages left queued for a later drain.
+    /// Messages left queued for a later drain. A message given up after its
+    /// last failed post counts as refused.
     pub retry: usize,
 }
 
@@ -91,8 +93,10 @@ impl<'a> WebhookInbox<'a> {
                     now_ms,
                 )?,
                 Err(error) => {
-                    // Leave it for the lease to return; never settle on a
-                    // lookup that did not answer.
+                    // Never settle on a lookup that did not answer, and never
+                    // charge the call a script attempt for it either.
+                    self.store
+                        .webhook_release_claim(&claimed.id, claimed.attempt)?;
                     return Err(ClaimError::TargetsUnavailable(error));
                 }
             }
@@ -125,9 +129,11 @@ impl<'a> WebhookInbox<'a> {
         self.store.webhook_recover_after_restart(now_ms)
     }
 
-    /// Post up to `limit` queued messages. A message whose earlier post
-    /// landed is marked delivered without posting again; one whose target
-    /// is gone is refused; any other failure leaves it queued.
+    /// Post up to `limit` queued messages, one target's oldest at a time in
+    /// rotation. A message whose earlier post landed is marked delivered
+    /// without posting again; one whose target is gone or closed is refused;
+    /// a failed post backs off. A lookup that does not answer ends the drain
+    /// and charges no message for it.
     pub fn drain_messages(
         &self,
         targets: &dyn WebhookTargets,
@@ -136,28 +142,44 @@ impl<'a> WebhookInbox<'a> {
         limit: usize,
     ) -> Result<DrainReport, StoreError> {
         let mut report = DrainReport::default();
-        for message in self.store.webhook_pending_messages(limit)? {
-            match deliver_step(&message, targets, sink) {
-                Step::Delivered => {
-                    self.store.webhook_mark_delivered(
-                        &message.id,
-                        &message.operation_id,
-                        now_ms,
-                    )?;
-                    report.delivered += 1;
-                }
-                Step::Refused(code) => {
-                    self.store
-                        .webhook_refuse_message(&message.id, code, now_ms)?;
-                    report.refused += 1;
-                }
-                Step::Retry => {
-                    self.store.webhook_defer_message(&message.id)?;
-                    report.retry += 1;
-                }
+        for _ in 0..limit {
+            let Some(message) = self.store.webhook_pending_messages(now_ms, 1)?.pop() else {
+                break;
+            };
+            let step = deliver_step(&message, targets, sink);
+            self.record_step(&message, step, now_ms, &mut report)?;
+            if step == Step::Unanswered {
+                break;
             }
         }
         Ok(report)
+    }
+
+    fn record_step(
+        &self,
+        message: &PendingWebhookMessage,
+        step: Step,
+        now_ms: u64,
+        report: &mut DrainReport,
+    ) -> Result<(), StoreError> {
+        match step {
+            Step::Delivered => {
+                self.store
+                    .webhook_mark_delivered(&message.id, &message.operation_id, now_ms)?;
+                report.delivered += 1;
+            }
+            Step::Refused(code) => {
+                self.store
+                    .webhook_refuse_message(&message.id, code, now_ms)?;
+                report.refused += 1;
+            }
+            Step::PostFailed => match self.store.webhook_retry_message(&message.id, now_ms)? {
+                WebhookRetry::Later { .. } => report.retry += 1,
+                WebhookRetry::GaveUp => report.refused += 1,
+            },
+            Step::Unanswered => report.retry += 1,
+        }
+        Ok(())
     }
 }
 
@@ -170,10 +192,14 @@ pub enum ClaimError {
     TargetsUnavailable(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Delivered,
     Refused(WebhookFailureCode),
-    Retry,
+    /// The post itself failed: back off before trying it again.
+    PostFailed,
+    /// A lookup did not answer, so nothing is known about the message.
+    Unanswered,
 }
 
 fn deliver_step(
@@ -184,17 +210,17 @@ fn deliver_step(
     match sink.already_enqueued(&message.operation_id) {
         Ok(true) => return Step::Delivered,
         Ok(false) => {}
-        Err(_) => return Step::Retry,
+        Err(_) => return Step::Unanswered,
     }
     match targets.check(&message.id, &message.binding) {
         Ok(TargetCheck::Deliver) => {}
         Ok(TargetCheck::Refuse(code)) => return Step::Refused(code),
-        Err(_) => return Step::Retry,
+        Err(_) => return Step::Unanswered,
     }
     match sink.enqueue(message) {
         Ok(()) => Step::Delivered,
         Err(EnqueueError::Refused(code)) => Step::Refused(code),
-        Err(EnqueueError::Retry(_)) => Step::Retry,
+        Err(EnqueueError::Retry(_)) => Step::PostFailed,
     }
 }
 
@@ -230,20 +256,26 @@ pub fn frame_agent_input(
 /// so no output can fake a closing fence or a second frame.
 const FENCE_PREFIX: &str = "----- webhook output";
 
+/// Sixteen letters, none of them a hex digit.
+const FENCE_NONCE_LETTERS: &[u8; 16] = b"ghjkmnpqrstvwxyz";
+
 /// A fence unique to the call and its output.
 fn fence_line(id: &WebhookCallId, output: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(crate::store::webhook_inbox::webhook_operation_id(id).as_bytes());
     hasher.update([0]);
     hasher.update(output.as_bytes());
+    // Letters outside the hex digits, so no reader of the message (the
+    // conversation's commit detection, or the agent) mistakes it for a sha.
     let nonce: String = hasher.finalize()[..12]
         .iter()
-        .map(|byte| format!("{byte:02x}"))
+        .flat_map(|byte| [byte >> 4, byte & 0x0f])
+        .map(|nibble| char::from(FENCE_NONCE_LETTERS[usize::from(nibble)]))
         .collect();
     format!("{FENCE_PREFIX} {nonce} -----")
 }
 
-fn rfc3339_ms(ms: u64) -> String {
+pub(crate) fn rfc3339_ms(ms: u64) -> String {
     let nanos = i128::from(ms) * 1_000_000;
     time::OffsetDateTime::from_unix_timestamp_nanos(nanos)
         .ok()

@@ -78,6 +78,12 @@ pub(crate) const MESSAGE_WEBHOOK_CALL: &str = template!("messages/webhook_call.m
 pub(crate) const MESSAGE_DELIVERY_SCOPE_OPERATION: &str =
     template!("messages/delivery_scope_operation.md");
 
+/// What a delivery asks for when a webhook sent every message in it, so the
+/// agent reads it as relayed data rather than the user speaking:
+/// `{operation_id}`, `{start}`, `{end}`.
+pub(crate) const MESSAGE_DELIVERY_SCOPE_WEBHOOK: &str =
+    template!("messages/delivery_scope_webhook.md");
+
 /// What a delivery asks for, as the thread's unread messages: `{start}`, `{end}`.
 pub(crate) const MESSAGE_DELIVERY_SCOPE_UNREAD: &str =
     template!("messages/delivery_scope_unread.md");

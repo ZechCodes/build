@@ -258,7 +258,7 @@ fn a_stale_attempt_cannot_settle_a_reclaimed_call() {
         Err(StoreError::WebhookInbox(WebhookInboxError::StaleClaim))
     ));
     succeed(&store, &second, "fresh", 100_002);
-    let pending = store.webhook_pending_messages(10).unwrap();
+    let pending = store.webhook_pending_messages(0, 10).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].agent_input, "fresh");
 }
@@ -269,7 +269,7 @@ fn success_records_the_message_and_its_operation_id_together_and_purges_the_seal
     store.webhook_accept(&call("d1", 10)).unwrap();
     let claimed = store.webhook_claim_next(100, LEASE_MS).unwrap().unwrap();
     succeed(&store, &claimed, "hello", 200);
-    let pending = store.webhook_pending_messages(10).unwrap();
+    let pending = store.webhook_pending_messages(0, 10).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].operation_id, webhook_operation_id(&id("d1")));
     assert_eq!(pending[0].binding, binding());
@@ -305,7 +305,7 @@ fn an_agent_input_over_the_message_cap_settles_as_output_too_large() {
         &"x".repeat(MAX_AGENT_INPUT_BYTES + 1),
         200,
     );
-    assert!(store.webhook_pending_messages(10).unwrap().is_empty());
+    assert!(store.webhook_pending_messages(0, 10).unwrap().is_empty());
     let outcome = &store.webhook_unreported_outcomes(10).unwrap()[0];
     assert_eq!(outcome.state, WebhookCallState::ScriptFailed);
     assert_eq!(
@@ -331,7 +331,7 @@ fn delivery_is_marked_once_and_clears_the_agent_input() {
         store.webhook_mark_delivered(&id("d1"), "webhook-other", 302),
         Err(StoreError::WebhookInbox(WebhookInboxError::StaleClaim))
     ));
-    assert!(store.webhook_pending_messages(10).unwrap().is_empty());
+    assert!(store.webhook_pending_messages(0, 10).unwrap().is_empty());
     assert_eq!(store.webhook_agent_input_for_test(&id("d1")), None);
     let outcomes = store.webhook_unreported_outcomes(10).unwrap();
     assert_eq!(outcomes.len(), 1);
@@ -354,7 +354,7 @@ fn a_queued_message_survives_a_restart() {
     }
     let store = Store::new(dir.path()).unwrap();
     assert_eq!(store.webhook_recover_after_restart(300).unwrap(), 0);
-    let pending = store.webhook_pending_messages(10).unwrap();
+    let pending = store.webhook_pending_messages(0, 10).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].agent_input, "hello");
 }
@@ -400,7 +400,7 @@ fn a_queued_message_can_be_refused_when_its_target_is_gone() {
     store
         .webhook_refuse_message(&id("d1"), WebhookFailureCode::TargetMissing, 300)
         .unwrap();
-    assert!(store.webhook_pending_messages(10).unwrap().is_empty());
+    assert!(store.webhook_pending_messages(0, 10).unwrap().is_empty());
     assert_eq!(store.webhook_agent_input_for_test(&id("d1")), None);
     let outcome = &store.webhook_unreported_outcomes(10).unwrap()[0];
     assert_eq!(outcome.state, WebhookCallState::Refused);

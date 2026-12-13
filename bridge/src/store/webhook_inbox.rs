@@ -146,19 +146,27 @@ impl Store {
         })
     }
 
-    /// Messages waiting for their thread post, oldest first.
+    /// Messages ready for their thread post now, in rotation order. Only the
+    /// oldest message of each target is ever ready, so a target's messages
+    /// post in the order they were queued; one waiting out a retry holds
+    /// back its own target and no other.
     pub fn webhook_pending_messages(
         &self,
+        now_ms: u64,
         limit: usize,
     ) -> Result<Vec<PendingWebhookMessage>, StoreError> {
         let sql = format!(
-            "SELECT {BINDING_COLUMNS}, agent_input, operation_id FROM webhook_inbox
-             WHERE state='delivering' ORDER BY queue_position LIMIT ?1"
+            "SELECT {BINDING_COLUMNS}, agent_input, operation_id FROM webhook_inbox m
+             WHERE state='delivering' AND COALESCE(retry_at_ms, 0)<=?1 AND {IS_TARGET_HEAD}
+             ORDER BY queue_position LIMIT ?2"
         );
         let conn = self.connection();
         let messages = conn
             .prepare_cached(&sql)?
-            .query_map([limit as i64], pending_message_from_row)?
+            .query_map(
+                params![sql_u64(now_ms)?, limit as i64],
+                pending_message_from_row,
+            )?
             .collect::<Result<_, _>>()?;
         Ok(messages)
     }
@@ -191,31 +199,63 @@ impl Store {
                     tx.execute(
                         &format!(
                             "UPDATE webhook_inbox SET state='delivered', settled_at_ms=?4,
-                             agent_input=NULL, queue_position=NULL WHERE {KEY_MATCH}"
+                             agent_input=NULL, queue_position=NULL, retry_at_ms=NULL
+                             WHERE {KEY_MATCH}"
                         ),
                         params![device, epoch, delivery, now],
                     )?;
-                    Ok(())
+                    Keyed { tx, id, now }.pass_the_turn()
                 }
                 _ => Err(stale()),
             }
         })
     }
 
-    /// A post that may succeed later goes to the back of the outbox, behind
-    /// every message already waiting, so a target that keeps failing cannot
-    /// hold the front. Its message and operation id are unchanged.
-    pub fn webhook_defer_message(&self, id: &WebhookCallId) -> Result<(), StoreError> {
+    /// Record a failed post. The message keeps its place in its target's
+    /// order, waits out a backoff that grows with each failure, and goes to
+    /// the back of the rotation; after `MAX_POST_FAILURES` it settles as
+    /// refused with `delivery_failed`.
+    pub fn webhook_retry_message(
+        &self,
+        id: &WebhookCallId,
+        now_ms: u64,
+    ) -> Result<WebhookRetry, StoreError> {
+        let now = sql_u64(now_ms)?;
+        self.in_transaction(|tx| {
+            let keyed = Keyed { tx, id, now };
+            let failures = keyed.count_post_failure()?;
+            if failures >= MAX_POST_FAILURES {
+                keyed.finish(
+                    WebhookCallState::Refused,
+                    WebhookFailureCode::DeliveryFailed,
+                )?;
+                keyed.pass_the_turn()?;
+                return Ok(WebhookRetry::GaveUp);
+            }
+            let retry_at_ms = now_ms.saturating_add(post_retry_delay_ms(failures));
+            keyed.wait_until(retry_at_ms)?;
+            Ok(WebhookRetry::Later { retry_at_ms })
+        })
+    }
+
+    /// Hand a claim back untried, as if it had never been made: the target
+    /// lookup that must precede the script did not answer, so the attempt
+    /// it took is returned with it.
+    pub fn webhook_release_claim(
+        &self,
+        id: &WebhookCallId,
+        attempt: u32,
+    ) -> Result<(), StoreError> {
         let (device, epoch, delivery) = id_params(id)?;
         self.in_transaction(|tx| {
-            let moved = tx.execute(
+            let released = tx.execute(
                 &format!(
-                    "UPDATE webhook_inbox SET queue_position={NEXT_QUEUE_POSITION}
-                     WHERE {KEY_MATCH} AND state='delivering'"
+                    "UPDATE webhook_inbox SET state='pending', attempt=attempt-1,
+                     lease_until_ms=NULL WHERE {KEY_MATCH} AND state='running' AND attempt=?4"
                 ),
-                params![device, epoch, delivery],
+                params![device, epoch, delivery, attempt],
             )?;
-            (moved == 1).then_some(()).ok_or_else(stale)
+            (released == 1).then_some(()).ok_or_else(stale)
         })
     }
 
@@ -231,7 +271,8 @@ impl Store {
         self.in_transaction(|tx| {
             let keyed = Keyed { tx, id, now };
             keyed.require_state(WebhookCallState::Delivering)?;
-            keyed.finish(WebhookCallState::Refused, code)
+            keyed.finish(WebhookCallState::Refused, code)?;
+            keyed.pass_the_turn()
         })
     }
 
@@ -379,8 +420,8 @@ impl Keyed<'_, '_> {
         self.tx.execute(
             &format!(
                 "UPDATE webhook_inbox SET state='delivering', agent_input=?4, operation_id=?5,
-                 queue_position={NEXT_QUEUE_POSITION}, sealed=NULL, lease_until_ms=NULL
-                 WHERE {KEY_MATCH}"
+                 queue_seq={NEXT_QUEUE_SEQ}, queue_position={NEXT_QUEUE_POSITION},
+                 sealed=NULL, lease_until_ms=NULL WHERE {KEY_MATCH}"
             ),
             params![
                 device,
@@ -400,7 +441,7 @@ impl Keyed<'_, '_> {
             &format!(
                 "UPDATE webhook_inbox SET state=?4, failure_code=?5, settled_at_ms=?6,
                  sealed=NULL, agent_input=NULL, operation_id=NULL, lease_until_ms=NULL,
-                 queue_position=NULL WHERE {KEY_MATCH}"
+                 queue_position=NULL, retry_at_ms=NULL WHERE {KEY_MATCH}"
             ),
             params![
                 device,
@@ -410,6 +451,55 @@ impl Keyed<'_, '_> {
                 code.as_str(),
                 self.now
             ],
+        )?;
+        Ok(())
+    }
+
+    /// One more failed post for this queued message; returns the new count.
+    fn count_post_failure(&self) -> Result<u32, StoreError> {
+        let (device, epoch, delivery) = id_params(self.id)?;
+        let failures: Option<u32> = self
+            .tx
+            .prepare_cached(&format!(
+                "UPDATE webhook_inbox SET post_failures=post_failures+1
+                 WHERE {KEY_MATCH} AND state='delivering' RETURNING post_failures"
+            ))?
+            .query_row(params![device, epoch, delivery], |r| r.get(0))
+            .optional()?;
+        failures.ok_or_else(stale)
+    }
+
+    /// Hold this queued message until `retry_at_ms`, at the back of the
+    /// rotation so every other target goes first.
+    fn wait_until(&self, retry_at_ms: u64) -> Result<(), StoreError> {
+        let (device, epoch, delivery) = id_params(self.id)?;
+        self.tx.execute(
+            &format!(
+                "UPDATE webhook_inbox SET retry_at_ms=?4, queue_position={NEXT_QUEUE_POSITION}
+                 WHERE {KEY_MATCH}"
+            ),
+            params![device, epoch, delivery, sql_u64(retry_at_ms)?],
+        )?;
+        Ok(())
+    }
+
+    /// This row has left the queue: its target's next message, if any, takes
+    /// its turn at the back of the rotation, so a target with a backlog gets
+    /// one post per round and never holds the front. `queue_seq` is unique
+    /// among queued rows (each is one past the largest), so it names one row.
+    fn pass_the_turn(&self) -> Result<(), StoreError> {
+        let (device, epoch, delivery) = id_params(self.id)?;
+        self.tx.execute(
+            &format!(
+                "UPDATE webhook_inbox SET queue_position={NEXT_QUEUE_POSITION}
+                 WHERE state='delivering' AND queue_seq=(
+                   SELECT MIN(o.queue_seq) FROM webhook_inbox o, webhook_inbox done
+                   WHERE done.device_id=?1 AND done.device_epoch=?2 AND done.delivery_id=?3
+                   AND o.state='delivering'
+                   AND o.target_entity_id=done.target_entity_id
+                   AND o.target_agent_id=done.target_agent_id)"
+            ),
+            params![device, epoch, delivery],
         )?;
         Ok(())
     }

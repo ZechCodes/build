@@ -74,6 +74,8 @@ struct Sink {
     refuse: bool,
     /// Agents whose posts fail transiently every time.
     unreachable: BTreeSet<String>,
+    /// Every post attempted, landed or not.
+    attempts: usize,
 }
 
 impl WebhookMessageSink for Sink {
@@ -82,6 +84,7 @@ impl WebhookMessageSink for Sink {
     }
 
     fn enqueue(&mut self, message: &PendingWebhookMessage) -> Result<(), EnqueueError> {
+        self.attempts += 1;
         if self.refuse || self.unreachable.contains(&message.binding.target.agent_id) {
             return Err(EnqueueError::Retry("downstream unavailable".into()));
         }
@@ -149,12 +152,13 @@ fn a_lost_downstream_reply_never_posts_a_second_message() {
     let first = inbox.drain_messages(&targets, &mut sink, 300, 10).unwrap();
     assert_eq!((first.delivered, first.retry), (0, 1));
     sink.lose_replies = false;
-    let second = inbox.drain_messages(&targets, &mut sink, 400, 10).unwrap();
+    let due = 300 + FIRST_POST_RETRY_MS;
+    let second = inbox.drain_messages(&targets, &mut sink, due, 10).unwrap();
     assert_eq!(second.delivered, 1);
     assert_eq!(sink.posted.borrow().len(), 1);
     assert_eq!(
         inbox
-            .drain_messages(&targets, &mut sink, 500, 10)
+            .drain_messages(&targets, &mut sink, due + 1, 10)
             .unwrap()
             .delivered,
         0
@@ -174,7 +178,9 @@ fn a_message_already_posted_is_marked_delivered_even_if_its_target_is_gone_now()
     run_once(&inbox, &targets, Ok("hello"));
     inbox.drain_messages(&targets, &mut sink, 300, 10).unwrap();
     targets.agents.clear();
-    let report = inbox.drain_messages(&targets, &mut sink, 400, 10).unwrap();
+    let report = inbox
+        .drain_messages(&targets, &mut sink, 300 + FIRST_POST_RETRY_MS, 10)
+        .unwrap();
     assert_eq!(report.delivered, 1);
     let outcome = &store.webhook_unreported_outcomes(10).unwrap()[0];
     assert_eq!(outcome.state, WebhookCallState::Delivered);
@@ -327,7 +333,7 @@ fn a_stale_completion_is_reported_and_changes_nothing() {
         inbox.complete(&first, Ok("late".into()), 100_001),
         Err(StoreError::WebhookInbox(WebhookInboxError::StaleClaim))
     ));
-    assert!(store.webhook_pending_messages(10).unwrap().is_empty());
+    assert!(store.webhook_pending_messages(0, 10).unwrap().is_empty());
 }
 
 #[test]
@@ -348,29 +354,9 @@ fn a_downstream_refusal_is_retried_not_dropped() {
             .retry,
         1
     );
-    assert_eq!(store.webhook_pending_messages(10).unwrap().len(), 1);
-}
-
-#[test]
-fn messages_that_keep_failing_do_not_starve_newer_ones() {
-    let (_dir, store) = store();
-    let inbox = WebhookInbox::new(&store);
-    let targets = Targets::with_agents(&["stuck", "healthy"]);
-    let mut sink = Sink {
-        unreachable: BTreeSet::from(["stuck".to_string()]),
-        ..Sink::default()
-    };
-    for (delivery, agent) in [("d1", "stuck"), ("d2", "stuck"), ("d3", "healthy")] {
-        store.webhook_accept(&call(delivery, agent)).unwrap();
-        run_once(&inbox, &targets, Ok("hello"));
-    }
-    let first = inbox.drain_messages(&targets, &mut sink, 300, 2).unwrap();
-    assert_eq!((first.delivered, first.retry), (0, 2));
-    let second = inbox.drain_messages(&targets, &mut sink, 400, 2).unwrap();
-    assert_eq!(second.delivered, 1, "the healthy call is reached next");
-    let third = inbox.drain_messages(&targets, &mut sink, 500, 2).unwrap();
-    assert_eq!((third.delivered, third.retry), (0, 2));
-    assert_eq!(store.webhook_pending_messages(10).unwrap().len(), 2);
+    assert!(store.webhook_pending_messages(300, 10).unwrap().is_empty());
+    let due = 300 + FIRST_POST_RETRY_MS;
+    assert_eq!(store.webhook_pending_messages(due, 10).unwrap().len(), 1);
 }
 
 fn queue_ready(store: &Store, targets: &Targets, delivery: &str, agent: &str) {
@@ -395,49 +381,69 @@ fn posted_deliveries(store: &Store) -> Vec<String> {
         .collect()
 }
 
+/// Drain one message at a time at `now`, as often as it takes.
+fn drain_one(store: &Store, targets: &Targets, sink: &mut Sink, now: u64) -> DrainReport {
+    WebhookInbox::new(store)
+        .drain_messages(targets, sink, now, 1)
+        .unwrap()
+}
+
 #[test]
-fn with_limit_one_a_failing_message_yields_to_the_next() {
+fn a_retrying_target_holds_back_only_its_own_later_messages_across_a_restart() {
+    let (dir, store) = store();
+    let targets = Targets::with_agents(&["a", "b"]);
+    let mut sink = sink_failing_for("a");
+    // Every call shares one receipt time; only enqueue order tells them apart.
+    queue_ready(&store, &targets, "a1", "a");
+    queue_ready(&store, &targets, "a2", "a");
+    queue_ready(&store, &targets, "b1", "b");
+
+    assert_eq!(drain_one(&store, &targets, &mut sink, 1_000).retry, 1);
+    assert_eq!(drain_one(&store, &targets, &mut sink, 1_001).delivered, 1);
+    let idle = drain_one(&store, &targets, &mut sink, 1_002);
+    assert_eq!(
+        (idle.delivered, idle.retry),
+        (0, 0),
+        "a2 waits behind a1 while a1 backs off"
+    );
+
+    drop(store);
+    let store = Store::new(dir.path()).unwrap();
+    sink.unreachable.clear();
+    let due = 1_000 + FIRST_POST_RETRY_MS;
+    assert_eq!(drain_one(&store, &targets, &mut sink, due).delivered, 1);
+    assert_eq!(drain_one(&store, &targets, &mut sink, due + 1).delivered, 1);
+    assert_eq!(posted_deliveries(&store), ["b1", "a1", "a2"]);
+}
+
+#[test]
+fn targets_take_turns_so_one_backlog_cannot_hold_the_front() {
     let (_dir, store) = store();
-    let inbox = WebhookInbox::new(&store);
-    let targets = Targets::with_agents(&["stuck", "healthy"]);
-    let mut sink = sink_failing_for("stuck");
-    queue_ready(&store, &targets, "d1", "stuck");
-    queue_ready(&store, &targets, "d2", "healthy");
-    assert_eq!(
-        inbox
-            .drain_messages(&targets, &mut sink, 300, 1)
-            .unwrap()
-            .retry,
-        1
-    );
-    assert_eq!(
-        inbox
-            .drain_messages(&targets, &mut sink, 300, 1)
-            .unwrap()
-            .delivered,
-        1
-    );
-    assert_eq!(posted_deliveries(&store), ["d2"]);
+    let targets = Targets::with_agents(&["a", "b"]);
+    let mut sink = Sink::default();
+    for delivery in ["a1", "a2", "a3"] {
+        queue_ready(&store, &targets, delivery, "a");
+    }
+    queue_ready(&store, &targets, "b1", "b");
+    for now in 1_000..1_004 {
+        assert_eq!(drain_one(&store, &targets, &mut sink, now).delivered, 1);
+    }
+    assert_eq!(posted_deliveries(&store), ["a1", "b1", "a2", "a3"]);
 }
 
 #[test]
 fn a_recovered_retry_is_delivered_while_new_calls_keep_arriving() {
     let (_dir, store) = store();
-    let inbox = WebhookInbox::new(&store);
     let targets = Targets::with_agents(&["flaky", "healthy"]);
     let mut sink = sink_failing_for("flaky");
     queue_ready(&store, &targets, "flaky-1", "flaky");
-    assert_eq!(
-        inbox
-            .drain_messages(&targets, &mut sink, 300, 1)
-            .unwrap()
-            .retry,
-        1
-    );
+    assert_eq!(drain_one(&store, &targets, &mut sink, 1_000).retry, 1);
     sink.unreachable.clear();
-    for round in 0..4 {
+    let mut now = 1_000;
+    for round in 0..6 {
         queue_ready(&store, &targets, &format!("new-{round}"), "healthy");
-        inbox.drain_messages(&targets, &mut sink, 300, 1).unwrap();
+        now += 2_000;
+        drain_one(&store, &targets, &mut sink, now);
     }
     let delivered = posted_deliveries(&store);
     assert!(delivered.contains(&"flaky-1".to_string()), "{delivered:?}");
@@ -445,25 +451,100 @@ fn a_recovered_retry_is_delivered_while_new_calls_keep_arriving() {
 }
 
 #[test]
-fn the_retry_order_survives_a_restart() {
+fn a_failing_post_backs_off_instead_of_retrying_on_every_drain() {
     let (dir, store) = store();
-    let targets = Targets::with_agents(&["stuck", "healthy"]);
-    let mut sink = sink_failing_for("stuck");
-    queue_ready(&store, &targets, "d1", "stuck");
-    queue_ready(&store, &targets, "d2", "healthy");
-    WebhookInbox::new(&store)
-        .drain_messages(&targets, &mut sink, 300, 1)
+    let targets = Targets::with_agents(&["a"]);
+    let mut sink = sink_failing_for("a");
+    queue_ready(&store, &targets, "a1", "a");
+    let inbox = WebhookInbox::new(&store);
+    inbox
+        .drain_messages(&targets, &mut sink, 1_000, 10)
         .unwrap();
+    for now in [1_001, 2_000, 1_000 + FIRST_POST_RETRY_MS - 1] {
+        inbox.drain_messages(&targets, &mut sink, now, 10).unwrap();
+    }
+    assert_eq!(sink.attempts, 1, "no retry before the first backoff ends");
+
+    let second = 1_000 + FIRST_POST_RETRY_MS;
+    inbox
+        .drain_messages(&targets, &mut sink, second, 10)
+        .unwrap();
+    assert_eq!(sink.attempts, 2);
+    // The longer second backoff is durable.
     drop(store);
-    let reopened = Store::new(dir.path()).unwrap();
-    let next = reopened.webhook_pending_messages(1).unwrap();
-    assert_eq!(next[0].id.delivery_id, "d2");
-    let message = &reopened.webhook_pending_messages(10).unwrap()[1];
-    assert_eq!(message.operation_id, webhook_operation_id(&message.id));
+    let store = Store::new(dir.path()).unwrap();
+    let inbox = WebhookInbox::new(&store);
+    let third = second + 2 * FIRST_POST_RETRY_MS;
+    inbox
+        .drain_messages(&targets, &mut sink, third - 1, 10)
+        .unwrap();
+    assert_eq!(sink.attempts, 2);
+    inbox
+        .drain_messages(&targets, &mut sink, third, 10)
+        .unwrap();
+    assert_eq!(sink.attempts, 3);
 }
 
 #[test]
-fn only_a_waiting_message_can_be_deferred() {
+fn a_post_that_never_lands_is_given_up_and_its_target_moves_on() {
+    let (_dir, store) = store();
+    let targets = Targets::with_agents(&["a"]);
+    let mut sink = sink_failing_for("a");
+    queue_ready(&store, &targets, "a1", "a");
+    queue_ready(&store, &targets, "a2", "a");
+    let mut now = 1_000;
+    for _ in 0..MAX_POST_FAILURES {
+        drain_one(&store, &targets, &mut sink, now);
+        now += MAX_POST_RETRY_MS;
+    }
+    assert_eq!(sink.attempts, MAX_POST_FAILURES as usize);
+    let outcome = &store.webhook_unreported_outcomes(10).unwrap()[0];
+    assert_eq!(outcome.id.delivery_id, "a1");
+    assert_eq!(outcome.state, WebhookCallState::Refused);
+    assert_eq!(
+        outcome.failure_code,
+        Some(WebhookFailureCode::DeliveryFailed)
+    );
+    sink.unreachable.clear();
+    assert_eq!(drain_one(&store, &targets, &mut sink, now).delivered, 1);
+    assert_eq!(posted_deliveries(&store), ["a2"]);
+}
+
+#[test]
+fn a_registry_outage_while_draining_spends_no_post_retry() {
+    let (_dir, store) = store();
+    let mut targets = Targets::with_agents(&["a"]);
+    let mut sink = Sink::default();
+    queue_ready(&store, &targets, "a1", "a");
+    targets.unavailable = true;
+    for now in 1_000..1_020 {
+        assert_eq!(drain_one(&store, &targets, &mut sink, now).retry, 1);
+    }
+    targets.unavailable = false;
+    assert_eq!(drain_one(&store, &targets, &mut sink, 1_020).delivered, 1);
+}
+
+#[test]
+fn a_registry_outage_spends_no_script_attempt() {
+    let (_dir, store) = store();
+    let inbox = WebhookInbox::new(&store);
+    let mut targets = Targets::with_agents(&["a"]);
+    store.webhook_accept(&call("d1", "a")).unwrap();
+    targets.unavailable = true;
+    for now in 0..(u64::from(MAX_ATTEMPTS) + 2) {
+        assert!(matches!(
+            inbox.claim(100 + now, LEASE_MS, &targets),
+            Err(ClaimError::TargetsUnavailable(_))
+        ));
+    }
+    targets.unavailable = false;
+    let claimed = inbox.claim(200, LEASE_MS, &targets).unwrap().unwrap();
+    assert_eq!(claimed.attempt, 1);
+    assert!(store.webhook_unreported_outcomes(10).unwrap().is_empty());
+}
+
+#[test]
+fn only_a_waiting_message_can_be_retried() {
     let (_dir, store) = store();
     let inbox = WebhookInbox::new(&store);
     let targets = Targets::with_agents(&["agent-1"]);
@@ -472,7 +553,36 @@ fn only_a_waiting_message_can_be_deferred() {
         .drain_messages(&targets, &mut Sink::default(), 300, 10)
         .unwrap();
     assert!(matches!(
-        store.webhook_defer_message(&call("d1", "agent-1").id),
+        store.webhook_retry_message(&call("d1", "agent-1").id, 400),
         Err(StoreError::WebhookInbox(WebhookInboxError::StaleClaim))
     ));
+}
+
+#[test]
+fn the_fence_carries_no_hex_a_reader_could_take_for_a_commit() {
+    let message = call("d1", "agent-1");
+    for output in ["hello", "deploy finished", "4d763b8c29c65a328a19ddb9"] {
+        let framed = frame_agent_input(
+            &message.id,
+            &message.binding,
+            message.received_at_ms,
+            output,
+        )
+        .unwrap();
+        let fence = framed
+            .lines()
+            .find(|line| line.starts_with(FENCE_PREFIX))
+            .unwrap();
+        let nonce = fence
+            .trim_start_matches(FENCE_PREFIX)
+            .trim_end_matches('-')
+            .trim();
+        assert_eq!(nonce.len(), 24, "{fence}");
+        assert!(
+            nonce
+                .chars()
+                .all(|c| c.is_ascii_lowercase() && !c.is_ascii_hexdigit()),
+            "{fence}"
+        );
+    }
 }

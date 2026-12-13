@@ -25,7 +25,10 @@ CREATE TABLE IF NOT EXISTS webhook_inbox (
  lease_until_ms INTEGER,
  agent_input TEXT,
  operation_id TEXT,
+ queue_seq INTEGER,
  queue_position INTEGER,
+ post_failures INTEGER NOT NULL DEFAULT 0,
+ retry_at_ms INTEGER,
  failure_code TEXT,
  settled_at_ms INTEGER,
  reported INTEGER NOT NULL DEFAULT 0,
@@ -37,6 +40,8 @@ CREATE INDEX IF NOT EXISTS webhook_inbox_by_hook
  ON webhook_inbox(device_id, hook_id, state, received_at_ms);
 CREATE INDEX IF NOT EXISTS webhook_inbox_queue
  ON webhook_inbox(queue_position) WHERE state='delivering';
+CREATE INDEX IF NOT EXISTS webhook_inbox_target_queue
+ ON webhook_inbox(target_entity_id, target_agent_id, queue_seq) WHERE state='delivering';
 CREATE INDEX IF NOT EXISTS webhook_inbox_unreported
  ON webhook_inbox(settled_at_ms) WHERE reported=0;";
 
@@ -50,6 +55,16 @@ pub(super) const BINDING_COLUMNS: &str =
 /// the move share one transaction.
 pub(super) const NEXT_QUEUE_POSITION: &str = "(SELECT COALESCE(MAX(queue_position), 0) + 1
  FROM webhook_inbox WHERE state='delivering')";
+/// The next enqueue sequence: fixed when a message is queued and never
+/// changed, so each target's messages keep their order however often the
+/// rotation moves them.
+pub(super) const NEXT_QUEUE_SEQ: &str = "(SELECT COALESCE(MAX(queue_seq), 0) + 1
+ FROM webhook_inbox WHERE state='delivering')";
+/// A queued message with no older message for the same target ahead of it.
+/// `m` is the candidate row.
+pub(super) const IS_TARGET_HEAD: &str = "NOT EXISTS (SELECT 1 FROM webhook_inbox o
+ WHERE o.state='delivering' AND o.target_entity_id=m.target_entity_id
+ AND o.target_agent_id=m.target_agent_id AND o.queue_seq<m.queue_seq)";
 pub(super) const TERMINAL_STATES: &str = "('delivered','script_failed','refused')";
 pub(super) const UNSETTLED_STATES: &str = "('pending','running','delivering')";
 /// States whose rows still hold sealed bytes, and so still need their key.

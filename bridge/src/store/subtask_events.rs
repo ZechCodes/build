@@ -98,6 +98,22 @@ const PARENT_ALL_REQUIRED_DONE: &str = "SELECT p.task_id FROM tracker_task_summa
         AND json_extract(p.record,'$.subtasks.required')=json_extract(p.record,'$.subtasks.required_done')";
 
 impl super::Store {
+    /// Use the board's required-child counts, maintained in the task write
+    /// transaction. A leaf has a summary row with no counts.
+    pub(crate) fn has_unfinished_required_subtasks(
+        &self,
+        parent_id: &str,
+    ) -> Result<bool, StoreError> {
+        Ok(self
+            .connection()
+            .prepare_cached(
+                "SELECT COALESCE(json_extract(record,'$.subtasks.required') >
+                    json_extract(record,'$.subtasks.required_done'),0)
+                 FROM tracker_task_summaries WHERE task_id=?1",
+            )?
+            .query_row([parent_id], |row| row.get(0))?)
+    }
+
     pub fn parent_with_all_required_done(
         &self,
         child_id: &str,

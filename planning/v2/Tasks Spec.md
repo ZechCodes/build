@@ -165,7 +165,7 @@ under the parent, and `subtask_finished` (`task_id`, `number`, `outcome`:
 inbox row's last event, and no tracker is told. When a required child's move
 to Done leaves every required child Done, the parent's agent assignee (unless
 it made the move) gets one notice, "All required sub-tasks of #N are done —
-move it on when it is."; the parent's column stays manual.
+move it on when it is."
 
 The Board and List show top-level tasks when the bridge advertises
 `tasks.listSubtasks`; "Show sub-tasks" brings children back (not on the
@@ -1525,13 +1525,13 @@ was delivered into: that is the same message arriving, seen from the other side.
 Two things happen without anyone asking.
 
 **An agent that holds a dispatched task reports Complete.** The task moves to
-`in_review` with a `moved` event whose payload says `{"by": "report"}`. It holds
-the task when the task's `assignee` is `{"kind":"agent"}` naming that agent,
-or the task's `links.conversation_ids` holds that agent's conversation owner
-and nobody else holds it. One report moves at most one task — the one most
-recently dispatched to that agent. A Blocked or Failed report moves nothing:
-blocked is not ready to look at, and a board that said it was would be lying in
-the direction that wastes a reviewer's time.
+`in_review` with a `moved` event whose payload says `{"by": "report"}` when the
+turn consumed its assignment and the task is open and actionable. A task with
+a saved review or an unfinished required sub-task stays in its current column.
+The bridge uses the same direct-child counts as task summaries. An open child
+outside Done or Later with no saved review holds up the handoff, including
+ordinary work in In review. Explicit moves remain available before children
+finish. Blocked and Failed reports leave the task in its current column.
 
 **A report does not comment.** It used to: the report's body was copied onto the
 task. That made every end-of-turn report a task comment, including four an

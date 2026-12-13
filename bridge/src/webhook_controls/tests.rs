@@ -378,3 +378,70 @@ async fn a_late_first_reply_superseded_by_a_newer_rotation_reveals_nothing() {
         .unwrap()
         .is_some());
 }
+
+#[tokio::test]
+async fn a_delete_reports_its_revocation_and_a_retry_returns_the_first_result() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    fx.hosted().with(|s| s.pending.insert("hk_1".into(), 2));
+
+    let first = fx.controls.delete("hk_1", 2, "op-1").await.unwrap();
+    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    assert_eq!(
+        first,
+        HookDeletion {
+            hook_id: "hk_1".into(),
+            cancelled_pending: 2,
+            revoked_at_ms: 7_000,
+            revision: record.revision,
+        }
+    );
+
+    fx.hosted().with(|s| s.pending.insert("hk_1".into(), 0));
+    let retried = fx.controls.delete("hk_1", 2, "op-1").await.unwrap();
+    assert_eq!(retried, first);
+    fx.hosted().with(|s| assert_eq!(s.deleted, ["hk_1"]));
+}
+
+#[tokio::test]
+async fn a_revoked_hook_refuses_new_rotations_and_deletions_as_conflicts() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    fx.controls.delete("hk_1", 0, "op-1").await.unwrap();
+
+    let rotate = fx
+        .controls
+        .rotate("hk_1", RotationMode::Immediate, "op-2")
+        .await;
+    assert_eq!(rotate.unwrap_err(), ControlError::Conflict);
+    let delete = fx.controls.delete("hk_1", 0, "op-3").await;
+    assert_eq!(delete.unwrap_err(), ControlError::Conflict);
+    let unknown = fx.controls.delete("hk_9", 0, "op-4").await;
+    assert_eq!(unknown.unwrap_err(), ControlError::NotFound);
+}
+
+#[tokio::test]
+async fn a_rotation_reports_the_registry_revision_it_left() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+
+    let issued = fx
+        .controls
+        .rotate("hk_1", RotationMode::Immediate, "op-1")
+        .await
+        .unwrap();
+    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    assert_eq!(issued.revision, record.revision);
+}

@@ -133,6 +133,18 @@ pub struct IssuedCredential {
     pub secret: Option<OneTimeSecret>,
     pub replayed: bool,
     pub superseded: bool,
+    /// The registry revision the rotation left the hook at.
+    pub revision: u64,
+}
+
+/// What a committed deletion reports; a retry with its operation id returns
+/// the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookDeletion {
+    pub hook_id: String,
+    pub cancelled_pending: u64,
+    pub revoked_at_ms: u64,
+    pub revision: u64,
 }
 
 impl<A: WebhookDeviceApi> HookControls<A> {
@@ -302,12 +314,11 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         };
         self.store
             .webhook_hook_finish_operation(&operation, None, Some(&credential))?;
-        let current = self
-            .store
-            .webhook_hook(hook_id)?
-            .map_or(credential.clone(), |hook| hook.credential);
+        let record = self.recorded(hook_id)?;
+        let current = record.credential;
         let superseded = current.key_version > credential.key_version;
         Ok(IssuedCredential {
+            revision: record.revision,
             hook_id: rotation.hook_id.clone(),
             credential: if superseded { current } else { credential },
             secret: rotation.secret.filter(|_| !superseded),
@@ -321,8 +332,11 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         hook_id: &str,
         expected_pending: u64,
         operation_id: &str,
-    ) -> Result<u64, ControlError> {
-        let hook = self.live_hook(hook_id)?;
+    ) -> Result<HookDeletion, ControlError> {
+        if let Some(done) = self.finished_deletion(hook_id, operation_id)? {
+            return Ok(done);
+        }
+        self.live_hook(hook_id)?;
         let deletion = self
             .api
             .delete(hook_id, expected_pending, operation_id)
@@ -330,7 +344,7 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         let operation = WebhookHookOperation {
             operation_id: operation_id.to_owned(),
             kind: WebhookOperationKind::Delete,
-            hook_id: hook.hook_id.unwrap_or_default(),
+            hook_id: hook_id.to_owned(),
             result: serde_json::json!({
                 "cancelled": deletion.cancelled,
                 "deleted_at_ms": deletion.deleted_at_ms,
@@ -341,7 +355,34 @@ impl<A: WebhookDeviceApi> HookControls<A> {
             Some(WebhookHookState::Revoked),
             None,
         )?;
-        Ok(deletion.cancelled)
+        Ok(HookDeletion {
+            hook_id: hook_id.to_owned(),
+            cancelled_pending: deletion.cancelled,
+            revoked_at_ms: deletion.deleted_at_ms,
+            revision: self.recorded(hook_id)?.revision,
+        })
+    }
+
+    /// The first result of a deletion this bridge already committed under
+    /// `operation_id`, so a retried reply never meets the revoked hook.
+    fn finished_deletion(
+        &self,
+        hook_id: &str,
+        operation_id: &str,
+    ) -> Result<Option<HookDeletion>, ControlError> {
+        let Some(done) = self.store.webhook_hook_operation(operation_id)? else {
+            return Ok(None);
+        };
+        if done.kind != WebhookOperationKind::Delete || done.hook_id != hook_id {
+            return Err(ControlError::Conflict);
+        }
+        let number = |key: &str| done.result[key].as_u64().unwrap_or_default();
+        Ok(Some(HookDeletion {
+            hook_id: hook_id.to_owned(),
+            cancelled_pending: number("cancelled"),
+            revoked_at_ms: number("deleted_at_ms"),
+            revision: self.recorded(hook_id)?.revision,
+        }))
     }
 
     /// An agent's delete: only a hook that targets the agent itself, and
@@ -351,7 +392,7 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         owner: &WebhookTarget,
         hook_id: &str,
         operation_id: &str,
-    ) -> Result<u64, ControlError> {
+    ) -> Result<HookDeletion, ControlError> {
         let hook = self.live_hook(hook_id)?;
         if hook.target != *owner {
             return Err(ControlError::NotFound);
@@ -373,10 +414,19 @@ impl<A: WebhookDeviceApi> HookControls<A> {
             .collect())
     }
 
+    /// A hook that can still change: an unknown one is not found, a revoked
+    /// or replaced one is a conflict.
     fn live_hook(&self, hook_id: &str) -> Result<WebhookHookRecord, ControlError> {
+        let hook = self.recorded(hook_id)?;
+        if hook.state.is_final() {
+            return Err(ControlError::Conflict);
+        }
+        Ok(hook)
+    }
+
+    fn recorded(&self, hook_id: &str) -> Result<WebhookHookRecord, ControlError> {
         self.store
             .webhook_hook(hook_id)?
-            .filter(|hook| !hook.state.is_final())
             .ok_or(ControlError::NotFound)
     }
 }

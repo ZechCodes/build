@@ -201,13 +201,13 @@ SELECT t.id,t.number,substr(json_extract(t.record,'$.title'),1,512),t.status,
        json_extract(r.record,'$.pull_request.latest_published_snapshot_id'),r.version,
        json_extract(r.record,'$.pull_request.author'),
        EXISTS(SELECT 1 FROM review_merge_intents m WHERE m.task_id=t.id AND m.state='running'),
-       EXISTS(SELECT 1 FROM tracker_tasks child
+       EXISTS(SELECT 1 FROM tracker_tasks child INDEXED BY tracker_tasks_by_parent
            WHERE child.project_key=t.project_key AND child.state='open' AND child.status<>'done'
            AND CASE WHEN json_valid(child.record) THEN json_extract(child.record,'$.links.parent_task_id') END=t.id
            AND json_extract(child.record,'$.later') IS NOT 1
            AND NOT EXISTS(SELECT 1 FROM reviews cr WHERE cr.task_id=child.id
                           AND json_extract(cr.record,'$.mode')='pull_request')),
-       EXISTS(SELECT 1 FROM tracker_tasks child JOIN reviews cr ON cr.task_id=child.id
+       EXISTS(SELECT 1 FROM tracker_tasks child INDEXED BY tracker_tasks_by_parent JOIN reviews cr ON cr.task_id=child.id
            WHERE child.project_key=t.project_key AND child.state='open' AND child.status IN ('in_progress','in_review')
            AND CASE WHEN json_valid(child.record) THEN json_extract(child.record,'$.links.parent_task_id') END=t.id
            AND (json_extract(cr.record,'$.pull_request.status') IN ('open','approved')

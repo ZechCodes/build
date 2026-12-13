@@ -1599,8 +1599,8 @@ including when it waits on a prerequisite or user decision. Active assignment
 provisioning suppresses nudges. Assigned work gives the holder five quiet
 minutes and respects observed work, dependencies, required children, user
 asks and current reviews. A linked review with requested changes carries the
-author’s reminder. An approved review uses the underlying work's current assignment
-actor as merge owner. For a standalone review, use its own assignment actor.
+author's reminder. For approval, the merge owner is the current assignment
+actor of the review's current parent task, or of the review if it is standalone.
 A workspace agent can own the merge. Other notices go to a project-level
 agent. The filing project agent and pinned coordinator are fallbacks. User-held
 work is exempt. Receipts persist the current assignment or approval and repeat

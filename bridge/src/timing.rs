@@ -184,7 +184,7 @@ pub(crate) use requests::RequestObserver;
 pub struct FrameClock {
     publication: PublicationTiming,
     activity_lagged_reports: AtomicU64,
-    methods: RwLock<HashMap<&'static str, Arc<MethodRecord>>>,
+    methods: RwLock<HashMap<String, Arc<MethodRecord>>>,
     holder: Mutex<Option<(Arc<MethodRecord>, Instant)>>,
     /// The two queues, indexed by [`Priority::slot`].
     queues: [QueueRecord; 2],
@@ -314,7 +314,7 @@ impl FrameClock {
         // order however the histograms were first inserted.
         let per_method: serde_json::Map<String, Value> = methods
             .iter()
-            .map(|(name, record)| (name.to_string(), record.stats()))
+            .map(|(name, record)| (name.clone(), record.stats()))
             .collect();
         let (holder, holder_age) = match self.holder.lock().unwrap().as_ref() {
             Some((record, since)) => (
@@ -348,7 +348,7 @@ impl FrameClock {
         let mut methods = self.methods.write().unwrap();
         Arc::clone(
             methods
-                .entry(name)
+                .entry(name.to_string())
                 .or_insert_with(|| Arc::new(MethodRecord::new(name))),
         )
     }
@@ -368,7 +368,7 @@ impl FrameClock {
         self.served.fetch_add(1, Ordering::Relaxed);
         if spent.total >= SLOW_FRAME {
             self.slow.fetch_add(1, Ordering::Relaxed);
-            self.say_slow(frame.method.method, &spent);
+            self.say_slow(&frame.method.method, &spent);
         }
     }
 
@@ -761,7 +761,7 @@ impl<T> Drop for LockedFor<'_, T> {
             self.record_hold(held);
             held
         });
-        let method = self.timer.method.method;
+        let method = self.timer.method.method.as_str();
         let sink = &self.timer.clock.sink;
         for &(released_at, duration) in &self.condvar_releases {
             report_app_lock_hold(method, duration, |line| {

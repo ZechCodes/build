@@ -7,19 +7,16 @@ from datetime import timedelta
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from buildapp.test_webhook_device_controller import (  # noqa: F401 - shared fixtures
-    HOOK,
-    Bridge,
-    bridge,
-    client,
-    clock,
-    sessions,
-)
+from buildapp import test_webhook_device_controller as device_routes
 from buildapp.webhook_ingress_test_support import repair_signing_device, signing_device
 from buildapp.webhook_intake_controller import INTAKE_PATH, TOKEN_HEADER
 from buildapp.webhook_queue import DELIVERY_TTL
 
 pytestmark = pytest.mark.asyncio
+
+# The device route tests' app, signing bridge and fixtures, shared as module attributes.
+HOOK, Bridge = device_routes.HOOK, device_routes.Bridge
+sessions, clock, client, bridge = device_routes.sessions, device_routes.clock, device_routes.client, device_routes.bridge
 
 CALL_FIELDS = {
     "delivery_id", "status", "received_at_ms", "expires_at_ms", "stored_at_ms",

@@ -1,4 +1,5 @@
 use crate::app::AppState;
+use crate::app::tracker::StoredAnswer;
 use crate::store::task_custody::{CustodyFacts, CustodyReceipt, CustodyTask};
 use crate::tracker::Assignee;
 use serde_json::json;
@@ -14,7 +15,10 @@ pub(super) struct Watch<'a> {
     pub reason: &'static str,
     pub action: &'static str,
     /// The named assignee's latest comment on the work: why it stopped.
+    /// Read only once a notice is due.
     pub note: Option<String>,
+    /// The agent whose comment becomes `note`.
+    holder: Option<String>,
     episode: String,
 }
 
@@ -22,6 +26,17 @@ impl Watch<'_> {
     pub(super) fn addressed_to(mut self, agent: &str) -> Self {
         self.episode = json!([self.episode, agent]).to_string();
         self
+    }
+
+    /// Quotes the holder's latest comment, read once the notice is due.
+    pub(super) fn quote_holder(mut self, app: &AppState) -> Result<Self, String> {
+        if let Some(agent) = self.holder.as_deref() {
+            self.note = app
+                .tracker_store()?
+                .custody_holder_note(&self.work.id, agent)
+                .stored()?;
+        }
+        Ok(self)
     }
 
     pub(super) fn next_receipt(
@@ -96,6 +111,7 @@ impl AppState {
             reason: "approved, yours to merge",
             action: "Check the current review and move the merge forward.",
             note: None,
+            holder: None,
             episode: json!([
                 "merge",
                 snapshot,
@@ -138,19 +154,14 @@ impl AppState {
             .and_then(|review| review.author.as_deref())
             .or(assignee.as_deref());
         let (since, reason) = self.custody_idle_since(project, task, holder, now)?;
-        let note = assignee.as_deref().and_then(|agent| {
-            self.tracker_store()
-                .ok()?
-                .custody_holder_note(&work.id, agent)
-                .ok()?
-        });
         Some(Watch {
             work,
             merge: false,
             since,
             reason,
             action: ARRANGE,
-            note,
+            note: None,
+            holder: assignee.clone(),
             assignee: assignee.map_or_else(|| "unassigned".into(), |id| format!("@agent:{id}")),
             episode: json!([
                 task.status,
@@ -262,9 +273,10 @@ fn parked_prerequisite_watch(task: &CustodyTask) -> Option<Watch<'_>> {
     if task.assignee.is_some() || task.pending_held || handed {
         return None;
     }
-    // A wait that starts after the prerequisite had no waiters is a new
-    // episode: it gets its own first notice rather than the old backoff.
-    let wait = task.held_wait.as_ref()?;
+    // Waiters joining or leaving do not change the episode. A sweep that
+    // finds no qualifying wait ends it (`end_parked_custody`), so the next
+    // wait gets its own first notice rather than the old backoff.
+    task.held_wait.as_ref()?;
     Some(Watch {
         work: task,
         merge: false,
@@ -276,11 +288,11 @@ fn parked_prerequisite_watch(task: &CustodyTask) -> Option<Watch<'_>> {
             "parked",
             task.status,
             task.transition,
-            task.assignment_generation,
-            wait
+            task.assignment_generation
         ])
         .to_string(),
         note: None,
+        holder: None,
     })
 }
 

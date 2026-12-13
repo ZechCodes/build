@@ -21,7 +21,16 @@ WHERE state='open' AND status IN ('in_progress','in_review');
 CREATE INDEX IF NOT EXISTS task_custody_transitions ON tracker_events(task_id,at DESC,id DESC)
 WHERE CASE WHEN json_valid(record) THEN json_extract(record,'$.kind') IN
     ('moved','assigned','unassigned','dispatched','closed','reopened','placed','unblocked') END;
+CREATE INDEX IF NOT EXISTS task_custody_parked_receipts ON task_custody_receipts(task_id)
+WHERE substr(episode,1,11)='[["parked",';
+CREATE INDEX IF NOT EXISTS task_custody_comments_by_author ON tracker_comments(task_id,
+    CASE WHEN json_valid(record) THEN json_extract(record,'$.author.agent_id') END,
+    created_at,id);
 "#;
+
+/// Parked episodes are addressed `[["parked",...],agent]`; the receipt index
+/// and the episode-ending sweep share the prefix.
+const PARKED_RECEIPT: &str = "substr(episode,1,11)='[[\"parked\",'";
 
 // Share the partial-index predicate with the locked read. The index is
 // installed after the existing task summary projection has been initialized.
@@ -62,11 +71,25 @@ fn pending_held(task: &str) -> String {
     )
 }
 
+// Open Backlog or Ready tasks that something waits on, by project: the
+// parked pass starts here, so it never reads another project's edges.
+macro_rules! parked_candidate {
+    () => {
+        r#"json_extract(record,'$.state')='open'
+           AND json_extract(record,'$.status') IN ('backlog','ready')
+           AND json_extract(record,'$.dependencies.blocks_count')>0"#
+    };
+}
+
 pub(super) const SUMMARY_SCHEMA: &str = concat!(
     "CREATE INDEX IF NOT EXISTS task_custody_review_wait
      ON tracker_task_summaries(project_key,json_extract(record,'$.links.parent_task_id'))
      WHERE ",
     linked_review_wait!(),
+    ";
+     CREATE INDEX IF NOT EXISTS task_custody_parked
+     ON tracker_task_summaries(project_key,task_id) WHERE ",
+    parked_candidate!(),
     ";"
 );
 
@@ -143,25 +166,61 @@ const ACTIVE_PAGE: &str = "SELECT id FROM tracker_tasks INDEXED BY task_custody_
      WHERE project_key=?1 AND id>?2 AND state='open' AND status IN ('in_progress','in_review')
      ORDER BY id LIMIT ?3";
 
-// Parked prerequisites that held work waits on, found from the waits
-// themselves: Backlog tasks that nothing waits on cost nothing.
+// Parked prerequisites that held work waits on, from this project's Backlog
+// and Ready tasks that something waits on: Backlog tasks nothing waits on
+// and other projects' edges cost nothing.
 fn parked_page_sql() -> &'static str {
     static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SQL.get_or_init(|| {
         format!(
-            "SELECT DISTINCT d.waiting_on_task_id FROM tracker_task_dependencies d
-               INDEXED BY tracker_dependencies_reverse
-             CROSS JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
-             CROSS JOIN tracker_tasks w ON w.id=d.task_id
-             WHERE d.waiting_on_task_id>?2 AND t.project_key=?1 AND t.state='open'
-             AND t.status IN ('backlog','ready')
-             AND CASE WHEN json_valid(t.record) THEN json_extract(t.record,'$.assignee') END IS NULL
+            "SELECT p.id FROM (SELECT task_id FROM tracker_task_summaries
+               INDEXED BY task_custody_parked
+               WHERE project_key=?1 AND task_id>?2 AND {}) s
+             CROSS JOIN tracker_tasks p ON p.id=s.task_id
+             WHERE p.state='open' AND p.status IN ('backlog','ready')
+             AND CASE WHEN json_valid(p.record) THEN json_extract(p.record,'$.assignee') END IS NULL
              AND NOT {} AND {}
-             ORDER BY d.waiting_on_task_id LIMIT ?3",
-            pending_held("t"),
-            held_wait_sql()
+             ORDER BY s.task_id LIMIT ?3",
+            parked_candidate!(),
+            pending_held("p"),
+            has_held_wait("p.id")
         )
     })
+}
+
+// `prerequisite` is an outer column; the outer row must not be aliased `t`,
+// `d` or `w`, which the held-wait predicate uses.
+fn has_held_wait(prerequisite: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM tracker_task_dependencies d INDEXED BY tracker_dependencies_reverse
+           JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
+           JOIN tracker_tasks w ON w.id=d.task_id
+           WHERE d.waiting_on_task_id={prerequisite} AND {})",
+        held_wait_sql()
+    )
+}
+
+// Parked receipts in the project whose task has no qualifying wait now: the
+// run of waits they counted is over, so the next wait starts its own episode.
+fn ended_parked_sql() -> &'static str {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "SELECT r.task_id FROM task_custody_receipts r INDEXED BY task_custody_parked_receipts
+             JOIN tracker_tasks p ON p.id=r.task_id
+             WHERE {PARKED_RECEIPT} AND p.project_key=?1 AND NOT {}",
+            has_held_wait("p.id")
+        )
+    })
+}
+
+/// Which held wait a card reads: discover the first one, recheck the one a
+/// delivery observed, or none, for a review's parent work card.
+#[derive(Clone, Copy)]
+enum WaitRead<'a> {
+    Discover,
+    Recheck(Option<&'a HeldWait>),
+    Skip,
 }
 
 /// Which custody candidates a page reads. Each keeps its own cursor, so
@@ -217,13 +276,48 @@ impl Store {
 
     /// The agent's latest comment on the task: a holder's own account of
     /// where the work stands, read for the agent the notice names (#1571).
+    /// Read from a reader once a notice is due, never under the writer.
     pub(crate) fn custody_holder_note(
         &self,
         task_id: &str,
         agent_id: &str,
     ) -> Result<Option<String>, StoreError> {
-        latest_comment_by(&self.connection(), task_id, agent_id)
+        let mut reader = self
+            .read_pool()
+            .try_acquire()
+            .ok_or(StoreError::TaskStallReadBusy)?;
+        reader.read(|tx| latest_comment_by(tx.connection(), task_id, agent_id))?
     }
+
+    /// Ends the parked episodes in `project` whose prerequisite has no
+    /// qualifying wait now. Found on a reader; the writer runs only when one
+    /// ended, and rechecks it.
+    pub(crate) fn end_parked_custody(&self, project: &str) -> Result<(), StoreError> {
+        let ended = {
+            let mut reader = self
+                .read_pool()
+                .try_acquire()
+                .ok_or(StoreError::TaskStallReadBusy)?;
+            reader.read(|tx| ended_parked(tx.connection(), project))??
+        };
+        if ended.is_empty() {
+            return Ok(());
+        }
+        self.in_transaction(|tx| {
+            for id in ended_parked(tx, project)? {
+                tx.prepare_cached("DELETE FROM task_custody_receipts WHERE task_id=?1")?
+                    .execute([id])?;
+            }
+            Ok(())
+        })
+    }
+}
+
+fn ended_parked(conn: &Connection, project: &str) -> Result<Vec<String>, StoreError> {
+    Ok(conn
+        .prepare_cached(ended_parked_sql())?
+        .query_map([project], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 fn page_ids(
@@ -284,14 +378,17 @@ fn facts(
     observed: Option<&CustodyTask>,
 ) -> Result<Option<CustodyFacts>, StoreError> {
     let read = ReadTransaction::new(conn);
-    let observed_wait = observed.and_then(|task| task.held_wait.as_ref());
-    let Some(task) = card(&read, project, id, observed_wait)? else {
+    let wait = observed.map_or(WaitRead::Discover, |task| {
+        WaitRead::Recheck(task.held_wait.as_ref())
+    });
+    let Some(task) = card(&read, project, id, wait)? else {
         return Ok(None);
     };
+    // A review's parent supplies its custodian; its own waits never matter.
     let parent = if task.review.is_some() {
         task.parent_id
             .as_deref()
-            .map(|id| card(&read, project, id, None))
+            .map(|id| card(&read, project, id, WaitRead::Skip))
             .transpose()?
             .flatten()
     } else {
@@ -370,7 +467,7 @@ fn card(
     read: &ReadTransaction<'_>,
     project: &str,
     id: &str,
-    observed_wait: Option<&HeldWait>,
+    wait: WaitRead<'_>,
 ) -> Result<Option<CustodyTask>, StoreError> {
     let conn = read.connection();
     let mut statement = conn.prepare_cached(CARD)?;
@@ -390,7 +487,7 @@ fn card(
         .transpose()?;
     let blocked = state == "open" && status != "done" && waiting_for(conn, id, None)?;
     let held_wait = if state == "open" && matches!(status.as_str(), "backlog" | "ready") {
-        held_wait(conn, id, observed_wait)?
+        held_wait(conn, id, wait)?
     } else {
         None
     };
@@ -486,7 +583,7 @@ fn downstream(
 fn held_wait(
     conn: &Connection,
     id: &str,
-    observed: Option<&HeldWait>,
+    wait: WaitRead<'_>,
 ) -> Result<Option<HeldWait>, StoreError> {
     let row = |row: &Row<'_>| {
         Ok(HeldWait {
@@ -494,13 +591,14 @@ fn held_wait(
             edge: row.get(1)?,
         })
     };
-    Ok(match observed {
-        Some(wait) => conn
+    Ok(match wait {
+        WaitRead::Recheck(Some(wait)) => conn
             .prepare_cached(held_wait_by_key_sql())?
             .query_row(params![id, wait.waiter, wait.edge], row),
-        None => conn
+        WaitRead::Discover | WaitRead::Recheck(None) => conn
             .prepare_cached(first_held_wait_sql())?
             .query_row([id], row),
+        WaitRead::Skip => return Ok(None),
     }
     .optional()?)
 }
@@ -543,9 +641,9 @@ fn latest_comment_by(
     Ok(conn
         .prepare_cached(
             "SELECT substr(json_extract(record,'$.body'),1,?3) FROM tracker_comments
-             INDEXED BY tracker_comments_by_task
+             INDEXED BY task_custody_comments_by_author
              WHERE task_id=?1 AND CASE WHEN json_valid(record) THEN
-                 json_extract(record,'$.author.agent_id')=?2 END
+                 json_extract(record,'$.author.agent_id') END=?2
              ORDER BY created_at DESC,id DESC LIMIT 1",
         )?
         .query_row(params![task_id, agent_id, HOLDER_NOTE_LIMIT], |row| {

@@ -75,6 +75,7 @@ impl AppState {
         let Some(receipt) = watch.next_receipt(facts.receipt.as_ref(), now) else {
             return Ok(false);
         };
+        let watch = watch.quote_holder(self)?;
         let body = notice::body(facts, &watch, now);
         self.deliver_custody(&owner, &agent, body, &CustodyDelivery { facts, receipt })?;
         Ok(true)
@@ -118,6 +119,7 @@ fn sweep_project(
     project: &str,
     mut settle: impl FnMut(&CustodyFacts) -> Result<bool, String>,
 ) -> Result<(), String> {
+    store.end_parked_custody(project).stored()?;
     for pass in [CustodyPass::Active, CustodyPass::Parked] {
         if !sweep_pass(store, project, pass, &mut settle)? {
             return Ok(());

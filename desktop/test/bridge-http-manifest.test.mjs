@@ -15,7 +15,7 @@ import { networkOptions } from "../src/bridge-http-network.mjs";
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 const expectedHash =
-  "26e594a2574b58c4fcceaaba04cf66ec01effe03f9959221ed86a56f0c87ad82";
+  "38025228b055bab4b6e2bb11e257c5eb38e04640afe7f0b076e68622c70acf51";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -31,20 +31,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 1480,
-    sourceCommit: "5e4f1010ce6859abb0a6089e1066439d9790d582",
-    sha256: "0d72cae22cb33572b6b540a12a3029138d96897159d0fb628a781ca9027a4f2f",
+    sourceTask: 1535,
+    sourceCommit: "6952b376d7e5def71a2d070b1d994226f20c7b54",
+    sha256: "26e594a2574b58c4fcceaaba04cf66ec01effe03f9959221ed86a56f0c87ad82",
   });
-  assert.equal(provenance.sourceTask, 1535);
-  assert.equal(provenance.sourceCommit, "6952b376d7e5def71a2d070b1d994226f20c7b54");
+  assert.equal(provenance.sourceTask, 1519);
+  assert.equal(provenance.sourceCommit, "ee0786b0c971e35c50de97cd019d2d0f70a97e96");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 178 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 182 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 178);
+  assert.equal(m.operations.length, 182);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -100,7 +100,7 @@ test("legacy and read-only task secret openings keep baseline operations mandato
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
   const optionalOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
-    "tasks_dismiss_ask", "thread_dismiss_failed"];
+    "tasks_dismiss_ask", "thread_dismiss_failed", "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
   const legacyTransport = { ...current.transport, operation_ids: legacyIds };

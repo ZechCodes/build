@@ -6744,12 +6744,28 @@ subscriptions. For HTTPS it holds at most seven ordinary subscriptions, so the
 mounted conversation fits even when talking to an older eight-slot bridge.
 It releases stale coverage before adding other watches and accounts for an
 uncertain subscribe until the ID is acknowledged or unsubscribed. A `busy`
-refusal or HTTPS subscription timeout stays pending on the current opening and
-records one `subscription` diagnostic per episode with the ID and code. Both get
-a retry after 500 ms. A repeated HTTPS timeout retries after two seconds even
-without a push. After repeated `busy` refusals, pushes can trigger a retry after
-a two-second cooldown. A slot release or an updated spec can retry sooner.
-Restored coverage triggers a catch-up read into the cache. On a normal
+refusal, any refusal the bridge marks `retryable`, or an HTTPS subscription
+timeout stays pending on the current opening and records one `subscription`
+diagnostic per episode with the ID and code. Each episode retries on its own
+timer, with no push needed: 500 ms, doubling to a 10 s ceiling, ±20% jitter.
+Pushes never trigger a retry. A slot release or an updated spec can retry
+sooner. Permanent refusals still fail the opening. Restored coverage triggers a
+catch-up read into the cache.
+
+An HTTPS opening survives transient failures of its own upkeep
+(`httpBrowserEndpoint.js`, `httpSession.js`). A renewal that is refused
+`busy`/`overloaded`/`unavailable`, times out or meets a network failure retries
+single-flight (1 s doubling, ±20% jitter, each PATCH capped at 5 s and at the
+time left). It never extends the grant's existing deadline; when that deadline
+passes the opening ends with stage `deadline`. A 401 or a permanent refusal
+ends it at once. A transient `session.hello` failure retries on the same
+opening, which is safe because the bridge's hello replaces that session's
+producers. Readers join one episode, bounded by one budget (the caller's
+deadline, else 12 s); cancellation, closing or a permanent refusal stop it, and
+a failure is not cached for the next reader. When an established opening is
+lost, `httpDeviceConnection.js` records an `http-lost` diagnostic with the
+`stage` (`renewal`, `deadline`, `grant`, `stream`, `protocol`, `epoch`) and
+`code`. On a normal
 conversation switch, the mounted conversation uses its regular foreground
 read and starts receiving pushes once the upsert lands. An HTTPS opening whose
 event stream never delivered `hello` fails during stream startup, before the

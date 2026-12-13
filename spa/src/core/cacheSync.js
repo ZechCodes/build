@@ -58,7 +58,7 @@ import { trailingRead } from "./trailingRead.js";
 import { combinePushItems, createPushQueue } from "./pushQueue.js";
 import { subscribeThreadReaders, subscribeSyncReads, visibleSyncThread, visibleSyncReads } from "./syncVisibleScopes.js";
 import { createSyncPhases } from "./syncPhases.js";
-import { applyDirectoryHint } from "./directoryPages.js";
+import { applyDirectoryHint, fileTouchedByHint, markFileBodiesStale, normalizedDirectoryHint } from "./directoryPages.js";
 import { createBackgroundStreams } from "./syncBackgroundStreams.js";
 import { createTaskPhases, taskReadScope } from "./syncTaskPhases.js";
 import { createTaskReadQueue } from "./serialTaskReads.js";
@@ -2519,6 +2519,8 @@ async function applyFiles(context, entityId, files) {
   if (lazyViewReadsEnabled(context.deviceId)) return applyDirectoryHint({
     deviceId: context.deviceId, entityId, files, active: context.active,
   });
+  await markFileBodiesStale(context.deviceId, entityId, normalizedDirectoryHint(files), context.active);
+  if (!context.active()) return;
   return applyLegacyFiles(context, entityId, files);
 }
 
@@ -2555,8 +2557,8 @@ async function rereadHeldFiles(context, entityId, scope, files = null) {
 async function rereadLegacyHeldFiles(context, entityId, scope, files) {
   const held = await cachedSubKeys(context.deviceId, entityId, FILE_RECORD_KIND);
   if (!context.active()) return false;
-  const named = new Set(files?.paths || []);
-  const stale = !files || files.truncated ? held : held.filter((path) => named.has(path));
+  const hint = normalizedDirectoryHint(files);
+  const stale = held.filter((path) => fileTouchedByHint(path, hint));
   const recovery = heldFileRecovery(context, entityId, held);
   let recovered = true;
   for (const path of stale) {

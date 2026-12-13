@@ -101,6 +101,7 @@ export function mountTaskReviewFiles(host, options) {
   let disposed = false;
   let selected = null;
   let fileSerial = 0;
+  let fileRead = 0;
   let unwatchFile = null;
   let paged = null;
   let selectedAnchor = anchor;
@@ -253,29 +254,29 @@ export function mountTaskReviewFiles(host, options) {
     return record;
   };
 
-  const readIsCurrent = (active) => !active || active();
-  const selectionIsCurrent = (name, serial, active) => !disposed && selected === name
-    && serial === fileSerial && readIsCurrent(active);
-  const readFileIntoCache = async (name, active) => {
+  const readFileIntoCache = async (name, current) => {
     const head = address(fileKind(live), name);
     const previous = await readCached(head);
-    if (!readIsCurrent(active)) return false;
+    if (!current()) return;
     const file = await readFile(name);
-    if (!readIsCurrent(active)) return false;
+    if (!current()) return;
     const written = recordWriteOf(previous);
     await cacheFileBody({ deviceId, entityId: projectId, kind: head.kind, path: head.sub, file,
-      written, still: active, readPage: pageReader(name, file.mime) });
-    return true;
+      written, still: current, readPage: pageReader(name, file.mime) });
   };
-  const refreshFile = async (name, active = null) => {
-    if (!readIsCurrent(active)) return;
+  const refreshFile = async (name, active = () => true) => {
+    if (disposed || selected !== name || !active()) return;
     const serial = fileSerial;
+    const read = ++fileRead;
+    const current = () => !disposed && fileSerial === serial && fileRead === read && active();
     try {
-      if (!(await readFileIntoCache(name, active)) || !selectionIsCurrent(name, serial, active)) return;
+      // The saved blob can still fill its own snapshot key after navigation.
+      await readFileIntoCache(name, live ? current : active);
+      if (!current()) return;
       setFileFailure(name, "");
       await paintHeldFile(name, serial);
     } catch (error) {
-      if (selectionIsCurrent(name, serial, active)) setFileFailure(name, readError(error));
+      if (current()) setFileFailure(name, readError(error));
     }
   };
 
@@ -362,8 +363,7 @@ export function mountTaskReviewFiles(host, options) {
   preview.addEventListener("click", onPreviewClick);
 
   const refreshSelected = (active) => {
-    const name = selected, serial = fileSerial;
-    if (name && active()) void refreshFile(name, () => active() && selected === name && serial === fileSerial);
+    if (selected) void refreshFile(selected, active);
   };
   const refreshLive = (active = () => true) => {
     if (disposed) return;

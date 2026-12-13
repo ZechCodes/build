@@ -2,7 +2,7 @@
 // cursor from a newer bridge never rides a legacy fs.tree request.
 import { bridgeCapabilities, onBridgeGreeted } from "./changeEvents.js";
 import { cachedAddresses, mergeCachedRecordsTogether, readCached, recordWriteOf } from "./localCache.js";
-import { visibleSyncReads, visibleTreePaths } from "./syncVisibleScopes.js";
+import { mountedFilePaths, visibleSyncReads, visibleTreePaths } from "./syncVisibleScopes.js";
 import { parentPath } from "./fileTreeModel.js";
 
 export const chooseFilePushKind = (deviceId) =>
@@ -23,6 +23,22 @@ export const directoryTouchedByHint = (dir, files) => files.truncated || files.p
 
 export const fileTouchedByHint = (path, files) => files.truncated || files.paths.some((changed) =>
   path === changed || path.startsWith(`${changed}/`));
+
+export async function markFileBodiesStale(deviceId, entityId, hint, active) {
+  const prefix = { deviceId, entityId, kind: "file" };
+  const mounted = mountedFilePaths(deviceId, entityId);
+  const held = await cachedAddresses(prefix);
+  const paths = new Set([...held.map(({ sub }) => sub), ...mounted]);
+  const addresses = [...paths].filter((sub) => fileTouchedByHint(sub, hint)).map((sub) => ({ ...prefix, sub }));
+  if (!addresses.length || !active()) return;
+  // Every hint gets a write stamp, including a hint for a selected file whose
+  // first read has yet to publish. The stamp fences that read and records the
+  // need to refresh when its reader becomes visible again.
+  await mergeCachedRecordsTogether(addresses, (records) => records.map((record, index) => {
+    if (!active() || (!record && !mounted.has(addresses[index].sub))) return null;
+    return { ...record?.value, stale: true };
+  }));
+}
 
 const readsHint = (key, entityId, files) => key.entityId === entityId
   && (key.kind === "tree" || key.kind === "file" && fileTouchedByHint(key.sub, files));
@@ -62,6 +78,8 @@ async function cacheDirectoryHint(deviceId, entityId, files, hint, active) {
 
 async function applyCurrentDirectoryHint(deviceId, entityId, files, active) {
   const hint = normalizedDirectoryHint(files);
+  await markFileBodiesStale(deviceId, entityId, hint, active);
+  if (!active()) return false;
   const fulfilledDirectories = await cacheDirectoryHint(deviceId, entityId, files, hint, active);
   if (!active()) return false;
   const options = { files: hint, ...(fulfilledDirectories.length ? { fulfilledDirectories } : {}) };

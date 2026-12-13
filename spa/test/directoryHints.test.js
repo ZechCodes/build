@@ -43,6 +43,32 @@ it("marks touched cached directories stale and refreshes only a matching visible
   expect(hidden).not.toHaveBeenCalled();
 });
 
+it("marks inactive file heads stale and fences a read started before a second hint", async () => {
+  const { cacheFileBody } = await import("../src/core/cacheLifetime.js");
+  const touched = address("src/a.html", "file");
+  const other = address("docs/a.html", "file");
+  const file = { mime: "text/html", content_b64: btoa("<h1>Held</h1>") };
+  const held = { file, openedAt: 42 };
+  await cache.writeCached(touched, held);
+  await cache.writeCached(other, held);
+  const files = { paths: ["src"], truncated: false };
+  await pages.applyDirectoryHint({ deviceId, entityId, files });
+  const before = await cache.readCached(touched);
+  expect(before.value).toEqual({ ...held, stale: true });
+  expect((await cache.readCached(other)).value).toEqual(held);
+
+  await pages.applyDirectoryHint({ deviceId, entityId, files });
+  const latest = await cache.readCached(touched);
+  expect(latest.value).toEqual(before.value);
+  expect(cache.recordWriteOf(latest)).not.toBe(cache.recordWriteOf(before));
+  const oldAnswer = { ...file, content_b64: btoa("<h1>Older answer</h1>") };
+  expect(await cacheFileBody({ deviceId, entityId, path: touched.sub, file: oldAnswer,
+    written: cache.recordWriteOf(before) })).toBe(false);
+  expect(await cacheFileBody({ deviceId, entityId, path: touched.sub, file,
+    written: cache.recordWriteOf(latest) })).toBe(true);
+  expect((await cache.readCached(touched)).value.stale).toBeUndefined();
+});
+
 it("refreshes only first pages of visible touched directories and leaves a folded directory cold", async () => {
   const rpc = vi.fn(async (path) => listing(path, path ? [entry("current.txt")] : [entry("src", "dir"), entry("docs", "dir")]));
   tree = mountFileTree(host, { listingAddress: address, readsForItself: () => true, listDirectory: rpc, finePointer: () => true, onOpen: () => {} });

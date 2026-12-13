@@ -5649,6 +5649,15 @@ In practice:
 - No view waits on the wire to show what is already known.
 - No view branches on whether a device is connected, connecting or away.
 
+File-change hints mark matching cached file bodies stale, including inactive
+tabs. The selected reader refreshes through the cache. An open preview keeps
+its current paint while the read is pending. Reopening a stale file paints the
+cached body immediately and refreshes it through the cache. Each hint advances
+the file record's write stamp, including when the selected file's first read is
+pending. Background refreshes coalesce per file. Original project sources hold
+their own file subscriptions when the bridge supports them because board
+subscriptions do not cover those paths.
+
 The conversation groups informational task notices, the agent's task actions
 and activity into consecutive runs. Explicit user mentions stay visible as
 their own rows. The conversation reads the trailing run from the thread and

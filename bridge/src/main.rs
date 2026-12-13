@@ -71,7 +71,7 @@ use build_bridge::presence::PresenceReporter;
 use build_bridge::priority::ChildPlacement;
 use build_bridge::reachability::Reachability;
 use build_bridge::relay::{self, DeviceIdentity};
-use build_bridge::resume::{promote_live_roster, LiveRoster};
+use build_bridge::resume::{promote_live_roster, LiveRoster, ResumeRoster};
 use build_bridge::rtc::{IcePolicy, WebrtcPeerFactory};
 use build_bridge::service::ServiceManager;
 use build_bridge::transport_ledger::{FanOutLedger, StderrLedger, SummaryLedger};
@@ -924,10 +924,10 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     // reachability before resuming, because a resumed
     // agent starts talking immediately and the human has to be able to SEE it:
     // a bridge no browser can reach is one whose agents work in the dark.
-    let startup_resume =
+    let (startup_resume, custody_ready) =
         spawn_resume_after_restart(app.clone(), runtime.tasks_dir.clone(), reachable.clone());
     let stall_service = AppState::spawn_task_stall_service(app.clone(), startup_resume).await;
-    let custody = AppState::spawn_task_custody_service(app.clone()).await;
+    let custody = AppState::spawn_task_custody_service(app.clone(), custody_ready).await;
 
     let mut going_down = shutdown_signals();
     await_daemon_stop(
@@ -1061,10 +1061,21 @@ fn spawn_resume_after_restart(
     app: std::sync::Arc<std::sync::Mutex<AppState>>,
     tasks_dir: std::path::PathBuf,
     reachable: Reachability,
-) -> tokio::task::JoinHandle<()> {
+) -> (
+    tokio::task::JoinHandle<()>,
+    tokio::sync::oneshot::Receiver<()>,
+) {
     const POLL: Duration = Duration::from_millis(250);
     const WAIT_FOR_RELAY: Duration = Duration::from_secs(60);
-    tokio::spawn(async move {
+    let (custody_barrier, custody_ready) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        let roster = ResumeRoster::path(&tasks_dir);
+        let saved_work = tokio::task::spawn_blocking(move || roster.try_exists().unwrap_or(true))
+            .await
+            .unwrap_or(true);
+        // Without a roster there are no saved turns to protect. With one,
+        // keep custody quiet until resume has admitted its saved work.
+        let _custody_barrier = saved_work.then_some(custody_barrier);
         let deadline = std::time::Instant::now() + WAIT_FOR_RELAY;
         while !reachable.is_reachable() && std::time::Instant::now() < deadline {
             tokio::time::sleep(POLL).await;
@@ -1101,7 +1112,8 @@ fn spawn_resume_after_restart(
         {
             eprintln!("resume: startup task failed: {joined}");
         }
-    })
+    });
+    (task, custody_ready)
 }
 
 /// Stage cleanup is startup I/O and runs outside runtime workers.

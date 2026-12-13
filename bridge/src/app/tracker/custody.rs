@@ -27,13 +27,19 @@ impl Drop for TaskCustodyService {
 }
 
 impl AppState {
-    pub async fn spawn_task_custody_service(state: Arc<Mutex<Self>>) -> Option<TaskCustodyService> {
+    pub async fn spawn_task_custody_service(
+        state: Arc<Mutex<Self>>,
+        startup_resume: tokio::sync::oneshot::Receiver<()>,
+    ) -> Option<TaskCustodyService> {
         let weak = Arc::downgrade(&state);
         let store = off_the_workers(move || state.lock().unwrap().store.clone()).await?;
         let wake = store.custody_wakeup();
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();
         let task = tokio::spawn(async move {
+            // The startup owner drops its reservation once saved resume
+            // work has entered the delivery queue, or when there is none.
+            let _ = startup_resume.await;
             loop {
                 let Some(state) = weak.upgrade() else { return };
                 let store = store.clone();

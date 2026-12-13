@@ -66,7 +66,7 @@ impl AppState {
                 _ => return None,
             }
         }
-        self.idle_watch(project, task, now)
+        self.idle_watch(project, facts, now)
     }
 
     fn merge_watch<'a>(&self, project: &str, facts: &'a CustodyFacts) -> Option<Watch<'a>> {
@@ -99,22 +99,36 @@ impl AppState {
         })
     }
 
-    fn idle_watch<'a>(&self, project: &str, task: &'a CustodyTask, now: i64) -> Option<Watch<'a>> {
+    fn idle_watch<'a>(
+        &self,
+        project: &str,
+        facts: &'a CustodyFacts,
+        now: i64,
+    ) -> Option<Watch<'a>> {
+        let task = &facts.task;
         if matches!(
             task.assignment_state.as_deref(),
             Some("queued" | "provisioning")
         ) {
             return None;
         }
-        let assignee = self.custody_assignee(project, task);
-        let holder = task
+        let requested = task
             .review
             .as_ref()
-            .filter(|review| review.status == "changes_requested")
-            .map_or(assignee.as_deref(), |review| review.author.as_deref());
+            .filter(|review| review.status == "changes_requested");
+        // The review owns the changes-requested reminder. The work task
+        // supplies its current custodian and stays quiet while the PR is active.
+        let work = requested.and(facts.parent.as_ref()).unwrap_or(task);
+        if user_held(work) || matches!(work.status.as_str(), "done" | "closed") {
+            return None;
+        }
+        let assignee = self.custody_assignee(project, work);
+        let holder = requested
+            .and_then(|review| review.author.as_deref())
+            .or(assignee.as_deref());
         let (since, reason) = self.custody_idle_since(project, task, holder, now)?;
         Some(Watch {
-            work: task,
+            work,
             merge: false,
             since,
             reason,
@@ -127,6 +141,9 @@ impl AppState {
                 task.review
                     .as_ref()
                     .and_then(|review| review.snapshot.as_deref()),
+                work.id,
+                work.transition,
+                work.assignment_generation,
                 reason
             ])
             .to_string(),
@@ -143,10 +160,13 @@ impl AppState {
         let Some(agent) = id else {
             return Some((task.entered_ms, "no agent assigned"));
         };
+        if task.waiting_on_review {
+            return None;
+        }
         let Ok(owner) = self.live_task_delivery_agent(project, agent) else {
             return Some((task.entered_ms, "assigned agent unavailable"));
         };
-        if task.blocked || task.pending_ask || task.required_children || task.waiting_on_review {
+        if task.blocked || task.pending_ask || task.required_children {
             return None;
         }
         let evidence = self.custody_agent_activity(&owner, agent)?;

@@ -293,13 +293,13 @@ fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
     app.scan_task_custody_at(crate::agent::now_ms() as i64);
     assert!(notices(app, &lead_owner, &lead).is_empty());
 
-    let opinion = app
-        .agent_action(
+    let decide = |app: &mut AppState, verdict, body: &str| {
+        app.agent_action(
             &fixture.owner,
             &reviewer,
             BridgeAction::TrackerReviewCommentTask {
                 task_id: id.into(),
-                body: "Approved".into(),
+                body: body.into(),
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
@@ -312,11 +312,13 @@ fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
                         .as_str()
                         .unwrap()
                         .into(),
-                    verdict: crate::tracker::ReviewVerdict::Approve,
+                    verdict,
                 }),
             },
         )
-        .unwrap();
+        .unwrap()
+    };
+    let opinion = decide(app, crate::tracker::ReviewVerdict::Approve, "Approved");
     assert!(opinion["error"].is_null(), "{opinion}");
     let now = crate::agent::now_ms() as i64;
     app.scan_task_custody_at(now);
@@ -332,43 +334,78 @@ fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
     assert!(notices(app, &fixture.owner, &fixture.pin).is_empty());
     app.scan_task_custody_at(now + 15 * MINUTE);
     assert_eq!(notices(app, &lead_owner, &lead).len(), 2);
+
+    let opinion = decide(
+        app,
+        crate::tracker::ReviewVerdict::RequestChanges,
+        "Changes needed",
+    );
+    assert!(opinion["error"].is_null(), "{opinion}");
+    assert_eq!(
+        store
+            .load_review(id)
+            .unwrap()
+            .unwrap()
+            .pull_request
+            .unwrap()
+            .status,
+        crate::reviews::records::PullRequestStatus::ChangesRequested
+    );
+    // The author has finished the turns from assignment and verdict delivery.
+    // Both cards would otherwise look idle at the next sweep.
+    app.delivery_queue = Default::default();
+    app.scan_task_custody_at(crate::agent::now_ms() as i64 + 6 * MINUTE);
+    let messages = notices(app, &fixture.owner, &fixture.pin);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("Ready review"), "{messages:?}");
+    assert!(messages[0].contains("Underlying work"), "{messages:?}");
+    assert_eq!(notices(app, &lead_owner, &lead).len(), 2);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn custody_starts_without_clients_and_wakes_on_committed_entry() {
+fn install_custody_harness(app: &mut AppState, owner: &str, coordinator: &str) -> super::TabKey {
     use super::runtime::frame_locks::{gated_tab, GatedHarness};
     use super::{TabKey, TabRole};
     use std::time::Duration;
 
-    let temp = tempfile::tempdir().unwrap();
-    let (_repo, mut app, project) = tracked(temp.path());
-    let (owner, coordinator) = project_agent(&mut app, &project);
-    let root = AppState::canonical_root(&app.runs[&owner].worktree.path);
+    let root = AppState::canonical_root(&app.runs[owner].worktree.path);
     let choice = app
-        .entity_agents(&owner)
+        .entity_agents(owner)
         .unwrap()
-        .by_id(&coordinator)
+        .by_id(coordinator)
         .unwrap()
         .choice
         .clone();
-    let key = TabKey::agent(&root, &coordinator);
+    let key = TabKey::agent(&root, coordinator);
     let mut tab = gated_tab(
         &root,
         TabRole::Agent {
-            owner: owner.clone(),
-            agent_id: coordinator.clone(),
+            owner: owner.into(),
+            agent_id: coordinator.into(),
             provider: choice.provider,
         },
         GatedHarness::new(),
     );
     tab.session_instance =
-        app.record_agent_session_start(&owner, &coordinator, &root, &choice, "test");
+        app.record_agent_session_start(owner, coordinator, &root, &choice, "test");
     app.session_registry.test_insert_tab(key.clone(), tab);
     app.delivery_queue
         .set_notice_settle_window_for_test(Duration::ZERO);
+    key
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custody_starts_without_clients_and_wakes_on_committed_entry() {
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let key = install_custody_harness(&mut app, &owner, &coordinator);
     task(&app, &project, "Already active");
     let state = app.shared();
-    let service = AppState::spawn_task_custody_service(state.clone())
+    let (no_saved_work, startup) = tokio::sync::oneshot::channel();
+    drop(no_saved_work);
+    let service = AppState::spawn_task_custody_service(state.clone(), startup)
         .await
         .unwrap();
     wait_for_notice(&state, &owner, &coordinator, "Already active").await;
@@ -501,4 +538,95 @@ fn custody_waits_for_required_children_then_nudges_the_idle_parent() {
         messages[0].contains("#1 Parent with required work"),
         "{messages:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custody_waits_for_saved_restart_admission() {
+    use crate::resume::{ResumeRoster, ResumingAgent};
+    use crate::tracker::Assignee;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let key = install_custody_harness(&mut app, &owner, &coordinator);
+    let address = app
+        .resolve_conversation_address(&owner, Some(&coordinator))
+        .unwrap();
+    let old = (time::OffsetDateTime::now_utc() - time::Duration::hours(1))
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    let mut work = Task::drafted(
+        &app.tracker_project_path(&project).unwrap(),
+        "Interrupted work",
+        Actor::User,
+        &old,
+    );
+    work.status = "in_progress".into();
+    work.assignee = Some(Assignee::Agent {
+        agent_id: coordinator.clone(),
+    });
+    let store = app.store.clone().unwrap();
+    store
+        .create_tracker_task_waiting_on(work, &[], &[])
+        .unwrap();
+    let agent = app
+        .runs
+        .get_mut(&owner)
+        .unwrap()
+        .agents
+        .by_id_mut(&coordinator)
+        .unwrap();
+    agent.working_since = Some(old.clone());
+    agent.last_turn_activity_ms = crate::session_summary::message_millis(&old);
+    ResumeRoster {
+        recorded_at: old,
+        version: "test".into(),
+        agents: vec![ResumingAgent {
+            entity_id: owner.clone(),
+            agent_id: coordinator.clone(),
+            conversation_id: address.conversation_id,
+            thread_id: Some(
+                app.agent_conversation(&owner, Some(&coordinator))
+                    .unwrap()
+                    .id
+                    .clone(),
+            ),
+            resume_session_id: None,
+            was_working: true,
+            was_stall_maintenance: false,
+        }],
+    }
+    .save(&temp.path().join("store"))
+    .unwrap();
+
+    let state = app.shared();
+    let (saved_work, startup) = tokio::sync::oneshot::channel();
+    let _service = AppState::spawn_task_custody_service(state.clone(), startup)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    {
+        let mut app = state.lock().unwrap();
+        assert!(notices(&app, &owner, &coordinator).is_empty());
+        let roster = ResumeRoster::take(&temp.path().join("store")).unwrap();
+        assert_eq!(
+            app.resume_recorded_agents(&roster, "test"),
+            [coordinator.clone()]
+        );
+        assert!(app.delivery_queue.agent_is_resuming(&key));
+        task(&app, &project, "Available after restart admission");
+    }
+    drop(saved_work);
+    wait_for_notice(
+        &state,
+        &owner,
+        &coordinator,
+        "Available after restart admission",
+    )
+    .await;
+    let app = state.lock().unwrap();
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(!messages[0].contains("Interrupted work"), "{messages:?}");
 }

@@ -1587,7 +1587,8 @@ and its controls are
 ### Task custody
 
 The daemon starts the custody service alongside its other background services.
-A committed task publication wakes it. A periodic pass also observes agent
+A saved restart roster holds custody until the resume path has admitted its turns.
+A committed task publication wakes the service. A periodic pass also observes agent
 lifecycle changes and retries after a restart. The service reads indexed
 pages of active task facts on a read-only connection, checks the current
 project roster and runtime, and revalidates the facts in the transaction
@@ -1597,7 +1598,8 @@ Unassigned or unavailable work can notify a project agent immediately,
 including when it waits on a prerequisite or user decision. Active assignment
 provisioning suppresses nudges. Assigned work gives the holder five quiet
 minutes and respects observed work, dependencies, required children, user
-asks and current reviews. An approved review uses the underlying work's current assignment
+asks and current reviews. A linked review with requested changes carries the
+author’s reminder. An approved review uses the underlying work's current assignment
 actor as merge owner. For a standalone review, use its own assignment actor.
 A workspace agent can own the merge. Other notices go to a project-level
 agent. The filing project agent and pinned coordinator are fallbacks. User-held

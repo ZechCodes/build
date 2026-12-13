@@ -112,7 +112,12 @@ impl AppState {
         let key = self
             .entity_agent_snapshot_root(owner)
             .map(|root| TabKey::agent(&root, id));
-        Some(self.stall_activity_of(owner, agent, key))
+        let resuming = key
+            .as_ref()
+            .is_some_and(|key| self.delivery_queue.agent_is_resuming(key));
+        let mut activity = self.stall_activity_of(owner, agent, key);
+        activity.active |= resuming || activity.state == "starting";
+        Some(activity)
     }
 
     fn stall_activity_of(

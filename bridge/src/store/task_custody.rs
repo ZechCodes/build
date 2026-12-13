@@ -1,8 +1,11 @@
 //! Private custody observations and delivery receipts. Nothing here projects
 //! into task history or user attention.
-use super::{ReadTransaction, Store, StoreError};
+use super::{waiting_on::forward_dependencies, ReadTransaction, Store, StoreError};
 use crate::tracker::Assignee;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+
+#[cfg(test)]
+mod tests;
 
 pub(crate) const PAGE: usize = 32;
 
@@ -207,7 +210,9 @@ SELECT t.id,t.number,substr(json_extract(t.record,'$.title'),1,512),t.status,
        EXISTS(SELECT 1 FROM tracker_tasks child JOIN reviews cr ON cr.task_id=child.id
            WHERE child.project_key=t.project_key AND child.state='open' AND child.status IN ('in_progress','in_review')
            AND CASE WHEN json_valid(child.record) THEN json_extract(child.record,'$.links.parent_task_id') END=t.id
-           AND json_extract(cr.record,'$.pull_request.status') IN ('open','approved')),
+           AND (json_extract(cr.record,'$.pull_request.status') IN ('open','approved')
+                OR (json_extract(cr.record,'$.pull_request.status')='changes_requested'
+                    AND json_extract(child.record,'$.assignee.kind') IS NOT 'user'))),
        t.state,v.comment_id,task_summary_message_millis(v.created_at)
 FROM tracker_tasks t LEFT JOIN tracker_delivery_intents i ON i.task_id=t.id AND i.state<>'cancelled'
 LEFT JOIN reviews r ON r.task_id=t.id AND json_extract(r.record,'$.mode')='pull_request'
@@ -245,7 +250,7 @@ fn card(
         .get::<_, Option<String>>(15)?
         .map(|status| review(row, status))
         .transpose()?;
-    let summary = read.waiting_on_summary(project, id)?;
+    let blocked = state == "open" && status != "done" && waiting_for(conn, id, None)?;
     Ok(Some(CustodyTask {
         id: row.get(0)?,
         number: row.get(1)?,
@@ -264,7 +269,7 @@ fn card(
         pending_ask: row.get(14)?,
         required_children: row.get(20)?,
         waiting_on_review: row.get(21)?,
-        blocked: summary.blocked,
+        blocked,
         review,
     }))
 }
@@ -322,23 +327,21 @@ fn downstream(
         .collect::<Result<Vec<_>, _>>()?;
     let more = candidates.len() > PAGE;
     candidates.truncate(PAGE);
-    let ids = candidates
-        .iter()
-        .map(|(id, _, _)| id.clone())
-        .collect::<Vec<_>>();
-    // Read the canonical forward resolution for each reverse candidate.
-    // An open dependent might already have had its condition satisfied.
-    let summaries = read.waiting_on_summaries(project, &ids)?;
-    let waiting = candidates
-        .into_iter()
-        .filter_map(|(id, number, title)| {
-            summaries
-                .get(&id)?
-                .waiting_on
-                .iter()
-                .any(|edge| edge.task_id == prerequisite && !edge.resolved)
-                .then_some((number, title))
-        })
-        .collect();
+    let mut waiting = Vec::new();
+    for (id, number, title) in candidates {
+        if waiting_for(read.connection(), &id, Some(prerequisite))? {
+            waiting.push((number, title));
+        }
+    }
     Ok((waiting, more))
+}
+
+fn waiting_for(
+    conn: &Connection,
+    id: &str,
+    prerequisite: Option<&str>,
+) -> Result<bool, StoreError> {
+    Ok(forward_dependencies(conn, id)?.iter().any(|edge| {
+        !edge.resolved && prerequisite.is_none_or(|prerequisite| edge.task_id == prerequisite)
+    }))
 }

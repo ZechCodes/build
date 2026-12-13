@@ -293,13 +293,46 @@ fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
     app.scan_task_custody_at(crate::agent::now_ms() as i64);
     assert!(notices(app, &lead_owner, &lead).is_empty());
 
-    let decide = |app: &mut AppState, verdict, body: &str| {
-        app.agent_action(
-            &fixture.owner,
-            &reviewer,
-            BridgeAction::TrackerReviewCommentTask {
-                task_id: id.into(),
-                body: body.into(),
+    decide_custody_review(
+        app,
+        &fixture.owner,
+        &reviewer,
+        &review,
+        crate::tracker::ReviewVerdict::Approve,
+    );
+    let now = crate::agent::now_ms() as i64;
+    app.scan_task_custody_at(now);
+    let messages = notices(app, &lead_owner, &lead);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains("approved, yours to merge"),
+        "{messages:?}"
+    );
+    assert!(messages[0].contains("Depends on merge"), "{messages:?}");
+    assert!(notices(app, &author_owner, &author).is_empty());
+    assert!(notices(app, &fixture.owner, &reviewer).is_empty());
+    assert!(notices(app, &fixture.owner, &fixture.pin).is_empty());
+    app.scan_task_custody_at(now + 15 * MINUTE);
+    assert_eq!(notices(app, &lead_owner, &lead).len(), 2);
+
+    assert_single_changes_requested_notice(app, &fixture.owner, &reviewer, &fixture.pin, &review);
+    assert_eq!(notices(app, &lead_owner, &lead).len(), 2);
+}
+
+fn decide_custody_review(
+    app: &mut AppState,
+    owner: &str,
+    reviewer: &str,
+    review: &serde_json::Value,
+    verdict: crate::tracker::ReviewVerdict,
+) {
+    let opinion = app
+        .agent_action(
+            owner,
+            reviewer,
+            crate::mcp::BridgeAction::TrackerReviewCommentTask {
+                task_id: review["task"]["id"].as_str().unwrap().into(),
+                body: "Review opinion".into(),
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
@@ -316,34 +349,29 @@ fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
                 }),
             },
         )
-        .unwrap()
-    };
-    let opinion = decide(app, crate::tracker::ReviewVerdict::Approve, "Approved");
+        .unwrap();
     assert!(opinion["error"].is_null(), "{opinion}");
-    let now = crate::agent::now_ms() as i64;
-    app.scan_task_custody_at(now);
-    let messages = notices(app, &lead_owner, &lead);
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(
-        messages[0].contains("approved, yours to merge"),
-        "{messages:?}"
-    );
-    assert!(messages[0].contains("Depends on merge"), "{messages:?}");
-    assert!(notices(app, &author_owner, &author).is_empty());
-    assert!(notices(app, &fixture.owner, &reviewer).is_empty());
-    assert!(notices(app, &fixture.owner, &fixture.pin).is_empty());
-    app.scan_task_custody_at(now + 15 * MINUTE);
-    assert_eq!(notices(app, &lead_owner, &lead).len(), 2);
+}
 
-    let opinion = decide(
+fn assert_single_changes_requested_notice(
+    app: &mut AppState,
+    owner: &str,
+    reviewer: &str,
+    coordinator: &str,
+    review: &serde_json::Value,
+) {
+    decide_custody_review(
         app,
+        owner,
+        reviewer,
+        review,
         crate::tracker::ReviewVerdict::RequestChanges,
-        "Changes needed",
     );
-    assert!(opinion["error"].is_null(), "{opinion}");
     assert_eq!(
-        store
-            .load_review(id)
+        app.store
+            .as_ref()
+            .unwrap()
+            .load_review(review["task"]["id"].as_str().unwrap())
             .unwrap()
             .unwrap()
             .pull_request
@@ -355,11 +383,10 @@ fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
     // Both cards would otherwise look idle at the next sweep.
     app.delivery_queue = Default::default();
     app.scan_task_custody_at(crate::agent::now_ms() as i64 + 6 * MINUTE);
-    let messages = notices(app, &fixture.owner, &fixture.pin);
+    let messages = notices(app, owner, coordinator);
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(messages[0].contains("Ready review"), "{messages:?}");
     assert!(messages[0].contains("Underlying work"), "{messages:?}");
-    assert_eq!(notices(app, &lead_owner, &lead).len(), 2);
 }
 
 fn install_custody_harness(app: &mut AppState, owner: &str, coordinator: &str) -> super::TabKey {
@@ -611,8 +638,8 @@ async fn custody_waits_for_saved_restart_admission() {
         assert!(notices(&app, &owner, &coordinator).is_empty());
         let roster = ResumeRoster::take(&temp.path().join("store")).unwrap();
         assert_eq!(
-            app.resume_recorded_agents(&roster, "test"),
-            [coordinator.clone()]
+            app.resume_recorded_agents(&roster, "test").as_slice(),
+            std::slice::from_ref(&coordinator)
         );
         assert!(app.delivery_queue.agent_is_resuming(&key));
         task(&app, &project, "Available after restart admission");

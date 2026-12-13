@@ -6,7 +6,8 @@
 //! got to, and a board nobody trusts is a board nobody reads.
 //!
 //! 1. **An agent holding a dispatched task reports Complete.** An ordinary
-//!    task moves to In review; a task with a saved review stays put.
+//!    task moves to In review when its required sub-tasks are finished.
+//!    A task with a saved review stays put.
 //! 2. **A workspace a task links is finished after a merge.** The task
 //!    closes unless it has a saved review, and when Done deleted the branch
 //!    too, its timeline says which.
@@ -38,12 +39,10 @@ impl AppState {
     /// An agent reported Complete. Move the task THIS TURN was dispatched
     /// under, and nothing else.
     ///
-    /// For an ordinary task, Complete means the work is ready to be looked
-    /// at, which is what In review means on a board. A task with a saved
-    /// review stays where the user or agent put it. A **Blocked or Failed**
-    /// report moves nothing:
-    /// blocked is not ready to look at, and a board that said it was would be
-    /// lying in the direction that wastes a reviewer's time.
+    /// For an ordinary task, Complete hands the work to In review once
+    /// its required sub-tasks are finished. A task with a saved review
+    /// stays where the user or agent put it. A **Blocked or Failed** report
+    /// leaves the task in its current column.
     ///
     /// The timeline is the record of this, and it names the agent: the `moved`
     /// event carries `by: "report"`, so a reader can tell a card the agent
@@ -76,6 +75,13 @@ impl AppState {
         task: Task,
     ) -> Result<(), String> {
         if !task.is_open() || !self.task_holder_has_actionable_work(&task)? {
+            return Ok(());
+        }
+        if self
+            .tracker_store()?
+            .has_unfinished_required_subtasks(&task.id)
+            .stored()?
+        {
             return Ok(());
         }
         let actor = Actor::Agent {

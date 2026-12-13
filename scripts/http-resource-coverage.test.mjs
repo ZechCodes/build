@@ -367,7 +367,7 @@ const sourceFingerprintParts = {
   // #1111: skip environment-secret observation without a metadata service; RPC dispatch unchanged.
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
   // #1471: The rail stages thread posts and preserves editor text in the cache and composer.
-  "core/agentRail.js": ["d21be1a2", "9978c872", "55a3262c", "675035f0", "3e79691e", "8d0ad6d1", "51403dba", "937c5763"],
+  "core/agentRail.js": ["71366ba9", "3ae262dc", "985bb033", "170e335c", "886a3ba4", "f796ccaa", "d362cae4", "c5df6e8d"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],
@@ -402,7 +402,7 @@ const sourceFingerprintParts = {
   "core/changesReview.js": ["efa3d8fd", "2f936aea", "3c017fef", "5e7e463e", "5b6485cf", "abc5c809", "6e9a2636", "42ac75ec"],
   "core/chatChoiceController.js": ["d257b6c5", "f32d9067", "226af14c", "bd8ec71e", "718bf188", "1e994ef1", "66edcceb", "4499fa61"],
   // #1471: Recovery reuses thread.post and the greeting-selected thread.operation ledger.
-  "core/chatRepository.js": ["c5e19f2f", "887dfd82", "a41b4fcf", "87665811", "52f10b1f", "55f30e3e", "493dfc92", "1f44718f"],
+  "core/chatRepository.js": ["06587c33", "ab5c0594", "d8d4b256", "41feddf7", "5f771799", "4f9ec6c0", "d38eb66f", "3fbf4be3"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["4e4482a7", "24057b98", "0a358b45", "3beeb686", "8c8c7388", "79aecece", "7b4cc21b", "75595548"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.

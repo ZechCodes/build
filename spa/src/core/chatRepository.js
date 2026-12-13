@@ -582,7 +582,12 @@ class ChatController {
       ...message,
       ...(this.#repository.secretAttachments() === true ? { secret_ids: staged.map((secret) => secret.secret_id) } : {}),
     }));
-    const originalDraft = { ...draftSnapshot(this.#draft), body: captured.body, attachments: captured.attachments, secrets: staged };
+    const originalDraft = {
+      ...draftSnapshot(this.#draft),
+      body: captured.body,
+      attachments: draftAttachmentsForMessage(captured.attachments),
+      secrets: staged,
+    };
     const call = this.#repository.currentCall();
     this.#draft = {
       ...EMPTY_DRAFT,
@@ -1135,31 +1140,39 @@ class ChatController {
   restoreRejected(submission, error) {
     if (!this.#repository.active || !this.#repository.isCurrentConversation(submission.address)) return "retired";
     this.#repository.assertSubmissionActive(submission);
-    const noNewerDraft = this.#draft.revision === submission.clearedDraftRevision;
-    if (noNewerDraft) {
-      this.#operations.delete(submission.operationId);
-      this.#draft = {
-        body: submission.originalDraft.body,
-        attachments: cloneAttachments(submission.originalDraft.attachments),
-        secrets: cloneSecrets(submission.originalDraft.secrets),
-        viewing_context: draftContext(submission.originalDraft),
-        revision: this.#draft.revision + 1,
-        attachmentRevision: this.#draft.attachmentRevision + 1,
-      };
-      this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
-      this.#cacheDraft?.schedule(this.#storedDraft());
-      this.announce();
-      return "restored";
+    if (this.#draft.revision !== submission.clearedDraftRevision) {
+      this.#retainRejectedDraft(submission, error);
+      return "retained";
     }
+    this.#operations.delete(submission.operationId);
+    this.#draft = {
+      body: submission.originalDraft.body,
+      attachments: cloneAttachments(submission.originalDraft.attachments),
+      secrets: cloneSecrets(submission.originalDraft.secrets),
+      viewing_context: draftContext(submission.originalDraft),
+      revision: this.#draft.revision + 1,
+      attachmentRevision: this.#draft.attachmentRevision + 1,
+    };
+    this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
+    this.#cacheDraft?.schedule(this.#storedDraft());
+    this.announce();
+    return "restored";
+  }
+
+  #retainRejectedDraft(submission, error) {
+    const reason = error?.message || String(error);
     this.#failures.push(Object.freeze({
       operationId: submission.operationId,
       address: submission.address,
       choiceRevision: submission.choiceRevision,
       message: submission.message,
-      error: (error && error.message) || String(error),
+      error: reason,
     }));
+    const operation = this.#operations.get(submission.operationId);
+    if (operation?.status === "creating" || operation?.kind === "creation") {
+      this.#operations.set(submission.operationId, { ...operation, status: "rejected", kind: "creation", error: reason });
+    }
     this.announce();
-    return "retained";
   }
 
   retryableFailures() {

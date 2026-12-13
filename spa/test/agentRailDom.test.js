@@ -6035,7 +6035,7 @@ describe("a workspace's conversation", () => {
     const retryStarted = Promise.withResolvers();
     const retryReply = Promise.withResolvers();
     const refusalReported = Promise.withResolvers();
-    const recoveredPost = Promise.withResolvers();
+    const recoveredPosts = [Promise.withResolvers(), Promise.withResolvers()];
     const answer = bridge.call;
     const typeDraft = (body) => {
       const input = railHost().querySelector("#railinput");
@@ -6043,6 +6043,11 @@ describe("a workspace's conversation", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     };
     const send = () => railHost().querySelector("#railsend").click();
+    const retryRecovery = (body) => {
+      const row = [...railHost().querySelectorAll(".chat-recovery-entry")].find((entry) => entry.textContent.includes(body));
+      expect(row?.textContent ?? "").toContain("retry refused");
+      row.querySelector('[data-recovery-action="retry"]').click();
+    };
     const attach = async (name) => {
       const drop = new Event("drop", { bubbles: true, cancelable: true });
       drop.dataTransfer = { files: [new File(["notes"], name, { type: "text/plain" })] };
@@ -6059,7 +6064,7 @@ describe("a workspace's conversation", () => {
         return retryReply.promise;
       }
       const reply = await answer(method, params);
-      if (method === "thread.post") recoveredPost.resolve(params);
+      if (method === "thread.post") recoveredPosts[callsTo(method).length - 1]?.resolve(params);
       return reply;
     });
     notifyError.mockImplementation((heading, reason) => {
@@ -6080,6 +6085,7 @@ describe("a workspace's conversation", () => {
       send();
       await refreshStarted.promise;
       expect(railHost().querySelector("#railinput").value).toBe("draft to retry");
+      expect(railHost().querySelector(".composer-chip.ready .composer-chip-name")?.textContent).toBe("retry.txt");
 
       send();
       await retryStarted.promise;
@@ -6096,12 +6102,17 @@ describe("a workspace's conversation", () => {
       expect(callsTo("thread.post")).toEqual([]);
       const body = queued ? "queued draft" : "draft to retry";
       const filename = queued ? "queued.txt" : "retry.txt";
-      const row = [...railHost().querySelectorAll(".chat-recovery-entry")].find((entry) => entry.textContent.includes(body));
-      expect(row?.textContent ?? "").toContain("retry refused");
-      row.querySelector('[data-recovery-action="retry"]').click();
-      expect(await recoveredPost.promise).toMatchObject({
+      retryRecovery(body);
+      expect(await recoveredPosts[0].promise).toMatchObject({
         body, attachments: [{ path: `uploads/${filename}`, name: filename }],
       });
+      if (queued) {
+        retryRecovery("draft to retry");
+        expect(await recoveredPosts[1].promise).toMatchObject({
+          agent_id: "ag-2", body: "draft to retry", attachments: [{ path: "uploads/retry.txt", name: "retry.txt" }],
+        });
+        expect(callsTo("agent.add")).toHaveLength(3);
+      }
       expect(railHost().querySelector("#railinput").value).toBe("newer unsent text");
     } finally {
       notifyError.mockReset();

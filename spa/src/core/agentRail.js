@@ -295,12 +295,15 @@ const recoveryExcerpt = (recovery) => {
 
 const recoveryHeading = (recovery) => {
   if (recovery.durable) return recovery.status === "uncertain" ? "Message outcome unresolved" : "Your message wasn’t saved";
-  if (recovery.kind === "creation") return "Agent creation uncertain";
+  if (recovery.kind === "creation" && recovery.status === "uncertain") return "Agent creation uncertain";
   if (recovery.status === "execution_error") return "Message saved; agent did not start";
   return recovery.status === "uncertain" ? "Delivery uncertain" : "Message not sent";
 };
 
-const legacyRecoveryAction = (recovery) => recovery.kind === "creation" ? "Retry creation" : recovery.status === "uncertain" ? "Check delivery" : "Retry";
+const legacyRecoveryAction = (recovery) => {
+  if (recovery.status !== "uncertain") return "Retry";
+  return recovery.kind === "creation" ? "Retry creation" : "Check delivery";
+};
 
 const recoveryAction = (recovery) => {
   if (!recovery.canRetry) return "";
@@ -3490,10 +3493,7 @@ function mountRailOnContext(host, context, swap) {
           const recovery = controller.recoveries().find((row) => row.operationId === operationId);
           if (recoveryNeedsRefresh(recovery)) await refresh();
           await controller.retryOperation(operationId, {
-            retryCreation: (submission) => {
-              createAgentWithMessage(controller, submission, { retry: true });
-              return creating?.promise;
-            },
+            retryCreation: (submission) => postProvisional(controller, submission, { retry: true }),
           });
           await refresh();
         } catch (error) {
@@ -4280,7 +4280,7 @@ function mountRailOnContext(host, context, swap) {
     void settling.then(refreshAfterSend).catch((error) => {
       if (standing()) notifyError("Could not start the agent", error.message);
     });
-    return undefined;
+    return settling;
   };
 
   /** Send a message to an agent that exists.
@@ -4332,19 +4332,25 @@ function mountRailOnContext(host, context, swap) {
     return undefined;
   };
 
-  const postProvisional = (controller, submission) => {
-    if (!creating) return createAgentWithMessage(controller, submission);
+  const postProvisional = (controller, submission, { retry = false } = {}) => {
+    const deliver = () => {
+      const call = retry ? chatRepository.currentCall() : submission.call;
+      const addressed = controller.addressSubmission(submission, call);
+      controller.clearOperationKind(submission);
+      return deliverSubmission(controller, addressed);
+    };
+    if (controller.isBound()) return deliver();
+    if (!creating) return createAgentWithMessage(controller, submission, { retry });
     if (creating.controller !== controller) throw new Error("Another agent creation is already in flight");
-    void creating.promise.then((error) => {
+    return creating.promise.then((error) => {
       if (!chatRepository.active) return;
       if (!controller.isBound()) throw error || new Error("Agent creation did not finish");
-      deliverSubmission(controller, controller.addressSubmission(submission));
+      deliver();
     }).catch((error) => {
       if (!chatRepository.active) return;
       restoreSubmissionDraft(controller, submission, error);
       if (standing()) notifyError("Message failed", error.message);
     });
-    return undefined;
   };
 
   /** Where the user was standing when they wrote this: the workspace this rail
@@ -4364,7 +4370,8 @@ function mountRailOnContext(host, context, swap) {
     const message = stamped({ body, attachments, ...(interrupt ? { interrupt: true } : {}) });
     if (!controller.identity.agentId) {
       const submission = controller.captureProvisionalSubmission(message, { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId });
-      return postProvisional(controller, submission);
+      void postProvisional(controller, submission);
+      return undefined;
     }
     return deliverSubmission(controller, controller.captureSubmission(message));
   };

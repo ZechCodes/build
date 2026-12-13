@@ -1,0 +1,108 @@
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+#[cfg(test)]
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+
+/// A single AppState acquisition held past the read latency budget.
+pub(super) const LONG_APP_HOLD: Duration = Duration::from_millis(100);
+
+/// A raw AppState guard that only logs long holds. The static label identifies
+/// this particular acquisition without putting it in the per-frame stats.
+pub(crate) struct LoggedAppLock<'a, T, S: Fn(&str)> {
+    guard: Option<MutexGuard<'a, T>>,
+    callsite: &'static str,
+    acquired_at: Instant,
+    sink: S,
+}
+
+impl<'a, T> LoggedAppLock<'a, T, fn(&str)> {
+    pub(crate) fn lock(state: &'a Mutex<T>, callsite: &'static str) -> Self {
+        Self::with_sink(state, callsite, |line| crate::logline::say(line))
+    }
+}
+
+impl<'a, T, S: Fn(&str)> LoggedAppLock<'a, T, S> {
+    pub(super) fn with_sink(state: &'a Mutex<T>, callsite: &'static str, sink: S) -> Self {
+        let guard = state.lock().unwrap();
+        Self {
+            guard: Some(guard),
+            callsite,
+            acquired_at: app_lock_now(),
+            sink,
+        }
+    }
+}
+
+impl<T, S: Fn(&str)> std::ops::Deref for LoggedAppLock<'_, T, S> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.guard.as_ref().expect("held until drop")
+    }
+}
+
+impl<T, S: Fn(&str)> std::ops::DerefMut for LoggedAppLock<'_, T, S> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.guard.as_mut().expect("held until drop")
+    }
+}
+
+impl<T, S: Fn(&str)> Drop for LoggedAppLock<'_, T, S> {
+    fn drop(&mut self) {
+        let held = app_lock_now().duration_since(self.acquired_at);
+        drop(self.guard.take());
+        report_app_lock_hold(self.callsite, held, &self.sink);
+    }
+}
+
+pub(super) fn report_app_lock_hold(callsite: &str, held: Duration, sink: impl FnOnce(&str)) {
+    if held > LONG_APP_HOLD {
+        sink(&format!(
+            "app_lock_hold={callsite}/{:.1}",
+            held.as_secs_f64() * 1000.0
+        ));
+    }
+}
+
+pub(super) fn app_lock_now() -> Instant {
+    #[cfg(test)]
+    if let Some(now) = TEST_LOCK_CLOCK.with(|clock| clock.get().map(|clock| clock.now())) {
+        return now;
+    }
+    Instant::now()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_LOCK_CLOCK: std::cell::OnceCell<Arc<TestLockClock>> = const { std::cell::OnceCell::new() };
+}
+
+#[cfg(test)]
+pub(super) struct TestLockClock {
+    start: Instant,
+    elapsed_ms: AtomicU64,
+}
+
+#[cfg(test)]
+impl TestLockClock {
+    pub(super) fn start() -> Arc<Self> {
+        let clock = Arc::new(Self {
+            start: Instant::now(),
+            elapsed_ms: AtomicU64::new(0),
+        });
+        TEST_LOCK_CLOCK.with(|slot| assert!(slot.set(Arc::clone(&clock)).is_ok()));
+        clock
+    }
+
+    fn now(&self) -> Instant {
+        self.start + Duration::from_millis(self.elapsed_ms.load(Ordering::Relaxed))
+    }
+
+    pub(super) fn advance_ms(&self, elapsed_ms: u64) {
+        self.elapsed_ms.fetch_add(elapsed_ms, Ordering::Relaxed);
+    }
+}

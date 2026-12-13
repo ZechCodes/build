@@ -1,5 +1,6 @@
 //! Client-independent assignment recovery. Resource work never holds the app lock.
 use crate::app::{off_the_workers, AppState, DeliveryRunner};
+use crate::timing::LoggedAppLock;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -43,7 +44,7 @@ fn delivery_step(weak: &Weak<Mutex<AppState>>) -> Option<Result<bool, String>> {
     let state = weak.upgrade()?;
     let result = (|| {
         let (work, notices) = {
-            let mut app = state.lock().unwrap();
+            let mut app = LoggedAppLock::lock(&state, "tasks.delivery.prepare");
             app.drain_review_verdict_deliveries()?;
             app.drain_review_revision_dispatches()?;
             let notices = app.pump_task_delivery_notices()?;
@@ -53,9 +54,7 @@ fn delivery_step(weak: &Weak<Mutex<AppState>>) -> Option<Result<bool, String>> {
             return Ok(notices);
         };
         let result = work.git.as_ref().map(crate::app::DeferredGit::run);
-        state
-            .lock()
-            .unwrap()
+        LoggedAppLock::lock(&state, "tasks.delivery.finish")
             .finish_prepared_task_delivery(work, result)?;
         Ok(true)
     })();

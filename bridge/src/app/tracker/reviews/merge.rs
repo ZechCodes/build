@@ -13,6 +13,7 @@ use crate::reviews::model::{
 };
 use crate::reviews::records::Review;
 use crate::store::Store;
+use crate::timing::LoggedAppLock;
 use crate::tracker::Actor;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -55,7 +56,7 @@ impl MergeWork {
     fn publish_progress(&self) {
         if let Some(state) = self.state.as_ref().and_then(Weak::upgrade) {
             let observed = self.observation.load();
-            let mut app = state.lock().unwrap();
+            let mut app = LoggedAppLock::lock(&state, "review.merge.progress");
             app.publish_review_observation(
                 &self.project_id,
                 &self.job.request.task_id,

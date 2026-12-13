@@ -1,6 +1,7 @@
 //! Periodic producers replace maintenance formerly triggered by list reads.
 use super::AppState;
 use crate::app::off_the_workers;
+use crate::timing::LoggedAppLock;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ impl AppState {
                     return;
                 };
                 let captured = off_the_workers(move || {
-                    let mut app = state.lock().unwrap();
+                    let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.capture");
                     app.revive_parked_projects();
                     app.refresh_workspace_snapshot_observations();
                     app.board_list();
@@ -52,7 +53,7 @@ impl AppState {
                     let (state, refresh, reviews) = captured;
                     let rendered = refresh.render();
                     let reviews = reviews.load();
-                    let mut app = state.lock().unwrap();
+                    let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
                     app.install_workspace_review_refresh(reviews);
                     app.install_project_snapshot_refresh(rendered);
                     app.publish_snapshot_projection();

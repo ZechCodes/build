@@ -240,7 +240,7 @@ pub(in crate::app) fn claim_agent_spawn(
     timer: &FrameTimer,
 ) -> Result<SpawnDecision, StartFailure> {
     let deadline = std::time::Instant::now() + AGENT_SPAWN_WAIT;
-    let mut s = timer.lock(state);
+    let mut s = timer.lock_for_spawn(state, AGENT_SPAWN_WAIT);
     loop {
         s.refuse_archived_entity(request.owner)
             .map_err(StartFailure::Deferred)?;

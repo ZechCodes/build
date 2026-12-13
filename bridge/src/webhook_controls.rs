@@ -405,14 +405,15 @@ impl<A: WebhookDeviceApi> HookControls<A> {
     }
 
     /// An agent's delete: only a hook that targets the agent itself, and
-    /// whatever calls are pending. Another agent's hook is not found.
+    /// whatever calls are pending. Another agent's hook is not found. Its own
+    /// revoked hook still replays a deletion made under `operation_id`.
     pub async fn delete_own(
         &self,
         owner: &WebhookTarget,
         hook_id: &str,
         operation_id: &str,
     ) -> Result<HookDeletion, ControlError> {
-        let hook = self.live_hook(hook_id)?;
+        let hook = self.recorded(hook_id)?;
         if hook.target != *owner {
             return Err(ControlError::NotFound);
         }

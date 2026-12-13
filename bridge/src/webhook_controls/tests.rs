@@ -483,3 +483,35 @@ async fn every_registry_change_is_published_once_for_its_project() {
     fx.controls.target_removed(&target).unwrap();
     assert_eq!(changes.next().await, Some(changed("hk_2")));
 }
+
+#[tokio::test]
+async fn an_agent_delete_retried_after_a_lost_reply_replays_its_result() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    let owner = request.target.clone();
+    fx.controls.register(request, 1_000).await.unwrap();
+    let first = fx
+        .controls
+        .delete_own(&owner, "hk_1", "agent-delete-hk_1")
+        .await
+        .unwrap();
+
+    let again = fx
+        .controls
+        .delete_own(&owner, "hk_1", "agent-delete-hk_1")
+        .await
+        .expect("the same operation replays");
+    assert_eq!(again, first);
+    fx.hosted().with(|s| assert_eq!(s.deleted.len(), 1));
+
+    let other = WebhookTarget {
+        entity_id: owner.entity_id.clone(),
+        agent_id: "agent-2".into(),
+    };
+    let hidden = fx
+        .controls
+        .delete_own(&other, "hk_1", "agent-delete-hk_1")
+        .await;
+    assert_eq!(hidden.unwrap_err(), ControlError::NotFound);
+}

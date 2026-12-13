@@ -197,9 +197,40 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     if (!routes.has(method)) return Promise.resolve(opening.greeting);
     // This opening never rebinds a stream. Its producer activation is one
     // correlated resource request, even when two greeting readers join it.
-    greetingCall ||= wireCall(method, params, options);
+    greetingCall ||= greetWithRetries(method, params, options);
     return greetingCall;
   };
+  // The bridge's hello replaces this session's producers, so repeating one
+  // after a busy or unanswered attempt is idempotent. The whole episode spends
+  // one budget (the caller's deadline, else the hello's own), so a silent
+  // bridge ends it as one timeout would. A failure is not remembered: the next
+  // reader asks again rather than inheriting it.
+  const greetWithRetries = async (method, params, options) => {
+    const held = optionsOf(options) || {};
+    const budget = greetingBudget(Object.hasOwn(held, "timeoutMs") ? held.timeoutMs : defaultTimeout(method));
+    try {
+      for (let attempt = 1; ; attempt += 1) {
+        const outcome = await wireCall(method, params, { ...held, timeoutMs: budget.attemptTimeout() })
+          .then((greeting) => ({ greeting }), (error) => ({ error }));
+        if (!outcome.error) return outcome.greeting;
+        const delay = transientGreetingFailure(outcome.error) ? budget.pauseBefore(attempt + 1) : -1;
+        if (delay < 0) throw outcome.error;
+        await pauseUnlessClosed(delay, held.signal);
+        check(); held.signal?.throwIfAborted();
+      }
+    } catch (error) {
+      greetingCall = null;
+      throw error;
+    }
+  };
+  const pauseUnlessClosed = (delay, signal) => new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer); closeListeners.delete(finish); signal?.removeEventListener("abort", finish); resolve();
+    };
+    const timer = setTimeout(finish, delay);
+    closeListeners.add(finish);
+    signal?.addEventListener("abort", finish, { once: true });
+  });
 
   return {
     deviceId: endpoint.identity.deviceId, sessionId: opening.session_id, transport: "http",
@@ -226,6 +257,27 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
   };
 }
 
+const GREETING_RETRY_MS = 500;
+const GREETING_MIN_ATTEMPT_MS = 1000;
+const GREETING_JITTER = 0.2;
+const transientGreetingCodes = new Set(["busy", "overloaded", "unavailable", "timeout", "network"]);
+const transientGreetingFailure = (error) => error?.retryable === true || transientGreetingCodes.has(error?.error_code ?? error?.code);
+const greetingRetryDelay = (attempt) => Math.round(GREETING_RETRY_MS * 2 ** (attempt - 1) * (1 + GREETING_JITTER * (Math.random() * 2 - 1)));
+// One deadline for a whole greeting episode. Each attempt gets what is left;
+// a retry needs room for its pause plus a useful attempt, else the episode ends
+// with the last failure. Without a budget (null/0) nothing bounds a retry, so
+// the one attempt is all there is.
+function greetingBudget(timeoutMs) {
+  const deadline = timeoutMs > 0 ? performance.now() + timeoutMs : Infinity;
+  const remaining = () => deadline - performance.now();
+  return {
+    attemptTimeout: () => (deadline === Infinity ? timeoutMs : Math.max(1, Math.ceil(remaining()))),
+    pauseBefore: (attempt) => {
+      const pause = greetingRetryDelay(attempt - 1);
+      return deadline !== Infinity && remaining() - pause >= GREETING_MIN_ATTEMPT_MS ? pause : -1;
+    },
+  };
+}
 const defaultTimeout = (method) => method === "workspace.get" ? null : 12000;
 const requiresEpoch = (frame) => typeof frame?.error !== "string" || frame.bridge_epoch !== undefined;
 const stagedFailure = (code, stage) => Object.assign(httpFailure(code), { stage });

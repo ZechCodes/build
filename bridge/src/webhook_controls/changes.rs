@@ -61,7 +61,7 @@ impl Default for WebhookChangeFeed {
 }
 
 impl WebhookChangeFeed {
-    pub(super) fn publish(&self, project_id: &str, hook_ids: Vec<String>, revision: u64) {
+    pub(crate) fn publish(&self, project_id: &str, hook_ids: Vec<String>, revision: u64) {
         self.latest.fetch_max(revision, Ordering::Relaxed);
         let _ = self.sender.send(WebhookChange {
             project_id: Some(project_id.to_owned()),

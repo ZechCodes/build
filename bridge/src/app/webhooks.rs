@@ -123,6 +123,13 @@ impl AppState {
         )
     }
 
+    /// The settings whose registry feed a greeted session hears, while
+    /// webhooks are offered on a device that has settings to manage.
+    pub(in crate::app) fn offered_webhook_settings(&self) -> Option<Arc<dyn WebhookSettings>> {
+        self.webhooks.require().ok()?;
+        self.webhook_settings.clone()
+    }
+
     /// Admits a settings call and leaves its hosted work for the drain.
     fn defer_webhook_work<R: serde::de::DeserializeOwned>(
         &mut self,

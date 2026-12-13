@@ -6,12 +6,15 @@ use serde_json::{json, Value};
 use super::*;
 use crate::http::hosted::webhook_device::{OneTimeSecret, RotationMode};
 use crate::store::webhook_hooks::WebhookCredentialMeta;
-use crate::webhook_controls::{CallList, HookDeletion, HookList};
+use crate::webhook_controls::{
+    CallList, HookDeletion, HookList, WebhookChange, WebhookChangeFeed, WebhookChanges,
+};
 
 const DEVICE: &str = "dev-1";
 
 #[derive(Default)]
 struct FakeSettings {
+    feed: WebhookChangeFeed,
     asked: Mutex<Vec<Value>>,
     refuse: Option<ControlError>,
     replayed: bool,
@@ -35,6 +38,10 @@ impl FakeSettings {
 impl WebhookSettings for FakeSettings {
     fn device_id(&self) -> &str {
         DEVICE
+    }
+
+    fn changes(&self) -> WebhookChanges {
+        self.feed.subscribe()
     }
 
     fn list(
@@ -266,4 +273,71 @@ fn a_hosted_refusal_reaches_the_client_as_its_code() {
         app.webhooks_delete(&paired(), params).unwrap();
         assert_eq!(drain(&mut app).unwrap_err().code(), code, "{error:?}");
     }
+}
+
+fn events_sender() -> (CallContext, tokio::sync::mpsc::UnboundedReceiver<Value>) {
+    let (heard, events) = tokio::sync::mpsc::unbounded_channel();
+    let sender = CallContext::legacy(
+        "events-client",
+        crate::execution::session::Opening::new(),
+        Arc::new(move |event| heard.send(event).is_ok()),
+    );
+    (sender, events)
+}
+
+#[tokio::test]
+async fn a_greeted_session_hears_each_change_with_its_bridge_epoch() {
+    let settings = Arc::new(FakeSettings::default());
+    let (_dir, app) = app(settings.clone());
+    let (sender, mut events) = events_sender();
+    app.subscribe_session_pushes(&sender);
+
+    settings.feed.publish("proj-1", vec!["hk_1".into()], 8);
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+        .await
+        .expect("the change must be pushed")
+        .unwrap();
+    let change = WebhookChange {
+        project_id: Some("proj-1".into()),
+        hook_ids: vec!["hk_1".into()],
+        revision: 8,
+        truncated: false,
+    };
+    assert_eq!(heard, change.payload(sender.bridge_epoch()));
+    app.session_pushes.unsubscribe(sender.session_id());
+    assert!(app.session_pushes.webhooks.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn no_session_subscribes_while_webhooks_are_withheld() {
+    let (_dir, mut app) = app(Arc::new(FakeSettings::default()));
+    app.set_webhooks_for_test(false);
+    let (sender, _events) = events_sender();
+    assert!(app.push_sources().webhooks.is_none());
+    app.subscribe_session_pushes(&sender);
+    assert!(app.session_pushes.webhooks.lock().unwrap().is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut unconfigured =
+        AppState::new_unrooted(dir.path().join("wt"), "main", false, "/tmp/wh.sock");
+    unconfigured.set_webhooks_for_test(true);
+    assert!(unconfigured.push_sources().webhooks.is_none());
+    unconfigured.subscribe_session_pushes(&sender);
+    assert!(unconfigured
+        .session_pushes
+        .webhooks
+        .lock()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn webhooks_changed_is_announced_only_beside_webhooks_v1() {
+    use crate::changes::{event_is_advertised, ANNOUNCED_EVENTS, WEBHOOKS_CHANGED_EVENT};
+    assert!(ANNOUNCED_EVENTS.contains(&WEBHOOKS_CHANGED_EVENT));
+    assert!(!event_is_advertised(WEBHOOKS_CHANGED_EVENT, &[]));
+    assert!(event_is_advertised(
+        WEBHOOKS_CHANGED_EVENT,
+        &[crate::api::v1::webhooks::WEBHOOKS_CAPABILITY]
+    ));
 }

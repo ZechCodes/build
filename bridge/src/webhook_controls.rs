@@ -457,7 +457,9 @@ impl<A: WebhookDeviceApi> HookControls<A> {
 mod changes;
 mod reads;
 mod service;
-pub use changes::{WebhookChange, WebhookChangeFeed, WebhookChanges};
+#[cfg(test)]
+pub(crate) use changes::WebhookChange;
+pub use changes::{WebhookChangeFeed, WebhookChanges};
 pub use reads::{CallList, HookList};
 pub(crate) use service::WebhookSettings;
 

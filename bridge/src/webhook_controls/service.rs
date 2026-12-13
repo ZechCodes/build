@@ -5,13 +5,17 @@
 use std::collections::HashMap;
 use std::future::Future;
 
-use super::{CallList, ControlError, HookControls, HookDeletion, HookList, IssuedCredential};
+use super::{
+    CallList, ControlError, HookControls, HookDeletion, HookList, IssuedCredential, WebhookChanges,
+};
 use crate::http::hosted::webhook_device::{RotationMode, WebhookDeviceApi};
 
 /// What settings may ask of this device's hooks.
 pub(crate) trait WebhookSettings: Send + Sync {
     /// The device whose paired user may manage these hooks.
     fn device_id(&self) -> &str;
+    /// Registry changes from now on, for `webhooks.changed`.
+    fn changes(&self) -> WebhookChanges;
     fn list(
         &self,
         project_id: Option<&str>,
@@ -42,6 +46,10 @@ pub(crate) trait WebhookSettings: Send + Sync {
 impl<A: WebhookDeviceApi + Send + Sync> WebhookSettings for HookControls<A> {
     fn device_id(&self) -> &str {
         self.keys.device_id()
+    }
+
+    fn changes(&self) -> WebhookChanges {
+        self.changes.subscribe()
     }
 
     fn list(

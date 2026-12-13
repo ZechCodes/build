@@ -116,7 +116,7 @@ pub const CHANGES_EVENT: &str = "changes";
 /// The change events a browser session can be told about, announced in the
 /// `session.hello` greeting after capability filtering so a client knows what
 /// it may hear. `changes` is what a subscription delivers.
-pub const ANNOUNCED_EVENTS: [&str; 10] = [
+pub const ANNOUNCED_EVENTS: [&str; 11] = [
     CHANGES_EVENT,
     "bridge.restarting",
     "writes.confirmed",
@@ -127,12 +127,18 @@ pub const ANNOUNCED_EVENTS: [&str; 10] = [
     HARNESSES_CHANGED_EVENT,
     COMPACTION_CHANGED_EVENT,
     SECRETS_CHANGED_EVENT,
+    WEBHOOKS_CHANGED_EVENT,
 ];
 
 /// Feature events and their subscription kinds share the capability gate.
 /// Known internal kinds remain available for explicit subscriptions and tests.
 pub(crate) fn event_is_advertised(name: &str, capabilities: &[&str]) -> bool {
-    name != SECRETS_CHANGED_EVENT || capabilities.contains(&"secrets.metadataEvents")
+    let required = match name {
+        SECRETS_CHANGED_EVENT => "secrets.metadataEvents",
+        WEBHOOKS_CHANGED_EVENT => crate::api::v1::webhooks::WEBHOOKS_CAPABILITY,
+        _ => return true,
+    };
+    capabilities.contains(&required)
 }
 
 /// A CLI on this machine changed what it runs, so `models.list` would answer

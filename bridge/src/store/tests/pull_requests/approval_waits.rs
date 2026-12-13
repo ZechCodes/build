@@ -153,88 +153,9 @@ fn approval_waits_release_the_synthetic_chain_without_releasing_done_waiters() {
     assert_eq!(intent.state, "waiting");
     settle(&store);
 
-    for waiter in [&done, &downstream, &exact] {
-        let summary = store.waiting_on_summary(PROJECT, &waiter.id).unwrap();
-        assert_eq!(
-            summary.waiting_on[0].responsible_actor,
-            Some(assigned("reviewer"))
-        );
-    }
-    approval(&store, &review, agent("author"), "snapshot-1", "advisory");
-    assert!(
-        store
-            .waiting_on_summary(PROJECT, &exact.id)
-            .unwrap()
-            .blocked
-    );
-    opinion(
-        &store,
-        &review,
-        agent("reviewer"),
-        "snapshot-1",
-        "deciding-1",
-        "request_changes",
-    );
-    let changed = settle(&store);
-    assert!(changed.contains(&done.id));
-    let changes_requested = store.waiting_on_summary(PROJECT, &done.id).unwrap();
-    assert!(changes_requested.blocked);
-    assert_eq!(
-        changes_requested.waiting_on[0].responsible_actor,
-        Some(assigned("author"))
-    );
-    approval(
-        &store,
-        &store.load_tracker_task(&review.id).unwrap().unwrap(),
-        agent("reviewer"),
-        "snapshot-1",
-        "deciding-2",
-    );
-    let changed = settle(&store);
-    assert!(changed.contains(&downstream.id));
-    assert!(changed.contains(&done.id));
-    let mixed = store.waiting_on_summary(PROJECT, &downstream.id).unwrap();
-    assert!(mixed.blocked);
-    assert_eq!(
-        mixed.waiting_on[0].resolved_by.as_deref(),
-        Some("review_approved")
-    );
-    assert!(!mixed.waiting_on[1].resolved);
-    let integration = store.waiting_on_summary(PROJECT, &done.id).unwrap();
-    assert!(integration.blocked);
-    assert_eq!(
-        integration.waiting_on[0].approval_state,
-        ApprovalState::Approved
-    );
-    assert_eq!(
-        integration.waiting_on[0].owner_candidates[0].as_deref(),
-        Some("workspace-assigner")
-    );
-
-    let claimed = store
-        .claim_delivery_intent(&intent.id, intent.generation)
-        .unwrap()
-        .unwrap();
-    let approved = store.load_review(&review.id).unwrap().unwrap();
-    let (next, mut bindings) = received_snapshot();
-    bindings[0]
-        .dedicated_branch_ref
-        .clone_from(&approved.bindings[0].dedicated_branch_ref);
-    bindings[0]
-        .receiving_ref
-        .clone_from(&approved.bindings[0].receiving_ref);
-    store
-        .save_review_received_snapshot(&review.id, approved.version, next, &bindings)
-        .unwrap();
-    assert!(matches!(
-        store.checkpoint_delivery_intent(
-            &claimed.id,
-            claimed.generation,
-            json!(null),
-            Some(json!({}))
-        ),
-        Err(StoreError::WaitingOnConflict)
-    ));
+    assert_pending_review_custody(&store, &review, &downstream, &exact, &done);
+    assert_deciding_approval_releases_only_approval_edges(&store, &review, &downstream, &done);
+    let operation_id = supersede_approval_during_delivery(&store, &review, &intent);
     drop(store);
     let store = Store::new(dir.path()).unwrap();
     settle(&store);
@@ -264,7 +185,113 @@ fn approval_waits_release_the_synthetic_chain_without_releasing_done_waiters() {
         .claim_delivery_intent(&intent.id, intent.generation)
         .unwrap()
         .unwrap();
-    assert_eq!(next_claim.operation_id, claimed.operation_id);
+    assert_eq!(next_claim.operation_id, operation_id);
+}
+
+fn assert_pending_review_custody(
+    store: &Store,
+    review: &Task,
+    downstream: &Task,
+    exact: &Task,
+    done: &Task,
+) {
+    for waiter in [done, downstream, exact] {
+        let summary = store.waiting_on_summary(PROJECT, &waiter.id).unwrap();
+        assert_eq!(
+            summary.waiting_on[0].responsible_actor,
+            Some(assigned("reviewer"))
+        );
+    }
+    approval(store, review, agent("author"), "snapshot-1", "advisory");
+    assert!(
+        store
+            .waiting_on_summary(PROJECT, &exact.id)
+            .unwrap()
+            .blocked
+    );
+    opinion(
+        store,
+        review,
+        agent("reviewer"),
+        "snapshot-1",
+        "deciding-1",
+        "request_changes",
+    );
+    let changed = settle(store);
+    assert!(changed.contains(&done.id));
+    let changes_requested = store.waiting_on_summary(PROJECT, &done.id).unwrap();
+    assert!(changes_requested.blocked);
+    assert_eq!(
+        changes_requested.waiting_on[0].responsible_actor,
+        Some(assigned("author"))
+    );
+}
+
+fn assert_deciding_approval_releases_only_approval_edges(
+    store: &Store,
+    review: &Task,
+    downstream: &Task,
+    done: &Task,
+) {
+    approval(
+        store,
+        &store.load_tracker_task(&review.id).unwrap().unwrap(),
+        agent("reviewer"),
+        "snapshot-1",
+        "deciding-2",
+    );
+    let changed = settle(store);
+    assert!(changed.contains(&downstream.id));
+    assert!(changed.contains(&done.id));
+    let mixed = store.waiting_on_summary(PROJECT, &downstream.id).unwrap();
+    assert!(mixed.blocked);
+    assert_eq!(
+        mixed.waiting_on[0].resolved_by.as_deref(),
+        Some("review_approved")
+    );
+    assert!(!mixed.waiting_on[1].resolved);
+    let integration = store.waiting_on_summary(PROJECT, &done.id).unwrap();
+    assert!(integration.blocked);
+    assert_eq!(
+        integration.waiting_on[0].approval_state,
+        ApprovalState::Approved
+    );
+    assert_eq!(
+        integration.waiting_on[0].owner_candidates[0].as_deref(),
+        Some("workspace-assigner")
+    );
+}
+
+fn supersede_approval_during_delivery(
+    store: &Store,
+    review: &Task,
+    intent: &DeliveryIntent,
+) -> String {
+    let claimed = store
+        .claim_delivery_intent(&intent.id, intent.generation)
+        .unwrap()
+        .unwrap();
+    let approved = store.load_review(&review.id).unwrap().unwrap();
+    let (next, mut bindings) = received_snapshot();
+    bindings[0]
+        .dedicated_branch_ref
+        .clone_from(&approved.bindings[0].dedicated_branch_ref);
+    bindings[0]
+        .receiving_ref
+        .clone_from(&approved.bindings[0].receiving_ref);
+    store
+        .save_review_received_snapshot(&review.id, approved.version, next, &bindings)
+        .unwrap();
+    assert!(matches!(
+        store.checkpoint_delivery_intent(
+            &claimed.id,
+            claimed.generation,
+            json!(null),
+            Some(json!({}))
+        ),
+        Err(StoreError::WaitingOnConflict)
+    ));
+    claimed.operation_id
 }
 
 #[test]

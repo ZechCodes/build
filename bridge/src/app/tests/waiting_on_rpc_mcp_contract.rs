@@ -496,82 +496,24 @@ fn waiting_on_rpc_mcp_contract_accepts_approval_edges_and_preserves_done_default
 
 #[test]
 fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owner() {
-    use crate::store::DeliveryIntent;
-    use crate::tracker::{Actor, Assignee, TaskComment};
+    use crate::tracker::TaskComment;
 
     let tmp = tempfile::tempdir().unwrap();
     let (_home, mut app, project) = tracked(tmp.path());
     let assigner = coding_agent(&mut app, &project, "Workspace lead");
     let author = coding_agent(&mut app, &project, "Work author");
     let reviewer = coding_agent(&mut app, &project, "Deciding reviewer");
-    let work_id = filed(&mut app, &project, "Underlying work")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let review_id = filed(&mut app, &project, "Exact review")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let review =
+        file_linked_review_custody(&mut app, &project, &assigner.1, &author.1, &reviewer.1);
+    let review_id = &review.id;
     let store = app.store.as_ref().unwrap().clone();
-    let mut work = store.load_tracker_task(&work_id).unwrap().unwrap();
-    work.assignee = Some(Assignee::Agent {
-        agent_id: author.1.clone(),
-    });
-    store
-        .accept_delivery_intent(
-            &work,
-            &[],
-            DeliveryIntent {
-                id: String::new(),
-                task_id: work_id.clone(),
-                project_path: work.project_path.clone(),
-                generation: 0,
-                target: json!(work.assignee),
-                actor: Actor::Agent {
-                    agent_id: assigner.1.clone(),
-                },
-                sender: None,
-                note: None,
-                operation_id: String::new(),
-                state: String::new(),
-                reservation: Value::Null,
-                admitted: None,
-                error: None,
-            },
-        )
-        .unwrap();
-
-    let mut review = store.load_tracker_task(&review_id).unwrap().unwrap();
-    review.links.parent_task_id = Some(work_id.clone());
-    review.status = "in_review".into();
-    review.assignee = Some(Assignee::Agent {
-        agent_id: reviewer.1.clone(),
-    });
-    store.save_tracker_task_activity(&review, &[], &[]).unwrap();
-    store
-        .save_review_snapshot(
-            &review_id,
-            "test-review-workspace",
-            0,
-            crate::reviews::model::ReviewSnapshot {
-                publication: None,
-                id: "revision-1".into(),
-                number: 0,
-                created_at: review.updated_at.clone(),
-                author: Actor::Agent {
-                    agent_id: author.1.clone(),
-                },
-                directories: Vec::new(),
-            },
-        )
-        .unwrap();
 
     let dependent = rpc(
         &mut app,
         "tasks.create",
         json!({"project_id":project,"title":"Wait for integration","waiting_on":[review_id]}),
     );
-    let dependent_id = &dependent["task"]["id"];
+    let dependent_id = dependent["task"]["id"].as_str().unwrap();
     let details = rpc(
         &mut app,
         "tasks.get",
@@ -589,33 +531,7 @@ fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owne
         details["task"]["identities"][&reviewer.1]["agent_id"],
         reviewer.1
     );
-    while store.reconcile_waiting_on(100).unwrap().pending {}
-    store.take_waiting_on_changes(100).unwrap();
-
-    let mut reassigned = review.clone();
-    reassigned.assignee = Some(Assignee::Agent {
-        agent_id: author.1.clone(),
-    });
-    store
-        .save_tracker_task_activity(&reassigned, &[], &[])
-        .unwrap();
-    while store.reconcile_waiting_on(100).unwrap().pending {}
-    assert!(store
-        .take_waiting_on_changes(100)
-        .unwrap()
-        .iter()
-        .any(|(_, id)| Some(id.as_str()) == dependent_id.as_str()));
-    let details = rpc(&mut app, "tasks.get", json!({"task_id":dependent_id}));
-    assert_eq!(details["task"]["dependencies"]["blocked"], true);
-    let pending = &details["task"]["dependencies"]["waiting_on"][0];
-    assert_eq!(pending["approval_state"], "pending");
-    assert_eq!(
-        pending["responsible_actor"],
-        json!({"kind":"agent","agent_id":author.1})
-    );
-    store.save_tracker_task_activity(&review, &[], &[]).unwrap();
-    while store.reconcile_waiting_on(100).unwrap().pending {}
-    store.take_waiting_on_changes(100).unwrap();
+    assert_pending_review_reassignment(&mut app, &store, &review, dependent_id, &author.1);
 
     let comment: TaskComment = serde_json::from_value(json!({
         "id":"comment-current-approval","task_id":review_id,"author":{"kind":"agent","agent_id":reviewer.1},
@@ -624,12 +540,9 @@ fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owne
     store
         .save_tracker_task_activity(&review, &[comment], &[])
         .unwrap();
-    while store.reconcile_waiting_on(100).unwrap().pending {}
-    assert!(store
-        .take_waiting_on_changes(100)
-        .unwrap()
+    assert!(reconcile_custody_changes(&store)
         .iter()
-        .any(|(_, id)| Some(id.as_str()) == dependent_id.as_str()));
+        .any(|(_, id)| id == dependent_id));
     let details = call(
         &mut app,
         &reviewer,
@@ -647,6 +560,118 @@ fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owne
         details["task"]["identities"][&assigner.1]["agent_id"],
         assigner.1
     );
+}
+
+fn assert_pending_review_reassignment(
+    app: &mut AppState,
+    store: &crate::store::Store,
+    review: &crate::tracker::Task,
+    dependent_id: &str,
+    author: &str,
+) {
+    use crate::tracker::Assignee;
+
+    reconcile_custody_changes(store);
+
+    let mut reassigned = review.clone();
+    reassigned.assignee = Some(Assignee::Agent {
+        agent_id: author.to_owned(),
+    });
+    store
+        .save_tracker_task_activity(&reassigned, &[], &[])
+        .unwrap();
+    assert!(reconcile_custody_changes(store)
+        .iter()
+        .any(|(_, id)| id == dependent_id));
+    let details = rpc(app, "tasks.get", json!({"task_id":dependent_id}));
+    assert_eq!(details["task"]["dependencies"]["blocked"], true);
+    let pending = &details["task"]["dependencies"]["waiting_on"][0];
+    assert_eq!(pending["approval_state"], "pending");
+    assert_eq!(
+        pending["responsible_actor"],
+        json!({"kind":"agent","agent_id":author})
+    );
+    store.save_tracker_task_activity(review, &[], &[]).unwrap();
+    reconcile_custody_changes(store);
+}
+
+fn file_linked_review_custody(
+    app: &mut AppState,
+    project: &str,
+    assigner: &str,
+    author: &str,
+    reviewer: &str,
+) -> crate::tracker::Task {
+    use crate::store::DeliveryIntent;
+    use crate::tracker::{Actor, Assignee};
+
+    let work_id = filed(app, project, "Underlying work")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let review_id = filed(app, project, "Exact review")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let store = app.store.as_ref().unwrap().clone();
+    let mut work = store.load_tracker_task(&work_id).unwrap().unwrap();
+    work.assignee = Some(Assignee::Agent {
+        agent_id: author.to_owned(),
+    });
+    store
+        .accept_delivery_intent(
+            &work,
+            &[],
+            DeliveryIntent {
+                id: String::new(),
+                task_id: work_id.clone(),
+                project_path: work.project_path.clone(),
+                generation: 0,
+                target: json!(work.assignee),
+                actor: Actor::Agent {
+                    agent_id: assigner.to_owned(),
+                },
+                sender: None,
+                note: None,
+                operation_id: String::new(),
+                state: String::new(),
+                reservation: Value::Null,
+                admitted: None,
+                error: None,
+            },
+        )
+        .unwrap();
+
+    let mut review = store.load_tracker_task(&review_id).unwrap().unwrap();
+    review.links.parent_task_id = Some(work_id.clone());
+    review.status = "in_review".into();
+    review.assignee = Some(Assignee::Agent {
+        agent_id: reviewer.to_owned(),
+    });
+    store.save_tracker_task_activity(&review, &[], &[]).unwrap();
+    store
+        .save_review_snapshot(
+            &review_id,
+            "test-review-workspace",
+            0,
+            crate::reviews::model::ReviewSnapshot {
+                publication: None,
+                id: "revision-1".into(),
+                number: 0,
+                created_at: review.updated_at.clone(),
+                author: Actor::Agent {
+                    agent_id: author.to_owned(),
+                },
+                directories: Vec::new(),
+            },
+        )
+        .unwrap();
+    review
+}
+
+fn reconcile_custody_changes(store: &crate::store::Store) -> Vec<(String, String)> {
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    store.take_waiting_on_changes(100).unwrap()
 }
 
 #[test]

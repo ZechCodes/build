@@ -1,12 +1,16 @@
 use super::*;
-use crate::mcp::{DoneServer, TASK_SECRET_MCP_UNAVAILABLE};
+use crate::mcp::{DoneServer, TASK_APPROVAL_EDGES, TASK_SECRET_MCP_UNAVAILABLE};
 use std::path::Path;
 use tokio::net::UnixListener;
 
 const CAPABILITY: &str = "tasks.secretAttachments";
 
 fn discovery(agent: &str) -> Value {
-    frame(agent, json!({ "discover": CAPABILITY }))
+    discover(agent, CAPABILITY)
+}
+
+fn discover(agent: &str, capability: &str) -> Value {
+    frame(agent, json!({ "discover": capability }))
 }
 
 #[tokio::test]
@@ -50,6 +54,7 @@ const PROTECTED_CALLS: [&str; 4] = [
     CALL_SECRET_COMMENT,
     CALL_ATTACH,
 ];
+const CALL_APPROVAL_EDGE: &str = r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"Conditional task","waiting_on":[{"task_id":"task-fixture","condition":"review_approved"}]}}}"#;
 const CALL_ORDINARY: &str = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_topic","arguments":{"topic":"Ordinary topic call"}}}"#;
 
 fn probe(agent: &str) -> Value {
@@ -198,35 +203,37 @@ async fn run_stdio(socket: String, agent: String, input: &[&str]) -> Vec<Value> 
     .unwrap()
 }
 
+fn inventory_probes(agent: &str) -> [(Value, bool); 2] {
+    [
+        (discover(agent, CAPABILITY), true),
+        (discover(agent, TASK_APPROVAL_EDGES), true),
+    ]
+}
+
+fn invocation(agent: &str, call: &str) -> Value {
+    let action = DoneServer::for_owner(agent)
+        .handle_message(call)
+        .action
+        .unwrap();
+    frame(agent, json!({ "request": action }))
+}
+
 async fn run_against_daemon(
     dir: &Path,
     state: &Arc<Mutex<AppState>>,
     agent: &str,
-    policies: &[bool],
+    expected: [(Value, bool); 4],
     input: &[&str],
 ) -> Vec<Value> {
     let (listener, path) = listen(dir);
-    let planes: Vec<_> = {
-        let app = state.lock().unwrap();
-        policies
-            .iter()
-            .map(|enabled| {
-                if *enabled {
-                    ControlPlane::new(&app)
-                } else {
-                    ControlPlane::legacy_task_secret_peer(&app)
-                }
-            })
-            .collect()
-    };
     let state = Arc::clone(state);
     let daemon = tokio::spawn(async move {
-        for plane in planes {
-            let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
-                .await
-                .expect("adapter must connect for each expected frame")
-                .unwrap();
-            handle_done_stream(Arc::clone(&state), socket, plane).await;
+        for (expected, enabled) in expected {
+            let mut socket = accept_request(&listener).await;
+            let request = read_request(&mut socket).await;
+            assert_eq!(request, expected);
+            let reply = answer_with_policy(&state, request, enabled).await.unwrap();
+            write_reply(&mut socket, &format!("{reply}\n")).await;
         }
     });
     let replies = run_stdio(path, agent.into(), input).await;
@@ -246,8 +253,8 @@ fn assert_inventory(reply: &Value, agent: &str) {
 }
 
 fn assert_capable_inventory(reply: &Value, agent: &str) {
-    let mut without_secrets = reply.clone();
-    let tools = without_secrets["result"]["tools"].as_array_mut().unwrap();
+    let mut normalized = reply.clone();
+    let tools = normalized["result"]["tools"].as_array_mut().unwrap();
     let ordinary: Value = serde_json::from_str(
         &DoneServer::for_owner(agent)
             .handle_message(LIST_TOOLS)
@@ -260,6 +267,9 @@ fn assert_capable_inventory(reply: &Value, agent: &str) {
     assert_eq!(tools.pop().unwrap()["name"], "attach_task_secrets");
     for (tool, expected) in tools.iter_mut().zip(legacy) {
         assert_eq!(tool["name"], expected["name"]);
+        if matches!(tool["name"].as_str(), Some("create_task" | "link_task")) {
+            assert_approval_inventory(tool, expected);
+        }
         if matches!(tool["name"].as_str(), Some("create_task" | "comment_task")) {
             assert_eq!(
                 tool["inputSchema"]["properties"]["secret_ids"]["type"],
@@ -268,7 +278,29 @@ fn assert_capable_inventory(reply: &Value, agent: &str) {
             *tool = expected.clone();
         }
     }
-    assert_eq!(without_secrets, ordinary);
+    assert_eq!(normalized, ordinary);
+}
+
+fn assert_approval_inventory(tool: &mut Value, legacy: &Value) {
+    assert_eq!(
+        tool["inputSchema"]["properties"]["waiting_on"],
+        json!({
+            "type":"array", "maxItems":20, "items":{"oneOf":[
+                {"type":"string","minLength":1},
+                {"type":"object","additionalProperties":false,"required":["task_id","condition"],
+                 "properties":{"task_id":{"type":"string","minLength":1},"condition":{"enum":["done","review_approved"]}}}
+            ]}
+        })
+    );
+    let description = tool["description"]
+        .as_str()
+        .unwrap()
+        .strip_suffix(" Use a review_approved edge when current deciding approval is enough.")
+        .expect("the capable inventory explains approval waits")
+        .to_owned();
+    tool["description"] = json!(description);
+    tool["inputSchema"]["properties"]["waiting_on"] =
+        legacy["inputSchema"]["properties"]["waiting_on"].clone();
 }
 
 fn assert_tool_refused(reply: &Value) {
@@ -291,11 +323,17 @@ fn assert_tool_topic(reply: &Value, expected: &str) {
 async fn task_secret_mcp_stdio_discovers_and_invokes_on_both_working_surfaces() {
     for surface in [Surface::Coding, Surface::Project] {
         let (dir, state, agent) = fixture(surface);
+        let [secret_tools, approval_tools] = inventory_probes(&agent);
         let replies = run_against_daemon(
             dir.path(),
             &state,
             &agent,
-            &[true, true, true],
+            [
+                secret_tools,
+                approval_tools,
+                (discovery(&agent), true),
+                (probe(&agent), true),
+            ],
             &[LIST_TOOLS, CALL_PROBE],
         )
         .await;
@@ -310,11 +348,17 @@ async fn task_secret_mcp_stdio_discovers_and_invokes_on_both_working_surfaces() 
 async fn task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
     for protected in PROTECTED_CALLS {
         let (dir, state, agent) = fixture(Surface::Coding);
+        let [secret_tools, approval_tools] = inventory_probes(&agent);
         let replies = run_against_daemon(
             dir.path(),
             &state,
             &agent,
-            &[true, false, false],
+            [
+                secret_tools,
+                approval_tools,
+                (discovery(&agent), false),
+                (invocation(&agent, CALL_ORDINARY), false),
+            ],
             &[LIST_TOOLS, protected, CALL_ORDINARY],
         )
         .await;
@@ -330,11 +374,17 @@ async fn task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
 async fn task_secret_mcp_daemon_rechecks_when_downgrade_follows_invocation_discovery() {
     for protected in PROTECTED_CALLS {
         let (dir, state, agent) = fixture(Surface::Project);
+        let [secret_tools, approval_tools] = inventory_probes(&agent);
         let replies = run_against_daemon(
             dir.path(),
             &state,
             &agent,
-            &[true, true, false],
+            [
+                secret_tools,
+                approval_tools,
+                (discovery(&agent), true),
+                (invocation(&agent, protected), false),
+            ],
             &[LIST_TOOLS, protected],
         )
         .await;
@@ -353,26 +403,35 @@ async fn read_request(socket: &mut tokio::io::BufReader<tokio::net::UnixStream>)
     serde_json::from_str(&line).unwrap()
 }
 
-async fn scripted_peer(listener: UnixListener, agent: String, discovery_reply: String) {
-    for _ in 0..2 {
-        let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
-            .await
-            .unwrap()
-            .unwrap();
-        let mut socket = tokio::io::BufReader::new(socket);
-        assert_eq!(read_request(&mut socket).await, discovery(&agent));
-        socket
-            .get_mut()
-            .write_all(discovery_reply.as_bytes())
-            .await
-            .unwrap();
-    }
-
+async fn accept_request(listener: &UnixListener) -> tokio::io::BufReader<tokio::net::UnixStream> {
     let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
         .await
-        .unwrap()
+        .expect("adapter must connect for each expected frame")
         .unwrap();
-    let mut socket = tokio::io::BufReader::new(socket);
+    tokio::io::BufReader::new(socket)
+}
+
+async fn write_reply(socket: &mut tokio::io::BufReader<tokio::net::UnixStream>, reply: &str) {
+    socket.get_mut().write_all(reply.as_bytes()).await.unwrap();
+}
+
+async fn scripted_peer(listener: UnixListener, agent: String, discovery_reply: String) {
+    // Inventory probes both capabilities. Each protected invocation probes its
+    // own again. A failing probe must never forward the protected operation.
+    for capability in [
+        CAPABILITY,
+        TASK_APPROVAL_EDGES,
+        CAPABILITY,
+        TASK_APPROVAL_EDGES,
+    ] {
+        let mut socket = accept_request(&listener).await;
+        assert_eq!(
+            read_request(&mut socket).await,
+            discover(&agent, capability)
+        );
+        write_reply(&mut socket, &discovery_reply).await;
+    }
+    let mut socket = accept_request(&listener).await;
     assert_eq!(
         read_request(&mut socket).await,
         frame(
@@ -380,17 +439,8 @@ async fn scripted_peer(listener: UnixListener, agent: String, discovery_reply: S
             json!({ "request": { "action": "set_topic", "topic": LEGACY_TOPIC } })
         ),
     );
-    socket
-        .get_mut()
-        .write_all(
-            format!(
-                "{}\n",
-                json!({ "ok": true, "result": { "topic": LEGACY_TOPIC } })
-            )
-            .as_bytes(),
-        )
-        .await
-        .unwrap();
+    let reply = json!({ "ok": true, "result": { "topic": LEGACY_TOPIC } });
+    write_reply(&mut socket, &format!("{reply}\n")).await;
 }
 
 #[tokio::test]
@@ -410,7 +460,7 @@ async fn task_secret_mcp_stdio_legacy_and_failed_discovery_preserve_ordinary_cal
         format!(
             "{}\n",
             json!({"ok": true, "result": {
-                "surface": "project", "capabilities": [CAPABILITY]
+                "surface": "project", "capabilities": [CAPABILITY, TASK_APPROVAL_EDGES]
             }})
         ),
     ] {
@@ -419,14 +469,21 @@ async fn task_secret_mcp_stdio_legacy_and_failed_discovery_preserve_ordinary_cal
         let replies = run_stdio(
             path.clone(),
             agent.into(),
-            &[LIST_TOOLS, CALL_PROBE, CALL_ORDINARY],
+            &[LIST_TOOLS, CALL_PROBE, CALL_APPROVAL_EDGE, CALL_ORDINARY],
         )
         .await;
         peer.await.unwrap();
         std::fs::remove_file(path).unwrap();
+        assert_eq!(replies.len(), 4);
         assert_inventory(&replies[0], agent);
         assert_tool_refused(&replies[1]);
-        assert_tool_topic(&replies[2], LEGACY_TOPIC);
+        assert_eq!(replies[2]["id"], 4);
+        assert_eq!(replies[2]["result"]["isError"], true);
+        assert_eq!(
+            replies[2]["result"]["content"][0]["text"],
+            "Update the Build daemon to use conditional prerequisites."
+        );
+        assert_tool_topic(&replies[3], LEGACY_TOPIC);
     }
 }
 

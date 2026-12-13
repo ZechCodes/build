@@ -515,7 +515,6 @@ fn approval_waits_refresh_frozen_brief_when_exact_pr_reopens_before_receipt() {
 }
 
 fn assert_frozen_review_assessment_refreshes(start_closed: bool) {
-    use crate::app::tracker::DeferredDeliveryBoundary;
     use crate::tracker::Actor;
 
     let root = tempfile::tempdir().unwrap();
@@ -554,10 +553,7 @@ fn assert_frozen_review_assessment_refreshes(start_closed: bool) {
         let snapshot_id = opened["review"]["snapshots"][0]["id"].as_str().unwrap();
         approve_delivery_review(&mut app, review_id, snapshot_id);
     }
-    while store.reconcile_waiting_on(100).unwrap().pending {}
-    app.stop_task_delivery_after_for_test(DeferredDeliveryBoundary::Frozen);
-    assert!(app.pump_task_deliveries_for_test().unwrap());
-    let before = store.current_delivery_intent(task_id).unwrap().unwrap();
+    let before = freeze_review_delivery(&mut app, task_id);
     let frozen = before.admitted.as_ref().unwrap();
     let closed_ids = json!([review_id]);
     let open_ids = json!([]);
@@ -584,6 +580,29 @@ fn assert_frozen_review_assessment_refreshes(start_closed: bool) {
         close();
     }
 
+    let assessed = if start_closed { &open_ids } else { &closed_ids };
+    assert_review_delivery_replayed(&mut app, &before, &owner, &pin, assessed);
+}
+
+fn freeze_review_delivery(app: &mut AppState, task_id: &str) -> crate::store::DeliveryIntent {
+    use crate::app::tracker::DeferredDeliveryBoundary;
+
+    let store = app.tracker_store().unwrap().clone();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.stop_task_delivery_after_for_test(DeferredDeliveryBoundary::Frozen);
+    assert!(app.pump_task_deliveries_for_test().unwrap());
+    store.current_delivery_intent(task_id).unwrap().unwrap()
+}
+
+fn assert_review_delivery_replayed(
+    app: &mut AppState,
+    before: &crate::store::DeliveryIntent,
+    owner: &str,
+    pin: &str,
+    assessed: &Value,
+) {
+    let store = app.tracker_store().unwrap().clone();
+    let frozen = before.admitted.as_ref().unwrap();
     // An old worker cannot admit its stale brief before reconciliation.
     assert!(app.thread_post_frozen_task(frozen).is_err());
     assert!(store.operation(&before.operation_id).unwrap().is_none());
@@ -592,15 +611,18 @@ fn assert_frozen_review_assessment_refreshes(start_closed: bool) {
             break;
         }
     }
-    let settled = store.current_delivery_intent(task_id).unwrap().unwrap();
+    let settled = store
+        .current_delivery_intent(&before.task_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(settled.state, "delivered");
     assert_eq!(settled.operation_id, before.operation_id);
     assert_eq!(
         &settled.admitted.unwrap()["assessed_prerequisite_ids"],
-        if start_closed { &open_ids } else { &closed_ids }
+        assessed
     );
     let page = review_call(
-        &mut app,
+        app,
         "thread.page",
         json!({"entity_id":owner,"agent_id":pin,"limit":100}),
     );
@@ -614,7 +636,7 @@ fn assert_frozen_review_assessment_refreshes(start_closed: bool) {
     let brief = delivered[0]["data"]["body"].as_str().unwrap();
     assert_eq!(
         brief.contains("Prerequisites closed without Done"),
-        !start_closed,
+        !assessed.as_array().unwrap().is_empty(),
         "{brief}"
     );
 }

@@ -1,4 +1,4 @@
-# Hosted webhook device contract — #1517
+# Hosted webhook device contract — #1517, #1546
 
 The hosted app accepts webhook calls for a paired device and holds them, sealed
 to that device, until the device collects them. This file is the interface a
@@ -71,6 +71,8 @@ nothing.
 | `POST /hooks` | `{"registration_key", "project_id", "target_agent_id", "handler_revision", "label"}` | `201 {"hook_id", "secret", "created": true}`; a repeat with the same `registration_key` and fields is `200` with `secret: null` |
 | `POST /hooks/{hook_id}/rotate` | `{"mode": "immediate" \| "overlap", "operation_id"}` | `{"hook_id", "key_version", "rotated_at_ms", "previous_valid_until_ms", "secret", "replayed"}` |
 | `POST /hooks/{hook_id}/delete` | `{"expected_pending", "operation_id"}` | `{"hook_id", "cancelled", "deleted_at_ms", "replayed"}` |
+| `POST /hooks/list` | `{"project_id", "cursor", "limit"}` | `{"hooks": [HookEntry], "next_cursor"}` (#1546) |
+| `POST /hooks/{hook_id}/calls` | `{"cursor", "limit"}` | `{"calls": [Call], "next_cursor"}` (#1546) |
 
 `Key` is `{"key_version", "device_epoch", "state", "registered_at_ms",
 "retired_at_ms"}`. `Hook` is `{"hook_id", "label", "state", "project_id",
@@ -78,6 +80,44 @@ nothing.
 "oldest_pending_received_at_ms", "stored_count", "oldest_stored_received_at_ms",
 "credential_version", "rotated_at_ms", "previous_valid_until_ms"}`. A hook
 listing never includes a secret.
+
+### History reads (#1546)
+
+`POST /hooks/list` pages the device's hooks in creation order (creation time, then
+`hook_id`); `project_id` is a project identifier or `null` for every project.
+`POST /hooks/{hook_id}/calls` pages one hook's calls newest first (receipt time,
+then `delivery_id`). `GET /hooks` is unchanged and still lists only the current
+pairing's hooks.
+
+* `limit` is an integer from 1 to 100; `cursor` is `null` for the first page or
+  the `next_cursor` of the previous page. `next_cursor` is `null` on the last page.
+* Both reads cover this device id's hooks for the **current pairing's owner**,
+  including hooks from the device's earlier pairings (state `pairing_replaced`) and
+  deleted hooks (state `revoked`), with their calls, until the hosted sweep removes
+  them (all their calls purged, 30 days after their last event). A device re-paired
+  to another account sees none of the previous owner's hooks. Another device's hook
+  is `404 hook_not_found`.
+* Cursors are opaque. Each is bound to its read, the device, its current pairing
+  (epoch and pairing row) and the `hook_id` or `project_id` scope. A cursor used
+  with any other read, scope or pairing, a cursor from before a re-pairing, or an
+  altered cursor is `409 cursor_conflict`: start again from `cursor: null`.
+
+`HookEntry` is `Hook` plus `"last_call"`: the hook's newest `Call`, or `null`.
+
+`Call` is `{"delivery_id", "status", "received_at_ms", "expires_at_ms",
+"stored_at_ms", "closed_at_ms", "closed_code", "settled_at_ms", "failure_code",
+"body_bytes"}`:
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `pending` (sealed, not yet received by the device), `stored` (the device holds it), `expired`, `cancelled`, `delivered`, `script_failed`, `refused`. |
+| `expires_at_ms` | Never null: `received_at_ms` + 7 days, the pickup window. Only meaningful while `pending`; a `pending` call past it is expired and the sweep records the closure. |
+| `closed_at_ms`, `closed_code` | Hosted closure: `retention_elapsed` (expired), `hook_revoked` (cancelled by a delete), `pairing_replaced` (cancelled by the sweep after re-pairing). Kept when a late device outcome settles the call. |
+| `settled_at_ms`, `failure_code` | The device's final outcome; `failure_code` is null for `delivered`. |
+| `body_bytes` | Size of the sender's body. |
+
+No read returns a body, header, sender key, content digest, MAC, envelope, cursor
+key or secret.
 
 **Secrets are shown once.** A secret appears only in the reply that created it.
 Repeating a registration, rotation or deletion with the same key or
@@ -101,6 +141,7 @@ no acceptance seals to it afterwards.
 | 409 | `registration_conflict` | The `registration_key` is already used with different fields. |
 | 409 | `operation_conflict` | The `operation_id` is already used for a different change. |
 | 409 | `pending_changed` | Delete refused; `pending` holds the actual count. |
+| 409 | `cursor_conflict` | The cursor was not issued for this read, scope and pairing. |
 | 413 | `request_too_large` | Body over 64 KiB. |
 | 503 | `webhooks_unavailable` | The server's fingerprint key is missing or invalid. |
 
@@ -114,5 +155,5 @@ changes or delays the receipt beyond it.
 
 ## Logging
 
-Nothing logs a secret, proof, body, header value or sender key. Refusals log only
+Nothing logs a secret, proof, cursor, body, header value or sender key. Refusals log only
 their error code.

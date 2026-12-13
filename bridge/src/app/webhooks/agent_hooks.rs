@@ -9,7 +9,7 @@ use crate::api::v1::webhooks::{refusal_message, RevokedState};
 use crate::app::{AppState, DeferredWork};
 use crate::mcp::BridgeAction;
 use crate::store::webhook_inbox::WebhookTarget;
-use crate::webhook_controls::{CreatedHook, HookRequest, WebhookSettings};
+use crate::webhook_controls::{ControlError, CreatedHook, HookRequest, WebhookSettings};
 
 const CREDENTIAL_NOTE: &str =
     "The user gets this hook's credential once, from Settings, Webhooks. It is never shown to agents.";
@@ -81,7 +81,7 @@ impl AppState {
         let settings = self
             .webhook_settings
             .clone()
-            .ok_or_else(|| refusal_message(crate::webhook_controls::ControlError::Unavailable))?;
+            .ok_or_else(|| refusal_message(ControlError::Unavailable))?;
         self.deferred_work = Some(DeferredWork::External(Box::new(move || {
             work(settings.as_ref(), target)
         })));
@@ -114,4 +114,33 @@ fn delete(
         cancelled_pending: deleted.cancelled_pending,
         revoked_at_ms: deleted.revoked_at_ms,
     })
+}
+
+impl AppState {
+    /// `agent_id` of `entity_id` is gone: its hooks stop dispatching. Runs
+    /// whether or not webhooks are offered, and never blocks the removal.
+    pub(in crate::app) fn retire_agent_hooks(&self, entity_id: &str, agent_id: &str) {
+        let target = WebhookTarget {
+            entity_id: entity_id.to_owned(),
+            agent_id: agent_id.to_owned(),
+        };
+        self.retire_hooks(|settings| settings.target_removed(&target));
+    }
+
+    /// Every agent of `entity_id` is gone, as [`retire_agent_hooks`](Self::retire_agent_hooks).
+    pub(in crate::app) fn retire_entity_hooks(&self, entity_id: &str) {
+        self.retire_hooks(|settings| settings.entity_removed(entity_id));
+    }
+
+    fn retire_hooks(
+        &self,
+        retire: impl FnOnce(&dyn WebhookSettings) -> Result<Vec<String>, ControlError>,
+    ) {
+        let Some(settings) = self.webhook_settings.as_deref() else {
+            return;
+        };
+        if let Err(error) = retire(settings) {
+            eprintln!("webhook target cleanup failed: {error}");
+        }
+    }
 }

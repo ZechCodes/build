@@ -330,6 +330,24 @@ async fn removing_a_target_marks_its_hooks_target_missing() {
 }
 
 #[tokio::test]
+async fn removing_an_entity_marks_its_hooks_and_announces_them() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    let entity_id = request.target.entity_id.clone();
+    fx.controls.register(request, 1_000).await.unwrap();
+    let mut changes = fx.controls.changes().subscribe();
+
+    let changed = fx.controls.entity_removed(&entity_id).unwrap();
+
+    assert_eq!(changed, vec!["hk_1".to_owned()]);
+    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    assert_eq!(record.state, WebhookHookState::TargetMissing);
+    let announced = changes.next().await.unwrap();
+    assert_eq!(announced.hook_ids, ["hk_1"]);
+}
+
+#[tokio::test]
 async fn a_late_first_reply_superseded_by_a_newer_rotation_reveals_nothing() {
     let fx = Fixture::new();
     let script = fx.script("ci.sh", "cat");

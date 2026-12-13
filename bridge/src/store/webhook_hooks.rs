@@ -167,18 +167,17 @@ impl Store {
         target: &WebhookTarget,
     ) -> Result<Vec<WebhookHookRecord>, StoreError> {
         self.in_transaction(|tx| {
-            tx.execute(
-                "DELETE FROM webhook_hooks WHERE target_entity_id=?1 AND target_agent_id=?2
-                 AND state='registering'",
-                params![target.entity_id, target.agent_id],
-            )?;
-            let affected = active_for_target(tx, target)?;
-            affected
-                .iter()
-                .filter_map(|hook| hook.hook_id.as_deref())
-                .map(|hook_id| apply_state(tx, hook_id, WebhookHookState::TargetMissing))
-                .collect()
+            mark_targets_missing(tx, &target.entity_id, Some(&target.agent_id))
         })
+    }
+
+    /// The whole entity is gone: every hook targeting any of its agents, as
+    /// [`webhook_hooks_target_removed`](Self::webhook_hooks_target_removed).
+    pub fn webhook_hooks_entity_removed(
+        &self,
+        entity_id: &str,
+    ) -> Result<Vec<WebhookHookRecord>, StoreError> {
+        self.in_transaction(|tx| mark_targets_missing(tx, entity_id, None))
     }
 
     /// Commit a finished user operation together with its effect, once. A
@@ -283,16 +282,29 @@ fn label_holder(
         .optional()?)
 }
 
-fn active_for_target(
+/// Drop the unfinished reservations of `entity_id`'s agents (only
+/// `agent_id` when given) and mark their live hooks target-missing.
+fn mark_targets_missing(
     tx: &Connection,
-    target: &WebhookTarget,
+    entity_id: &str,
+    agent_id: Option<&str>,
 ) -> Result<Vec<WebhookHookRecord>, StoreError> {
+    const TARGETED: &str = "target_entity_id=?1 AND (?2 IS NULL OR target_agent_id=?2)";
+    tx.execute(
+        &format!("DELETE FROM webhook_hooks WHERE {TARGETED} AND state='registering'"),
+        params![entity_id, agent_id],
+    )?;
     let mut statement = tx.prepare(&format!(
-        "SELECT {COLUMNS} FROM webhook_hooks WHERE target_entity_id=?1 AND target_agent_id=?2
+        "SELECT {COLUMNS} FROM webhook_hooks WHERE {TARGETED}
          AND state='active' ORDER BY created_at_ms, hook_id"
     ))?;
-    let rows = statement.query_map(params![target.entity_id, target.agent_id], record_from_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let rows = statement.query_map(params![entity_id, agent_id], record_from_row)?;
+    let affected: Vec<WebhookHookRecord> = rows.collect::<Result<_, _>>()?;
+    affected
+        .iter()
+        .filter_map(|hook| hook.hook_id.as_deref())
+        .map(|hook_id| apply_state(tx, hook_id, WebhookHookState::TargetMissing))
+        .collect()
 }
 
 fn apply_state(

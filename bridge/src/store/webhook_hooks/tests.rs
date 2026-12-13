@@ -250,6 +250,47 @@ fn removing_a_target_marks_only_its_live_hooks() {
 }
 
 #[test]
+fn removing_an_entity_marks_every_agent_it_held() {
+    let (_dir, store) = store();
+    let in_run = |key: &str, agent: &str, label: &str| NewWebhookHook {
+        target: WebhookTarget {
+            entity_id: "run-shared".into(),
+            agent_id: agent.into(),
+        },
+        ..new_hook(key, "proj-a", agent, label)
+    };
+    for (key, agent, hook_id) in [
+        ("reg-1", "agent-1", "hook-1"),
+        ("reg-2", "agent-2", "hook-2"),
+    ] {
+        store
+            .webhook_hook_reserve(&in_run(key, agent, key))
+            .expect("reserve");
+        store
+            .webhook_hook_activate(key, hook_id, 2_000)
+            .expect("activate");
+    }
+    store
+        .webhook_hook_reserve(&in_run("reg-3", "agent-3", "pending"))
+        .expect("reserve");
+    active(&store, "reg-4", "proj-a", "agent-1", "hook-4", 2_000);
+
+    let affected = store
+        .webhook_hooks_entity_removed("run-shared")
+        .expect("mark");
+    let ids: Vec<_> = affected.iter().filter_map(|h| h.hook_id.clone()).collect();
+    assert_eq!(ids, ["hook-1", "hook-2"]);
+    let state = |id: &str| store.webhook_hook(id).expect("read").expect("hook").state;
+    assert_eq!(state("hook-1"), WebhookHookState::TargetMissing);
+    assert_eq!(state("hook-2"), WebhookHookState::TargetMissing);
+    assert_eq!(state("hook-4"), WebhookHookState::Active);
+    assert_eq!(
+        registry_error(store.webhook_hook_activate("reg-3", "hook-3", 3_000)),
+        WebhookHookError::NotFound
+    );
+}
+
+#[test]
 fn an_operation_result_is_recorded_once_and_replayed() {
     let (_dir, store) = store();
     active(&store, "reg-1", "proj-a", "agent-1", "hook-1", 2_000);

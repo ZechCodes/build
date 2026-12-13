@@ -106,6 +106,11 @@ impl WebhookSettings for AgentHooks {
         self.note(json!({"target_removed": target(removed)}))?;
         Ok(Vec::new())
     }
+
+    fn entity_removed(&self, entity_id: &str) -> Result<Vec<String>, ControlError> {
+        self.note(json!({"entity_removed": entity_id}))?;
+        Ok(Vec::new())
+    }
 }
 
 struct Project {
@@ -238,4 +243,46 @@ async fn a_refusal_names_what_went_wrong_without_blaming_the_agent() {
         refused,
         "webhook handler scripts cannot run on this machine"
     );
+}
+
+#[tokio::test]
+async fn removing_an_agent_retires_the_hooks_that_target_it_even_while_withheld() {
+    let hooks = Arc::new(AgentHooks::default());
+    let mut fx = project_with(hooks.clone(), false);
+
+    fx.state
+        .agent_remove(&json!({"entity_id": fx.owner, "agent_id": fx.worker}))
+        .unwrap();
+
+    assert_eq!(
+        hooks.asked(),
+        [json!({"target_removed": [fx.owner, fx.worker]})]
+    );
+}
+
+#[tokio::test]
+async fn a_failed_cleanup_never_blocks_removing_the_agent() {
+    let hooks = Arc::new(AgentHooks {
+        refuse: Some(ControlError::Store),
+        ..AgentHooks::default()
+    });
+    let mut fx = project_with(hooks.clone(), true);
+
+    let removed = fx
+        .state
+        .agent_remove(&json!({"entity_id": fx.owner, "agent_id": fx.worker}))
+        .unwrap();
+
+    assert_eq!(removed["agent_id"], fx.worker);
+    assert_eq!(hooks.asked().len(), 1);
+}
+
+#[tokio::test]
+async fn forgetting_a_run_retires_every_hook_its_agents_held() {
+    let hooks = Arc::new(AgentHooks::default());
+    let mut fx = project_with(hooks.clone(), true);
+
+    fx.state.forget_run(&fx.owner);
+
+    assert_eq!(hooks.asked(), [json!({"entity_removed": fx.owner})]);
 }

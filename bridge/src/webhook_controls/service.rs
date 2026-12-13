@@ -9,8 +9,8 @@ use super::{
     CallList, ControlError, CreatedHook, HookControls, HookDeletion, HookList, HookRequest,
     IssuedCredential, WebhookChanges,
 };
-use crate::store::webhook_inbox::WebhookTarget;
 use crate::http::hosted::webhook_device::{RotationMode, WebhookDeviceApi};
+use crate::store::webhook_inbox::WebhookTarget;
 
 /// What settings may ask of this device's hooks.
 pub(crate) trait WebhookSettings: Send + Sync {
@@ -54,6 +54,8 @@ pub(crate) trait WebhookSettings: Send + Sync {
     ) -> Result<HookDeletion, ControlError>;
     /// The target agent is gone; returns the hooks that changed.
     fn target_removed(&self, target: &WebhookTarget) -> Result<Vec<String>, ControlError>;
+    /// Every agent of `entity_id` is gone; returns the hooks that changed.
+    fn entity_removed(&self, entity_id: &str) -> Result<Vec<String>, ControlError>;
 }
 
 impl<A: WebhookDeviceApi + Send + Sync> WebhookSettings for HookControls<A> {
@@ -128,6 +130,10 @@ impl<A: WebhookDeviceApi + Send + Sync> WebhookSettings for HookControls<A> {
 
     fn target_removed(&self, target: &WebhookTarget) -> Result<Vec<String>, ControlError> {
         HookControls::target_removed(self, target)
+    }
+
+    fn entity_removed(&self, entity_id: &str) -> Result<Vec<String>, ControlError> {
+        HookControls::entity_removed(self, entity_id)
     }
 }
 

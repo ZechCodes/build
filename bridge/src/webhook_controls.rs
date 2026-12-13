@@ -428,14 +428,21 @@ impl<A: WebhookDeviceApi> HookControls<A> {
     /// The target agent is gone. Returns the hooks that changed.
     pub fn target_removed(&self, target: &WebhookTarget) -> Result<Vec<String>, ControlError> {
         let changed = self.store.webhook_hooks_target_removed(target)?;
-        let hook_ids: Vec<String> = changed
+        Ok(self.announce(changed))
+    }
+
+    /// Every agent of `entity_id` is gone. Returns the hooks that changed.
+    pub fn entity_removed(&self, entity_id: &str) -> Result<Vec<String>, ControlError> {
+        let changed = self.store.webhook_hooks_entity_removed(entity_id)?;
+        Ok(self.announce(changed))
+    }
+
+    fn announce(&self, changed: Vec<WebhookHookRecord>) -> Vec<String> {
+        changed.iter().for_each(|hook| self.publish_change(hook));
+        changed
             .into_iter()
             .filter_map(|hook| hook.hook_id)
-            .collect();
-        for hook_id in &hook_ids {
-            self.publish_change(&self.recorded(hook_id)?);
-        }
-        Ok(hook_ids)
+            .collect()
     }
 
     /// A hook that can still change: an unknown one is not found, a revoked

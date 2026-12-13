@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from buildapp.clock import utc_now
@@ -178,6 +179,12 @@ class HookLifecycle:
             pairing_created_at=hook.pairing_created_at, operation_id=operation_id, kind=request.kind,
             hook_id=hook.id, request=request.detail, result=result, created_at=now,
         ))
+        try:
+            await db.flush()
+        except IntegrityError:
+            # Requests naming different hooks lock different rows, so a concurrent one
+            # can claim this id after ``_prior`` looked; the whole change rolls back.
+            raise OperationConflict("operation id already used for another request") from None
 
 
 async def _prior(db: AsyncSession, actor: DeviceActor, pairing: CurrentPairing, operation_id: str) -> Operation | None:

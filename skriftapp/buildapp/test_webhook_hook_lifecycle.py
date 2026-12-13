@@ -8,6 +8,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import func, select
 
+from buildapp import webhook_hook_lifecycle as lifecycle_module
 from buildapp.db_test_support import create_skrift_tables, engine_for, in_memory_session_maker
 from buildapp.models import Device
 from buildapp.webhook_hook_lifecycle import (
@@ -123,6 +124,29 @@ async def test_an_operation_id_reused_for_another_request_conflicts(queue, lifec
     }
     with pytest.raises(OperationConflict):
         await reuse[change]()
+
+
+@pytest.mark.parametrize("change", ["rotate", "delete"])
+async def test_losing_a_race_for_an_operation_id_conflicts_and_changes_nothing(
+    queue, lifecycle, sessions, device, hook, change, monkeypatch,
+):
+    """Two requests naming different hooks lock different rows, so both can find no
+    prior outcome; the later insert must still refuse as a conflict."""
+    other = await queue.register(device.actor, registration("reg-2"))
+    await lifecycle.rotate(device.actor, hook.hook_id, "immediate", "op-1")
+
+    async def unseen(*_args):
+        return None
+
+    monkeypatch.setattr(lifecycle_module, "_prior", unseen)
+    racing = {
+        "rotate": lambda: lifecycle.rotate(device.actor, other.hook_id, "immediate", "op-1"),
+        "delete": lambda: lifecycle.delete(device.actor, other.hook_id, 0, "op-1"),
+    }
+    with pytest.raises(OperationConflict):
+        await racing[change]()
+    assert await queue.authenticate(other.secret) is not None
+    assert await count(sessions, HostedWebhookCredential) == 3
 
 
 @pytest.mark.parametrize("bad", [{"mode": "zero"}, {"mode": None}, {"operation_id": ""}, {"operation_id": "a b"},

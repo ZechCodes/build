@@ -157,7 +157,7 @@ export function openTaskInfo({ origin, initialFocus, onClose, read, actions, sco
       status.disabled = priority.disabled = assign.disabled = state.disabled = Boolean(context.readOnly);
       labels.paint(task.labels || []);
       paintAssignee(dialog, task, context);
-      waiting.update(task, context.readOnly);
+      waiting.update(task, context);
       patchInnerHtml(elements["[data-task-info-links]"], taskInfoLinksHtml(context.links));
       state.textContent = taskStateActionLabel(task);
     },

@@ -125,7 +125,7 @@ it("holds new workspace creation until readiness and describes agent assessment 
     await page.locator("[data-task-assign]").click();
     await page.locator("#task-assign-assignee").selectOption("new_workspace");
     const dialog = page.locator("#task-assign-scrim [role='dialog']");
-    expect(await dialog.textContent()).toContain("Done or closed");
+    expect(await dialog.textContent()).toContain("meet its wait condition or close");
     expect(await dialog.textContent()).toMatch(/create.*workspace.*then|workspace.*when/i);
     expect(await dialog.textContent()).toMatch(/agent.*(review|assess).*clos/i);
     await page.locator("#task-assign-note").fill("Assess the closed approach before proceeding");
@@ -221,7 +221,7 @@ it("keeps legacy assignment usable on an older greeting while hiding edge contro
     await closeTaskInfo(page);
     await page.locator("[data-task-assign]").click();
     await page.locator("#task-assign-assignee").selectOption("new_workspace");
-    expect(await page.locator("#task-assign-scrim").textContent()).not.toContain("Done or closed");
+    expect(await page.locator("#task-assign-scrim .task-assign-prerequisites").count()).toBe(0);
     await page.locator("[data-assign-go]").click();
     await page.locator("#task-assign-scrim").waitFor({ state: "detached" });
     expect(await page.evaluate(() => window.__waiting.calls.find((call) => call.method === "tasks.assign").params)).toEqual({

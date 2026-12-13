@@ -35,12 +35,12 @@ export function removalConsequence(task, blockerId) {
 }
 
 const SAVED_NOTICES = {
-  waiting: "Assignment saved. It starts after every prerequisite is Done or closed. The receiving agent assesses closed prerequisites before proceeding.",
+  waiting: "Assignment saved. It starts once every prerequisite meets its wait condition or closes. The receiving agent assesses closed prerequisites before proceeding.",
   queued: "Assignment saved and queued for delivery.",
   failed: "The saved assignment could not be delivered. Retry uses the same saved assignment.",
 };
 const startedTaskNotice = (task) => task?.dependencies?.blocked && ["in_progress", "in_review"].includes(task.status)
-  ? "A prerequisite is unresolved after work started. Reopening a prerequisite does not stop a running turn or start another turn. Assign again to request another turn." : "";
+  ? "A prerequisite is unresolved after work started. This does not stop a running turn or start another turn. Assign again to request another turn." : "";
 
 export function waitingOnNotice(task) {
   return SAVED_NOTICES[task?.deferred_assignment?.state] || startedTaskNotice(task);
@@ -49,5 +49,6 @@ export function waitingOnNotice(task) {
 export const edgeResolutionLabel = (edge) => {
   if (edge.resolved_by === "done") return "Done · resolved";
   if (edge.resolved_by === "close") return "Closed · resolved";
-  return "Waiting";
+  if (edge.resolved_by === "review_approved") return "Approved · resolved";
+  return edge.resolved ? "Resolved" : "Waiting";
 };

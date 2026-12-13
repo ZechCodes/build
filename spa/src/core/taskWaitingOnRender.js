@@ -4,11 +4,54 @@ import { fieldTraits } from "./fieldTraits.js";
 import { esc } from "./text.js";
 import { hashFromRoute } from "./router.js";
 import { edgeResolutionLabel } from "./taskWaitingOnModel.js";
+import { columnName } from "./trackerModel.js";
+import { actorIdentityHtml } from "./trackerIdentity.js";
 
-export function dependencyRowHtml(edge, place, removable = false) {
+const waitLabels = new Map([
+  ["done", "Wait for Done"],
+  ["review_approved", "Wait for review approval"],
+]);
+const approvalLabels = new Map([
+  ["no_review", "No review"],
+  ["pending", "Approval pending"],
+  ["approved", "Review approved"],
+  ["changes_requested", "Changes requested"],
+  ["rejected", "Review rejected"],
+  ["ambiguous", "Multiple matching reviews"],
+]);
+
+function prerequisiteConditionHtml(edge, columns) {
+  const column = columnName(columns, edge.status) || "Column unavailable";
+  const wait = waitLabels.get(edge.condition ?? "done") || "Wait condition unavailable";
+  return `<span class="task-dependency-resolution">${esc(column)} · ${wait}</span>`;
+}
+
+function responsibilityLabel(edge) {
+  if (edge.approval_state === "pending") return "Reviewer";
+  if (edge.approval_state === "approved" && (edge.condition ?? "done") === "done") return "Merge owner";
+  return "Next actor";
+}
+
+function prerequisiteActorHtml(edge, context) {
+  if (edge.resolved) return "";
+  const actor = edge.responsible_actor;
+  if (!actor) return '<span class="task-dependency-resolution">Next actor unavailable</span>';
+  const unavailable = context.identities?.[actor.agent_id]?.available === false ? " (unavailable)" : "";
+  return `<span class="task-dependency-resolution">${responsibilityLabel(edge)} · ${actorIdentityHtml(actor, context)}${unavailable}</span>`;
+}
+
+function resolutionLabel(edge, prerequisite) {
+  const resolution = edgeResolutionLabel(edge);
+  if (!prerequisite || edge.resolved_by === "review_approved") return resolution;
+  return `${approvalLabels.get(edge.approval_state) || "Approval unavailable"} · ${resolution}`;
+}
+
+export function dependencyRowHtml(edge, place, { removable = false, prerequisite = false } = {}) {
   const href = hashFromRoute({ name: "trackerTask", ...place, taskId: edge.task_id });
   const remove = removable ? `<button class="btn" type="button" data-waiting-remove="${esc(edge.task_id)}" aria-label="Remove Waiting on #${esc(edge.number)}">Remove</button>` : "";
-  return `<li class="task-dependency"><div><a href="${esc(href)}">#${esc(edge.number)} ${esc(edge.title)}</a><span class="task-dependency-resolution" data-resolved-by="${esc(edge.resolved_by || "")}">${esc(edgeResolutionLabel(edge))}</span></div>${remove}</li>`;
+  const condition = prerequisite ? prerequisiteConditionHtml(edge, place.columns) : "";
+  const actor = prerequisite ? prerequisiteActorHtml(edge, place) : "";
+  return `<li class="task-dependency"><div><a href="${esc(href)}">#${esc(edge.number)} ${esc(edge.title)}</a>${condition}<span class="task-dependency-resolution" data-resolved-by="${esc(edge.resolved_by || "")}">${esc(resolutionLabel(edge, prerequisite))}</span>${actor}</div>${remove}</li>`;
 }
 
 export const blockerOptionsHtml = (choices) => '<option value="">Choose a task</option>' + choices.map((task) =>

@@ -592,6 +592,31 @@ fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owne
     while store.reconcile_waiting_on(100).unwrap().pending {}
     store.take_waiting_on_changes(100).unwrap();
 
+    let mut reassigned = review.clone();
+    reassigned.assignee = Some(Assignee::Agent {
+        agent_id: author.1.clone(),
+    });
+    store
+        .save_tracker_task_activity(&reassigned, &[], &[])
+        .unwrap();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    assert!(store
+        .take_waiting_on_changes(100)
+        .unwrap()
+        .iter()
+        .any(|(_, id)| Some(id.as_str()) == dependent_id.as_str()));
+    let details = rpc(&mut app, "tasks.get", json!({"task_id":dependent_id}));
+    assert_eq!(details["task"]["dependencies"]["blocked"], true);
+    let pending = &details["task"]["dependencies"]["waiting_on"][0];
+    assert_eq!(pending["approval_state"], "pending");
+    assert_eq!(
+        pending["responsible_actor"],
+        json!({"kind":"agent","agent_id":author.1})
+    );
+    store.save_tracker_task_activity(&review, &[], &[]).unwrap();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    store.take_waiting_on_changes(100).unwrap();
+
     let comment: TaskComment = serde_json::from_value(json!({
         "id":"comment-current-approval","task_id":review_id,"author":{"kind":"agent","agent_id":reviewer.1},
         "body":"Approved", "created_at":review.updated_at, "opinion":{"snapshot_id":"revision-1","verdict":"approve"}

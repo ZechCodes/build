@@ -23,6 +23,26 @@ WHERE CASE WHEN json_valid(record) THEN json_extract(record,'$.kind') IN
     ('moved','assigned','unassigned','dispatched','closed','reopened','placed','unblocked') END;
 "#;
 
+// Share the partial-index predicate with the locked read. The index is
+// installed after the existing task summary projection has been initialized.
+macro_rules! linked_review_wait {
+    () => {
+        r#"json_extract(record,'$.state')='open'
+           AND json_extract(record,'$.status') IN ('in_progress','in_review')
+           AND (json_extract(record,'$.review_summary.status') IN ('open','approved')
+                OR (json_extract(record,'$.review_summary.status')='changes_requested'
+                    AND json_extract(record,'$.assignee.kind') IS NOT 'user'))"#
+    };
+}
+
+pub(super) const SUMMARY_SCHEMA: &str = concat!(
+    "CREATE INDEX IF NOT EXISTS task_custody_review_wait
+     ON tracker_task_summaries(project_key,json_extract(record,'$.links.parent_task_id'))
+     WHERE ",
+    linked_review_wait!(),
+    ";"
+);
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CustodyTask {
     pub id: String,
@@ -186,7 +206,8 @@ fn facts(
 
 // All subqueries are task-keyed. Forward dependency resolution comes from
 // the same snapshot and helper as tracker task reads.
-const CARD: &str = r#"
+const CARD: &str = concat!(
+    r#"
 SELECT t.id,t.number,substr(json_extract(t.record,'$.title'),1,512),t.status,
        json_extract(t.record,'$.assignee'),json_extract(t.record,'$.links.parent_task_id'),
        json_extract(t.record,'$.created_by.agent_id'),
@@ -201,18 +222,13 @@ SELECT t.id,t.number,substr(json_extract(t.record,'$.title'),1,512),t.status,
        json_extract(r.record,'$.pull_request.latest_published_snapshot_id'),r.version,
        json_extract(r.record,'$.pull_request.author'),
        EXISTS(SELECT 1 FROM review_merge_intents m WHERE m.task_id=t.id AND m.state='running'),
-       EXISTS(SELECT 1 FROM tracker_tasks child INDEXED BY tracker_tasks_by_parent
-           WHERE child.project_key=?1 AND child.state='open' AND child.status<>'done'
-           AND CASE WHEN json_valid(child.record) THEN json_extract(child.record,'$.links.parent_task_id') END=?2
-           AND json_extract(child.record,'$.later') IS NOT 1
-           AND NOT EXISTS(SELECT 1 FROM reviews cr WHERE cr.task_id=child.id
-                          AND json_extract(cr.record,'$.mode')='pull_request')),
-       EXISTS(SELECT 1 FROM tracker_tasks child INDEXED BY tracker_tasks_by_parent JOIN reviews cr ON cr.task_id=child.id
-           WHERE child.project_key=?1 AND child.state='open' AND child.status IN ('in_progress','in_review')
-           AND CASE WHEN json_valid(child.record) THEN json_extract(child.record,'$.links.parent_task_id') END=?2
-           AND (json_extract(cr.record,'$.pull_request.status') IN ('open','approved')
-                OR (json_extract(cr.record,'$.pull_request.status')='changes_requested'
-                    AND json_extract(child.record,'$.assignee.kind') IS NOT 'user'))),
+       COALESCE(json_extract(summary.record,'$.subtasks.required')
+                > json_extract(summary.record,'$.subtasks.required_done'),0),
+       EXISTS(SELECT 1 FROM tracker_task_summaries INDEXED BY task_custody_review_wait
+           WHERE project_key=?1 AND json_extract(record,'$.links.parent_task_id')=?2
+           AND "#,
+    linked_review_wait!(),
+    r#"),
        t.state,v.comment_id,task_summary_message_millis(v.created_at)
 FROM tracker_tasks t LEFT JOIN tracker_delivery_intents i ON i.task_id=t.id AND i.state<>'cancelled'
 LEFT JOIN reviews r ON r.task_id=t.id AND json_extract(r.record,'$.mode')='pull_request'
@@ -221,13 +237,15 @@ LEFT JOIN review_verdict_deliveries v ON v.comment_id=(SELECT comment_id FROM re
     AND json_extract(record,'$.snapshot_id')=json_extract(r.record,'$.pull_request.latest_published_snapshot_id')
     AND json_extract(record,'$.verdict')='approve'
     ORDER BY created_at DESC,comment_id DESC LIMIT 1)
+LEFT JOIN tracker_task_summaries summary ON summary.task_id=t.id
 LEFT JOIN tracker_task_summary_context c ON c.task_id=t.id
 LEFT JOIN tracker_events e ON e.id=(SELECT id FROM tracker_events WHERE task_id=t.id
     AND CASE WHEN json_valid(record) THEN json_extract(record,'$.kind') IN
        ('moved','assigned','unassigned','dispatched','closed','reopened','placed','unblocked') END
     ORDER BY at DESC,id DESC LIMIT 1)
 WHERE t.project_key=?1 AND t.id=?2
-"#;
+"#
+);
 
 fn card(
     read: &ReadTransaction<'_>,

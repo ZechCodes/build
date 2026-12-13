@@ -1592,7 +1592,9 @@ A committed task publication wakes the service. A periodic pass also observes ag
 lifecycle changes and retries after a restart. The service reads indexed
 pages of active task facts on a read-only connection, checks the current
 project roster and runtime, and revalidates the facts in the transaction
-that saves each conversation notice and its private receipt.
+that saves each conversation notice and its private receipt. The receipt
+check reads the maintained required-child counts and seeks eligible linked
+reviews through a partial index on task summaries.
 
 Unassigned or unavailable work can notify a project agent immediately,
 including when it waits on a prerequisite or user decision. Active assignment

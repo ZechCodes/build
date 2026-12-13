@@ -128,7 +128,7 @@ fn descendants_end_with_a_timed_out_run() {
             .run_with(
                 &revision,
                 &request(b""),
-                limits(Duration::from_millis(500), 1024)
+                limits(Duration::from_secs(3), 1024)
             )
             .unwrap_err(),
         HandlerFailure::TimedOut

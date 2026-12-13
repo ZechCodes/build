@@ -68,6 +68,11 @@ pub(crate) const MESSAGE_REPLY_AGENT: &str = template!("messages/reply_agent.md"
 pub(crate) const MESSAGE_TOOL_HINT_TOOL_SEARCH: &str =
     template!("messages/tool_hint_tool_search.md");
 
+/// A webhook handler's output framed for its agent as untrusted data:
+/// `{hook_id}`, `{delivery_id}`, `{handler_revision}`, `{received_at}`,
+/// `{fence}`, `{body}`.
+pub(crate) const MESSAGE_WEBHOOK_CALL: &str = template!("messages/webhook_call.md");
+
 /// What a delivery asks for, as one native operation: `{operation_id}`,
 /// `{start}`, `{end}`.
 pub(crate) const MESSAGE_DELIVERY_SCOPE_OPERATION: &str =

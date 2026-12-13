@@ -38,6 +38,7 @@ paths = [
   '''spa/test/diffRender\.test\.js''',
   '''themes/build/static/js/libsodium-wrappers\.js''',
   '''bridge/target/''',
+  '''fixtures/webhook/envelope-v1\.json''',  # test-only keys derived from public labels (generate.py)
 ]
 regexes = [
   # The example content keys the v1 wire fixtures and the push-bus tests hash

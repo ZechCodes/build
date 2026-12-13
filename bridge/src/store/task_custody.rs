@@ -201,6 +201,18 @@ fn has_held_wait(prerequisite: &str) -> String {
     )
 }
 
+// Ends one parked receipt if its task still has no qualifying wait: the
+// writer's recheck of a candidate the reader found, one task's edges only.
+fn end_parked_receipt_sql() -> &'static str {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "DELETE FROM task_custody_receipts WHERE task_id=?1 AND {PARKED_RECEIPT} AND NOT {}",
+            has_held_wait("task_custody_receipts.task_id")
+        )
+    })
+}
+
 // Parked receipts in the project whose task has no qualifying wait now: the
 // run of waits they counted is over, so the next wait starts its own episode.
 fn ended_parked_sql() -> &'static str {
@@ -292,7 +304,7 @@ impl Store {
 
     /// Ends the parked episodes in `project` whose prerequisite has no
     /// qualifying wait now. Found on a reader; the writer runs only when one
-    /// ended, and rechecks it.
+    /// ended, and rechecks only those tasks.
     pub(crate) fn end_parked_custody(&self, project: &str) -> Result<(), StoreError> {
         let ended = {
             let mut reader = self
@@ -305,9 +317,9 @@ impl Store {
             return Ok(());
         }
         self.in_transaction(|tx| {
-            for id in ended_parked(tx, project)? {
-                tx.prepare_cached("DELETE FROM task_custody_receipts WHERE task_id=?1")?
-                    .execute([id])?;
+            let mut end = tx.prepare_cached(end_parked_receipt_sql())?;
+            for id in &ended {
+                end.execute([id])?;
             }
             Ok(())
         })

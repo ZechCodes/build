@@ -20,7 +20,8 @@
     "hook.state": {
       "active": "Accepting calls.",
       "revoked": "Deleted by the user or the agent. Calls are refused at ingress; pending calls were cancelled and never dispatch.",
-      "target_missing": "The target agent no longer exists. Pending calls are held and never dispatched; they expire on schedule."
+      "target_missing": "The target agent no longer exists. Pending calls are held and never dispatched; they expire on schedule.",
+      "pairing_replaced": "The device pairing that held this hook was replaced. The hook is inactive: calls are refused at ingress, its pending calls were cancelled, and it cannot be rotated. It stays listed with its redacted call history for its original owner."
     },
     "call.state": {
       "pending": "The hosted queue committed the encrypted bytes; the device has not yet acknowledged receipt.",
@@ -29,7 +30,7 @@
       "delivered": "The script succeeded and the bridge committed exactly one message to the target agent's thread (admitted to the agent queue). It does not mean the agent's turn ran; that is tracked on the message's own receipt.",
       "script_failed": "The handler did not produce agent input: the script failed, or its setup failed before it launched (script_setup_failed). Nothing reached the agent. See failure_code; only script_exit_nonzero, script_timeout and script_output_invalid mean the script ran; script_interrupted leaves it unknown.",
       "expired": "Seven days passed while the call still awaited device receipt. Nothing reached the agent.",
-      "cancelled": "Cancelled by hook deletion or target removal before dispatch.",
+      "cancelled": "Cancelled by hook deletion or target removal before dispatch, or by a replaced device pairing, which may come after the device stored the call (see failure_code pairing_replaced).",
       "refused": "Delivery was refused on the device before the script ran. See failure_code."
     },
     "call.failure_code": {
@@ -42,7 +43,8 @@
       "target_mismatch": "refused: the stored target no longer matches the hook registry for this hook and revision.",
       "hook_revoked": "refused or cancelled: the hook was deleted.",
       "decrypt_failed": "refused: the envelope did not open for this device.",
-      "retention_elapsed": "expired: seven days passed without device receipt."
+      "retention_elapsed": "expired: seven days passed without device receipt.",
+      "pairing_replaced": "cancelled: the device pairing was replaced. For a call the device had already stored, cancellation only ends tracking: whether its script ran cannot be established."
     },
     "rotate.mode": {
       "immediate": "The previous credential stops authenticating at rotated_at_ms.",
@@ -149,6 +151,51 @@
                 },
                 "last_call": null,
                 "revision": 3
+              }
+            ],
+            "next_cursor": null,
+            "server_now_ms": 1800000600000
+          }
+        },
+        {
+          "name": "pairing_replaced",
+          "params": {
+            "project_id": "project-synthetic",
+            "cursor": null,
+            "limit": 50
+          },
+          "result": {
+            "scope": {
+              "project_id": "project-synthetic"
+            },
+            "hooks": [
+              {
+                "hook_id": "hook-synthetic-3",
+                "project_id": "project-synthetic",
+                "label": "Synthetic deploys",
+                "state": "pairing_replaced",
+                "target": {
+                  "agent_id": "agent-synthetic",
+                  "agent_name": "Synthetic agent"
+                },
+                "created_at_ms": 1800000000000,
+                "credential": {
+                  "key_version": 1,
+                  "rotated_at_ms": 1800000000000,
+                  "previous_valid_until_ms": null
+                },
+                "pending": {
+                  "count": 0,
+                  "oldest_received_at_ms": null
+                },
+                "last_call": {
+                  "delivery_id": "delivery-synthetic-5",
+                  "state": "cancelled",
+                  "failure_code": "pairing_replaced",
+                  "received_at_ms": 1800000300000,
+                  "settled_at_ms": 1800000550000
+                },
+                "revision": 5
               }
             ],
             "next_cursor": null,
@@ -282,6 +329,41 @@
                 "expires_at_ms": 1800605350000,
                 "body_bytes": 64,
                 "attempts": 3
+              }
+            ],
+            "next_cursor": null,
+            "server_now_ms": 1800000600000
+          }
+        },
+        {
+          "name": "pairing_replaced",
+          "params": {
+            "hook_id": "hook-synthetic-3",
+            "cursor": null,
+            "limit": 20
+          },
+          "result": {
+            "hook_id": "hook-synthetic-3",
+            "calls": [
+              {
+                "delivery_id": "delivery-synthetic-5",
+                "state": "cancelled",
+                "failure_code": "pairing_replaced",
+                "received_at_ms": 1800000300000,
+                "settled_at_ms": 1800000550000,
+                "expires_at_ms": 1800605100000,
+                "body_bytes": 256,
+                "attempts": 1
+              },
+              {
+                "delivery_id": "delivery-synthetic-4",
+                "state": "cancelled",
+                "failure_code": "pairing_replaced",
+                "received_at_ms": 1800000200000,
+                "settled_at_ms": 1800000550000,
+                "expires_at_ms": 1800605000000,
+                "body_bytes": 64,
+                "attempts": 0
               }
             ],
             "next_cursor": null,

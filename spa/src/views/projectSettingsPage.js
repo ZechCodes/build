@@ -24,6 +24,8 @@ import { mountProjectAgentDefaults, projectAgentDefaultsHtml } from "./projectAg
 import { mountProjectLifecycle } from "./projectLifecycle.js";
 import { mountProjectSettingsInventory } from "./projectSettingsInventory.js";
 import { mountProjectSettingsSources } from "./projectSettingsSources.js";
+import { mountWebhookSettings } from "../core/webhookPanel.js";
+import { webhookSupportAddress } from "../core/webhookCache.js";
 import "../styles/projectSettingsPage.css";
 import "../styles/projectSettingsSections.css";
 
@@ -32,12 +34,15 @@ const defaultReturn = (route) => hashFromRoute({
   name: "project", projectId: route.projectId, deviceId: route.deviceId, tab: "tasks",
 });
 
-function sectionLinks(route, selected) {
-  return Array.from(PROJECT_SETTINGS_SECTIONS, ([id, label]) => `
+// A section for a feature the device's bridge has not advertised is not offered.
+const offered = (id, selected, supports) => id === selected || id !== "webhooks" || supports.webhooks;
+
+function sectionLinks(route, selected, supports) {
+  return Array.from(PROJECT_SETTINGS_SECTIONS).filter(([id]) => offered(id, selected, supports)).map(([id, label]) => `
     <a href="${esc(settingsLink(route, id))}" data-settings-section="${id}" data-patch-key="${id}"${selected === id ? ' aria-current="page"' : ""}>${label}</a>`).join("");
 }
 
-function frameHtml(route, selected, { projectName, returnHash, content }) {
+function frameHtml(route, selected, { projectName, returnHash, content, supports }) {
   const title = PROJECT_SETTINGS_SECTIONS.get(selected);
   return `<nav class="project-settings-breadcrumb" aria-label="Project breadcrumb">
       <a href="${esc(returnHash)}" data-settings-return>${esc(projectName)}</a>
@@ -46,7 +51,7 @@ function frameHtml(route, selected, { projectName, returnHash, content }) {
     <div class="project-settings-layout" data-settings-mode="${route.section ? "detail" : "index"}">
       <div class="project-settings-index">
         <h1 tabindex="-1">Project settings</h1>
-        <nav aria-label="Settings sections">${sectionLinks(route, selected)}</nav>
+        <nav aria-label="Settings sections">${sectionLinks(route, selected, supports)}</nav>
       </div>
       <section class="project-settings-detail" data-settings-detail data-patch-key="${selected}" aria-labelledby="project-settings-heading">
         <a class="project-settings-index-link" href="${esc(settingsLink(route))}" data-settings-index>Settings sections</a>
@@ -200,6 +205,7 @@ function settingsRecords(state, paint) {
     watch("boardProjects", { deviceId, entityId: "", kind: "projects" }),
     watch("environments", environmentsAddress(deviceId)),
     watch("support", environmentSupportAddress(deviceId)),
+    watch("webhookSupport", webhookSupportAddress(deviceId)),
     watch("devices", DEVICES_ADDRESS),
   ];
 }
@@ -209,6 +215,7 @@ function sectionHtml(section, project, state, rename, lifecycle) {
     return `<div data-settings-inventory></div>${project ? "" : missingProjectHtml(state)}`;
   }
   if (section === "sources") return '<div class="project-settings-sources" data-settings-sources></div>';
+  if (section === "webhooks") return '<div data-settings-webhooks></div>';
   if (!project) return missingProjectHtml(state);
   if (section === "general") return generalHtml(project, state, rename);
   if (section === "agent-defaults") return projectAgentDefaultsHtml();
@@ -235,7 +242,7 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
   const origin = projectSettingsOrigin();
   const state = { deviceId, projectId, devices: App.devices, returnHash: origin === null ? defaultReturn(route) : origin || "#/inbox" };
   let active = true;
-  let defaults, inventory;
+  let defaults, inventory, webhooks;
   const current = () => active && context.active();
   let sources;
   const projectRecord = () => records[0];
@@ -245,9 +252,11 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
     const project = projectOf(state);
     const content = sectionHtml(section, project, state, rename, lifecycle);
     const projectName = project?.name || (state.projectRead ? projectId : "Project");
-    retain(frameHtml(route, section, { projectName, returnHash: state.returnHash, content }));
+    const supports = { webhooks: state.webhookSupport?.supported === true };
+    retain(frameHtml(route, section, { projectName, returnHash: state.returnHash, content, supports }));
     if (section === "agent-defaults") mountDefaults(project);
     if (section === "secrets") mountInventory(project);
+    if (section === "webhooks") mountWebhooks();
     sources?.paint(state.project, missingProjectHtml(state));
   };
   function mountDefaults(project) {
@@ -277,6 +286,15 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
       environments: () => state.environments,
     });
     inventory.repaint();
+  }
+  function mountWebhooks() {
+    const target = host.querySelector("[data-settings-webhooks]");
+    webhooks ??= mountWebhookSettings(target, {
+      context, projectId, overlay, retain: retainSettingsPage(target, host),
+      unsupportedHtml: '<p class="dim">This device\'s bridge does not offer webhooks yet.</p>',
+      current: () => current() && sameProjectSettings(App.route, route) && App.route.section === route.section,
+    });
+    webhooks.repaint();
   }
   const rename = manageName(host, context, state, paint, current);
   const lifecycle = section === "lifecycle" ? mountProjectLifecycle(host, overlay, {
@@ -318,6 +336,7 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
     lifecycle?.dispose();
     sources?.dispose();
     inventory?.dispose();
+    webhooks?.dispose();
     for (const record of records) record.dispose();
     rail.dispose();
     overlay.replaceChildren();

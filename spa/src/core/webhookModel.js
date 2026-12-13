@@ -27,12 +27,14 @@ const FAILURES = new Map([
   ["hook_revoked", "The hook was deleted"],
   ["decrypt_failed", "This device could not open the call"],
   ["retention_elapsed", "Not received within seven days"],
+  ["pairing_replaced", "Device pairing replaced. Tracking ended; if this device had received the call, whether it ran is unknown"],
 ]);
 
 const HOOK_STATES = new Map([
   ["active", "Active"],
   ["revoked", "Deleted"],
   ["target_missing", "Target agent missing"],
+  ["pairing_replaced", "Device pairing replaced"],
 ]);
 
 export const callStateLabel = state => CALL_STATES.get(state)?.label ?? "Unknown state";

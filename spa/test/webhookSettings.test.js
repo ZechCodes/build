@@ -14,6 +14,8 @@ const cache = await import("../src/core/webhookCache.js");
 const events = await import("../src/core/webhookEvents.js");
 const { readCached } = await import("../src/core/localCache.js");
 const { dispatchChangeEvent, greetBridge, resetChangeEvents } = await import("../src/core/changeEvents.js");
+const contexts = await import("../src/core/deviceContexts.js");
+const { sessionAnswering } = await import("./deviceSessionFixture.js");
 
 const method = name => contract.methods[name];
 const example = (name, label) => method(name).examples.find(row => row.name === label);
@@ -67,6 +69,17 @@ describe("webhook model", () => {
     const call = model.callOf({ ...method("webhooks.calls").result.calls[0], body: "leak", headers: { a: "leak" }, stdout: "leak" });
     expect(JSON.stringify(call)).not.toContain("leak");
     expect(call.state).toBe("script_failed");
+  });
+
+  it("labels a hook whose device pairing was replaced, and the calls it cancelled", () => {
+    const stale = model.hookOf(example("webhooks.list", "pairing_replaced").result.hooks[0]);
+    expect(stale.state).toBe("pairing_replaced");
+    expect(model.hookStateLabel(stale.state)).toBe("Device pairing replaced");
+    const cancelled = example("webhooks.calls", "pairing_replaced").result.calls.map(model.callOf);
+    expect(cancelled.map(call => [call.state, call.failure_code])).toEqual([["cancelled", "pairing_replaced"], ["cancelled", "pairing_replaced"]]);
+    expect(model.failureLabel("pairing_replaced")).toBe("Device pairing replaced. Tracking ended; if this device had received the call, whether it ran is unknown");
+    expect(contract.states["hook.state"].pairing_replaced).toBeTruthy();
+    expect(contract.states["call.failure_code"].pairing_replaced).toBeTruthy();
   });
 
   it("drops a page whose echoed scope is not the one asked", () => {
@@ -183,5 +196,27 @@ describe("greeting and push wiring", () => {
     await greet(["webhooks.v1"]);
     dispatchChangeEvent(contract.events[0], "dev-1");
     expect(heard).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("webhook dispatch", () => {
+  const greeted = (deviceId, v1) => {
+    const bridge = { call: vi.fn(async () => ({ hooks: [] })) };
+    const context = contexts.adoptBridgeSelection(contexts.adoptDeviceSession(sessionAnswering(bridge, deviceId)),
+      { version: "3.40.0" }, { capabilities: { webhooks: { v1 } } });
+    return { bridge, context };
+  };
+
+  it("refuses to ask a bridge whose greeting did not advertise webhooks.v1", async () => {
+    const { bridge, context } = greeted("dev-webhooks-old", false);
+    await expect(context.rpc("webhooks.list", { cursor: null, limit: 50 }))
+      .rejects.toMatchObject({ code: "unsupported_feature", message: contexts.WEBHOOKS_UPDATE_REQUIRED });
+    expect(bridge.call).not.toHaveBeenCalledWith("webhooks.list", expect.anything());
+  });
+
+  it("asks a bridge whose greeting advertised webhooks.v1", async () => {
+    const { bridge, context } = greeted("dev-webhooks-new", true);
+    await expect(context.rpc("webhooks.list", { cursor: null, limit: 50 })).resolves.toEqual({ hooks: [] });
+    expect(bridge.call).toHaveBeenCalledWith("webhooks.list", { cursor: null, limit: 50 });
   });
 });

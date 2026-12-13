@@ -41,6 +41,7 @@ export const INPUT_SOURCES = {
   "core/trackerAssigneeControl.js": "task controls / assignee note",
   "core/trackerAssigneePicker.js": "assignee note",
   "core/trackerTaskInfo.js": "task controls / Task info labels",
+  "core/webhookRotateDialog.js": "webhook rotation one-time credential (covered by webhookSettings browser test)",
   "core/workspaceLifecycleSetting.js": "device settings",
   "core/workspaceRefPicker.js": "workspace refs",
   "core/workspaceReviewForm.js": "Request review",
@@ -87,6 +88,7 @@ export const INPUT_FILE_SOURCES = {
 };
 export const INPUT_RADIO_SOURCES = {
   "core/secretComposer.js": "secret scope choices (covered by secretComposerLayout)",
+  "core/webhookRotateDialog.js": "rotation revoke-now or overlap choices (covered by webhookSettings browser test)",
 };
 
 export const INPUT_SURFACES = [

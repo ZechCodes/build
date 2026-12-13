@@ -337,7 +337,7 @@ def test_static_preview_shell_has_its_own_csp(tmp_path, monkeypatch):
         "frame-ancestors": ["'self'"], "webrtc": ["'block'"],
     }
     assert response.headers["X-Frame-Options"] == "SAMEORIGIN"
-    assert response.headers["Connection-Allowlist"] == "(); webrtc=allow"
+    assert response.headers["Connection-Allowlist"] == "(); webrtc=block"
     assert response.headers["X-DNS-Prefetch-Control"] == "off"
 
 

@@ -26,7 +26,13 @@ it("sends UTF-8 HTML to the sandboxed shell once and escapes the outer attribute
   const source = {};
   const messages = [];
   const dataset = { previewHtml: b64(html) };
-  const frame = { dataset, contentWindow: source, previousElementSibling: { remove() {} }, hidden: true };
+  let fallbackRemoved = false;
+  const frame = {
+    dataset,
+    contentWindow: source,
+    previousElementSibling: { remove() { fallbackRemoved = true; } },
+    hidden: true,
+  };
   const unbind = bindHtmlPreviews({
     ownerDocument: { defaultView: view },
     querySelectorAll: () => dataset.previewHtml ? [frame] : [],
@@ -40,6 +46,7 @@ it("sends UTF-8 HTML to the sandboxed shell once and escapes the outer attribute
   send(source);
   send(source);
   expect(messages).toEqual([html]);
+  expect(fallbackRemoved).toBe(true);
   expect(frame.hidden).toBe(false);
   unbind();
 });

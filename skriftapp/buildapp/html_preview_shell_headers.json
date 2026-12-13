@@ -1,6 +1,6 @@
 {
   "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; webrtc 'block'",
-  "Connection-Allowlist": "(); webrtc=allow",
+  "Connection-Allowlist": "(); webrtc=block",
   "X-Frame-Options": "SAMEORIGIN",
   "X-DNS-Prefetch-Control": "off",
   "Cache-Control": "public, max-age=31536000, immutable"

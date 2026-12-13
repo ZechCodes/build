@@ -904,10 +904,12 @@ Preview rules by response `mime` (+ `truncated`):
   The shell's separate CSP allows inline scripts and styles and data images.
   Its `connect-src 'none'` and `frame-src 'none'` block fetch and child URL
   navigation. The shell also sends an empty Connection-Allowlist with WebRTC
-  enforcement disabled to avoid a Chromium renderer crash in local child
-  frames. The preview removes WebRTC constructors in its own window and keeps
-  the CSP WebRTC block for browsers that support it. Browsers without that CSP
-  block can still expose WebRTC in nested script contexts.
+  enforcement enabled and keeps the CSP WebRTC block. The preview removes
+  WebRTC constructors in its own window. Nested frames have separate opaque
+  origins, so their globals cannot be patched by that window and may still
+  expose a constructor. Chromium's connection allowlist prevents their WebRTC
+  traffic. Chromium may terminate that preview target when enforcing the
+  block; the containing app page remains isolated and usable.
 - The viewer immediately displays the held bytes in a sandboxed, script-free
   `srcdoc` with its own network and navigation restrictions. It replaces this
   fallback after the online shell opens its message port.

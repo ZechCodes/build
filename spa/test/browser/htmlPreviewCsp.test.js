@@ -1,3 +1,4 @@
+import { createSocket } from "node:dgram";
 import { expect, it } from "vitest";
 import { withLayoutPage } from "./layoutHarness.mjs";
 import { serveHtmlPreviewPage, serveHtmlPreviewShell } from "./htmlPreviewShellFixture.mjs";
@@ -8,6 +9,26 @@ const fixtureDocument = `<!doctype html><body>
   <script type="module" src="/app/static/test/browser/fixtures/htmlPreviewCsp.js"></script>
 </body>`;
 const previewHosts = ["files", "review", "review-paged"];
+
+async function withUdpListener(check) {
+  const socket = createSocket("udp4");
+  const packets = [];
+  socket.on("message", (bytes, remote) => packets.push({
+    bytes: bytes.length, address: remote.address, port: remote.port,
+  }));
+  await new Promise((resolve, reject) => {
+    socket.once("error", reject);
+    socket.bind(0, "127.0.0.1", () => {
+      socket.removeListener("error", reject);
+      resolve();
+    });
+  });
+  try {
+    return await check({ port: socket.address().port, packets });
+  } finally {
+    await new Promise((resolve) => socket.close(resolve));
+  }
+}
 
 it("renders cached HTML without scripts when the shell is unavailable", async () => {
   await withLayoutPage(async ({ page }) => {
@@ -97,7 +118,7 @@ it("renders sandboxed HTML from Files and review Files under production CSP", as
       page.waitForResponse(`${origin}/app/static/html-preview-shell-v2.html`),
       page.goto(previewUrl),
     ]);
-    expect(shellResponse.headers()["connection-allowlist"]).toBe("(); webrtc=allow");
+    expect(shellResponse.headers()["connection-allowlist"]).toBe("(); webrtc=block");
     expect(shellResponse.headers()["x-dns-prefetch-control"]).toBe("off");
     expect(response.headers()["content-security-policy"]).toContain(`frame-src ${origin}/app/static/html-preview-shell-v2.html;`);
     for (const host of previewHosts) {
@@ -115,16 +136,10 @@ it("renders sandboxed HTML from Files and review Files under production CSP", as
       expect(await frame.locator("body").getAttribute("data-parent-access")).toBe("SecurityError");
       expect(await frame.locator("body").getAttribute("data-storage")).toBe("SecurityError");
       expect(await frame.locator("body").getAttribute("data-web-rtc")).toBe("TypeError");
+      expect(await page.locator(`#${host} iframe.fhtml-static`).count()).toBe(0);
       const nestedBody = frame.frameLocator('iframe[title="Nested probe"]').locator("body");
       expect(await nestedBody.getAttribute("data-nested")).toBe("ran");
-      // Exercise constructor startup on the v2 response without negotiating
-      // or starting a connection in the nested browsing context.
-      expect(await nestedBody.evaluate(() => {
-        const peer = new RTCPeerConnection();
-        const state = peer.connectionState;
-        peer.close();
-        return state;
-      })).toBe("new");
+      expect(await nestedBody.evaluate(() => typeof RTCPeerConnection)).toBe("function");
       expect(await page.locator("#files").count()).toBe(1);
       await expect.poll(() => frame.locator("body").getAttribute("data-fetch")).toBe("blocked");
       await frame.getByRole("button", { name: "Run handler" }).click();
@@ -152,3 +167,76 @@ it("renders sandboxed HTML from Files and review Files under production CSP", as
     expect(appRequests).toEqual([]);
   });
 }, 30_000);
+
+it("blocks nested WebRTC packets and leaves the app page usable", async () => {
+  await withUdpListener(async ({ port, packets }) => {
+    await withLayoutPage(async ({ page }) => {
+      const origin = new URL(page.url()).origin;
+      const previewUrl = `${origin}/html-preview-webrtc`;
+      const bytes = Buffer.from('<p id="webrtc-marker">WebRTC containment probe</p>');
+      await serveHtmlPreviewShell(page);
+      await serveHtmlPreviewPage(page, previewUrl, fixtureDocument);
+      await page.route(`${origin}/html-preview-file`, (route) => route.fulfill({
+        json: { size: bytes.length, pageEnd: bytes.length, content_b64: bytes.toString("base64") },
+      }));
+
+      await page.goto(previewUrl);
+      const shell = page.locator("#files iframe.fhtml-shell");
+      const preview = shell.contentFrame().locator("iframe").contentFrame();
+      await preview.locator("#webrtc-marker").waitFor();
+      await preview.locator("body").evaluate((body) => {
+        const frame = body.ownerDocument.createElement("iframe");
+        frame.title = "Dynamic WebRTC probe";
+        frame.srcdoc = '<p id="dynamic-webrtc">Dynamic context</p>';
+        body.append(frame);
+      });
+      const nested = preview.frameLocator('iframe[title="Dynamic WebRTC probe"]').locator("body");
+      await nested.locator("#dynamic-webrtc").waitFor();
+      expect(await nested.evaluate(() => typeof RTCPeerConnection)).toBe("function");
+
+      const attemptPromise = nested.evaluate(async ({ stunPort }) => {
+        const peer = new RTCPeerConnection({
+          iceServers: [{ urls: `stun:127.0.0.1:${stunPort}` }],
+        });
+        peer.createDataChannel("containment-probe");
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        const state = { connection: peer.connectionState, gathering: peer.iceGatheringState };
+        peer.close();
+        return { status: "completed", ...state };
+      }, { stunPort: port }).then(
+        (result) => result,
+        (error) => ({ status: "target-error", message: String(error) }),
+      );
+      const attempt = await Promise.race([
+        attemptPromise,
+        new Promise((resolve) => setTimeout(() => resolve({ status: "timeout" }), 5_000)),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      let previewState;
+      try {
+        previewState = await preview.locator("body").evaluate(() => "responsive");
+      } catch (error) {
+        previewState = `unavailable: ${String(error)}`;
+      }
+      const appState = await page.evaluate(() => {
+        const button = document.createElement("button");
+        button.addEventListener("click", () => { button.dataset.clicked = "yes"; });
+        document.body.append(button);
+        button.click();
+        return { readyState: document.readyState, clicked: button.dataset.clicked };
+      });
+
+      console.info("HTML preview WebRTC containment", {
+        listener: `stun:127.0.0.1:${port}`, attempt, packets, previewState, appState,
+      });
+      expect(attempt.status).toBe("target-error");
+      expect(attempt.message).toContain("Target crashed");
+      expect(packets).toEqual([]);
+      expect(previewState).toContain("Target crashed");
+      expect(appState).toEqual({ readyState: "complete", clicked: "yes" });
+    });
+  });
+}, 20_000);

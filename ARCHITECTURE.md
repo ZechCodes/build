@@ -262,7 +262,9 @@ startup without a client, claims bounded work, runs checkout work off the app
 lock, and revalidates scope and generation before admission. Explicit immediate
 assignments use the same delivery steps. Frozen message parameters and origin
 land before receipt admission, whose transaction checks current graph and
-authority. Recovery settles an existing receipt without rebuilding its message.
+authority. A newly closed approval prerequisite invalidates an unadmitted
+frozen brief so the next attempt includes closure assessment. Recovery settles
+an existing receipt without rebuilding its message.
 The durable notice outbox tells the coordinator about unassigned releases and
 holders about reblocking. Assignment and coordinator briefs list every retained
 prerequisite closed without Done and direct assessment and user escalation.
@@ -4614,8 +4616,9 @@ M3.3 consumer; clients use the advertised capabilities to enable each action.
 **Waiting-on tools.** `create_task` accepts `waiting_on`; `link_task` adds
 those edges atomically with its ordinary links. A string ID waits for Done.
 Choose a `review_approved` edge when the downstream work can start on approval.
-This uses the exact review or a unique active review linked to the work, and
-only an approval on its current deciding revision counts. Agents choosing
+This uses the exact review or a unique active review linked to the work.
+A confirmed merge preserves release while the work remains open. A closed
+or rejected exact PR triggers the prerequisite assessment path. Agents choosing
 Done own getting the prerequisite to Done. `unlink_task` removes only
 waiting-on edges, and `list_task_dependents` pages same-project reverse digests
 with an opaque scoped cursor and a maximum of 100 rows. Every endpoint is

@@ -1,6 +1,6 @@
 use super::{
     approval, invalid, ApprovalState, DependencyCondition, DependencyDigest, DependencySummary,
-    DependentsPage,
+    DependentsPage, WaitingOnEdge,
 };
 use crate::store::ReadTransaction;
 use crate::store::{Store, StoreError};
@@ -17,16 +17,15 @@ fn digest(
     row: &rusqlite::Row<'_>,
     condition: DependencyCondition,
     approval_state: ApprovalState,
+    resolved_by: Option<String>,
 ) -> rusqlite::Result<DependencyDigest> {
     let state: String = row.get(3)?;
-    let status: String = row.get(4)?;
-    let resolved_by = approval::resolution(condition, &state, &status, approval_state);
     Ok(DependencyDigest {
         task_id: row.get(0)?,
         number: row.get::<_, i64>(1)? as u64,
         title: row.get(2)?,
         state: TaskState::parse(&state).unwrap_or_default(),
-        status,
+        status: row.get(4)?,
         resolved: resolved_by.is_some(),
         resolved_by,
         condition,
@@ -41,6 +40,7 @@ fn forward_digest(row: &rusqlite::Row<'_>) -> rusqlite::Result<DependencyDigest>
         row,
         DependencyCondition::from_storage(&row.get::<_, String>(5)?),
         ApprovalState::from_storage(&row.get::<_, String>(6)?),
+        row.get(7)?,
     )
 }
 
@@ -48,7 +48,8 @@ pub(super) fn forward(conn: &Connection, id: &str) -> Result<Vec<DependencyDiges
     static SQL: OnceLock<String> = OnceLock::new();
     let sql = SQL.get_or_init(|| {
         let state = approval::state(&approval::review_id("t"));
-        format!("SELECT {DIGEST_COLUMNS}, d.condition, CASE WHEN d.condition='review_approved' THEN {state} ELSE 'no_review' END
+        let resolved = approval::resolution_sql("d.condition", "t", &state);
+        format!("SELECT {DIGEST_COLUMNS}, d.condition, CASE WHEN d.condition='review_approved' THEN {state} ELSE 'no_review' END, {resolved}
                  FROM tracker_task_dependencies d JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
                  WHERE d.task_id=?1 ORDER BY d.position")
     });
@@ -94,10 +95,6 @@ fn responsible_actor(
         return Ok(());
     }
     let prerequisite = super::require_task(conn, project, &edge.task_id)?;
-    if prerequisite.assignee == Some(Assignee::User) {
-        edge.responsible_actor = Some(Assignee::User);
-        return Ok(());
-    }
     if edge.approval_state == ApprovalState::Approved {
         let merge_task = work_for_merge(conn, project, prerequisite, review_id)?;
         edge.responsible_actor = merge_task
@@ -111,6 +108,10 @@ fn responsible_actor(
                 merge_task.created_by.agent_id().map(str::to_owned),
             ];
         }
+        return Ok(());
+    }
+    if prerequisite.assignee == Some(Assignee::User) {
+        edge.responsible_actor = Some(Assignee::User);
         return Ok(());
     }
     if edge.approval_state == ApprovalState::ChangesRequested {
@@ -196,7 +197,51 @@ fn work_for_merge(
     }
 }
 
+pub(in crate::store) fn closed_approval_prerequisite_ids(
+    conn: &Connection,
+    id: &str,
+) -> Result<Vec<String>, StoreError> {
+    Ok(forward(conn, id)?
+        .into_iter()
+        .filter(|edge| {
+            edge.condition == DependencyCondition::ReviewApproved
+                && edge.resolved_by.as_deref() == Some("close")
+        })
+        .map(|edge| edge.task_id)
+        .collect())
+}
+
 impl Store {
+    pub(crate) fn proposed_dependency(
+        &self,
+        project: &str,
+        edge: &WaitingOnEdge,
+    ) -> Result<Option<DependencyDigest>, StoreError> {
+        static SQL: OnceLock<String> = OnceLock::new();
+        let sql = SQL.get_or_init(|| {
+            let review = approval::review_id("t");
+            let state = approval::state(&review);
+            let resolved = approval::resolution_sql("?3", "t", &state);
+            format!(
+                "SELECT {DIGEST_COLUMNS}, ?3, {state}, {resolved}, {review}
+                FROM tracker_tasks t WHERE t.project_key=?1 AND t.id=?2"
+            )
+        });
+        let conn = self.connection();
+        let row = conn
+            .prepare_cached(sql)?
+            .query_row(
+                params![project, edge.task_id(), edge.condition().as_str()],
+                |row| Ok((forward_digest(row)?, row.get::<_, Option<String>>(8)?)),
+            )
+            .optional()?;
+        let Some((mut digest, review_id)) = row else {
+            return Ok(None);
+        };
+        responsible_actor(&conn, project, &mut digest, review_id.as_deref())?;
+        Ok(Some(digest))
+    }
+
     pub fn waiting_on_summary(
         &self,
         project: &str,
@@ -297,17 +342,18 @@ fn read_forward_chunk(
     let marks = vec!["?"; ids.len()].join(",");
     let review = approval::review_id("t");
     let state = approval::state(&review);
+    let resolved = approval::resolution_sql("d.condition", "t", &state);
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT {DIGEST_COLUMNS}, d.condition, {state}, d.task_id, {review}
+        "SELECT {DIGEST_COLUMNS}, d.condition, {state}, {resolved}, d.task_id, {review}
         FROM tracker_task_dependencies d JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
         WHERE t.project_key=? AND d.task_id IN ({marks}) ORDER BY d.position"
     ))?;
     let binds = std::iter::once(project).chain(ids.iter().map(String::as_str));
     let rows = statement.query_map(rusqlite::params_from_iter(binds), |r| {
         Ok((
-            r.get::<_, String>(7)?,
+            r.get::<_, String>(8)?,
             forward_digest(r)?,
-            r.get::<_, Option<String>>(8)?,
+            r.get::<_, Option<String>>(9)?,
         ))
     })?;
     for row in rows {
@@ -365,12 +411,20 @@ impl ReadTransaction<'_> {
             return Err(invalid("task not found in project"));
         }
         let take = limit.clamp(1, 100);
-        let mut statement = conn.prepare(&format!("SELECT {DIGEST_COLUMNS} FROM tracker_task_dependencies d JOIN tracker_tasks t ON t.id = d.task_id
+        let resolved = approval::resolution_sql("'done'", "t", "'no_review'");
+        let mut statement = conn.prepare(&format!("SELECT {DIGEST_COLUMNS}, {resolved} FROM tracker_task_dependencies d JOIN tracker_tasks t ON t.id = d.task_id
             WHERE d.waiting_on_task_id = ?1 AND d.task_number > ?2 AND t.project_key = ?3 ORDER BY d.task_number LIMIT ?4"))?;
         let mut blocks: Vec<_> = statement
             .query_map(
                 params![id, after as i64, project, (take + 1) as i64],
-                |row| digest(row, DependencyCondition::Done, ApprovalState::NoReview),
+                |row| {
+                    digest(
+                        row,
+                        DependencyCondition::Done,
+                        ApprovalState::NoReview,
+                        row.get(5)?,
+                    )
+                },
             )?
             .collect::<Result<_, _>>()?;
         let next_cursor = if blocks.len() > take {

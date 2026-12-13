@@ -118,6 +118,31 @@ impl Store {
         })
     }
 
+    /// A newly closed prerequisite invalidates an unadmitted brief. Keep its
+    /// resources and operation identity, and never replace an admitted receipt.
+    pub(crate) fn reset_unassessed_delivery(
+        &self,
+        id: &str,
+        generation: u64,
+    ) -> Result<bool, StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            let Some(mut intent) = load(tx, id)? else {
+                return Ok(false);
+            };
+            if intent.generation != generation
+                || intent.admitted.is_none()
+                || !authority(tx, &intent)?
+                || has_receipt(tx, &intent)?
+                || assesses_current_closures(tx, &intent)?
+            {
+                return Ok(false);
+            }
+            intent.admitted = None;
+            write(tx, &intent)?;
+            Ok(true)
+        })
+    }
+
     pub fn fail_delivery_intent(
         &self,
         id: &str,
@@ -262,7 +287,24 @@ pub(in crate::store) fn check_operation_admission(
     {
         return Err(invalid("delivery no longer authorized for admission"));
     }
+    if !assesses_current_closures(tx, &intent)? {
+        return Err(StoreError::WaitingOnConflict);
+    }
     check_frozen_receipt(&intent, receipt)
+}
+
+fn assesses_current_closures(
+    tx: &Transaction,
+    intent: &DeliveryIntent,
+) -> Result<bool, StoreError> {
+    let assessed = intent
+        .admitted
+        .as_ref()
+        .and_then(|frozen| frozen["assessed_prerequisite_ids"].as_array());
+    let closed = crate::store::waiting_on::closed_approval_prerequisite_ids(tx, &intent.task_id)?;
+    Ok(closed.iter().all(|id| {
+        assessed.is_some_and(|ids| ids.iter().any(|value| value.as_str() == Some(id.as_str())))
+    }))
 }
 
 fn check_frozen_receipt(

@@ -300,3 +300,109 @@ fn approval_waits_refuse_ambiguous_linked_reviews() {
             .blocked
     );
 }
+
+#[test]
+fn approval_waits_terminal_review_outcomes_preserve_merge_and_assess_closures() {
+    use crate::tracker::{TaskEventKind, TimelineEntry};
+    use DependencyCondition::{Done, ReviewApproved};
+    for (terminal, exact_resolution) in [
+        (PullRequestStatus::Closed, "close"),
+        (PullRequestStatus::Rejected, "close"),
+        (PullRequestStatus::Merged, "done"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let work = task(&store, "Open work");
+        let published = linked_review(&store, &work, "review-workspace", "revision");
+        let review = store
+            .load_tracker_task(&published.task_id)
+            .unwrap()
+            .unwrap();
+        let exact = wait(&store, "Exact approval", &[(&review, ReviewApproved)]);
+        let linked = wait(&store, "Linked approval", &[(&work, ReviewApproved)]);
+        let done = wait(&store, "Legacy Done", &[(&review, Done)]);
+        approval(&store, &review, Actor::User, "revision", "user-approval");
+        settle(&store);
+        assert!(
+            !store
+                .waiting_on_summary(PROJECT, &linked.id)
+                .unwrap()
+                .blocked
+        );
+
+        store
+            .in_transaction(|tx| {
+                crate::store::reviews::lifecycle::transition_in_tx(
+                    tx,
+                    &review.id,
+                    terminal,
+                    &Actor::User,
+                    "Test terminal outcome",
+                )
+            })
+            .unwrap();
+        settle(&store);
+        let exact = store.waiting_on_summary(PROJECT, &exact.id).unwrap();
+        assert_eq!(
+            exact.waiting_on[0].resolved_by.as_deref(),
+            Some(exact_resolution)
+        );
+        assert_eq!(
+            store
+                .waiting_on_summary(PROJECT, &done.id)
+                .unwrap()
+                .waiting_on[0]
+                .resolved_by
+                .as_deref(),
+            Some("done")
+        );
+        if terminal == PullRequestStatus::Merged {
+            assert_eq!(
+                store.load_tracker_task(&work.id).unwrap().unwrap().status,
+                work.status
+            );
+            assert!(
+                !store
+                    .waiting_on_summary(PROJECT, &linked.id)
+                    .unwrap()
+                    .blocked
+            );
+            let blocks = store.load_tracker_timeline(&linked.id).unwrap().into_iter()
+                .filter(|entry| matches!(entry, TimelineEntry::Event(event) if event.kind == TaskEventKind::Blocked))
+                .count();
+            assert_eq!(blocks, 1, "merge must not introduce a second blocked event");
+        }
+    }
+}
+
+#[test]
+fn approval_waits_user_reviewer_hands_off_to_linked_work_assigner() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let work = task(&store, "Agent-held work");
+    delivery(&store, work.clone(), agent("workspace-lead"), "author");
+    let published = linked_review(&store, &work, "review", "revision");
+    let mut review = store
+        .load_tracker_task(&published.task_id)
+        .unwrap()
+        .unwrap();
+    review.assignee = Some(Assignee::User);
+    store.save_tracker_task_activity(&review, &[], &[]).unwrap();
+    let dependent = wait(
+        &store,
+        "Wait for landing",
+        &[(&review, DependencyCondition::Done)],
+    );
+    let pending = store.waiting_on_summary(PROJECT, &dependent.id).unwrap();
+    assert_eq!(
+        pending.waiting_on[0].responsible_actor,
+        Some(Assignee::User)
+    );
+    approval(&store, &review, Actor::User, "revision", "user-approval");
+    let approved = store.waiting_on_summary(PROJECT, &dependent.id).unwrap();
+    assert!(approved.blocked);
+    assert_eq!(
+        approved.waiting_on[0].owner_candidates[0].as_deref(),
+        Some("workspace-lead")
+    );
+}

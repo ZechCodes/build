@@ -1,21 +1,25 @@
 //! SQLite approval facts shared by dependency reads and receipt admission.
 
-use super::{ApprovalState, DependencyCondition};
-
-/// An exact review takes precedence. For underlying work only a unique active
-/// linked review can authorize release. An empty id denotes ambiguity.
+/// An exact review takes precedence. Active linked PRs are authoritative for
+/// work that has live reviews. Otherwise the newest linked PR can carry an
+/// observed merge forward while the underlying work stays open.
 pub(super) fn review_id(task: &str) -> String {
+    let linked = format!(
+        "FROM tracker_tasks child INDEXED BY tracker_tasks_by_parent
+         JOIN reviews r ON r.task_id=child.id
+         WHERE child.project_key={task}.project_key
+           AND CASE WHEN json_valid(child.record) THEN json_extract(child.record,'$.links.parent_task_id') END={task}.id
+           AND json_extract(r.record,'$.mode')='pull_request'"
+    );
     format!(
         "COALESCE((SELECT task_id FROM reviews WHERE task_id={task}.id),
          (SELECT CASE COUNT(*) WHEN 1 THEN MIN(id) WHEN 2 THEN '' END FROM (
-            SELECT child.id FROM tracker_tasks child INDEXED BY tracker_tasks_by_parent
-            JOIN reviews r ON r.task_id=child.id
-            WHERE child.project_key={task}.project_key
-              AND CASE WHEN json_valid(child.record) THEN json_extract(child.record,'$.links.parent_task_id') END={task}.id
+            SELECT child.id {linked}
               AND child.state='open' AND child.status<>'done'
               AND json_extract(r.record,'$.state')='open'
-              AND json_extract(r.record,'$.mode')='pull_request'
-            LIMIT 2)))"
+            LIMIT 2)),
+         (SELECT CASE WHEN json_extract(r.record,'$.pull_request.status')='merged' THEN child.id END
+            {linked} ORDER BY child.number DESC LIMIT 1))"
     )
 }
 
@@ -24,6 +28,7 @@ pub(super) fn state(review_id: &str) -> String {
     format!(
         "CASE {review_id} WHEN '' THEN 'ambiguous' ELSE COALESCE((
            SELECT CASE
+             WHEN json_extract(r.record,'$.pull_request.status')='merged' THEN 'approved'
              WHEN json_extract(r.record,'$.pull_request.status')='rejected' THEN 'rejected'
              WHEN review_task.state<>'open' THEN 'pending'
              WHEN json_extract(r.record,'$.mode')='pull_request' THEN
@@ -64,32 +69,23 @@ fn current_verdict() -> &'static str {
        ) WHERE latest=1)"
 }
 
-pub(super) fn resolution_sql(edge: &str, task: &str, approval: &str) -> String {
+pub(super) fn resolution_sql(condition: &str, task: &str, approval: &str) -> String {
     format!(
-        "CASE WHEN {task}.status='done' THEN 'done'
+        "CASE WHEN {condition}='review_approved' AND EXISTS(
+                  SELECT 1 FROM reviews exact_review WHERE exact_review.task_id={task}.id
+                  AND json_extract(exact_review.record,'$.pull_request.status') IN ('closed','rejected')
+              ) THEN 'close'
+              WHEN {task}.status='done' THEN 'done'
               WHEN {task}.state='closed' THEN 'close'
-              WHEN {edge}.condition='review_approved' AND ({approval})='approved' THEN 'review_approved'
+              WHEN {condition}='review_approved' AND ({approval})='approved' THEN 'review_approved'
          END"
     )
 }
 
 pub(crate) fn unresolved_sql(edge: &str, task: &str) -> String {
     let approval = state(&review_id(task));
-    format!("({}) IS NULL", resolution_sql(edge, task, &approval))
-}
-
-pub(super) fn resolution(
-    condition: DependencyCondition,
-    state: &str,
-    status: &str,
-    approval: ApprovalState,
-) -> Option<String> {
-    match (condition, state, status, approval) {
-        (_, _, "done", _) => Some("done".into()),
-        (_, "closed", _, _) => Some("close".into()),
-        (DependencyCondition::ReviewApproved, _, _, ApprovalState::Approved) => {
-            Some("review_approved".into())
-        }
-        _ => None,
-    }
+    format!(
+        "({}) IS NULL",
+        resolution_sql(&format!("{edge}.condition"), task, &approval)
+    )
 }

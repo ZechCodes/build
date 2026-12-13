@@ -503,3 +503,79 @@ fn review_mcp_get_fences_task_projects() {
     .unwrap_err();
     assert!(refused.starts_with("unknown task_id"), "{refused}");
 }
+
+#[test]
+fn approval_waits_refresh_frozen_brief_when_exact_pr_closes_before_receipt() {
+    use crate::app::tracker::DeferredDeliveryBoundary;
+    use crate::tracker::Actor;
+
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, pin) = project_agent(&mut app, &project);
+    let workspace_id = workspace(&mut app, &project, "Closing review");
+    let opened = opening::open_direct(&mut app, opening::params(&workspace_id), Actor::User);
+    let review_id = opened["task"]["id"].as_str().unwrap();
+    let created = review_call(
+        &mut app,
+        "tasks.create",
+        json!({"project_id":project,"title":"Downstream","waiting_on":[{"task_id":review_id,"condition":"review_approved"}]}),
+    );
+    let task_id = created["task"]["id"].as_str().unwrap();
+    let assigned = review_call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":task_id,"assignee":{"kind":"agent","agent_id":pin}}),
+    );
+    assert!(assigned["dispatch"].is_null());
+    review_call(
+        &mut app,
+        "tasks.comment",
+        json!({"task_id":review_id,"body":"Approved","opinion":{
+            "snapshot_id":opened["review"]["snapshots"][0]["id"],"verdict":"approve"
+        }}),
+    );
+    let store = app.tracker_store().unwrap().clone();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.stop_task_delivery_after_for_test(DeferredDeliveryBoundary::Frozen);
+    assert!(app.pump_task_deliveries_for_test().unwrap());
+    let before = store.current_delivery_intent(task_id).unwrap().unwrap();
+    let frozen = before.admitted.as_ref().unwrap();
+    assert_eq!(frozen["assessed_prerequisite_ids"], json!([]));
+    let review = store.load_review(review_id).unwrap().unwrap();
+    store
+        .finish_review(
+            review_id,
+            review.version,
+            &Actor::User,
+            "Closed without merge",
+        )
+        .unwrap();
+
+    // An old worker cannot admit its stale brief, even before reconciliation.
+    assert!(app.thread_post_frozen_task(frozen).is_err());
+    assert!(store.operation(&before.operation_id).unwrap().is_none());
+    while app.pump_task_deliveries_for_test().unwrap() {}
+    let settled = store.current_delivery_intent(task_id).unwrap().unwrap();
+    assert_eq!(settled.state, "delivered");
+    assert_eq!(settled.operation_id, before.operation_id);
+    assert_eq!(
+        settled.admitted.unwrap()["assessed_prerequisite_ids"],
+        json!([review_id])
+    );
+    let page = review_call(
+        &mut app,
+        "thread.page",
+        json!({"entity_id":owner,"agent_id":pin,"limit":100}),
+    );
+    let delivered: Vec<_> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["data"]["operation_id"] == before.operation_id)
+        .collect();
+    assert_eq!(delivered.len(), 1);
+    assert!(delivered[0]["data"]["body"]
+        .as_str()
+        .unwrap()
+        .contains("Prerequisites closed without Done"));
+}

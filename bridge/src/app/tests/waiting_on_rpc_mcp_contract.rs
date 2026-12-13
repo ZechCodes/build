@@ -648,3 +648,66 @@ fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owne
         assigner.1
     );
 }
+
+#[test]
+fn waiting_on_rpc_mcp_contract_conflict_details_keep_conditions_and_skip_approved_proposals() {
+    use crate::tracker::{Actor, TaskComment};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut app, project) = tracked(tmp.path());
+    let approved = filed(&mut app, &project, "Approved prerequisite");
+    let pending = filed(&mut app, &project, "Pending prerequisite");
+    let running = rpc(
+        &mut app,
+        "tasks.create",
+        json!({"project_id":project,"title":"Already running","status":"in_progress"}),
+    );
+    let store = app.tracker_store().unwrap().clone();
+    let task = store
+        .load_tracker_task(approved["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    store
+        .save_review_snapshot(
+            &task.id,
+            "review-workspace",
+            0,
+            crate::reviews::model::ReviewSnapshot {
+                publication: None,
+                id: "approved-revision".into(),
+                number: 0,
+                created_at: task.updated_at.clone(),
+                author: Actor::User,
+                directories: Vec::new(),
+            },
+        )
+        .unwrap();
+    let opinion: TaskComment = serde_json::from_value(json!({
+        "id":"comment-approve","task_id":task.id,"author":{"kind":"user"},
+        "body":"Approved","created_at":task.updated_at,"opinion":{"snapshot_id":"approved-revision","verdict":"approve"}
+    })).unwrap();
+    store
+        .save_tracker_task_activity(&task, &[opinion], &[])
+        .unwrap();
+    let edges = json!([
+        {"task_id":approved["id"],"condition":"review_approved"},
+        {"task_id":pending["id"],"condition":"review_approved"}
+    ]);
+    for (method, params) in [
+        (
+            "tasks.waiting_on.add",
+            json!({"task_id":running["task"]["id"],"waiting_on":edges}),
+        ),
+        (
+            "tasks.create",
+            json!({"project_id":project,"title":"Refused","status":"in_progress","waiting_on":edges}),
+        ),
+    ] {
+        let refused = app.handle(req(method, params));
+        assert_eq!(refused["error_code"], "conflict", "{refused}");
+        let blockers = refused["details"]["waiting_on"].as_array().unwrap();
+        assert_eq!(blockers.len(), 1, "{refused}");
+        assert_eq!(blockers[0]["task_id"], pending["id"]);
+        assert_eq!(blockers[0]["condition"], "review_approved");
+    }
+}

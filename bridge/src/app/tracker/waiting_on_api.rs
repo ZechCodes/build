@@ -14,6 +14,19 @@ pub(super) fn waiting_edges(params: &Value) -> Result<Vec<WaitingOnEdge>, String
 }
 
 impl AppState {
+    pub(crate) fn proposed_waiting_blocker(
+        &self,
+        project: &str,
+        edge: &WaitingOnEdge,
+    ) -> Option<crate::store::DependencyDigest> {
+        let key = self.tracker_project_path(project).ok()?;
+        self.tracker_store()
+            .ok()?
+            .proposed_dependency(&key, edge)
+            .ok()?
+            .filter(|digest| !digest.resolved)
+    }
+
     pub(crate) fn tasks_waiting_on_edit(
         &mut self,
         params: &Value,

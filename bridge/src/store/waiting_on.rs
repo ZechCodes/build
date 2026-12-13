@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) use approval::unresolved_sql;
 pub(crate) use edges::parse_edges;
 pub use edges::{ApprovalState, ConditionalEdge, DependencyCondition, WaitingOnEdge};
-pub(super) use reads::is_blocked;
+pub(super) use reads::{closed_approval_prerequisite_ids, is_blocked};
 pub(super) use reconciliation::{
     note_activity, note_assignment_change, note_review_change, note_task_write,
 };

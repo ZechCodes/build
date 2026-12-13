@@ -1667,18 +1667,13 @@ pub(crate) fn refine(error: ApiError) -> ApiError {
     error
 }
 
-fn edge_ids(edges: &[crate::store::WaitingOnEdge]) -> Vec<String> {
-    edges.iter().map(|edge| edge.task_id().to_owned()).collect()
-}
-
 fn tasks_waiting_on_add(
     app: &mut AppState,
     params: TasksWaitingOnAddParams,
 ) -> Result<Answer<TaskAnswer>, ApiError> {
     let wire = params.wire();
     answer(app.tasks_waiting_on_edit(&wire, true)).map_err(|error| {
-        let ids = edge_ids(&params.waiting_on);
-        refine_waiting(app, error, Some(&params.task_id), None, &ids)
+        refine_waiting(app, error, Some(&params.task_id), None, &params.waiting_on)
     })
 }
 fn tasks_waiting_on_remove(
@@ -1687,7 +1682,8 @@ fn tasks_waiting_on_remove(
 ) -> Result<Answer<TaskAnswer>, ApiError> {
     let wire = params.wire();
     answer(app.tasks_waiting_on_edit(&wire, false)).map_err(|error| {
-        refine_waiting(app, error, Some(&params.task_id), None, &params.waiting_on)
+        let proposed = crate::store::WaitingOnEdge::done_edges(&params.waiting_on);
+        refine_waiting(app, error, Some(&params.task_id), None, &proposed)
     })
 }
 fn tasks_waiting_on_blocks(
@@ -1703,7 +1699,7 @@ fn refine_waiting(
     error: ApiError,
     task_id: Option<&str>,
     project_id: Option<&str>,
-    proposed: &[String],
+    proposed: &[crate::store::WaitingOnEdge],
 ) -> ApiError {
     let error = refine(error);
     let message = error.message().to_string();
@@ -1724,7 +1720,11 @@ fn refine_waiting(
             scoped_waiting_blockers(app, &task.project_id, task.dependencies.as_ref(), proposed);
         Some(serde_json::json!({"task_id":task_id,"waiting_on":waiting_on}))
     } else {
-        Some(serde_json::json!({"task_id":task_id,"waiting_on":proposed}))
+        let ids: Vec<_> = proposed
+            .iter()
+            .map(crate::store::WaitingOnEdge::task_id)
+            .collect();
+        Some(serde_json::json!({"task_id":task_id,"waiting_on":ids}))
     };
     if blocked {
         ApiError::conflict(message, details)
@@ -1738,7 +1738,7 @@ fn refine_waiting_create(
     app: &AppState,
     error: ApiError,
     project_id: Option<&str>,
-    proposed: &[String],
+    proposed: &[crate::store::WaitingOnEdge],
 ) -> ApiError {
     let Some(project_id) = project_id else {
         return error;
@@ -1755,7 +1755,7 @@ fn scoped_waiting_blockers(
     app: &AppState,
     project_id: &str,
     dependencies: Option<&TaskDependenciesView>,
-    proposed: &[String],
+    proposed: &[crate::store::WaitingOnEdge],
 ) -> Vec<crate::store::DependencyDigest> {
     let mut blockers = dependencies
         .map(|summary| {
@@ -1767,11 +1767,14 @@ fn scoped_waiting_blockers(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    for id in proposed {
-        if blockers.iter().any(|blocker| blocker.task_id == *id) {
+    for edge in proposed {
+        if blockers
+            .iter()
+            .any(|blocker| blocker.task_id == edge.task_id())
+        {
             continue;
         }
-        if let Some(blocker) = proposed_waiting_blocker(app, project_id, id) {
+        if let Some(blocker) = app.proposed_waiting_blocker(project_id, edge) {
             blockers.push(blocker)
         }
     }
@@ -1783,33 +1786,6 @@ fn waiting_task_read(app: &AppState, id: &str) -> Option<TaskView> {
     serde_json::from_value::<TaskDetail>(read)
         .ok()
         .map(|detail| detail.task)
-}
-
-fn proposed_waiting_blocker(
-    app: &AppState,
-    project_id: &str,
-    id: &str,
-) -> Option<crate::store::DependencyDigest> {
-    let prerequisite = waiting_task_read(app, id)?;
-    if prerequisite.project_id != project_id
-        || prerequisite.state != "open"
-        || prerequisite.status == "done"
-    {
-        return None;
-    }
-    Some(crate::store::DependencyDigest {
-        task_id: id.to_string(),
-        number: prerequisite.number,
-        title: prerequisite.title,
-        state: crate::tracker::TaskState::Open,
-        status: prerequisite.status,
-        resolved: false,
-        resolved_by: None,
-        condition: crate::store::DependencyCondition::Done,
-        approval_state: crate::store::ApprovalState::NoReview,
-        responsible_actor: None,
-        owner_candidates: Default::default(),
-    })
 }
 
 // -------------------------------------------------------------- handlers ---
@@ -1869,7 +1845,7 @@ fn tasks_create(
             error,
             None,
             Some(&params.project_id),
-            &edge_ids(params.waiting_on.as_deref().unwrap_or_default()),
+            params.waiting_on.as_deref().unwrap_or_default(),
         )
     })
 }

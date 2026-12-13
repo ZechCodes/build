@@ -284,3 +284,56 @@ fn an_operation_result_is_recorded_once_and_replayed() {
         WebhookHookError::Conflict
     );
 }
+
+fn rotation(operation_id: &str, key_version: u64) -> (WebhookHookOperation, WebhookCredentialMeta) {
+    let operation = WebhookHookOperation {
+        operation_id: operation_id.into(),
+        kind: WebhookOperationKind::Rotate,
+        hook_id: "hook-1".into(),
+        result: serde_json::json!({"hook_id": "hook-1", "key_version": key_version}),
+    };
+    let credential = WebhookCredentialMeta {
+        key_version,
+        rotated_at_ms: 10_000 + key_version,
+        previous_valid_until_ms: None,
+    };
+    (operation, credential)
+}
+
+#[test]
+fn a_superseded_rotation_reply_never_replaces_the_current_credential() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Store::new(dir.path()).expect("store opens");
+    active(&store, "reg-1", "proj-a", "agent-1", "hook-1", 2_000);
+    let (v3_op, v3) = rotation("op-v3", 3);
+    let (v2_op, v2) = rotation("op-v2", 2);
+
+    store
+        .webhook_hook_finish_operation(&v3_op, None, Some(&v3))
+        .expect("v3 finishes");
+    let current = store.webhook_hook("hook-1").expect("read").expect("hook");
+    store
+        .webhook_hook_finish_operation(&v2_op, None, Some(&v2))
+        .expect("the late v2 reply is still recorded");
+    store
+        .webhook_hook_record_rotation("hook-1", &v2)
+        .expect("a replayed v2 is accepted");
+    drop(store);
+
+    let reopened = Store::new(dir.path()).expect("store reopens");
+    let hook = reopened
+        .webhook_hook("hook-1")
+        .expect("read")
+        .expect("hook");
+    assert_eq!(hook.credential, v3);
+    assert_eq!(hook.revision, current.revision);
+    assert!(hook.credential_issued);
+    assert_eq!(
+        reopened.webhook_hook_operation("op-v2").expect("read"),
+        Some(v2_op)
+    );
+    assert_eq!(
+        reopened.webhook_hook_operation("op-v3").expect("read"),
+        Some(v3_op)
+    );
+}

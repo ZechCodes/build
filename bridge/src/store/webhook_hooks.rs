@@ -296,6 +296,11 @@ fn apply_rotation(
     if row.state.is_final() {
         return Err(error(WebhookHookError::Conflict));
     }
+    // Rotations can commit v2 then v3 and reply v3 then v2: a superseded
+    // reply keeps the current credential and revision.
+    if row.credential.key_version >= credential.key_version {
+        return Ok(row);
+    }
     let previous = credential
         .previous_valid_until_ms
         .map(sql_u64)

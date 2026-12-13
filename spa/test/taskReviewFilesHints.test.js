@@ -123,7 +123,7 @@ it("renders the latest HTML body after overlapping live review refreshes", async
     .mockReturnValueOnce(latest.promise);
   read.mockImplementation(async (method, params) => method === "fs.read" ? bodyReads() : listing(params.path));
   await view.open("page.html");
-  const frame = () => atob(host.querySelector("iframe.fhtml")?.dataset.previewHtml || "");
+  const frame = () => atob(host.querySelector("iframe.fhtml-shell")?.dataset.previewHtml || "");
   await vi.waitFor(() => expect(frame()).toContain("<h1>Previous</h1>"));
   view.refresh();
   await vi.waitFor(() => expect(bodyReads).toHaveBeenCalledTimes(2));

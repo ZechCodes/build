@@ -24,7 +24,14 @@ export function decodeBase64Text(contentB64) {
 }
 
 export function htmlPreviewHtml(contentB64) {
-  return `<iframe class="fhtml" title="HTML preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src="/app/static/html-preview-shell-v1.html" data-preview-html="${esc(contentB64)}"></iframe>`;
+  const policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
+  // The static wrapper restricts its child's navigation independently of the
+  // app's policy, which allows the online shell URL.
+  const fallback = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">
+    <style>html,body,iframe{width:100%;height:100%;margin:0;overflow:hidden}iframe{display:block;border:0}</style>
+    <iframe title="Preview document" sandbox="" srcdoc="${esc(decodeBase64Text(contentB64))}"></iframe>`;
+  return `<iframe class="fhtml fhtml-static" title="HTML preview" sandbox="" srcdoc="${esc(fallback)}"></iframe>
+    <iframe class="fhtml fhtml-shell" title="HTML preview" hidden sandbox="allow-scripts" referrerpolicy="no-referrer" src="/app/static/html-preview-shell-v2.html" data-preview-html="${esc(contentB64)}"></iframe>`;
 }
 
 export function bindHtmlPreviews(host) {
@@ -38,6 +45,8 @@ export function bindHtmlPreviews(host) {
     delete frame.dataset.previewHtml;
     ports[0].postMessage(html);
     ports[0].close();
+    frame.previousElementSibling.remove();
+    frame.hidden = false;
   };
   window.addEventListener("message", receive);
   return () => window.removeEventListener("message", receive);

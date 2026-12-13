@@ -52,13 +52,14 @@ async function mountDiskFiles(page, basePath, tracked = true) {
   }, { deviceId, scope, tracked });
 }
 
-async function withDiskFiles(check, tracked = true) {
+async function withDiskFiles(check, tracked = true, shellAvailable = true) {
   const dir = await mkdtemp(join(tmpdir(), "build-preview-refresh-"));
   try {
     const write = (path, text) => writeFile(join(dir, path), text);
     await Promise.all([write("page.html", heading("First HTML")), write("notes.md", "# First Markdown"), write("code.txt", "First source")]);
     await withLayoutPage(async ({ page, basePath }) => {
-      await serveHtmlPreviewShell(page);
+      if (shellAvailable) await serveHtmlPreviewShell(page);
+      else await page.route("**/html-preview-shell-v*.html", (route) => route.abort("internetdisconnected"));
       let holdRead;
       await page.exposeFunction("diskRpc", async (method, { path }) => {
         if (method === "fs.tree") return { path, entries: (await readdir(dir)).map((name) => ({ name, kind: "file" })) };
@@ -79,7 +80,8 @@ async function withDiskFiles(check, tracked = true) {
 }
 
 const expectText = (locator, text) => expect.poll(() => locator.textContent({ timeout: 800 }), { timeout: 2500 }).toBe(text);
-const frameHeading = (page) => page.frameLocator("iframe.fhtml").frameLocator("iframe").locator("h1");
+const frameHeading = (page) => page.frameLocator("iframe.fhtml-shell").frameLocator("iframe").locator("h1");
+const fallbackHeading = (page) => page.frameLocator("iframe.fhtml-static").frameLocator("iframe").locator("h1");
 const cacheEntityId = `project:${JSON.stringify([scope.project_id, scope.source_id, scope.source_path])}`;
 const cacheAddress = (kind, sub) => ({ deviceId, entityId: cacheEntityId, kind, sub });
 const readRecord = (page, address) => page.evaluate((key) => window.__layoutModules.cache.readCached(key), address);
@@ -128,6 +130,17 @@ it("refreshes project-source previews when scoped sync is unavailable", async ()
     await mountDiskFiles(page, basePath, false);
     await expectText(frameHeading(page), "Second HTML");
   }, false);
+}, 30_000);
+
+it("refreshes held HTML in the script-free fallback when the shell is unavailable", async () => {
+  await withDiskFiles(async ({ page, write, push }) => {
+    await openFile(page, "page.html");
+    await expectText(fallbackHeading(page), "First HTML");
+    await write("page.html", heading("Second fallback HTML"));
+    expect(await push("page.html")).toBe(true);
+    await expectText(fallbackHeading(page), "Second fallback HTML");
+    expect(await page.locator("iframe.fhtml-static").count()).toBe(1);
+  }, true, false);
 }, 30_000);
 
 it("keeps the newest HTML bytes when a second hint arrives during a refresh", async () => {

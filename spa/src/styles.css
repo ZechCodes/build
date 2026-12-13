@@ -1752,6 +1752,7 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 .file-reading-layer:has(.fhtml) { padding:0; overflow:hidden; }
 .file-reading-layer .fppages:has(> .fhtml) { height:100%; }
 .file-reading-layer .fhtml { display:block; height:100%; border:0; border-radius:0; }
+.fhtml-shell[hidden] { display:none; }
 .fimg { max-width:100%; display:block; }
 .fmedia { display:block; max-width:100%; }
 .faudio { width:min(680px, 100%); margin:24px auto; }

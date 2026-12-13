@@ -46,7 +46,7 @@ it.each([
       await openFile(page, path, { touch: hasTouch });
     };
     await open(htmlFile.name);
-    const iframe = page.locator(".file-reading-layer iframe");
+    const iframe = page.locator(".file-reading-layer iframe.fhtml-shell");
     const heading = iframe.contentFrame().frameLocator("iframe").getByRole("heading", { name: "Workspace user stories" });
     await heading.waitFor();
     const geometry = await iframe.evaluate((frame) => {

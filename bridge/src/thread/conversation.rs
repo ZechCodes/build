@@ -202,6 +202,58 @@ pub(super) fn empty_agent() -> AgentIdentity {
 }
 
 impl Thread {
+    /// Everything this conversation records except its resident items.
+    ///
+    /// Durable writes keep the record and the item rows apart, and the
+    /// resident items are the history this process appended since boot:
+    /// copying them on every commit made each owner commit grow with uptime.
+    /// Exhaustive on purpose, so a new field cannot be left out silently.
+    pub fn clone_without_items(&self) -> Self {
+        let Thread {
+            id,
+            generation_revision,
+            managed_compaction_failure_reported,
+            agent,
+            sessions,
+            items: _,
+            history_start_sequence,
+            revisions,
+            last_completion,
+            next_sequence,
+            last_message_sequence_summary,
+            last_own_message_sequence_summary,
+            own_message_line_before_newest,
+            last_attention_sequence_summary,
+            conversation_activity_at_summary,
+            conversation_working,
+            scope,
+            earlier_item_count,
+            resident_from_sequence,
+            stored_last_sequence,
+        } = self;
+        Thread {
+            id: id.clone(),
+            generation_revision: *generation_revision,
+            managed_compaction_failure_reported: *managed_compaction_failure_reported,
+            agent: agent.clone(),
+            sessions: sessions.clone(),
+            items: Vec::new(),
+            history_start_sequence: *history_start_sequence,
+            revisions: revisions.clone(),
+            last_completion: last_completion.clone(),
+            next_sequence: *next_sequence,
+            last_message_sequence_summary: *last_message_sequence_summary,
+            last_own_message_sequence_summary: *last_own_message_sequence_summary,
+            own_message_line_before_newest: *own_message_line_before_newest,
+            last_attention_sequence_summary: *last_attention_sequence_summary,
+            conversation_activity_at_summary: conversation_activity_at_summary.clone(),
+            conversation_working: *conversation_working,
+            scope: scope.clone(),
+            earlier_item_count: *earlier_item_count,
+            resident_from_sequence: *resident_from_sequence,
+            stored_last_sequence: *stored_last_sequence,
+        }
+    }
     pub fn new(owner_id: &str) -> Self {
         Thread {
             id: format!("thread:{owner_id}"),

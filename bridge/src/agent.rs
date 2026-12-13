@@ -342,6 +342,74 @@ pub fn same_agent_name(one: &str, other: &str) -> bool {
 }
 
 impl Agent {
+    /// This agent's record with its conversation's resident items left out:
+    /// what an owner commit copies, since the items are written row by row
+    /// from the live roster. Exhaustive so a new field cannot be dropped.
+    pub fn clone_without_conversation_items(&self) -> Self {
+        let Agent {
+            id,
+            owner_id,
+            choice,
+            choice_revision,
+            settings_version,
+            creation_id,
+            creation_choice,
+            ordinal,
+            created_at,
+            state,
+            thread,
+            conversation_id,
+            resume_session_id,
+            active_model,
+            active_effort,
+            working_since,
+            last_turn_activity_ms,
+            start_error,
+            topic,
+            name,
+            created_by,
+            name_asked,
+            watched,
+            watch_started_after,
+            last_context_tokens,
+            last_context_at,
+            session_cache_read_tokens,
+            max_context_tokens,
+            project_role,
+        } = self;
+        Agent {
+            id: id.clone(),
+            owner_id: owner_id.clone(),
+            choice: choice.clone(),
+            choice_revision: *choice_revision,
+            settings_version: *settings_version,
+            creation_id: creation_id.clone(),
+            creation_choice: creation_choice.clone(),
+            ordinal: *ordinal,
+            created_at: created_at.clone(),
+            state: *state,
+            thread: thread.clone_without_items(),
+            conversation_id: conversation_id.clone(),
+            resume_session_id: resume_session_id.clone(),
+            active_model: active_model.clone(),
+            active_effort: active_effort.clone(),
+            working_since: working_since.clone(),
+            last_turn_activity_ms: *last_turn_activity_ms,
+            start_error: start_error.clone(),
+            topic: topic.clone(),
+            name: name.clone(),
+            created_by: created_by.clone(),
+            name_asked: *name_asked,
+            watched: *watched,
+            watch_started_after: *watch_started_after,
+            last_context_tokens: *last_context_tokens,
+            last_context_at: last_context_at.clone(),
+            session_cache_read_tokens: *session_cache_read_tokens,
+            max_context_tokens: *max_context_tokens,
+            project_role: *project_role,
+        }
+    }
+
     /// A brand new agent with an empty conversation keyed to its own id.
     pub fn new(
         id: impl Into<String>,
@@ -1475,5 +1543,37 @@ mod context_tests {
         assert_eq!(agent.last_context_tokens, None);
         assert_eq!(agent.session_cache_read_tokens, None);
         assert_eq!(agent.max_context_tokens, None);
+    }
+}
+
+#[cfg(test)]
+mod item_free_copy_tests {
+    use super::*;
+
+    #[test]
+    fn an_item_free_copy_keeps_the_agent_record_whole() {
+        let mut agent = Agent::new(
+            "agent-copy",
+            "run-copy",
+            ModelChoice::default(),
+            2,
+            "2026-12-13T12:00:00Z",
+        );
+        agent.topic = Some("measure the lock".to_string());
+        agent.last_context_tokens = Some(42);
+        agent
+            .thread
+            .post_user("please look", None, "2026-12-13T12:00:00Z");
+        agent
+            .thread
+            .post_agent("looking", None, "2026-12-13T12:01:00Z");
+        let mut expected = agent.clone();
+        expected.thread.items.clear();
+
+        let copy = agent.clone_without_conversation_items();
+
+        assert!(copy.thread.items.is_empty());
+        assert_eq!(copy, expected);
+        assert_eq!(agent.thread.items.len(), 2, "the original keeps its items");
     }
 }

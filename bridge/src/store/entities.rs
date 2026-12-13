@@ -530,8 +530,10 @@ impl Store {
             // The agent row carries everything about the conversation EXCEPT
             // its items — sessions, revisions, the last completion report —
             // because those are small, bounded and always read whole.
-            let mut skeleton = agent.clone();
-            let items = std::mem::take(&mut skeleton.thread.items);
+            #[cfg(test)]
+            let skeleton_phase = crate::timing::phase_samples::phase("sql.write.agent_skeleton");
+            let mut skeleton = agent.clone_without_conversation_items();
+            let items = &agent.thread.items;
             let retention_floor: Option<u64> = tx.query_row(
                 "SELECT history_start_sequence FROM conversation_retention WHERE agent_id = ?1 AND thread_id = ?2",
                 rusqlite::params![agent.id, agent.thread.id], |row| row.get::<_, i64>(0),
@@ -545,14 +547,22 @@ impl Store {
             ])?;
             super::sync::seed_device_agent(tx, owner_id, agent)?;
             super::task_summaries::identity_refresh(tx, &agent.id)?;
+            #[cfg(test)]
+            drop(skeleton_phase);
 
+            #[cfg(test)]
+            let cursors_phase = crate::timing::phase_samples::phase("sql.write.item_cursors");
             let mut stored: HashMap<i64, i64> = stored_cursors
                 .query_map(
                     rusqlite::params![&agent.id, agent.thread.resident_from_sequence() as i64],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )?
                 .collect::<Result<_, _>>()?;
-            for item in &items {
+            #[cfg(test)]
+            drop(cursors_phase);
+            #[cfg(test)]
+            let _items_phase = crate::timing::phase_samples::phase("sql.write.item_diff");
+            for item in items {
                 if item.sequence() < retention_floor.unwrap_or(0) {
                     continue;
                 }
@@ -741,9 +751,18 @@ impl Store {
     /// rows and are not touched here — which is the point: saving a Task no
     /// longer rewrites every implementation inside it.
     pub fn save_task_plan(&self, record: &PersistedPlan) -> Result<(), StoreError> {
+        self.save_task_plan_with_roster(record, &record.agents)
+    }
+    /// [`save_task_plan`](Self::save_task_plan) with the live roster borrowed
+    /// beside the record instead of copied into it; `record.agents` is ignored.
+    pub(crate) fn save_task_plan_with_roster(
+        &self,
+        record: &PersistedPlan,
+        agents: &[Agent],
+    ) -> Result<(), StoreError> {
         let retired = self.in_transaction(|tx| {
             write_task(tx, record)?;
-            Store::write_agents(tx, &record.id, &record.agents)
+            Store::write_agents(tx, &record.id, agents)
         })?;
         self.writer.publish_secret_changes(&retired);
         Ok(())
@@ -829,12 +848,16 @@ impl Store {
     }
     /// Write one run and its agents, whether or not it belongs to a Task.
     pub fn save_run(&self, record: &PersistedRun) -> Result<(), StoreError> {
-        self.save_run_with_notice(record, None)
+        self.save_run_with_roster(record, &record.agents, None)
     }
 
-    pub(crate) fn save_run_with_notice(
+    /// Write one run with the roster handed over beside it. `record.agents`
+    /// is ignored: the live roster is borrowed rather than copied into the
+    /// record, so a commit costs what changed, not the since-boot history.
+    pub(crate) fn save_run_with_roster(
         &self,
         record: &PersistedRun,
+        agents: &[Agent],
         notice: Option<RunNotice<'_>>,
     ) -> Result<(), StoreError> {
         let retired = self.in_transaction(|tx| {
@@ -846,7 +869,7 @@ impl Store {
                 Some(RunNotice::Custody(delivery)) => delivery.persist(tx)?,
                 None => {}
             }
-            Store::write_agents(tx, &record.id, &record.agents)
+            Store::write_agents(tx, &record.id, agents)
         })?;
         self.writer.publish_secret_changes(&retired);
         Ok(())

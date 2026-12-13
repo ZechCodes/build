@@ -45,6 +45,8 @@ pub use secret_reads::SecretInventoryReader;
 mod secret_release;
 mod secret_storage;
 mod secret_wire;
+mod session_control;
+mod session_pushes;
 mod session_summaries;
 mod snapshot_projection;
 mod streams;
@@ -396,18 +398,13 @@ pub struct AppState {
     /// Update checks and installs live outside the app mutex and survive app
     /// requests finishing. Each greeted session gets one status watch task.
     updates: Option<Arc<crate::update::UpdateService>>,
-    update_subscriptions:
-        HashMap<String, (crate::execution::CallContext, tokio::task::JoinHandle<()>)>,
-    /// What the installed agent CLIs said, and each greeted session's watch
-    /// on it for the `models.changed` push.
+    /// What the installed agent CLIs said, for the `models.changed` push.
     cli_readings: Arc<crate::harness::installed::Readings>,
-    models_subscriptions:
-        HashMap<String, (crate::execution::CallContext, tokio::task::JoinHandle<()>)>,
-    /// The harness inventory service, and each greeted session's watch on
-    /// it for the `harnesses.changed` push.
+    /// The harness inventory service, for the `harnesses.changed` push.
     harness_inventory: Arc<crate::harness::inventory::Inventory>,
-    harnesses_subscriptions:
-        HashMap<String, (crate::execution::CallContext, tokio::task::JoinHandle<()>)>,
+    /// Each greeted session's watches on the three services above. A leaf
+    /// lock of its own, shared with the session-control lane (#1549).
+    session_pushes: Arc<session_pushes::SessionPushes>,
     /// Build's own state directory, fixed at construction. Router scratch is
     /// cut here, beside the store; attaching a store validates its parent and
     /// never changes this root.
@@ -854,11 +851,9 @@ impl AppState {
             captures: HashMap::new(),
             router_sessions: HashMap::new(),
             updates: None,
-            update_subscriptions: HashMap::new(),
             cli_readings: Arc::clone(crate::harness::installed::readings()),
-            models_subscriptions: HashMap::new(),
             harness_inventory: Arc::clone(crate::harness::inventory::shared()),
-            harnesses_subscriptions: HashMap::new(),
+            session_pushes: Default::default(),
             state_root,
             bridge_exe,
             router_choice: None,

@@ -183,10 +183,16 @@ impl StoreWriter {
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let mut batch = super::sync::PublicationBatch::default();
                 let result = work(&transaction, &mut batch)?;
-                super::sync::collect_tasks(&transaction, &mut batch)?;
-                super::sync::collect_device(&transaction, &mut batch)?;
-                batch.publish(&transaction, super::sync::now_ms())?;
+                {
+                    #[cfg(test)]
+                    let _phase = crate::timing::phase_samples::phase("sql.write.publication");
+                    super::sync::collect_tasks(&transaction, &mut batch)?;
+                    super::sync::collect_device(&transaction, &mut batch)?;
+                    batch.publish(&transaction, super::sync::now_ms())?;
+                }
                 before_commit(&transaction, &result)?;
+                #[cfg(test)]
+                let _phase = crate::timing::phase_samples::phase("sql.write.commit");
                 transaction.commit()?;
                 if batch.touches_task() {
                     self.custody_wakeup.notify_one();

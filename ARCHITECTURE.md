@@ -458,6 +458,31 @@ A stream also ends, and returns its reservation, on any of these:
    arms (`ping` and the QA stream fixtures). Native read frames
    have already entered their snapshot, SQL or observation lane at intake.
 
+**Session control (#1549).** `session.hello`, `changes.subscribe` and
+`changes.unsubscribe` (without write metadata) never reach `dispatch_frame` from
+HTTP or WebRTC intake. `FrameHandler::session_control` hands them, right after the
+snapshot lane, to one FIFO thread in `bridge/src/app/session_control.rs`. That
+thread answers from services captured when the handler is built: the greeting
+snapshot, the update-admission gate, the change bus, the worktree watchers, the
+committed facts and the per-session push registry (`session_pushes.rs`, a leaf
+lock that replaced the three producer maps on `AppState`). A reconnecting client
+is therefore greeted and re-subscribed while the app mutex is held and the
+ordinary pool is full. Bounds and refusals, all retryable `busy`:
+- A full queue (256) is refused at intake.
+- A `project_source` scope missing from the committed facts takes the app mutex
+  only through `try_lock`.
+- A subscribe whose kinds need a worktree waits on a separate reconcile thread
+  that answers every waiter of a pass at once. Waiting is capped at 256 waiters
+  and 5 s. Expiry or a panicking watcher pass returns `busy` and withdraws
+  only registrations that have not been replaced. A panicking request gets
+  `handler failed` as in ordinary dispatch. Both workers continue serving
+  subsequent requests.
+
+Within a session, the three verbs keep their order relative to each other, but not
+relative to ordinary verbs. `FrameHandler::call` and the CLOSE path keep using the
+original handlers. The ignored `reconnect_storm` test runs the 60 s multi-client
+hold.
+
 Application dispatch receives an explicit neutral `CallContext`; it does not
 recover caller identity from thread-local state. Base execution greeting reads
 register no producers. Explicit `session.hello` activates update/model/harness
@@ -1511,8 +1536,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   A later greeting without it marks a downgraded bridge: ordinary new-workspace
   assignment is refused until current support returns. Never-upgraded devices
   retain legacy assignment; capable devices enforce prerequisites themselves.
-- `session.hello` is answered by `session_hello` in
-  `bridge/src/app/runtime/terminals.rs`. The reply carries `api_version`,
+- `session.hello` is answered on the session-control lane
+  (`bridge/src/app/session_control.rs`), and by `session_hello` in
+  `bridge/src/app/runtime/terminals.rs` for in-process calls. The reply carries `api_version`,
   `capabilities`, `push_events`, `events` and the `changes` subscription settings.
   It also records what the client said it was (`bridge/src/api/clients.rs`).
   Wire 3.22.0 adds `compaction.harnessThresholds`, the provider-map patch on
@@ -6782,12 +6808,28 @@ subscriptions. For HTTPS it holds at most seven ordinary subscriptions, so the
 mounted conversation fits even when talking to an older eight-slot bridge.
 It releases stale coverage before adding other watches and accounts for an
 uncertain subscribe until the ID is acknowledged or unsubscribed. A `busy`
-refusal or HTTPS subscription timeout stays pending on the current opening and
-records one `subscription` diagnostic per episode with the ID and code. Both get
-a retry after 500 ms. A repeated HTTPS timeout retries after two seconds even
-without a push. After repeated `busy` refusals, pushes can trigger a retry after
-a two-second cooldown. A slot release or an updated spec can retry sooner.
-Restored coverage triggers a catch-up read into the cache. On a normal
+refusal, any refusal the bridge marks `retryable`, or an HTTPS subscription
+timeout stays pending on the current opening and records one `subscription`
+diagnostic per episode with the ID and code. Each episode retries on its own
+timer, with no push needed: 500 ms, doubling to a 10 s ceiling, ±20% jitter.
+Pushes never trigger a retry. A slot release or an updated spec can retry
+sooner. Permanent refusals still fail the opening. Restored coverage triggers a
+catch-up read into the cache.
+
+An HTTPS opening survives transient failures of its own upkeep
+(`httpBrowserEndpoint.js`, `httpSession.js`). A renewal that is refused
+`busy`/`overloaded`/`unavailable`, times out or meets a network failure retries
+single-flight (1 s doubling, ±20% jitter, each PATCH capped at 5 s and at the
+time left). It never extends the grant's existing deadline; when that deadline
+passes the opening ends with stage `deadline`. A 401 or a permanent refusal
+ends it at once. A transient `session.hello` failure retries on the same
+opening, which is safe because the bridge's hello replaces that session's
+producers. Readers join one episode, bounded by one budget (the caller's
+deadline, else 12 s); cancellation, closing or a permanent refusal stop it, and
+a failure is not cached for the next reader. When an established opening is
+lost, `httpDeviceConnection.js` records an `http-lost` diagnostic with the
+`stage` (`renewal`, `deadline`, `grant`, `stream`, `protocol`, `epoch`) and
+`code`. On a normal
 conversation switch, the mounted conversation uses its regular foreground
 read and starts receiving pushes once the upsert lands. An HTTPS opening whose
 event stream never delivered `hello` fails during stream startup, before the

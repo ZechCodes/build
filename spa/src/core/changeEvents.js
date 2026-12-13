@@ -382,7 +382,13 @@ const CALL_STALE = "stale";
 /// `error_code` from a 1.1+ bridge, `code` once an adapter has made it an
 /// ApiError, and "unknown" for a refusal that named none.
 const refusalCode = (thrown) => thrown?.code || thrown?.error_code || "unknown";
-const keepsSubscriptionPending = (state, code) => code === "busy" || (state.http && code === "timeout");
+/// A transient refusal leaves the subscription pending on this opening and
+/// retries it on its own timer: a bridge's `busy`, any refusal it marked
+/// retryable (`overloaded`, `unavailable`), and an HTTPS timeout.
+const keepsSubscriptionPending = (state, refusal) => {
+  const code = refusalCode(refusal);
+  return code === "busy" || refusal?.retryable === true || (state.http && code === "timeout");
+};
 
 /// A refused subscribe, on the record.
 ///
@@ -397,7 +403,7 @@ function noteRefusedSubscription(state, method, params, thrown) {
   if (method !== "changes.subscribe") return;
   const code = refusalCode(thrown);
   const id = params.subscription_id;
-  if (keepsSubscriptionPending(state, code) && typeof state.refusalRetries.get(id)?.wire === "string") return;
+  if (keepsSubscriptionPending(state, thrown) && typeof state.refusalRetries.get(id)?.wire === "string") return;
   recordConnectionDiagnostic(`${state.deviceId}:subscriptions`, "subscription", {
     state: "refused",
     subscription: id,
@@ -454,7 +460,8 @@ function clearSubscriptionState(state) {
 }
 
 const INITIAL_SUBSCRIPTION_RETRY_MS = 500;
-const SUBSCRIPTION_RETRY_BACKOFF_MS = 2_000;
+const SUBSCRIPTION_RETRY_CEILING_MS = 10_000;
+const SUBSCRIPTION_RETRY_JITTER = 0.2;
 
 function clearRefusalRetry(state, id) {
   const episode = state.refusalRetries.get(id);
@@ -468,21 +475,24 @@ function shouldRetrySubscription(state, id, wire) {
   return episode?.wire !== wire || episode.retryAt <= performance.now();
 }
 
-// A busy refusal gets one timed retry. A timed-out HTTPS subscription keeps
-// its timer because a stream without active subscriptions may receive no pushes.
-function rememberRefusalRetry(state, id, wire, keepTimer = false) {
+/// The wait before retry `failures` of one episode: doubling from 500 ms to a
+/// ten-second ceiling, spread ±20% so clients refused together retry apart.
+function subscriptionRetryDelay(failures) {
+  const base = Math.min(SUBSCRIPTION_RETRY_CEILING_MS, INITIAL_SUBSCRIPTION_RETRY_MS * 2 ** (failures - 1));
+  const spread = 1 + SUBSCRIPTION_RETRY_JITTER * (Math.random() * 2 - 1);
+  return Math.min(SUBSCRIPTION_RETRY_CEILING_MS, Math.round(base * spread));
+}
+
+// Every transient refusal arms one timer for its id. A quiet opening may never
+// push again, so no retry waits on a push; the timer alone owns the next ask.
+function rememberRefusalRetry(state, id, wire) {
   const previous = clearRefusalRetry(state, id);
-  const repeated = previous?.wire === wire;
-  const delay = repeated ? SUBSCRIPTION_RETRY_BACKOFF_MS : INITIAL_SUBSCRIPTION_RETRY_MS;
-  if (repeated && !keepTimer) {
-    state.refusalRetries.set(id, { wire, retryAt: performance.now() + delay });
-    return;
-  }
-  const episode = { wire, retryAt: Infinity };
+  const failures = previous?.wire === wire ? previous.failures + 1 : 1;
+  const episode = { wire, failures, retryAt: Infinity };
   episode.timer = setTimeout(() => {
     episode.retryAt = 0;
     scheduleSync(state.deviceId);
-  }, delay);
+  }, subscriptionRetryDelay(failures));
   state.refusalRetries.set(id, episode);
 }
 
@@ -498,7 +508,7 @@ async function dropStale(state, desired) {
     const { outcome, refusal } = await askBridge(state, "changes.unsubscribe", { subscription_id: id });
     if (outcome === CALL_STALE) return false;
     if (outcome === CALL_DONE) releaseSubscription(state, id);
-    else if (refusalCode(refusal) === "busy") rememberRefusalRetry(state, id, null);
+    else if (keepsSubscriptionPending(state, refusal)) rememberRefusalRetry(state, id, null);
   }
   return true;
 }
@@ -522,8 +532,7 @@ function settleSubscription(state, id, wire, watcher, { outcome, refusal }) {
   // A timed-out subscribe might have installed the id or replaced its spec.
   // Keep the slot, and require a fresh acknowledgment of HTTPS coverage.
   if (refusal?.uncertain && (state.http || !state.live.has(id))) state.live.set(id, null);
-  const code = refusalCode(refusal);
-  if (keepsSubscriptionPending(state, code)) rememberRefusalRetry(state, id, wire, code === "timeout");
+  if (keepsSubscriptionPending(state, refusal)) rememberRefusalRetry(state, id, wire);
   else if (state.http) clearRefusalRetry(state, id);
 }
 

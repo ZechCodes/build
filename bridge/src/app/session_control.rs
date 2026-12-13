@@ -1,0 +1,573 @@
+//! The session-control lane (#1549): `session.hello`, `changes.subscribe`
+//! and `changes.unsubscribe`, answered without the app mutex and outside the
+//! ordinary dispatch pool.
+//!
+//! These are what a reconnecting client sends first, and a client that
+//! cannot get them through cannot paint a push. Each needs the session's
+//! own sender and a few services that live beside `AppState`, not in it: the
+//! greeting snapshot, the update admission gate, the change bus, the
+//! worktree watchers, the committed facts and the per-session push
+//! registry. So both intakes — HTTP's `submit` and a WebRTC wire's `accept`
+//! — hand them here before anything that could wait for the app.
+//!
+//! One thread runs them in arrival order, so a session's hello, subscribe
+//! and unsubscribe apply in the order it sent them. Its queue is bounded:
+//! past [`QUEUE_DEPTH`] a request is refused `busy`, which is safe because
+//! each verb is idempotent and the client retries. A subscribe whose kinds
+//! need a worktree watcher waits for one reconcile pass, as it did on the
+//! drain, on a second thread that answers every waiter of a pass at once.
+//! A waiter not answered within [`RECONCILE_WAIT`] is refused `busy` and its
+//! registration withdrawn, so a client that gives up holds nothing it was
+//! told it does not have — unless it already asked again for the same id.
+//!
+//! The one thing here that can need the app is a `project_source` scope the
+//! committed facts do not list yet. That takes the app mutex only if it is
+//! free at that instant and is refused `busy` otherwise: this thread never
+//! waits for the app, so nothing queued behind it does either.
+
+use std::collections::HashMap;
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::facts::FactsHandle;
+use super::session_pushes::{PushSources, SessionPushes};
+use super::watchers::WorktreeWatchers;
+use super::AppState;
+use crate::api::clients::DeclaredClient;
+use crate::api::v1::changes::{Subscribed, UnsubscribeParams, Unsubscribed};
+use crate::api::ApiError;
+use crate::changes::{ChangeBus, Kind, KindNames, Scope, SubscriptionSpec};
+use crate::execution::CallContext as SessionSender;
+use crate::timing::{FrameClock, Priority, WaitTimer};
+use crate::transport::Frame;
+use crate::update::{AdmissionGate, AdmissionLease};
+
+/// Requests waiting for the lane thread before a new one is refused `busy`.
+pub(in crate::app) const QUEUE_DEPTH: usize = 256;
+/// Subscribers waiting on the reconcile before a new one is refused `busy`.
+pub(in crate::app) const MAX_RECONCILE_WAITERS: usize = 256;
+/// How long a subscribe waits for its watcher before it is refused `busy`.
+pub(in crate::app) const RECONCILE_WAIT: Duration = Duration::from_secs(5);
+
+const BUSY: &str = "Build is busy reconnecting other clients. Try again in a moment.";
+const ENDED: &str = "request authorization has ended";
+const EVENTS_ENDED: &str = "application event binding has ended";
+
+/// The verbs this lane answers. A frame carrying write metadata stays on the
+/// ordinary path, which owns write receipts.
+pub(crate) fn answers(frame: &Frame) -> bool {
+    frame.frame_type != crate::transport::CLOSE_FRAME_TYPE
+        && frame.payload.get("write").is_none()
+        && matches!(
+            frame.payload["method"].as_str(),
+            Some("session.hello" | "changes.subscribe" | "changes.unsubscribe")
+        )
+}
+
+/// Everything the lane needs, captured when the handler is built.
+pub(in crate::app) struct ControlServices {
+    pub(in crate::app) admission: Option<Arc<AdmissionGate>>,
+    pub(in crate::app) greeting: Value,
+    pub(in crate::app) pushes: Arc<SessionPushes>,
+    pub(in crate::app) sources: PushSources,
+    pub(in crate::app) bus: Arc<ChangeBus>,
+    pub(in crate::app) watchers: Arc<WorktreeWatchers>,
+    pub(in crate::app) facts: FactsHandle,
+    pub(in crate::app) state: Weak<Mutex<AppState>>,
+    pub(in crate::app) clock: Arc<FrameClock>,
+}
+
+/// One request handed to the lane.
+struct Job {
+    sender: SessionSender,
+    frame: Frame,
+    arrived: WaitTimer,
+    /// The runtime of the intake that took it: the greeting's pushes run there.
+    runtime: Option<tokio::runtime::Handle>,
+}
+
+/// A subscribe waiting for its watcher, still admitted.
+struct Waiter {
+    /// Which registration this is, against [`Waiting::latest`].
+    generation: u64,
+    id: Value,
+    sender: SessionSender,
+    spec: SubscriptionSpec,
+    deadline: Instant,
+    _lease: Option<AdmissionLease>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    /// Waiters the next pass will answer.
+    next: Vec<Waiter>,
+    /// Waiters the running pass will answer.
+    running: Vec<Waiter>,
+    /// The newest lane request for each (session, subscription id) that has
+    /// a waiter, so an expired waiter withdraws its registration only while
+    /// no later request has replaced it.
+    latest: HashMap<(String, String), u64>,
+    generations: u64,
+}
+
+/// A subscription's key across requests.
+fn key(sender: &SessionSender, subscription_id: &str) -> (String, String) {
+    (sender.session_id().to_string(), subscription_id.to_string())
+}
+
+impl Waiting {
+    /// Make a new waiter for `key` its newest request.
+    fn wait_on(&mut self, key: (String, String)) -> u64 {
+        self.generations += 1;
+        self.latest.insert(key, self.generations);
+        self.generations
+    }
+
+    /// A request that does not wait replaced whatever was waiting for `key`.
+    fn supersede(&mut self, key: &(String, String)) {
+        self.latest.remove(key);
+    }
+
+    /// Whether `waiter` is still its subscription's newest request; forgets
+    /// the key once it is.
+    fn settle(&mut self, waiter: &Waiter) -> bool {
+        let key = key(&waiter.sender, &waiter.spec.id);
+        let newest = self.latest.get(&key) == Some(&waiter.generation);
+        if newest {
+            self.latest.remove(&key);
+        }
+        newest
+    }
+
+    fn len(&self) -> usize {
+        self.next.len() + self.running.len()
+    }
+
+    fn earliest_deadline(&self) -> Option<Instant> {
+        self.next
+            .iter()
+            .chain(&self.running)
+            .map(|waiter| waiter.deadline)
+            .min()
+    }
+
+    fn take_expired(&mut self, now: Instant) -> Vec<Waiter> {
+        let mut expired = Vec::new();
+        for list in [&mut self.next, &mut self.running] {
+            let (late, waiting): (Vec<_>, Vec<_>) =
+                list.drain(..).partition(|waiter| waiter.deadline <= now);
+            *list = waiting;
+            expired.extend(late);
+        }
+        expired
+    }
+}
+
+/// The reconcile thread's doorbell and the waiters it answers.
+#[derive(Default)]
+struct Reconciles {
+    waiting: Mutex<Waiting>,
+    rung: Condvar,
+}
+
+/// The lane: its bounded queue and the services behind it.
+pub(crate) struct SessionControl {
+    jobs: SyncSender<Job>,
+    #[cfg(test)]
+    reconciles: Arc<Reconciles>,
+}
+
+impl SessionControl {
+    /// Start the lane's two threads. They end when the handler holding the
+    /// lane is gone.
+    pub(in crate::app) fn start(services: ControlServices) -> Arc<Self> {
+        Self::start_with(services, QUEUE_DEPTH, RECONCILE_WAIT)
+    }
+
+    pub(in crate::app) fn start_with(
+        services: ControlServices,
+        depth: usize,
+        reconcile_wait: Duration,
+    ) -> Arc<Self> {
+        let (jobs, queued) = sync_channel(depth);
+        let reconciles = Arc::new(Reconciles::default());
+        let lane = Arc::new(Lane {
+            services,
+            reconciles: Arc::clone(&reconciles),
+            reconcile_wait,
+        });
+        let reconciler = Arc::downgrade(&lane);
+        std::thread::Builder::new()
+            .name("session-control".into())
+            .spawn(move || lane.run(&queued))
+            .expect("the session-control thread starts");
+        std::thread::Builder::new()
+            .name("session-control-reconcile".into())
+            .spawn(move || reconcile_loop(&reconciler))
+            .expect("the session-control reconcile thread starts");
+        #[cfg(not(test))]
+        drop(reconciles);
+        Arc::new(Self {
+            jobs,
+            #[cfg(test)]
+            reconciles,
+        })
+    }
+
+    /// Take `frame` if it is one of the lane's, answering through `sender`.
+    /// Never waits: a full lane answers `busy` at once.
+    pub(crate) fn offer(
+        &self,
+        sender: &SessionSender,
+        frame: &Frame,
+        arrived: WaitTimer,
+    ) -> Result<(), WaitTimer> {
+        if !answers(frame) {
+            return Err(arrived);
+        }
+        let method = frame.payload["method"].as_str().unwrap_or_default();
+        if !sender.method_is_live(method) {
+            return Ok(());
+        }
+        let job = Job {
+            sender: sender.clone(),
+            frame: frame.clone(),
+            arrived,
+            runtime: tokio::runtime::Handle::try_current().ok(),
+        };
+        match self.jobs.try_send(job) {
+            Ok(()) => {}
+            Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) => {
+                let id = job.frame.payload["id"].clone();
+                job.sender.push_reply(ApiError::busy(BUSY).into_reply(id));
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Lane {
+    services: ControlServices,
+    reconciles: Arc<Reconciles>,
+    reconcile_wait: Duration,
+}
+
+/// What a request's handling came to.
+enum Outcome {
+    Answered(Result<Value, ApiError>),
+    /// Waiting on the reconciler, which answers it.
+    Waiting,
+}
+
+impl Lane {
+    fn run(self: Arc<Self>, queued: &Receiver<Job>) {
+        loop {
+            let wait = self.until_next_deadline();
+            match queued.recv_timeout(wait) {
+                Ok(job) => self.answer(job),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            self.expire_waiters();
+        }
+        // The handler is gone; nobody will ring for the waiters again.
+        self.reconciles.rung.notify_all();
+    }
+
+    fn until_next_deadline(&self) -> Duration {
+        let waiting = self.reconciles.waiting.lock().unwrap();
+        waiting
+            .earliest_deadline()
+            .map_or(Duration::from_secs(3600), |at| {
+                at.saturating_duration_since(Instant::now())
+            })
+    }
+
+    /// Refuse the waiters whose time is up, withdrawing each registration
+    /// no later request has replaced: the client was told it has none.
+    fn expire_waiters(&self) {
+        let mut waiting = self.reconciles.waiting.lock().unwrap();
+        let expired = waiting.take_expired(Instant::now());
+        let withdrawn: Vec<bool> = expired.iter().map(|w| waiting.settle(w)).collect();
+        drop(waiting);
+        for (waiter, withdraw) in expired.into_iter().zip(withdrawn) {
+            if withdraw {
+                self.services
+                    .bus
+                    .unsubscribe_one_scoped(&waiter.sender, &waiter.spec.id);
+            }
+            waiter
+                .sender
+                .push_reply(ApiError::busy(BUSY).into_reply(waiter.id));
+        }
+        // A watcher the withdrawn subscriptions covered can go.
+        self.services.watchers.wake();
+    }
+
+    fn answer(&self, job: Job) {
+        let Job {
+            sender,
+            frame,
+            arrived,
+            runtime,
+        } = job;
+        let method = frame.payload["method"].as_str().unwrap_or_default();
+        // Nothing runs for a session after its close (`run_handler`).
+        if !sender.method_is_live(method) {
+            return;
+        }
+        let _timer = self
+            .services
+            .clock
+            .queued_since(Priority::Foreground, arrived)
+            .start(method);
+        let id = frame.payload.get("id").cloned().unwrap_or(Value::Null);
+        let params = frame
+            .payload
+            .get("params")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let outcome = match self.admit(&sender) {
+            Err(error) => Outcome::Answered(Err(error)),
+            Ok(lease) => match method {
+                "session.hello" => Outcome::Answered(self.hello(&sender, &params, runtime)),
+                "changes.subscribe" => self.subscribe(&id, &sender, &params, lease),
+                _ => Outcome::Answered(self.unsubscribe(&sender, &params)),
+            },
+        };
+        if let Outcome::Answered(result) = outcome {
+            sender.push_reply(crate::api::reply(id, result));
+        }
+    }
+
+    /// The update handoff closes admission for these verbs as for any other.
+    fn admit(&self, sender: &SessionSender) -> Result<Option<AdmissionLease>, ApiError> {
+        let lease = match &self.services.admission {
+            Some(gate) => Some(
+                gate.try_enter()
+                    .ok_or_else(|| ApiError::busy("bridge update handoff in progress"))?,
+            ),
+            None => None,
+        };
+        if !sender.execution_is_live() {
+            return Err(ApiError::unavailable(ENDED));
+        }
+        Ok(lease)
+    }
+
+    /// See [`super::runtime::terminals::session_hello`], whose answer this
+    /// is: the greeting snapshot, and the session's pushes.
+    fn hello(
+        &self,
+        sender: &SessionSender,
+        params: &Value,
+        runtime: Option<tokio::runtime::Handle>,
+    ) -> Result<Value, ApiError> {
+        let mut greeting = self.services.greeting.clone();
+        greeting["bridge_epoch"] = json!(sender.bridge_epoch());
+        if sender.has_events() {
+            self.services
+                .pushes
+                .subscribe(&self.services.sources, sender, runtime.as_ref());
+        }
+        self.services.clock.clients().record(
+            sender.session_id(),
+            DeclaredClient::from_hello_params(params),
+        );
+        sender.opening().mark_greeted();
+        Ok(greeting)
+    }
+
+    fn subscribe(
+        &self,
+        id: &Value,
+        sender: &SessionSender,
+        params: &Value,
+        lease: Option<AdmissionLease>,
+    ) -> Outcome {
+        let spec = match self.subscription(sender, params) {
+            Ok(spec) => spec,
+            Err(error) => return Outcome::Answered(Err(error)),
+        };
+        // Refuse before registering, so a refusal never leaves one behind.
+        let waits = spec.kinds.needs_worktree();
+        if waits && self.reconciles.waiting.lock().unwrap().len() >= MAX_RECONCILE_WAITERS {
+            return Outcome::Answered(Err(ApiError::busy(BUSY)));
+        }
+        let outcome = match self.services.bus.try_subscribe(sender, spec.clone()) {
+            Ok(outcome) => outcome,
+            Err(error) => return Outcome::Answered(Err(error)),
+        };
+        // A close that ran meanwhile already dropped this session's
+        // subscriptions; this one must not outlive it.
+        if !sender.events_are_live() {
+            self.services.bus.unsubscribe_one_scoped(sender, &spec.id);
+            return Outcome::Answered(Err(ApiError::unavailable(EVENTS_ENDED)));
+        }
+        let mut waiting = self.reconciles.waiting.lock().unwrap();
+        if !waits {
+            waiting.supersede(&key(sender, &spec.id));
+            drop(waiting);
+            self.services.watchers.wake();
+            return Outcome::Answered(subscribed(spec.id, outcome.watch));
+        }
+        let generation = waiting.wait_on(key(sender, &spec.id));
+        waiting.next.push(Waiter {
+            generation,
+            id: id.clone(),
+            sender: sender.clone(),
+            spec,
+            deadline: Instant::now() + self.reconcile_wait,
+            _lease: lease,
+        });
+        self.reconciles.rung.notify_one();
+        Outcome::Waiting
+    }
+
+    /// The params as `changes.subscribe` reads them on the ordinary path.
+    fn subscription(
+        &self,
+        sender: &SessionSender,
+        params: &Value,
+    ) -> Result<SubscriptionSpec, ApiError> {
+        if !sender.events_are_live() {
+            return Err(ApiError::unavailable(EVENTS_ENDED));
+        }
+        let named = crate::api::v1::parse_params::<SubscriptionSpec<KindNames>>(params)?;
+        let spec = crate::api::v1::changes::prepare_subscription(named)?;
+        self.check_source(&spec)?;
+        Ok(spec)
+    }
+
+    /// A `project_source` scope must name a registered source where the
+    /// client opened it. The committed facts answer that for every source
+    /// that existed when they were published; one they do not list is asked
+    /// of the app only if the app is free right now.
+    fn check_source(&self, spec: &SubscriptionSpec) -> Result<(), ApiError> {
+        let Scope::ProjectSource(source) = &spec.scope else {
+            return Ok(());
+        };
+        let git = spec.kinds.contains(Kind::Git);
+        let listed = self
+            .services
+            .facts
+            .get()
+            .is_some_and(|facts| facts.lists_project_source(source, git));
+        if listed {
+            return Ok(());
+        }
+        let state = self
+            .services
+            .state
+            .upgrade()
+            .ok_or_else(|| ApiError::unavailable(ENDED))?;
+        let app = state.try_lock().map_err(|_| ApiError::busy(BUSY))?;
+        app.check_source_subscription(&spec.scope, &spec.kinds)
+            .map_err(ApiError::classify)
+    }
+
+    fn unsubscribe(&self, sender: &SessionSender, params: &Value) -> Result<Value, ApiError> {
+        if !sender.events_are_live() {
+            return Err(ApiError::unavailable(EVENTS_ENDED));
+        }
+        let params = crate::api::v1::parse_params::<UnsubscribeParams>(params)?;
+        self.reconciles
+            .waiting
+            .lock()
+            .unwrap()
+            .supersede(&key(sender, &params.subscription_id));
+        self.services
+            .bus
+            .unsubscribe_one_scoped(sender, &params.subscription_id);
+        // Dropping a watcher nobody covers is not something to wait for.
+        self.services.watchers.wake();
+        to_value(Unsubscribed { ok: true })
+    }
+}
+
+fn subscribed(
+    subscription_id: String,
+    watch: crate::changes::WatchState,
+) -> Result<Value, ApiError> {
+    to_value(Subscribed {
+        subscription_id,
+        watch,
+    })
+}
+
+fn to_value(result: impl serde::Serialize) -> Result<Value, ApiError> {
+    serde_json::to_value(result).map_err(|error| ApiError::internal(error.to_string()))
+}
+
+/// Answer subscribers a pass at a time: everyone waiting when a pass starts
+/// is answered from that pass, and everyone who came during it from the
+/// next. Ends with the lane.
+fn reconcile_loop(lane: &Weak<Lane>) {
+    loop {
+        let Some(lane) = lane.upgrade() else {
+            return;
+        };
+        let reconciles = Arc::clone(&lane.reconciles);
+        let (watchers, bus) = (
+            Arc::clone(&lane.services.watchers),
+            Arc::clone(&lane.services.bus),
+        );
+        drop(lane);
+        {
+            let mut waiting = reconciles.waiting.lock().unwrap();
+            if waiting.next.is_empty() {
+                // Wake now and then to notice the lane has gone.
+                let (guard, _) = reconciles
+                    .rung
+                    .wait_timeout(waiting, Duration::from_secs(1))
+                    .unwrap();
+                waiting = guard;
+                if waiting.next.is_empty() {
+                    continue;
+                }
+            }
+            let next = std::mem::take(&mut waiting.next);
+            waiting.running.extend(next);
+        }
+        watchers.reconcile(&bus);
+        let answered = {
+            let mut waiting = reconciles.waiting.lock().unwrap();
+            let answered = std::mem::take(&mut waiting.running);
+            for waiter in &answered {
+                waiting.settle(waiter);
+            }
+            answered
+        };
+        for waiter in answered {
+            let watch = bus.watch_state(&waiter.spec);
+            let reply = crate::api::reply(waiter.id, subscribed(waiter.spec.id, watch));
+            waiter.sender.push_reply(reply);
+        }
+    }
+}
+
+impl AppState {
+    /// What the lane captures from the app, once, as the handler is built.
+    pub(in crate::app) fn session_control_services(
+        &self,
+        state: &Arc<Mutex<AppState>>,
+    ) -> ControlServices {
+        ControlServices {
+            admission: self.update_admission(),
+            greeting: self.session_greeting(crate::bridge_epoch::current()),
+            pushes: Arc::clone(&self.session_pushes),
+            sources: self.push_sources(),
+            bus: self.changes(),
+            watchers: self.watchers(),
+            facts: Arc::clone(&self.facts_handle),
+            state: Arc::downgrade(state),
+            clock: Arc::clone(&self.frame_clock),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

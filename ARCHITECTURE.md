@@ -458,6 +458,29 @@ A stream also ends, and returns its reservation, on any of these:
    arms (`ping` and the QA stream fixtures). Native read frames
    have already entered their snapshot, SQL or observation lane at intake.
 
+**Session control (#1549).** `session.hello`, `changes.subscribe` and
+`changes.unsubscribe` (without write metadata) never reach `dispatch_frame` from
+HTTP or WebRTC intake. `FrameHandler::session_control` hands them, right after the
+snapshot lane, to one FIFO thread in `bridge/src/app/session_control.rs`. That
+thread answers from services captured when the handler is built: the greeting
+snapshot, the update-admission gate, the change bus, the worktree watchers, the
+committed facts and the per-session push registry (`session_pushes.rs`, a leaf
+lock that replaced the three producer maps on `AppState`). A reconnecting client
+is therefore greeted and re-subscribed while the app mutex is held and the
+ordinary pool is full. Bounds and refusals, all retryable `busy`:
+- A full queue (256) is refused at intake.
+- A `project_source` scope missing from the committed facts takes the app mutex
+  only through `try_lock`.
+- A subscribe whose kinds need a worktree waits on a separate reconcile thread
+  that answers every waiter of a pass at once. Waiting is capped at 256 waiters
+  and 5 s. An expired waiter's registration is withdrawn unless a later request
+  for the same subscription replaced it.
+
+Within a session, the three verbs keep their order relative to each other, but not
+relative to ordinary verbs. `FrameHandler::call` and the CLOSE path keep using the
+original handlers. The ignored `reconnect_storm` test runs the 60 s multi-client
+hold.
+
 Application dispatch receives an explicit neutral `CallContext`; it does not
 recover caller identity from thread-local state. Base execution greeting reads
 register no producers. Explicit `session.hello` activates update/model/harness
@@ -1511,8 +1534,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   A later greeting without it marks a downgraded bridge: ordinary new-workspace
   assignment is refused until current support returns. Never-upgraded devices
   retain legacy assignment; capable devices enforce prerequisites themselves.
-- `session.hello` is answered by `session_hello` in
-  `bridge/src/app/runtime/terminals.rs`. The reply carries `api_version`,
+- `session.hello` is answered on the session-control lane
+  (`bridge/src/app/session_control.rs`), and by `session_hello` in
+  `bridge/src/app/runtime/terminals.rs` for in-process calls. The reply carries `api_version`,
   `capabilities`, `push_events`, `events` and the `changes` subscription settings.
   It also records what the client said it was (`bridge/src/api/clients.rs`).
   Wire 3.22.0 adds `compaction.harnessThresholds`, the provider-map patch on

@@ -78,8 +78,7 @@ fn changes_subscribe(
     if !session.events_are_live() {
         return Err(ApiError::unavailable("application event binding has ended"));
     }
-    let params = known_kinds(params)?;
-    check(&params)?;
+    let params = prepare_subscription(params)?;
     app.check_source_subscription(&params.scope, &params.kinds)
         .map_err(ApiError::classify)?;
     let subscription_id = params.id.clone();
@@ -109,6 +108,16 @@ fn changes_unsubscribe(
         .unsubscribe_one_scoped(session, &params.subscription_id);
     app.defer_watch(WatchAnswer::Unsubscribed);
     Ok(Unsubscribed { ok: true })
+}
+
+/// The spec as subscribe applies it: its kinds read and the rules the bus
+/// does not enforce checked. Shared with the session-control lane.
+pub(crate) fn prepare_subscription(
+    params: SubscriptionSpec<KindNames>,
+) -> Result<SubscriptionSpec, ApiError> {
+    let params = known_kinds(params)?;
+    check(&params)?;
+    Ok(params)
 }
 
 /// The spec with its kinds read, or `invalid_params` naming every kind this

@@ -55,6 +55,7 @@ pub struct FrameHandler {
     session_end: Arc<dyn Fn(&str) + Send + Sync>,
     snapshot: Option<Arc<dyn Fn(Frame) -> Value + Send + Sync>>,
     greeting: Option<Arc<GreetingRead>>,
+    session_control: Option<Arc<SessionControl>>,
     output_cleanup: Arc<dyn Fn() + Send + Sync>,
     pub(crate) sql: Option<SqlHandler>,
     pub(crate) observations: Option<ObservationHandler>,
@@ -70,6 +71,12 @@ pub struct FrameHandler {
 }
 
 type GreetingRead = dyn Fn(&str) -> Value + Send + Sync;
+
+/// Takes a session-control frame (`session.hello`, `changes.subscribe`,
+/// `changes.unsubscribe`) onto its own lane and answers it there, or hands
+/// the frame's arrival back when it is not one.
+type SessionControl =
+    dyn Fn(&SessionSender, &Frame, WaitTimer) -> Result<(), WaitTimer> + Send + Sync;
 
 type Dispatch = dyn Fn(SessionSender, Frame, FrameTimer, &mut AfterReply) -> Value + Send + Sync;
 
@@ -182,6 +189,7 @@ impl FrameHandler {
             sql_thread_starts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             snapshot: None,
             greeting: None,
+            session_control: None,
             output_cleanup: Arc::new(|| {}),
             #[cfg(test)]
             sql_observer: None,
@@ -277,6 +285,32 @@ impl FrameHandler {
     }
 
     /// Immutable reads execute synchronously at intake, before any capacity gate.
+    pub(crate) fn with_session_control(
+        mut self,
+        offer: impl Fn(&SessionSender, &Frame, WaitTimer) -> Result<(), WaitTimer>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        self.session_control = Some(Arc::new(offer));
+        self
+    }
+
+    /// Answer `frame` on the session-control lane if it is one of its verbs
+    /// — before the ordinary queue and the app mutex, either of which a
+    /// reconnecting client may find full (#1549).
+    pub(crate) fn session_control(
+        &self,
+        sender: &SessionSender,
+        frame: &Frame,
+        arrived: WaitTimer,
+    ) -> Result<(), WaitTimer> {
+        match &self.session_control {
+            Some(offer) => offer(sender, frame, arrived),
+            None => Err(arrived),
+        }
+    }
+
     pub(crate) fn with_snapshot_reads(
         mut self,
         dispatch: impl Fn(Frame) -> Value + Send + Sync + 'static,

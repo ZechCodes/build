@@ -1,0 +1,190 @@
+//! The pushes `session.hello` starts for a greeted session:
+//! `bridge.update_status`, `models.changed` and `harnesses.changed`. Each
+//! follows a service of its own, so registering them needs nothing of
+//! `AppState`. The registry is a leaf lock, shared by the app (session close
+//! and output cleanup) and the session-control lane (#1549), which greets a
+//! reconnecting client while the app mutex is held by someone else.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
+
+use crate::changes::{harnesses_changed_payload, models_changed_payload};
+use crate::execution::CallContext as SessionSender;
+use crate::harness::installed::Readings;
+use crate::harness::inventory::Inventory;
+use crate::update::UpdateService;
+
+/// The services a greeted session's pushes follow, fixed once the app is
+/// shared.
+#[derive(Clone)]
+pub(in crate::app) struct PushSources {
+    pub(in crate::app) updates: Option<Arc<UpdateService>>,
+    pub(in crate::app) readings: Arc<Readings>,
+    pub(in crate::app) inventory: Arc<Inventory>,
+}
+
+/// One push per greeted session: the context it pushes through and the task
+/// following its service.
+type Producers = Mutex<HashMap<String, (SessionSender, JoinHandle<()>)>>;
+
+#[derive(Default)]
+pub(in crate::app) struct SessionPushes {
+    pub(in crate::app) update: Producers,
+    pub(in crate::app) models: Producers,
+    pub(in crate::app) harnesses: Producers,
+}
+
+impl SessionPushes {
+    /// Start (or restart) every push for `sender`. A greeting answered off
+    /// any runtime has no one to watch for it; a real session is always
+    /// greeted from one, which the caller names.
+    pub(in crate::app) fn subscribe(
+        &self,
+        sources: &PushSources,
+        sender: &SessionSender,
+        runtime: Option<&Handle>,
+    ) {
+        let Some(runtime) = runtime else {
+            return;
+        };
+        if !sender.events_are_live() {
+            return;
+        }
+        if let Some(updates) = &sources.updates {
+            self.subscribe_update_status(updates, sender, runtime);
+        }
+        self.subscribe_models_changed(&sources.readings, sender, runtime);
+        self.subscribe_harnesses_changed(&sources.inventory, sender, runtime);
+    }
+
+    /// Stop every push for `session_id`.
+    pub(in crate::app) fn unsubscribe(&self, session_id: &str) {
+        for producers in self.all() {
+            if let Some((_, task)) = producers.lock().unwrap().remove(session_id) {
+                task.abort();
+            }
+        }
+    }
+
+    /// Stop the pushes whose event binding has ended.
+    pub(in crate::app) fn prune_closed(&self) {
+        for producers in self.all() {
+            producers.lock().unwrap().retain(|_, (context, task)| {
+                if context.events_are_live() {
+                    true
+                } else {
+                    task.abort();
+                    false
+                }
+            });
+        }
+    }
+
+    fn all(&self) -> [&Producers; 3] {
+        [&self.update, &self.models, &self.harnesses]
+    }
+
+    fn subscribe_update_status(
+        &self,
+        service: &Arc<UpdateService>,
+        sender: &SessionSender,
+        runtime: &Handle,
+    ) {
+        let mut updates = service.subscribe();
+        Self::replace(&self.update, sender, |sender| {
+            runtime.spawn(async move {
+                let first = updates.borrow_and_update().clone();
+                if !super::updates::push_status(&sender, &first) {
+                    return;
+                }
+                while updates.changed().await.is_ok() {
+                    let next = updates.borrow_and_update().clone();
+                    if !super::updates::push_status(&sender, &next) {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
+    /// What the client already holds is the catalog it asked for, so the
+    /// answer standing now is not news.
+    fn subscribe_models_changed(
+        &self,
+        readings: &Readings,
+        sender: &SessionSender,
+        runtime: &Handle,
+    ) {
+        let mut changes = readings.changes();
+        changes.mark_unchanged();
+        Self::replace(&self.models, sender, |sender| {
+            runtime.spawn(async move {
+                while changes.changed().await.is_ok() {
+                    if !sender.push(models_changed_payload()) {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
+    /// The snapshot standing now is the one the client will ask for.
+    fn subscribe_harnesses_changed(
+        &self,
+        inventory: &Inventory,
+        sender: &SessionSender,
+        runtime: &Handle,
+    ) {
+        let mut changes = inventory.changes();
+        changes.mark_unchanged();
+        Self::replace(&self.harnesses, sender, |sender| {
+            runtime.spawn(async move {
+                while changes.changed().await.is_ok() {
+                    let revision = *changes.borrow_and_update();
+                    if !sender.push(harnesses_changed_payload(revision)) {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
+    /// Idempotent: a client may greet again after a reconnect, and its newer
+    /// binding retires the older push.
+    fn replace(
+        producers: &Producers,
+        sender: &SessionSender,
+        spawn: impl FnOnce(SessionSender) -> JoinHandle<()>,
+    ) {
+        let context = sender.event_context();
+        let task = spawn(context.clone());
+        let previous = producers
+            .lock()
+            .unwrap()
+            .insert(sender.session_id().to_string(), (context, task));
+        if let Some((_, previous)) = previous {
+            previous.abort();
+        }
+    }
+}
+
+impl super::AppState {
+    /// The services a greeted session's pushes follow.
+    pub(in crate::app) fn push_sources(&self) -> PushSources {
+        PushSources {
+            updates: self.updates.clone(),
+            readings: Arc::clone(&self.cli_readings),
+            inventory: Arc::clone(&self.harness_inventory),
+        }
+    }
+
+    /// Start `sender`'s pushes on the runtime this is called from.
+    pub(in crate::app) fn subscribe_session_pushes(&self, sender: &SessionSender) {
+        let runtime = Handle::try_current().ok();
+        self.session_pushes
+            .subscribe(&self.push_sources(), sender, runtime.as_ref());
+    }
+}

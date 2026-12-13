@@ -96,6 +96,13 @@ impl WorktreeWatchers {
         self.wake.notify_one();
     }
 
+    /// Run `hold` inside every reconcile pass, between reading its inputs
+    /// and applying them.
+    #[cfg(test)]
+    pub(in crate::app) fn hold_passes(&self, hold: Arc<dyn Fn() + Send + Sync>) {
+        *self.after_snapshot.lock().unwrap() = Some(hold);
+    }
+
     /// Whether a watcher is on this entity's worktree right now.
     #[cfg(test)]
     pub(in crate::app) fn is_watching(&self, entity_id: &str) -> bool {

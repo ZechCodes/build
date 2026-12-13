@@ -1465,6 +1465,31 @@ fn check_untyped_push(event: &Value, keys: &[&str]) {
     }
 }
 
+/// Metadata only: which hooks in which project changed, never a credential,
+/// endpoint or call body.
+fn check_webhook_metadata_event(event: &Value) {
+    let mut keys: Vec<&str> = event
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["hook_ids", "project_id", "revision", "truncated", "type"],
+        "webhooks.changed carries ids and a revision only"
+    );
+    assert!(event["project_id"].is_string() || event["project_id"].is_null());
+    assert!(event["hook_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(Value::is_string));
+    assert!(event["revision"].is_u64());
+    assert!(event["truncated"].is_boolean());
+}
+
 fn check_secret_metadata_event(event: &Value) {
     let mut fields = match event["scope"].as_str().expect("secret grant scope") {
         "device" => {
@@ -1564,6 +1589,7 @@ fn every_event_example_is_what_the_bridge_serialises() {
                 );
             }
             changes::SECRETS_CHANGED_EVENT => check_secret_metadata_event(event),
+            changes::WEBHOOKS_CHANGED_EVENT => check_webhook_metadata_event(event),
             changes::COMPACTION_CHANGED_EVENT => {
                 let scope = event["scope"].as_str().expect("scope");
                 assert!(["device", "project", "workspace", "conversation"].contains(&scope));

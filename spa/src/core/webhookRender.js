@@ -3,7 +3,7 @@
 // here ever sees a credential; rotation lives in webhookRotateDialog.js.
 import { esc } from "./text.js";
 import "../styles/webhookSettings.css";
-import { ageText, callStateLabel, failureLabel, hookStateLabel, utcText } from "./webhookModel.js";
+import { ageText, awaitsFirstCredential, callStateLabel, failureLabel, hookStateLabel, utcText } from "./webhookModel.js";
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
@@ -25,7 +25,11 @@ function outcomeText(call) {
   return `${time}${callStateLabel(call.state)}${failure}`;
 }
 
-function credentialText({ key_version: version, rotated_at_ms: rotated, previous_valid_until_ms: previous }) {
+export const FIRST_CREDENTIAL_NOTE = "Build shows a credential once and does not save it; if you lose it, getting a new one replaces it.";
+
+function credentialText(hook) {
+  if (awaitsFirstCredential(hook)) return `No credential yet. ${FIRST_CREDENTIAL_NOTE}`;
+  const { key_version: version, rotated_at_ms: rotated, previous_valid_until_ms: previous } = hook.credential;
   const when = rotated === null ? "" : `, rotated ${utcText(rotated)}`;
   const overlap = previous === null ? "" : `; the old one works until ${utcText(previous)}`;
   return `Credential version ${version}${when}${overlap}`;
@@ -40,22 +44,34 @@ function callsHtml(hookId, page) {
     ${rows ? `<ul class="webhook-call-list">${rows}</ul>` : '<p class="dim">No calls yet.</p>'}${more}</div>`;
 }
 
-// A hook whose device pairing was replaced is inactive for good: it keeps its
-// history and can be deleted, but it has no credential worth rotating. An
-// unknown state is never treated as active, so it offers no rotation either.
+// A hook whose device pairing was replaced belongs to an earlier pairing: it
+// is read-only history, so it offers its calls and nothing else. An unknown
+// state is never treated as active, so it offers no rotation either.
 const ROTATABLE = new Set(["active", "target_missing", "revoked"]);
+const READ_ONLY = new Set(["pairing_replaced"]);
+
+const actionButton = (action, id, label, { disabled = false, danger = false } = {}) =>
+  `<button class="btn mini${danger ? " danger" : ""}" type="button" data-webhook-action="${action}" data-hook-id="${id}"${disabled ? " disabled" : ""}>${label}</button>`;
+
+function credentialActionHtml(hook, id) {
+  if (awaitsFirstCredential(hook)) return actionButton("get-credential", id, "Get credential");
+  if (!ROTATABLE.has(hook.state)) return "";
+  return actionButton("rotate", id, "Rotate credential…", { disabled: hook.state === "revoked" });
+}
 
 function actionsHtml(hook, open) {
   const id = esc(hook.hook_id);
-  const closed = hook.state === "revoked" ? " disabled" : "";
-  const rotate = ROTATABLE.has(hook.state)
-    ? `<button class="btn mini" type="button" data-webhook-action="rotate" data-hook-id="${id}"${closed}>Rotate credential…</button>` : "";
+  const calls = `<button class="btn mini" type="button" data-webhook-action="calls" data-hook-id="${id}" aria-expanded="${open}">Recent calls</button>`;
+  if (READ_ONLY.has(hook.state)) return `<div class="webhook-actions">${calls}</div>`;
   return `<div class="webhook-actions">
-    <button class="btn mini" type="button" data-webhook-action="calls" data-hook-id="${id}" aria-expanded="${open}">Recent calls</button>
-    ${rotate}
-    <button class="btn mini danger" type="button" data-webhook-action="delete" data-hook-id="${id}"${closed}>Delete…</button>
+    ${calls}
+    ${credentialActionHtml(hook, id)}
+    ${actionButton("delete", id, "Delete…", { danger: true, disabled: hook.state === "revoked" })}
   </div>`;
 }
+
+/** Whether settings may change `hook` (delete, rotate, get a credential). */
+export const isEditable = hook => !READ_ONLY.has(hook.state) && hook.state !== "revoked";
 
 function hookHtml(hook, view) {
   const open = view.open.has(hook.hook_id);
@@ -64,7 +80,7 @@ function hookHtml(hook, view) {
     `Target: ${targetText(hook)}`,
     pendingText(hook.pending, view.serverNowMs),
     hook.last_call ? `Last call ${outcomeText(hook.last_call)}` : "No calls yet",
-    credentialText(hook.credential),
+    credentialText(hook),
   ].filter(Boolean);
   return `<li class="webhook-row" data-webhook-row="${esc(hook.hook_id)}" data-patch-key="${esc(hook.hook_id)}">
     <div class="webhook-summary">

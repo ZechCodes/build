@@ -10,6 +10,7 @@ globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 const writesGreeting = epochGreeting.result;
 const model = await import("../src/core/webhookModel.js");
+const render = await import("../src/core/webhookRender.js");
 const cache = await import("../src/core/webhookCache.js");
 const events = await import("../src/core/webhookEvents.js");
 const { readCached } = await import("../src/core/localCache.js");
@@ -113,6 +114,124 @@ describe("webhook model", () => {
 
   it("caps the overlap option at the contract's 15 minutes", () => {
     expect(model.ROTATE_OVERLAP_MINUTES).toBe(15);
+  });
+});
+
+describe("hand-off refusals and the codes calls carry", () => {
+  const HANDOFF = {
+    target_closed: "The target agent or conversation was closed, so Build didn't hand the call to it",
+    delivery_failed: "Build couldn't confirm delivery to the agent after 10 attempts",
+  };
+
+  it("explains target_closed and delivery_failed plainly and distinctly", () => {
+    for (const [code, label] of Object.entries(HANDOFF)) {
+      expect(contract.states["call.failure_code"][code]).toBeTruthy();
+      expect(model.failureLabel(code)).toBe(label);
+    }
+    expect(model.failureLabel("target_closed")).not.toBe(model.failureLabel("delivery_failed"));
+  });
+
+  it("never says a hand-off refusal was the script's fault or that the agent did not see the call", () => {
+    for (const code of Object.keys(HANDOFF)) {
+      const label = model.failureLabel(code);
+      expect(label).not.toMatch(/script|did not see|didn't see|never (saw|reach)|not (seen|received)/i);
+    }
+  });
+
+  it("labels every code an expired, cancelled or script_failed call carries", () => {
+    const carried = ["retention_elapsed", "hook_revoked", "pairing_replaced",
+      "script_exit_nonzero", "script_timeout", "script_output_invalid", "script_setup_failed", "script_interrupted"];
+    for (const code of carried) expect(model.failureLabel(code)).not.toMatch(/not recognised/i);
+  });
+
+  it("keeps state and failure_code exactly as the bridge sent them", () => {
+    const refused = example("webhooks.calls", "handoff_refused").result;
+    const page = model.callsPageOf(refused, "hook-synthetic-1");
+    expect(page.calls.map(call => [call.state, call.failure_code])).toEqual(refused.calls.map(call => [call.state, call.failure_code]));
+  });
+});
+
+describe("credential.issued", () => {
+  const listed = method("webhooks.list").result;
+  const unissued = example("webhooks.list", "credential_not_issued").result.hooks[0];
+  const withoutIssued = raw => {
+    const { issued: _issued, ...credential } = raw.credential;
+    return { ...raw, credential };
+  };
+  const panel = hooks => {
+    document.body.innerHTML = render.webhookPanelHtml({
+      inventory: { hooks: hooks.map(model.hookOf), nextCursor: null, serverNowMs: listed.server_now_ms },
+      calls: new Map(), open: new Set(), notice: "", error: "",
+    }, { projectId: "project-synthetic", framed: false });
+    return document.body;
+  };
+  const buttons = root => [...root.querySelectorAll("button")].map(button => button.textContent.trim());
+
+  it("keeps issued only when it is a boolean", () => {
+    expect(model.hookOf(unissued).credential.issued).toBe(false);
+    expect(model.hookOf(listed.hooks[0]).credential.issued).toBe(true);
+    expect(model.hookOf(withoutIssued(listed.hooks[0])).credential.issued).toBeNull();
+    expect(model.hookOf({ ...unissued, credential: { ...unissued.credential, issued: "no" } }).credential.issued).toBeNull();
+  });
+
+  it("offers Get credential on an active hook whose credential was never issued", () => {
+    const root = panel([unissued]);
+    expect(buttons(root)).toEqual(["Recent calls", "Get credential", "Delete…"]);
+    const text = root.querySelector("[data-webhook-row]").textContent;
+    expect(text).toContain("Build shows a credential once");
+    expect(text).toContain("getting a new one replaces it");
+    expect(text).not.toMatch(/recover|show it again/i);
+  });
+
+  it("keeps Rotate credential when issued is true", () => {
+    expect(buttons(panel([listed.hooks[0]]))).toEqual(["Recent calls", "Rotate credential…", "Delete…"]);
+  });
+
+  it("keeps Rotate credential on an older cached row without issued", () => {
+    expect(buttons(panel([withoutIssued(listed.hooks[0])]))).toEqual(["Recent calls", "Rotate credential…", "Delete…"]);
+  });
+
+  it("offers Rotate, not Get credential, on an inactive hook that was never issued", () => {
+    expect(buttons(panel([{ ...unissued, state: "target_missing" }]))).toEqual(["Recent calls", "Rotate credential…", "Delete…"]);
+  });
+
+  it("offers only call history on a hook from a replaced pairing", () => {
+    const stale = example("webhooks.list", "pairing_replaced").result.hooks[0];
+    expect(buttons(panel([stale]))).toEqual(["Recent calls"]);
+    expect(buttons(panel([{ ...stale, credential: { ...stale.credential, issued: false } }]))).toEqual(["Recent calls"]);
+  });
+});
+
+describe("superseded rotations", () => {
+  const superseded = example("webhooks.rotate", "superseded").result;
+  const newer = { key_version: superseded.key_version, rotated_at_ms: superseded.rotated_at_ms,
+    previous_valid_until_ms: superseded.previous_valid_until_ms, issued: true };
+
+  it("reads a superseded reply as the newer credential's metadata and no value", () => {
+    expect(superseded.credential_state).toBe("superseded");
+    expect(superseded.credential).toBeNull();
+    expect(model.rotationOutcomeOf(superseded)).toEqual({ kind: "superseded", credential: newer });
+  });
+
+  it("never reveals a stray value on a superseded reply", () => {
+    const outcome = model.rotationOutcomeOf({ ...superseded, credential: CREDENTIAL });
+    expect(outcome).toEqual({ kind: "superseded", credential: newer });
+    expect(JSON.stringify(outcome)).not.toContain(CREDENTIAL);
+  });
+
+  it("reads a shown and an already-shown reply as before", () => {
+    expect(model.rotationOutcomeOf(method("webhooks.rotate").result)).toEqual({ kind: "shown", secret: CREDENTIAL });
+    expect(model.rotationOutcomeOf(example("webhooks.rotate", "immediate_retry").result)).toEqual({ kind: "lost" });
+    expect(model.rotationOutcomeOf({ ...method("webhooks.rotate").result, credential_state: "mystery" })).toEqual({ kind: "lost" });
+  });
+
+  it("writes the newer credential onto the cached row, never an older one", async () => {
+    const first = model.inventoryPageOf(method("webhooks.list").result, "project-synthetic");
+    await cache.writeInventoryPage("dev-1", "project-synthetic", first, { cursor: null });
+    await cache.writeHookCredential("dev-1", "project-synthetic", "hook-synthetic-1", newer);
+    await cache.writeHookCredential("dev-1", "project-synthetic", "hook-synthetic-1", { ...newer, key_version: 1 });
+    const held = await cache.readInventory("dev-1", "project-synthetic");
+    expect(held.hooks[0].credential).toEqual(newer);
   });
 });
 

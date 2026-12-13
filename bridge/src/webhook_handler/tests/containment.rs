@@ -172,6 +172,8 @@ fn an_unsupported_runner_refuses_before_launching_anything() {
 
     let unsupported =
         ScriptStore::open_unsupported_for_tests(&fixture.root().join("handlers")).unwrap();
+    assert!(!unsupported.supported());
+    assert!(fixture.store.supported());
     assert!(matches!(
         unsupported.pin(&script),
         Err(PinError::RunnerUnsupported)

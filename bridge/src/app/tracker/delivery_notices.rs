@@ -205,13 +205,19 @@ impl AppState {
         if !crate::store::holder_stopped_on_a_blocker(task) || !self.has_no_live_assignment(task)? {
             return Ok(None);
         }
-        Ok(match &task.assignee {
+        Ok(self.holding_agent(project, task))
+    }
+
+    /// The agent the assignee names: the agent itself, or the project agent
+    /// role's pinned agent.
+    fn holding_agent(&self, project: &str, task: &Task) -> Option<String> {
+        match &task.assignee {
             Some(Assignee::Agent { agent_id }) => Some(agent_id.clone()),
             Some(Assignee::ProjectAgent) => self
                 .project_conversation_run(project)
                 .and_then(|entity| self.project_pin(&entity).map(str::to_string)),
             _ => None,
-        })
+        }
     }
 
     /// The stopped holder `release` still wakes: the task is open, Ready and
@@ -259,12 +265,7 @@ impl AppState {
         let holder = intent
             .as_ref()
             .and_then(|intent| self.pending_delivery_holder(project, task, intent))
-            .or_else(|| {
-                task.assignee
-                    .as_ref()
-                    .and_then(Assignee::agent_id)
-                    .map(str::to_string)
-            });
+            .or_else(|| self.holding_agent(project, task));
         let mut recipients = task
             .trackers
             .iter()

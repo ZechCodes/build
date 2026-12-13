@@ -221,3 +221,75 @@ fn custody_parked_page_and_recheck_do_not_scan_unrelated_backlog_or_unheld_waits
         "parked page steps {small_page} -> {big_page}; recheck steps {small_recheck} -> {big_recheck}"
     );
 }
+
+#[test]
+fn review1573_parked_page_skips_edges_in_other_projects() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let mut conn = store.writer_for_test();
+    let page = |conn: &Connection| {
+        let ids = page_ids(conn, "other", CustodyPass::Parked, "").unwrap();
+        assert!(ids.is_empty());
+    };
+    conn.flush_prepared_statement_cache();
+    let small = traced_steps(&mut conn, page);
+    insert_backlog(&conn, "task", 1, 10_001, "{}");
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+         SELECT id,'task-000001',0,number FROM tracker_tasks WHERE number > 1",
+        [],
+    )
+    .unwrap();
+    conn.flush_prepared_statement_cache();
+    let large = traced_steps(&mut conn, page);
+    assert!(
+        large < small + 2_000,
+        "empty project's parked page steps {small} -> {large}"
+    );
+}
+
+#[test]
+fn review1573_review_receipt_skips_the_parents_reverse_edges() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let parent = Task::drafted("project", "Work", Actor::User, "2026-12-13T14:00:00Z");
+    let parent = store
+        .create_tracker_task_waiting_on(parent, &[], &[])
+        .unwrap();
+    let mut child = Task::drafted("project", "Review", Actor::User, "2026-12-13T14:00:00Z");
+    child.status = "in_review".into();
+    child.links.parent_task_id = Some(parent.id.clone());
+    let child = store
+        .create_tracker_task_waiting_on(child, &[], &[])
+        .unwrap();
+    let mut conn = store.writer_for_test();
+    conn.execute(
+        "INSERT INTO reviews(task_id,workspace_id,version,record) VALUES(?1,'workspace',1,?2)",
+        rusqlite::params![child.id, r#"{"mode":"pull_request","state":"open","pull_request":{"status":"approved","latest_published_snapshot_id":"snapshot-1"}}"#],
+    ).unwrap();
+    let observed = facts(&conn, "project", &child.id, None).unwrap().unwrap();
+    assert_eq!(observed.parent.as_ref().unwrap().id, parent.id);
+    let delivery = CustodyDelivery {
+        facts: &observed,
+        receipt: CustodyReceipt {
+            episode: "test".into(),
+            sent_ms: 1,
+            count: 1,
+        },
+    };
+    conn.flush_prepared_statement_cache();
+    let small = receipt_read_steps(&mut conn, &delivery);
+    insert_backlog(&conn, "waiter", 10, 10_009, "{}");
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+         SELECT id,?1,0,number FROM tracker_tasks WHERE id LIKE 'waiter-%'",
+        [&parent.id],
+    )
+    .unwrap();
+    conn.flush_prepared_statement_cache();
+    let large = receipt_read_steps(&mut conn, &delivery);
+    assert!(
+        large < small + 1_000,
+        "review receipt steps {small} -> {large}"
+    );
+}

@@ -357,6 +357,8 @@ class ChatController {
   #hadDurableOperations = false;
   #postTail = Promise.resolve();
   #localPostIds = new Set();
+  // A retry keeps its claim even when delivery replaces the operation record.
+  #retryingRecoveries = new Set();
 
   constructor(repository, identity) {
     this.#repository = repository;
@@ -1043,7 +1045,7 @@ class ChatController {
   recoveries() {
     const durable = this.#durableRecoveries();
     const durableIds = new Set(this.#repository.writeOperationsFor(this.#identity).map((operation) => operation.operationId));
-    return [...durable, ...[...this.#operations.values()]
+    const local = [...this.#operations.values()]
       .filter((operation) => !durableIds.has(operation.submission.operationId))
       .filter((operation) => !operation.inlineRecovery)
       .filter((operation) => ["uncertain", "rejected", "execution_error"].includes(operation.status))
@@ -1056,13 +1058,26 @@ class ChatController {
         attachmentCount: operation.submission.message?.attachments?.length || 0,
         retryPost: Boolean(operation.retry),
         canRetry: canRetryLocalPost(operation),
-      }))];
+      }));
+    return [...durable, ...local].map((recovery) => ({
+      ...recovery,
+      retrying: this.#retryingRecoveries.has(recovery.operationId),
+    }));
   }
 
-  async retryOperation(operationId, { retryCreation } = {}) {
-    const durable = this.#durableRecoveries().find((row) => row.operationId === operationId);
-    if (durable) return this.#retryDurable(durable);
-    return this.#retryLegacyOperation(operationId, retryCreation);
+  async retryOperation(operationId, { retryCreation, beforeRetry } = {}) {
+    if (this.#retryingRecoveries.has(operationId)) return;
+    this.#retryingRecoveries.add(operationId);
+    try {
+      this.announce();
+      if (beforeRetry) await beforeRetry();
+      const durable = this.#durableRecoveries().find((row) => row.operationId === operationId);
+      if (durable) return await this.#retryDurable(durable);
+      return await this.#retryLegacyOperation(operationId, retryCreation);
+    } finally {
+      this.#retryingRecoveries.delete(operationId);
+      this.announce();
+    }
   }
 
   async #retryLegacyOperation(operationId, retryCreation) {

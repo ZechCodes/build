@@ -306,6 +306,7 @@ const legacyRecoveryAction = (recovery) => {
 };
 
 const recoveryAction = (recovery) => {
+  if (recovery.retrying) return '<button type="button" data-recovery-action="retry" disabled>Retrying…</button>';
   if (!recovery.canRetry) return "";
   const label = recovery.retryPost ? "Retry" : recovery.durable && recovery.status === "uncertain" ? "Check again" : legacyRecoveryAction(recovery);
   return `<button type="button" data-recovery-action="retry">${label}</button>`;
@@ -320,7 +321,7 @@ const chatRecoveryHtml = (controller) => controller.recoveries().map((recovery) 
       ${recovery.error ? `<span>${esc(recovery.error)}</span>` : ""}
     </span>
     ${recoveryAction(recovery)}
-    ${recovery.canDismiss ? '<button type="button" data-recovery-action="dismiss">Dismiss</button>' : ""}
+    ${recovery.canDismiss && !recovery.retrying ? '<button type="button" data-recovery-action="dismiss">Dismiss</button>' : ""}
   </div>`,
 ).join("");
 
@@ -3484,15 +3485,16 @@ function mountRailOnContext(host, context, swap) {
     recoveryHost.querySelectorAll(".chat-recovery-entry button").forEach((button) => {
       button.onclick = async () => {
         const operationId = button.closest("[data-operation]").dataset.operation;
-        button.disabled = true;
+        const recovery = controller.recoveries().find((row) => row.operationId === operationId);
+        if (!recovery || recovery.retrying) return;
         try {
           if (button.dataset.recoveryAction === "dismiss") {
+            button.disabled = true;
             await controller.dismissOperation(operationId);
             return;
           }
-          const recovery = controller.recoveries().find((row) => row.operationId === operationId);
-          if (recoveryNeedsRefresh(recovery)) await refresh();
           await controller.retryOperation(operationId, {
+            beforeRetry: recoveryNeedsRefresh(recovery) ? refresh : undefined,
             retryCreation: (submission) => postProvisional(controller, submission, { retry: true }),
           });
           await refresh();
@@ -4316,7 +4318,7 @@ function mountRailOnContext(host, context, swap) {
       }
     };
 
-    runOptimistic({
+    const settling = runOptimistic({
       scope: pendingAgentsScope(),
       records: wakesAgent && agent ? [startingRecord(agent.id)] : [],
       call,
@@ -4327,9 +4329,12 @@ function mountRailOnContext(host, context, swap) {
         if (address) void withdrawProvisionalMessage(address, submission.operationId);
         restoreSubmissionDraft(controller, preparedSubmission, error);
       },
-    }).then(refreshAfterSend);
+    });
     paintChat();
-    return undefined;
+    return settling.then((sent) => {
+      void refreshAfterSend();
+      return sent;
+    });
   };
 
   const postProvisional = (controller, submission, { retry = false } = {}) => {
@@ -4345,7 +4350,7 @@ function mountRailOnContext(host, context, swap) {
     return creating.promise.then((error) => {
       if (!chatRepository.active) return;
       if (!controller.isBound()) throw error || new Error("Agent creation did not finish");
-      deliver();
+      return deliver();
     }).catch((error) => {
       if (!chatRepository.active) return;
       restoreSubmissionDraft(controller, submission, error);
@@ -4373,7 +4378,10 @@ function mountRailOnContext(host, context, swap) {
       void postProvisional(controller, submission);
       return undefined;
     }
-    return deliverSubmission(controller, controller.captureSubmission(message));
+    void deliverSubmission(controller, controller.captureSubmission(message)).catch((error) => {
+      if (standing()) notifyError("Message failed", error.message);
+    });
+    return undefined;
   };
 
   /** A press on the actions the agent suggested. It goes out as the message it

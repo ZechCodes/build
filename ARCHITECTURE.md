@@ -267,8 +267,12 @@ The durable notice outbox tells the coordinator about unassigned releases and
 holders about reblocking. Assignment and coordinator briefs list every retained
 prerequisite closed without Done and direct assessment and user escalation.
 `completion_authority.rs` binds Complete to the assignment operation actually
-consumed through Sent/Seen; a queued replacement cannot authorize an older
-turn's report. The RPC and push layer remains separate from this service.
+consumed through Sent/Seen. A queued replacement cannot authorize an older
+turn's report. Before automatically handing a task to In review,
+`app/tracker/activity.rs` checks the persisted required sub-task counts used
+by the board. An unfinished required child leaves the parent in its current
+column. Explicit task moves continue through their own write path. The RPC
+and push layer remains separate from this service.
 Background provisioning owns the ordinary filesystem-job count until settlement,
 so lock, rename and reclaim refuse while it waits for source synchronization.
 Reserved deferred workspaces prepare their unfinished saved sources through the

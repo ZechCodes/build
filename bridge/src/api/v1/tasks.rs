@@ -866,8 +866,7 @@ pub struct TasksWaitingOnAddParams {
     pub waiting_on: Vec<crate::store::WaitingOnEdge>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct TasksWaitingOnParams {
     #[serde(deserialize_with = "crate::renamed_ids::current")]
     pub task_id: String,

@@ -376,3 +376,26 @@ enum ReleaseAudience {
     Coordinator,
     Holder,
 }
+
+#[cfg(test)]
+impl AppState {
+    /// Saves every ready notice's messages without posting them, as if the
+    /// bridge stopped between the checkpoint and the first delivery attempt.
+    pub(in crate::app) fn checkpoint_delivery_notices_for_test(&mut self) {
+        let notices = self
+            .tracker_store()
+            .unwrap()
+            .delivery_notices_ready_excluding_projects(100, &[])
+            .unwrap();
+        for notice in notices.into_iter().filter(|notice| notice.admitted.is_none()) {
+            let (project, task) = self.tracker_task(&notice.task_id).unwrap();
+            let frozen = self
+                .freeze_task_delivery_notice(&project, &task, &notice)
+                .unwrap();
+            self.tracker_store()
+                .unwrap()
+                .checkpoint_delivery_notice(&notice.id, frozen)
+                .unwrap();
+        }
+    }
+}

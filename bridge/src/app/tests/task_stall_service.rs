@@ -63,6 +63,10 @@ fn stall_service_delivers_to_a_coordinator_holding_the_task_until_they_act() {
     assert_eq!(stall["actor"], json!({"kind":"build"}));
     assert_eq!(seen_reports(&state, &owner, &coordinator).len(), 1);
     let first = &seen_reports(&state, &owner, &coordinator)[0];
+    assert_eq!(
+        first.lines().next(),
+        Some("1 stalled task — #2 Coordinator action")
+    );
     assert!(first.contains("#2 \"Coordinator action\""), "{first}");
     assert!(!first.contains("#1 \"Epic\""), "{first}");
 
@@ -188,8 +192,9 @@ fn seen_reports(state: &Arc<Mutex<AppState>>, owner: &str, coordinator: &str) ->
                 if message.from_build
                     && message
                         .body
-                        .starts_with(crate::templates::STALLED_TASKS_MESSAGE_PREFIX) =>
+                        .ends_with(crate::templates::STALLED_TASKS_MESSAGE_FOOTER) =>
             {
+                assert!(crate::app::runtime::stall_activity::is_stall_maintenance_message(message));
                 assert_eq!(
                     message.delivery_status,
                     Some(crate::thread::MessageDeliveryStatus::Sent),

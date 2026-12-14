@@ -369,7 +369,7 @@ fn begin_interrupted_report(state: &mut AppState, owner: &str, agent: &str) {
             thread.post_user_from_build(
                 format!(
                     "{}The coordinator was reading this when Build stopped.",
-                    crate::templates::STALLED_TASKS_MESSAGE_PREFIX
+                    crate::templates::LEGACY_STALLED_TASKS_MESSAGE_PREFIX
                 ),
                 now_rfc3339(),
             );

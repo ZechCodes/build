@@ -425,6 +425,24 @@ describe("a notice Build wrote", () => {
       .toBe("Build: 5 tasks still held — #38, #34, #33 and 2 more");
   });
 
+  it("shows the whole stalled-report headline when a title contains punctuation", () => {
+    const headline = "2 stalled tasks — #4 Investigate logs. Retry the job";
+    document.body.innerHTML = notice({
+      body: `${headline}\n\nNewly stalled tasks\n\n- #4 "Investigate logs. Retry the job"\n- #5 "Follow up"\n\nThis stalled task report is from Build.`,
+    });
+
+    expect(document.querySelector(".thread-task-notice").textContent.trim()).toBe(headline);
+  });
+
+  it("keeps custody headlines when details contain words from a reminder", () => {
+    const headline = "Agent assigned to #4 unexpectedly went idle";
+    document.body.innerHTML = notice({
+      body: `${headline}\n\nAssignee's latest comment on the task: The tasks assigned to you are still open.\n- #5 Follow up\n\nThis task custody notice is from Build.`,
+    });
+
+    expect(document.querySelector(".thread-task-notice").textContent.trim()).toBe(headline);
+  });
+
   it("wears no avatar, because the reader did not write it", () => {
     document.body.innerHTML = notice();
 

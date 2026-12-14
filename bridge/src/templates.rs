@@ -245,7 +245,8 @@ pub(crate) const LEGACY_CUSTODY_MESSAGE_PREFIX: &str = "Build task custody\n";
 
 /// The coordinator's notice for new or continuing stalls.
 pub(crate) const MESSAGE_STALLED_TASKS: &str = template!("messages/stalled_tasks.md");
-pub(crate) const STALLED_TASKS_MESSAGE_PREFIX: &str = "Build's stalled task report\n";
+pub(crate) const STALLED_TASKS_MESSAGE_FOOTER: &str = "This stalled task report is from Build.";
+pub(crate) const LEGACY_STALLED_TASKS_MESSAGE_PREFIX: &str = "Build's stalled task report\n";
 
 /// The project agent's daily list of its quiet workspaces (#958).
 pub(crate) const MESSAGE_WORKSPACES_QUIET: &str = template!("messages/workspaces_quiet.md");

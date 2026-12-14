@@ -330,7 +330,10 @@ pub(in crate::app) fn is_stall_maintenance_message(message: &ThreadMessage) -> b
         && message.from_task.is_none()
         && (message
             .body
-            .starts_with(crate::templates::STALLED_TASKS_MESSAGE_PREFIX)
+            .starts_with(crate::templates::LEGACY_STALLED_TASKS_MESSAGE_PREFIX)
+            || message
+                .body
+                .ends_with(crate::templates::STALLED_TASKS_MESSAGE_FOOTER)
             || message
                 .body
                 .starts_with(crate::templates::LEGACY_CUSTODY_MESSAGE_PREFIX)

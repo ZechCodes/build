@@ -3449,13 +3449,14 @@ caches. It has no effect on the task column or unread state.
 
 Each project's coordinator gets one notice per sweep with the deepest
 newly stalled tasks, and a daily digest at the quiet-workspace digest time
-while tasks remain stalled. The delivery receipt and coordinator message
-land in one transaction. A notice wakes the coordinator even if it holds
-the stalled task. The resume roster records whether an interrupted turn was
-maintenance. A restart notice for an idle agent or an interrupted maintenance
-turn preserves the work clock, including any automatic compaction that prepares
-the notice. A resumed ordinary work turn or delivery of ordinary unread work
-counts as activity.
+while tasks remain stalled. The headline names the first task and counts
+the tasks actually listed in that report. The delivery receipt and
+coordinator message land in one transaction. A notice wakes the coordinator
+even if it holds the stalled task. The resume roster records whether an
+interrupted turn was maintenance. A restart notice for an idle agent or an
+interrupted maintenance turn preserves the work clock, including any
+automatic compaction that prepares the notice. A resumed ordinary work turn
+or delivery of ordinary unread work counts as activity.
 
 ### Task reviews
 

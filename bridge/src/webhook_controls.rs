@@ -116,7 +116,13 @@ pub struct HookControls<A> {
     issuer: String,
     registration: tokio::sync::Mutex<()>,
     changes: WebhookChangeFeed,
+    key_clock: KeyClock,
 }
+
+/// The clock key retirement reads, in ms since the epoch. Production uses
+/// [`crate::webhook_crypto::key_clock_ms`], the same clock the runner prunes
+/// with, so a retirement and its cutoff are in one clock domain.
+pub type KeyClock = std::sync::Arc<dyn Fn() -> u64 + Send + Sync>;
 
 /// A hook an agent asked for.
 #[derive(Debug, Clone)]
@@ -171,7 +177,14 @@ impl<A: WebhookDeviceApi> HookControls<A> {
             issuer: config.issuer,
             registration: tokio::sync::Mutex::new(()),
             changes: WebhookChangeFeed::default(),
+            key_clock: std::sync::Arc::new(crate::webhook_crypto::key_clock_ms),
         }
+    }
+
+    /// Read key retirement times from `clock` instead of the wall clock.
+    pub fn with_key_clock(mut self, clock: KeyClock) -> Self {
+        self.key_clock = clock;
+        self
     }
 
     fn publish_change(&self, record: &WebhookHookRecord) {
@@ -335,8 +348,11 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         if !known {
             self.publish(&registration).await?;
         }
+        // Older keys retire now, after the hosted side answered: the
+        // registration's `now_ms` was sampled before it waited on the lock,
+        // cleanup and hosted calls, and retention must not count that wait.
         self.keys
-            .confirm_publication(registration.key_version, now_ms)
+            .confirm_publication(registration.key_version, (self.key_clock)())
             .map_err(|_| ControlError::Store)?;
         Ok(epoch)
     }

@@ -2,6 +2,7 @@ use super::fake::FakeHosted;
 use super::*;
 use crate::store::webhook_hooks::WebhookHookState;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 const ISSUER: &str = "https://build.example";
@@ -10,6 +11,8 @@ const DEVICE: &str = "6f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
 struct Fixture {
     dir: tempfile::TempDir,
     controls: Arc<HookControls<FakeHosted>>,
+    /// The key clock the controls read, in ms.
+    clock: Arc<AtomicU64>,
 }
 
 impl Fixture {
@@ -40,9 +43,13 @@ impl Fixture {
             identity_private_key_b64: identity.identity_private_key_b64.clone(),
             issuer: ISSUER.into(),
         });
+        let clock = Arc::new(AtomicU64::new(1_000));
+        let reading = clock.clone();
+        let controls = controls.with_key_clock(Arc::new(move || reading.load(Ordering::SeqCst)));
         Self {
             dir,
             controls: Arc::new(controls),
+            clock,
         }
     }
 
@@ -1010,4 +1017,70 @@ async fn a_replayed_rotation_first_recorded_here_is_published() {
         .unwrap();
     assert!(replayed.replayed);
     assert_eq!(changes.next().await, Some(fx.changed("hk_1").await));
+}
+
+/// A registration that waited (on the registration lock, orphan cleanup or a
+/// slow hosted reply) retires the older key when its replacement is
+/// confirmed, not when the registration began: the retention window starts
+/// once the hosted side no longer seals to the old key.
+#[tokio::test]
+async fn a_delayed_confirmation_starts_the_old_keys_retention_when_it_lands() {
+    use crate::webhook_crypto::{test_seal, EnvelopeHeader, RETIRED_KEY_RETENTION_MS};
+    use base64::Engine;
+    use std::collections::BTreeSet;
+    const HOUR_MS: u64 = 60 * 60 * 1000;
+
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    let old_public = fx.hosted().with(|s| s.published[0].public_key.clone());
+
+    // Re-paired: the next registration publishes a key for epoch 5. It
+    // sampled its time at `began`; confirmation lands two hours later.
+    fx.hosted().with(|s| s.epoch = 5);
+    let began = 10_000_000;
+    let confirmed = began + 2 * HOUR_MS;
+    fx.clock.store(confirmed, Ordering::SeqCst);
+    fx.controls
+        .register(fx.request("agent-2", "CI 2", &script), began)
+        .await
+        .unwrap();
+
+    let header = EnvelopeHeader {
+        device_id: DEVICE.into(),
+        hook_id: "hk_1".into(),
+        delivery_id: "late".into(),
+        handler_revision: "sha256:00".into(),
+        device_epoch: 4,
+        key_version: 1,
+        received_at_ms: confirmed - 1,
+    };
+    let public = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(&old_public)
+        .unwrap();
+    let late_call = test_seal::seal(&public, &header, &test_seal::plaintext(&[], b"{}"));
+
+    let mut keyring = fx.controls.keys.load().unwrap().unwrap();
+    let none = BTreeSet::new();
+    assert!(
+        keyring
+            .prune(began + RETIRED_KEY_RETENTION_MS, &none)
+            .is_empty(),
+        "the old cutoff, measured from when registration began, keeps the key"
+    );
+    assert!(
+        keyring.open(&late_call, &header).is_ok(),
+        "a late call still opens"
+    );
+    let cutoff = confirmed + RETIRED_KEY_RETENTION_MS;
+    assert!(keyring.prune(cutoff - 1, &none).is_empty());
+    assert!(
+        keyring.prune(cutoff, &BTreeSet::from([1])).is_empty(),
+        "a sealed receipt keeps its key past the cutoff"
+    );
+    assert!(keyring.open(&late_call, &header).is_ok());
+    assert_eq!(keyring.prune(cutoff, &none), vec![1]);
 }

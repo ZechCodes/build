@@ -1212,7 +1212,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.55.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.56.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.56.0 adds `inbox.messageFacts` for optional sent-message timestamps,
+  chat completion and task comment timestamps (#1611).
   3.55.0 advertises `webhooks.v1` and the four settings verbs, now that
   verified calls reach agents (#1520); the opening lists all 182 operations.
   Clients still gate on `webhooks.v1` and keep the four operations optional,

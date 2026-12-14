@@ -301,6 +301,11 @@ select {
 select.mini {
   height:var(--select-compact-height); font-size:12px; max-width:min(180px, 100%);
 }
+.conversation-filters select { font-size:12px; padding-left:8px; color:var(--ink2); }
+.conversation-filters select.filtered { color:var(--accent); border-color:var(--accent); }
+@media (pointer:coarse) {
+  .conversation-filters select { min-height:40px; }
+}
 /* The project source glyph sits inside the field and follows its text size. */
 .console-source-control { position:relative; display:inline-flex; flex:none; font-size:12px; }
 select.console-source { font-size:inherit; padding-left:calc(10px + 1em + 4px); }

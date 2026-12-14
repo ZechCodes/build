@@ -9,9 +9,6 @@
 #inbox-new-project[hidden], #inbox-add[hidden], .conversation-banner[hidden] { display:none; }
 .conversation-filters { display:grid; grid-template-columns:minmax(0,1fr) 96px; gap:6px;
   position:sticky; top:0; z-index:2; padding:0 0 6px; background:var(--shell-chrome); }
-.conversation-filters select { color:var(--ink2); border:1px solid var(--line);
-  border-radius:7px; padding-left:8px; min-width:0; text-overflow:ellipsis; font:inherit; font-size:12px; }
-.conversation-filters select.filtered { color:var(--accent); border-color:var(--accent); }
 .conversation-banner { display:grid; gap:5px; padding:9px 10px; border-radius:8px;
   font-size:12px; color:var(--ink); background:var(--accent-soft); }
 .conversation-banner button { justify-self:start; border:0; padding:0; background:none;
@@ -54,6 +51,6 @@
   @keyframes conversation-appear { from { opacity:0; transform:translateY(-2px); } }
 }
 @media (pointer:coarse) {
-  .conversation-heading, .conversation-filters select, #inbox-add .caret { min-height:40px; }
+  .conversation-heading, #inbox-add .caret { min-height:40px; }
   #inbox-add .caret { min-width:40px; }
 }

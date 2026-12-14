@@ -2,6 +2,21 @@
 
 > This describes the WebRTC path. See [Account types and hosted tunnels](<Account Types and Hosted Tunnels Plan.md>).
 
+## Watched inbox — #1610 implementation amendment (2026-12-14)
+
+Inbox opens with Unread expanded and Working, Idle and Done folded at the
+foot of the rail. Each watched agent chat and task appears once, ordered
+within its group by the latest sent message or comment. Unread wins over
+status and the 72-hour Done cutoff. When reading would hide a row in a
+folded group, it stays visible until five seconds after leaving. Project
+and type filters show the number of hidden unread messages with Clear Filters.
+
+The + menu opens New Agent or New Task. Both flows use the filtered project
+when available and let the reader create a project. Agents default to the
+project with optional placement in an existing or new named workspace. Tasks
+use the full tracker composer. Projects keeps workspace navigation, captures,
+and project controls. Short transitions respect reduced motion.
+
 ## Secret composer — #1006 implementation amendment (2026-11-05)
 
 The paperclip opens a themed ARIA menu with Files or images and, on capable

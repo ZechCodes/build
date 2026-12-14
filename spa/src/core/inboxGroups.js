@@ -1,9 +1,11 @@
 // Watched conversations grouped as Unread / Working / Idle / Done (#1614).
 //
-// Pure over its inputs except for one piece of memory: the active row is
-// held in the expanded group it was shown in for HOLD_MS after it would move
-// into a collapsed group or age out, so the conversation the user is reading
-// does not jump away under them. The caller schedules a redraw at `nextAt`.
+// Pure over its inputs except for one piece of memory: a row that would move
+// out of the expanded group it was shown in, into a collapsed group or out of
+// the list, stays in that group while it is the active row and for HOLD_MS
+// after the user navigates away, so the conversation being read does not jump
+// away under them. A change first arriving within those HOLD_MS is held the
+// same way. The caller schedules a redraw at `nextAt`.
 
 export const GROUP_NAMES = Object.freeze(["unread", "working", "idle", "done"]);
 export const DONE_VISIBLE_MS = 72 * 3600 * 1000;
@@ -49,31 +51,43 @@ const earliest = (times) => times.reduce((min, at) => (at != null && (min == nul
 export function createInboxGroups() {
   let filterKey = null;
   let shownIn = new Map();
-  const holds = new Map();
+  const heldIn = new Map();
+  let lastActiveKey = null;
+  const graceUntil = new Map();
 
   function resetOnFilterChange({ projectKey, kind }) {
     const next = JSON.stringify([projectKey ?? null, kind ?? null]);
     if (next === filterKey) return;
     filterKey = next;
     shownIn = new Map();
-    holds.clear();
+    heldIn.clear();
   }
 
-  /** An existing hold keeps the row until it expires, the row returns, the
-   * group is collapsed or unread promotes it. Returns undefined when none. */
-  function placeByExistingHold(row, natural, { expanded, now }) {
-    const hold = holds.get(row.key);
-    if (!hold) return undefined;
-    const keeps = natural !== "unread" && natural !== hold.group && hold.until > now && expanded.has(hold.group);
-    if (keeps) return hold.group;
-    holds.delete(row.key);
+  /** Leaving a row starts its HOLD_MS grace; while active its hold is indefinite. */
+  function trackNavigation({ activeKey = null, now }) {
+    if (activeKey !== lastActiveKey && lastActiveKey !== null) graceUntil.set(lastActiveKey, now + HOLD_MS);
+    lastActiveKey = activeKey;
+    for (const [key, until] of graceUntil) if (until <= now) graceUntil.delete(key);
+  }
+
+  const holdEnds = (key, { activeKey }) => (key === activeKey ? null : graceUntil.get(key));
+  const mayHold = (key, options) => key === options.activeKey || graceUntil.has(key);
+
+  /** An existing hold lasts until the row returns, its grace ends, the group
+   * is collapsed or unread promotes it. Returns undefined when none. */
+  function placeByExistingHold(row, natural, options) {
+    const group = heldIn.get(row.key);
+    if (group === undefined) return undefined;
+    const keeps = natural !== "unread" && natural !== group && mayHold(row.key, options) && options.expanded.has(group);
+    if (keeps) return group;
+    heldIn.delete(row.key);
     return natural;
   }
 
-  function leavesExpandedView(row, natural, { expanded, activeKey }) {
+  function leavesExpandedView(row, natural, options) {
     const previous = shownIn.get(row.key);
-    if (row.key !== activeKey || !previous || previous === natural || natural === "unread") return false;
-    return expanded.has(previous) && (natural === null || !expanded.has(natural));
+    if (!previous || previous === natural || natural === "unread" || !mayHold(row.key, options)) return false;
+    return options.expanded.has(previous) && (natural === null || !options.expanded.has(natural));
   }
 
   function place(row, options) {
@@ -81,15 +95,13 @@ export function createInboxGroups() {
     const held = placeByExistingHold(row, natural, options);
     if (held !== undefined) return held;
     if (!leavesExpandedView(row, natural, options)) return natural;
-    const leftAt = natural === null ? doneExpiry(row) : options.now;
-    const until = leftAt + HOLD_MS;
-    if (until <= options.now) return natural;
-    holds.set(row.key, { group: shownIn.get(row.key), until });
+    heldIn.set(row.key, shownIn.get(row.key));
     return shownIn.get(row.key);
   }
 
   function project(rows, options) {
     resetOnFilterChange(options);
+    trackNavigation(options);
     const all = latestByKey(rows);
     const visible = all.filter((row) => matchesFilters(row, options));
     const groups = Object.fromEntries(GROUP_NAMES.map((name) => [name, []]));
@@ -100,16 +112,17 @@ export function createInboxGroups() {
       groups[group].push(row);
       placed.set(row.key, group);
     }
-    for (const key of holds.keys()) if (!placed.has(key)) holds.delete(key);
+    for (const key of heldIn.keys()) if (!placed.has(key)) heldIn.delete(key);
     shownIn = placed;
     for (const name of GROUP_NAMES) groups[name].sort(byLastMessageDescending);
     const doneExpiries = visible.filter((row) => naturalGroup(row, options.now) === "done").map(doneExpiry);
+    const holdExpiries = [...heldIn.keys()].map((key) => holdEnds(key, options));
     const totalUnread = unreadSum(all);
     return {
       groups,
       hiddenUnread: totalUnread - unreadSum(visible),
       totalUnread,
-      nextAt: earliest([...doneExpiries, ...[...holds.values()].map((hold) => hold.until)]),
+      nextAt: earliest([...doneExpiries, ...holdExpiries]),
     };
   }
 

@@ -1248,3 +1248,67 @@ fn round3_two_releases_before_delivery() {
     let all = wakes(&mut app);
     assert!(all.len() == 1, "all={all:?}");
 }
+
+#[test]
+fn review4_rapid_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .filter(|m| m.contains("which you hold") || m.contains("Pick it up"))
+            .collect::<Vec<_>>()
+    };
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.checkpoint_delivery_notices_for_test();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"ready"}),
+    );
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(current["task"]["dependencies"]["blocked"], true);
+    // Let delivery observe the reopened prerequisite before reconciliation.
+    assert!(app.round3_pump_one_notice().unwrap());
+    assert!(wakes(&mut app).is_empty());
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    pump(&mut app);
+    pump(&mut app);
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(current["task"]["dependencies"]["blocked"], false);
+    assert_eq!(current["task"]["status"], "ready");
+    let all = wakes(&mut app);
+    assert_eq!(all.len(), 1, "{all:?}");
+}

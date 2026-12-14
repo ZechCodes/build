@@ -508,3 +508,118 @@ fn parked_page_survives_the_ef5be7db_index() {
         .unwrap();
     assert_eq!(stale, 0, "the ef5be7db index is dropped");
 }
+
+fn count_all_steps(event: TraceEvent<'_>) {
+    if let TraceEvent::Profile(statement, _) = event {
+        STEPS.set(STEPS.get() + statement.get_status(StatementStatus::VmStep) as u64);
+    }
+}
+
+#[test]
+fn review4_cleanup_including_delete() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let conn = store.writer_for_test();
+    insert_backlog(&conn, "task", 1, 3, "{}");
+    conn.execute(
+        "UPDATE tracker_tasks SET status='in_progress' WHERE number=3",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+        VALUES('task-000003','task-000002',0,1000000)",
+        [],
+    )
+    .unwrap();
+    let episode = serde_json::json!([
+        serde_json::json!(["parked", "backlog", null, null]).to_string(),
+        "recipient"
+    ])
+    .to_string();
+    conn.execute("INSERT INTO task_custody_receipts(task_id,episode,sent_ms,count) SELECT id,?1,0,1 FROM tracker_tasks WHERE number<=2", [&episode]).unwrap();
+    drop(conn);
+    let sweep = || {
+        {
+            let writer = store.writer_for_test();
+            writer.flush_prepared_statement_cache();
+            STEPS.set(0);
+            writer.trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(count_all_steps));
+        }
+        store.end_parked_custody("project").unwrap();
+        let writer = store.writer_for_test();
+        writer.trace_v2(TraceEventCodes::empty(), None);
+        let left: String = writer
+            .query_row(
+                "SELECT group_concat(task_id) FROM task_custody_receipts",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, "task-000002");
+        STEPS.get()
+    };
+    let small = sweep();
+    let conn = store.writer_for_test();
+    conn.execute("INSERT INTO task_custody_receipts(task_id,episode,sent_ms,count) VALUES('task-000001',?1,0,1)", [&episode]).unwrap();
+    insert_backlog(&conn, "waiter", 10, 10_009, "{}");
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+        SELECT id,'task-000002',0,number FROM tracker_tasks WHERE id LIKE 'waiter-%'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let large = sweep();
+    println!("writer cleanup including delete {small} -> {large}");
+    assert!(
+        large < small + 1000,
+        "writer cleanup steps {small} -> {large}"
+    );
+}
+
+#[test]
+fn review4_still_held_cost() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let conn = store.writer_for_test();
+    insert_backlog(&conn, "task", 1, 3, "{}");
+    conn.execute(
+        "UPDATE tracker_tasks SET status='ready',number=1000000,record=json_object('assignee',json_object('kind','agent','agent_id','one')) WHERE number=3",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+        VALUES('task-000003','task-000002',0,1000000)",
+        [],
+    )
+    .unwrap();
+    let episode = serde_json::json!([
+        serde_json::json!(["parked", "backlog", null, null]).to_string(),
+        "recipient"
+    ])
+    .to_string();
+    conn.execute("INSERT INTO task_custody_receipts(task_id,episode,sent_ms,count) SELECT id,?1,0,1 FROM tracker_tasks WHERE number<=2", [&episode]).unwrap();
+
+    let change = |who: &str| {
+        STEPS.set(0);
+        conn.trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(count_all_steps));
+        conn.execute("UPDATE tracker_tasks SET record=json_set(record,'$.assignee.agent_id',?1) WHERE id='task-000003'",[who]).unwrap();
+        conn.trace_v2(TraceEventCodes::empty(), None);
+        STEPS.get()
+    };
+    let small = change("two");
+    insert_backlog(&conn, "waiter", 10, 10_009, "{}");
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+        SELECT id,'task-000002',0,number FROM tracker_tasks WHERE id LIKE 'waiter-%'",
+        [],
+    )
+    .unwrap();
+    let large = change("three");
+    assert!(
+        large < small + 1000,
+        "still held update steps {small} -> {large}"
+    );
+}

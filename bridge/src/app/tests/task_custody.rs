@@ -1456,3 +1456,163 @@ fn round3_lower_number_joins() {
     app.scan_task_custody_at(now + 15 * MINUTE);
     assert_eq!(notices(&app, &owner, &coordinator).len(), 2);
 }
+
+#[test]
+fn review4_pending_replacement_keeps_backoff() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    let mut draft = Task::drafted(&key, "Blocked work", Actor::User, AT);
+    draft.status = "ready".into();
+    let blocked = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    deferred_new_workspace(&app, &blocked);
+    let blocked = store.load_tracker_task(&blocked.id).unwrap().unwrap();
+    assert_eq!(blocked.assignee, None, "deferred until dispatch");
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(
+        messages.len(),
+        1,
+        "a pending held waiter is held: {messages:?}"
+    );
+    assert!(
+        messages[0].contains("#1 Parked prerequisite"),
+        "{messages:?}"
+    );
+
+    // Replacing a held intent is one transaction. No committed gap in the wait.
+    deferred_new_workspace(&app, &blocked);
+    app.scan_task_custody_at(now + MINUTE);
+    let after = notices(&app, &owner, &coordinator);
+    assert_eq!(after.len(), 1, "{after:?}");
+}
+
+#[test]
+fn review4_review_approval_gap() {
+    use super::project_workers::WorkerProject;
+    use crate::mcp::BridgeAction;
+    use crate::tracker::Assignee;
+    use serde_json::json;
+
+    let mut fixture = WorkerProject::new();
+    let (_, lead_owner, lead) = fixture.workspace_agent("Workspace lead");
+    let (workspace_id, author_owner, author) = fixture.workspace_agent("Author");
+    let reviewer = fixture.worker("Reviewer");
+    let app = &mut fixture.state;
+    let work = task(app, &fixture.project_id, "Underlying work");
+    let assignment = app
+        .agent_action(
+            &lead_owner,
+            &lead,
+            BridgeAction::TrackerAssignTask {
+                task_id: work.id.clone(),
+                assignee: json!({"kind":"agent","agent_id":author}),
+                note: None,
+                track: None,
+                notify_user: None,
+            },
+        )
+        .unwrap();
+    assert!(assignment["error"].is_null(), "{assignment}");
+
+    let review = app.agent_action(&author_owner, &author, BridgeAction::TrackerOpenReview {
+        params: serde_json::from_value(json!({
+            "workspace_id":workspace_id, "request_id":"custody-test", "title":"Ready review",
+            "description":"Review", "for_task_id":work.id,
+            "reviewer":{"kind":"agent","agent_id":reviewer}
+        })).unwrap(),
+    }).unwrap();
+    let id = review["task"]["id"].as_str().unwrap();
+    let store = app.store.clone().unwrap();
+    let card = store.load_tracker_task(id).unwrap().unwrap();
+    assert_eq!(
+        card.assignee,
+        Some(Assignee::Agent {
+            agent_id: reviewer.clone()
+        })
+    );
+    let mut parent = store.load_tracker_task(&work.id).unwrap().unwrap();
+    parent.status = "ready".into();
+    parent.assignee = None;
+    store.save_tracker_task_activity(&parent, &[], &[]).unwrap();
+    let created = app.handle(super::req(
+        "tasks.create",
+        json!({
+            "project_id":fixture.project_id,"title":"Depends on approval","status":"ready",
+            "waiting_on":[{"task_id":parent.id, "condition":"review_approved"}]
+        }),
+    ));
+    assert_eq!(created["ok"], true, "{created:?}");
+    assert_eq!(
+        created["result"]["task"]["dependencies"]["blocked"], true,
+        "{created:?}"
+    );
+    let dep_id = created["result"]["task"]["id"].as_str().unwrap();
+    let mut dep = store.load_tracker_task(dep_id).unwrap().unwrap();
+    dep.assignee = Some(Assignee::Agent {
+        agent_id: author.clone(),
+    });
+    store.save_tracker_task_activity(&dep, &[], &[]).unwrap();
+    let now = crate::agent::now_ms() as i64;
+    let count = |app: &AppState| {
+        notices(app, &fixture.owner, &fixture.pin)
+            .iter()
+            .filter(|m| m.contains("a prerequisite nobody holds"))
+            .count()
+    };
+    app.scan_task_custody_at(now);
+    assert_eq!(count(app), 1);
+    decide_custody_review(
+        app,
+        &fixture.owner,
+        &reviewer,
+        &review,
+        crate::tracker::ReviewVerdict::Approve,
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    let read = app.handle(super::req("tasks.get", json!({"task_id":dep_id})));
+    let deps = &read["result"]["task"]["dependencies"];
+    assert_eq!(deps["blocked"], false, "{read:?}");
+    assert_eq!(
+        deps["waiting_on"][0]["approval_state"], "approved",
+        "{read:?}"
+    );
+    let parent = store.load_tracker_task(&parent.id).unwrap().unwrap();
+    assert_eq!(parent.status, "ready");
+    assert_eq!(parent.assignee, None);
+    // No sweep while approved. Changing the verdict starts a new wait.
+    decide_custody_review(
+        app,
+        &fixture.owner,
+        &reviewer,
+        &review,
+        crate::tracker::ReviewVerdict::RequestChanges,
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    let read = app.handle(super::req("tasks.get", json!({"task_id":dep_id})));
+    assert_eq!(read["result"]["task"]["dependencies"]["blocked"], true);
+    assert!(store
+        .custody_page(&parent.project_path, "")
+        .unwrap()
+        .iter()
+        .any(|f| f.task.id == parent.id));
+    app.scan_task_custody_at(now + MINUTE);
+    assert_eq!(
+        count(app),
+        2,
+        "a new approval wait should notify immediately"
+    );
+    app.scan_task_custody_at(now + 15 * MINUTE);
+    assert_eq!(count(app), 2);
+}

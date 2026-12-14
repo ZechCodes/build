@@ -60,10 +60,10 @@ async function populateConversation(page) {
 }
 
 for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`matches the main baseline beside an empty pinned phone workspace, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`opens Jump beside an empty pinned phone workspace, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       const switcher = await mountJump(page, basePath, { pinned: true, badge, kind: "workspace" });
-      await assertEdgeInput(page, switcher, "touch", true);
+      await assertEdgeInput(page, switcher, "touch");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 
@@ -77,20 +77,20 @@ for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
         body.scrollTop += head.getBoundingClientRect().top - document.querySelector(".rail-head").getBoundingClientRect().top;
       });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await assertEdgeInput(page, switcher, "touch", true);
+      await assertEdgeInput(page, switcher, "touch");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }
 
 
 for (const kind of ["project", "workspace"]) for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`matches the main baseline beside the pinned phone ${kind} overview, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`opens Jump beside the pinned phone ${kind} overview, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       const switcher = await mountJump(page, basePath, { pinned: true, badge, kind });
       await page.locator('[data-bubble="overview"]').click();
       await page.locator(".rail-overview-section-head h2").first().waitFor();
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await assertEdgeInput(page, switcher, "touch", true);
+      await assertEdgeInput(page, switcher, "touch");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }

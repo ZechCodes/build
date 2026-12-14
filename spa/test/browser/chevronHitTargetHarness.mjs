@@ -26,12 +26,15 @@ export async function targetPixels(switcher) {
   });
 }
 
-function edgeSamples({ width, height }) {
+function edgeSamples({ width, height }, input) {
+  // Native touch uses an adjusted contact area. The separate pixel check
+  // measures the full DOM target, including the shared toolbar boundary.
+  const inset = input === "touch" ? 5 : 1;
   return [
-    ["bottom-right", width - 1, height - 1], ["bottom-left", 1, height - 1],
-    ["top-left", 1, 1], ["top-right", width - 1, 1],
-    ["bottom", width / 2, height - 1], ["top", width / 2, 1],
-    ["left", 1, height / 2], ["right", width - 1, height / 2],
+    ["bottom-right", width - inset, height - inset], ["bottom-left", inset, height - inset],
+    ["top-left", inset, inset], ["top-right", width - inset, inset],
+    ["bottom", width / 2, height - inset], ["top", width / 2, inset],
+    ["left", inset, height / 2], ["right", width - inset, height / 2],
   ];
 }
 
@@ -58,13 +61,13 @@ async function dispatchTap(cdp, input, x, y) {
   }
 }
 
-export async function assertEdgeInput(page, switcher, input, pinnedPhone = false) {
+export async function assertEdgeInput(page, switcher, input) {
   const target = await switcher.boundingBox();
   expect(target.width).toBeGreaterThanOrEqual(44);
   expect(target.height).toBe(44);
   await recordInput(page);
   const cdp = await page.context().newCDPSession(page);
-  for (const [edge, x, y] of edgeSamples(target)) {
+  for (const [edge, x, y] of edgeSamples(target, input)) {
     await page.evaluate(() => {
       document.activeElement?.blur();
       window.__chevronInput = [];
@@ -79,15 +82,12 @@ export async function assertEdgeInput(page, switcher, input, pinnedPhone = false
         return rect.width > 0 && rect.height > 0 && getComputedStyle(field).visibility === "visible";
       }),
     }));
-    // Chromium sometimes adjusts a tap at the boundary toward the pinned
-    // conversation below. Still require the entire DOM target to hit Jump.
-    const adjustedToPanel = pinnedPhone && edge.startsWith("bottom") && events.every((event) => event.railHead);
     expect.soft(events.map((event) => event.type), edge).toEqual(["pointerdown", "pointerup", "click"]);
     expect.soft(events.map(({ chevron, railHead }) => ({ chevron, railHead })), edge)
-      .toEqual(Array(3).fill({ chevron: !adjustedToPanel, railHead: adjustedToPanel }));
-    expect.soft(expanded, edge).toBe(String(!adjustedToPanel));
+      .toEqual(Array(3).fill({ chevron: true, railHead: false }));
+    expect.soft(expanded, edge).toBe("true");
     expect.soft(filters.length, edge).toBeLessThanOrEqual(1);
-    expect.soft(filters.includes(true), edge).toBe(!adjustedToPanel);
+    expect.soft(filters.includes(true), edge).toBe(true);
     await page.keyboard.press("Escape");
     expect(await switcher.getAttribute("aria-expanded")).toBe("false");
   }

@@ -1662,15 +1662,18 @@ row) only so the locked recheck can read that one edge by key; a review's
 parent card reads no waits at all. The episode is the run of qualifying waits:
 waiters joining or leaving while others wait keep its backoff. The run ends
 the moment it empties, between sweeps too. Store triggers mark the
-prerequisites a write may have released: an unlinked edge, a waiter that
+prerequisites a write may have released: an unlinked edge, a held waiter that
 stopped qualifying (closed, Done, moved back, unassigned, or a lapsed held
-handoff; a waiter that still qualifies marks nothing), and any recorded
-dependency change to the prerequisite itself (a `tracker_dependency_reconcile`
-row, which review verdicts and status changes write). Only prerequisites with
-a parked receipt are marked. Just before every writer transaction commits,
-the writer deletes each marked receipt whose task has no qualifying wait in
-the final state, so a value that drops and returns inside one transaction (a
-replaced handoff) keeps the backoff, while an approval that clears the wait
+handoff; a write to a waiter that still qualifies, or never did, marks
+nothing), and any recorded dependency change to the prerequisite itself (a
+`tracker_dependency_reconcile` row, which review verdicts and status changes
+write). Only prerequisites with a parked receipt are marked, and a waiter's
+mark names that waiter. Just before every writer transaction commits, the
+writer settles each mark from the final state: a mark whose waiter still
+qualifies is settled by that one edge, read by key, without reading the
+prerequisite's other dependents; otherwise the receipt is deleted if the task
+has no qualifying wait. So a value that drops and returns inside one
+transaction (a replaced handoff) keeps the backoff, while an approval that clears the wait
 ends the episode even if changes are requested before the next sweep. A wait
 that starts afterwards gets a fresh first notice even if SQLite reuses the
 edge's row id. Each sweep also first
@@ -4741,19 +4744,28 @@ task with no live assignment gets a notice telling it to move the task back
 to In progress and continue. A prerequisite closed without Done is named in
 it, as in an assignment brief. Releases are per blocked-to-unblocked
 transition, so prerequisites clearing in turn wake it once, on the last.
-The holder is checked when the notice is frozen and again before each
-delivery attempt, saved-message retries included: the task must be open,
-Ready and held by that agent with no live assignment, with nothing it waits
-on unresolved now, and the release must be the task's latest `blocked` or
-`unblocked` event. A release overtaken by a recorded new wait is dropped,
-even when that wait resolves before its own release is reconciled, and the
-release that ends the later wait wakes the holder once. A release that is
-still the latest event while a wait is unresolved again (a prerequisite moved
-back before reconciliation) is neither posted nor dropped: the notice is held
-(state `waiting`) until the task's next reconciliation requeues it. If that
-reconciliation records the wait, the release is superseded. If the wait has
-already resolved again, no new release is recorded and the held one wakes the
-holder. A
+Before delivery takes the app lock, the service screens the next ready
+release on a reader (#681): where it stands decides what delivery does with
+it. A release on a closed or Done task, or one overtaken by a later recorded
+`blocked` or `unblocked` event, is dropped for every audience, even when that
+later wait resolves before its own release is reconciled; the release that
+ends the later wait wakes the holder once. Both standings are final, so
+acting on a screened one is safe. A release that is still the latest event
+while a wait is unresolved again (a prerequisite moved back before
+reconciliation) is neither posted nor dropped: the writer holds the notice
+(state `waiting`, indexed by task) only after rechecking that standing in its
+own transaction, so the hold never races reconciliation. The task's next
+reconciliation requeues it; a task that is closed or marked Done is never
+reconciled again, so finishing it requeues its held notices, which delivery
+then drops. If reconciliation records the wait, the release is superseded. If
+the wait has already resolved again, no new release is recorded and the held
+one wakes the holder. A current release is delivered. Its holder copy needs
+the task open, Ready and held by that agent with no live assignment, checked
+when the notice is frozen and again before each delivery attempt, saved-message
+retries included. A saved message keeps its recipient, conversation and
+operation id, but its body is written again from the task when it is sent,
+so a release held through later changes names a prerequisite closed without
+Done since. A
 holder whose assignment is still waiting is woken by the dispatch instead,
 and other trackers' releases stay informational; the holder, resolved through
 the coordinator pin for a project-agent assignee, never also gets the

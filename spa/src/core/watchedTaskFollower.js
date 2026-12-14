@@ -171,7 +171,7 @@ export function followWatchedTasks({ onChange = () => {} } = {}) {
 
   return {
     follow,
-    entries: () => watchedTaskEntries(sources()),
+    entries: options => watchedTaskEntries(sources(), options),
     /** Only the mounted Inbox renderer records a selected display. Reading
      * entries, filtering Recent, and the aggregate reader cannot seed it. */
     renderEntry(entry, renderHtml) {

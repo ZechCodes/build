@@ -331,7 +331,7 @@ mod tests {
         for name in WEBHOOK_METHODS.iter().chain([&WEBHOOKS_CAPABILITY]) {
             assert_eq!(advertised.contains(name), WEBHOOKS_ENABLED, "{name}");
         }
-        assert!(WEBHOOKS_ENABLED, "on since delivery is wired (#1520)");
+        const { assert!(WEBHOOKS_ENABLED, "on since delivery is wired (#1520)") };
         assert!(WebhookRollout::default().require().is_ok());
         let refused = WebhookRollout::override_for_test(false)
             .require()

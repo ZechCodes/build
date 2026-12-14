@@ -116,7 +116,7 @@ describe("making an agent", () => {
 
   it("adds a named project worker and opens its conversation", async () => {
     await open("agent", { projectKey: "dev-1/proj-1" });
-    type("[name=agent-name]", "Rail");
+    type("[name=agent-label]", "Rail");
     field("form").requestSubmit();
     await flush();
     expect(mocks.call.mock.calls).toEqual([
@@ -142,13 +142,13 @@ describe("making an agent", () => {
   it("will not cut a new workspace without a name", async () => {
     await open("agent", { projectKey: "dev-1/proj-1" });
     choosePlacement("new_workspace");
-    expect(field("[name=workspace-name]").closest("[data-for]").hidden).toBe(false);
+    expect(field("[name=workspace-label]").closest("[data-for]").hidden).toBe(false);
     field("form").requestSubmit();
     await flush();
     expect(field(".inbox-create-error").textContent).toBe("A new workspace needs a name.");
     expect(mocks.call).not.toHaveBeenCalled();
 
-    type("[name=workspace-name]", "fresh");
+    type("[name=workspace-label]", "fresh");
     field("form").requestSubmit();
     await flush();
     expect(mocks.call.mock.calls[0]).toEqual(["workspace.create", { project_id: "proj-1", name: "fresh" }]);
@@ -162,7 +162,7 @@ describe("making an agent", () => {
     });
     await open("agent", { projectKey: "dev-1/proj-1" });
     choosePlacement("new_workspace");
-    type("[name=workspace-name]", "fresh");
+    type("[name=workspace-label]", "fresh");
     field("form").requestSubmit();
     await flush();
     expect(field(".inbox-create-error").textContent).toBe("The device is busy.");
@@ -188,7 +188,7 @@ describe("making an agent", () => {
   it("keeps the draft through Escape and reopens with it", async () => {
     await open("agent", { projectKey: "dev-1/proj-1" });
     choosePlacement("new_workspace");
-    type("[name=workspace-name]", "half-typed");
+    type("[name=workspace-label]", "half-typed");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await flush(20);
     expect(dialog()).toBeNull();
@@ -197,7 +197,7 @@ describe("making an agent", () => {
     await open("agent");
     expect(picker().value).toBe("dev-1/proj-1");
     expect(field("[name=inbox-create-placement]:checked").value).toBe("new_workspace");
-    expect(field("[name=workspace-name]").value).toBe("half-typed");
+    expect(field("[name=workspace-label]").value).toBe("half-typed");
   });
 });
 
@@ -225,7 +225,7 @@ describe("making a project on the way", () => {
   it("steps aside for the New project sheet and returns with the project chosen", async () => {
     mocks.newRepo.mockImplementation(() => document.querySelector("#scrim").classList.add("show"));
     await open("agent", { projectKey: "dev-1/proj-1" });
-    type("[name=agent-name]", "Keeper");
+    type("[name=agent-label]", "Keeper");
     pick("__new__");
     expect(dialog()).toBeNull();
     expect(mocks.newRepo).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ devices, defaultDeviceId: "dev-1" }));
@@ -236,7 +236,7 @@ describe("making a project on the way", () => {
     await settle();
     expect(picker().value).toBe("dev-1/proj-9");
     expect(picker().selectedOptions[0].textContent).toBe("Zephyr");
-    expect(field("[name=agent-name]").value).toBe("Keeper");
+    expect(field("[name=agent-label]").value).toBe("Keeper");
     expect(dialog().contains(document.activeElement)).toBe(true);
   });
 

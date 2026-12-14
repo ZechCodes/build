@@ -87,11 +87,11 @@ it("opens both real editors from + with the filtered project on a phone", async 
       await add.click();
       await page.locator(`[data-inbox-create="${kind}"]`).click();
       const modal = page.locator("#inbox-create-scrim");
-      await modal.locator(kind === "agent" ? "[name=agent-name]" : ".task-compose textarea").first().waitFor({ timeout: 4000 });
+      await modal.locator(kind === "agent" ? "[name=agent-label]" : ".task-compose textarea").first().waitFor({ timeout: 4000 });
       expect(await modal.locator("[data-create-project]").inputValue()).toBe("device/Build");
       expect(await modal.locator(".inbox-create").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       if (kind === "agent") {
-        expect(await modal.locator("[name=workspace-name]").isVisible()).toBe(false);
+        expect(await modal.locator("[name=workspace-label]").isVisible()).toBe(false);
         expect(await modal.locator("[name=workspace]").isVisible()).toBe(false);
       }
       if (kind === "task") {

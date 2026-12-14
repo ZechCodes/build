@@ -36,11 +36,11 @@ const formHtml = (draft, choices) => `<form class="inbox-create-agent" novalidat
     </label>
     <label class="inbox-create-field" data-for="${AGENT_PLACEMENTS.newWorkspace}">
       <span>Workspace name</span>
-      <input name="workspace-name" type="text" required ${fieldTraits("line")} placeholder="What the workspace is for" value="${esc(draft.workspaceName)}">
+      <input name="workspace-label" type="text" required ${fieldTraits("line")} placeholder="What the workspace is for" value="${esc(draft.workspaceName)}">
     </label>
     <label class="inbox-create-field">
       <span>Agent name <span class="sub">(optional)</span></span>
-      <input name="agent-name" type="text" ${fieldTraits("line")} placeholder="Named on its first message if left blank" value="${esc(draft.name)}">
+      <input name="agent-label" type="text" ${fieldTraits("line")} placeholder="Named on its first message if left blank" value="${esc(draft.name)}">
     </label>
     <p class="warn inbox-create-error" role="alert" hidden></p>
     <div class="inbox-create-row">
@@ -52,8 +52,8 @@ const formHtml = (draft, choices) => `<form class="inbox-create-agent" novalidat
 const fieldValues = (form) => ({
   placement: form.querySelector("[name=inbox-create-placement]:checked")?.value || AGENT_PLACEMENTS.project,
   workspaceId: form.querySelector("[name=workspace]").value,
-  workspaceName: form.querySelector("[name=workspace-name]").value,
-  name: form.querySelector("[name=agent-name]").value,
+  workspaceName: form.querySelector("[name=workspace-label]").value,
+  name: form.querySelector("[name=agent-label]").value,
 });
 
 /**
@@ -103,7 +103,7 @@ export function mountAgentForm(host, {
     const radio = form.querySelector(`[name=inbox-create-placement][value=${AGENT_PLACEMENTS.workspace}]`);
     radio.disabled = false;
     radio.checked = true;
-    form.querySelector("[name=workspace-name]").value = "";
+    form.querySelector("[name=workspace-label]").value = "";
     Object.assign(draft, fieldValues(form));
     paint();
     onChange(draft);

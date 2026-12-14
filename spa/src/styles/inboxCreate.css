@@ -52,7 +52,7 @@
   cursor: pointer;
 }
 
-.inbox-create-placement:has(input:checked) {
+.inbox-create-placement:has(:checked) {
   border-color: var(--accent);
 }
 

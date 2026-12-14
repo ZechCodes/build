@@ -7,6 +7,8 @@ from datetime import timedelta
 
 import pytest
 import pytest_asyncio
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from litestar.testing import AsyncTestClient
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
@@ -14,7 +16,11 @@ from buildapp.db_test_support import (
     create_skrift_tables,
     engine_for,
     file_session_maker,
+    in_memory_session_maker,
 )
+from buildapp.test_webhook_crypto import _decode_plaintext, _open
+from buildapp.test_webhook_intake import BODY, World, app_for, post
+from buildapp.webhook_intake_controller import INTAKE_PATH, TOKEN_HEADER
 from buildapp.webhook_models import HostedWebhookDelivery
 from buildapp.webhook_queue import AckResult, WebhookQueue
 from buildapp.webhook_queue_test_support import (
@@ -217,3 +223,51 @@ async def test_a_replica_with_another_fingerprint_key_cannot_recognise_a_retry(
     assert retry.duplicate is False
     assert retry.delivery_id != original.delivery_id
     assert await delivery_rows(first) == [("pending", True), ("pending", True)]
+
+
+async def test_a_device_offline_for_a_week_of_key_and_secret_rotations_gets_every_call():
+    """Offline almost seven days: the device's sealing key and the hook's secret both
+    roll over meanwhile. Each call stays sealed to the key that was current when it
+    arrived, and a receipt just inside the window keeps both past it."""
+    sessions = in_memory_session_maker()
+    await create_skrift_tables(engine_for(sessions))
+    world = await World(sessions, FakeClock()).pair()
+    async with AsyncTestClient(app=app_for(world)) as client:
+        assert (
+            await post(client, world, **{"idempotency-key": "old"})
+        ).status_code == 202
+
+        world.clock.advance(timedelta(days=3))
+        replacement = X25519PrivateKey.generate()
+        await world.keys.register(
+            world.device.actor, world.device.key_registration(2, replacement)
+        )
+        rotation = await world.queue.rotate(
+            world.device.actor, world.hook.hook_id, timedelta(minutes=15)
+        )
+        world.clock.advance(timedelta(minutes=15))
+        assert (
+            await post(client, world, **{"idempotency-key": "late"})
+        ).status_code == 401
+        new_secret = {TOKEN_HEADER: rotation.secret, "idempotency-key": "new"}
+        reply = await client.post(INTAKE_PATH, content=BODY, headers=new_secret)
+        assert reply.status_code == 202
+
+        # The app's engine is the in-memory database: stay inside the client.
+        world.clock.advance(timedelta(days=4, minutes=-16))
+        page = await world.queue.recover(world.device.actor)
+        by_version = {call.key_version: call for call in page.deliveries}
+        assert sorted(by_version) == [1, 2]
+        for version, private in ((1, world.recipient), (2, replacement)):
+            assert (
+                _decode_plaintext(_open(private, by_version[version].envelope))[1]
+                == BODY
+            )
+            receipt = await world.queue.mark_stored(
+                world.device.actor, by_version[version].delivery_id
+            )
+            assert receipt is AckResult.APPLIED
+
+        world.clock.advance(timedelta(days=30))
+        await world.queue.sweep()
+        assert await delivery_rows(sessions) == [("stored", False), ("stored", False)]

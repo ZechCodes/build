@@ -40,15 +40,14 @@
 .tb-scope[hidden], .tbmenu .mi[hidden] { display:none; }
 
 .tb-search {
-  position:relative; display:block; flex:none; margin:4px 12px 10px;
+  position:relative; display:flex; align-items:center; min-height:44px; flex:none; margin:4px 12px 10px;
 }
 .tb-search > span {
   position:absolute; top:50%; left:10px; display:flex; transform:translateY(-50%);
   color:var(--dim); pointer-events:none;
 }
 .tb-search .tb-filter {
-  width:100%; height:44px; padding:0 10px 0 34px; border:1px solid var(--line2);
-  border-radius:8px; background:var(--panel); color:var(--ink); font:inherit; font-size:16px;
+  width:100%; padding-inline:34px 10px;
 }
 .tb-search .tb-filter:focus { outline:2px solid var(--accent); outline-offset:-1px; }
 .tbmenu svg:not(.identity-kind) { display:block; width:16px; height:16px; }

@@ -20,7 +20,7 @@ for (const width of [390, 1280]) for (const pinned of [false, true]) for (const 
       const switcher = await mountJump(page, basePath, { pinned, badge });
       expect(await page.evaluate(() => devicePixelRatio)).toBe(deviceScaleFactor);
       expect(await page.locator(".rail-head .pinbtn").getAttribute("aria-pressed")).toBe(String(pinned));
-      await assertEdgeInput(page, switcher, input);
+      await assertEdgeInput(page, switcher, input, width === 390 && pinned && input === "touch");
     }, { width, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }

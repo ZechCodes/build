@@ -807,7 +807,7 @@ function updateScopedSearchLabel(group) {
 
 function searchField(label) {
   return `<label class="tb-search"><span aria-hidden="true">${ICON_SEARCH}</span>
-    <input class="tb-filter" type="text" placeholder="${esc(label)}" value="${esc(open.query)}"
+    <input class="tb-filter mini" type="text" placeholder="${esc(label)}" value="${esc(open.query)}"
       aria-label="${esc(label)}" ${fieldTraits("search", "go")} /></label>`;
 }
 

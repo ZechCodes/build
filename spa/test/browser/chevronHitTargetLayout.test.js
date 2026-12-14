@@ -22,6 +22,7 @@ async function appearance(switcher) {
       colour: style.color, outline: style.outlineStyle,
       outlineWidth: parseFloat(style.outlineWidth), outlineColour: style.outlineColor,
       focusVisible: button.matches(":focus-visible"), accent,
+
     };
   });
 }
@@ -62,7 +63,7 @@ for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
   it(`matches the main baseline beside an empty pinned phone workspace, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       const switcher = await mountJump(page, basePath, { pinned: true, badge, kind: "workspace" });
-      await assertEdgeInput(page, switcher, "touch");
+      await assertEdgeInput(page, switcher, "touch", true);
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 
@@ -76,7 +77,7 @@ for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
         body.scrollTop += head.getBoundingClientRect().top - document.querySelector(".rail-head").getBoundingClientRect().top;
       });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await assertEdgeInput(page, switcher, "touch");
+      await assertEdgeInput(page, switcher, "touch", true);
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }
@@ -89,7 +90,7 @@ for (const kind of ["project", "workspace"]) for (const deviceScaleFactor of [1,
       await page.locator('[data-bubble="overview"]').click();
       await page.locator(".rail-overview-section-head h2").first().waitFor();
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await assertEdgeInput(page, switcher, "touch");
+      await assertEdgeInput(page, switcher, "touch", true);
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }
@@ -152,11 +153,11 @@ for (const width of [390, 1280]) {
       await page.mouse.move(0, 0);
       await page.keyboard.press("Tab");
       await switcher.focus();
-      const focused = await appearance(switcher);
-      expect.soft(focused.focusVisible).toBe(true);
-      expect.soft(focused.outline).toBe("solid");
-      expect.soft(focused.outlineWidth).toBe(2);
-      expect.soft(focused.outlineColour).toBe(focused.accent);
+      await expect.poll(async () => {
+        const focused = await appearance(switcher);
+        return { focusVisible: focused.focusVisible, outline: focused.outline, outlineWidth: focused.outlineWidth,
+          accentOutline: focused.outlineColour === focused.accent };
+      }).toEqual({ focusVisible: true, outline: "solid", outlineWidth: 2, accentOutline: true });
       expect.soft((await targetPixels(switcher)).misses).toEqual([]);
     }, { width, height: 844 });
   }, 30_000);

@@ -45,6 +45,23 @@ const rowsNamed = (taskId) => [...document.querySelectorAll("#inbox-list .inbox-
   .filter((row) => row.dataset.key === `tracker_task:${taskId}`);
 const rowFor = (taskId) => rowsNamed(taskId)[0] || null;
 const listReads = () => asked.filter((one) => one.method === "tasks.list").length;
+/** The grouped Inbox face (#1610): which group holds the task's conversation row. */
+const conversationFor = (taskId) => document.querySelector(`#inbox-list .conversation-row[data-key="tracker_task:${taskId}"]`);
+const groupOf = (taskId) => conversationFor(taskId)?.closest("[data-inbox-group]")?.dataset.inboxGroup;
+
+/** Look at the grouped Inbox with every group open, then go back to Projects,
+ *  which keeps the old row coverage. */
+async function inGroupedInbox(look) {
+  modules.inboxView.setInboxView("inbox");
+  try {
+    for (const heading of document.querySelectorAll("#inbox-list .conversation-heading")) {
+      if (heading.getAttribute("aria-expanded") !== "true") heading.click();
+    }
+    await look();
+  } finally {
+    modules.inboxView.setInboxView("projects");
+  }
+}
 
 /** The bridge's own answers, as of the current step. */
 async function call(method, params = {}) {
@@ -92,8 +109,10 @@ beforeAll(async () => {
     installAdapter: (selection) => selection.create(call),
   });
   await greetLiveBridge(context);
-  inboxView.setInboxView("inbox");
-  inboxView.mountInboxList();
+  // Projects keeps the old rows and their reasons; the grouped Inbox is
+  // looked at per step below.
+  inboxView.setInboxView("projects");
+  inboxView.mountInboxList(() => {});
   cacheSync.startCacheSync();
   await taskFeed.startFeed();
   // The first pass ends by taking out the inbox subscription; a push sent
@@ -147,6 +166,11 @@ describe("a watched task in the inbox, over the real wire", () => {
 
     await reach(done);
     await expect.poll(() => rowsNamed(taskId).length, WAIT).toBe(0);
+    // The grouped Inbox keeps a finished watched task under Done.
+    await inGroupedInbox(async () => {
+      await expect.poll(() => groupOf(taskId), WAIT).toBe("done");
+      expect(conversationFor(taskId).querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Task, Done");
+    });
   });
 
   it("keeps agents' own comments quiet, names an ask, and stays quiet once read", async () => {
@@ -160,10 +184,18 @@ describe("a watched task in the inbox, over the real wire", () => {
     // Both comments remain counted, with one unread indicator on the row.
     expect(rowFor(taskId).querySelectorAll(".inbox-status-unread")).toHaveLength(1);
     expect(rowFor(taskId).querySelector(".inbox-unread")).toBe(null);
+    await inGroupedInbox(async () => {
+      await expect.poll(() => groupOf(taskId), WAIT).toBe("unread");
+      expect(Number(conversationFor(taskId).querySelector(".conversation-count")?.textContent)).toBeGreaterThan(0);
+    });
 
     await reach(read);
     await expect.poll(() => rowFor(taskId)?.classList.contains("inbox-quiet"), WAIT).toBe(true);
     await expect.poll(() => rowFor(taskId)?.querySelector(".inbox-status-unread"), WAIT).toBe(null);
+    await inGroupedInbox(async () => {
+      await expect.poll(() => groupOf(taskId), WAIT).not.toBe("unread");
+      expect(conversationFor(taskId).querySelector(".conversation-count")).toBe(null);
+    });
   });
 
   it("shows a mentioned task on creation, then keeps it quiet after reading", async () => {

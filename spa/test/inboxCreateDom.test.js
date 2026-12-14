@@ -240,6 +240,20 @@ describe("making a project on the way", () => {
     expect(dialog().contains(document.activeElement)).toBe(true);
   });
 
+  it("returns after cancellation even as background views continue to paint", async () => {
+    mocks.newRepo.mockImplementation(() => document.querySelector("#scrim").classList.add("show"));
+    await open("agent", { projectKey: "dev-1/proj-2" });
+    pick("__new__");
+    document.querySelector("#scrim").classList.remove("show");
+    const update = setInterval(() => document.querySelector("#opener").classList.toggle("active"), 30);
+    try {
+      await settle();
+      expect(dialog()).not.toBeNull();
+    } finally {
+      clearInterval(update);
+    }
+  });
+
   it("returns to the project it was on when the sheet is cancelled", async () => {
     mocks.newRepo.mockImplementation(() => document.querySelector("#scrim").classList.add("show"));
     await open("agent", { projectKey: "dev-1/proj-2" });

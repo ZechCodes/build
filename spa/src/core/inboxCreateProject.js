@@ -33,9 +33,15 @@ const offersWizard = (support, deviceId) =>
 function whenSurfacesClose(settled) {
   let timer = null;
   const check = () => {
-    clearTimeout(timer);
-    if (document.querySelector(CREATING_SURFACES)) return;
+    if (document.querySelector(CREATING_SURFACES)) {
+      clearTimeout(timer);
+      timer = null;
+      return;
+    }
+    // Unrelated repaints must not restart the wait between sheets.
+    if (timer !== null) return;
     timer = setTimeout(() => {
+      timer = null;
       if (document.querySelector(CREATING_SURFACES)) return;
       observer.disconnect();
       settled();

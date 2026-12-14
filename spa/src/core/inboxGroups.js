@@ -14,10 +14,10 @@ export const HOLD_MS = 5000;
 const doneExpiry = (row) => (Number.isFinite(row.doneAtMs) ? row.doneAtMs + DONE_VISIBLE_MS : null);
 
 /** The row's own group at `now`, or null once a finished row has aged out.
- * Unread always wins; unknown completion time is not evidence of age. */
+ * Unread always wins. Only known recent completions qualify for Done. */
 function naturalGroup(row, now) {
   if (row.unreadCount > 0) return "unread";
-  if (row.done) return (doneExpiry(row) ?? Infinity) > now ? "done" : null;
+  if (row.done) return (doneExpiry(row) ?? -Infinity) > now ? "done" : null;
   return row.working ? "working" : "idle";
 }
 

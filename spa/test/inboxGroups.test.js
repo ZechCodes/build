@@ -44,9 +44,9 @@ describe("classification", () => {
     expect(result.nextAt).toBe(NOW + 1);
   });
 
-  it("keeps a done row with unknown completion visible without an expiry", () => {
+  it("omits read Done rows without evidence they finished in the last 72 hours", () => {
     const result = createInboxGroups().project([row("d", { done: true })], opts());
-    expect(keys(result).done).toEqual(["d"]);
+    expect(keys(result).done).toEqual([]);
     expect(result.nextAt).toBeNull();
   });
 

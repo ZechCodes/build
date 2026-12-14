@@ -7,19 +7,28 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::admission::{drain_resolved, AgentRoster, ClaimTargets};
 use super::call::{prepare, Prepared};
 use super::keys::{prune_retired_keys, PruneError};
-use super::targets::LocalRegistry;
+use super::targets::{AllOf, LocalRegistry};
 use crate::store::webhook_inbox::{ClaimedWebhookCall, WebhookFailureCode, WebhookSettlement};
 use crate::store::{Store, StoreError};
 use crate::webhook_crypto::{KeyStoreError, RecipientKeyStore};
 use crate::webhook_handler::{
     HandlerFailure, HandlerLimits, ScriptRevision, ScriptStore, WebhookRequest,
 };
-use crate::webhook_inbox::{ClaimError, DrainReport, WebhookInbox, WebhookMessageSink};
+use crate::webhook_inbox::{
+    ClaimError, DrainReport, TargetCheck, WebhookInbox, WebhookMessageSink, WebhookTargets,
+};
 use crate::webhook_socket::RevocationGate;
 
 /// How long past its script's deadline a claim stays leased, so a run that
 /// ends at its deadline still settles under its own lease.
 const LEASE_MARGIN_MS: u64 = 60_000;
+
+/// Calls one tick runs before it admits, bounding the time between drains.
+pub const RUN_BATCH: usize = 4;
+
+/// Admissions under one hold of the app lock; the lock is released between
+/// ticks.
+pub const DRAIN_BATCH: usize = 4;
 
 /// Reported outcomes are forgotten after this long. Hosted history and
 /// settings already hold them; the relay retains a call for at most seven
@@ -105,7 +114,8 @@ pub enum Ran {
     Idle,
     /// The runner is stopping: nothing was claimed, or the claim went back.
     Stopped,
-    /// The call could never be opened and was refused before any script.
+    /// The call was refused before any script: it could not be opened, or
+    /// its hook was no longer in force when the script was due to start.
     Refused(WebhookFailureCode),
     /// The call settled with its script's answer: queued, or failed.
     Settled(Result<(), WebhookFailureCode>),
@@ -219,7 +229,34 @@ impl<A: WebhookMessageSink + AgentRoster> WebhookRunner<A> {
             self.hand_back(&claimed)?;
             return Ok(Ran::Stopped);
         }
+        if matches!(prepared, Prepared::Ready { .. }) {
+            if let Some(ran) = self.recheck_binding(&claimed)? {
+                return Ok(ran);
+            }
+        }
         self.settle(&inbox, &claimed, prepared)
+    }
+
+    /// Check the claim's hook again just before its script: the connection
+    /// may have ended, or a fresh welcome or a local revocation may have
+    /// dropped the hook, while the claim waited on the roster and the
+    /// keyring. With no hook list the claim goes back uncharged; a hook no
+    /// longer in force refuses the call. `None` means the script may start.
+    fn recheck_binding(&self, claimed: &ClaimedWebhookCall) -> Result<Option<Ran>, RunError> {
+        let current = AllOf(&[&self.gate, &self.registry]);
+        match current.check(&claimed.id, &claimed.binding) {
+            Ok(TargetCheck::Deliver) => Ok(None),
+            Ok(TargetCheck::Refuse(code)) => {
+                let refusal = WebhookSettlement::Refused(code);
+                self.store
+                    .webhook_settle(&claimed.id, claimed.attempt, refusal, self.now())?;
+                Ok(Some(Ran::Refused(code)))
+            }
+            Err(unavailable) => {
+                self.hand_back(claimed)?;
+                Err(ClaimError::TargetsUnavailable(unavailable).into())
+            }
+        }
     }
 
     fn settle(
@@ -287,6 +324,46 @@ impl<A: WebhookMessageSink + AgentRoster> WebhookRunner<A> {
         Ok(report)
     }
 
+    /// One bounded round of background work: return expired leases, run
+    /// up to [`RUN_BATCH`] calls, admit up to [`DRAIN_BATCH`] messages under
+    /// one hold of the app lock, then prune if `prune`. Returns whether more
+    /// work may be waiting, so the service goes again without idling.
+    /// Failures are logged by kind only and leave the work for a later tick.
+    pub fn tick(&self, prune: bool) -> bool {
+        log_failure("lease recovery", self.maintain());
+        let ran = self.run_batch();
+        let admitted = match self.drain(DRAIN_BATCH) {
+            Ok(report) => report.delivered + report.refused > 0,
+            Err(error) => {
+                log_failure::<()>("admission", Err(error));
+                false
+            }
+        };
+        if prune {
+            log_failure("pruning", self.prune());
+        }
+        ran || admitted
+    }
+
+    /// Run calls until none is claimable, a step fails or the batch is full.
+    fn run_batch(&self) -> bool {
+        let mut ran = false;
+        for _ in 0..RUN_BATCH {
+            match self.run_one() {
+                Ok(Ran::Idle | Ran::Stopped) => break,
+                Ok(Ran::Refused(_) | Ran::Settled(_)) => ran = true,
+                // No hook list (between connections) or a registry outage:
+                // nothing was charged and nothing is wrong to report.
+                Err(RunError::Claim(ClaimError::TargetsUnavailable(_))) => break,
+                Err(error) => {
+                    log_failure::<()>("run", Err(error));
+                    break;
+                }
+            }
+        }
+        ran
+    }
+
     fn reached(&self, _at: Waypoint) {
         #[cfg(test)]
         if let Some(probe) = &self.probe {
@@ -319,4 +396,12 @@ fn failure_code(failure: &HandlerFailure) -> WebhookFailureCode {
         .code()
         .parse()
         .unwrap_or(WebhookFailureCode::HandlerSetupFailed)
+}
+
+/// Log a failed background step by its error alone: store, keyring and
+/// claim errors name what failed, never a call's contents.
+fn log_failure<T>(step: &str, result: Result<T, impl std::fmt::Display>) {
+    if let Err(error) = result {
+        crate::logline::say(format!("webhook runner: {step} failed: {error}"));
+    }
 }

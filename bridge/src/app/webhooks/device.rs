@@ -1,44 +1,73 @@
-//! This device's hook controls, built once at daemon start. Only a paired
-//! device with a task store has any; the recipient keyring and the pinned
-//! scripts live in an owner-only directory under the state root.
-use std::path::Path;
-use std::sync::Arc;
+//! This device's hooks, built once at daemon start. Only a paired device
+//! with a task store has any; the recipient keyring and the pinned scripts
+//! live in an owner-only directory under the state root.
+//!
+//! Wiring gives two things: the hook controls on the app (#1519), and the
+//! [`DeviceWebhooks`] the daemon turns into the runner's service once the
+//! app is shared. Both use one keyring instance, so registration, call
+//! opening and key pruning take the same lock, and the same script root.
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use crate::app::AppState;
 use crate::http::hosted::webhook_device::WebhookDeviceClient;
 use crate::identity::StoredIdentity;
+use crate::store::Store;
 use crate::webhook_controls::{HookControls, HookControlsConfig};
-use crate::webhook_crypto::RecipientKeyStore;
-use crate::webhook_handler::ScriptStore;
+use crate::webhook_crypto::{key_clock_ms, RecipientKeyStore};
+use crate::webhook_handler::{HandlerLimits, ScriptStore};
+use crate::webhook_runner::{
+    PinnedScripts, RunnerParts, ServiceStop, ServiceTiming, WebhookRunner, WebhookService,
+};
+use crate::webhook_socket::RevocationGate;
+
+/// What the runner service is built from, for a device that has hooks.
+pub struct DeviceWebhooks {
+    store: Store,
+    keys: RecipientKeyStore,
+    scripts_root: PathBuf,
+    identity: StoredIdentity,
+    api_url: String,
+}
 
 impl AppState {
     /// Wire hook controls for `stored`, the paired identity `issuer`
-    /// approved. Without one, or when the private files can't be opened,
-    /// the device simply has no hooks to manage.
+    /// approved, and return what the runner is built from. Without one, or
+    /// when the private files can't be opened, the device simply has no
+    /// hooks: no controls and no runner.
     pub fn with_device_webhooks(
         self,
         stored: Option<&StoredIdentity>,
         issuer: &str,
         state_root: &Path,
-    ) -> Self {
+    ) -> (Self, Option<DeviceWebhooks>) {
         let (Some(identity), Some(store)) = (stored, self.store.clone()) else {
-            return self;
+            return (self, None);
         };
         let Ok(api) = WebhookDeviceClient::new(identity, issuer) else {
-            return self;
+            return (self, None);
         };
         let private = state_root.join("webhooks");
         let Some(keys) = RecipientKeyStore::in_dir(&private, &identity.device_id) else {
-            return self;
+            return (self, None);
         };
+        let scripts_root = private.join("scripts");
         let scripts = match crate::private_dir::create_all(&private)
-            .and_then(|()| ScriptStore::open(&private.join("scripts")))
+            .and_then(|()| ScriptStore::open(&scripts_root))
         {
             Ok(scripts) => scripts,
             Err(_) => {
                 eprintln!("webhooks: private state directory unavailable");
-                return self;
+                return (self, None);
             }
+        };
+        let device = DeviceWebhooks {
+            store: store.clone(),
+            keys: keys.clone(),
+            scripts_root,
+            identity: identity.clone(),
+            api_url: issuer.to_owned(),
         };
         let controls = HookControls::new(HookControlsConfig {
             store,
@@ -48,6 +77,41 @@ impl AppState {
             identity_private_key_b64: identity.identity_private_key_b64.clone(),
             issuer: issuer.to_owned(),
         });
-        self.with_webhook_settings(Arc::new(controls))
+        (self.with_webhook_settings(Arc::new(controls)), Some(device))
+    }
+}
+
+impl DeviceWebhooks {
+    pub fn device_id(&self) -> &str {
+        &self.identity.device_id
+    }
+
+    /// The runner over the shared `app`, as a service to spawn once the
+    /// store can no longer be rolled back, and the handle that stops it.
+    /// `None` when the script root can no longer be opened.
+    pub fn service(
+        self,
+        app: Arc<Mutex<AppState>>,
+    ) -> Option<(impl Future<Output = ()> + Send + 'static, ServiceStop)> {
+        let scripts = ScriptStore::open(&self.scripts_root).ok()?;
+        let gate = RevocationGate::new();
+        let runner = WebhookRunner::new(RunnerParts {
+            store: self.store.clone(),
+            keys: self.keys,
+            gate: gate.clone(),
+            handler: Arc::new(PinnedScripts::new(scripts, HandlerLimits::default())),
+            agents: app,
+            clock: Arc::new(key_clock_ms),
+        });
+        let (service, stop) = WebhookService::new(Arc::new(runner), ServiceTiming::default());
+        let (store, identity, api_url) = (self.store, self.identity, self.api_url);
+        let serve = service.serve(move |shutdown| async move {
+            if let Err(error) =
+                crate::webhook_socket::run(store, identity, api_url, gate, shutdown).await
+            {
+                crate::logline::say(format!("webhook socket: not started: {error}"));
+            }
+        });
+        Some((serve, stop))
     }
 }

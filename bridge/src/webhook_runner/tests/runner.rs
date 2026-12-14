@@ -624,3 +624,128 @@ fn a_post_whose_reply_was_lost_is_reconciled_after_restart_never_reposted() {
     assert_eq!(agents.posted, [original], "never posted twice");
     assert_eq!(fx.script_runs(), 1, "the script never reran");
 }
+
+/// Land `change` on the gate after the claim, while the keyring is read.
+fn after_the_claim(fx: &mut Fixture, change: impl Fn(&RevocationGate) + Send + Sync + 'static) {
+    let gate = fx.gate.clone();
+    let runner = std::mem::replace(&mut fx.runner, fixture(Ok(String::new())).runner);
+    fx.runner = runner.with_probe(move |at| {
+        if at == Waypoint::Prepare {
+            change(&gate);
+        }
+    });
+}
+
+#[test]
+fn a_connection_lost_after_the_claim_hands_it_back_before_the_script() {
+    let mut fx = fixture(Ok("x".into()));
+    fx.accept();
+    after_the_claim(&mut fx, RevocationGate::invalidate);
+    assert!(matches!(fx.runner.run_one(), Err(RunError::Claim(_))));
+    assert_eq!(fx.script_runs(), 0);
+    assert_uncharged_and_pending(&fx);
+}
+
+#[test]
+fn a_hook_revoked_by_a_new_welcome_after_the_claim_is_refused_before_the_script() {
+    let mut fx = fixture(Ok("x".into()));
+    fx.accept();
+    after_the_claim(&mut fx, |gate| {
+        gate.update(
+            DEVICE,
+            &HookList {
+                device_epoch: EPOCH,
+                hooks: vec![],
+            },
+        );
+    });
+    assert_eq!(
+        fx.runner.run_one().unwrap(),
+        Ran::Refused(WebhookFailureCode::HookRevoked)
+    );
+    assert_eq!(fx.script_runs(), 0);
+    assert_eq!(fx.runner.drain(8).unwrap(), Default::default());
+    assert!(fx.posted().is_empty());
+    assert_eq!(
+        fx.outcome(),
+        (
+            WebhookCallState::Refused,
+            Some(WebhookFailureCode::HookRevoked)
+        )
+    );
+}
+
+#[test]
+fn a_re_pairing_after_the_claim_is_refused_before_the_script() {
+    let mut fx = fixture(Ok("x".into()));
+    fx.accept();
+    after_the_claim(&mut fx, |gate| welcome(gate, EPOCH + 1));
+    assert_eq!(
+        fx.runner.run_one().unwrap(),
+        Ran::Refused(WebhookFailureCode::HookRevoked)
+    );
+    assert_eq!(fx.script_runs(), 0);
+    assert!(fx.posted().is_empty());
+    assert_eq!(fx.outcome().1, Some(WebhookFailureCode::HookRevoked));
+}
+
+#[test]
+fn a_hook_revoked_locally_after_the_claim_is_refused_before_the_script() {
+    let mut fx = fixture(Ok("x".into()));
+    fx.accept();
+    let store = fx.store.clone();
+    let runner = std::mem::replace(&mut fx.runner, fixture(Ok(String::new())).runner);
+    fx.runner = runner.with_probe(move |at| {
+        if at == Waypoint::Prepare {
+            store
+                .webhook_hook_set_state("hk_1", WebhookHookState::Revoked)
+                .unwrap();
+        }
+    });
+    assert_eq!(
+        fx.runner.run_one().unwrap(),
+        Ran::Refused(WebhookFailureCode::HookRevoked)
+    );
+    assert_eq!(fx.script_runs(), 0);
+    assert!(fx.posted().is_empty());
+}
+
+#[test]
+fn a_tick_runs_a_stored_call_through_to_its_post() {
+    let fx = fixture(Ok("deploy finished".into()));
+    fx.accept();
+    assert!(fx.runner.tick(true), "work was done");
+    assert_eq!(fx.posted().len(), 1);
+    assert_eq!(fx.outcome().0, WebhookCallState::Delivered);
+    assert!(!fx.runner.tick(false), "nothing left");
+}
+
+#[test]
+fn a_live_lease_survives_a_socket_reconnect_and_returns_only_when_it_expires() {
+    let fx = fixture(Ok("x".into()));
+    fx.accept();
+    fx.store
+        .webhook_claim_next(fx.clock.load(Ordering::SeqCst), 60_000)
+        .unwrap()
+        .unwrap();
+    // The socket's connection ends and a fresh welcome arrives.
+    fx.gate.invalidate();
+    welcome(&fx.gate, EPOCH);
+    assert!(!fx.runner.tick(false));
+    assert_eq!(running_calls(&fx), 1, "the reconnect left the lease alone");
+    assert_eq!(fx.script_runs(), 0);
+    fx.clock.fetch_add(60_001, Ordering::SeqCst);
+    assert!(fx.runner.tick(false));
+    assert_eq!(fx.script_runs(), 1);
+    assert_eq!(fx.posted().len(), 1);
+}
+
+#[test]
+fn a_tick_without_a_hook_list_runs_and_charges_nothing() {
+    let fx = fixture(Ok("x".into()));
+    fx.accept();
+    fx.gate.invalidate();
+    assert!(!fx.runner.tick(true));
+    assert_eq!(fx.script_runs(), 0);
+    assert_uncharged_and_pending(&fx);
+}

@@ -752,7 +752,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         ..
     } = loaded;
     let app = daemon_secrets::with_upload_opener(app, &transport_keypair.private_key_b64);
-    let app = app.with_device_webhooks(
+    let (app, device_webhooks) = app.with_device_webhooks(
         stored.as_ref(),
         &runtime.config.api_url,
         &runtime.config.state_root,
@@ -792,6 +792,8 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         .with_live_roster(live_roster.clone())
         .with_push_runtime(push.handle())
         .shared();
+    // Built now, over the shared app; spawned only after probation below.
+    let webhook_service = device_webhooks.and_then(|device| device.service(app.clone()));
     let handler = AppState::handler(app.clone());
     // Start all shared SQL workers before either relay or peer transport can
     // accept requests. Both read lanes reuse this handler's executor.
@@ -889,6 +891,14 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         reachable.clone(),
         local_transport.rtc_permission(),
     ));
+    // The webhook runner (#1520): recovers the calls the last process left
+    // running, then dials its socket and works, whether or not any browser
+    // can reach this device. Not before probation: a store that may still
+    // be rolled back must not recover, acknowledge or run anything.
+    let webhook_stop = webhook_service.map(|(serve, stop)| {
+        tokio::spawn(serve);
+        stop
+    });
     AppState::spawn_done_socket(app.clone(), runtime.mcp_socket.clone());
     AppState::spawn_secret_release_socket(app.clone(), runtime.mcp_socket.clone());
     let idle_threshold = std::env::var("BRIDGE_IDLE_SECONDS")
@@ -942,6 +952,11 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         &local_transport,
     )
     .await;
+    // First, and without the app lock: a webhook step still running claims,
+    // runs and posts nothing more.
+    if let Some(stop) = &webhook_stop {
+        stop.stop();
+    }
     stop_http_service(http_service.take()).await;
     // The one exit the daemon has, whichever way the loop ended: record who was
     // working before the harnesses go with the process. Rolling the binary

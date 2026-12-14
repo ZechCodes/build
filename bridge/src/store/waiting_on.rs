@@ -225,16 +225,18 @@ impl Store {
         })
     }
 
-    /// Whether `release` is still the task's latest `blocked` or `unblocked`
-    /// transition with no wait unresolved now. A release overtaken by a new
-    /// wait is stale, even once that wait resolves before its own release is
-    /// reconciled: the later release is the one that counts (#1571).
-    pub(crate) fn unblocked_release_is_current(
+    /// Where `release` stands. A release overtaken by a later `blocked` or
+    /// `unblocked` transition is stale, even once that wait resolves before
+    /// its own release is reconciled: the later one counts (#1571). A release
+    /// that is still the latest transition while a wait is unresolved again
+    /// waits for reconciliation, which either records that wait (superseding
+    /// it) or finds it resolved again (making it current).
+    pub(crate) fn unblocked_release_standing(
         &self,
         project: &str,
         task_id: &str,
         release: &str,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<ReleaseStanding, StoreError> {
         let conn = self.connection();
         let latest: Option<String> = conn
             .prepare_cached(
@@ -244,8 +246,23 @@ impl Store {
             )?
             .query_row([task_id], |row| row.get(0))
             .optional()?;
-        Ok(latest.as_deref() == Some(release) && !is_blocked(&conn, task_id, project)?)
+        if latest.as_deref() != Some(release) {
+            return Ok(ReleaseStanding::Superseded);
+        }
+        Ok(if is_blocked(&conn, task_id, project)? {
+            ReleaseStanding::AwaitingReconciliation
+        } else {
+            ReleaseStanding::Current
+        })
     }
+}
+
+/// See [`Store::unblocked_release_standing`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReleaseStanding {
+    Superseded,
+    AwaitingReconciliation,
+    Current,
 }
 
 fn create_task_in_tx(

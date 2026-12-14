@@ -183,6 +183,7 @@ impl StoreWriter {
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let mut batch = super::sync::PublicationBatch::default();
                 let result = work(&transaction, &mut batch)?;
+                super::task_custody::settle_wait_ends(&transaction)?;
                 {
                     #[cfg(test)]
                     let _phase = crate::timing::phase_samples::phase("sql.write.publication");

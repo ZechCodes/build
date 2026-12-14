@@ -103,6 +103,16 @@ impl Store {
         })
     }
 
+    /// Parks a notice until its task's next reconciliation requeues it.
+    pub(crate) fn hold_delivery_notice(&self, id: &str) -> Result<(), StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            let mut notice =
+                load_notice(tx, id)?.ok_or_else(|| invalid("delivery notice not found"))?;
+            notice.state = "waiting".into();
+            write_notice(tx, &notice)
+        })
+    }
+
     pub fn settle_delivery_notice(&self, id: &str) -> Result<(), StoreError> {
         self.in_waiting_on_transaction(|tx| {
             let mut notice =
@@ -111,4 +121,14 @@ impl Store {
             write_notice(tx, &notice)
         })
     }
+}
+
+/// A reconciliation of `task_id` settles what its held notices waited on.
+pub(in crate::store) fn requeue_held(tx: &Connection, task_id: &str) -> Result<(), StoreError> {
+    tx.prepare_cached(
+        "UPDATE tracker_delivery_notices SET state='queued', record=json_set(record,'$.state','queued')
+         WHERE state='waiting' AND task_id=?1",
+    )?
+    .execute([task_id])?;
+    Ok(())
 }

@@ -3,7 +3,7 @@ use super::dispatch::envelope_of;
 use super::notice_words;
 use super::StoredAnswer;
 use crate::app::AppState;
-use crate::store::{DeliveryIntent, DeliveryNotice};
+use crate::store::{DeliveryIntent, DeliveryNotice, ReleaseStanding};
 use crate::tracker::{Assignee, Task, TaskEvent, TaskEventKind};
 use serde_json::{json, Value};
 
@@ -28,6 +28,12 @@ impl AppState {
                 return Ok(true);
             }
         };
+        if self.release_awaits_reconciliation(&task, &notice)? {
+            self.tracker_store()?
+                .hold_delivery_notice(&notice.id)
+                .stored()?;
+            return Ok(true);
+        }
         if notice.admitted.is_none() {
             let frozen = self.freeze_task_delivery_notice(&project, &task, &notice)?;
             notice = self
@@ -231,14 +237,31 @@ impl AppState {
         release: &str,
     ) -> Result<Option<String>, String> {
         if task.state != crate::tracker::TaskState::Open
-            || !self
-                .tracker_store()?
-                .unblocked_release_is_current(&task.project_path, &task.id, release)
-                .stored()?
+            || self.release_standing(task, release)? != ReleaseStanding::Current
         {
             return Ok(None);
         }
         self.stopped_holder(project, task)
+    }
+
+    fn release_standing(&self, task: &Task, release: &str) -> Result<ReleaseStanding, String> {
+        self.tracker_store()?
+            .unblocked_release_standing(&task.project_path, &task.id, release)
+            .stored()
+    }
+
+    /// A release whose task waits again before that wait is reconciled is
+    /// neither delivered nor dropped: the holder would get no wake-up if the
+    /// wait resolves again first, since no new release is recorded then.
+    /// It is held until reconciliation decides it.
+    fn release_awaits_reconciliation(
+        &self,
+        task: &Task,
+        notice: &DeliveryNotice,
+    ) -> Result<bool, String> {
+        Ok(notice.payload["kind"] == "unblocked"
+            && task.state == crate::tracker::TaskState::Open
+            && self.release_standing(task, &notice.id)? == ReleaseStanding::AwaitingReconciliation)
     }
 
     fn has_no_live_assignment(&self, task: &Task) -> Result<bool, String> {

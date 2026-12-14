@@ -1,6 +1,6 @@
 //! Durable explicit assignment authority. Task history and reads never arm work.
 mod lifecycle;
-mod notices;
+pub(in crate::store) mod notices;
 mod writes;
 
 use super::{tracker, Store, StoreError};

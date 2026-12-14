@@ -23,6 +23,9 @@ WHERE CASE WHEN json_valid(record) THEN json_extract(record,'$.kind') IN
     ('moved','assigned','unassigned','dispatched','closed','reopened','placed','unblocked') END;
 CREATE INDEX IF NOT EXISTS task_custody_parked_receipts ON task_custody_receipts(task_id)
 WHERE substr(episode,1,13)='["[\"parked\"';
+-- Parked receipts a write may have ended, settled from the final state just
+-- before the writer commits (#1571).
+CREATE TABLE IF NOT EXISTS task_custody_wait_ends (task_id TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS task_custody_comments_by_author ON tracker_comments(task_id,
     CASE WHEN json_valid(record) THEN json_extract(record,'$.author.agent_id') END,
     created_at,id);
@@ -230,17 +233,21 @@ fn ended_parked_sql() -> &'static str {
     })
 }
 
-// A parked episode is one unbroken run of qualifying waits. These end it the
-// moment the run empties, between sweeps too (#1571): an unlinked edge, a
-// waiter no longer held (closed, Done, moved back or unassigned), or a held
-// handoff that lapsed. Each checks only the prerequisites the write touched,
-// and only those with a parked receipt.
+// A parked episode is one unbroken run of qualifying waits, ended the moment
+// the run empties, between sweeps too (#1571). A write that may end one marks
+// the prerequisite: an unlinked edge, a waiter that stopped qualifying
+// (closed, Done, moved back, unassigned, or a held handoff that lapsed), or a
+// recorded change to the prerequisite itself, such as a review verdict that
+// resolves or re-opens an approval wait. The writer then settles each mark
+// from the transaction's final state, so a value that drops and returns
+// inside one transaction (a replaced handoff) never ends an episode. Only
+// prerequisites with a parked receipt are marked.
 fn wait_end_triggers() -> String {
-    let end = |prerequisites: &str| {
+    let mark = |prerequisites: &str| {
         format!(
-            "DELETE FROM task_custody_receipts WHERE task_id IN ({prerequisites})
-             AND {PARKED_RECEIPT} AND NOT {};",
-            has_held_wait("task_custody_receipts.task_id")
+            "INSERT OR IGNORE INTO task_custody_wait_ends(task_id)
+             SELECT task_id FROM task_custody_receipts
+             WHERE task_id IN ({prerequisites}) AND {PARKED_RECEIPT};"
         )
     };
     let waits_of = |task: &str| {
@@ -251,24 +258,62 @@ fn wait_end_triggers() -> String {
             "CASE WHEN json_valid({row}.record) THEN json_extract({row}.record,'$.assignee') END"
         )
     };
+    // The waiter after the write still holds its waits: nothing can end.
+    let still_held = format!(
+        "NEW.state='open' AND NEW.status<>'done'
+         AND (NEW.status IN ('in_progress','in_review') OR {} IS NOT NULL
+              OR EXISTS(SELECT 1 FROM tracker_task_query_sources q
+                        WHERE q.task_id=NEW.id AND q.pending_held=1))",
+        assignee("NEW")
+    );
     format!(
-        "CREATE TRIGGER IF NOT EXISTS task_custody_wait_unlinked
+        "DROP TRIGGER IF EXISTS task_custody_wait_unlinked;
+         DROP TRIGGER IF EXISTS task_custody_waiter_released;
+         DROP TRIGGER IF EXISTS task_custody_handoff_lapsed;
+         DROP TRIGGER IF EXISTS task_custody_prerequisite_changed;
+         CREATE TRIGGER task_custody_wait_unlinked
          AFTER DELETE ON tracker_task_dependencies BEGIN {} END;
-         CREATE TRIGGER IF NOT EXISTS task_custody_waiter_released
+         CREATE TRIGGER task_custody_waiter_released
          AFTER UPDATE OF state,status,record ON tracker_tasks
-         WHEN OLD.state='open' AND OLD.status<>'done'
-          AND (NEW.state IS NOT OLD.state OR NEW.status IS NOT OLD.status
-               OR {} IS NOT {})
+         WHEN OLD.state='open' AND OLD.status<>'done' AND NOT ({still_held})
          BEGIN {} END;
-         CREATE TRIGGER IF NOT EXISTS task_custody_handoff_lapsed
+         CREATE TRIGGER task_custody_handoff_lapsed
          AFTER UPDATE OF pending_held ON tracker_task_query_sources
-         WHEN OLD.pending_held=1 AND NEW.pending_held=0 BEGIN {} END;",
-        end("OLD.waiting_on_task_id"),
-        assignee("NEW"),
-        assignee("OLD"),
-        end(&waits_of("NEW.id")),
-        end(&waits_of("NEW.task_id")),
+         WHEN OLD.pending_held=1 AND NEW.pending_held=0 BEGIN {} END;
+         CREATE TRIGGER task_custody_prerequisite_changed
+         AFTER INSERT ON tracker_dependency_reconcile BEGIN {} END;",
+        mark("OLD.waiting_on_task_id"),
+        mark(&waits_of("NEW.id")),
+        mark(&waits_of("NEW.task_id")),
+        mark("NEW.source_task_id"),
     )
+}
+
+// Ends each marked parked receipt whose task has no qualifying wait in the
+// final state, then clears the marks.
+fn settle_wait_ends_sql() -> &'static str {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "DELETE FROM task_custody_receipts
+             WHERE task_id IN (SELECT task_id FROM task_custody_wait_ends)
+             AND {PARKED_RECEIPT} AND NOT {}",
+            has_held_wait("task_custody_receipts.task_id")
+        )
+    })
+}
+
+/// Runs in every writer transaction just before it commits.
+pub(super) fn settle_wait_ends(conn: &Connection) -> Result<(), StoreError> {
+    let marked: bool = conn
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM task_custody_wait_ends)")?
+        .query_row([], |row| row.get(0))?;
+    if marked {
+        conn.prepare_cached(settle_wait_ends_sql())?.execute([])?;
+        conn.prepare_cached("DELETE FROM task_custody_wait_ends")?
+            .execute([])?;
+    }
+    Ok(())
 }
 
 /// Installs the custody indexes and triggers that read the task summary

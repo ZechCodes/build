@@ -284,6 +284,9 @@ describe("active-row hold", () => {
     groups.project([row("a")], at(NOW + 1, "a", { expanded }));
     const promoted = groups.project([row("a", { unreadCount: 1 })], at(NOW + 2, "a", { expanded }));
     expect(keys(promoted)).toEqual({ unread: ["a"], working: [], idle: [], done: [] });
+    expect(promoted.revealUnread).toBe(true);
+    const next = groups.project([row("a", { unreadCount: 2 })], at(NOW + 3, "a", { expanded }));
+    expect(next.revealUnread).toBe(false);
   });
 
   it("does not start a hold for an unread promotion", () => {
@@ -302,16 +305,15 @@ describe("active-row hold", () => {
     expect(keys(groups.project([row("a")], at(NOW + 3))).idle).toEqual(["a"]);
   });
 
-  it("drops holds immediately when an explicit filter changes", () => {
+  it("preserves a hold across matching filter changes until filtered out", () => {
     const groups = createInboxGroups();
     groups.project([working("a")], at(NOW));
     groups.project([row("a")], at(NOW + 1));
-    const kindFiltered = groups.project([row("a")], at(NOW + 2, "a", { kind: "chat" }));
-    expect(keys(kindFiltered)).toEqual({ unread: [], working: [], idle: ["a"], done: [] });
-
-    groups.project([working("a")], at(NOW + 3, "a", { kind: "chat" }));
-    groups.project([row("a")], at(NOW + 4, "a", { kind: "chat" }));
-    expect(keys(groups.project([row("a")], at(NOW + 5, "a", { kind: "chat", projectKey: "p1" }))).idle).toEqual(["a"]);
+    const filter = (ms, over) => keys(groups.project([row("a")], at(NOW + ms, "a", over)));
+    expect(filter(2, { kind: "chat" }).working).toEqual(["a"]);
+    expect(filter(3, { kind: "chat", projectKey: "p1" }).working).toEqual(["a"]);
+    expect(filter(4, { projectKey: "p2" }).working).toEqual([]);
+    expect(filter(5, {}).idle).toEqual(["a"]);
   });
 
   it("drops a hold when its group is collapsed", () => {

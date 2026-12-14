@@ -45,6 +45,7 @@ export function createConversationInbox({ redraw, open, create, renderTask }) {
     const activeKey = activeConversationKey(rows, route, { selectedAgentId });
     const options = { expanded, projectKey, kind, now, activeKey };
     const result = grouping.project(rows, options);
+    if (result.revealUnread) expanded.add("unread");
     publishInboxAttentionCount(result.totalUnread);
     if (visible && list) {
       renderInboxGroups(list, { ...options, ...result, projects, onFilter, onClear, onToggle,

@@ -49,19 +49,10 @@ function byLastMessageDescending(left, right) {
 const earliest = (times) => times.reduce((min, at) => (at != null && (min == null || at < min) ? at : min), null);
 
 export function createInboxGroups() {
-  let filterKey = null;
   let shownIn = new Map();
   const heldIn = new Map();
   let lastActiveKey = null;
   const graceUntil = new Map();
-
-  function resetOnFilterChange({ projectKey, kind }) {
-    const next = JSON.stringify([projectKey ?? null, kind ?? null]);
-    if (next === filterKey) return;
-    filterKey = next;
-    shownIn = new Map();
-    heldIn.clear();
-  }
 
   /** Leaving a row starts its HOLD_MS grace; while active its hold is indefinite. */
   function trackNavigation({ activeKey = null, now }) {
@@ -100,7 +91,6 @@ export function createInboxGroups() {
   }
 
   function project(rows, options) {
-    resetOnFilterChange(options);
     trackNavigation(options);
     const all = latestByKey(rows);
     const visible = all.filter((row) => matchesFilters(row, options));
@@ -113,6 +103,10 @@ export function createInboxGroups() {
       placed.set(row.key, group);
     }
     for (const key of heldIn.keys()) if (!placed.has(key)) heldIn.delete(key);
+    // Unread always wins. Reveal it once when promotion would hide a
+    // selected row or one still within its navigation grace period.
+    const revealUnread = !options.expanded.has("unread") && groups.unread.some(row =>
+      mayHold(row.key, options) && options.expanded.has(shownIn.get(row.key)));
     shownIn = placed;
     for (const name of GROUP_NAMES) groups[name].sort(byLastMessageDescending);
     const doneExpiries = visible.filter((row) => naturalGroup(row, options.now) === "done").map(doneExpiry);
@@ -120,6 +114,7 @@ export function createInboxGroups() {
     const totalUnread = unreadSum(all);
     return {
       groups,
+      revealUnread,
       hiddenUnread: totalUnread - unreadSum(visible),
       totalUnread,
       nextAt: earliest([...doneExpiries, ...holdExpiries]),

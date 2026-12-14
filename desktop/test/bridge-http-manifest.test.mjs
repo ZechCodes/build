@@ -112,6 +112,25 @@ test("legacy and read-only task secret openings keep baseline operations mandato
   }), { code: "incompatible_transport" });
 });
 
+test("desktop admits exactly the optional operations in the fixture shared with the SPA", () => {
+  const current = manifest();
+  const optional = JSON.parse(readFileSync(new URL("../../fixtures/api/http/optional-operations.json", import.meta.url)));
+  const allowed = new Set([...optional.legacy_client_optional, ...optional.bridge_withheld]);
+  const ids = current.operations.map(({ operationId }) => operationId);
+  const accepted = ids.filter((id) => {
+    const transport = { ...current.transport, operation_ids: current.transport.operation_ids.filter((other) => other !== id) };
+    try {
+      compatibleTransport(current, transport);
+      return true;
+    } catch (error) {
+      assert.equal(error.code, "incompatible_transport");
+      return false;
+    }
+  });
+  assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
+  assert.equal(accepted.length, 10);
+});
+
 test("management operations are optional when admitting desktop transport", () => {
   const current = manifest();
   const management = ["secrets_inventory", "secrets_edit"];

@@ -1199,6 +1199,7 @@ pub(crate) use tests::secret_qualification::HttpQualification;
 
 #[cfg(test)]
 mod tests {
+    pub(super) mod advertised;
     mod discovery;
     mod project_unread;
     mod secret_edit;

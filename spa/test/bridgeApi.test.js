@@ -36,6 +36,11 @@ const greetingV1 = (over = {}) => ({
   ...over,
 });
 
+it("recognizes inbox message facts only when advertised", () => {
+  expect(v1.capabilitiesOf({ api_version: "3.56.0", capabilities: ["inbox.messageFacts"] }).inbox.messageFacts).toBe(true);
+  expect(v1.capabilitiesOf(null).inbox.messageFacts).toBe(false);
+});
+
 describe("semver", () => {
   it("parses a full version", () => {
     expect(parse("1.2.3")).toEqual({ major: 1, minor: 2, patch: 3, prerelease: "" });
@@ -133,6 +138,7 @@ describe("adapter selection", () => {
       secrets: { attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false },
       conversations: { settings: true, reset: false },
       github: { repos: false },
+      inbox: { messageFacts: false },
       messages: { context: false },
       threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true },
       branches: { finishDelete: false },

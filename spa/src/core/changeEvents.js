@@ -124,6 +124,7 @@ const NO_CAPABILITIES = Object.freeze({
   threads: Object.freeze({ postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: false }),
   branches: Object.freeze({ finishDelete: false }),
   push: Object.freeze({ registerKey: false, revokeKey: false }),
+  inbox: Object.freeze({ messageFacts: false }),
   agents: Object.freeze({ createdBy: false, projectWorkers: false }),
   projects: Object.freeze({ updateSource: false, syncBase: false, syncBasePath: false }),
   environments: Object.freeze({ list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false }),

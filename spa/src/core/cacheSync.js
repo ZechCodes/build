@@ -803,7 +803,9 @@ async function readRuntimeBoard(context, priority, fence) {
   await writeUsageLimits(context.deviceId, board.usage_limits);
   await enrichDeviceRuntimeBoard(context.deviceId, { pending: [], external_worktrees: [], plans: [], runs: [], ...board },
     () => context.active() && deviceScopedSyncOwns(context.deviceId), { fence });
-  await refreshProjectAgents(context, null);
+  // A normal entity invalidation refreshes only that owner's complete roster.
+  // Recovery also verifies workers whose start or stop arrived while offline.
+  if (priority === "foreground") await refreshProjectAgents(context, null);
 }
 
 // No environment journal projection exists yet. Both sync paths share this
@@ -822,12 +824,14 @@ async function landOwnershipList(context, kind, rows, before, fence) {
   await writeSessionList(reading, kind, incoming, before);
 }
 
-/** A scoped project row only observes its pin. Confirm previously running
- * workers through the whole roster while the journal owns membership. */
-async function refreshScopedWorkingProjectRoster(context, entityId) {
+/** Board digests only include the pin. The device journal owns membership
+ * but carries neither working clocks nor the inbox dates of project workers. */
+async function refreshScopedProjectRoster(context, entityId, messageFacts) {
+  if (!entityId) return;
   const address = projectAgentsAddress(context.deviceId, entityId);
   const held = await heldValue(context, entityId, address.kind);
-  if (!held?.agents?.some((agent) => agent.id !== held.pinned_agent_id && agent.working === true)) return;
+  if (!held?.agents?.some((agent) => agent.id !== held.pinned_agent_id
+    && (agent.working || (messageFacts && agent.watched !== false)))) return;
   const active = () => context.active() && deviceScopedSyncOwns(context.deviceId);
   if (!active()) return;
   const fence = pushFence();
@@ -844,7 +848,7 @@ async function refreshProjectAgents(context, projects, entityId = null, afterWri
   const owners = projects || await heldValue(context, "", "projects") || [];
   const targeted = owners.filter((project) => !entityId || (project.entity_id || project.run_id) === entityId);
   if (deviceScopedSyncOwns(context.deviceId)) {
-    await Promise.all(targeted.map((project) => refreshScopedWorkingProjectRoster(context, project.entity_id || project.run_id)));
+    await Promise.all(targeted.map((project) => refreshScopedProjectRoster(context, project.entity_id || project.run_id, capabilities.inbox?.messageFacts)));
     return;
   }
   const owner = context;

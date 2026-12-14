@@ -565,25 +565,6 @@ impl FrameTimer {
     /// The returned guard derefs to the state. While it lives, `bridge.stats`
     /// names this frame's method as the lock holder.
     pub fn lock<'a, T>(&'a self, state: &'a Arc<Mutex<T>>) -> LockedFor<'a, T> {
-        self.acquire(state, Vec::new())
-    }
-
-    /// Set aside release samples before taking AppState. Each long hold
-    /// consumes over 100 ms of the reservation deadline.
-    pub(crate) fn lock_for_spawn<'a, T>(
-        &'a self,
-        state: &'a Arc<Mutex<T>>,
-        timeout: Duration,
-    ) -> LockedFor<'a, T> {
-        let releases = 1 + (timeout.as_millis() / LONG_APP_HOLD.as_millis()) as usize;
-        self.acquire(state, Vec::with_capacity(releases))
-    }
-
-    fn acquire<'a, T>(
-        &'a self,
-        state: &'a Arc<Mutex<T>>,
-        condvar_releases: Vec<(OffsetDateTime, Duration)>,
-    ) -> LockedFor<'a, T> {
         #[cfg(test)]
         self.mark_request("app_wait_start");
         let asked_at = app_lock_now();
@@ -604,7 +585,6 @@ impl FrameTimer {
             guard: Some(guard),
             timer: self,
             acquired_at,
-            condvar_releases,
             #[cfg(test)]
             phase_sample: phase_samples::LockSample::begin(self),
         }
@@ -663,7 +643,6 @@ pub struct LockedFor<'a, T> {
     guard: Option<MutexGuard<'a, T>>,
     timer: &'a FrameTimer,
     acquired_at: Instant,
-    condvar_releases: Vec<(OffsetDateTime, Duration)>,
     #[cfg(test)]
     phase_sample: Option<phase_samples::LockSample>,
 }
@@ -675,16 +654,17 @@ impl<'a, T> LockedFor<'a, T> {
     /// Each wait closes the current hold. The condition variable returns only
     /// after reacquiring AppState, so the entire interval belongs to spawn wait.
     /// Lock wait measures explicit acquisitions made by FrameTimer.
-    pub fn wait_until(
+    pub(crate) fn wait_until(
         mut self,
         condvar: &Condvar,
         timeout: Duration,
+        log: &mut SpawnWaitLog<'_>,
         mut ready: impl FnMut(&mut T) -> bool,
     ) -> LockedFor<'a, T> {
         let started = Instant::now();
         while !ready(&mut self) {
             let (guard, timed_out) =
-                self.wait_once(condvar, timeout.saturating_sub(started.elapsed()));
+                self.wait_once(condvar, timeout.saturating_sub(started.elapsed()), log);
             self = guard;
             if timed_out {
                 break;
@@ -693,25 +673,27 @@ impl<'a, T> LockedFor<'a, T> {
         self
     }
 
-    fn wait_once(mut self, condvar: &Condvar, timeout: Duration) -> (Self, bool) {
+    fn wait_once(
+        mut self,
+        condvar: &Condvar,
+        timeout: Duration,
+        log: &mut SpawnWaitLog<'_>,
+    ) -> (Self, bool) {
         #[cfg(test)]
         self.phase_sample.take();
         let guard = self.guard.take().expect("held until drop");
         self.timer.clock.hold_ended();
-        let held = app_lock_now().duration_since(self.acquired_at);
-        self.record_hold(held);
-        if held > LONG_APP_HOLD && self.condvar_releases.len() < self.condvar_releases.capacity() {
-            // Std gives no callback between release and reacquisition. Save
-            // the release timestamp and write it when the guard finally drops.
-            self.condvar_releases
-                .push((OffsetDateTime::now_utc(), held));
-        }
-        let asked_at = app_lock_now();
-        let (guard, result) = condvar
-            .wait_timeout(guard, timeout)
-            .expect("the app mutex is never poisoned by a waiter");
+        let release = app_lock_now();
+        let held = release.duration_since(self.acquired_at);
+        let stamp = (held > LONG_APP_HOLD).then(OffsetDateTime::now_utc);
+        let result = condvar.wait_timeout(guard, timeout);
         let acquired_at = app_lock_now();
-        let waited = acquired_at.duration_since(asked_at);
+        self.record_hold(held);
+        if let Some(released_at) = stamp {
+            log.record(released_at, held);
+        }
+        let (guard, result) = result.expect("the app mutex is never poisoned by a waiter");
+        let waited = acquired_at.duration_since(release);
         self.timer
             .spawn_wait_micros
             .fetch_add(micros(waited), Ordering::Relaxed);
@@ -763,18 +745,59 @@ impl<T> Drop for LockedFor<'_, T> {
             self.record_hold(held);
             held
         });
-        let method = self.timer.method.method.as_str();
+        if let Some(held) = held {
+            report_app_lock_hold(
+                &self.timer.method.method,
+                held,
+                self.timer.clock.sink.as_ref(),
+            );
+        }
+    }
+}
+
+/// Deferred release samples for one contended spawn claim. The caller owns
+/// the buffer on its slow-path stack and drops it after unlocking AppState.
+pub(crate) struct SpawnWaitLog<'a> {
+    timer: &'a FrameTimer,
+    releases: &'a mut [Option<(OffsetDateTime, Duration)>],
+    count: usize,
+}
+
+impl<'a> SpawnWaitLog<'a> {
+    /// Each logged hold consumed over 100 ms of the claim deadline.
+    pub(crate) const fn slots_for(timeout: Duration) -> usize {
+        1 + (timeout.as_millis() / LONG_APP_HOLD.as_millis()) as usize
+    }
+
+    pub(crate) fn new(
+        timer: &'a FrameTimer,
+        releases: &'a mut [Option<(OffsetDateTime, Duration)>],
+    ) -> Self {
+        Self {
+            timer,
+            releases,
+            count: 0,
+        }
+    }
+
+    fn record(&mut self, released_at: OffsetDateTime, held: Duration) {
+        if let Some(slot) = self.releases.get_mut(self.count) {
+            *slot = Some((released_at, held));
+            self.count += 1;
+        }
+    }
+}
+
+impl Drop for SpawnWaitLog<'_> {
+    fn drop(&mut self) {
         let sink = &self.timer.clock.sink;
-        for &(released_at, duration) in &self.condvar_releases {
-            report_app_lock_hold(method, duration, |line| {
+        for &(released_at, held) in self.releases[..self.count].iter().flatten() {
+            report_app_lock_hold(&self.timer.method.method, held, |line| {
                 sink(&format!(
                     "{line} released_at={}",
                     crate::logline::stamp_at(released_at)
                 ));
             });
-        }
-        if let Some(held) = held {
-            report_app_lock_hold(method, held, sink.as_ref());
         }
     }
 }
@@ -924,6 +947,34 @@ mod aggregate_tests;
 mod tests {
     use super::app_lock::TestLockClock;
     use super::*;
+
+    // Count allocations only for the acquisition on the regression test's
+    // thread. The test binary otherwise uses the normal system allocator.
+    thread_local! {
+        static ALLOCATIONS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    struct CountingAllocator;
+
+    #[global_allocator]
+    static TEST_ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|counter| {
+                if let Some(count) = counter.get() {
+                    counter.set(Some(count + 1));
+                }
+            });
+            // SAFETY: The allocator forwards the caller's layout unchanged.
+            unsafe { std::alloc::System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: std::alloc::Layout) {
+            // SAFETY: The pointer was allocated by System with this layout.
+            unsafe { std::alloc::System.dealloc(pointer, layout) }
+        }
+    }
 
     #[test]
     fn a_frame_is_counted_under_its_own_method() {
@@ -1260,8 +1311,11 @@ mod tests {
         let (clock, _) = recording_clock();
         let state = Arc::new(Mutex::new(()));
         let timer = clock.frame("agent.deliver");
-        let claim = timer.lock_for_spawn(&state, Duration::from_secs(30));
-        assert_eq!(claim.condvar_releases.capacity(), 0);
+        ALLOCATIONS.with(|counter| counter.set(Some(0)));
+        let claim = std::hint::black_box(timer.lock(&state));
+        let allocations = ALLOCATIONS.with(|counter| counter.replace(None));
+        drop(claim);
+        assert_eq!(allocations, Some(0));
     }
 
     #[test]
@@ -1269,11 +1323,12 @@ mod tests {
         let (clock, _) = recording_clock();
         let state = Arc::new(Mutex::new(false));
         let timer = clock.frame("agent.deliver");
-        let held = timer.lock_for_spawn(&state, Duration::ZERO).wait_until(
-            &Condvar::new(),
-            Duration::ZERO,
-            |ready| *ready,
-        );
+        let mut releases = [None; 1];
+        let mut log = SpawnWaitLog::new(&timer, &mut releases);
+        let held =
+            timer
+                .lock(&state)
+                .wait_until(&Condvar::new(), Duration::ZERO, &mut log, |ready| *ready);
         let live = clock.stats();
         assert_eq!(
             live["methods"]["agent.deliver"]["lock_acquisition_wait"]["count"],
@@ -1292,9 +1347,12 @@ mod tests {
         let (clock, _) = recording_clock();
         let state = Arc::new(Mutex::new(true));
         let timer = clock.frame("agent.deliver");
-        let held = timer
-            .lock(&state)
-            .wait_until(&Condvar::new(), Duration::ZERO, |ready| *ready);
+        let mut releases = [None; 1];
+        let mut log = SpawnWaitLog::new(&timer, &mut releases);
+        let held =
+            timer
+                .lock(&state)
+                .wait_until(&Condvar::new(), Duration::ZERO, &mut log, |ready| *ready);
         assert_eq!(
             clock.stats()["methods"]["agent.deliver"]["lock_acquisition_wait"]["count"],
             1
@@ -1337,7 +1395,9 @@ mod tests {
         let time = TestLockClock::start();
         let timer = clock.frame("agent.deliver");
         let timeout = Duration::from_secs(5);
-        let held = timer.lock_for_spawn(&state, timeout);
+        let mut releases = [None; 1];
+        let mut log = SpawnWaitLog::new(&timer, &mut releases);
+        let held = timer.lock(&state);
         let before_wait = timer.spent().lock_wait;
         time.advance_ms(125);
 
@@ -1349,7 +1409,7 @@ mod tests {
                 *guard = true;
                 woken.notify_all();
             });
-            let held = held.wait_until(&woken, timeout, |ready| *ready);
+            let held = held.wait_until(&woken, timeout, &mut log, |ready| *ready);
             assert!(*held, "the waiter woke on the condition");
             assert!(
                 lines.lock().unwrap().is_empty(),
@@ -1359,6 +1419,7 @@ mod tests {
             publisher.join().unwrap();
         });
 
+        drop(log);
         let spent = timer.spent();
         assert_eq!(spent.lock_wait, before_wait);
         assert_eq!(spent.held, Duration::from_millis(125));

@@ -13,7 +13,7 @@ use crate::orchestrator::{ActivePlan, PreparedAgentLaunch};
 use crate::screen::{ScreenHandle, TerminalHandle};
 use crate::store::now_rfc3339;
 use crate::thread::{SessionInstance, SessionStart};
-use crate::timing::FrameTimer;
+use crate::timing::{FrameTimer, LockedFor, SpawnWaitLog};
 #[cfg(test)]
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -240,34 +240,59 @@ pub(in crate::app) fn claim_agent_spawn(
     timer: &FrameTimer,
 ) -> Result<SpawnDecision, StartFailure> {
     let deadline = std::time::Instant::now() + AGENT_SPAWN_WAIT;
-    let mut s = timer.lock_for_spawn(state, AGENT_SPAWN_WAIT);
+    let mut app = timer.lock(state);
+    if let Some(decision) = claim_available_spawn(&mut app, key, request)? {
+        return Ok(decision);
+    }
+    wait_for_spawn_claim(app, key, request, deadline, timer)
+}
+
+fn claim_available_spawn(
+    app: &mut AppState,
+    key: &TabKey,
+    request: &AgentSpawnRequest<'_>,
+) -> Result<Option<SpawnDecision>, StartFailure> {
+    app.refuse_archived_entity(request.owner)
+        .map_err(StartFailure::Deferred)?;
+    app.refuse_run_recovery(request.owner)
+        .map_err(StartFailure::Deferred)?;
+    if !app.agent_target_exists(
+        request.owner,
+        request.agent_id,
+        request.conversation_id,
+        &key.root,
+    ) {
+        return Ok(Some(SpawnDecision::NoSession));
+    }
+    match app.session_registry.spawn_availability(
+        key,
+        request.owner,
+        request.agent_id,
+        request.force_fresh,
+    ) {
+        SpawnAvailability::Live(wire_id) => Ok(Some(SpawnDecision::Live(wire_id))),
+        SpawnAvailability::Available => reserve_agent_spawn(app, key, request)
+            .map(|reserved| Some(SpawnDecision::Reserved(Box::new(reserved))))
+            .map_err(StartFailure::Failed),
+        SpawnAvailability::Claimed => Ok(None),
+    }
+}
+
+/// Reserve stack space only after finding another spawn already in progress.
+/// Drop the app guard before flushing any captured release samples.
+#[cold]
+#[inline(never)]
+fn wait_for_spawn_claim(
+    app: LockedFor<'_, AppState>,
+    key: &TabKey,
+    request: &AgentSpawnRequest<'_>,
+    deadline: std::time::Instant,
+    timer: &FrameTimer,
+) -> Result<SpawnDecision, StartFailure> {
+    let mut releases = [None; SpawnWaitLog::slots_for(AGENT_SPAWN_WAIT)];
+    let mut log = SpawnWaitLog::new(timer, &mut releases);
+    let mut app = app;
     loop {
-        s.refuse_archived_entity(request.owner)
-            .map_err(StartFailure::Deferred)?;
-        s.refuse_run_recovery(request.owner)
-            .map_err(StartFailure::Deferred)?;
-        if !s.agent_target_exists(
-            request.owner,
-            request.agent_id,
-            request.conversation_id,
-            &key.root,
-        ) {
-            return Ok(SpawnDecision::NoSession);
-        }
-        match s.session_registry.spawn_availability(
-            key,
-            request.owner,
-            request.agent_id,
-            request.force_fresh,
-        ) {
-            SpawnAvailability::Live(wire_id) => return Ok(SpawnDecision::Live(wire_id)),
-            SpawnAvailability::Available => {
-                return reserve_agent_spawn(&mut s, key, request)
-                    .map(|reserved| SpawnDecision::Reserved(Box::new(reserved)))
-                    .map_err(StartFailure::Failed);
-            }
-            SpawnAvailability::Claimed => {}
-        }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return Err(format!(
@@ -276,10 +301,13 @@ pub(in crate::app) fn claim_agent_spawn(
             )
             .into());
         }
-        let finished = s.session_registry.spawn_finished();
-        s = s.wait_until(&finished, left, |state| {
+        let finished = app.session_registry.spawn_finished();
+        app = app.wait_until(&finished, left, &mut log, |state| {
             !state.session_registry.claim_is_held(key)
         });
+        if let Some(decision) = claim_available_spawn(&mut app, key, request)? {
+            return Ok(decision);
+        }
     }
 }
 

@@ -7,7 +7,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
-const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, contextFor, refreshFeed, fetchDevices, renameDevice, revokeDevice, retireDevice, confirmAction } =
+const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, contextFor, knownDeviceContext, refreshFeed, fetchDevices, renameDevice, revokeDevice, retireDevice, confirmAction } =
   vi.hoisted(() => ({
     App: { devices: [], viewDispose: null },
     openSession: vi.fn(),
@@ -15,6 +15,7 @@ const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, context
     openNewRepo: vi.fn(),
     refreshModelCatalog: vi.fn(async () => ({})),
     contextFor: vi.fn(),
+    knownDeviceContext: vi.fn(),
     refreshFeed: vi.fn(async () => []),
     fetchDevices: vi.fn(),
     renameDevice: vi.fn(),
@@ -52,6 +53,8 @@ vi.mock("../src/core/confirm.js", () => ({ confirmAction }));
 // because core/deviceNotice.js — which words that answer — imports it.
 vi.mock("../src/core/deviceContexts.js", () => ({
   contextFor,
+  // The webhook panel asks through the account's context for this machine.
+  knownDeviceContext,
   canAnswer: () => false,
   // Every context this suite hands out is a machine that has answered: it
   // carries a greeting's verdict or a catalog.
@@ -68,6 +71,8 @@ import { DEVICES_ADDRESS, readCached, wipeCache, writeCached } from "../src/core
 import { deviceProjectsAddress, deviceSettingsAddress } from "../src/core/settingsRecords.js";
 import { bridgeUpdateAddress, bridgeUpdateStatus } from "../src/core/bridgeUpdates.js";
 import { dispatchChangeEvent } from "../src/core/changeEvents.js";
+import { rememberWebhookSupport, writeInventoryPage } from "../src/core/webhookCache.js";
+import webhookContract from "../../fixtures/webhooks/settings-v1.json" with { type: "json" };
 
 const CATALOG = {
   default_provider: "claude",
@@ -806,4 +811,32 @@ it("replaces the legacy Add project entry from cached environments.create",async
   const {openCreateWorkspaceWizard}=await import("../src/core/createWorkspaceWizard.js");
   expect(openCreateWorkspaceWizard).toHaveBeenCalledWith(expect.objectContaining({newEnvironment:true,deviceId:"other",fixedProject:false}));
   expect(openNewRepo).not.toHaveBeenCalled();
+});
+
+describe("webhooks on this machine", () => {
+  const listed = webhookContract.methods["webhooks.list"].result;
+
+  it("draws nothing until this machine's bridge has advertised webhooks", async () => {
+    await renderDeviceSettings();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.querySelector("#device-webhooks-panel").innerHTML).toBe("");
+    expect(knownDeviceContext).not.toHaveBeenCalled();
+  });
+
+  it("paints the cached device-wide list and asks through the machine's context", async () => {
+    const rpc = vi.fn(() => new Promise(() => {}));
+    knownDeviceContext.mockImplementation((deviceId) => (deviceId === "other" ? { rpc } : null));
+    await rememberWebhookSupport("other", { webhooks: { v1: true } });
+    await writeInventoryPage("other", null,
+      { hooks: listed.hooks, nextCursor: null, serverNowMs: listed.server_now_ms }, { cursor: null });
+    await renderDeviceSettings();
+    const panel = document.querySelector("#device-webhooks-panel");
+    await vi.waitFor(() => expect(panel.querySelector("[data-webhook-row]")?.textContent).toContain("Synthetic deploys"));
+    expect(panel.querySelector("h3").textContent).toBe("Webhooks");
+    expect(panel.textContent).toContain("project-synthetic");
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledWith("webhooks.list", { cursor: null, limit: 50 }));
+    App.viewDispose();
+    App.viewDispose = null;
+    expect(panel.innerHTML).toBe("");
+  });
 });

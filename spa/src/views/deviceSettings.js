@@ -10,7 +10,8 @@ import { confirmAction } from "../core/confirm.js";
 import { $ } from "../dom.js";
 import { deviceOfflineText, esc } from "../core/text.js";
 import { deviceOfflineNotice } from "../core/deviceNotice.js";
-import { contextFor } from "../core/deviceContexts.js";
+import { contextFor, knownDeviceContext } from "../core/deviceContexts.js";
+import { mountWebhookSettings } from "../core/webhookPanel.js";
 import { App } from "../app.js";
 import { cacheRenamedDevice, cacheRevokedDevice, onDevicesChanged } from "../devices.js";
 import { openDeviceSettingsSession, retireDevice } from "../connection.js";
@@ -53,6 +54,7 @@ export async function renderDeviceSettings({ root = $("#root"), deviceId = App.r
       <button class="btn mini" id="device-settings-retry" hidden>Retry</button>
     </div>
     ${scopedCompactionEditorHtml({ scope: "device", prefix: "device-compaction" })}
+    <div id="device-webhooks-panel"></div>
     <div id="device-updates-panel"></div>
     <div id="device-bridge-panels"></div>
     <div class="panel danger-zone">
@@ -74,6 +76,7 @@ export async function renderDeviceSettings({ root = $("#root"), deviceId = App.r
   const deactivateStatus = root.querySelector("#device-deactivate-status");
   let active = true;
   const disposeTransport = mountHttpTransportControls(root.querySelector("#device-http-transport"), deviceId);
+  const webhooks = mountDeviceWebhooks(root.querySelector("#device-webhooks-panel"), deviceId);
   let connectionAttempt = 0;
   let session = null;
   let disposePanels = null;
@@ -102,6 +105,7 @@ export async function renderDeviceSettings({ root = $("#root"), deviceId = App.r
     if (!current) {
       active = false;
       disposeTransport();
+      webhooks.dispose();
       connectionAttempt += 1;
       session?.close();
       session = null;
@@ -126,6 +130,7 @@ export async function renderDeviceSettings({ root = $("#root"), deviceId = App.r
   registerDispose(() => {
     active = false;
     disposeTransport();
+    webhooks.dispose();
     stopWatchingDevices();
     closeBrowser();
     disposePanels?.();
@@ -179,6 +184,7 @@ export async function renderDeviceSettings({ root = $("#root"), deviceId = App.r
       await revokeDevice(device.id);
       await cacheRevokedDevice(device.id);
       active = false;
+      webhooks.dispose();
       connectionAttempt += 1;
       session?.close();
       session = null;
@@ -312,6 +318,13 @@ export async function renderDeviceSettings({ root = $("#root"), deviceId = App.r
     return;
   }
   await connect();
+}
+
+/** Webhooks paint from the cache whether or not this page's own session is up;
+ *  they ask through the device's shared context, which waits for its greeting. */
+function mountDeviceWebhooks(host, deviceId) {
+  const context = { deviceId, rpc: (...asked) => knownDeviceContext(deviceId).rpc(...asked) };
+  return mountWebhookSettings(host, { context, framed: true });
 }
 
 function showDeactivated(root, onDeviceDeactivated, deviceId) {

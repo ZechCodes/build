@@ -171,38 +171,32 @@ async fn active_sql_read_prevents_idle_probe_from_closing_admission() {
     };
     let mut connection = pool.acquire().await;
     let (query, held_query) = OffLockGate::new();
-    let (entered, arrived) = mpsc::channel();
-    connection.observe_transactions(move |_, _, _| {
-        entered.send(()).unwrap();
-        query.arrive();
-    });
+    connection.observe_transactions(move |_, _, _| query.arrive());
     let ticking = Arc::clone(&updates);
-    let ticker = std::thread::spawn(move || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(ticking.tick(false))
-    });
-    held_probe.wait_for_arrival();
     let task = reads.task.clone();
-    let reader = std::thread::spawn(move || {
-        service.call(
-            req("thread.page", json!({"entity_id":task})),
-            Some(connection),
-        )
+    let (tick, reply) = std::thread::scope(move |scope| {
+        let ticker = scope.spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(ticking.tick(false))
+        });
+        held_probe.wait_for_arrival();
+        let reader = scope.spawn(move || {
+            service.call(
+                req("thread.page", json!({"entity_id":task})),
+                Some(connection),
+            )
+        });
+        // The query gate signals after the SQL commit and holds the admission
+        // lease until the idle handoff has rechecked it.
+        held_query.wait_for_arrival();
+        drop(held_probe);
+        let tick = ticker.join();
+        drop(held_query);
+        (tick, reader.join())
     });
-    let entered_during_probe = arrived.recv_timeout(Duration::from_millis(100));
-    drop(held_probe);
-    let tick = ticker.join();
-    // This observer runs after the SQL commit, before ReadService can release
-    // its admission lease. Always let it finish before checking either result.
-    drop(held_query);
-    let reply = reader.join();
-    assert!(
-        entered_during_probe.is_ok(),
-        "SQL read waited for the busy callback"
-    );
     assert_eq!(tick.unwrap().unwrap().state, UpdateState::ScheduledWhenIdle);
     let reply = reply.unwrap();
     assert_eq!(reply["ok"], true, "{reply}");

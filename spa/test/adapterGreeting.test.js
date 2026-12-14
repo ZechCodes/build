@@ -33,6 +33,7 @@ const NONE = {
   projects: { updateSource: false, syncBase: false, syncBasePath: false },
   environments: { list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false },
   workspaces: { measureSizes: false, setLocked: false },
+  webhooks: { v1: false },
 };
 
 /** What a bridge that takes subscriptions, priorities and coded refusals
@@ -107,6 +108,7 @@ describe("the adapter a greeting selects", () => {
       projects: { updateSource: false, syncBase: false, syncBasePath: false },
       environments: { list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false },
       workspaces: { measureSizes: false, setLocked: false },
+      webhooks: { v1: false },
     });
   });
 

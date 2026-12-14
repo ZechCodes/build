@@ -115,6 +115,7 @@ pub(crate) use task_stalls::{TaskStallChange, TaskStallFact};
 mod task_summaries;
 mod tracker;
 mod tracker_asks;
+pub mod webhook_hooks;
 pub mod webhook_inbox;
 pub mod webhook_outcome_rejections;
 pub(crate) use task_observation::{TrackerTaskObservation, TrackerTaskPublication};
@@ -214,6 +215,8 @@ pub enum StoreError {
     WaitingOnActiveCreation,
     #[error("webhook inbox: {0}")]
     WebhookInbox(#[from] webhook_inbox::WebhookInboxError),
+    #[error("webhook hooks: {0}")]
+    WebhookHooks(#[from] webhook_hooks::WebhookHookError),
     #[error("store io error: {0}")]
     Io(#[from] std::io::Error),
     /// A record file exists but cannot be parsed. Boot fails fast on this — a
@@ -569,6 +572,7 @@ impl Store {
         tracker::initialize_list_key(&conn)?;
         tracker_asks::install(&conn)?;
         webhook_inbox::install(&conn)?;
+        webhook_hooks::install(&conn)?;
         webhook_outcome_rejections::install(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;
         task_custody::install_summary_schema(&conn)?;

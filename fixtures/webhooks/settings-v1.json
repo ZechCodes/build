@@ -11,17 +11,18 @@
     "limit": "Optional, 1..100, default 50. The bridge may return fewer rows than asked and still return a next_cursor.",
     "scope": "webhooks.list without project_id lists every hook on the device; with project_id only that project's hooks. The result echoes scope exactly; a client drops a result whose scope differs from what it asked.",
     "redaction": "No result, event or error carries a request body, header values, sender idempotency keys, script stdout or stderr, agent message text, the Build credential or its hash. failure_code is the only failure detail.",
-    "credentials": "A plaintext credential appears only in a webhooks.rotate result, once. webhooks.rotate is never listed in session.hello ack_confirm_methods: the durable write service persists acknowledged results, so the SPA refuses to send rotate through it and sends a direct session call. A retry with the same operation_id returns the rotation's metadata with credential null and credential_state already_shown. If a rotate reply is lost (timeout, disconnect, already_shown), the value cannot be recovered: the recovery is to rotate again with a new operation_id. The SPA's dialog says so and keeps nothing to retry with.",
+    "credentials": "A plaintext credential appears only in a webhooks.rotate result, once. webhooks.rotate is never listed in session.hello ack_confirm_methods: the durable write service persists acknowledged results, so the SPA refuses to send rotate through it and sends a direct session call. A retry with the same operation_id returns the rotation's metadata with credential null and credential_state already_shown. A reply whose rotation a newer one already replaced carries credential_state superseded, credential null and the newer credential's key_version, rotated_at_ms and previous_valid_until_ms; it never carries a value. If a rotate reply is lost (timeout, disconnect, already_shown, superseded), the value cannot be recovered: the recovery is to rotate again with a new operation_id. The SPA's dialog says so and keeps nothing to retry with.",
     "registration": "Agents create hooks through their own tools. Settings never creates or edits a hook.",
     "pending_count": "hook.pending.count counts every unsettled call: pending, stored and running. oldest_received_at_ms is the oldest of those. webhooks.delete cancels all of them.",
-    "unknown_values": "A client that meets a call.state, hook.state or failure_code it does not know shows a generic label (\"Unknown state\" / \"Failed: reason not recognised\") and the raw token is not rendered; it never treats an unknown state as delivered or as pending."
+    "unknown_values": "A client that meets a call.state, hook.state or failure_code it does not know shows a generic label (\"Unknown state\" / \"Failed: reason not recognised\") and the raw token is not rendered; it never treats an unknown state as delivered or as pending.",
+    "credential_issued": "hook.credential.issued is false until a credential for the hook has been shown once (an agent-registered hook starts without one). The SPA then offers Get credential, which is an immediate webhooks.rotate shown in the same private dialog. A row without the field (an older cached row) is treated as issued."
   },
   "states": {
     "hook.state": {
       "active": "Accepting calls.",
       "revoked": "Deleted by the user or the agent. Calls are refused at ingress; pending calls were cancelled and never dispatch.",
       "target_missing": "The target agent no longer exists. Pending calls are held and never dispatched; they expire on schedule.",
-      "pairing_replaced": "The device pairing that held this hook was replaced. The hook is inactive: calls are refused at ingress, its pending calls were cancelled, and it cannot be rotated. It stays listed with its redacted call history for its original owner."
+      "pairing_replaced": "The device pairing that held this hook was replaced. The hook is inactive: calls are refused at ingress, its pending calls were cancelled, and it cannot be rotated. It stays listed with its redacted call history for its original owner; settings shows it read-only (no rotate, get credential or delete)."
     },
     "call.state": {
       "pending": "The hosted queue committed the encrypted bytes; the device has not yet acknowledged receipt.",
@@ -31,7 +32,7 @@
       "script_failed": "The handler did not produce agent input: the script failed, or its setup failed before it launched (script_setup_failed). Nothing reached the agent. See failure_code; only script_exit_nonzero, script_timeout and script_output_invalid mean the script ran; script_interrupted leaves it unknown.",
       "expired": "Seven days passed while the call still awaited device receipt. Nothing reached the agent.",
       "cancelled": "Cancelled by hook deletion or target removal before dispatch, or by a replaced device pairing, which may come after the device stored the call (see failure_code pairing_replaced).",
-      "refused": "Delivery was refused on the device before the script ran. See failure_code."
+      "refused": "Delivery was refused on the device. See failure_code; target_closed and delivery_failed say Build did not complete the hand-off to the agent, not that the script failed."
     },
     "call.failure_code": {
       "script_exit_nonzero": "script_failed: the script exited non-zero.",
@@ -44,7 +45,9 @@
       "hook_revoked": "refused or cancelled: the hook was deleted.",
       "decrypt_failed": "refused: the envelope did not open for this device.",
       "retention_elapsed": "expired: seven days passed without device receipt.",
-      "pairing_replaced": "cancelled: the device pairing was replaced. For a call the device had already stored, cancellation only ends tracking: whether its script ran cannot be established."
+      "pairing_replaced": "cancelled: the device pairing was replaced. For a call the device had already stored, cancellation only ends tracking: whether its script ran cannot be established.",
+      "target_closed": "refused: the target agent or conversation was closed, so Build did not hand the call to it.",
+      "delivery_failed": "refused: Build could not confirm delivery to the agent after 10 attempts. Whether the agent saw the call is unknown."
     },
     "rotate.mode": {
       "immediate": "The previous credential stops authenticating at rotated_at_ms.",
@@ -52,7 +55,8 @@
     },
     "rotate.credential_state": {
       "shown": "credential holds the new plaintext value. This is the only response that will ever carry it.",
-      "already_shown": "A retried operation_id: credential is null. Rotate again for a new value."
+      "already_shown": "A retried operation_id: credential is null. Rotate again for a new value.",
+      "superseded": "A newer rotation of this hook committed before this reply (a late v2 reply after v3): credential is null and key_version, rotated_at_ms and previous_valid_until_ms describe the newer, current credential. The SPA shows no value, says a newer rotation replaced this one (this value cannot be recovered; rotate again for a new one) and refreshes the row from those fields."
     },
     "handler_code_mapping": {
       "note": "The runner's handler_* codes (#1513) never reach this contract; the service boundary (#1520) translates them to the public script_* codes.",
@@ -91,7 +95,8 @@
             "credential": {
               "key_version": 2,
               "rotated_at_ms": 1800000300000,
-              "previous_valid_until_ms": null
+              "previous_valid_until_ms": null,
+              "issued": true
             },
             "pending": {
               "count": 2,
@@ -143,7 +148,8 @@
                 "credential": {
                   "key_version": 1,
                   "rotated_at_ms": 1800000000000,
-                  "previous_valid_until_ms": null
+                  "previous_valid_until_ms": null,
+                  "issued": true
                 },
                 "pending": {
                   "count": 0,
@@ -182,7 +188,8 @@
                 "credential": {
                   "key_version": 1,
                   "rotated_at_ms": 1800000000000,
-                  "previous_valid_until_ms": null
+                  "previous_valid_until_ms": null,
+                  "issued": true
                 },
                 "pending": {
                   "count": 0,
@@ -196,6 +203,46 @@
                   "settled_at_ms": 1800000550000
                 },
                 "revision": 5
+              }
+            ],
+            "next_cursor": null,
+            "server_now_ms": 1800000600000
+          }
+        },
+        {
+          "name": "credential_not_issued",
+          "params": {
+            "project_id": "project-synthetic",
+            "cursor": null,
+            "limit": 50
+          },
+          "result": {
+            "scope": {
+              "project_id": "project-synthetic"
+            },
+            "hooks": [
+              {
+                "hook_id": "hook-synthetic-4",
+                "project_id": "project-synthetic",
+                "label": "Synthetic releases",
+                "state": "active",
+                "target": {
+                  "agent_id": "agent-synthetic",
+                  "agent_name": "Synthetic agent"
+                },
+                "created_at_ms": 1800000000000,
+                "credential": {
+                  "key_version": 0,
+                  "rotated_at_ms": null,
+                  "previous_valid_until_ms": null,
+                  "issued": false
+                },
+                "pending": {
+                  "count": 0,
+                  "oldest_received_at_ms": null
+                },
+                "last_call": null,
+                "revision": 1
               }
             ],
             "next_cursor": null,
@@ -369,6 +416,41 @@
             "next_cursor": null,
             "server_now_ms": 1800000600000
           }
+        },
+        {
+          "name": "handoff_refused",
+          "params": {
+            "hook_id": "hook-synthetic-1",
+            "cursor": null,
+            "limit": 20
+          },
+          "result": {
+            "hook_id": "hook-synthetic-1",
+            "calls": [
+              {
+                "delivery_id": "delivery-synthetic-9",
+                "state": "refused",
+                "failure_code": "delivery_failed",
+                "received_at_ms": 1800000500000,
+                "settled_at_ms": 1800000560000,
+                "expires_at_ms": 1800605300000,
+                "body_bytes": 128,
+                "attempts": 10
+              },
+              {
+                "delivery_id": "delivery-synthetic-8",
+                "state": "refused",
+                "failure_code": "target_closed",
+                "received_at_ms": 1800000450000,
+                "settled_at_ms": 1800000451000,
+                "expires_at_ms": 1800605250000,
+                "body_bytes": 128,
+                "attempts": 1
+              }
+            ],
+            "next_cursor": null,
+            "server_now_ms": 1800000600000
+          }
         }
       ]
     },
@@ -438,6 +520,24 @@
             "credential_state": "already_shown",
             "credential": null,
             "revision": 10
+          }
+        },
+        {
+          "name": "superseded",
+          "params": {
+            "hook_id": "hook-synthetic-1",
+            "mode": "immediate",
+            "operation_id": "66666666-6666-4666-8666-666666666666"
+          },
+          "result": {
+            "hook_id": "hook-synthetic-1",
+            "key_version": 3,
+            "rotated_at_ms": 1800000620000,
+            "previous_valid_until_ms": 1800001520000,
+            "header_name": "X-Build-Webhook-Token",
+            "credential_state": "superseded",
+            "credential": null,
+            "revision": 9
           }
         }
       ],

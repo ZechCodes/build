@@ -71,7 +71,7 @@ import { DEVICES_ADDRESS, readCached, wipeCache, writeCached } from "../src/core
 import { deviceProjectsAddress, deviceSettingsAddress } from "../src/core/settingsRecords.js";
 import { bridgeUpdateAddress, bridgeUpdateStatus } from "../src/core/bridgeUpdates.js";
 import { dispatchChangeEvent } from "../src/core/changeEvents.js";
-import { rememberWebhookSupport, writeInventoryPage } from "../src/core/webhookCache.js";
+import { readCalls, readInventory, rememberWebhookSupport, writeCallsPage, writeInventoryPage } from "../src/core/webhookCache.js";
 import webhookContract from "../../fixtures/webhooks/settings-v1.json" with { type: "json" };
 
 const CATALOG = {
@@ -838,5 +838,47 @@ describe("webhooks on this machine", () => {
     App.viewDispose();
     App.viewDispose = null;
     expect(panel.innerHTML).toBe("");
+  });
+
+  const handedOff = code => ({ ...listed.hooks[0], hook_id: `hook-${code}`, label: `Hook ${code}`,
+    last_call: { ...listed.hooks[0].last_call, delivery_id: `delivery-${code}`, state: "refused", failure_code: code } });
+
+  it("explains each hand-off refusal plainly on this machine's hooks", async () => {
+    knownDeviceContext.mockImplementation(() => ({ rpc: vi.fn(() => new Promise(() => {})) }));
+    await rememberWebhookSupport("other", { webhooks: { v1: true } });
+    await writeInventoryPage("other", null, { hooks: [handedOff("target_closed"), handedOff("delivery_failed")],
+      nextCursor: null, serverNowMs: listed.server_now_ms }, { cursor: null });
+    await renderDeviceSettings();
+    const row = id => document.querySelector(`[data-webhook-row="${id}"]`);
+    await vi.waitFor(() => expect(row("hook-delivery_failed")).toBeTruthy());
+    expect(row("hook-target_closed").textContent).toContain("The target agent or conversation was closed, so Build didn't hand the call to it");
+    expect(row("hook-delivery_failed").textContent).toContain("Build couldn't confirm delivery to the agent after 10 attempts");
+    for (const id of ["hook-target_closed", "hook-delivery_failed"]) {
+      expect(row(id).textContent).not.toMatch(/not recognised|script/i);
+    }
+  });
+
+  it("keeps the cached list and calls painted when webhooks.list and webhooks.calls fail", async () => {
+    const calls = webhookContract.methods["webhooks.calls"].result;
+    const rpc = vi.fn(async (method) => { throw Object.assign(new Error(`${method} failed`), { code: "unavailable" }); });
+    knownDeviceContext.mockImplementation(() => ({ rpc }));
+    await rememberWebhookSupport("other", { webhooks: { v1: true } });
+    await writeInventoryPage("other", null, { hooks: listed.hooks, nextCursor: null, serverNowMs: listed.server_now_ms }, { cursor: null });
+    await writeCallsPage("other", "hook-synthetic-1", { calls: calls.calls, nextCursor: null, serverNowMs: calls.server_now_ms }, { cursor: null });
+    const heldList = await readInventory("other", null);
+    const heldCalls = await readCalls("other", "hook-synthetic-1");
+    await renderDeviceSettings();
+    const panel = document.querySelector("#device-webhooks-panel");
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledWith("webhooks.list", { cursor: null, limit: 50 }));
+    await vi.waitFor(() => expect(panel.querySelector('[data-webhook-action="calls"]')).toBeTruthy());
+    panel.querySelector('[data-webhook-action="calls"]').click();
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledWith("webhooks.calls", { hook_id: "hook-synthetic-1", cursor: null, limit: 20 }));
+    await vi.waitFor(() => expect(panel.querySelector("[data-webhook-calls]")?.textContent).toContain("Not received within seven days"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(panel.querySelector("[data-webhook-row]").textContent).toContain("Synthetic deploys");
+    expect(panel.querySelector("[data-webhook-calls]").textContent).toContain("The script ran out of time");
+    expect(panel.querySelector("[role=alert]").textContent).toBe("");
+    expect(await readInventory("other", null)).toEqual(heldList);
+    expect(await readCalls("other", "hook-synthetic-1")).toEqual(heldCalls);
   });
 });

@@ -1,4 +1,4 @@
-# Wire 3.53.0. 178 explicit operations. Task creation and dependency addition accept conditional edges.
+# Wire 3.54.0. 182 explicit operations. Webhook settings resources stay withheld from the greeting.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -149,6 +149,10 @@ thread.page	POST	/v1/entities/{entity_id}/message-queries
 thread.post	POST	/v1/entities/{entity_id}/messages
 thread.revision	POST	/v1/entities/{entity_id}/revision-queries
 user.present	POST	/v1/user-presence
+webhooks.calls	POST	/v1/webhooks/{hook_id}/call-queries
+webhooks.delete	POST	/v1/webhooks/{hook_id}/deletions
+webhooks.list	POST	/v1/webhook-queries
+webhooks.rotate	POST	/v1/webhooks/{hook_id}/rotations
 workspace.add_directory	POST	/v1/workspaces/{workspace_id}/directories
 workspace.create	POST	/v1/workspaces
 workspace.delete	DELETE	/v1/workspaces/{workspace_id}

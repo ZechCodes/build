@@ -752,6 +752,11 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         ..
     } = loaded;
     let app = daemon_secrets::with_upload_opener(app, &transport_keypair.private_key_b64);
+    let app = app.with_device_webhooks(
+        stored.as_ref(),
+        &runtime.config.api_url,
+        &runtime.config.state_root,
+    );
     let repo_display = runtime
         .config
         .repo

@@ -2,16 +2,17 @@
 // only from the cache (webhookCache.js) and draws nothing until the device's
 // bridge has advertised webhooks.v1. Pulls and pushes write the cache; the
 // panel hears the write and repaints. Agents register hooks; people here can
-// read them, delete them and rotate their credentials.
+// read them, delete them, get a first credential and rotate it. A hook from a
+// replaced pairing is read-only history.
 import { confirmAction } from "./confirm.js";
 import { subscribeCache } from "./localCache.js";
 import { retainMarkup } from "./retainedMarkup.js";
 import {
-  readCalls, readInventory, readWebhookSupport, writeCallsPage, writeInventoryPage,
+  readCalls, readInventory, readWebhookSupport, writeCallsPage, writeHookCredential, writeInventoryPage,
 } from "./webhookCache.js";
 import { onWebhooksChanged, touchesScope } from "./webhookEvents.js";
 import { callsPageOf, inventoryPageOf } from "./webhookModel.js";
-import { deleteConfirmation, webhookPanelHtml } from "./webhookRender.js";
+import { deleteConfirmation, isEditable, webhookPanelHtml } from "./webhookRender.js";
 import { openRotateDialog } from "./webhookRotateDialog.js";
 
 const LIST_LIMIT = 50;
@@ -130,6 +131,11 @@ export function mountWebhookSettings(host, {
     }
   }
 
+  // A newer rotation beat this one: both scopes holding the hook show its
+  // credential's metadata now, before the list is read again.
+  const showNewerCredential = (hook, newer) => Promise.all([...new Set([projectId, null, hook.project_id])]
+    .map(scope => writeHookCredential(deviceId, scope, hook.hook_id, newer)));
+
   let rotation = null;
   const actions = {
     "more-hooks": () => pullList(state.inventory?.nextCursor ?? null).catch(reportFailure),
@@ -142,19 +148,25 @@ export function mountWebhookSettings(host, {
     },
     async delete(hookId) {
       let changed = false;
-      for (let hook = hookById(hookId); hook && hook.state !== "revoked" && live(); hook = hookById(hookId)) {
+      for (let hook = hookById(hookId); hook && isEditable(hook) && live(); hook = hookById(hookId)) {
         const confirmed = await confirmAction(deleteConfirmation(hook, changed), { host: overlay, signal: lifetime.signal });
         if (!confirmed || !live() || await sendDelete(hook) !== "conflict") return;
         changed = true;
       }
     },
-    rotate(hookId) {
-      const hook = hookById(hookId);
-      if (!hook) return;
-      report("");
-      rotation = openRotateDialog({ rpc: context.rpc, hook, host: overlay, onClosed: () => { if (live()) void refreshList(); } });
-    },
+    rotate: hookId => openRotation(hookId, { firstCredential: false }),
+    "get-credential": hookId => openRotation(hookId, { firstCredential: true }),
   };
+  function openRotation(hookId, { firstCredential }) {
+    const hook = hookById(hookId);
+    if (!hook || !isEditable(hook)) return;
+    report("");
+    rotation = openRotateDialog({
+      rpc: context.rpc, hook, host: overlay, firstCredential,
+      onSuperseded: newer => void showNewerCredential(hook, newer),
+      onClosed: () => { if (live()) void refreshList(); },
+    });
+  }
   host.addEventListener("click", event => {
     const button = event.target.closest("button[data-webhook-action]");
     if (!button || button.disabled || !live()) return;

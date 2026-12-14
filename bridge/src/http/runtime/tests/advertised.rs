@@ -1,0 +1,37 @@
+//! The operations a mounted bridge lists in its HTTP opening.
+
+use serde_json::{json, Value};
+
+const OPTIONAL_OPERATIONS: &str =
+    include_str!("../../../../../fixtures/api/http/optional-operations.json");
+
+/// Asserts an opening lists exactly the manifest operations this bridge
+/// advertises, in manifest order. The ones it withholds must be among the
+/// `bridge_withheld` operations the SPA and desktop clients treat as optional;
+/// while webhooks are off they are exactly those four, leaving 178 of 182.
+pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
+    let manifest = super::super::super::routes::manifest();
+    let (expected, omitted): (Vec<_>, Vec<_>) = manifest.operations.iter().partition(|operation| {
+        !crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str())
+    });
+    let ids = |operations: Vec<&crate::http::routes::ResourceOperation>| {
+        operations
+            .into_iter()
+            .map(|operation| operation.operation_id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(*operation_ids, json!(ids(expected)));
+    let optional: Value = serde_json::from_str(OPTIONAL_OPERATIONS).unwrap();
+    let withheld: Vec<String> =
+        serde_json::from_value(optional["bridge_withheld"].clone()).unwrap();
+    let omitted = ids(omitted);
+    assert!(
+        omitted.iter().all(|id| withheld.contains(id)),
+        "{omitted:?}"
+    );
+    if !crate::api::v1::webhooks::WEBHOOKS_ENABLED {
+        assert_eq!(omitted, withheld);
+        assert_eq!(operation_ids.as_array().unwrap().len(), 178);
+        assert_eq!(manifest.operations.len(), 182);
+    }
+}

@@ -48,6 +48,7 @@ mod model_tools;
 mod reviews;
 pub(crate) mod task_secret;
 mod waiting_on;
+mod webhook_tools;
 
 pub use client::request_daemon;
 
@@ -208,6 +209,16 @@ pub enum BridgeAction {
         model: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+    },
+    /// Register a webhook that delivers to the calling agent, in its project.
+    /// The handler script is an absolute path, pinned by the bridge.
+    CreateWebhook {
+        label: String,
+        script: String,
+    },
+    /// Delete one of the calling agent's own webhooks.
+    DeleteWebhook {
+        hook_id: String,
     },
     /// Every harness this bridge can run, with its models and efforts, and
     /// which of them are installed here. The lookup an agent asked for a model
@@ -617,6 +628,8 @@ impl BridgeAction {
             BridgeAction::CompactSelf { .. } => "compact_self",
             BridgeAction::CompactAgent { .. } => "compact_agent",
             BridgeAction::SetAgentModel { .. } => "set_agent_model",
+            BridgeAction::CreateWebhook { .. } => webhook_tools::CREATE_TOOL,
+            BridgeAction::DeleteWebhook { .. } => webhook_tools::DELETE_TOOL,
             BridgeAction::ListHarnesses => "list_harnesses",
             BridgeAction::ListProjects => "list_projects",
             BridgeAction::ListWork => "list_work",
@@ -716,6 +729,11 @@ impl BridgeAction {
             | BridgeAction::AddWorkspaceDirectory { .. }
             | BridgeAction::RemoveWorkspaceDirectory { .. } => {
                 &[McpSurface::Project, McpSurface::Coding]
+            }
+            // A hook delivers to the agent that made it, so any agent bound
+            // to a project may make its own.
+            BridgeAction::CreateWebhook { .. } | BridgeAction::DeleteWebhook { .. } => {
+                &[McpSurface::Coding, McpSurface::Project]
             }
             // The folders a project is cut FROM stay with the project agent: an
             // agent in a checkout changes what its workspace holds, never what
@@ -1639,6 +1657,10 @@ impl DoneServer {
     }
 
     fn tools_for_session(&self, task_secret_attachments: bool) -> Value {
+        self.tools_offering(task_secret_attachments, webhook_tools::offered())
+    }
+
+    fn tools_offering(&self, task_secret_attachments: bool, webhooks: bool) -> Value {
         let mut tools = match self.surface {
             McpSurface::Coding => Self::coding_tools(),
             McpSurface::Router => Self::router_tools(),
@@ -1650,6 +1672,12 @@ impl DoneServer {
                 .as_array_mut()
                 .expect("tools are an array")
                 .push(task_secret::attach_tool());
+        }
+        if webhooks && self.surface != McpSurface::Router {
+            tools
+                .as_array_mut()
+                .expect("tools are an array")
+                .extend(webhook_tools::tools());
         }
         tools
     }
@@ -2029,6 +2057,13 @@ impl DoneServer {
                 && legacy_task_secret_refusal(params.and_then(|p| p.get("arguments"))).is_some())
         {
             return task_secret::handle_call(id, self.surface, name, params);
+        }
+        if self.surface != McpSurface::Router {
+            if let Some(handled) =
+                webhook_tools::call(id.clone(), name, params, webhook_tools::offered())
+            {
+                return handled;
+            }
         }
         match self.surface {
             McpSurface::Router => self.handle_router_tools_call(id, name, params),

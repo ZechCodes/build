@@ -91,7 +91,8 @@ use std::collections::BTreeSet;
 /// 3.50.0 adds project task stall thresholds and markers (#1460).
 /// 3.51.0 adds persistent task asks and explicit comment dismissal (#1464).
 /// 3.53.0 adds per-prerequisite review approval conditions (#1535).
-pub const API_VERSION: &str = "3.53.0";
+/// 3.54.0 adds the withheld webhook settings verbs (#1519).
+pub const API_VERSION: &str = "3.54.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -120,6 +121,8 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    // Since 3.54.0: webhook settings (#1519), withheld until delivery (#1520).
+    v1::webhooks::WEBHOOKS_CAPABILITY,
     "tasks.asks",    // Since 3.51.0: pending ask comments and dismissal (#1464).
     "tasks.stalled", // Since 3.50.0: task stall markers and project thresholds (#1460).
     SECRETS_MANAGEMENT_CAPABILITY, // Since 3.49.0: settings inventory and edits (#1339).
@@ -241,10 +244,20 @@ pub const TASKS_SUBTASKS_CAPABILITY: &str = "tasks.subtasks";
 /// Since 3.43.0: `top_level`, `parent_task_id` and `later` selectors on summary
 /// lists and sync scopes, and `subtasks`/`parent` on rows and tasks.get (#1220).
 pub const TASKS_LIST_SUBTASKS_CAPABILITY: &str = "tasks.listSubtasks";
-/// Registered methods awaiting a matching SPA consumer. Empty since the
-/// board shows sub-tasks (#1224); kept so the next bridge-first verb has a
-/// place to wait.
-pub const UNADVERTISED_CAPABILITIES: &[&str] = &[];
+/// Registered methods and features withheld from the greeting. The webhook
+/// settings verbs and `webhooks.v1` wait here until calls reach agents
+/// (#1520), when [`v1::webhooks::WEBHOOKS_ENABLED`] turns on.
+pub const UNADVERTISED_CAPABILITIES: &[&str] = if v1::webhooks::WEBHOOKS_ENABLED {
+    &[]
+} else {
+    &[
+        v1::webhooks::WEBHOOKS_CAPABILITY,
+        v1::webhooks::WEBHOOKS_LIST,
+        v1::webhooks::WEBHOOKS_CALLS,
+        v1::webhooks::WEBHOOKS_DELETE,
+        v1::webhooks::WEBHOOKS_ROTATE,
+    ]
+};
 
 /// Everything this bridge can serve on a session, as exact method names and
 /// explicit feature names. Sorting and deduplication make the greeting stable.
@@ -556,6 +569,9 @@ impl ApiError {
             return error;
         }
         if let Some(error) = v1::reviews::errors::decode(&message) {
+            return error;
+        }
+        if let Some(error) = v1::webhooks::refusal(&message) {
             return error;
         }
         let sentence = Self::unlabelled(&message);

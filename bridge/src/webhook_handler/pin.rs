@@ -107,6 +107,12 @@ impl ScriptStore {
         })
     }
 
+    /// Whether this platform can confine scripts; registration checks it
+    /// before any secret is issued.
+    pub fn supported(&self) -> bool {
+        self.confinement.supported()
+    }
+
     /// Scripts see `search_path` as `PATH` instead of [`DEFAULT_SEARCH_PATH`].
     pub fn with_search_path(mut self, search_path: OsString) -> Self {
         self.search_path = search_path;

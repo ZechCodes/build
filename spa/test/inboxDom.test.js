@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-// The rail, painted from every device's workspaces at once.
+// The rail's Projects face, painted from every device's workspaces at once.
+// The Inbox face lists watched conversations only (#1610); workspace, project
+// and capture rows, and everything they can do, are Projects' alone.
 //
 // A workspace belongs to one machine, so every row carries the machine that
 // answered for it and the account-wide names minted from it
@@ -128,6 +130,8 @@ const feed = (
 // these tests are about the workspace and capture rows.
 const rows = () => [...document.querySelectorAll("#inbox-list .inbox-entry:not(.inbox-project-agent)")];
 const blocks = () => [...document.querySelectorAll("#inbox-list .inbox-project")];
+// Projects orders blocks by activity, so a row is found by what it is.
+const rowOf = (rowKey) => document.querySelector(`#inbox-list .inbox-entry[data-key="${rowKey}"]`);
 
 /** Payments with one workspace, and Website whose project agent talked a
  *  minute ago — so the Projects face lists it (#1215). */
@@ -191,18 +195,40 @@ beforeEach(async () => {
   deviceAnswering("dev-2", laptopCall);
   snapshot = { items: [], pending: [], projects: [], workspaces: [], devices: {} };
   mountInboxList();
+  // The Inbox face lists watched conversations only (#1610); workspace,
+  // project and capture rows live on Projects, which these tests are about.
+  setInboxView("projects");
 });
 
 afterEach(() => unmountInboxList?.());
 
-describe("the workspace inbox", () => {
-  it("moves a workspace into the flat face's Recent after a day without a message", async () => {
+describe("workspace rows on Projects", () => {
+  // Inbox is the watched conversations now (#1610). A workspace, its project
+  // and a capture are never painted there; Projects keeps every one of them,
+  // and coming back to Projects finds the same row elements.
+  it("keeps workspace, project and capture rows off the Inbox and on Projects", () => {
+    feed([workspace()], undefined, [capture()]);
+    const kept = rows();
+    expect(kept.map((row) => row.dataset.key)).toEqual(["capture:cap-1", "workspace:dev-1/workspace-1"]);
+    setInboxView("inbox");
+    const list = document.getElementById("inbox-list");
+    expect(list.querySelector('[data-key^="workspace:"]')).toBeNull();
+    expect(list.querySelector('[data-key^="capture:"]')).toBeNull();
+    expect(list.querySelector(".inbox-project")).toBeNull();
+    expect(list.querySelector("[data-workspace-done]")).toBeNull();
+    setInboxView("projects");
+    expect(rows().map((row) => row.dataset.key)).toEqual(["capture:cap-1", "workspace:dev-1/workspace-1"]);
+    expect(blocks().map((block) => block.dataset.project)).toEqual(["dev-1/project-1", "dev-1/project-2"]);
+  });
+
+  it("moves a workspace into its project's Recent after a day without a message", async () => {
     const old = Date.now() - 25 * 60 * 60 * 1000;
     feed([workspace({ session_started_ms: old, last_activity_ms: old })]);
-    expect(document.querySelectorAll('#inbox-list > [data-key^="workspace:"]')).toHaveLength(0);
-    expect(document.querySelector('[data-recent-toggle="inbox"]')).not.toBeNull();
-    document.querySelector('[data-recent-toggle="inbox"]').click();
-    await vi.waitFor(() => expect(document.querySelector('.inbox-recent [data-key="workspace:dev-1/workspace-1"]')).not.toBeNull());
+    const block = document.querySelector('[data-project="dev-1/project-1"]');
+    expect(block.querySelector('.inbox-project-rows [data-key^="workspace:"]')).toBeNull();
+    expect(document.querySelector('[data-recent-toggle="inbox"]')).toBeNull();
+    block.querySelector('[data-recent-toggle="dev-1/project-1"]').click();
+    await vi.waitFor(() => expect(block.querySelector('.inbox-recent [data-key="workspace:dev-1/workspace-1"]')).not.toBeNull());
   });
 
   it("closes a restored menu state when the reader presses outside it", async () => {
@@ -220,26 +246,26 @@ describe("the workspace inbox", () => {
       expect((await readUiRecord(address))?.value.key).toBeNull();
     });
   });
-  it("paints workspace rows with project and directory context", () => {
+  // The block's head names the project, so the row under it carries its work.
+  it("paints workspace rows under their project's name with their work summary", () => {
     feed([workspace(), workspace({ id: "workspace-2", project_id: "project-2", name: "Marketing", directories: [] })]);
     expect(rows().map((row) => row.dataset.key)).toEqual(["workspace:dev-1/workspace-1", "workspace:dev-1/workspace-2"]);
-    expect(rows()[0].textContent).toContain("Payments");
-    expect(rows()[0].textContent).toContain("↑2 ↓1 +8 −3");
+    const row = rowOf("workspace:dev-1/workspace-1");
+    expect(row.closest(".inbox-project").querySelector(".inbox-project-name").textContent).toBe("Payments");
+    expect(row.textContent).toContain("↑2 ↓1 +8 −3");
   });
 
-  // Captures share anchor order with workspaces on the inbox face and remain
-  // outside project blocks on the projects face.
-  it("lists an older unrouted capture before a newer workspace", () => {
+  // A capture the router has not placed is in no project, so it is listed
+  // outside every block.
+  it("lists an unrouted capture outside the project blocks", () => {
     feed([workspace()], undefined, [capture()]);
-
-    expect(rows().map((row) => row.dataset.key)).toEqual(["capture:cap-1", "workspace:dev-1/workspace-1"]);
-    expect(rows()[0].textContent).toContain("fix the redirect");
-
-    setInboxView("projects");
 
     expect([...document.querySelectorAll("#inbox-list .inbox-unsorted .inbox-entry")].map((row) => row.dataset.key)).toEqual([
       "capture:cap-1",
     ]);
+    expect(rowOf("capture:cap-1").textContent).toContain("fix the redirect");
+    expect(rowOf("capture:cap-1").closest(".inbox-project")).toBeNull();
+    expect(rowOf("workspace:dev-1/workspace-1").closest(".inbox-project").dataset.project).toBe("dev-1/project-1");
   });
 
   it("keeps an archived workspace out when a refreshed feed still carries it", () => {
@@ -476,8 +502,6 @@ describe("the projects face", () => {
       project("project-2", "Alpha", "dev-1", session(now - 30 * 24 * hour)),
     ];
     feed(work, projects);
-    expect(document.querySelector("#inbox-list > .inbox-recent")).not.toBeNull();
-    setInboxView("projects");
     expect(blocks().map((block) => block.dataset.project)).toEqual(["dev-1/project-1", "dev-1/project-2"]);
     expect(document.querySelector("#inbox-list > .inbox-recent")).toBeNull();
     expect(document.querySelector('[data-recent-toggle="projects"]')).toBeNull();
@@ -496,7 +520,7 @@ describe("the projects face", () => {
     expect(blocks()[0]).toBe(alpha);
     expect(alpha.querySelector('[data-key="workspace:dev-1/live"]')).toBe(live);
     setInboxView("inbox");
-    expect(document.querySelector('[data-recent-toggle="inbox"]')).not.toBeNull();
+    expect(document.querySelector("[data-recent-toggle]")).toBeNull();
     setInboxView("projects");
     expect(document.querySelector("#inbox-list > .inbox-recent")).toBeNull();
     await vi.waitFor(() => expect(document.querySelector('[data-recent-toggle="dev-1/project-2"]').getAttribute("aria-expanded")).toBe("true"));
@@ -578,9 +602,8 @@ describe("the projects face", () => {
     expect(navigate).toHaveBeenCalledWith({ name: "project", deviceId: "dev-1", projectId: "project-2" });
   });
 
-  it.each(["inbox", "projects"])("opens a focused project-agent row with Enter in %s, matching click", (face) => {
+  it("opens a focused project-agent row with Enter, matching click", () => {
     feedTalkingWebsite();
-    setInboxView(face);
     const agent = document.querySelector('.inbox-project-agent[data-key="project-agent:dev-1/project-2"]');
     expect(agent.getAttribute("role")).toBe("link");
     expect(agent.tabIndex).toBe(0);
@@ -622,25 +645,22 @@ describe("the projects face", () => {
     expect(empty.querySelector(".inbox-project-rows").children).toHaveLength(0);
     expect(empty.querySelector(".inbox-fold").disabled).toBe(true);
     expect(empty.querySelector(".inbox-project-chat").getAttribute("aria-label")).toBe("Chat");
-    // The ungrouped Inbox keeps listing the same agent.
-    setInboxView("inbox");
-    expect(document.querySelector('[data-key="project-agent:dev-1/project-2"]')).not.toBeNull();
   });
 
   it.each([["listed", true], ["not listed", false]])(
     "opens the project agent from the head's Chat exactly as its row does when %s (#1215)", (_, talking) => {
       if (talking) feedTalkingWebsite();
       else feed([workspace()]);
-      setInboxView("inbox");
-      document.querySelector('[data-key="project-agent:dev-1/project-2"]').click();
-      const destination = navigate.mock.calls.at(-1)[0];
-      navigate.mockClear();
-      setInboxView("projects");
+      const destination = { name: "project", deviceId: "dev-1", projectId: "project-2" };
       const block = document.querySelector('[data-project="dev-1/project-2"]');
       expect(Boolean(block.querySelector(".inbox-project-agent"))).toBe(talking);
+      if (talking) {
+        block.querySelector('[data-key="project-agent:dev-1/project-2"]').click();
+        expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
+        navigate.mockClear();
+      }
       block.querySelector("[data-project-chat]").click();
       expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
-      expect(destination).toEqual({ name: "project", deviceId: "dev-1", projectId: "project-2" });
       expect(block.classList.contains("inbox-folded")).toBe(false);
     },
   );
@@ -716,8 +736,13 @@ describe("an account with more than one device", () => {
 
   it("says the machine after a project name two machines share", () => {
     twoDevices();
-    expect(rows()[0].textContent).toContain("workshop");
-    expect(rows()[1].textContent).toContain("laptop");
+    const headOf = (projectKey) => document.querySelector(`[data-project="${projectKey}"] .inbox-project-head`);
+    for (const [projectKey, machine] of [["dev-1/project-1", "workshop"], ["dev-2/project-1", "laptop"]]) {
+      expect(headOf(projectKey).querySelector(".inbox-project-name").textContent).toBe("Payments");
+      expect(headOf(projectKey).querySelector(".inbox-project-device").textContent.trim()).toBe(machine);
+    }
+    expect(rowOf("workspace:dev-1/workspace-1").closest(".inbox-project").dataset.project).toBe("dev-1/project-1");
+    expect(rowOf("workspace:dev-2/workspace-2").closest(".inbox-project").dataset.project).toBe("dev-2/project-1");
   });
 
   // Greyed is a mark, not a guard: the row keeps the verb it had, and pressing
@@ -728,18 +753,18 @@ describe("an account with more than one device", () => {
     setContextOffline("dev-2", { offline: true });
     paintLaptopStatus("offline");
 
-    expect(rows()[1].classList.contains("inbox-offline")).toBe(true);
-    expect(rows()[0].classList.contains("inbox-offline")).toBe(false);
-    const away = rows()[1].querySelector("[data-workspace-done]");
-    const here = rows()[0].querySelector("[data-workspace-done]");
+    expect(rowOf("workspace:dev-2/workspace-2").classList.contains("inbox-offline")).toBe(true);
+    expect(rowOf("workspace:dev-1/workspace-1").classList.contains("inbox-offline")).toBe(false);
+    const away = rowOf("workspace:dev-2/workspace-2").querySelector("[data-workspace-done]");
+    const here = rowOf("workspace:dev-1/workspace-1").querySelector("[data-workspace-done]");
     expect([away.disabled, away.getAttribute("aria-disabled"), away.title]).toEqual([
       here.disabled,
       here.getAttribute("aria-disabled"),
       here.title,
     ]);
     away.click();
-    await vi.waitFor(() => expect(rows()[1].querySelector("[data-done-error]").hidden).toBe(false));
-    expect(rows()[1].querySelector("[data-done-error]").textContent).toBe(
+    await vi.waitFor(() => expect(rowOf("workspace:dev-2/workspace-2").querySelector("[data-done-error]").hidden).toBe(false));
+    expect(rowOf("workspace:dev-2/workspace-2").querySelector("[data-done-error]").textContent).toBe(
       "Build cannot archive this workspace because this machine is away.",
     );
     expect(laptopCall).not.toHaveBeenCalledWith("workspace.finish", expect.anything());
@@ -750,12 +775,12 @@ describe("an account with more than one device", () => {
 
     paintLaptopStatus("offline");
 
-    expect(rows()[1].querySelector(".inbox-away").textContent).toBe(deviceOfflineWord);
-    expect(rows()[0].querySelector(".inbox-away")).toBeNull();
+    expect(rowOf("workspace:dev-2/workspace-2").querySelector(".inbox-away").textContent).toBe(deviceOfflineWord);
+    expect(rowOf("workspace:dev-1/workspace-1").querySelector(".inbox-away")).toBeNull();
 
     paintLaptopStatus("online");
 
-    expect(rows()[1].querySelector(".inbox-away")).toBeNull();
+    expect(rowOf("workspace:dev-2/workspace-2").querySelector(".inbox-away")).toBeNull();
   });
 
   it("keeps an online device's rows active when its session requires an update", () => {
@@ -764,81 +789,71 @@ describe("an account with more than one device", () => {
     adoptBridgeSelection(contextFor("dev-2"), { version: "0.9.0", unsupported: "bridge" }, null);
     inboxListRouteChanged();
 
-    expect(rows()[1].classList.contains("inbox-offline")).toBe(false);
-    expect(rows()[1].querySelector(".inbox-away")).toBeNull();
-    expect(rows()[1].querySelector("[data-workspace-done]").disabled).toBe(false);
-    expect(rows()[0].querySelector(".inbox-away")).toBeNull();
+    expect(rowOf("workspace:dev-2/workspace-2").classList.contains("inbox-offline")).toBe(false);
+    expect(rowOf("workspace:dev-2/workspace-2").querySelector(".inbox-away")).toBeNull();
+    expect(rowOf("workspace:dev-2/workspace-2").querySelector("[data-workspace-done]").disabled).toBe(false);
+    expect(rowOf("workspace:dev-1/workspace-1").querySelector(".inbox-away")).toBeNull();
   });
 
-  it.each(["inbox", "projects"])(
-    "updates Recent workspace and project-agent labels in %s from the device listing", async (face) => {
-      const old = Date.now() - 25 * 3600_000;
-      const work = workspace({ deviceId: "dev-2", session_started_ms: old, last_activity_ms: old });
-      const projects = [project("project-1", "Payments"), project("project-1", "Payments", "dev-2", { entity_id: "away-run" })];
-      const conversation = { kind: "branch", run_id: "away-run", project_id: "project-1", projectKey: "dev-2/project-1",
-        deviceId: "dev-2", session_started_ms: old, last_activity_ms: old,
-        agents: [{ id: "pin", watched: true, working: false, unread_count: 2 }] };
-      feed([work], projects, [conversation]);
-      setInboxView(face);
-      const scope = face === "inbox" ? "inbox" : "dev-2/project-1";
-      const toggle = document.querySelector(`[data-recent-toggle="${scope}"]`);
-      toggle.click();
-      await vi.waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
-      const recentRows = [...document.querySelectorAll(".inbox-recent .inbox-entry")];
-      expect(recentRows.map((row) => row.dataset.key)).toEqual([
-        "workspace:dev-2/workspace-1", "project-agent:dev-2/project-1",
-      ]);
-      const actions = recentRows.map((row) => row.querySelector(".inbox-actions").innerHTML);
-      const total = document.querySelector("#inbox-open .inbox-open-count").textContent;
-      const expectSameRows = () => {
-        const current = [...document.querySelectorAll(".inbox-recent .inbox-entry")];
-        expect(current).toHaveLength(recentRows.length);
-        current.forEach((row, index) => expect(row).toBe(recentRows[index]));
-      };
+  it("updates Recent workspace and project-agent labels from the device listing", async () => {
+    const old = Date.now() - 25 * 3600_000;
+    const work = workspace({ deviceId: "dev-2", session_started_ms: old, last_activity_ms: old });
+    const projects = [project("project-1", "Payments"), project("project-1", "Payments", "dev-2", { entity_id: "away-run" })];
+    const conversation = { kind: "branch", run_id: "away-run", project_id: "project-1", projectKey: "dev-2/project-1",
+      deviceId: "dev-2", session_started_ms: old, last_activity_ms: old,
+      agents: [{ id: "pin", watched: true, working: false, unread_count: 2 }] };
+    feed([work], projects, [conversation]);
+    const toggle = document.querySelector('[data-recent-toggle="dev-2/project-1"]');
+    toggle.click();
+    await vi.waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
+    const recentRows = [...document.querySelectorAll(".inbox-recent .inbox-entry")];
+    expect(recentRows.map((row) => row.dataset.key)).toEqual([
+      "workspace:dev-2/workspace-1", "project-agent:dev-2/project-1",
+    ]);
+    const actions = recentRows.map((row) => row.querySelector(".inbox-actions").innerHTML);
+    const total = document.querySelector("#inbox-open .inbox-open-count").textContent;
+    const expectSameRows = () => {
+      const current = [...document.querySelectorAll(".inbox-recent .inbox-entry")];
+      expect(current).toHaveLength(recentRows.length);
+      current.forEach((row, index) => expect(row).toBe(recentRows[index]));
+    };
 
-      paintLaptopStatus("offline");
-      expectSameRows();
+    paintLaptopStatus("offline");
+    expectSameRows();
 
-      for (const row of recentRows) {
-        expect(row.classList.contains("inbox-offline")).toBe(true);
-        expect(row.querySelectorAll(".inbox-away")).toHaveLength(1);
-        const label = row.querySelector(".inbox-away");
-        expect(label.textContent).toBe(deviceOfflineWord);
-        expect(label.parentElement.classList.contains(face === "inbox" ? "inbox-project-line" : "inbox-name")).toBe(true);
-      }
-      expect(recentRows.map((row) => row.querySelector(".inbox-actions").innerHTML)).toEqual(actions);
-      expect(document.querySelector("#inbox-open .inbox-open-count").textContent).toBe(total);
-      expect(document.querySelector('[data-key="project-agent:dev-1/project-1"] .inbox-away')).toBeNull();
-      if (face === "projects") {
-        const away = document.querySelector('[data-project="dev-2/project-1"]');
-        expect(away.classList.contains("active")).toBe(false);
-        expect(away.querySelector(".inbox-project-device").textContent.trim()).toBe("Offline");
-        expect(document.querySelector('[data-project="dev-1/project-1"] .inbox-project-device').textContent.trim()).toBe("workshop");
-      } else {
-        for (const row of recentRows) expect(row.querySelector(".inbox-device").textContent).toBe("laptop");
-      }
+    for (const row of recentRows) {
+      expect(row.classList.contains("inbox-offline")).toBe(true);
+      expect(row.querySelectorAll(".inbox-away")).toHaveLength(1);
+      const label = row.querySelector(".inbox-away");
+      expect(label.textContent).toBe(deviceOfflineWord);
+      expect(label.parentElement.classList.contains("inbox-name")).toBe(true);
+    }
+    expect(recentRows.map((row) => row.querySelector(".inbox-actions").innerHTML)).toEqual(actions);
+    expect(document.querySelector("#inbox-open .inbox-open-count").textContent).toBe(total);
+    expect(document.querySelector('[data-key="project-agent:dev-1/project-1"] .inbox-away')).toBeNull();
+    const away = document.querySelector('[data-project="dev-2/project-1"]');
+    expect(away.classList.contains("active")).toBe(false);
+    expect(away.querySelector(".inbox-project-device").textContent.trim()).toBe("Offline");
+    expect(document.querySelector('[data-project="dev-1/project-1"] .inbox-project-device').textContent.trim()).toBe("workshop");
 
-      // A feed redraw while the device is still offline keeps exactly one mark.
-      feed([work], projects, [conversation]);
-      expectSameRows();
-      for (const row of recentRows) {
-        expect(row.querySelectorAll(".inbox-away")).toHaveLength(1);
-        expect(row.querySelector(".inbox-away").textContent).toBe(deviceOfflineWord);
-      }
+    // A feed redraw while the device is still offline keeps exactly one mark.
+    feed([work], projects, [conversation]);
+    expectSameRows();
+    for (const row of recentRows) {
+      expect(row.querySelectorAll(".inbox-away")).toHaveLength(1);
+      expect(row.querySelector(".inbox-away").textContent).toBe(deviceOfflineWord);
+    }
 
-      paintLaptopStatus("online");
-      expectSameRows();
-      for (const row of recentRows) {
-        expect(row.querySelectorAll(".inbox-away")).toHaveLength(0);
-        expect(row.classList.contains("inbox-offline")).toBe(false);
-      }
-      expect(recentRows.map((row) => row.querySelector(".inbox-actions").innerHTML)).toEqual(actions);
-      expect(document.querySelector("#inbox-open .inbox-open-count").textContent).toBe(total);
-      if (face === "projects") {
-        expect(document.querySelector('[data-project="dev-2/project-1"] .inbox-project-device').textContent.trim()).toBe("laptop");
-      }
-    },
-  );
+    paintLaptopStatus("online");
+    expectSameRows();
+    for (const row of recentRows) {
+      expect(row.querySelectorAll(".inbox-away")).toHaveLength(0);
+      expect(row.classList.contains("inbox-offline")).toBe(false);
+    }
+    expect(recentRows.map((row) => row.querySelector(".inbox-actions").innerHTML)).toEqual(actions);
+    expect(document.querySelector("#inbox-open .inbox-open-count").textContent).toBe(total);
+    expect(document.querySelector('[data-project="dev-2/project-1"] .inbox-project-device').textContent.trim()).toBe("laptop");
+  });
 
   it("greys a block whose machine is away and leaves its + and Hide live", () => {
     twoDevices();
@@ -1211,7 +1226,7 @@ describe("captures on the rail", () => {
       .toBe(newer ? "build/newer-draft" : ""));
   });
 
-  it("reorders live while preserving the focused branch box and selection", async () => {
+  it("repaints live while preserving the focused branch box and selection", async () => {
     feed([], undefined, [routedCapture()]);
     captureRowFor("cap-1").querySelector("[data-capture-reroute]").click();
     await waitForRerouteMenu();
@@ -1230,10 +1245,14 @@ describe("captures on the rail", () => {
     expect(field.value).toBe("build/csv");
     expect([field.selectionStart, field.selectionEnd, field.selectionDirection]).toEqual([6, 9, "backward"]);
 
-    // The capture itself now has to move across the existing workspace.
-    const older = Date.now() - 2 * 60 * 60 * 1000;
-    feed([workspace({ session_started_ms: older, last_activity_ms: Date.now() })], undefined, [routedCapture()]);
-    expect(rows().map((row) => row.dataset.key)).toEqual(["workspace:dev-1/workspace-1", "capture:cap-1"]);
+    // A second capture lands beside it in the unsorted list and the workspace
+    // goes quiet into its project's Recent: the open field is untouched.
+    const older = Date.now() - 25 * 60 * 60 * 1000;
+    feed([workspace({ session_started_ms: older, last_activity_ms: older })], undefined,
+      [routedCapture(), capture({ capture_id: "cap-2", title: "later", text: "later" })]);
+    expect([...document.querySelectorAll("#inbox-list .inbox-unsorted .inbox-entry")].map((row) => row.dataset.key))
+      .toEqual(["capture:cap-1", "capture:cap-2"]);
+    expect(document.querySelector('[data-project="dev-1/project-1"] .inbox-project-rows [data-key^="workspace:"]')).toBeNull();
     expect(captureRowFor("cap-1").querySelector("[data-reroute-branch]")).toBe(field);
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("build/csv");
@@ -1348,7 +1367,7 @@ describe("a capture on another device", () => {
 });
 
 describe("cached environment inbox", () => {
-  it("updates heads and flat identities from cache and routes creation to the wizard", async () => {
+  it("updates heads from cache and routes creation to the wizard", async () => {
     const { writeCached } = await import("../src/core/localCache.js");
     const projects = [project("project-1", "Payments", "dev-1", { environment_id: "env" }), project("project-2", "Website", "dev-1", { environment_id: "env" })];
     feed([workspace()], projects);
@@ -1369,12 +1388,8 @@ describe("cached environment inbox", () => {
     openNewProject();
     expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ fixedProject: false }));
     expect(newRepoSheet).not.toHaveBeenCalled();
-    setInboxView("workspaces");
-    expect(rows()[0].querySelector(".inbox-project-line").textContent).toContain("Shared › Payments");
-    const flatBadge = rows()[0].querySelector('.inbox-project-line .inbox-tag > .identity-badge');
-    expect(flatBadge.textContent).toBe("");
-    expect(flatBadge.querySelector('[data-glyph]').dataset.glyph).toBe("PA");
-    expect(flatBadge.dataset.hue).toBe(headBadge.dataset.hue);
+    // Each head names its own project under the shared environment.
+    expect(blocks()[1].querySelector(".inbox-project-name").textContent).toContain("Shared › Website");
   });
 });
 it("excludes modern devices from the legacy sheet opened on an older sidebar device",async()=>{

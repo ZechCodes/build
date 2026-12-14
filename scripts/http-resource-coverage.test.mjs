@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["5004c784", "ae5caaaa", "386a232b", "5b35d9bd", "879ccaa6", "2a071fea", "87c070b1", "9a2e0049"].join("");
-const baseCapabilitiesFingerprint = ["daf7fb73", "e1337e32", "08c71031", "c7de75ff", "7bc42f49", "7c484023", "36a0a6c3", "8411eb9a"].join("");
+const baseCapabilitiesFingerprint = ["bdd4a1d8", "4cfc52ec", "7ff6ed59", "4d050655", "828f1d07", "efa2c7af", "a2ceecd8", "6a4f5676"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -132,6 +132,8 @@ const metadataUses = {
     ["conversations.settings",". has ( [\"conversations.settings\"] ) , reset",baseCapabilitiesFingerprint],
     ["conversation.reset",". has ( [\"conversation.reset\"] ) } ,",baseCapabilitiesFingerprint],
     ["github.repos",". has ( [\"github.repos\"] ) } ,",baseCapabilitiesFingerprint],
+    // #1622: the greeting advertises dates on existing agent and task reads.
+    ["inbox.messageFacts",". has ( [\"inbox.messageFacts\"] ) } ,",baseCapabilitiesFingerprint],
     ["messages.context",". has ( [\"messages.context\"] ) } ,",baseCapabilitiesFingerprint],
     ["threads.postOperations",". has ( [\"threads.postOperations\"] ) , attachmentChunks",baseCapabilitiesFingerprint],
     ["thread.attachmentChunks",". has ( [\"thread.attachmentChunks\"] ) , leanActivity",baseCapabilitiesFingerprint],
@@ -358,7 +360,7 @@ const sourceFingerprintParts = {
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
-  "app.js": ["f2db6569", "d27e77b2", "153c82b8", "6d2a43ed", "9aa88d22", "e979eac1", "2ca3830b", "3309b088"],
+  "app.js": ["290b7073", "a28591b7", "dc7c844a", "24faff0b", "a76eb00d", "32b30c22", "262fc040", "5636b3a8"],
   "appState.js": ["7133f08b", "ca8bfbc3", "d77d2960", "e6ce182d", "ecb4a898", "6dbd0056", "dfd70020", "b077675b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
@@ -384,7 +386,7 @@ const sourceFingerprintParts = {
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
-  "core/bridgeApi/v1/index.js": ["6cbd18a7", "99b9921c", "00f3f986", "9e4dda2e", "ab09eb82", "4150259e", "005d2ff2", "fc87ce2d"],
+  "core/bridgeApi/v1/index.js": ["58c7713f", "b6f445e1", "631b6014", "c5c1f688", "9518354e", "b2a5ec34", "308cce1d", "46084e6a"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -394,7 +396,8 @@ const sourceFingerprintParts = {
   // #1485: the existing board.list refresh also checks cached running project
   // workers via literal agent.list with include_project_workers. Both roster
   // paths use entity_id or run_id. The new background read only updates runtime fields.
-  "core/cacheSync.js": ["b59dd2e7", "57535e1d", "34e7d8ad", "4e694462", "bc2c52c7", "d9e24957", "ecf41a75", "d8532003"],
+  // #1622: foreground recovery uses the existing agent.list for watched project workers.
+  "core/cacheSync.js": ["e22e9465", "48b023fd", "75bdbc00", "ef7bea4c", "9bd81665", "ee92d304", "ab6086ca", "8391c1a4"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["66de7f78", "fbbd155f", "c29e58b8", "da80c68a", "2069fabf", "03333d95", "69b155a6", "382df322"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -405,7 +408,7 @@ const sourceFingerprintParts = {
   // #1372: HTTPS timeouts reschedule the existing subscription diff for the
   // current opening. Subscribe/unsubscribe dispatch and push producers stay fixed.
   // #1550 Retry timers reschedule the existing changes.subscribe and changes.unsubscribe calls.
-  "core/changeEvents.js": ["cf5b7035", "5d329ffa", "10f3d932", "4533f846", "99256190", "131c4f85", "eb3820bb", "13107022"],
+  "core/changeEvents.js": ["28a9e32a", "fb2e24b0", "36612ec9", "a16905b2", "6d1c8162", "1c4c1eff", "49df18ec", "43d820ff"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["efa3d8fd", "2f936aea", "3c017fef", "5e7e463e", "5b6485cf", "abc5c809", "6e9a2636", "42ac75ec"],
@@ -449,6 +452,9 @@ const sourceFingerprintParts = {
   "core/httpSession.js": ["9f779260", "f558d762", "670eb7e0", "3c26f8a9", "f6caeec0", "576d2cb5", "991b2097", "ac18ca0d"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   "core/inboxCaptures.js": ["48a7f5fb", "b2132a83", "5901fb31", "4fb0c5ae", "97005297", "2d0b9db6", "be2c3e6d", "1271b663"],
+  "core/inboxCreate.js": ["7ca3d3e4", "fae9b334", "304d846f", "8e2f2dd9", "068cc2d8", "2d7b2c5f", "b6058fc5", "c02f4a53"],
+  "core/inboxCreateAgent.js": ["591599ca", "a40c1919", "844441b1", "cd1473f7", "e814aab0", "8cb8f9e6", "65204096", "ff87bf9e"],
+  "core/inboxCreateTaskPanel.js": ["a0bf6120", "2b515165", "b912185c", "708dc902", "e9f80a5e", "7c54cc52", "420f6b58", "321774b2"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
   "core/inboxDevices.js": ["d21b03bd", "55289a1c", "e8d5f57f", "88bb8028", "465074ce", "0abcc6d4", "bc07cd8f", "f7955d3c"],
   "core/inboxSeen.js": ["8131bfc1", "8d81301f", "e91c3d80", "44cb2dec", "5c60d797", "eb8516a4", "3b49d94a", "ca32676a"],
@@ -457,7 +463,7 @@ const sourceFingerprintParts = {
   // #1205: Keep focus on project controls when blocks move.
   // #1215 inboxView.js chatInBlock: the head Chat button reuses openEntry (markSeen + navigation); no RPC or mutation dispatch.
   // #1310: redraw from the device cache readback with the existing RPC call sites.
-  "core/inboxView.js": ["3a578c07", "f566b5e3", "b74f69e1", "8b32e0ee", "4646ecb1", "003ae28c", "3d12012d", "313608ca"],
+  "core/inboxView.js": ["c76305ea", "ed4d0889", "583987a8", "720e637f", "e78653af", "9c0c1389", "9520563b", "970f1c76"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   "core/isolation.js": ["01514f04", "0d56054d", "998a3859", "2de9ab6f", "4dcaf22a", "b30c10ca", "51351480", "f9b3362b"],
   "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],
@@ -564,7 +570,7 @@ const sourceFingerprintParts = {
   "core/trackerTasksPane.js": ["c8be88cb", "eff13ec7", "0c3b7cb3", "925680f5", "cdb0eee3", "72bd69d0", "d68dd382", "13a20c56"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
-  "core/watchedTaskFollower.js": ["d08812f3", "b1c71fd1", "c45cc354", "8e0d2495", "ad2f20de", "f54548b0", "89d31f41", "17aa347f"],
+  "core/watchedTaskFollower.js": ["3eaa2e62", "fb984610", "8af17265", "48384a79", "0d38f22b", "fe951a3e", "f824049c", "37e1cec7"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
   "core/webhookPanel.js": ["f385188e", "b87a1135", "d0cad001", "9aa3a6ae", "38a03f47", "e100d57f", "f4ef19e8", "af192b1c"],
@@ -793,6 +799,13 @@ const dynamicSites = {
     "adapter . call ( method )",
     "call ( method )"
   ],
+  // #1622: creationCall binds the selected device. The agent form uses
+  // workspace.create and agent.add directly. The two local verb constants
+  // are workspace.ensure_conversation and project.ensure_conversation.
+  "core/inboxCreate.js": ["creationCall ( project . deviceId )"],
+  "core/inboxCreateAgent.js": ["call ( verb )", "call ( verb )"],
+  // The existing task composer owns tasks.attach and tasks.create.
+  "core/inboxCreateTaskPanel.js": ["creationCall ( project . deviceId )"],
   "core/inboxDevices.js": [
     "context . rpc ( ... asked )"
   ],

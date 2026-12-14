@@ -93,7 +93,8 @@ use std::collections::BTreeSet;
 /// 3.53.0 adds per-prerequisite review approval conditions (#1535).
 /// 3.54.0 adds the withheld webhook settings verbs (#1519).
 /// 3.55.0 advertises `webhooks.v1` and the webhook settings verbs (#1520).
-pub const API_VERSION: &str = "3.55.0";
+/// 3.56.0 adds inbox message and completion facts (#1611).
+pub const API_VERSION: &str = "3.56.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -122,6 +123,9 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    // Since 3.56.0: last_message_at/ended_at on agent digests and
+    // last_comment_at on task summaries (#1611).
+    INBOX_MESSAGE_FACTS_CAPABILITY,
     // Since 3.55.0: webhook settings (#1519), advertised once delivery is wired (#1520).
     v1::webhooks::WEBHOOKS_CAPABILITY,
     "tasks.asks",    // Since 3.51.0: pending ask comments and dismissal (#1464).
@@ -242,6 +246,9 @@ pub(crate) const SECRETS_MANAGEMENT_CAPABILITY: &str = "secrets.management";
 pub const SECRETS_ENVIRONMENT_SCOPE_CAPABILITY: &str = "secrets.environmentScope";
 /// Since 3.43.0: `later` and `parent_task_id` on tasks.create/update (#1217).
 pub const TASKS_SUBTASKS_CAPABILITY: &str = "tasks.subtasks";
+/// `last_message_at` and `ended_at` on agent digests and `last_comment_at`
+/// on task summaries (#1611). Absent fields mean unknown, never zero.
+pub const INBOX_MESSAGE_FACTS_CAPABILITY: &str = "inbox.messageFacts";
 /// Since 3.43.0: `top_level`, `parent_task_id` and `later` selectors on summary
 /// lists and sync scopes, and `subtasks`/`parent` on rows and tasks.get (#1220).
 pub const TASKS_LIST_SUBTASKS_CAPABILITY: &str = "tasks.listSubtasks";

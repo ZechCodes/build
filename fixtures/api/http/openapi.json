@@ -16221,7 +16221,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.55.0",
+                        "api_version": "3.56.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -16327,6 +16327,7 @@
                           "github.repos",
                           "harnesses.list",
                           "harnesses.refresh",
+                          "inbox.messageFacts",
                           "messages.context",
                           "messages.fromAgent",
                           "messages.taskNotices",

@@ -15,6 +15,7 @@ use crate::source_sync::{
     sync_base, sync_base_for_a_cut, Failure, Fetch, SyncLock, SyncOutcome, SyncReport,
     CUT_FETCH_DEADLINE, SERVICE_FETCH_DEADLINE,
 };
+use crate::timing::LoggedAppLock;
 use crate::workspace::WorkspaceSource;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -540,12 +541,14 @@ impl AppState {
     /// One pass: read the sources under the mutex, sync each with it
     /// released, one after another, and write what was found.
     pub fn sync_sources(state: &Arc<Mutex<AppState>>, pass: SyncPass, now_ms: i64) {
-        let subjects = state.lock().unwrap().source_sync_subjects(pass, now_ms);
+        let subjects = LoggedAppLock::lock(state, "project.source_sync.capture")
+            .source_sync_subjects(pass, now_ms);
         let synced: Vec<Synced> = subjects
             .into_iter()
             .filter_map(|subject| sync_for_the_service(subject, state))
             .collect();
-        state.lock().unwrap().settle_source_syncs(synced, now_ms);
+        LoggedAppLock::lock(state, "project.source_sync.settle")
+            .settle_source_syncs(synced, now_ms);
     }
 
     fn source_sync_subjects(&mut self, pass: SyncPass, now_ms: i64) -> Vec<SyncSubject> {

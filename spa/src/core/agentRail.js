@@ -3565,7 +3565,9 @@ function mountRailOnContext(host, context, swap) {
     wireThreadOptions(body, (choice) => choose(choice).catch((error) => {
       notifyError("Choice failed", error.message);
       throw error;
-    }), controller.threadState);
+    }), controller.threadState, () => {
+      if (controllerInFocus() === controller) paintChat();
+    });
     // Delegated, because the row a press lands on is redrawn under it: the
     // scroller outlives every repaint, and the heading identifies its run.
     body.onclick = (event) => {
@@ -4331,9 +4333,10 @@ function mountRailOnContext(host, context, swap) {
       },
     });
     paintChat();
-    return settling.then((sent) => {
+    return settling.then((completed) => {
       void refreshAfterSend();
-      return sent;
+      // Waking the agent can fail after the post has already settled.
+      return messageDelivered || completed;
     });
   };
 

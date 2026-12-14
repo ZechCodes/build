@@ -168,7 +168,9 @@ pub(super) fn apply_update(
     now: &str,
 ) -> Result<(), String> {
     if let Some(title) = optional_text(params, "title", MAX_TITLE_BYTES)? {
-        write.content_changed |= write.task.title != title;
+        let changed = write.task.title != title;
+        write.title_changed |= changed;
+        write.content_changed |= changed;
         write.task.title = title;
     }
     if let Some(body) = optional_body(params)? {

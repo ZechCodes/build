@@ -14,7 +14,10 @@ use std::time::{Duration, Instant};
 /// The moment, as `2026-09-24T02:10:11.123Z`: UTC, milliseconds, the same
 /// clock and the same precision the `rtc:` lines' `timestamp_ms` carries.
 pub fn stamp() -> String {
-    let now = time::OffsetDateTime::now_utc();
+    stamp_at(time::OffsetDateTime::now_utc())
+}
+
+pub(crate) fn stamp_at(now: time::OffsetDateTime) -> String {
     format!(
         "{}T{:02}:{:02}:{:02}.{:03}Z",
         now.date(),

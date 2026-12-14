@@ -31,6 +31,17 @@ pub struct DeliveryIntent {
     pub error: Option<String>,
 }
 
+pub(crate) struct DeliveryPoll {
+    pub ready: Vec<DeliveryIntent>,
+    pub reblocked: Vec<DeliveryIntent>,
+}
+
+pub(crate) enum DeliveryClaim {
+    Claimed(DeliveryIntent),
+    Reblocked(DeliveryIntent),
+    Unavailable,
+}
+
 impl Store {
     pub(crate) fn retire_task_deliveries_of_project(
         &self,
@@ -70,14 +81,14 @@ impl Store {
     /// Saved intents only. Admitted work remains discoverable when reblocked,
     /// so startup can reconcile its receipt without admitting another message.
     pub fn delivery_intents_ready(&self, limit: usize) -> Result<Vec<DeliveryIntent>, StoreError> {
-        self.delivery_intents_ready_excluding_projects(limit, &[])
+        Ok(self.poll_delivery_intents(limit, &[])?.ready)
     }
 
-    pub(crate) fn delivery_intents_ready_excluding_projects(
+    pub(crate) fn poll_delivery_intents(
         &self,
         limit: usize,
         excluded_projects: &[String],
-    ) -> Result<Vec<DeliveryIntent>, StoreError> {
+    ) -> Result<DeliveryPoll, StoreError> {
         let excluded = serde_json::to_string(excluded_projects).expect("project keys serialize");
         self.in_waiting_on_transaction(|tx| {
             let mut statement = tx.prepare("SELECT id, record FROM tracker_delivery_intents WHERE state IN ('queued', 'provisioning') AND project_key NOT IN (SELECT value FROM json_each(?2)) ORDER BY rowid LIMIT ?1")?;
@@ -85,15 +96,20 @@ impl Store {
                 .map(|r| { let (id, raw) = r?; tracker::decode::<DeliveryIntent>(&raw, "tracker_delivery_intents", &id) }).collect::<Result<Vec<_>, StoreError>>()?;
             drop(statement);
             let mut ready = Vec::new();
+            let mut reblocked = Vec::new();
             for mut intent in intents {
-                if authority(tx, &intent)? && (is_ready(tx, &intent)? || has_receipt(tx, &intent)?) {
+                if !authority(tx, &intent)? {
+                    continue;
+                }
+                if is_ready(tx, &intent)? || has_receipt(tx, &intent)? {
                     ready.push(intent);
-                } else if authority(tx, &intent)? {
+                } else {
                     intent.state = "waiting".into();
                     write(tx, &intent)?;
+                    reblocked.push(intent);
                 }
             }
-            Ok(ready)
+            Ok(DeliveryPoll { ready, reblocked })
         })
     }
 

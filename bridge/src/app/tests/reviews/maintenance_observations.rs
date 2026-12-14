@@ -1,4 +1,4 @@
-//! Maintenance must not query review SQL while holding application state.
+//! Periodic maintenance loads task and review observations outside AppState.
 use super::*;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -78,18 +78,24 @@ fn maintenance_review_refresh_native_hold_samples() {
         let timer = clock.frame("other");
         timer.sample_tool("maintenance-turn");
         // These are the complete capture/apply sections of the maintenance loop.
-        let (refresh, reviews) = {
+        let (refresh, tasks, reviews) = {
             let mut app = timer.lock(&shared);
             app.revive_parked_projects();
             app.refresh_workspace_snapshot_observations();
-            app.board_list();
+            app.refresh_board_observations();
             let reviews = app.refresh_snapshot_observations();
-            (app.capture_project_snapshot_refresh(), reviews)
+            (
+                app.capture_project_snapshot_refresh(),
+                app.capture_project_task_refresh(),
+                reviews,
+            )
         };
         let rendered = refresh.render();
+        let tasks = tasks.load();
         let reviews = reviews.load();
         let mut app = timer.lock(&shared);
         app.install_workspace_review_refresh(reviews);
+        app.install_project_task_refresh(tasks);
         app.install_project_snapshot_refresh(rendered);
         app.publish_snapshot_projection();
     }
@@ -148,6 +154,64 @@ async fn periodic_maintenance_loads_review_sql_while_app_mutex_is_held_elsewhere
         mutex_available,
         "maintenance held the app mutex during review SQL"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn periodic_board_maintenance_allows_delivery_while_writer_is_held() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    workspace(&mut app, &project, "maintenance delivery");
+    let (owner, agent) = project_agent(&mut app, &project);
+    app.post_from_build_and_wake_as(
+        &owner,
+        &agent,
+        ("maintenance-repro", None),
+        |thread, now| {
+            thread.post_user_from_build("Wake the project agent", now.to_string());
+        },
+    )
+    .unwrap();
+    app.delivery_queue.lapse_settle_windows();
+    let turns = app.take_pending_turns();
+    assert!(!turns.is_empty());
+    // Delivery enters preflight and defers without starting a harness.
+    app.projects.at_mut(0).archived_at = Some(1);
+    app.initialize_snapshot_projection();
+    let store = app.store.clone().unwrap();
+    let (before_review, task_load_finished) = OffLockGate::new();
+    app.off_lock_review_observation_gate = Some(before_review);
+    let state = Arc::new(Mutex::new(app));
+    state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
+
+    let (locked, writer_locked) = mpsc::channel();
+    let (release, writer_released) = mpsc::channel::<()>();
+    let writer = std::thread::spawn(move || {
+        let _guard = store.writer_for_test();
+        locked.send(()).unwrap();
+        let _ = writer_released.recv();
+    });
+    writer_locked.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    AppState::spawn_snapshot_maintenance(&state);
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(10)).await;
+    // The review gate is after the task queries. Reaching it with the writer
+    // held proves the board load made progress, even if review SQL must wait.
+    crate::app::off_the_workers(move || {
+        task_load_finished.wait_for_arrival();
+        let (finished, complete) = mpsc::channel();
+        let delivery = std::thread::spawn(move || {
+            DeliveryRunner::run(&state, turns);
+            let _ = finished.send(());
+        });
+        let completed = complete.recv_timeout(Duration::from_secs(30));
+        drop(release);
+        task_load_finished.release();
+        writer.join().unwrap();
+        delivery.join().unwrap();
+        completed.expect("delivery should finish before releasing the writer");
+    })
+    .await;
 }
 
 fn summary(shared: &Arc<Mutex<AppState>>, workspace: &str) -> Value {
@@ -278,4 +342,283 @@ fn maintenance_failure_preserves_accepted_summary_and_next_turn_repairs_it() {
     let after = summary(&shared, &workspace);
     assert_eq!(after["task_id"], before["task_id"]);
     assert_eq!(after["version"], repaired["version"]);
+}
+
+#[test]
+fn delayed_maintenance_task_load_preserves_newer_task_publication() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    filed(&mut app, &project, "Original task");
+    app.initialize_snapshot_projection();
+    let delayed = app.capture_project_task_refresh().load();
+
+    let newer = filed(&mut app, &project, "New task");
+    let expected = app.snapshot_watched_task_rows();
+    assert!(expected.iter().any(|row| row["task_id"] == newer["id"]));
+    assert_eq!(app.project_task_counts(&project), (2, 2));
+
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+    assert_eq!(app.snapshot_watched_task_rows(), expected);
+    assert_eq!(app.project_task_counts(&project), (2, 2));
+}
+
+#[test]
+fn delayed_maintenance_task_load_does_not_restore_a_removed_project() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    filed(&mut app, &project, "Task in removed project");
+    app.initialize_snapshot_projection();
+    assert_eq!(app.project_task_counts(&project), (1, 1));
+    assert_eq!(app.snapshot_watched_task_rows().len(), 1);
+    let delayed = app.capture_project_task_refresh().load();
+
+    app.projects.remove(&project);
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+    assert!(app.snapshot_watched_task_rows().is_empty());
+}
+
+#[test]
+fn failed_maintenance_task_load_preserves_counts_and_watched_rows() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let task = filed(&mut app, &project, "Task with a broken timeline");
+    app.initialize_snapshot_projection();
+    let store = app.store.clone().unwrap();
+    let before = app.snapshot_watched_task_rows();
+    assert_eq!(before.len(), 1);
+    assert_eq!(app.project_task_counts(&project), (1, 1));
+
+    let id = task["id"].as_str().unwrap();
+    let (event_id, record): (String, String) = {
+        let writer = store.writer_for_test();
+        let event = writer
+            .query_row(
+                "SELECT id, record FROM tracker_events WHERE task_id = ?1 ORDER BY id LIMIT 1",
+                [id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "UPDATE tracker_events SET record = '{}' WHERE id = ?1",
+                [&event.0],
+            )
+            .unwrap();
+        writer
+            .execute(
+                "UPDATE tracker_tasks SET status = 'done', record = json_set(record, '$.status', 'done') WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        event
+    };
+
+    app.install_project_task_refresh(app.capture_project_task_refresh().load());
+    app.publish_snapshot_projection();
+    assert_eq!(app.snapshot_watched_task_rows(), before);
+    assert_eq!(app.project_task_counts(&project), (1, 1));
+
+    store
+        .writer_for_test()
+        .execute(
+            "UPDATE tracker_events SET record = ?1 WHERE id = ?2",
+            [record, event_id],
+        )
+        .unwrap();
+    app.install_project_task_refresh(app.capture_project_task_refresh().load());
+    app.publish_snapshot_projection();
+    let after = app.snapshot_watched_task_rows();
+    assert_eq!(after[0]["status"], "done");
+    assert_eq!(app.project_task_counts(&project), (0, 1));
+    let view = app.read_view.load();
+    let projects = view.get("project.list", "").unwrap();
+    assert_eq!(projects["projects"][0]["open_tasks"], 0);
+    let board = view.get("board.list", "").unwrap();
+    assert!(board["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["task_id"] == id && row["status"] == "done"));
+}
+
+fn published_watched_task(app: &AppState, task: &Value) -> Value {
+    app.read_view.load().get("board.list", "").unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["task_id"] == task["id"])
+        .expect("task is in the published inbox")
+        .clone()
+}
+
+#[test]
+fn delayed_maintenance_preserves_delivery_service_reblock() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let blocker = filed(&mut app, &project, "Prerequisite");
+    let created = review_call(
+        &mut app,
+        "tasks.create",
+        json!({"project_id":project,"title":"Waiting task","waiting_on":[blocker["id"]]}),
+    );
+    let task = &created["task"];
+    let assignment = review_call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":task["id"],"assignee":{"kind":"project_agent"}}),
+    );
+    assert_eq!(
+        assignment["task"]["deferred_assignment"]["state"],
+        "waiting"
+    );
+
+    review_call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":blocker["id"],"status":"done"}),
+    );
+    let store = app.store.clone().unwrap();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    review_call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":blocker["id"],"status":"ready"}),
+    );
+    app.initialize_snapshot_projection();
+    assert_eq!(
+        published_watched_task(&app, task)["deferred_assignment"]["state"],
+        "queued"
+    );
+    let delayed = app.capture_project_task_refresh().load();
+
+    assert!(app.prepare_task_delivery().unwrap().is_none());
+    let intent = store
+        .current_delivery_intent(task["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(intent.state, "waiting");
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+    assert_eq!(
+        published_watched_task(&app, task)["deferred_assignment"]["state"],
+        "waiting"
+    );
+}
+
+#[test]
+fn parent_rename_publishes_child_digest_even_when_maintenance_is_superseded() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let parent = filed(&mut app, &project, "Old parent title");
+    let created = review_call(
+        &mut app,
+        "tasks.create",
+        json!({"project_id":project,"title":"Watched child","parent_task_id":parent["id"]}),
+    );
+    let child = &created["task"];
+    let unrelated = filed(&mut app, &project, "Unrelated task");
+    app.initialize_snapshot_projection();
+    let before = published_watched_task(&app, child);
+    assert_eq!(before["parent"]["title"], "Old parent title");
+
+    review_call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":parent["id"],"title":"New parent title"}),
+    );
+    let delayed = app.capture_project_task_refresh().load();
+    review_call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":unrelated["id"],"title":"Unrelated edit"}),
+    );
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+
+    let mut expected = before;
+    expected["parent"]["title"] = json!("New parent title");
+    assert_eq!(published_watched_task(&app, child), expected);
+}
+
+#[test]
+fn delayed_maintenance_rejects_a_previous_project_registration() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, _) = tracked(home.path());
+    app.initialize_snapshot_projection();
+    let source = tempfile::tempdir().unwrap();
+    let project = added_project(&mut app, source.path());
+    let key = app.tracker_project_path(&project).unwrap();
+    let task = crate::tracker::Task::drafted(
+        &key,
+        "Task retained from a previous registration",
+        crate::tracker::Actor::User,
+        &crate::store::now_rfc3339(),
+    );
+    app.tracker_store()
+        .unwrap()
+        .create_tracker_task(task, &[])
+        .unwrap();
+    let config = app.config_value(&app.projects_dir, app.default_harness, app.isolation);
+    let registration = config["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == project)
+        .unwrap();
+    let delayed = app.capture_project_task_refresh().load();
+
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+    app.projects.remove(&project);
+    app.tracker_store()
+        .unwrap()
+        .delete_tracker_tasks_of_project(&key, |_| Ok(()))
+        .unwrap();
+    assert_eq!(
+        app.restore_configured_project(registration),
+        Some(project.clone())
+    );
+    assert_eq!(app.tracker_project_path(&project).unwrap(), key);
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+    assert!(app.snapshot_watched_task_rows().is_empty());
+}
+
+#[test]
+fn maintenance_hides_cached_rows_after_a_store_key_change() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let old_task = filed(&mut app, &project, "Task under the old key");
+    app.initialize_snapshot_projection();
+    let delayed = app.capture_project_task_refresh().load();
+
+    let mut config = app.config_value(&app.projects_dir, app.default_harness, app.isolation);
+    config["projects"][0]["project_key"] = json!("replacement-key");
+    assert_eq!(
+        app.restore_configured_project(&config["projects"][0]),
+        Some(project.clone())
+    );
+    assert_eq!(
+        app.tracker_project_path(&project).unwrap(),
+        "replacement-key"
+    );
+    let view = app.read_view.load();
+    let board = view.get("board.list", "").unwrap();
+    assert!(board["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["task_id"] != old_task["id"]));
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+
+    assert!(app.snapshot_watched_task_rows().is_empty());
+    assert_eq!(app.project_task_counts(&project), (0, 0));
 }

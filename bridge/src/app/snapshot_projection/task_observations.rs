@@ -1,0 +1,333 @@
+//! Task observation loads for periodic snapshot maintenance.
+use super::*;
+use crate::app::projects::Project;
+use crate::store::{ReadPool, StoreError, TrackerTaskObservation};
+
+pub(super) struct ProjectTaskRows {
+    registration: ProjectRegistration,
+    generation: u64,
+    counts: (u64, u64),
+    watched: Vec<Arc<Value>>,
+}
+
+impl ProjectTaskRows {
+    fn new(project: &Project) -> Self {
+        Self {
+            registration: ProjectRegistration::capture(project),
+            generation: 0,
+            counts: (0, 0),
+            watched: Vec::new(),
+        }
+    }
+
+    fn for_project<'a>(rows: &'a mut BTreeMap<String, Self>, project: &Project) -> &'a mut Self {
+        let current = rows
+            .entry(project.id.clone())
+            .or_insert_with(|| Self::new(project));
+        if !current.registration.matches(project) {
+            *current = Self::new(project);
+        }
+        current
+    }
+}
+
+struct ProjectRegistration {
+    generation: u64,
+    key: String,
+}
+
+impl ProjectRegistration {
+    fn capture(project: &Project) -> Self {
+        Self {
+            generation: project.registration_generation,
+            key: project.project_key.clone(),
+        }
+    }
+
+    fn matches(&self, project: &Project) -> bool {
+        self.generation == project.registration_generation && self.key == project.project_key
+    }
+}
+
+struct ProjectTaskScope {
+    id: String,
+    registration: ProjectRegistration,
+    generation: u64,
+}
+
+#[must_use = "load task observations off-lock, then install them before publication"]
+pub(in crate::app) struct ProjectTaskRefresh {
+    pool: Option<ReadPool>,
+    projects: Vec<ProjectTaskScope>,
+}
+
+pub(in crate::app) struct LoadedProjectTaskRefresh(Vec<LoadedProjectTasks>);
+
+struct LoadedProjectTasks {
+    scope: ProjectTaskScope,
+    counts: (u64, u64),
+    watched: Vec<TrackerTaskObservation>,
+}
+
+impl ProjectTaskRefresh {
+    pub(in crate::app) fn load(self) -> LoadedProjectTaskRefresh {
+        // If request readers have borrowed the whole pool, keep the accepted
+        // rows and try again on the next tick.
+        let Some(mut connection) = self.pool.and_then(|pool| pool.try_acquire()) else {
+            return LoadedProjectTaskRefresh(Vec::new());
+        };
+        let mut loaded = Vec::new();
+        for scope in self.projects {
+            let result = connection
+                .read(|transaction| {
+                    let key = &scope.registration.key;
+                    let counts = transaction.tracker_project_counts(key)?;
+                    let watched = transaction.watched_tracker_task_observations(key)?;
+                    Ok::<_, StoreError>((counts, watched))
+                })
+                .and_then(std::convert::identity);
+            match result {
+                Ok((counts, watched)) => loaded.push(LoadedProjectTasks {
+                    scope,
+                    counts,
+                    watched,
+                }),
+                Err(error) => eprintln!(
+                    "project task observation refresh {}: {error}. Retaining committed rows",
+                    scope.id
+                ),
+            }
+        }
+        LoadedProjectTaskRefresh(loaded)
+    }
+}
+
+impl AppState {
+    pub(in crate::app) fn capture_project_task_refresh(&self) -> ProjectTaskRefresh {
+        let rows = self.snapshot_observations.project_tasks.lock().unwrap();
+        ProjectTaskRefresh {
+            pool: self.store.as_ref().map(crate::store::Store::read_pool),
+            projects: self
+                .projects
+                .iter()
+                .map(|project| ProjectTaskScope {
+                    id: project.id.clone(),
+                    registration: ProjectRegistration::capture(project),
+                    generation: rows
+                        .get(&project.id)
+                        .filter(|row| row.registration.matches(project))
+                        .map_or(0, |row| row.generation),
+                })
+                .collect(),
+        }
+    }
+
+    pub(in crate::app) fn install_project_task_refresh(&self, refresh: LoadedProjectTaskRefresh) {
+        let mut rows = self.snapshot_observations.project_tasks.lock().unwrap();
+        rows.retain(|id, row| {
+            self.projects
+                .get(id)
+                .is_some_and(|project| row.registration.matches(project))
+        });
+        for LoadedProjectTasks {
+            scope,
+            counts,
+            watched,
+        } in refresh.0
+        {
+            if self
+                .projects
+                .get(&scope.id)
+                .is_none_or(|project| !scope.registration.matches(project))
+            {
+                continue;
+            }
+            if rows.get(&scope.id).map_or(0, |row| row.generation) != scope.generation {
+                continue;
+            }
+            let watched = watched
+                .iter()
+                .filter_map(|observation| self.watched_task_observation_row(&scope.id, observation))
+                .map(Arc::new)
+                .collect();
+            rows.insert(
+                scope.id,
+                ProjectTaskRows {
+                    registration: scope.registration,
+                    generation: self.read_view.next_version(),
+                    counts,
+                    watched,
+                },
+            );
+        }
+    }
+
+    pub(in crate::app) fn refresh_snapshot_task_observations(&self) -> Result<(), String> {
+        self.snapshot_observations
+            .project_tasks
+            .lock()
+            .unwrap()
+            .retain(|id, row| {
+                self.projects
+                    .get(id)
+                    .is_some_and(|project| row.registration.matches(project))
+            });
+        for project in self.projects.iter() {
+            self.refresh_project_task_counts(&project.id)?;
+            self.refresh_project_snapshot_task_observations(&project.id)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::app) fn refresh_project_task_counts(&self, project: &str) -> Result<(), String> {
+        let project = self
+            .projects
+            .get(project)
+            .ok_or_else(|| format!("unknown project_id: {project}"))?;
+        let counts = match &self.store {
+            Some(store) => store
+                .tracker_project_counts(&project.project_key)
+                .map_err(|error| error.to_string()),
+            None => Ok((0, 0)),
+        };
+        let mut rows = self.snapshot_observations.project_tasks.lock().unwrap();
+        let current = ProjectTaskRows::for_project(&mut rows, project);
+        // A committed task write fences old maintenance even if its own
+        // observation query fails and the previous counts must stay visible.
+        current.generation = self.read_view.next_version();
+        current.counts = counts?;
+        Ok(())
+    }
+
+    pub(in crate::app) fn project_task_counts(&self, project: &str) -> (u64, u64) {
+        self.projects
+            .get(project)
+            .map_or((0, 0), |project| self.project_task_counts_of(project))
+    }
+
+    pub(in crate::app) fn project_task_counts_of(&self, project: &Project) -> (u64, u64) {
+        self.snapshot_observations
+            .project_tasks
+            .lock()
+            .unwrap()
+            .get(&project.id)
+            .filter(|row| row.registration.matches(project))
+            .map_or((0, 0), |row| row.counts)
+    }
+
+    pub(in crate::app) fn refresh_project_snapshot_task_observations(
+        &self,
+        project: &str,
+    ) -> Result<(), String> {
+        let project = self
+            .projects
+            .get(project)
+            .ok_or_else(|| format!("unknown project_id: {project}"))?;
+        let watched = self.watched_task_rows_for_project(&project.id);
+        let mut rows = self.snapshot_observations.project_tasks.lock().unwrap();
+        let current = ProjectTaskRows::for_project(&mut rows, project);
+        current.generation = self.read_view.next_version();
+        current.watched = watched?.into_iter().map(Arc::new).collect();
+        Ok(())
+    }
+
+    pub(in crate::app) fn install_snapshot_watched_task(
+        &self,
+        project: &str,
+        task: &str,
+        row: Option<Value>,
+    ) {
+        let Some(project) = self.projects.get(project) else {
+            return;
+        };
+        let mut projects = self.snapshot_observations.project_tasks.lock().unwrap();
+        let current = ProjectTaskRows::for_project(&mut projects, project);
+        current.generation = self.read_view.next_version();
+        let rows = &mut current.watched;
+        match row {
+            Some(row) => match rows.iter_mut().find(|row| row["task_id"] == task) {
+                Some(current) => *current = Arc::new(row),
+                None => rows.push(Arc::new(row)),
+            },
+            None => rows.retain(|row| row["task_id"] != task),
+        }
+    }
+
+    pub(in crate::app) fn install_snapshot_task_delivery(
+        &self,
+        project: &str,
+        task: &str,
+        assignment: Value,
+    ) -> bool {
+        let Some(project) = self.projects.get(project) else {
+            return false;
+        };
+        let mut projects = self.snapshot_observations.project_tasks.lock().unwrap();
+        let current = ProjectTaskRows::for_project(&mut projects, project);
+        // The delivery service committed a change even if the task has no inbox row.
+        current.generation = self.read_view.next_version();
+        let Some(row) = current
+            .watched
+            .iter_mut()
+            .find(|row| row["task_id"] == task)
+        else {
+            return false;
+        };
+        if row["deferred_assignment"] == assignment {
+            return false;
+        }
+        Arc::make_mut(row)["deferred_assignment"] = assignment;
+        true
+    }
+
+    pub(in crate::app) fn install_snapshot_task_parent_title(
+        &self,
+        project: &str,
+        parent: &crate::tracker::Task,
+    ) -> bool {
+        let Some(project) = self.projects.get(project) else {
+            return false;
+        };
+        let mut projects = self.snapshot_observations.project_tasks.lock().unwrap();
+        let Some(current) = projects
+            .get_mut(&project.id)
+            .filter(|row| row.registration.matches(project))
+        else {
+            return false;
+        };
+        let mut changed = false;
+        for row in &mut current.watched {
+            if row["parent"]["id"] == parent.id && row["parent"]["title"] != parent.title {
+                Arc::make_mut(row)["parent"]["title"] = json!(parent.title);
+                changed = true;
+            }
+        }
+        if changed {
+            current.generation = self.read_view.next_version();
+        }
+        changed
+    }
+
+    pub(in crate::app) fn snapshot_watched_task_rows(&self) -> Vec<Value> {
+        self.snapshot_watched_task_shared_rows()
+            .into_iter()
+            .map(|row| row.as_ref().clone())
+            .collect()
+    }
+
+    pub(in crate::app) fn snapshot_watched_task_shared_rows(&self) -> Vec<Arc<Value>> {
+        self.snapshot_observations
+            .project_tasks
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(id, row)| {
+                self.projects
+                    .get(id)
+                    .is_some_and(|project| row.registration.matches(project))
+            })
+            .flat_map(|(_, rows)| &rows.watched)
+            .cloned()
+            .collect()
+    }
+}

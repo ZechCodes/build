@@ -3,6 +3,7 @@ use super::{validate_live_workspace, validate_recorded_workspace, LiveOpeningHoo
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::AppState;
 use crate::reviews::opening::OpeningHooks;
+use crate::timing::LoggedAppLock;
 use crate::tracker::{Assignee, Task};
 use crate::workspace::Workspace;
 use std::cell::RefCell;
@@ -33,7 +34,7 @@ impl OpeningHooks for LiveOpeningHooks {
             .as_ref()
             .and_then(Weak::upgrade)
             .ok_or("unavailable: reviewer delivery awaits owning app state")?;
-        let mut app = shared.lock().unwrap();
+        let mut app = LoggedAppLock::lock(&shared, "review.open.dispatch");
         dispatch(
             &mut app,
             &self.store,

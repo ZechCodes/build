@@ -375,7 +375,8 @@ const sourceFingerprintParts = {
   // #1111: skip environment-secret observation without a metadata service; RPC dispatch unchanged.
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
   // #1471: The rail stages thread posts and preserves editor text in the cache and composer.
-  "core/agentRail.js": ["2f4ed48d", "8fb255d7", "37afaaf3", "e6e4c24a", "f6fe3de7", "63ba8554", "5151f8bb", "17f499df"],
+  // #1586: Repaint a refused option reply from the thread cache using the existing post route.
+  "core/agentRail.js": ["4cb0b1a5", "c673f1fe", "1a400617", "e02a3cb7", "5e7af566", "e6ddc075", "a7f09a36", "50c89d45"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],

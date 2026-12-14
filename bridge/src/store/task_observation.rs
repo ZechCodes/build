@@ -104,24 +104,30 @@ impl ReadTransaction<'_> {
             task,
         })
     }
-}
 
-impl Store {
     /// A project observation is all-or-nothing. A broken timeline or related
     /// summary cannot masquerade as a deliberately removed watched task.
     pub(crate) fn watched_tracker_task_observations(
         &self,
         project: &str,
     ) -> Result<Vec<TrackerTaskObservation>, StoreError> {
-        let mut connection = self.connection();
-        let transaction = connection.transaction()?;
-        let reader = ReadTransaction::new(&transaction);
-        let observations = reader
-            .list_tracker_tasks(project, TaskFilter::default())?
+        self.list_tracker_tasks(project, TaskFilter::default())?
             .into_iter()
             .filter(|task| task.watched)
-            .map(|task| reader.tracker_task_observation(task))
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|task| self.tracker_task_observation(task))
+            .collect()
+    }
+}
+
+impl Store {
+    pub(crate) fn watched_tracker_task_observations(
+        &self,
+        project: &str,
+    ) -> Result<Vec<TrackerTaskObservation>, StoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let observations =
+            ReadTransaction::new(&transaction).watched_tracker_task_observations(project)?;
         transaction.commit()?;
         Ok(observations)
     }

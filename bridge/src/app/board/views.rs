@@ -560,6 +560,14 @@ impl AppState {
     /// `pub(crate)`, not `pub(in crate::app)`: `api::v1::board` serves
     /// `board.list` from here.
     pub(crate) fn board_list(&mut self) -> Value {
+        self.refresh_board_observations();
+        if let Err(error) = self.refresh_snapshot_task_observations() {
+            eprintln!("board task observation refresh: {error}; retaining committed rows");
+        }
+        self.board_snapshot()
+    }
+
+    pub(in crate::app) fn refresh_board_observations(&mut self) {
         self.sweep_vanished_runs();
         let run_ids = self.runs.keys().cloned().collect::<Vec<_>>();
         for id in run_ids {
@@ -569,10 +577,6 @@ impl AppState {
         self.workspace_summaries_json();
         self.observe_conversationless_rows(&checkouts.rows);
         self.reconcile_crossed_dismissal_lines();
-        if let Err(error) = self.refresh_snapshot_task_observations() {
-            eprintln!("board task observation refresh: {error}; retaining committed rows");
-        }
-        self.board_snapshot()
     }
 
     /// Render already observed board state without starting maintenance.

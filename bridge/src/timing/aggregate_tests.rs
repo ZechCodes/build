@@ -11,6 +11,7 @@ fn per_verb_intervals_report_counts_sums_and_distributions() {
             total: Duration::from_millis(millis * 6),
             permit_wait: None,
             pool_wait: None,
+            spawn_wait: None,
         });
     }
     let stats = record.stats();
@@ -85,6 +86,7 @@ fn slow_frame_format_remains_unchanged() {
         total: Duration::from_millis(650),
         permit_wait: Some(Duration::from_millis(20)),
         pool_wait: Some(Duration::from_millis(30)),
+        spawn_wait: None,
     };
     assert_eq!(slow_frame_line("tasks.list", &spent, 2),
         "slow frame tasks.list total=650.0ms queued=100.0ms lock_wait=200.0ms held=300.0ms permit_wait=20.0ms pool_wait=30.0ms waiting=2");

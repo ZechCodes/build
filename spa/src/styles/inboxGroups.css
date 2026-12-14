@@ -1,0 +1,57 @@
+/* Inbox and Projects share the same rail. Only the Inbox uses these groups. */
+#inbox-add { margin-left:auto; }
+#inbox-add .caret { width:30px; height:30px; color:var(--ink2); }
+#inbox-add .caret:is(:hover,[aria-expanded=true]) { background:var(--accent-soft); color:var(--accent); }
+#inbox-add svg { width:16px; height:16px; }
+#inbox-add .caret svg { width:18px; height:18px; }
+#inbox-add .splitmenu { top:calc(100% + 6px); bottom:auto; right:0; left:auto; min-width:152px; padding:4px; }
+#inbox-add .mi { flex-direction:row; align-items:center; gap:9px; border-radius:6px; color:var(--ink2); }
+#inbox-new-project[hidden], #inbox-add[hidden], .conversation-banner[hidden] { display:none; }
+.conversation-filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto); gap:6px;
+  position:sticky; top:0; z-index:2; padding:0 0 6px; background:var(--shell-chrome); }
+.conversation-filters select { color:var(--ink2); background:var(--panel); border:1px solid var(--line);
+  border-radius:7px; padding:5px 6px; min-width:0; text-overflow:ellipsis; font:inherit; font-size:12px; }
+.conversation-filters select.filtered { color:var(--accent); border-color:var(--accent); }
+.conversation-banner { display:grid; gap:5px; padding:9px 10px; border-radius:8px;
+  font-size:12px; color:var(--ink); background:var(--accent-soft); }
+.conversation-banner button { justify-self:start; border:0; padding:0; background:none;
+  font:inherit; font-weight:600; color:var(--accent); cursor:pointer; }
+[data-inbox-group] { flex:none; }
+[data-inbox-group=working] { margin-top:auto; }
+.conversation-heading, .conversation-row button { font:inherit; color:var(--ink2); background:none;
+  cursor:pointer; width:100%; border:0; border-radius:8px; text-align:left; }
+.conversation-heading { display:flex; align-items:center; gap:6px; padding:8px 9px 8px 4px;
+  font-size:12px; font-weight:650; }
+.conversation-heading span { margin-left:auto; font-size:11px; font-weight:550; font-variant-numeric:tabular-nums; }
+.conversation-heading small { font-size:11px; font-weight:400; color:var(--dim); }
+.conversation-heading svg { height:14px; width:14px; color:var(--dim); }
+.conversation-heading[aria-expanded=true] svg { transform:rotate(90deg); }
+.conversation-fold { display:grid; grid-template-rows:1fr; opacity:1; }
+.conversation-fold[aria-hidden=true] { grid-template-rows:0fr; opacity:0; }
+.conversation-fold > div { overflow:hidden; min-height:0; }
+.conversation-empty { margin:4px 0 12px 24px; color:var(--dim); font-size:12px; }
+.conversation-row button { display:grid; grid-template-columns:16px minmax(0,1fr) auto;
+  grid-template-rows:auto auto; gap:4px 8px; align-items:center; padding:9px 8px; }
+.conversation-row button:hover, .conversation-heading:hover { background:var(--panel2); }
+.conversation-row button[aria-current] { background:var(--accent-soft); color:var(--accent); }
+.conversation-row button:focus-visible { outline-offset:-2px; }
+.conversation-icon, .conversation-icon svg { width:15px; height:15px; }
+.conversation-name, .conversation-context { grid-column:2; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.conversation-name { font-size:13px; font-weight:550; color:var(--ink); }
+.conversation-row:has(.conversation-count) .conversation-name { font-weight:650; }
+.conversation-context, .conversation-row time { color:var(--dim); font-size:11px; }
+.conversation-context { grid-row:2; }
+.conversation-row time { justify-self:end; grid-area:1 / 3; font-variant-numeric:tabular-nums; }
+.conversation-count { grid-area:2 / 3; justify-self:end; font-size:10.5px; font-weight:650;
+  padding:1px 5px; background:var(--accent-fill); color:var(--accent-ink); border-radius:12px; }
+@media (prefers-reduced-motion:no-preference) {
+  .conversation-heading svg { transition:transform 150ms ease; }
+  .conversation-fold { transition:grid-template-rows 170ms ease, opacity 130ms ease; }
+  .conversation-row button, .conversation-heading { transition:background-color 120ms ease; }
+  .conversation-banner, .conversation-count { animation:conversation-appear 140ms ease-out; }
+  @keyframes conversation-appear { from { opacity:0; transform:translateY(-2px); } }
+}
+@media (pointer:coarse) {
+  .conversation-heading, .conversation-filters select, #inbox-add .caret { min-height:40px; }
+  #inbox-add .caret { min-width:40px; }
+}

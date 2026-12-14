@@ -18,9 +18,10 @@ use crate::webhook_controls::{HookControls, HookControlsConfig};
 use crate::webhook_crypto::{key_clock_ms, RecipientKeyStore};
 use crate::webhook_handler::{HandlerLimits, ScriptStore};
 use crate::webhook_runner::{
-    PinnedScripts, RunnerParts, ServiceStop, ServiceTiming, WebhookRunner, WebhookService,
+    PinnedScripts, RunnerClock, RunnerParts, ServiceStop, ServiceTiming, WebhookRunner,
+    WebhookService,
 };
-use crate::webhook_socket::RevocationGate;
+use crate::webhook_socket::{RevocationGate, WebhookSocket};
 
 /// What the runner service is built from, for a device that has hooks.
 pub struct DeviceWebhooks {
@@ -86,6 +87,13 @@ impl DeviceWebhooks {
         &self.identity.device_id
     }
 
+    /// The keyring the runner opens calls with, for app tests that publish
+    /// a recipient key without the hosted service.
+    #[cfg(test)]
+    pub(in crate::app) fn keys(&self) -> &RecipientKeyStore {
+        &self.keys
+    }
+
     /// The runner over the shared `app`, as a service to spawn once the
     /// store can no longer be rolled back, and the handle that stops it.
     /// `None` when the script root can no longer be opened.
@@ -93,25 +101,54 @@ impl DeviceWebhooks {
         self,
         app: Arc<Mutex<AppState>>,
     ) -> Option<(impl Future<Output = ()> + Send + 'static, ServiceStop)> {
+        self.tuned_service(app, ServiceTuning::default())
+    }
+
+    /// [`Self::service`] with `tuning` in place of the production defaults.
+    pub(in crate::app) fn tuned_service(
+        self,
+        app: Arc<Mutex<AppState>>,
+        tuning: ServiceTuning,
+    ) -> Option<(impl Future<Output = ()> + Send + 'static, ServiceStop)> {
         let scripts = ScriptStore::open(&self.scripts_root).ok()?;
         let gate = RevocationGate::new();
         let runner = WebhookRunner::new(RunnerParts {
             store: self.store.clone(),
             keys: self.keys,
             gate: gate.clone(),
-            handler: Arc::new(PinnedScripts::new(scripts, HandlerLimits::default())),
+            handler: Arc::new(PinnedScripts::new(scripts, tuning.limits)),
             agents: app,
-            clock: Arc::new(key_clock_ms),
+            clock: tuning.clock,
         });
-        let (service, stop) = WebhookService::new(Arc::new(runner), ServiceTiming::default());
-        let (store, identity, api_url) = (self.store, self.identity, self.api_url);
+        let (service, stop) = WebhookService::new(Arc::new(runner), tuning.timing);
+        let socket =
+            WebhookSocket::new(self.store, &self.identity, &self.api_url, gate).map(tuning.socket);
         let serve = service.serve(move |shutdown| async move {
-            if let Err(error) =
-                crate::webhook_socket::run(store, identity, api_url, gate, shutdown).await
-            {
-                crate::logline::say(format!("webhook socket: not started: {error}"));
+            match socket {
+                Ok(socket) => socket.run(shutdown).await,
+                Err(error) => crate::logline::say(format!("webhook socket: not started: {error}")),
             }
         });
         Some((serve, stop))
+    }
+}
+
+/// What the daemon's service is built with. Tests shorten its waits and
+/// limits, drive its clock and point its socket at a local server.
+pub(in crate::app) struct ServiceTuning {
+    pub timing: ServiceTiming,
+    pub limits: HandlerLimits,
+    pub clock: RunnerClock,
+    pub socket: Box<dyn FnOnce(WebhookSocket) -> WebhookSocket + Send>,
+}
+
+impl Default for ServiceTuning {
+    fn default() -> Self {
+        Self {
+            timing: ServiceTiming::default(),
+            limits: HandlerLimits::default(),
+            clock: Arc::new(key_clock_ms),
+            socket: Box::new(|socket| socket),
+        }
     }
 }

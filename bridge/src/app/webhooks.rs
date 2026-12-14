@@ -20,6 +20,8 @@ use crate::webhook_controls::{ControlError, IssuedCredential, WebhookSettings, C
 
 mod agent_hooks;
 mod device;
+#[cfg(test)]
+pub(in crate::app) use device::{DeviceWebhooks, ServiceTuning};
 mod retirement;
 pub(in crate::app) use retirement::HookRetirement;
 #[cfg(test)]

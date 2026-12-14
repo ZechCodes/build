@@ -320,6 +320,7 @@ mod webhook_admission;
 mod webhook_agent_tools;
 mod webhook_delivery;
 mod webhook_device_wiring;
+mod webhook_end_to_end;
 mod workflow;
 mod workspace_reclaim;
 mod workspace_reclaim_branches;

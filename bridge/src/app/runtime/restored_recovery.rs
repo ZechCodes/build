@@ -79,6 +79,13 @@ impl OffLockJob for RestoreRun {
 }
 
 impl AppState {
+    /// Hold run `id` in restored recovery, as a startup whose recovery has
+    /// not finished would, so every post to it is refused as busy.
+    #[cfg(test)]
+    pub(in crate::app) fn hold_run_recovery_for_test(&mut self, id: &str) {
+        self.restored_recovery.ready.insert(id.to_owned());
+    }
+
     pub(in crate::app) fn run_recovery_reserved(&self, id: &str) -> bool {
         self.restored_recovery.ready.contains(id)
     }

@@ -41,15 +41,13 @@
 
 .tb-search {
   position:relative; display:flex; align-items:center; min-height:44px; flex:none; margin:4px 12px 10px;
+  --field-icon-inset:34px;
 }
 .tb-search > span {
   position:absolute; top:50%; left:10px; display:flex; transform:translateY(-50%);
   color:var(--dim); pointer-events:none;
 }
-.tb-search .tb-filter {
-  width:100%; padding-inline:34px 10px;
-}
-.tb-search .tb-filter:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+.tb-search .tb-filter { width:100%; }
 .tbmenu svg:not(.identity-kind) { display:block; width:16px; height:16px; }
 
 .tbmenu-list { flex:1 1 auto; min-height:44px; overflow:auto; overscroll-behavior:contain; padding:0 8px 6px; }

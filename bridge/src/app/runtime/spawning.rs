@@ -289,7 +289,9 @@ fn wait_for_spawn_claim(
     deadline: std::time::Instant,
     timer: &FrameTimer,
 ) -> Result<SpawnDecision, StartFailure> {
-    let mut releases = [None; SpawnWaitLog::slots_for(AGENT_SPAWN_WAIT)];
+    // The scratch slots are initialized individually only when a hold is logged.
+    let mut releases =
+        std::mem::MaybeUninit::<[_; SpawnWaitLog::slots_for(AGENT_SPAWN_WAIT)]>::uninit();
     let mut log = SpawnWaitLog::new(timer, &mut releases);
     let mut app = app;
     loop {

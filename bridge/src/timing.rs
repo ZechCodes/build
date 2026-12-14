@@ -16,6 +16,7 @@
 //! time went.
 
 use std::collections::{HashMap, HashSet};
+use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::{Duration, Instant};
@@ -688,17 +689,17 @@ impl<'a, T> LockedFor<'a, T> {
         self.phase_sample.take();
         let guard = self.guard.take().expect("held until drop");
         self.timer.clock.hold_ended();
-        let release = app_lock_now();
-        let held = release.duration_since(self.acquired_at);
-        let stamp = (held > LONG_APP_HOLD).then(stamp_release);
+        let held = app_lock_now().duration_since(self.acquired_at);
+        if held > LONG_APP_HOLD {
+            log.record(stamp_release(), held);
+        }
+        self.record_hold(held);
+        // Sample after closing the old hold, including any release timestamp.
+        let wait_start = app_lock_now();
         let result = condvar.wait_timeout(guard, timeout);
         let acquired_at = app_lock_now();
-        self.record_hold(held);
-        if let Some(released_at) = stamp {
-            log.record(released_at, held);
-        }
         let (guard, result) = result.expect("the app mutex is never poisoned by a waiter");
-        let waited = acquired_at.duration_since(release);
+        let waited = acquired_at.duration_since(wait_start);
         self.timer
             .spawn_wait_micros
             .fetch_add(micros(waited), Ordering::Relaxed);
@@ -764,7 +765,7 @@ impl<T> Drop for LockedFor<'_, T> {
 /// the buffer on its slow-path stack and drops it after unlocking AppState.
 pub(crate) struct SpawnWaitLog<'a> {
     timer: &'a FrameTimer,
-    releases: &'a mut [Option<(OffsetDateTime, Duration)>],
+    releases: &'a mut [MaybeUninit<(OffsetDateTime, Duration)>],
     count: usize,
 }
 
@@ -774,10 +775,13 @@ impl<'a> SpawnWaitLog<'a> {
         1 + (timeout.as_millis() / LONG_APP_HOLD.as_millis()) as usize
     }
 
-    pub(crate) fn new(
+    pub(crate) fn new<const N: usize>(
         timer: &'a FrameTimer,
-        releases: &'a mut [Option<(OffsetDateTime, Duration)>],
+        scratch: &'a mut MaybeUninit<[(OffsetDateTime, Duration); N]>,
     ) -> Self {
+        // SAFETY: The array and the N MaybeUninit slots have the same layout.
+        // The exclusive borrow keeps the scratch storage alive and unaliased.
+        let releases = unsafe { std::slice::from_raw_parts_mut(scratch.as_mut_ptr().cast(), N) };
         Self {
             timer,
             releases,
@@ -787,7 +791,7 @@ impl<'a> SpawnWaitLog<'a> {
 
     fn record(&mut self, released_at: OffsetDateTime, held: Duration) {
         if let Some(slot) = self.releases.get_mut(self.count) {
-            *slot = Some((released_at, held));
+            slot.write((released_at, held));
             self.count += 1;
         }
     }
@@ -796,7 +800,9 @@ impl<'a> SpawnWaitLog<'a> {
 impl Drop for SpawnWaitLog<'_> {
     fn drop(&mut self) {
         let sink = &self.timer.clock.sink;
-        for &(released_at, held) in self.releases[..self.count].iter().flatten() {
+        for slot in &self.releases[..self.count] {
+            // SAFETY: record advances count only after writing the slot.
+            let (released_at, held) = unsafe { *slot.assume_init_ref() };
             report_app_lock_hold(&self.timer.method.method, held, |line| {
                 sink(&format!(
                     "{line} released_at={}",
@@ -1327,7 +1333,7 @@ mod tests {
         let (clock, _) = recording_clock();
         let state = Arc::new(Mutex::new(false));
         let timer = clock.frame("agent.deliver");
-        let mut releases = [None; 1];
+        let mut releases = MaybeUninit::<[_; 1]>::uninit();
         let mut log = SpawnWaitLog::new(&timer, &mut releases);
         let held =
             timer
@@ -1351,7 +1357,7 @@ mod tests {
         let (clock, _) = recording_clock();
         let state = Arc::new(Mutex::new(true));
         let timer = clock.frame("agent.deliver");
-        let mut releases = [None; 1];
+        let mut releases = MaybeUninit::<[_; 1]>::uninit();
         let mut log = SpawnWaitLog::new(&timer, &mut releases);
         let held =
             timer
@@ -1399,7 +1405,7 @@ mod tests {
         let time = TestLockClock::start();
         let timer = clock.frame("agent.deliver");
         let timeout = Duration::from_secs(5);
-        let mut releases = [None; 1];
+        let mut releases = MaybeUninit::<[_; 1]>::uninit();
         let mut log = SpawnWaitLog::new(&timer, &mut releases);
         let held = timer.lock(&state);
         let before_wait = timer.spent().lock_wait;
@@ -1441,7 +1447,7 @@ mod tests {
         let state = Arc::new(Mutex::new(()));
         let time = TestLockClock::start();
         let timer = clock.frame("agent.deliver");
-        let mut releases = [None; 1];
+        let mut releases = MaybeUninit::<[_; 1]>::uninit();
         let mut log = SpawnWaitLog::new(&timer, &mut releases);
         let guard = timer.lock(&state);
         time.advance_ms(125);

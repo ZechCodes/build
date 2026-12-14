@@ -562,7 +562,7 @@ impl Store {
         tracker::initialize_list_key(&conn)?;
         tracker_asks::install(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;
-        conn.execute_batch(task_custody::SUMMARY_SCHEMA)?;
+        task_custody::install_summary_schema(&conn)?;
         sync::initialize(&mut conn, &dir.join(DB_FILE), restored)?;
         secrets::inventory::projection::initialize(&mut conn)?;
         maintenance::configure_incremental_vacuum(&conn)?;

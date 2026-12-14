@@ -396,3 +396,83 @@ fn round3_cleanup_cost() {
         "writer cleanup steps {small} -> {large}"
     );
 }
+
+/// #1571: a parked episode ends the moment its run of qualifying waits
+/// empties, between sweeps too, and only then: a waiter letting go while
+/// another still holds keeps the backoff.
+#[test]
+fn parked_episode_ends_when_the_last_held_wait_lets_go() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let conn = store.writer_for_test();
+    insert_backlog(&conn, "task", 1, 1, "{}");
+    insert_backlog(&conn, "held", 2, 2, "{}");
+    insert_backlog(&conn, "assigned", 3, 3, r#"{"assignee":{"kind":"user"}}"#);
+    insert_backlog(&conn, "handoff", 4, 4, "{}");
+    conn.execute(
+        "UPDATE tracker_tasks SET status='in_progress' WHERE id='held-000002'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO tracker_task_query_sources(task_id,creator_kind,status,status_truncated,
+           labels_json,unfinished,in_review,status_done,invalid_markers,pending_held)
+         VALUES('handoff-000004','user','backlog',0,'[]',1,0,0,0,1)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+         SELECT id,'task-000001',0,number FROM tracker_tasks WHERE number>1",
+        [],
+    )
+    .unwrap();
+    let episode = serde_json::json!([
+        serde_json::json!(["parked", "backlog", null, null]).to_string(),
+        "recipient"
+    ])
+    .to_string();
+    let receipt = || {
+        conn.execute(
+            "INSERT OR REPLACE INTO task_custody_receipts(task_id,episode,sent_ms,count)
+             VALUES('task-000001',?1,0,2)",
+            [&episode],
+        )
+        .unwrap();
+    };
+    let parked = || -> bool {
+        conn.query_row(
+            "SELECT count(*) FROM task_custody_receipts WHERE task_id='task-000001'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+            == 1
+    };
+    let write = |sql: &str| {
+        conn.execute(sql, []).unwrap();
+    };
+    receipt();
+
+    write("UPDATE tracker_tasks SET status='done' WHERE id='held-000002'");
+    assert!(parked(), "two waits still hold");
+    write("UPDATE tracker_tasks SET record='{}' WHERE id='assigned-000003'");
+    assert!(parked(), "the handoff still holds");
+    write("UPDATE tracker_task_query_sources SET pending_held=0 WHERE task_id='handoff-000004'");
+    assert!(!parked(), "a lapsed handoff ends the last wait");
+
+    write("UPDATE tracker_tasks SET status='in_progress' WHERE id='held-000002'");
+    receipt();
+    write("UPDATE tracker_tasks SET status='ready' WHERE id='held-000002'");
+    assert!(!parked(), "a waiter moved back ends the last wait");
+
+    write("UPDATE tracker_tasks SET record='{\"assignee\":{\"kind\":\"user\"}}' WHERE id='assigned-000003'");
+    receipt();
+    write("UPDATE tracker_tasks SET record='{}' WHERE id='assigned-000003'");
+    assert!(!parked(), "an unassigned waiter ends the last wait");
+
+    write("UPDATE tracker_tasks SET status='in_review' WHERE id='held-000002'");
+    receipt();
+    write("DELETE FROM tracker_task_dependencies WHERE task_id='held-000002'");
+    assert!(!parked(), "an unlinked edge ends the last wait");
+}

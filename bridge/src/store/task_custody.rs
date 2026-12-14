@@ -82,7 +82,7 @@ macro_rules! parked_candidate {
     };
 }
 
-pub(super) const SUMMARY_SCHEMA: &str = concat!(
+const SUMMARY_SCHEMA: &str = concat!(
     "CREATE INDEX IF NOT EXISTS task_custody_review_wait
      ON tracker_task_summaries(project_key,json_extract(record,'$.links.parent_task_id'))
      WHERE ",
@@ -225,6 +225,53 @@ fn ended_parked_sql() -> &'static str {
             has_held_wait("p.id")
         )
     })
+}
+
+// A parked episode is one unbroken run of qualifying waits. These end it the
+// moment the run empties, between sweeps too (#1571): an unlinked edge, a
+// waiter no longer held (closed, Done, moved back or unassigned), or a held
+// handoff that lapsed. Each checks only the prerequisites the write touched,
+// and only those with a parked receipt.
+fn wait_end_triggers() -> String {
+    let end = |prerequisites: &str| {
+        format!(
+            "DELETE FROM task_custody_receipts WHERE task_id IN ({prerequisites})
+             AND {PARKED_RECEIPT} AND NOT {};",
+            has_held_wait("task_custody_receipts.task_id")
+        )
+    };
+    let waits_of = |task: &str| {
+        format!("SELECT waiting_on_task_id FROM tracker_task_dependencies WHERE task_id={task}")
+    };
+    let assignee = |row: &str| {
+        format!("CASE WHEN json_valid({row}.record) THEN json_extract({row}.record,'$.assignee') END")
+    };
+    format!(
+        "CREATE TRIGGER IF NOT EXISTS task_custody_wait_unlinked
+         AFTER DELETE ON tracker_task_dependencies BEGIN {} END;
+         CREATE TRIGGER IF NOT EXISTS task_custody_waiter_released
+         AFTER UPDATE OF state,status,record ON tracker_tasks
+         WHEN OLD.state='open' AND OLD.status<>'done'
+          AND (NEW.state IS NOT OLD.state OR NEW.status IS NOT OLD.status
+               OR {} IS NOT {})
+         BEGIN {} END;
+         CREATE TRIGGER IF NOT EXISTS task_custody_handoff_lapsed
+         AFTER UPDATE OF pending_held ON tracker_task_query_sources
+         WHEN OLD.pending_held=1 AND NEW.pending_held=0 BEGIN {} END;",
+        end("OLD.waiting_on_task_id"),
+        assignee("NEW"),
+        assignee("OLD"),
+        end(&waits_of("NEW.id")),
+        end(&waits_of("NEW.task_id")),
+    )
+}
+
+/// Installs the custody indexes and triggers that read the task summary
+/// projection; runs once that projection exists.
+pub(super) fn install_summary_schema(conn: &Connection) -> Result<(), StoreError> {
+    conn.execute_batch(SUMMARY_SCHEMA)?;
+    conn.execute_batch(&wait_end_triggers())?;
+    Ok(())
 }
 
 /// Which held wait a card reads: discover the first one, recheck the one a

@@ -1660,11 +1660,14 @@ project's task summaries (open Backlog or Ready with a nonzero
 cost nothing. The card records the first qualifying wait (dependent and edge
 row) only so the locked recheck can read that one edge by key; a review's
 parent card reads no waits at all. The episode is the run of qualifying waits:
-waiters joining or leaving while others wait keep its backoff, and each sweep
-first deletes (`end_parked_custody`, found on a reader, rechecked in the
-writer) the parked receipts in the project whose prerequisite has no
-qualifying wait, so a wait that starts after a sweep saw none gets a fresh
-first notice even if SQLite reuses the edge's row id. The idle notice quotes the
+waiters joining or leaving while others wait keep its backoff. The run ends
+the moment it empties, between sweeps too: store triggers on an unlinked edge,
+a waiter no longer held (closed, Done, moved back or unassigned) and a lapsed
+held handoff delete the parked receipt of each prerequisite that write touched
+once it has no qualifying wait, so a wait that starts afterwards gets a fresh
+first notice even if SQLite reuses the edge's row id. Each sweep also first
+deletes (`end_parked_custody`) any parked receipt left with no qualifying
+wait: found on a reader, and the writer rechecks only those tasks' own edges. The idle notice quotes the
 latest comment on the task by the assignee it names (the pinned coordinator
 for a project-agent assignee), capped at 600 characters, read on a reader
 through an author-keyed comment index only once backoff makes a notice due, as
@@ -4733,11 +4736,14 @@ transition, so prerequisites clearing in turn wake it once, on the last.
 The holder is checked when the notice is frozen and again before each
 delivery attempt, saved-message retries included: the task must be open,
 Ready and held by that agent with no live assignment, with nothing it waits
-on unresolved now, and the release must be the task's latest `unblocked`
-event. A release overtaken by a new wait is dropped, and the release that
+on unresolved now, and the release must be the task's latest `blocked` or
+`unblocked` event. A release overtaken by a new wait is dropped, even when
+that wait resolves before its own release is reconciled, and the release that
 ends the later wait wakes the holder once. A
 holder whose assignment is still waiting is woken by the dispatch instead,
-and other trackers' releases stay informational.
+and other trackers' releases stay informational; the holder, resolved through
+the coordinator pin for a project-agent assignee, never also gets the
+tracker's copy.
 
 **Placement.** Where a task sits is its parent and its `later` flag
 (`bridge/src/tracker/placement.rs`; writes in

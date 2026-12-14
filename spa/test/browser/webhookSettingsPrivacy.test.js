@@ -22,7 +22,7 @@ const MARKERS = {
 };
 const markerStrings = ["MARKER-SCRIPT-PATH", "MARKER-HANDLER-TEXT", "MARKER-STDOUT", "MARKER-STDERR",
   "MARKER-BODY-PLAINTEXT", "MARKER-HEADER-VALUE", "MARKER-DETAIL", "MARKER-AGENT-MESSAGE"];
-const HOSTILE_LABEL = "<img src=x onerror=\"window.__xss=1\">deploy‮gnp.exe​";
+const HOSTILE_LABEL = "<img src=x onerror=\"window.__xss=1\">deploy\u202Egnp.exe\u200B";
 const hook = { ...listed.hooks[0], ...MARKERS, label: HOSTILE_LABEL,
   last_call: { ...listed.hooks[0].last_call, ...MARKERS } };
 const hostileList = { ...listed, next_cursor: null, hooks: [hook] };

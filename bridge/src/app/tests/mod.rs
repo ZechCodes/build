@@ -316,6 +316,7 @@ mod updates;
 mod usage_limits;
 mod user_session;
 mod web_push;
+mod webhook_admission;
 mod webhook_agent_tools;
 mod webhook_delivery;
 mod webhook_device_wiring;

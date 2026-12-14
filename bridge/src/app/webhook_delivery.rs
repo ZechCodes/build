@@ -8,8 +8,9 @@
 //! answers a Blocked or Failed run.
 
 use super::AppState;
-use crate::store::webhook_inbox::{PendingWebhookMessage, WebhookFailureCode};
+use crate::store::webhook_inbox::{PendingWebhookMessage, WebhookFailureCode, WebhookTarget};
 use crate::webhook_inbox::{EnqueueError, WebhookMessageSink};
+use crate::webhook_runner::AgentRoster;
 use serde_json::json;
 
 impl WebhookMessageSink for AppState {
@@ -18,7 +19,7 @@ impl WebhookMessageSink for AppState {
     }
 
     fn enqueue(&mut self, message: &PendingWebhookMessage) -> Result<(), EnqueueError> {
-        self.refuse_unreachable_target(message)
+        self.unreachable_target(&message.binding.target)
             .map_or(Ok(()), |code| Err(EnqueueError::Refused(code)))?;
         let target = &message.binding.target;
         let params = json!({
@@ -33,14 +34,26 @@ impl WebhookMessageSink for AppState {
     }
 }
 
-impl AppState {
-    /// Why no post to this message's target can ever land, if none can: the
-    /// run or agent is gone, or the run's conversation is closed.
-    fn refuse_unreachable_target(
+/// The runner hands `enqueue` a copy bound to the hook's run; the stored
+/// call names the hosted project. This answers, under the same app lock as
+/// the post that follows it, whether that run still belongs to the project.
+impl AgentRoster for AppState {
+    fn webhook_target_refusal(
         &self,
-        message: &PendingWebhookMessage,
+        project_id: &str,
+        target: &WebhookTarget,
     ) -> Option<WebhookFailureCode> {
-        let target = &message.binding.target;
+        self.unreachable_target(target).or_else(|| {
+            (self.projects.project_id_of(&target.entity_id) != Some(project_id))
+                .then_some(WebhookFailureCode::TargetMismatch)
+        })
+    }
+}
+
+impl AppState {
+    /// Why no post to this run's agent can ever land, if none can: the run
+    /// or agent is gone, or the run's conversation is closed.
+    fn unreachable_target(&self, target: &WebhookTarget) -> Option<WebhookFailureCode> {
         let Some(active) = self.runs.get(&target.entity_id) else {
             return Some(WebhookFailureCode::TargetMissing);
         };

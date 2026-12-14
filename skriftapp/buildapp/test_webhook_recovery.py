@@ -16,7 +16,7 @@ from buildapp.db_test_support import (
     file_session_maker,
 )
 from buildapp.webhook_models import HostedWebhookDelivery
-from buildapp.webhook_queue import AckResult
+from buildapp.webhook_queue import AckResult, WebhookQueue
 from buildapp.webhook_queue_test_support import (
     FakeClock,
     call,
@@ -178,3 +178,42 @@ async def test_a_receipt_just_inside_the_boundary_is_kept_past_it(replicas):
     clock.advance(timedelta(days=30))
     await queue.sweep()
     assert await delivery_rows(sessions) == [("stored", False)]
+
+
+async def test_a_sender_retry_through_another_replica_after_rotation_is_a_duplicate(
+    replicas,
+):
+    """Retries dedupe on the deployed fingerprint key alone: another replica and a
+    rotated caller secret both see the first call."""
+    first, second = replicas
+    here, there = queue_over(first, FakeClock()), queue_over(second, FakeClock())
+    device = await paired_device(first)
+    hook = await here.register(device.actor, registration())
+    original = await accept(here, hook, "a")
+    rotation = await there.rotate(device.actor, hook.hook_id, None)
+
+    retry = await there.accept(
+        await there.authenticate(rotation.secret), call("a"), seal
+    )
+
+    assert (retry.delivery_id, retry.duplicate) == (original.delivery_id, True)
+    assert await delivery_rows(first) == [("pending", True)]
+
+
+async def test_a_replica_with_another_fingerprint_key_cannot_recognise_a_retry(
+    replicas,
+):
+    """Why the key must be one stable deployed file: a replica keyed differently
+    (a regenerated or lost key) stores the same retry as a second call."""
+    first, second = replicas
+    here = queue_over(first, FakeClock())
+    elsewhere = WebhookQueue(second, bytes(32), clock=FakeClock())
+    device = await paired_device(first)
+    hook = await here.register(device.actor, registration())
+    original = await accept(here, hook, "a")
+
+    retry = await accept(elsewhere, hook, "a")
+
+    assert retry.duplicate is False
+    assert retry.delivery_id != original.delivery_id
+    assert await delivery_rows(first) == [("pending", True), ("pending", True)]

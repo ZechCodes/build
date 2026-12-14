@@ -12,7 +12,8 @@ vi.mock("../src/core/createWorkspaceTargets.js", () => ({
   cacheCreatedWorkspace: vi.fn(), cacheCreatedResources:mocks.cache, createdWorkspaceRoute:mocks.route, discardCreatedProject: vi.fn(), consumeCreateWorkspaceAttempt:mocks.consume,
 }));
 vi.mock("../src/core/createWorkspaceProgress.js", () => ({ openCreateWorkspaceProgress: mocks.progress }));
-vi.mock("../src/core/motion.js", () => ({
+vi.mock("../src/core/motion.js", async original => ({
+  ...await original(),
   reveal: async el => { el.hidden = false; }, hide: async el => { el.hidden = true; }, settleHidden: el => { el.hidden = true; },
 }));
 const { openCreateWorkspaceWizard, createWorkspaceWizardHtml } = await import("../src/core/createWorkspaceWizard.js");

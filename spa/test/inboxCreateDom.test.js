@@ -104,6 +104,16 @@ describe("the project picker", () => {
 });
 
 describe("making an agent", () => {
+  it("never carries a workspace assignment into a different project", async () => {
+    const other = { id: "ws-2", name: "other", projectKey: "dev-1/proj-2" };
+    await open("agent", { projectKey: "dev-1/proj-1", workspaces: [...workspaces, other] });
+    choosePlacement("workspace");
+    type("[name=workspace]", "ws-1");
+    pick("dev-1/proj-2");
+    expect(field("[name=inbox-create-placement]:checked").value).toBe("project");
+    expect(field("[name=workspace]").value).toBe("");
+  });
+
   it("adds a named project worker and opens its conversation", async () => {
     await open("agent", { projectKey: "dev-1/proj-1" });
     type("[name=agent-name]", "Rail");
@@ -204,6 +214,9 @@ describe("filing a task", () => {
     await flush(20);
     expect(mocks.call).toHaveBeenCalledWith("tasks.create", expect.objectContaining({ project_id: "proj-2", title: "Ship the inbox" }));
     expect(onTaskFiled).toHaveBeenCalledWith(answers["tasks.create"], expect.anything());
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      name: "trackerTask", projectId: "proj-2", deviceId: "dev-1", taskId: "task-1",
+    });
     expect(dialog()).toBeNull();
   });
 });

@@ -67,7 +67,9 @@ export function mountAgentForm(host, {
   project, workspaces, draft, call, capabilities, creationId, onChange, onCreated, onCancel,
 }) {
   const choices = workspaceChoices(workspaces, project?.key || "");
-  if (draft.placement === AGENT_PLACEMENTS.workspace && !choices.length) draft.placement = AGENT_PLACEMENTS.project;
+  if (draft.placement === AGENT_PLACEMENTS.workspace && !choices.some(option => option.id === draft.workspaceId)) {
+    Object.assign(draft, { placement: AGENT_PLACEMENTS.project, workspaceId: "" });
+  }
   host.innerHTML = formHtml(draft, choices);
   const form = host.querySelector("form");
   const errorLine = form.querySelector(".inbox-create-error");

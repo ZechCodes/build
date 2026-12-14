@@ -8,6 +8,7 @@
 // offers the default columns and no labels.
 
 import "../styles/tasks.css";
+import { entryRoute, TRACKER_TASK } from "./inbox.js";
 import { openTaskComposer } from "./taskComposer.js";
 import { creationCall } from "./inboxDevices.js";
 import { assignableAgents, assigneeOptions } from "./trackerAssignee.js";
@@ -45,9 +46,14 @@ export function mountTaskPanel(host, { project, options, finish }) {
       labels,
       options: assigneeOptions(assignableAgents(feedOf(options), project.key)),
       callRpc: creationCall(project.deviceId),
-      onFiled: (answer, outcome) => options.onTaskFiled?.(answer, outcome),
-      onClosed: () => {
-        if (!disposed) finish(null);
+      onFiled: (answer, outcome) => {
+        const task = answer.task;
+        finish(entryRoute({ ...task, kind: TRACKER_TASK, task_id: task?.id, project_id: project.projectId,
+          deviceId: project.deviceId, workspaces: options.workspaces }));
+        options.onTaskFiled?.(answer, outcome);
+      },
+      onClosed: ({ filed }) => {
+        if (!disposed && !filed) finish(null);
       },
     });
     composer.syncSecrets?.();

@@ -708,3 +708,33 @@ fn call_progress_looks_up_the_inbox_by_its_delivery_index() {
         "{plan:?}"
     );
 }
+
+#[test]
+fn the_delivery_lookup_reads_the_hook_as_last_committed() {
+    let (_dir, store) = store();
+    assert_eq!(store.webhook_hook_for_delivery("hook-1").unwrap(), None);
+    active(&store, "reg-1", "proj-a", "agent-1", "hook-1", 2_000);
+    let hook = store.webhook_hook_for_delivery("hook-1").unwrap().unwrap();
+    assert_eq!(hook.state, WebhookHookState::Active);
+    store
+        .webhook_hook_set_state("hook-1", WebhookHookState::Revoked)
+        .unwrap();
+    assert_eq!(
+        store
+            .webhook_hook_for_delivery("hook-1")
+            .unwrap()
+            .unwrap()
+            .state,
+        WebhookHookState::Revoked
+    );
+}
+
+#[test]
+fn a_failed_delivery_lookup_is_an_error_not_a_missing_hook() {
+    let (_dir, store) = store();
+    store
+        .writer_for_test()
+        .execute_batch("DROP TABLE webhook_hooks")
+        .unwrap();
+    assert!(store.webhook_hook_for_delivery("hook-1").is_err());
+}

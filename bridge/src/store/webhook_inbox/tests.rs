@@ -538,3 +538,56 @@ fn a_corrupt_key_version_is_an_error_not_a_skipped_row() {
         .unwrap();
     assert!(store.webhook_retained_key_versions().is_err());
 }
+
+#[test]
+fn a_key_prune_sees_the_retained_versions_and_holds_acceptance_until_it_returns() {
+    let (_dir, store) = store();
+    store.webhook_accept(&call("d1", 10)).unwrap();
+    let late = {
+        let mut late = call("d2", 20);
+        late.binding.key_version = 4;
+        late
+    };
+    let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
+    let seen = store
+        .webhook_with_retained_key_versions(|versions| {
+            let accepting = store.clone();
+            let late = late.clone();
+            let accepted_tx = accepted_tx.clone();
+            std::thread::spawn(move || {
+                accepting.webhook_accept(&late).unwrap();
+                accepted_tx.send(()).unwrap();
+            });
+            assert!(
+                accepted_rx
+                    .recv_timeout(std::time::Duration::from_millis(300))
+                    .is_err(),
+                "a receipt waits until the prune has finished"
+            );
+            versions.clone()
+        })
+        .unwrap();
+    assert_eq!(seen, std::collections::BTreeSet::from([7]));
+    accepted_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the receipt commits after the prune");
+    assert_eq!(
+        store.webhook_retained_key_versions().unwrap(),
+        std::collections::BTreeSet::from([4, 7])
+    );
+}
+
+#[test]
+fn a_failed_retention_read_never_runs_the_prune() {
+    let (_dir, store) = store();
+    store.webhook_accept(&call("d1", 10)).unwrap();
+    store
+        .writer_for_test()
+        .execute_batch("UPDATE webhook_inbox SET key_version=-1")
+        .unwrap();
+    let mut ran = false;
+    assert!(store
+        .webhook_with_retained_key_versions(|_| ran = true)
+        .is_err());
+    assert!(!ran);
+}

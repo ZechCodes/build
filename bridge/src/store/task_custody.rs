@@ -24,8 +24,13 @@ WHERE CASE WHEN json_valid(record) THEN json_extract(record,'$.kind') IN
 CREATE INDEX IF NOT EXISTS task_custody_parked_receipts ON task_custody_receipts(task_id)
 WHERE substr(episode,1,13)='["[\"parked\"';
 -- Parked receipts a write may have ended, settled from the final state just
--- before the writer commits (#1571).
-CREATE TABLE IF NOT EXISTS task_custody_wait_ends (task_id TEXT PRIMARY KEY) WITHOUT ROWID;
+-- before the writer commits (#1571). `waiter_id` names the one waiter whose
+-- change raised the mark, or is empty when any of the task's waits may end.
+CREATE TABLE IF NOT EXISTS task_custody_wait_ends (
+    task_id TEXT NOT NULL,
+    waiter_id TEXT NOT NULL,
+    PRIMARY KEY(task_id, waiter_id)
+) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS task_custody_comments_by_author ON tracker_comments(task_id,
     CASE WHEN json_valid(record) THEN json_extract(record,'$.author.agent_id') END,
     created_at,id);
@@ -235,44 +240,43 @@ fn ended_parked_sql() -> &'static str {
 
 // A parked episode is one unbroken run of qualifying waits, ended the moment
 // the run empties, between sweeps too (#1571). A write that may end one marks
-// the prerequisite: an unlinked edge, a waiter that stopped qualifying
+// the prerequisite: an unlinked edge, a held waiter that stopped qualifying
 // (closed, Done, moved back, unassigned, or a held handoff that lapsed), or a
 // recorded change to the prerequisite itself, such as a review verdict that
-// resolves or re-opens an approval wait. The writer then settles each mark
-// from the transaction's final state, so a value that drops and returns
-// inside one transaction (a replaced handoff) never ends an episode. Only
-// prerequisites with a parked receipt are marked.
+// resolves or re-opens an approval wait. A write to a waiter that was not
+// held marks nothing. The writer then settles each mark from the
+// transaction's final state, so a value that drops and returns inside one
+// transaction (a replaced handoff) never ends an episode. Only prerequisites
+// with a parked receipt are marked.
 fn wait_end_triggers() -> Vec<(&'static str, String)> {
-    let mark = |prerequisites: &str| {
+    let mark = |prerequisites: &str, waiter: &str| {
         format!(
-            "INSERT OR IGNORE INTO task_custody_wait_ends(task_id)
-             SELECT task_id FROM task_custody_receipts
+            "INSERT OR IGNORE INTO task_custody_wait_ends(task_id,waiter_id)
+             SELECT task_id,{waiter} FROM task_custody_receipts
              WHERE task_id IN ({prerequisites}) AND {PARKED_RECEIPT};"
         )
     };
     let waits_of = |task: &str| {
         format!("SELECT waiting_on_task_id FROM tracker_task_dependencies WHERE task_id={task}")
     };
-    let assignee = |row: &str| {
+    // The waiter row holds its waits: open, not Done, and taken by someone.
+    let held = |row: &str, id: &str| {
         format!(
-            "CASE WHEN json_valid({row}.record) THEN json_extract({row}.record,'$.assignee') END"
+            "{row}.state='open' AND {row}.status<>'done'
+             AND ({row}.status IN ('in_progress','in_review')
+                  OR CASE WHEN json_valid({row}.record) THEN json_extract({row}.record,'$.assignee') END
+                     IS NOT NULL
+                  OR EXISTS(SELECT 1 FROM tracker_task_query_sources q
+                            WHERE q.task_id={id} AND q.pending_held=1))"
         )
     };
-    // The waiter after the write still holds its waits: nothing can end.
-    let still_held = format!(
-        "NEW.state='open' AND NEW.status<>'done'
-         AND (NEW.status IN ('in_progress','in_review') OR {} IS NOT NULL
-              OR EXISTS(SELECT 1 FROM tracker_task_query_sources q
-                        WHERE q.task_id=NEW.id AND q.pending_held=1))",
-        assignee("NEW")
-    );
     vec![
         (
             "task_custody_wait_unlinked",
             format!(
                 "CREATE TRIGGER task_custody_wait_unlinked
                  AFTER DELETE ON tracker_task_dependencies BEGIN {} END",
-                mark("OLD.waiting_on_task_id")
+                mark("OLD.waiting_on_task_id", "''")
             ),
         ),
         (
@@ -280,9 +284,11 @@ fn wait_end_triggers() -> Vec<(&'static str, String)> {
             format!(
                 "CREATE TRIGGER task_custody_waiter_released
                  AFTER UPDATE OF state,status,record ON tracker_tasks
-                 WHEN OLD.state='open' AND OLD.status<>'done' AND NOT ({still_held})
+                 WHEN ({}) AND NOT ({})
                  BEGIN {} END",
-                mark(&waits_of("NEW.id"))
+                held("OLD", "OLD.id"),
+                held("NEW", "NEW.id"),
+                mark(&waits_of("NEW.id"), "NEW.id")
             ),
         ),
         (
@@ -291,7 +297,7 @@ fn wait_end_triggers() -> Vec<(&'static str, String)> {
                 "CREATE TRIGGER task_custody_handoff_lapsed
                  AFTER UPDATE OF pending_held ON tracker_task_query_sources
                  WHEN OLD.pending_held=1 AND NEW.pending_held=0 BEGIN {} END",
-                mark(&waits_of("NEW.task_id"))
+                mark(&waits_of("NEW.task_id"), "NEW.task_id")
             ),
         ),
         (
@@ -299,7 +305,7 @@ fn wait_end_triggers() -> Vec<(&'static str, String)> {
             format!(
                 "CREATE TRIGGER task_custody_prerequisite_changed
                  AFTER INSERT ON tracker_dependency_reconcile BEGIN {} END",
-                mark("NEW.source_task_id")
+                mark("NEW.source_task_id", "''")
             ),
         ),
     ]
@@ -324,14 +330,22 @@ fn install_wait_end_triggers(conn: &Connection) -> Result<(), StoreError> {
 }
 
 // Ends each marked parked receipt whose task has no qualifying wait in the
-// final state, then clears the marks.
+// final state, then clears the marks. A mark naming its waiter is settled by
+// that one edge first: while the waiter still qualifies, the episode goes on
+// and the task's other dependents are never read.
 fn settle_wait_ends_sql() -> &'static str {
     static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SQL.get_or_init(|| {
         format!(
             "DELETE FROM task_custody_receipts
-             WHERE task_id IN (SELECT task_id FROM task_custody_wait_ends)
+             WHERE task_id IN (
+               SELECT e.task_id FROM task_custody_wait_ends e
+               WHERE NOT EXISTS(SELECT 1 FROM tracker_task_dependencies d
+                   JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
+                   JOIN tracker_tasks w ON w.id=d.task_id
+                   WHERE d.task_id=e.waiter_id AND d.waiting_on_task_id=e.task_id AND {}))
              AND {PARKED_RECEIPT} AND NOT {}",
+            held_wait_sql(),
             has_held_wait("task_custody_receipts.task_id")
         )
     })

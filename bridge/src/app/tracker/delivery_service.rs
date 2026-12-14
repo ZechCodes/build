@@ -42,11 +42,12 @@ impl AppState {
 fn delivery_step(weak: &Weak<Mutex<AppState>>) -> Option<Result<bool, String>> {
     let state = weak.upgrade()?;
     let result = (|| {
+        let screened = screen_next_release(&state)?;
         let (work, notices) = {
             let mut app = state.lock().unwrap();
             app.drain_review_verdict_deliveries()?;
             app.drain_review_revision_dispatches()?;
-            let notices = app.pump_task_delivery_notices()?;
+            let notices = app.pump_task_delivery_notices(screened)?;
             (app.prepare_task_delivery()?, notices)
         };
         let Some(work) = work else {
@@ -62,4 +63,20 @@ fn delivery_step(weak: &Weak<Mutex<AppState>>) -> Option<Result<bool, String>> {
     let clock = Arc::clone(&state.lock().unwrap().frame_clock);
     DeliveryRunner::drain(&state, &clock.frame("tasks.delivery_service"));
     Some(result)
+}
+
+/// Screens the next ready release on the store outside the app lock (#681).
+fn screen_next_release(
+    state: &Mutex<AppState>,
+) -> Result<Option<(String, crate::store::ReleaseStanding)>, String> {
+    let (store, excluded) = {
+        let app = state.lock().unwrap();
+        let Ok(store) = app.tracker_store() else {
+            return Ok(None);
+        };
+        (store.clone(), app.archived_project_keys())
+    };
+    store
+        .screen_next_release(&excluded)
+        .map_err(|error| error.to_string())
 }

@@ -295,14 +295,18 @@ const recoveryExcerpt = (recovery) => {
 
 const recoveryHeading = (recovery) => {
   if (recovery.durable) return recovery.status === "uncertain" ? "Message outcome unresolved" : "Your message wasn’t saved";
-  if (recovery.kind === "creation") return "Agent creation uncertain";
+  if (recovery.kind === "creation" && recovery.status === "uncertain") return "Agent creation uncertain";
   if (recovery.status === "execution_error") return "Message saved; agent did not start";
   return recovery.status === "uncertain" ? "Delivery uncertain" : "Message not sent";
 };
 
-const legacyRecoveryAction = (recovery) => recovery.kind === "creation" ? "Retry creation" : recovery.status === "uncertain" ? "Check delivery" : "Retry";
+const legacyRecoveryAction = (recovery) => {
+  if (recovery.status !== "uncertain") return "Retry";
+  return recovery.kind === "creation" ? "Retry creation" : "Check delivery";
+};
 
 const recoveryAction = (recovery) => {
+  if (recovery.retrying) return '<button type="button" data-recovery-action="retry" disabled>Retrying…</button>';
   if (!recovery.canRetry) return "";
   const label = recovery.retryPost ? "Retry" : recovery.durable && recovery.status === "uncertain" ? "Check again" : legacyRecoveryAction(recovery);
   return `<button type="button" data-recovery-action="retry">${label}</button>`;
@@ -317,7 +321,7 @@ const chatRecoveryHtml = (controller) => controller.recoveries().map((recovery) 
       ${recovery.error ? `<span>${esc(recovery.error)}</span>` : ""}
     </span>
     ${recoveryAction(recovery)}
-    ${recovery.canDismiss ? '<button type="button" data-recovery-action="dismiss">Dismiss</button>' : ""}
+    ${recovery.canDismiss && !recovery.retrying ? '<button type="button" data-recovery-action="dismiss">Dismiss</button>' : ""}
   </div>`,
 ).join("");
 
@@ -3481,19 +3485,17 @@ function mountRailOnContext(host, context, swap) {
     recoveryHost.querySelectorAll(".chat-recovery-entry button").forEach((button) => {
       button.onclick = async () => {
         const operationId = button.closest("[data-operation]").dataset.operation;
-        button.disabled = true;
+        const recovery = controller.recoveries().find((row) => row.operationId === operationId);
+        if (!recovery || recovery.retrying) return;
         try {
           if (button.dataset.recoveryAction === "dismiss") {
+            button.disabled = true;
             await controller.dismissOperation(operationId);
             return;
           }
-          const recovery = controller.recoveries().find((row) => row.operationId === operationId);
-          if (recoveryNeedsRefresh(recovery)) await refresh();
           await controller.retryOperation(operationId, {
-            retryCreation: (submission) => {
-              createAgentWithMessage(controller, submission, { retry: true });
-              return creating?.promise;
-            },
+            beforeRetry: recoveryNeedsRefresh(recovery) ? refresh : undefined,
+            retryCreation: (submission) => postProvisional(controller, submission, { retry: true }),
           });
           await refresh();
         } catch (error) {
@@ -4107,6 +4109,22 @@ function mountRailOnContext(host, context, swap) {
     paintPanel();
   };
 
+  const restoreSubmissionDraft = (controller, submission, error) => {
+    const restored = controller.restoreRejected(submission, error);
+    if (!standing() || controllerInFocus() !== controller) return;
+    if (restored === "restored") repaintComposerFromDraft();
+    else syncChatRecovery();
+  };
+
+  const refreshAfterSend = async () => {
+    try {
+      await refreshFeed();
+      await refresh();
+    } catch (error) {
+      if (standing()) notifyError("Could not refresh the conversation", error.message);
+    }
+  };
+
   const renameAgentIdentity = (fromAgentId, toAgentId, controller) => {
     if (!fromAgentId || !toAgentId || fromAgentId === toAgentId) return;
     const renamedAgentIsSelected = selectedId === fromAgentId;
@@ -4181,6 +4199,7 @@ function mountRailOnContext(host, context, swap) {
     openConversation(provisionalAgentId);
     adoptPanelBody(controller);
     let messageDelivered = false;
+    let creationError = null;
 
     const creationCall = retry ? chatRepository.currentCall() : submission.call;
     controller.markOperationKind(submission, "creation");
@@ -4225,6 +4244,7 @@ function mountRailOnContext(host, context, swap) {
       return shown;
     };
     const onRevert = (error) => {
+      creationError = error;
       if (operationIsUncertain(error)) {
         controller.recordOperationFailure(submission, error);
         if (leaveProvisional()) { selectKind("add"); paint(); }
@@ -4235,10 +4255,7 @@ function mountRailOnContext(host, context, swap) {
         openConversation(selectedBeforeCreate);
       }
       if (messageDelivered) return;
-      const restored = controller.restoreRejected(submission, error);
-      if (controllerInFocus() !== controller) return;
-      if (restored === "restored") repaintComposerFromDraft();
-      else syncChatRecovery();
+      restoreSubmissionDraft(controller, submission, error);
     };
 
     const settling = runOptimistic({
@@ -4254,18 +4271,18 @@ function mountRailOnContext(host, context, swap) {
       operation: () => controller.writeOperation(submission),
       failureSummary: "Could not start the agent",
       onRevert,
-    }).then(async () => {
-      await refreshFeed();
-      await refresh();
+    }).then(() => creationError).finally(() => {
+      if (creating?.promise !== settling) return;
+      creating = null;
+      if (controller.isBound()) chatOwnership.releaseProvisional();
     });
     creating = { controller, promise: settling };
-    settling.finally(() => {
-      if (creating && creating.promise === settling) {
-        creating = null;
-        if (controller.isBound()) chatOwnership.releaseProvisional();
-      }
+    // Draft restoration makes Send available as soon as the attempt settles.
+    // A background refresh must never keep the failed attempt in charge.
+    void settling.then(refreshAfterSend).catch((error) => {
+      if (standing()) notifyError("Could not start the agent", error.message);
     });
-    return undefined;
+    return settling;
   };
 
   /** Send a message to an agent that exists.
@@ -4301,7 +4318,7 @@ function mountRailOnContext(host, context, swap) {
       }
     };
 
-    runOptimistic({
+    const settling = runOptimistic({
       scope: pendingAgentsScope(),
       records: wakesAgent && agent ? [startingRecord(agent.id)] : [],
       call,
@@ -4310,27 +4327,35 @@ function mountRailOnContext(host, context, swap) {
       onRevert: (error) => {
         if (messageDelivered || !chatRepository.active) return;
         if (address) void withdrawProvisionalMessage(address, submission.operationId);
-        const restored = controller.restoreRejected(preparedSubmission, error);
-        if (controllerInFocus() !== controller) return;
-        if (restored === "restored") repaintComposerFromDraft();
-        else syncChatRecovery();
+        restoreSubmissionDraft(controller, preparedSubmission, error);
       },
-    }).then(async () => {
-      await refreshFeed();
-      await refresh();
     });
     paintChat();
-    return undefined;
+    return settling.then((sent) => {
+      void refreshAfterSend();
+      return sent;
+    });
   };
 
-  const postProvisional = (controller, submission) => {
-    if (!creating) return createAgentWithMessage(controller, submission);
+  const postProvisional = (controller, submission, { retry = false } = {}) => {
+    const deliver = () => {
+      const call = retry ? chatRepository.currentCall() : submission.call;
+      const addressed = controller.addressSubmission(submission, call);
+      controller.clearOperationKind(submission);
+      return deliverSubmission(controller, addressed);
+    };
+    if (controller.isBound()) return deliver();
+    if (!creating) return createAgentWithMessage(controller, submission, { retry });
     if (creating.controller !== controller) throw new Error("Another agent creation is already in flight");
-    creating.promise.then(() => {
-      const addressed = controller.addressSubmission(submission);
-      deliverSubmission(controller, addressed);
+    return creating.promise.then((error) => {
+      if (!chatRepository.active) return;
+      if (!controller.isBound()) throw error || new Error("Agent creation did not finish");
+      return deliver();
+    }).catch((error) => {
+      if (!chatRepository.active) return;
+      restoreSubmissionDraft(controller, submission, error);
+      if (standing()) notifyError("Message failed", error.message);
     });
-    return undefined;
   };
 
   /** Where the user was standing when they wrote this: the workspace this rail
@@ -4350,9 +4375,13 @@ function mountRailOnContext(host, context, swap) {
     const message = stamped({ body, attachments, ...(interrupt ? { interrupt: true } : {}) });
     if (!controller.identity.agentId) {
       const submission = controller.captureProvisionalSubmission(message, { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId });
-      return postProvisional(controller, submission);
+      void postProvisional(controller, submission);
+      return undefined;
     }
-    return deliverSubmission(controller, controller.captureSubmission(message));
+    void deliverSubmission(controller, controller.captureSubmission(message)).catch((error) => {
+      if (standing()) notifyError("Message failed", error.message);
+    });
+    return undefined;
   };
 
   /** A press on the actions the agent suggested. It goes out as the message it

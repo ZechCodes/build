@@ -27,10 +27,10 @@ export function createInboxClock(redraw) {
   window.addEventListener("pageshow", wake);
 
   return {
-    update(entries, nowMs = Date.now()) {
+    update(entries, nowMs = Date.now(), deadline = null) {
       clear();
       if (disposed) return;
-      const cutoff = nextCutoff(entries, nowMs);
+      const cutoff = Math.min(deadline ?? Infinity, nextCutoff(entries, nowMs));
       if (cutoff === Infinity) return;
       timer = setTimeout(redraw, Math.min(MAX_TIMEOUT_MS, cutoff - nowMs));
     },

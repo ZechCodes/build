@@ -81,7 +81,7 @@ describe("the inbox head", () => {
   it("keeps the global inbox control outside the persistent rail content", async () => {
     const head = document.querySelector(".inbox-head");
     const order = [...head.children].map((child) => child.id || child.className);
-    expect(order).toEqual(["inbox-views", "inbox-new-project", "inbox-collapse"]);
+    expect(order).toEqual(["inbox-views", "inbox-add", "inbox-new-project", "inbox-collapse"]);
     expect(document.querySelector("#global-controls #inbox-open")).toBeTruthy();
     expect(document.getElementById("inbox-new-project").textContent).toContain("New project");
     expect(document.getElementById("inbox-collapse").querySelector("svg")).toBeTruthy();

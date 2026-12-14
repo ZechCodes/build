@@ -70,49 +70,47 @@ afterEach(() => {
 });
 
 describe("#103 inbox rows, from the cache", () => {
-  it("paints the workspace row's running count and watched unread, and the project agent's row", async () => {
+  it("renders each watched agent once and clears both filters to reveal hidden unread", async () => {
     await seed();
     mountInboxList();
     await startFeed();
-    await vi.waitFor(() => expect(rows().map((row) => row.dataset.key)).toEqual([
-      `workspace:${deviceId}/workspace-1`,
-      `project-agent:${projectKey}`,
-    ]));
-    const workspaceRow = rowByKey(`workspace:${deviceId}/workspace-1`);
-    expect(workspaceRow.querySelector(".inbox-facts").textContent).toBe("↑1 ↓0 +12 −3 · 2 running");
-    expect(dotIn(workspaceRow)?.classList.contains("inbox-status-unread")).toBe(true);
-    expect(workspaceRow.querySelector(".inbox-name > .inbox-status-dot + .stitle")).not.toBeNull();
-    expect(workspaceRow.querySelector(".inbox-unread, .sdot")).toBeNull();
-
-    const agentRow = rowByKey(`project-agent:${projectKey}`);
-    expect(agentRow.querySelector(".stitle").textContent).toBe("Payments");
-    expect(agentRow.querySelector(".inbox-project-line .inbox-tag").textContent).toBe("Payments");
-    expect(agentRow.querySelector(".inbox-facts").textContent).toBe("0 running");
-    expect(agentRow.querySelector("[data-workspace-done], [data-menu], [data-done]")).toBeNull();
-    expect(dotIn(agentRow)?.classList.contains("inbox-status-unread")).toBe(true);
+    const chats = () => [...document.querySelectorAll('.conversation-row[data-kind="chat"]')];
+    await vi.waitFor(() => expect(chats()).toHaveLength(3));
+    expect(rows()).toHaveLength(0);
+    expect(chats().map(row => row.querySelector(".conversation-count").textContent).sort()).toEqual(["1", "2", "4"]);
+    const filter = document.querySelector('[data-inbox-filter="kind"]');
+    filter.value = "task";
+    filter.dispatchEvent(new Event("change"));
+    expect(chats()).toHaveLength(0);
+    expect(document.querySelector(".conversation-banner").textContent).toContain("7 unread messages are not shown");
+    document.querySelector("[data-inbox-group=unread] button").click();
+    document.querySelector("[data-inbox-clear]").click();
+    expect(filter.value).toBe("");
+    expect(chats()).toHaveLength(3);
   });
 
-  it("repaints the project agent's row from a state push written to the cache", async () => {
+  it("regroups one agent on its cached read push", async () => {
     const { projectRun } = await seed();
     mountInboxList();
     await startFeed();
-    await vi.waitFor(() => expect(dotIn(rowByKey(`project-agent:${projectKey}`))?.classList.contains("inbox-status-unread")).toBe(true));
+    const count = () => document.querySelectorAll(".conversation-row").length;
+    await vi.waitFor(() => expect(count()).toBe(3));
     await writeCached(address("row", "run-p"), stampRow({ ...projectRun,
       agents: [agent("project-agent", { unread_count: 0 })] }, deviceId));
-    await vi.waitFor(() => expect(dotIn(rowByKey(`project-agent:${projectKey}`))).toBeNull());
+    await vi.waitFor(() => expect(count()).toBe(2));
+    document.querySelector("[data-inbox-group=idle] button").click();
+    expect(count()).toBe(3);
   });
 
-  it("lists a project nobody has talked to yet in the inbox proper, not in Recent", async () => {
+  it("keeps an empty project in the filter without inventing an inbox row", async () => {
     const fresh = { id: "project-2", project_id: "project-2", name: "Fresh", deviceId,
       projectKey: `${deviceId}/project-2` };
     await writeCached(address("feed"), { items: [], runs: [], projects: [fresh], workspaces: [] });
     await writeCached(address("projects"), [fresh]);
     mountInboxList();
     await startFeed();
-    const key = `project-agent:${deviceId}/project-2`;
-    await vi.waitFor(() => expect(rowByKey(key)?.parentElement.id).toBe("inbox-list"));
-    expect(rowByKey(key).classList.contains("inbox-quiet")).toBe(false);
-    expect(document.querySelector("#inbox-list > .inbox-recent")).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('[data-inbox-filter="project"]')?.textContent).toContain("Fresh"));
+    expect(document.querySelector(".conversation-row, .inbox-entry")).toBeNull();
   });
 
   it("lists the project agent inside the block and keeps unread on the row until folded", async () => {

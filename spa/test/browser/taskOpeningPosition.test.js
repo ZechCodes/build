@@ -221,6 +221,17 @@ function expectLanding(current, unread) {
   }
 }
 
+/** The grouped Inbox lists a watched task as its own conversation row (#1610);
+ *  a read task sits in a folded group the reader opens first. */
+async function openInboxTask(page) {
+  const task = page.locator('#inbox-list .conversation-row[data-kind="task"][data-key="tracker_task:task-opening"] button');
+  await page.locator("#inbox-list [data-inbox-group] > button").first().waitFor();
+  const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
+  while (!(await task.count()) && await folded.count()) await folded.first().click();
+  expect(await task.count()).toBe(1);
+  await task.click();
+}
+
 it.each([
   { route: "inbox", unread: true },
   { route: "inbox", unread: false },
@@ -246,7 +257,7 @@ it.each([
     await observeTaskFrames(page);
     if (route === "direct reload") await page.evaluate(startCachedShell);
     if (route === "board") await page.locator(".task-card-title").click();
-    if (route === "inbox") await page.locator('#inbox-list [data-key="tracker_task:task-opening"] .stitle').click();
+    if (route === "inbox") await openInboxTask(page);
     await page.locator("#comment-tc-30").waitFor();
     const first = await page.evaluate(() => window.__firstTaskFrame);
     expectLanding(first, unread);

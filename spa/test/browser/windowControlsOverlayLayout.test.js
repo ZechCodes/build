@@ -335,7 +335,7 @@ it("applies host geometry changes atomically while the inbox is unpinned", async
     await page.waitForTimeout(300);
     const failures = await page.evaluate(async () => {
       const failures = [];
-      const switcher = document.querySelector(".tb-switch");
+      const switcher = document.querySelector(".tb-jump");
       for (const x of [84, 104]) {
         const started = performance.now();
         const sample = () => {

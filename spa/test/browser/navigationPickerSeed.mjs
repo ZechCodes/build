@@ -27,7 +27,9 @@ export async function mountNavigationPicker(page, basePath, options = {}) {
     ]);
     window.__navigationPickerFixture = { deviceId, projects, workspaces };
   });
-  await page.waitForFunction(() => document.querySelector("[data-project-return]")?.textContent.includes("Workshop"));
+  if (!options.longNames) {
+    await page.waitForFunction(() => document.querySelector("[data-project-return]")?.textContent.includes("Workshop"));
+  }
 }
 
 export async function tickNavigationPicker(page, { remove = false } = {}) {

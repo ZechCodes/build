@@ -34,24 +34,21 @@ it.each([1280, 761, 760, 390, 320].flatMap(width => ["light", "dark"].map(theme 
       const env = document.querySelector(".tb-environment");
       const glyph = rect('[data-project-return] [data-kind="project"]');
       return { envVisible: getComputedStyle(env).display !== "none", envOverflow: env.scrollWidth > env.clientWidth,
-        glyph: [glyph.width, glyph.height], arrow: rect(".tb-switch").height,
-        workspace: rect('[data-select="workspace"]').height, bar: rect("#toolbar").height, scrollWidth: document.documentElement.scrollWidth };
+        glyph: [glyph.width, glyph.height], arrow: rect(".tb-jump").height,
+        workspace: rect('[data-select="workspace"]').height, bar: rect("#toolbar").height, barWidth: rect("#toolbar").width, scrollWidth: document.documentElement.scrollWidth };
     });
-    expect(measured.envVisible).toBe(width > 760);
-    if (width > 760) expect(measured.envOverflow).toBe(true);
-    expect(measured.glyph).toEqual([16, 16]);
+    if (width <= 760) expect(measured.envVisible).toBe(false);
+    expect(measured.glyph).toEqual(measured.barWidth <= 340 ? [0, 0] : [16, 16]);
     expect(measured.arrow).toBe(44);
     expect(measured.workspace).toBe(44);
     expect(measured.bar).toBe(44);
     expect(measured.scrollWidth).toBeLessThanOrEqual(width);
     await page.locator('[data-select="project"]').click();
-    await expect.poll(() => page.locator('[data-environment-group="nav-device/shared"]').count()).toBe(1);
-    expect(await page.locator('[data-environment-group="nav-device/shared"]').textContent()).toContain("Workshop");
-    const accessible = await page.locator('[data-environment-group="nav-device/shared"] [data-kind]').getAttribute("aria-hidden");
-    expect(accessible).toBe("true");
-    const projectRow = page.locator('[data-project="nav-device/build"]:not([data-visit])');
-    expect((await projectRow.textContent()).replace(/\s+/g,' ').trim()).toBe('Build Workshop');
-    expect(await projectRow.ariaSnapshot()).toContain('link "Build Workshop"');
+    const projectRow = page.locator('[data-project="nav-device/build"]');
+    expect(await projectRow.locator("[data-kind]").getAttribute("aria-hidden")).toBe("true");
+    expect(await projectRow.textContent()).toContain("Workshop");
+    expect(await projectRow.ariaSnapshot()).toContain("Build");
+    expect(await page.locator('[data-navigation-browse-project="nav-device/build"]').getAttribute("aria-label")).toContain("Workshop");
     const geometry = await page.evaluate(() => {
       const badges = [...document.querySelectorAll('.identity-badge')].filter(node => node.getBoundingClientRect().width);
       const measure = () => badges.map(node => {

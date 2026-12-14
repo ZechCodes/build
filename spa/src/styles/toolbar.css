@@ -92,6 +92,9 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 @container toolbar-shell (max-width:420px) {
   .toolbar { gap:3px; padding-right:6px; }
   .tb-breadcrumbs .tb-project-item:has(+ .tb-workspace-item) { max-width:45%; }
+  .tb-breadcrumbs ol, .tb-breadcrumbs li { gap:2px; }
+  .tb-breadcrumbs .tb-sep { width:4px; }
+  .tb-breadcrumbs .tb-workspace-item { min-width:50px; }
   .tb-breadcrumbs .tb-workspace { gap:3px; padding-inline:2px; }
   .tb-jump .tb-jump-label, .tb-jump kbd, .tb-jump::before { display:none; }
   .tb-project :is(.tb-environment, .tb-environment-sep) { display:none; }

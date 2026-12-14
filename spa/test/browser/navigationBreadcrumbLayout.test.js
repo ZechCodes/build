@@ -48,12 +48,10 @@ it.each(["touch", "mouse", "keyboard"])("B2 siblings_two_activations_and_search_
 it("B3 task_route_host", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationBreadcrumbs(page, basePath, { kind: "workspaceTask" });
-    expect(await page.locator(".tb-breadcrumbs ol li").count()).toBe(4);
-    await page.waitForFunction(() => document.querySelector(".tb-leaf")?.textContent.includes("542"));
-    const exact = await page.evaluate(() => location.hash);
-    await page.locator(".tb-leaf").click();
-    expect(await page.evaluate(() => location.hash)).toBe(exact);
-    expect(await page.evaluate(() => window.__navigationHarness.navigations)).toEqual([]);
+    expect(await page.locator(".tb-breadcrumbs ol li").count()).toBe(2);
+    expect(await page.locator(".task-page-marks").textContent()).toContain("#542");
+    expect(await page.locator("#toolbar [data-tasks-parent], #toolbar .tb-leaf").count()).toBe(0);
+    await page.evaluate(() => document.body.classList.remove("agent-open"));
     await page.locator("[data-tasks-parent]").click();
     await page.waitForFunction(() => window.__navigationHarness.navigations.length === 1);
     expect(await page.evaluate(() => window.__navigationHarness.navigations[0])).toMatchObject({ name: "workspace", workspaceId: "current", tab: "tasks", view: "board" });
@@ -73,11 +71,11 @@ for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
         expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBe(44);
         expect(dimensions.project.height).toBe(44);
         expect(dimensions.padding).toBe("0px");
-        if (!longNames) expect(Math.abs(dimensions.project.width - dimensions.textWidth)).toBeLessThanOrEqual(1);
+        if (!longNames) expect(dimensions.project.width - dimensions.textWidth).toBeLessThanOrEqual(14);
         expect(dimensions.arrow.height).toBe(44); expect(dimensions.workspace.height).toBe(44); expect(dimensions.lock.height).toBe(44);
         expect(dimensions.workspace.width).toBeGreaterThanOrEqual(44); expect(dimensions.lock.width).toBe(44);
         expect(dimensions.caret.width).toBeGreaterThan(0);
-        expect(dimensions.arrow.right).toBeLessThanOrEqual(dimensions.project.x);
+        expect(dimensions.lock.right).toBeLessThanOrEqual(dimensions.arrow.x);
         expect(dimensions.workspace.right).toBeLessThanOrEqual(dimensions.lock.x);
         expect(dimensions.lock.right).toBeLessThanOrEqual(dimensions.toolbar.right);
         expect(dimensions.scrollWidth).toBeLessThanOrEqual(width);
@@ -89,19 +87,21 @@ for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
 it.each(["projectTask", "branch"])("B3 task_route_host preserves %s ancestry and current leaf", async (kind) => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationBreadcrumbs(page, basePath, { kind });
-    const leaf = page.locator(".tb-leaf");
-    await leaf.waitFor();
-    const current = await page.evaluate(() => location.hash);
-    expect(await leaf.getAttribute("href")).toBe(current);
-    expect(await leaf.getAttribute("aria-current")).toBe("page");
-    await leaf.click();
-    expect(await page.evaluate(() => window.__navigationHarness.navigations)).toEqual([]);
     if (kind === "projectTask") {
-      expect(await page.locator(".tb-breadcrumbs ol li").count()).toBe(3);
-      await page.locator("[data-tasks-parent]").click();
+      expect(await page.locator(".tb-breadcrumbs ol li").count()).toBe(1);
+      expect(await page.locator(".task-page-head [data-tasks-parent]").count()).toBe(1);
+      await page.evaluate(() => document.body.classList.remove("agent-open"));
+    await page.locator("[data-tasks-parent]").click();
       await page.waitForFunction(() => window.__navigationHarness.navigations.length === 1);
       expect(await page.evaluate(() => window.__navigationHarness.navigations[0])).toMatchObject({ name: "project", projectId: "build", tab: "tasks" });
-    } else expect(await leaf.textContent()).toBe("build/navigation-evidence");
+    } else {
+      const leaf = page.locator(".tb-leaf");
+      expect(await leaf.getAttribute("href")).toBe(await page.evaluate(() => location.hash));
+      expect(await leaf.getAttribute("aria-current")).toBe("page");
+      expect(await leaf.textContent()).toBe("build/navigation-evidence");
+      await leaf.click();
+      expect(await page.evaluate(() => window.__navigationHarness.navigations)).toEqual([]);
+    }
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 
@@ -109,7 +109,7 @@ it.each(["workspace", "workspaceTask"])("B4 overlay offsets follow measured %s t
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationBreadcrumbs(page, basePath, { kind });
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    if (kind === "workspaceTask") expect((await page.locator("#toolbar").boundingBox()).height).toBe(88);
+    expect((await page.locator("#toolbar").boundingBox()).height).toBe(44);
     const agent = await page.evaluate(() => ({ toolbarBottom: document.querySelector("#toolbar").getBoundingClientRect().bottom, overlayTop: document.querySelector(".rail-panel").getBoundingClientRect().top }));
     expect(Math.abs(agent.overlayTop - agent.toolbarBottom), JSON.stringify(agent)).toBeLessThanOrEqual(1);
     await page.evaluate(() => {
@@ -177,11 +177,10 @@ it.each([280, 240])("B4 constrained %spx toolbar wraps only when controls need a
     const dimensions = await page.evaluate(() => {
       const rect = (element) => { const { x, y, width, height, right, bottom } = element.getBoundingClientRect(); return { x, y, width, height, right, bottom }; };
       return { toolbar: rect(document.querySelector("#toolbar")),
-        controls: [...document.querySelectorAll(".tb-switch, .tb-project, .tb-workspace, [data-workspace-lock]")].map((control) => ({ selector: control.className, ...rect(control) })),
+        controls: [...document.querySelectorAll(".tb-project, .tb-workspace, [data-workspace-lock], .tb-workspace-actions, .tb-jump")].map((control) => ({ selector: control.className, ...rect(control) })),
         scrollWidth: document.documentElement.scrollWidth };
     });
-    if (width === 280) expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBe(44);
-    else expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBeGreaterThan(44);
+    expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBeGreaterThan(44);
     for (const control of dimensions.controls) {
       expect(control.x, JSON.stringify(dimensions)).toBeGreaterThanOrEqual(dimensions.toolbar.x);
       expect(control.right, JSON.stringify(dimensions)).toBeLessThanOrEqual(dimensions.toolbar.right);

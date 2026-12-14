@@ -3,6 +3,35 @@
 Planning amendment for **#523**, 2026-10-12. **Direction settled for implementation planning; no implementation is included.** Code inspected at `d4bd92fd`.
 Companion: #522, `Project Workspace Spec.md` (separate planning branch).
 
+## Implemented navigation in #1618
+
+At project level the bar shows the project and **Workspaces**. Inside a
+workspace it shows a link to the project, the workspace selector, its lock
+and available workspace actions. The task heading contains the **Tasks**
+parent link and retains the existing task number and title. **Jump** sits on
+the right. The phone shows a search icon with the accessible name Jump.
+
+Jump, Cmd/Ctrl+K and the workspace selector open the same picker and focus
+search. Jump starts with one row per project. Recent uses supported activity
+and visit records from the last 24 hours and shows up to five projects. Other
+projects are alphabetical. Colliding names carry environment or device context.
+Global search opens matched projects and workspaces directly.
+
+The separate project chevron opens that project's picker view without visiting
+it. The scoped view has **All projects**, **Open project**, workspace search,
+a Current check, a Finished disclosure, and project-scoped creation and
+management. On a phone the full current workspace and project names are
+readable in the picker. Escape and Close dismiss the picker and restore focus.
+Browsing and searching leave the URL and history alone.
+
+The project breadcrumb restores the saved face, and browser Back restores the
+exact previous URL. Workspace actions beside the lock use the actual workspace
+and its cached review capabilities. Navigation draws from cache on every device.
+
+The #523 planning record below documents the original switcher and its
+acceptance matrix. #1618 supersedes its up-arrow, Last visited and toolbar
+task-row designs.
+
 ## Settled direction and adopted defaults
 
 **#618 visual amendment (2026-10-13):** Switch now uses the existing left-chevron

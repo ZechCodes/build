@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 // tokens sit ahead of the narrow-viewport marker tokensAt() slices on.
 const stylesSource =
   readFileSync(fileURLToPath(new URL("../src/styles/shell.css", import.meta.url)), "utf8") +
-  readFileSync(fileURLToPath(new URL("../src/styles.css", import.meta.url)), "utf8");
+  readFileSync(fileURLToPath(new URL("../src/styles.css", import.meta.url)), "utf8") +
+  readFileSync(fileURLToPath(new URL("../src/styles/toolbar.css", import.meta.url)), "utf8");
 
 const strippedSource = stylesSource.replace(/\/\*[\s\S]*?\*\//g, "");
 
@@ -954,8 +955,8 @@ describe("the surface's text column", () => {
     // two tokens the control itself is padded from — one number to move.
     const [toolbar] = rulesFor(".toolbar");
     expect(shorthandSide(declaration(toolbar.body, "padding"), 3)).toBe("var(--toolbar-gutter)");
-    // Breadcrumb links have no horizontal padding; the arrow precedes them.
-    expect(declaration(rulesFor(".tb-project")[0].body, "padding")).toBe("0");
+    // The leading project link has no horizontal padding of its own.
+    expect(declaration(rulesFor(".tb-project")[0].body, "padding")).toBeNull();
     expect(declaration(rulesFor(".tabs .t")[0].body, "padding")).toMatch(/var\(--tab-inset\)/);
     // Both derived gutters are stated once, against the one gutter token.
     for (const derived of ["--toolbar-gutter", "--tabbar-gutter"]) {

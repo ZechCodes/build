@@ -93,7 +93,7 @@ const { writeCached, wipeCache } = await import("../src/core/localCache.js");
 const { readUiRecord, writeUiRecord, wipeUiRecords } = await import("../src/core/localUiStore.js");
 const { uiAddress } = await import("../src/core/localUiState.js");
 const { rememberProjectRailRoute } = await import("../src/core/projectRailState.js");
-const { taskAddress } = await import("../src/core/trackerCache.js");
+const { taskHeadingMarksHtml } = await import("../src/core/trackerTaskRender.js");
 
 /** What each machine answers. A workspace read the bar makes is made on the
  *  machine the project it is about lives on, so the two are told apart. */
@@ -121,6 +121,11 @@ const waitMenuClosed = () => vi.waitFor(() => expect(menu()).toBeNull());
 const groupedRows = (selector) => [...menu().querySelectorAll(selector)].filter((row) => !row.hasAttribute("data-visit"));
 const labels = (selector) => groupedRows(selector).map((row) => row.querySelector(".mt").textContent);
 const projectKeys = () => groupedRows("[data-project]").map((row) => row.dataset.project);
+function searchPicker(value) {
+  const filter = menu().querySelector(".tb-filter");
+  filter.value = value;
+  filter.dispatchEvent(new Event("input"));
+}
 
 /** The workspace the workshop is holding, with two directories in it. */
 const payments = {
@@ -232,7 +237,7 @@ describe("the project's pages", () => {
       const project = bar().querySelector("[data-project-return]");
       expect(project.textContent.trim()).toBe("relaydb");
       expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb");
-      expect(bar().querySelector('[data-select="project"]').getAttribute("aria-label")).toBe("Switch project or workspace");
+      expect(bar().querySelector('[data-select="project"]').getAttribute("aria-label")).toBe("Jump");
       expect(bar().querySelector('[data-select="workspace"]').getAttribute("aria-label")).toBe("Switch workspace in relaydb");
     }
   });
@@ -248,38 +253,24 @@ describe("the project's pages", () => {
 });
 
 describe("task ancestry from the URL", () => {
-  const taskParent = () => [...bar().querySelectorAll("a")].find((link) => link.textContent === "Tasks");
-
-  it("keeps a project-hosted task under project Tasks despite a workspace assignment", async () => {
-    App.route = { name: "trackerTask", deviceId: "dev-1", projectId: "p1", taskId: "hosted-task" };
+  it.each([
+    [{ name: "trackerTask", deviceId: "dev-1", projectId: "p1", taskId: "hosted-task" },
+      { name: "project", deviceId: "dev-1", projectId: "p1", tab: "tasks" }],
+    [{ name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1", tab: "tasks", taskId: "hosted-task", view: "board" },
+      { name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1", tab: "tasks", view: "board" }],
+  ])("keeps task ancestry with the heading and preserves its URL host (%j)", (route, parent) => {
+    App.route = route;
     toolbarRouteChanged();
-    expect(taskParent()).toBeDefined();
-    expect(routeFromHash(taskParent().getAttribute("href"))).toMatchObject({ name: "project", deviceId: "dev-1", projectId: "p1", tab: "tasks" });
-    expect(bar().textContent).toContain("hosted-task");
-    await writeCached(taskAddress("dev-1", "p1", "hosted-task"), {
-      task: { id: "hosted-task", number: 542, workspace_id: "ws-1", title: "Navigation" }, timeline: [],
-    });
-    await vi.waitFor(() => expect(bar().textContent).toContain("#542"));
-    expect(routeFromHash(taskParent().getAttribute("href"))).toMatchObject({ name: "project", deviceId: "dev-1", projectId: "p1", tab: "tasks" });
-    expect(bar().querySelector('[data-select="workspace"] .tb-name').textContent).toBe("Workspaces");
-    expect(workshopCall).not.toHaveBeenCalled();
-  });
-
-  it("keeps a workspace-hosted task under that workspace's Tasks layout despite reassignment", async () => {
-    await standOnWorkspace();
-    App.route = { name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1", tab: "tasks", taskId: "hosted-task", view: "board" };
-    toolbarRouteChanged();
-    expect(taskParent()).toBeDefined();
-    const parent = routeFromHash(taskParent().getAttribute("href"));
-    expect(parent).toMatchObject({ name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1", tab: "tasks", view: "board" });
-    expect(parent.taskId).toBeUndefined();
-    await writeCached(taskAddress("dev-1", "p1", "hosted-task"), {
-      task: { id: "hosted-task", number: 543, workspace_id: "ws-other", title: "Moved assignment" }, timeline: [],
-    });
-    await vi.waitFor(() => expect(bar().textContent).toContain("#543"));
-    expect(routeFromHash(taskParent().getAttribute("href"))).toEqual(parent);
-    expect(bar().querySelector('[data-select="workspace"] .tb-name').textContent).toBe("payment-work");
-    expect(workshopCall).not.toHaveBeenCalled();
+    const heading = document.createElement("div");
+    for (const workspace_id of ["ws-1", "ws-other"]) {
+      heading.innerHTML = taskHeadingMarksHtml({ id: "hosted-task", number: 542, workspace_id, state: "open" }, { route });
+      const link = heading.querySelector("[data-tasks-parent]");
+      expect(routeFromHash(link.getAttribute("href"))).toMatchObject(parent);
+      expect(routeFromHash(link.getAttribute("href")).taskId).toBeUndefined();
+      expect(heading.textContent).toContain("#542");
+    }
+    expect(bar().querySelector("[data-tasks-parent]")).toBeNull();
+    expect(bar().textContent).not.toContain("#542");
   });
 });
 
@@ -288,27 +279,27 @@ describe("task ancestry from the URL", () => {
 describe("the workspace breadcrumbs", () => {
   const picker = () => bar().querySelector('[data-select="workspace"]');
 
-  it("keeps the up-arrow, project link and workspace selector independent", async () => {
+  it("keeps Jump, project link and workspace selector independent", async () => {
     await standOnWorkspace();
     const project = bar().querySelector(".tb-project");
     const global = bar().querySelector('[data-select="project"]');
-    expect(global.getAttribute("aria-label")).toBe("Switch project or workspace");
-    expect(global.textContent).not.toContain("Switch");
+    expect(global.getAttribute("aria-label")).toBe("Jump");
+    expect(global.textContent).toContain("Jump");
     expect(project.tagName).toBe("A");
-    expect(project.textContent).toBe("relaydb");
+    expect(project.textContent.trim()).toBe("relaydb");
     expect(project.closest("nav").getAttribute("aria-label")).toBeTruthy();
     expect(project.closest("ol")).not.toBeNull();
     expect(picker().contains(project)).toBe(false);
     expect(picker().querySelector(".tb-name").textContent).toBe("payment-work");
-    expect(picker().textContent.replace(/\s+/g, " ").trim()).toBe("payment-work▾");
-    expect([...bar().querySelectorAll("button, a")]).toEqual([global, project, picker()]);
+    expect(picker().querySelector(".tb-caret svg")).not.toBeNull();
+    expect([...bar().querySelectorAll("button:not([hidden]), a")]).toEqual([project, picker(), bar().querySelector('[data-select="workspace-actions"]'), global]);
     expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb");
     expect(picker().getAttribute("aria-label")).toBe("Switch workspace in relaydb; current: payment-work");
   });
 
   it("leaves face navigation and contextual verbs on the workspace surface", async () => {
     await standOnWorkspace();
-    expect([...bar().querySelectorAll("button")]).toEqual([bar().querySelector('[data-select="project"]'), picker()]);
+    expect([...bar().querySelectorAll("button:not([hidden])")]).toEqual([picker(), bar().querySelector('[data-select="workspace-actions"]'), bar().querySelector('[data-select="project"]')]);
     for (const gone of [".tb-directories", "[data-directory]", "[data-workspace-tasks]", "[data-workspace-settings]", ".tb-back", "[data-project-back]"]) {
       expect([gone, bar().querySelector(gone)]).toEqual([gone, null]);
     }
@@ -322,7 +313,7 @@ describe("the workspace breadcrumbs", () => {
     await standOnWorkspace();
     const workspaces = await openJump("workspace");
     const page = workspaces.querySelector("[data-project-page]");
-    expect(page.querySelector(".mt").textContent).toBe("Project workspace");
+    expect(page.textContent).toBe("Open project");
     page.click();
     await waitMenuClosed();
     // Project return resolves remembered local UI state before navigating.
@@ -400,12 +391,12 @@ describe("the workspace toolbar", () => {
     expect(bar().querySelector('[data-select="item"]')).toBeNull();
   });
 
-  it("opens the global dialog with project and workspace destinations together", async () => {
+  it("opens the global dialog with one row per project and searches workspace destinations", async () => {
     const projects = await openJump("project");
     expect(projects.dataset.list).toBe("projects");
     expect(projectKeys()).toEqual(["dev-1/p2", "dev-1/p1"]);
-    expect(labels("[data-project]")).toEqual(["Project workspace", "Project workspace"]);
-    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
+    expect(labels("[data-project]")).toEqual(["mascot", "relaydb"]);
+    expect(labels("[data-workspace]")).toEqual([]);
     expect(projects.querySelector("[data-create], [data-manage-workspaces], [data-project-page]")).toBeNull();
   });
 
@@ -439,13 +430,13 @@ describe("the workspace toolbar", () => {
     await standOnWorkspace();
     const workspaces = await openJump("workspace");
     expect(labels("[data-workspace]")).toEqual(["payment-work"]);
-    expect(workspaces.querySelector("[data-projects]").textContent).toBe("All projects");
+    expect(workspaces.querySelector("[data-projects]").textContent.trim()).toBe("All projects");
     expect(workspaces.querySelector('[data-create="workspace"]')).not.toBeNull();
     workspaces.querySelector("[data-projects]").click();
     await waitMenuList("projects");
     expect(menu()).toBe(workspaces);
     expect(projectKeys()).toEqual(["dev-1/p2", "dev-1/p1"]);
-    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
+    expect(labels("[data-workspace]")).toEqual([]);
     expect(menu().querySelector("[data-project-page], [data-create], [data-manage-workspaces]")).toBeNull();
     expect(document.activeElement).toBe(menu().querySelector(".tb-filter"));
   });
@@ -487,12 +478,12 @@ describe("the workspace toolbar", () => {
     await standOnWorkspace();
     (await openJump("workspace")).querySelector("[data-projects]").click();
     await waitMenuList("projects");
-    expect(labels("[data-workspace]")).toEqual(["prototype", "payment-work"]);
+    expect(labels("[data-workspace]")).toEqual([]);
     expect(bar().querySelector('[data-select="workspace"] .tb-name').textContent).toBe("payment-work");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await waitMenuClosed();
     const reopened = await openJump("workspace");
-    expect(reopened.querySelector(".tb-scope > span").textContent).toBe("relaydb");
+    expect(reopened.querySelector(".tb-scope strong").textContent).toBe("relaydb");
     expect(labels("[data-workspace]")).toEqual(["payment-work"]);
   });
 
@@ -507,7 +498,7 @@ describe("the workspace toolbar", () => {
     const local = await openJump("workspace");
     await new Promise((done) => setTimeout(done, 50));
     expect(menu()).toBe(local);
-    expect(local.querySelector(".tb-scope > span").textContent).toBe("relaydb");
+    expect(local.querySelector(".tb-scope strong").textContent).toBe("relaydb");
     expect(labels("[data-workspace]")).toEqual(["payment-work"]);
     expect(document.activeElement).toBe(local.querySelector(".tb-filter"));
   });
@@ -540,6 +531,7 @@ describe("the workspace toolbar", () => {
     const standing = App.route;
     (await openJump("workspace")).querySelector("[data-projects]").click();
     await waitMenuList("projects");
+    searchPicker("payment-work");
     const row = groupedRows('[data-workspace="dev-1/ws-1"]')[0];
     expect(row.getAttribute("aria-current")).toBe("page");
     expect(routeFromHash(row.getAttribute("href"))).toMatchObject(standing);
@@ -596,7 +588,7 @@ describe("the project menu", () => {
     expect(menu()?.dataset.list).toBe("projects");
     expect(menu().querySelector(".tb-filter").value).toBe("mas");
     expect(projectKeys()).toEqual(["dev-1/p2"]);
-    expect(labels("[data-project]")).toEqual(["Project workspace"]);
+    expect(labels("[data-project]")).toEqual(["mascot"]);
     expect(menu().querySelector(".mi.current")).toBeNull();
   });
 
@@ -610,7 +602,7 @@ describe("the project menu", () => {
     expect((await readUiRecord(scopeAddress)).value.projectKey).toBe("dev-1/p2");
     expect(menu()).toBe(popup);
     expect(projectKeys()).toEqual(["dev-1/p2", "dev-1/p1"]);
-    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
+    expect(labels("[data-workspace]")).toEqual([]);
     await writeUiRecord(menuAddress, { open: false });
     expect(menu()).toBe(popup);
     popup.querySelector("[data-menu-close]").click();
@@ -619,9 +611,9 @@ describe("the project menu", () => {
 
   it("lists direct destination anchors and shuts on Escape", async () => {
     const popup = await openJump("project");
-    expect(labels("[data-project]")).toEqual(["Project workspace", "Project workspace"]);
-    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
-    expect(groupedRows("[data-destination]")).toHaveLength(3);
+    expect(labels("[data-project]")).toEqual(["mascot", "relaydb"]);
+    expect(labels("[data-workspace]")).toEqual([]);
+    expect(groupedRows("[data-destination]")).toHaveLength(2);
     for (const row of groupedRows("[data-destination]")) {
       expect(row.tagName).toBe("A");
       expect(row.getAttribute("href")).toMatch(/^#\/device\//);
@@ -700,27 +692,28 @@ describe("the jump menu's paint", () => {
       return refreshFeed();
     });
     const relaydbRow = popup.querySelector('[data-project="dev-1/p1"]:not([data-visit])');
-    const heading = popup.querySelector('[data-project-group="dev-1/p1"]');
-    expect(popup.querySelector(".tb-filter")).toBe(filter); // never replaced
+        expect(popup.querySelector(".tb-filter")).toBe(filter); // never replaced
     expect(groupedRows("[data-project]")).toEqual(rows);
     expect(records.length).toBeGreaterThan(0);
-    expect(records.every((record) => relaydbRow.contains(record.target) || heading.contains(record.target))).toBe(true);
+    expect(records.every((record) => relaydbRow.contains(record.target))).toBe(true);
     feed = original;
     await refreshFeed();
   });
 
-  it("keeps group and destination order stable while feed names change", async () => {
+  it("updates alphabetical order while preserving keyed focus as names change", async () => {
     const original = feed;
     const popup = await openJump("project");
-    const before = groupedRows("[data-destination]").map((row) => `${row.dataset.destinationKind}:${row.dataset.destination}`);
+    const browse = popup.querySelector('[data-navigation-browse-project="dev-1/p1"]');
+    browse.focus();
     const filter = popup.querySelector(".tb-filter");
     try {
       feed = { ...original, projects: original.projects.map((project) => project.projectKey === "dev-1/p1" ? { ...project, name: "Alpha relaydb" } : project) };
       await refreshFeed();
       expect(menu()).toBe(popup);
       expect(popup.querySelector(".tb-filter")).toBe(filter);
-      expect(groupedRows("[data-destination]").map((row) => `${row.dataset.destinationKind}:${row.dataset.destination}`)).toEqual(before);
-      expect(popup.querySelector('[data-project-group="dev-1/p1"]').textContent).toContain("Alpha relaydb");
+      expect(projectKeys()).toEqual(["dev-1/p1", "dev-1/p2"]);
+      expect(document.activeElement).toBe(browse);
+      expect(popup.querySelector('[data-project="dev-1/p1"]').textContent).toContain("Alpha relaydb");
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
       await waitMenuClosed();
       await openJump("project");
@@ -731,6 +724,35 @@ describe("the jump menu's paint", () => {
     }
   });
 });
+
+it("browses another project in the same picker without visiting it", async () => {
+  const away = { ...payments, id: "ws-2", workspace_id: "ws-2", project_id: "p2", name: "their payment-work" };
+  workshopHolds({ p1: [payments], p2: [away] });
+  await standOnWorkspace();
+  const route = App.route;
+  const hash = location.hash;
+  const length = history.length;
+  const dialog = await openJump("project");
+  dialog.querySelector('[data-navigation-browse-project="dev-1/p2"]').click();
+  expect(menu()).toBe(dialog);
+  expect(dialog.dataset.list).toBe("workspaces");
+  expect(dialog.querySelector(".tb-filter")).toBe(document.activeElement);
+  expect(labels("[data-workspace]")).toEqual(["their payment-work"]);
+  expect(dialog.querySelector("[data-project-page]").textContent).toContain("Open project");
+  expect(dialog.querySelector('[data-create="workspace"]').textContent).toContain("mascot");
+  expect(dialog.querySelector("[aria-current=page]")).toBeNull();
+  expect(App.route).toBe(route);
+  expect(location.hash).toBe(hash);
+  expect(history.length).toBe(length);
+  dialog.querySelector("[data-projects]").click();
+  expect(menu()).toBe(dialog);
+  expect(dialog.dataset.list).toBe("projects");
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(document.activeElement).toBe(bar().querySelector('[data-select="project"]'));
+  expect(labelsFromLocal(await openJump("workspace"))).toEqual(["payment-work"]);
+});
+
+const labelsFromLocal = (dialog) => [...dialog.querySelectorAll("[data-workspace] .mt")].map((name) => name.textContent);
 
 describe("creating from the menu", () => {
   // A workspace is the only thing the bar creates, and it creates it on the
@@ -905,8 +927,8 @@ describe("the unread counters on the project menu", () => {
 
   it("counts each project by the unread of the work inside it", async () => {
     await openJump("project");
-    expect(badges("[data-project-group]")).toEqual(["4", "5"]);
-    expect(badges("[data-project]")).toEqual(["4", "2"]);
+    expect(badges("[data-project]")).toEqual(["4", "5"]);
+    searchPicker("payment-work");
     expect(badges("[data-workspace]")).toEqual(["3"]);
   });
 
@@ -914,7 +936,7 @@ describe("the unread counters on the project menu", () => {
     feed = quiet;
     await refreshFeed();
     await openJump("project");
-    expect(badges("[data-project-group]")).toEqual(["", ""]);
+    expect(badges("[data-project]")).toEqual(["", ""]);
   });
 });
 
@@ -942,10 +964,10 @@ describe("an account with more than one device", () => {
       "dev-2/p1",
       "dev-1/p1",
     ]);
-    expect(popup.querySelector('[data-project-group="dev-1/p1"]').textContent).toContain("relaydb");
-    expect(popup.querySelector('[data-project-group="dev-1/p1"]').textContent).toContain("workshop");
-    expect(popup.querySelector('[data-project-group="dev-2/p1"]').textContent).toContain("relaydb");
-    expect(popup.querySelector('[data-project-group="dev-2/p1"]').textContent).toContain("laptop");
+    expect(popup.querySelector('[data-project="dev-1/p1"]').textContent).toContain("relaydb");
+    expect(popup.querySelector('[data-project="dev-1/p1"]').textContent).toContain("workshop");
+    expect(popup.querySelector('[data-project="dev-2/p1"]').textContent).toContain("relaydb");
+    expect(popup.querySelector('[data-project="dev-2/p1"]').textContent).toContain("laptop");
     feed = savedFeed;
     await refreshFeed();
   });
@@ -1018,19 +1040,13 @@ describe("cached environment navigation", () => {
     expect(bar().querySelector("[data-project-return]").textContent).toContain("relaydb");
   });
 
-  it("shows noninteractive environment heads, named project rows and a global wizard footer", async () => {
+  it("shows environment context on project rows and a global wizard footer", async () => {
     await enable();
     const popup = await openJump("project");
-    expect(popup.querySelectorAll('[data-environment-group="dev-1/env"]')).toHaveLength(1);
-    expect(popup.querySelector('[data-environment-group]').tagName).toBe("DIV");
-    const head = popup.querySelector('[data-environment-group] > .identity-badge');
-    expect(head.textContent).toBe("");
-    expect(head.querySelector('[data-glyph]').dataset.glyph).toBe("SH");
-    const badges = [...popup.querySelectorAll('[data-project]:not([data-visit]) .identity-line > .identity-badge')];
-    expect(badges.map(badge => badge.querySelector("[data-glyph]").dataset.glyph)).toEqual(["MA", "RE"]);
-    expect(badges.every(badge => badge.dataset.hue === head.dataset.hue)).toBe(true);
+    expect(popup.querySelector("[data-environment-group]")).toBeNull();
+    expect(popup.querySelector('[data-project="dev-1/p1"] .tb-jump-context').textContent).toContain("Shared environment");
     expect(labels("[data-project]")).toEqual(["mascot", "relaydb"]);
-    expect(popup.querySelector('[data-project="dev-1/p1"]:not([data-visit])').textContent).toContain("+1 folders");
+    expect(popup.querySelector('[data-project="dev-1/p1"]:not([data-visit])').textContent).toContain("+1 folder");
     expect(popup.querySelector("[data-workspace]")).toBeNull();
     popup.querySelector('[data-create="global"]').click();
     expect(openCreateWorkspaceWizard).toHaveBeenCalledWith(expect.objectContaining({ fixedProject: false }));
@@ -1041,17 +1057,14 @@ describe("cached environment navigation", () => {
     await standOnWorkspace();
     const popup = await openJump("workspace");
     expect(labels("[data-workspace]")).toEqual(["payment-work"]);
-    const badge = popup.querySelector('[data-workspace] .identity-line > .identity-badge');
-    expect(badge.textContent).toBe("");
-    expect(badge.querySelector('[data-glyph]').dataset.glyph).toBe("PA");
-    expect(badge.dataset.hue).toBe(bar().querySelector('.identity-badge').dataset.hue);
+    expect(popup.querySelector("[data-workspace] .tb-workspace-icon svg")).not.toBeNull();
     expect(popup.querySelector("[data-finished-fold]").getAttribute("aria-expanded")).toBe("false");
     popup.querySelector("[data-finished-fold]").click();
     expect(labels("[data-workspace]")).toEqual(["payment-work", "Finished work"]);
     popup.querySelector(".tb-filter").value = "Finished";
     popup.querySelector(".tb-filter").dispatchEvent(new Event("input"));
     expect(labels("[data-workspace]")).toEqual(["Finished work"]);
-    expect(popup.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in this project");
+    expect(popup.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in relaydb");
     popup.querySelector('[data-create="workspace"]').click();
     expect(openCreateWorkspaceWizard).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", deviceId: "dev-1", fixedProject: true }));
   });
@@ -1145,7 +1158,7 @@ describe("review regressions", () => {
     const input = popup.querySelector(".tb-filter");
     const rows = new Map(groupedRows("[data-project]").map(row => [row.dataset.project, row]));
     expect(projectKeys()).toEqual(["dev-1/p2", "dev-1/p1"]);
-    feed = { ...feed, projects: feed.projects.map(project => project.id === "p1" ? { ...project, last_activity_ms: 20 } : project) };
+    feed = { ...feed, projects: feed.projects.map(project => project.id === "p1" ? { ...project, last_activity_ms: NOW } : project) };
     await refreshFeed();
     expect(projectKeys()).toEqual(["dev-1/p1", "dev-1/p2"]);
     for (const row of groupedRows("[data-project]")) expect(row).toBe(rows.get(row.dataset.project));
@@ -1176,6 +1189,7 @@ it("applies new visit order in the open workspace selector while retaining rows 
   await writeCached({ deviceId: "dev-1", entityId: "", kind: "environment-support" }, { list: true, createProject: true });
   App.route = { name: "project", deviceId: "dev-1", projectId: "p1" }; toolbarRouteChanged();
   await refreshFeed();
+  await writeUiRecord(uiAddress({ view: "navigation", kind: "history", sub: "visits" }), [{ kind: "workspace", key: "dev-1/ws-1", at: NOW - 1 }]);
   const popup = await openJump("workspace");
   const input = popup.querySelector(".tb-filter");
   await vi.waitFor(() => expect(labels("[data-workspace]")).toEqual(["payment-work", "Other work"]));

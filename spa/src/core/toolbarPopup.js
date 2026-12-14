@@ -23,7 +23,7 @@ export function watchToolbarPopup(element, anchor, close) {
   };
   const onOutside = (event) => {
     if (element.contains(event.target) || anchor().contains(event.target)) return;
-    close(false);
+    close(true);
   };
   position();
   window.visualViewport?.addEventListener("resize", position);

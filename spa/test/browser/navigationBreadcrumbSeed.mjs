@@ -18,7 +18,6 @@ export async function hoverNavigationControl(page, control) {
 export function navigationControlAppearance(control) {
   return control.evaluate((element) => {
     const style = getComputedStyle(element);
-    const focusStyle = element.matches(".tb-switch") ? getComputedStyle(element, "::before") : style;
     const { x, y, width, height } = element.getBoundingClientRect();
     const probe = document.createElement("span");
     probe.style.color = "var(--accent)";
@@ -27,8 +26,8 @@ export function navigationControlAppearance(control) {
     probe.remove();
     return {
       colour: style.color, background: style.backgroundColor, shadow: style.boxShadow,
-      focusVisible: element.matches(":focus-visible"), outline: focusStyle.outlineStyle,
-      outlineWidth: parseFloat(focusStyle.outlineWidth), outlineColour: focusStyle.outlineColor,
+      focusVisible: element.matches(":focus-visible"), outline: style.outlineStyle,
+      outlineWidth: parseFloat(style.outlineWidth), outlineColour: style.outlineColor,
       pressed: element.getAttribute("aria-pressed"), accent, bounds: { x, y, width, height },
       icons: [...element.querySelectorAll("svg, .tb-caret")].map((icon) => getComputedStyle(icon).color),
     };
@@ -61,6 +60,7 @@ export function navigationFixtureModules(inboxHeader = false) {
     app: "src/appState.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", toolbar: "src/core/toolbar.js",
     router: "src/core/router.js", projectState: "src/core/projectRailState.js", lock: "src/core/workspaceLockSupport.js",
     tracker: "src/core/trackerCache.js", directoryRail: "src/core/directoryRail.js",
+    taskRender: "src/core/trackerTaskRender.js", appearance: "src/core/theme.js", reviewSupport: "src/core/taskReviewSupport.js",
     ...(inboxHeader ? { inbox: "src/core/inboxShell.js" } : {}),
   };
 }
@@ -75,9 +75,9 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
   });
   await loadBrowserModules(page, navigationFixtureModules(inboxHeader), basePath);
   await page.evaluate(async ({ theme, longNames, kind, duplicateNames, inboxPinned, observeHash, inboxHeader }) => {
-    const { app, cache, feed, toolbar, router, projectState, lock, tracker, directoryRail } = window.__layoutModules;
+    const { app, cache, feed, toolbar, router, projectState, lock, tracker, directoryRail, taskRender, reviewSupport, appearance } = window.__layoutModules;
     const deviceId = "nav-device";
-    document.documentElement.dataset.theme = theme;
+    appearance.applyTheme(theme);
     document.body.classList.toggle("inbox-collapsed", innerWidth < 900 && !inboxPinned);
     const projectName = longNames ? "Navigation evidence with an unusually long project name for independent ellipsis!" : "Build";
     const workspaceName = longNames ? "An unusually long workspace name with enough text to stress the narrow toolbar row" : "navigation-plan";
@@ -100,6 +100,7 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
       await cache.writeCached({ deviceId: "second-device", entityId: "", kind: "feed" }, { projects: other, workspaces: [], items: [], runs: [] });
     }
     await lock.rememberWorkspaceLockSupport(deviceId, { workspaces: { setLocked: true } });
+    await reviewSupport.rememberReviewSupport(deviceId, { reviews: { pullRequests: true, get: true, open: true } });
     await projectState.rememberProjectRailRoute(routes.project);
     await tracker.writeTaskRecord(deviceId, "build", "nav-task", { task: { id: "nav-task", number: 542, title: "Navigation: one-row breadcrumbs and focused sibling switcher", project_id: "build", assignee: { kind: "agent", workspace_id: "elsewhere" } }, timeline: [] });
     window.__navigationHarness = { navigations: [], focusInGesture: null, navigate(next, { newEntry = true } = {}) {
@@ -118,9 +119,18 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
       window.__navigationHashObserver = true;
     }
     document.querySelector("#inbox-list").innerHTML = '<div style="padding:20px"><strong>Projects</strong><p>Build</p><p>Docs</p></div>';
-    document.querySelector("#root").innerHTML = '<div style="padding:20px"><h2>README.md</h2><p>Cached navigation evidence fixture.</p></div>';
+    const root = document.querySelector("#root");
+    const task = { number: 542, title: "Improve workspace switching", state: "open" };
+    root.innerHTML = app.App.route.taskId ? taskRender.taskHeadHtml(task, { route: app.App.route })
+      : '<div style="padding:20px"><h2>README.md</h2><p>Cached navigation evidence fixture.</p></div>';
+    root.onclick = (event) => {
+      const tasks = event.target.closest("[data-tasks-parent]");
+      if (!tasks) return;
+      event.preventDefault();
+      window.__navigationHarness.navigate(router.routeFromHash(tasks.getAttribute("href")));
+    };
     directoryRail.paintDirectoryRail(document.querySelector("#dir-rail"), { active: "files", onSelect() {} });
-    document.querySelector("#agent-rail").innerHTML = '<div class="rail-panel" id="rail-panel"><div class="rail-head" style="padding:16px">Conversation</div><div class="rail-body"><p style="padding:16px">Cached discussion</p></div></div><div class="rail-strip"></div>';
+    document.querySelector("#agent-rail").innerHTML = '<div class="rail-panel" id="rail-panel"><div class="rail-head" style="padding:16px">Conversation</div><div class="rail-body"><p style="padding:16px;min-height:1400px">Cached discussion</p></div><div class="rail-status"><span class="rail-status-lead">Agent working</span></div></div><div class="rail-strip"></div>';
     document.body.classList.add("agent-open");
     await feed.startFeed(); await toolbar.initToolbar();
     // Mount the actual dynamic header, including railViewSwitchHtml, pin and

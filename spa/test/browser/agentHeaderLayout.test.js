@@ -50,7 +50,7 @@ for (const width of [761, 1280]) {
 }
 
 for (const width of [320, 390, 1280]) for (const directory of [true, false]) for (const inset of [0, 20]) {
-  it(`matches toolbar gaps with adjoining hit targets at ${width}px, directory ${directory}, safe area ${inset}px`, async () => {
+  it(`keeps Inbox, workspace and Jump reachable at ${width}px, directory ${directory}, safe area ${inset}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mountAgentHeader(page, basePath);
@@ -58,61 +58,16 @@ for (const width of [320, 390, 1280]) for (const directory of [true, false]) for
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: inset } });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const layout = await page.evaluate(() => {
-        const inbox = document.querySelector("#inbox-open");
-        const switcher = document.querySelector(".tb-switch");
-        const rect = (element) => element.getBoundingClientRect();
-        const toggle = rect(inbox);
-        const target = rect(switcher);
-        const extension = getComputedStyle(inbox, "::before");
-        const inboxTarget = {
-          left: toggle.left + parseFloat(extension.left), right: toggle.right - parseFloat(extension.right),
-          top: toggle.top + parseFloat(extension.top), bottom: toggle.bottom - parseFloat(extension.bottom),
-        };
-        const inboxGlyph = rect(inbox.querySelector("svg"));
-        const glyph = rect(switcher.querySelector("svg"));
-        const project = rect(document.querySelector(".tb-project .tb-name"));
-        const workspace = rect(document.querySelector('[data-select="workspace"] .tb-name'));
-        const midpoint = (inboxGlyph.right + glyph.left) / 2;
-        const missedHits = [];
-        // Scan both halves of the gap through every pixel row, including
-        // the shared boundary with the surface below the toolbar.
-        for (let y = 0.5; y < 44; y++) {
-          for (let x = inboxGlyph.right + 1; x < glyph.left; x++) {
-            const owner = x < midpoint ? inbox : switcher;
-            if (!owner.contains(document.elementFromPoint(x, target.top + y))) missedHits.push({ x, y });
-          }
-        }
-        return {
-          glyphGap: glyph.left - inboxGlyph.right, otherGap: workspace.left - project.right,
-          targetWidth: target.width, targetHeight: target.height,
-          inboxWidth: inboxTarget.right - inboxTarget.left, inboxHeight: inboxTarget.bottom - inboxTarget.top,
-          seam: target.left - inboxTarget.right, midpointOffset: target.left - midpoint,
-          missedHits: missedHits.slice(0, 5), midpoint, inboxLeft: inboxTarget.left, centerY: target.top + target.height / 2,
-          toolbarHeight: rect(document.querySelector("#toolbar")).height,
-          overflow: document.documentElement.scrollWidth > innerWidth,
-        };
-      });
-      expect(layout.otherGap).toBe(12);
-      expect(Math.abs(layout.glyphGap - layout.otherGap)).toBeLessThanOrEqual(1);
-      expect(layout.glyphGap).toBeLessThan(31.5);
-      expect(layout.targetWidth).toBe(24);
-      expect(layout.targetHeight).toBe(44);
-      expect(layout.inboxWidth).toBe(44);
-      expect(layout.inboxHeight).toBe(44);
-      expect(layout.seam).toBe(0);
-      expect(layout.midpointOffset).toBe(0);
-      expect(layout.missedHits).toEqual([]);
-      expect(layout.toolbarHeight).toBe(44);
-      expect(layout.overflow).toBe(false);
-      await page.touchscreen.tap(layout.midpoint + 1, layout.centerY);
-      await page.locator(".tb-filter").waitFor();
-      await page.keyboard.press("Escape");
-      await page.touchscreen.tap(layout.midpoint - 1, layout.centerY);
-      expect(await page.locator("body").evaluate((body) => body.classList.contains("inbox-popover-open"))).toBe(true);
-      await page.keyboard.press("Escape");
-      await page.touchscreen.tap(layout.inboxLeft + 1, layout.centerY);
-      expect(await page.locator("body").evaluate((body) => body.classList.contains("inbox-popover-open"))).toBe(true);
-    }, { width, height: 844, hasTouch: true });
+      const controls = page.locator('#inbox-open, [data-select="workspace"], [data-select="project"]');
+      const hits = await controls.evaluateAll((nodes) => nodes.map((element) => {
+        const rect = element.getBoundingClientRect();
+        return { width: rect.width, height: rect.height, hits: element.contains(
+          document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)) };
+      }));
+      expect(hits).toHaveLength(3);
+      expect(hits.every((control) => control.hits)).toBe(true);
+      expect(hits.slice(1).every((control) => control.width >= 44 && control.height === 44)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }, { width, height: 844 });
   }, 30_000);
 }

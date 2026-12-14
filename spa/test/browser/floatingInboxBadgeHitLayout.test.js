@@ -16,7 +16,7 @@ const settle = (page) => page.evaluate(() => new Promise((resolve) => {
 }));
 
 const switcherHits = (page) => page.evaluate(() => {
-  const switcher = document.querySelector(".tb-switch");
+  const switcher = document.querySelector(".tb-jump");
   const target = switcher.getBoundingClientRect();
   const view = document.querySelector("#view").getBoundingClientRect();
   const hits = [];
@@ -42,10 +42,9 @@ for (const width of [390, 901, 1280]) for (const inset of [0, 20]) for (const di
       }, directory);
       await settle(page);
       const before = await switcherHits(page);
-      expect(before.width).toBe(24);
+      expect(before.width).toBeGreaterThanOrEqual(44);
       expect(before.height).toBe(44);
-      expect(before.glyphX).toBe(40.5 + (directory ? 0 : inset));
-      expect(before.hits).toHaveLength(24 * 44);
+      expect(before.hits).toHaveLength(Math.round(before.width) * 44);
       expect(before.hits.filter((hit) => !hit.owned)).toEqual([]);
 
       await page.evaluate(() => {
@@ -54,10 +53,10 @@ for (const width of [390, 901, 1280]) for (const inset of [0, 20]) for (const di
       });
       await settle(page);
       const after = await switcherHits(page);
-      expect(after.width).toBe(24);
+      expect(after.width).toBe(before.width);
       expect(after.height).toBe(44);
       expect(after.glyphX).toBe(before.glyphX);
-      expect(after.hits).toHaveLength(24 * 44);
+      expect(after.hits).toHaveLength(before.hits.length);
       expect(after.hits.filter((hit) => !hit.owned)).toEqual([]);
 
       const inboxPoints = await page.locator("#inbox-open").evaluate((button) => {

@@ -27,7 +27,9 @@
 //!    settles `script_interrupted`, which says exactly that and posts
 //!    nothing.
 //! 6. [`WebhookRunner::drain`] admits the script's answer under the app
-//!    lock, one message at a time, after checking the hook and run again.
+//!    lock, one message at a time, after checking the hook and run again:
+//!    the socket's hook list, then the local registry, then the hook list
+//!    once more (the registry read can wait on the writer), then stop.
 //!    The call is "delivered" only once that message is durable.
 //!
 //! The socket reports every settled outcome, by code only, to hosted

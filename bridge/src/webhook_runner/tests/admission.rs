@@ -12,6 +12,7 @@ use crate::webhook_inbox::{
 };
 use crate::webhook_runner::{drain_resolved, AgentRoster, ClaimTargets, StopSignal};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 
 const NOW: u64 = 10_000;
 
@@ -128,10 +129,19 @@ fn drain(store: &Store, agents: &mut FakeAgents) -> DrainReport {
 }
 
 fn drain_until(store: &Store, agents: &mut FakeAgents, stop: &StopSignal) -> DrainReport {
+    drain_through(store, &OpenGate, agents, stop)
+}
+
+fn drain_through(
+    store: &Store,
+    gate: &dyn WebhookTargets,
+    agents: &mut FakeAgents,
+    stop: &StopSignal,
+) -> DrainReport {
     let registry = crate::webhook_runner::LocalRegistry::new(store.clone());
     drain_resolved(
         &WebhookInbox::new(store),
-        &OpenGate,
+        gate,
         &registry,
         agents,
         stop,
@@ -309,4 +319,69 @@ fn a_message_without_its_checked_run_is_never_posted() {
         "no fallback to the project binding"
     );
     assert!(agents.asked.borrow().is_empty());
+}
+
+/// A hook list that answers each read from a script, as the socket's would
+/// if the connection ended or a new welcome landed between two reads.
+struct ScriptedGate {
+    answers: RefCell<VecDeque<Result<TargetCheck, String>>>,
+    reads: RefCell<usize>,
+}
+
+impl ScriptedGate {
+    fn new(answers: impl IntoIterator<Item = Result<TargetCheck, String>>) -> Self {
+        Self {
+            answers: RefCell::new(answers.into_iter().collect()),
+            reads: RefCell::new(0),
+        }
+    }
+}
+
+impl WebhookTargets for ScriptedGate {
+    fn check(
+        &self,
+        _id: &crate::store::webhook_inbox::WebhookCallId,
+        _binding: &crate::store::webhook_inbox::WebhookBinding,
+    ) -> Result<TargetCheck, String> {
+        *self.reads.borrow_mut() += 1;
+        self.answers
+            .borrow_mut()
+            .pop_front()
+            .expect("no more reads than scripted")
+    }
+}
+
+#[test]
+fn a_disconnect_during_the_registry_read_posts_nothing_and_charges_nothing() {
+    let (_dir, store, _registry) = registry();
+    let stored = queued(&store);
+    let gate = ScriptedGate::new([Ok(TargetCheck::Deliver), Err("no current hook list".into())]);
+    let mut agents = FakeAgents::healthy();
+    let report = drain_through(&store, &gate, &mut agents, &StopSignal::default());
+    assert_eq!(*gate.reads.borrow(), 2, "read again after the registry");
+    assert_eq!((report.delivered, report.retry), (0, 1));
+    assert!(agents.posted.is_empty());
+    assert_eq!(post_failures(&store), 0);
+    assert_eq!(
+        store.webhook_pending_messages(NOW, 5).unwrap(),
+        vec![stored]
+    );
+}
+
+#[test]
+fn a_new_welcome_without_the_hook_during_the_registry_read_is_refused_without_a_post() {
+    let (_dir, store, _registry) = registry();
+    queued(&store);
+    let gate = ScriptedGate::new([
+        Ok(TargetCheck::Deliver),
+        Ok(TargetCheck::Refuse(WebhookFailureCode::HookRevoked)),
+    ]);
+    let mut agents = FakeAgents::healthy();
+    let report = drain_through(&store, &gate, &mut agents, &StopSignal::default());
+    assert_eq!(*gate.reads.borrow(), 2, "read again after the registry");
+    assert_eq!((report.delivered, report.refused), (0, 1));
+    assert!(agents.posted.is_empty());
+    let outcome = store.webhook_unreported_outcomes(5).unwrap().remove(0);
+    assert_eq!(outcome.failure_code, Some(WebhookFailureCode::HookRevoked));
+    assert!(store.webhook_pending_messages(NOW, 5).unwrap().is_empty());
 }

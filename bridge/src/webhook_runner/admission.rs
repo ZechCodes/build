@@ -81,7 +81,8 @@ impl<R: AgentRoster + ?Sized> WebhookTargets for ClaimTargets<'_, R> {
 }
 
 /// Post up to `limit` queued messages to the runs their hooks name. `gate`
-/// is checked before the registry; the agents' final ownership check and
+/// is checked before the registry and again after it, since the registry
+/// read can wait on the writer; the agents' final ownership check and
 /// the post happen together inside `agents`, under whatever lock its caller
 /// holds for the whole drain.
 ///
@@ -137,17 +138,23 @@ impl WebhookTargets for ResolvingTargets<'_> {
         if let refused @ TargetCheck::Refuse(_) = self.gate.check(id, binding)? {
             return Ok(refused);
         }
-        Ok(match self.registry.resolve(id, binding)? {
-            Ok(_) if self.stop.is_stopped() => return Err(STOPPING.to_owned()),
-            Ok(run) => {
-                *self.slot.borrow_mut() = Some(Resolved {
-                    call: id.clone(),
-                    run,
-                });
-                TargetCheck::Deliver
-            }
-            Err(code) => TargetCheck::Refuse(code),
-        })
+        let run = match self.registry.resolve(id, binding)? {
+            Ok(run) => run,
+            Err(code) => return Ok(TargetCheck::Refuse(code)),
+        };
+        // The registry read may have waited on the writer, long enough for
+        // the socket to drop or a new welcome to remove the hook.
+        if let refused @ TargetCheck::Refuse(_) = self.gate.check(id, binding)? {
+            return Ok(refused);
+        }
+        if self.stop.is_stopped() {
+            return Err(STOPPING.to_owned());
+        }
+        *self.slot.borrow_mut() = Some(Resolved {
+            call: id.clone(),
+            run,
+        });
+        Ok(TargetCheck::Deliver)
     }
 }
 

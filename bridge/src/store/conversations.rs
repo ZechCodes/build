@@ -425,6 +425,28 @@ thread_local! {
     static ITEMS_DECODED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The newest sent message, decoded through the same rule the thread applies
+/// to its resident items so the two cannot disagree.
+pub(super) fn stored_latest_sent_message(
+    last_sent_message: &mut rusqlite::Statement<'_>,
+    agent_id: &str,
+) -> Result<Option<crate::thread::SentMessageFacts>, StoreError> {
+    let row: Option<(i64, String)> = last_sent_message
+        .query_row([agent_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((sequence, raw)) = row else {
+        return Ok(None);
+    };
+    let item: ThreadItem = serde_json::from_str(&raw).map_err(|source| StoreError::Corrupt {
+        path: PathBuf::from(format!("thread_items/{agent_id}/{sequence}")),
+        source,
+    })?;
+    Ok(match item {
+        ThreadItem::Message(message) => crate::thread::SentMessageFacts::of(&message),
+        _ => None,
+    })
+}
+
 pub(super) fn stored_conversation_summary(
     last_message: &mut rusqlite::Statement<'_>,
     first_attention_after: &mut rusqlite::Statement<'_>,

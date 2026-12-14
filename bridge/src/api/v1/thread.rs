@@ -667,6 +667,16 @@ pub struct AgentDigest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_error: Option<String>,
     pub created_at: String,
+    /// Since 3.56.0 (`inbox.messageFacts`): when the newest message the human
+    /// or an agent sent here was sent. Build's own notices do not count.
+    /// Absent before anything was said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message_at: Option<String>,
+    /// Since 3.56.0 (`inbox.messageFacts`): when the agent's Complete was
+    /// sent, while it is the newest sent message and no turn is working.
+    /// Absent otherwise; a later message or a resumed turn clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
     /// What to CALL this conversation in a list: the agent's own topic, or —
     /// until it sets one — the first line the human opened with. Null for a
     /// conversation nothing has been said in yet.

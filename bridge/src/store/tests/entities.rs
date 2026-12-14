@@ -74,6 +74,38 @@ fn saving_a_tail_leaves_the_history_it_never_read_in_place() {
     );
 }
 
+/// The inbox's chat facts survive a load whose tail is all Build's notices:
+/// the Complete below it still says when the chat was sent its last word.
+#[test]
+fn a_complete_below_the_tail_still_dates_the_chat_after_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("tasks")).expect("store opens");
+    let mut record = run_record("run-1", None, NOW);
+    let thread = &mut record.agents[0].thread;
+    thread.post_user("do it", None, NOW);
+    thread.post_outcome(
+        crate::thread::MessageOutcome::Completed,
+        "done",
+        None,
+        "2026-12-14T10:00:00Z",
+    );
+    for _ in 0..RESIDENT_CONVERSATION_TAIL + 5 {
+        thread.post_user_from_build("Build restarted", "2026-12-14T11:00:00Z");
+    }
+    store.save_run(&record).expect("the conversation saves");
+
+    let reloaded = reload_run(&store, "run-1");
+    let thread = &reloaded.agents[0].thread;
+    assert_eq!(
+        thread.last_message_at().as_deref(),
+        Some("2026-12-14T10:00:00Z")
+    );
+    assert_eq!(
+        thread.completed_at().as_deref(),
+        Some("2026-12-14T10:00:00Z")
+    );
+}
+
 /// The end of the walk. Asking for what precedes the oldest item is the
 /// ordinary way a client learns the conversation has no more history, so
 /// it answers empty rather than failing or wrapping around.

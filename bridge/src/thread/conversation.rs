@@ -172,6 +172,11 @@ pub struct Thread {
     /// below the resident tail after restart.
     #[serde(default)]
     pub(super) conversation_working: bool,
+    /// The newest sent message below the resident tail, read by the store at
+    /// load and folded in before a trim. Never persisted: the store answers
+    /// it again at every load.
+    #[serde(skip)]
+    pub(super) latest_sent_message_summary: Option<super::SentMessageFacts>,
     /// Where this conversation's checkout is, told to the thread by the daemon
     /// on its way to a mutation. Never persisted, never compared.
     #[serde(skip)]
@@ -226,6 +231,8 @@ impl Thread {
             last_attention_sequence_summary,
             conversation_activity_at_summary,
             conversation_working,
+            // Folded in from the resident items, which the copy leaves behind.
+            latest_sent_message_summary: _,
             scope,
             earlier_item_count,
             resident_from_sequence,
@@ -248,6 +255,7 @@ impl Thread {
             last_attention_sequence_summary: *last_attention_sequence_summary,
             conversation_activity_at_summary: conversation_activity_at_summary.clone(),
             conversation_working: *conversation_working,
+            latest_sent_message_summary: self.latest_sent_message(),
             scope: scope.clone(),
             earlier_item_count: *earlier_item_count,
             resident_from_sequence: *resident_from_sequence,
@@ -1598,6 +1606,7 @@ impl Thread {
     pub fn apply_retention_boundary(&mut self, floor: u64, high_watermark: u64, deleted: usize) {
         let floor = self.history_start_sequence.unwrap_or(1).max(floor);
         let resident_before = self.items.len();
+        self.remember_latest_sent_message();
         self.items.retain(|item| item.sequence() >= floor);
         let resident_deleted = resident_before - self.items.len();
         self.earlier_item_count = self

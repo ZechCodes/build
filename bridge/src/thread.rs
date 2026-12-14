@@ -11,8 +11,10 @@ mod metadata;
 mod paging;
 mod rendering;
 mod secrets;
+mod sent_messages;
 
 pub use secrets::{MessageSecret, MessageSecretScope, SecretEnvironment};
+pub use sent_messages::SentMessageFacts;
 
 pub use context_reading::ContextReading;
 use conversation::empty_agent;

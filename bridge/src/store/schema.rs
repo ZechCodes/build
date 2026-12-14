@@ -653,6 +653,13 @@ pub(super) const THREAD_LAST_SEQUENCE_SQL: &str =
 pub(super) const THREAD_LAST_MESSAGE_SQL: &str = "SELECT sequence, item FROM thread_items \
      WHERE agent_id = ?1 AND message = 1 ORDER BY sequence DESC LIMIT 1";
 
+/// The inbox's newest sent message: Build's own notices are not sent words.
+/// Walks the message index back past the rare notice above it.
+pub(super) const THREAD_LAST_SENT_MESSAGE_SQL: &str = "SELECT sequence, item FROM thread_items \
+     WHERE agent_id = ?1 AND message = 1 \
+     AND COALESCE(json_extract(item, '$.data.from_build'), 0) = 0 \
+     ORDER BY sequence DESC LIMIT 1";
+
 /// The dismissal line: the newest message no other agent signed. Read on its
 /// own because a hand-off is a message — it is the newest one whenever a
 /// project agent spoke last — and a line drawn off it would put a row the

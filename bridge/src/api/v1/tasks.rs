@@ -1291,6 +1291,9 @@ pub struct TaskSummaryView {
     pub updated_at: String,
     pub closed_at: Option<String>,
     pub done_at: Option<String>,
+    /// Since 3.56.0: when the newest comment was posted. Absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_comment_at: Option<String>,
     pub watched: bool,
     pub trackers: Vec<String>,
     pub links: TaskSummaryLinks,

@@ -89,6 +89,14 @@ fn assert_matches_history(store: &Store, task_id: &str) {
         row["last_activity_ms"],
         serde_json::json!(session.last_activity_ms)
     );
+    let last_comment_at = history
+        .iter()
+        .filter_map(|entry| match entry {
+            crate::tracker::TimelineEntry::Comment(comment) => Some(comment.created_at.clone()),
+            crate::tracker::TimelineEntry::Event(_) => None,
+        })
+        .max();
+    assert_eq!(row["last_comment_at"], serde_json::json!(last_comment_at));
     assert_eq!(
         row["done_at"],
         serde_json::json!(task

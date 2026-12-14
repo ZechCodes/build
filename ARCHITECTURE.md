@@ -1596,11 +1596,14 @@ re-read. The controls stay gated until delivery is wired (#1520). Request and
 response fixtures live in `fixtures/api/v1/`.
 
 The registry keeps hook state honest; refusing a call is delivery's job. A
-removed agent, task or plan marks its hooks `target_missing` and the bridge
-revokes them upstream (off the app lock, retried at the next boot or
-registration); a re-pair marks the old pairing's hooks `pairing_replaced`,
-readable but immutable. A delete whose hosted reply says conflict or not found
-settles locally only after a hosted list shows the hook revoked or absent.
+removed agent, task or plan marks its hooks `target_missing` in the local
+registry only: the hosted hook stays active until the user deletes it. The
+bridge revokes upstream only a registration whose target was retired before
+its hosted reply was recorded (off the app lock, retried at the next boot or
+registration). A re-pair marks the old pairing's hooks `pairing_replaced`,
+readable but immutable, and does not revoke them upstream. A delete whose
+hosted reply says conflict or not found settles locally only after a hosted
+list shows the hook revoked or absent.
 Nothing in production yet refuses a delivered call for a revoked or missing
 target: #1520 owns that delivery-time refusal, and `webhooks.v1` stays
 withheld until it lands.

@@ -8,9 +8,9 @@
 // row, opened on its workspace page. Task rows are supplied whole by the
 // caller and keep their keys.
 //
-// Rows are ordered by their last message alone: `last_message_at` for an
-// agent, the caller's `lastMessageMs` for a task. Status, unread and session
-// activity never move a row; a row with no message time sorts last.
+// Rows carry their last message time (`last_message_at` for an agent, the
+// caller's `lastMessageMs` for a task) with no fallback; the caller's grouping
+// orders them and partitions Done.
 //
 // No DOM, no app imports.
 
@@ -110,21 +110,13 @@ function chatRows(input) {
 
 const taskRow = (task) => ({ ...task, kind: TASK_ROW });
 
-/** Newest message first; rows without one last; key breaks ties. */
-function byLastMessage(left, right) {
-  const a = left.lastMessageMs ?? -Infinity;
-  const b = right.lastMessageMs ?? -Infinity;
-  if (a !== b) return b - a;
-  return left.key < right.key ? -1 : Number(left.key > right.key);
-}
-
 /**
- * Every watched conversation and task as one row each, newest message first.
+ * Every watched conversation and task as one row each: chats, then tasks.
  * `items`, `runs`, `projects` and `workspaces` are the inbox's cached feed;
  * `tasks` are the caller's watched task rows, finished ones included.
  */
 export function inboxConversations({ projects = [], workspaces = [], items = [], runs = [], tasks = [] } = {}) {
-  return [...chatRows({ projects, workspaces, items, runs }), ...tasks.map(taskRow)].sort(byLastMessage);
+  return [...chatRows({ projects, workspaces, items, runs }), ...tasks.map(taskRow)];
 }
 
 const sameDevice = (row, route) => row.deviceId === route.deviceId;

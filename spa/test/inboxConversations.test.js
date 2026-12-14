@@ -61,13 +61,13 @@ describe("inboxConversations chat rows", () => {
     expect(rows.get(chatKey("finished"))).toMatchObject({ unreadCount: 1, working: false, done: true, doneAtMs: ms(T3) });
   });
 
-  it("orders only by last message time, never by status or session activity", () => {
+  it("reads message times from last_message_at only, without sorting", () => {
     const rows = inboxConversations(snapshot({
       workspaceAgents: [agent("older", { last_message_at: T1, working: true, unread_count: 5 }),
         agent("silent", { last_activity: T3 }), agent("newer", { last_message_at: T3 })],
       projectAgents: [agent("middle", { last_message_at: T2 })],
     }));
-    expect(rows.map((row) => row.key)).toEqual([chatKey("newer"), chatKey("middle"), chatKey("older"), chatKey("silent")]);
+    expect(rows.map((row) => row.key)).toEqual([chatKey("older"), chatKey("silent"), chatKey("newer"), chatKey("middle")]);
     expect(byKey(rows).get(chatKey("silent")).lastMessageMs).toBeNull();
   });
 
@@ -108,12 +108,12 @@ describe("inboxConversations task rows", () => {
     done: false, doneAtMs: null, lastMessageMs: ms(T3),
     route: { name: "trackerTask", deviceId: "device", projectId: "project-1", taskId: "task-1" }, ...overrides });
 
-  it("keeps supplied task keys and fields, marking their kind, and sorts them with chats", () => {
+  it("keeps supplied task keys and fields, marking their kind, after the chats", () => {
     const rows = inboxConversations({ ...snapshot(), tasks: [taskRow(), taskRow({ key: "tracker_task:task-2",
       taskId: "task-2", done: true, doneAtMs: ms(T3), lastMessageMs: null })] });
-    expect(rows.map((row) => row.key)).toEqual(["tracker_task:task-1", chatKey("worker"), chatKey("coordinator"),
+    expect(rows.map((row) => row.key)).toEqual([chatKey("worker"), chatKey("coordinator"), "tracker_task:task-1",
       "tracker_task:task-2"]);
-    expect(rows[0]).toMatchObject({ kind: "task", taskId: "task-1", unreadCount: 2, name: "#7 Fix it" });
+    expect(rows[2]).toMatchObject({ kind: "task", taskId: "task-1", unreadCount: 2, name: "#7 Fix it" });
     expect(rows[3]).toMatchObject({ kind: "task", done: true, doneAtMs: ms(T3) });
   });
 });

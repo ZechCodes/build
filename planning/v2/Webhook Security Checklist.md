@@ -70,9 +70,9 @@ queue"). Provisioning it is a rollout step, outside #1521.
    `bridge/src/webhook_settings.rs`). Settings render labels as escaped
    text; no handler text is shown. Reported on #1511.
 2. **Missing fingerprint key on the socket.** Intake and device HTTP routes
-   answer 503. The delivery socket raises after accept instead
-   (`webhook_socket_controller.py`), and the sweep fails each round, so
-   nothing expires until the key is back. Reported on #1511.
+   answer 503. The delivery socket raises after accept
+   (`webhook_socket_controller.py`). The scheduled sweep keeps running with
+   the database alone. Reported on #1511.
 3. **Unmanaged runs.** Outside the installed unit, a script's background
    child outlives a killed bridge (`webhook_unit_kill.rs` shows it). The
    generated unit relies on systemd's default `KillMode=control-group`

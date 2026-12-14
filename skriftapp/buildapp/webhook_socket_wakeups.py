@@ -19,7 +19,13 @@ from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
 
 __all__ = [
     "CHANNEL",
@@ -108,8 +114,8 @@ async def _listening(engine: AsyncEngine, wakes: WakeRegistry):
             lost.set()
 
         driver.add_termination_listener(connection_lost)
-        await driver.add_listener(CHANNEL, delivered)
         try:
+            await driver.add_listener(CHANNEL, delivered)
             yield lost
         finally:
             if not driver.is_closed():
@@ -121,18 +127,23 @@ async def listen_for_deliveries(
     engine: AsyncEngine, wakes: WakeRegistry = registry
 ) -> None:
     """Run for the life of the app on PostgreSQL; a no-op on other databases, whose
-    single process is covered by the in-process wake."""
+    single process is covered by the in-process wake. LISTEN has its own
+    connection so it never occupies a slot in the app's request pool."""
     if engine.dialect.name != "postgresql":
         return
-    while True:
-        try:
-            async with _listening(engine, wakes) as lost:
-                wakes.wake_all()
-                await lost.wait()
-        except (
-            Exception
-        ) as error:  # driver errors too: the listener must outlive any outage
-            logger.warning(
-                "webhook wake listener unavailable: %s", type(error).__name__
-            )
-        await asyncio.sleep(RELISTEN_AFTER)
+    listener_engine = create_async_engine(engine.url, poolclass=NullPool)
+    try:
+        while True:
+            try:
+                async with _listening(listener_engine, wakes) as lost:
+                    wakes.wake_all()
+                    await lost.wait()
+            except (
+                Exception
+            ) as error:  # driver errors too: the listener must outlive any outage
+                logger.warning(
+                    "webhook wake listener unavailable: %s", type(error).__name__
+                )
+            await asyncio.sleep(RELISTEN_AFTER)
+    finally:
+        await listener_engine.dispose()

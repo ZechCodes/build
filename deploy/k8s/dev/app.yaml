@@ -6,26 +6,10 @@ metadata:
   name: build-app
 spec:
   replicas: 1
-  # Rolling, so a deploy never leaves the route without a ready pod (Recreate
-  # did, for 25-40 s: Traefik answered 404 and dropped in-flight requests, #168).
-  # The new pod starts beside the old one and takes traffic once /readyz
-  # passes; only then is the old one taken out of the route and drained.
-  # Both take new requests for seconds, and the old one answers stragglers for
-  # the 15 s preStop. Nothing in the app must be single any more: migrations
-  # run in the build-app-migrate Job before the rollout (migrate.yaml), and the
-  # deploy announcement waits until the old pod is out of the route
-  # (skriftapp/entrypoint.sh). The per-process state that remains (Skrift's
-  # rate-limit and failed-login counters, the device-signed replay guards, the
-  # permission and site-settings caches, in-memory notifications) was already
-  # reset by every Recreate; the overlap only lets both copies answer for those
-  # seconds. A migration must keep working for the previous image, which serves
-  # on the new schema until the rollout ends (deploy/OPS.md, "Deploying the
-  # app").
+  # Each pod can use four request connections and one webhook listener. Replace
+  # serially so the ten-connection dev role still has room for the tunnel worker.
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: build-app

@@ -157,10 +157,11 @@ def _serves_socket(app) -> bool:
 async def start_background(app) -> None:
     if not _serves_socket(app):
         return
-    engine = app_session_maker(app).kw["bind"]
+    sessions = app_session_maker(app)
+    engine = sessions.kw["bind"]
     app.state.webhook_socket_tasks = [
         asyncio.create_task(
-            run_sweeps(lambda: sweep_once(webhook_queue_for_app(app), engine)),
+            run_sweeps(lambda: sweep_once(sessions, utc_now())),
             name="webhook-sweep",
         ),
         asyncio.create_task(listen_for_deliveries(engine), name="webhook-wakes"),

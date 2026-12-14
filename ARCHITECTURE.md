@@ -1676,6 +1676,26 @@ probation and the startup sweep.
 fake hosted socket through a real pinned script to a real agent, for
 delivery and for each failure code.
 
+**Crashes.** A bridge that dies mid-script reruns the script after restart
+(at most three attempts per call), and an attempt fence discards any late
+settlement from the dead attempt, so one call still posts at most one
+message. Scripts should therefore be safe to run twice. The script dies
+with the bridge (parent-death `SIGKILL`), but its own background children
+do not inherit that. They are ended only by the installed unit: the
+generated unit sets no `KillMode=`, so systemd's default `control-group`
+kills every process left in the unit's cgroup before the restart
+(`bridge/tests/webhook_unit_kill.rs`, run with `--ignored`). A bridge run
+by hand or under another supervisor has no such guarantee: a script's
+background child can outlive it. That is the unmanaged-run residual.
+
+**Platforms.** Scripts run only where confinement is built in: Linux on
+x86_64, which CI tests, and Linux on aarch64, whose seccomp filter is
+compiled in but has never run in a test. On every other platform,
+including macOS, hook registration is refused before any endpoint or
+secret exists. Existing
+hooks stay listable and deletable, and a delivered call settles
+`script_failed`/`script_setup_failed` with no process started.
+
 #### The hosted queue
 
 The hosted side (`skriftapp/buildapp/webhook_queue.py`, contracts in

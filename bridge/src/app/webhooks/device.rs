@@ -110,7 +110,7 @@ impl DeviceWebhooks {
         app: Arc<Mutex<AppState>>,
         tuning: ServiceTuning,
     ) -> Option<(impl Future<Output = ()> + Send + 'static, ServiceStop)> {
-        let scripts = ScriptStore::open(&self.scripts_root).ok()?;
+        let scripts = (tuning.scripts)(&self.scripts_root).ok()?;
         let gate = RevocationGate::new();
         let runner = WebhookRunner::new(RunnerParts {
             store: self.store.clone(),
@@ -140,6 +140,8 @@ pub(in crate::app) struct ServiceTuning {
     pub limits: HandlerLimits,
     pub clock: RunnerClock,
     pub socket: Box<dyn FnOnce(WebhookSocket) -> WebhookSocket + Send>,
+    /// Opens the script root the runner runs from.
+    pub scripts: fn(&Path) -> std::io::Result<ScriptStore>,
 }
 
 impl Default for ServiceTuning {
@@ -149,6 +151,7 @@ impl Default for ServiceTuning {
             limits: HandlerLimits::default(),
             clock: Arc::new(key_clock_ms),
             socket: Box::new(|socket| socket),
+            scripts: ScriptStore::open,
         }
     }
 }

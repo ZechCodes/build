@@ -1,6 +1,11 @@
 //! Bounded, restartable conversation pruning. Call outside application guards.
-use super::schema::{RETENTION_MESSAGE_TIME_SQL, RETENTION_PENDING_ITEM_SQL};
+use super::conversations::{newer_sent_message, pruned_sent_message_facts};
+use super::schema::{
+    RETENTION_BATCH_SENT_MESSAGE_SQL, RETENTION_MESSAGE_TIME_SQL, RETENTION_PENDING_ITEM_SQL,
+    THREAD_PRUNED_SENT_MESSAGE_SQL,
+};
 use super::{ReadTransaction, Store, StoreError};
+use crate::thread::SentMessageFacts;
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
@@ -89,6 +94,12 @@ pub(super) fn ensure_upload_retention_columns(conn: &Connection) -> Result<(), S
     drop(columns);
     if !names.iter().any(|name| name == "pruned_message_times") {
         conn.execute("ALTER TABLE conversation_retention ADD COLUMN pruned_message_times TEXT NOT NULL DEFAULT '[]'", [])?;
+    }
+    if !names.iter().any(|name| name == "latest_sent_message") {
+        conn.execute(
+            "ALTER TABLE conversation_retention ADD COLUMN latest_sent_message TEXT",
+            [],
+        )?;
     }
     Ok(())
 }
@@ -438,18 +449,47 @@ impl Store {
             let device_items=tx.prepare("SELECT sequence FROM thread_items WHERE agent_id=?1 AND sequence<?2 ORDER BY sequence LIMIT ?3")?
                 .query_map(rusqlite::params![id,floor as i64,batch_limit as i64],|row|row.get::<_,i64>(0))?.collect::<Result<Vec<_>,_>>()?;
             for sequence in device_items {super::sync::before_device_item(tx,id,sequence)?;}
+            let latest_sent_message = latest_sent_message_after_batch(tx,id,floor,batch_limit)?;
             let items_deleted = tx.execute(
                 "DELETE FROM thread_items WHERE agent_id = ?1 AND sequence IN (SELECT sequence FROM thread_items WHERE agent_id = ?1 AND sequence < ?2 ORDER BY sequence LIMIT ?3)",
                 rusqlite::params![id, floor as i64, batch_limit as i64])?;
             if items_deleted > 0 {
                 let actual_floor: u64 = tx.query_row("SELECT COALESCE(MIN(sequence), ?2) FROM thread_items WHERE agent_id = ?1", rusqlite::params![id, floor as i64], |row| row.get::<_, i64>(0))? as u64;
-                tx.execute("INSERT INTO conversation_retention(agent_id,thread_id,history_start_sequence,high_watermark,pruned_message_times) VALUES (?1,?2,?3,?4,?5)
-                    ON CONFLICT(agent_id) DO UPDATE SET thread_id = excluded.thread_id, history_start_sequence = MAX(history_start_sequence, excluded.history_start_sequence), high_watermark = MAX(high_watermark, excluded.high_watermark), pruned_message_times = excluded.pruned_message_times",
-                    rusqlite::params![id, plan.thread_id, actual_floor as i64, plan.high_watermark as i64, message_times])?;
+                tx.execute("INSERT INTO conversation_retention(agent_id,thread_id,history_start_sequence,high_watermark,pruned_message_times,latest_sent_message) VALUES (?1,?2,?3,?4,?5,?6)
+                    ON CONFLICT(agent_id) DO UPDATE SET thread_id = excluded.thread_id, history_start_sequence = MAX(history_start_sequence, excluded.history_start_sequence), high_watermark = MAX(high_watermark, excluded.high_watermark), pruned_message_times = excluded.pruned_message_times, latest_sent_message = excluded.latest_sent_message",
+                    rusqlite::params![id, plan.thread_id, actual_floor as i64, plan.high_watermark as i64, message_times, latest_sent_message])?;
             }
             Ok(RetentionBatch {conversation_id: id.into(), items_deleted, operations_deleted, boundary: read_boundary(tx, id)?, has_more: has_old_items(tx,id,floor)?})
         })
     }
+}
+
+/// The newest sent message retention will have deleted once this batch
+/// commits, as the JSON it records: the batch's own newest sent message or
+/// the one an earlier batch recorded, whichever is newer. Only its sequence,
+/// time and completion, so the inbox keeps dating a chat whose words are gone.
+fn latest_sent_message_after_batch(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    floor: u64,
+    batch_limit: usize,
+) -> Result<Option<String>, StoreError> {
+    let batch = tx
+        .query_row(
+            RETENTION_BATCH_SENT_MESSAGE_SQL,
+            rusqlite::params![id, floor as i64, batch_limit as i64],
+            |row| {
+                Ok(SentMessageFacts {
+                    sequence: row.get::<_, i64>(0)? as u64,
+                    created_at: row.get(1)?,
+                    completed: row.get(2)?,
+                })
+            },
+        )
+        .optional()?;
+    let earlier = pruned_sent_message_facts(&mut tx.prepare(THREAD_PRUNED_SENT_MESSAGE_SQL)?, id)?;
+    Ok(newer_sent_message(batch, earlier)
+        .map(|facts| serde_json::to_string(&facts).expect("sent message facts serialize")))
 }
 
 #[cfg(test)]

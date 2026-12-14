@@ -639,6 +639,7 @@ impl Thread {
         let ThreadItem::Message(message) = self.items.remove(index) else {
             return None;
         };
+        self.forget_sent_message(message.sequence);
         doc_comment_of(&message)
     }
     pub fn post_agent(

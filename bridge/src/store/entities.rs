@@ -4,7 +4,7 @@ use super::{
     RESIDENT_CONVERSATION_TAIL, THREAD_ACTIVITY_COUNT_SQL, THREAD_FIRST_ATTENTION_AFTER_SQL,
     THREAD_ITEM_COUNT_SQL, THREAD_LAST_ATTENTION_SQL, THREAD_LAST_MESSAGE_SQL,
     THREAD_LAST_OWN_MESSAGE_SQL, THREAD_LAST_SENT_MESSAGE_SQL, THREAD_LAST_SEQUENCE_SQL,
-    THREAD_PAGE_SQL, THREAD_TOOL_CALL_COUNT_SQL,
+    THREAD_PAGE_SQL, THREAD_PRUNED_SENT_MESSAGE_SQL, THREAD_TOOL_CALL_COUNT_SQL,
 };
 use crate::agent::Agent;
 use crate::agent::AgentRoster;
@@ -664,6 +664,7 @@ impl Store {
         let mut last_message = conn.prepare(THREAD_LAST_MESSAGE_SQL)?;
         let mut last_own_message = conn.prepare(THREAD_LAST_OWN_MESSAGE_SQL)?;
         let mut last_sent_message = conn.prepare(THREAD_LAST_SENT_MESSAGE_SQL)?;
+        let mut pruned_sent_message = conn.prepare(THREAD_PRUNED_SENT_MESSAGE_SQL)?;
         let mut first_attention_after = conn.prepare(THREAD_FIRST_ATTENTION_AFTER_SQL)?;
         let mut last_attention = conn.prepare(THREAD_LAST_ATTENTION_SQL)?;
         for agent in &mut agents {
@@ -694,6 +695,7 @@ impl Store {
                 .thread
                 .adopt_latest_sent_message(stored_latest_sent_message(
                     &mut last_sent_message,
+                    &mut pruned_sent_message,
                     &id,
                 )?);
         }

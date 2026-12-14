@@ -427,17 +427,32 @@ thread_local! {
 
 /// The newest sent message, decoded through the same rule the thread applies
 /// to its resident items so the two cannot disagree.
+///
+/// Retention may have deleted it; its recorded facts then stand in, unless
+/// a newer sent message is still stored.
 pub(super) fn stored_latest_sent_message(
     last_sent_message: &mut rusqlite::Statement<'_>,
+    pruned_sent_message: &mut rusqlite::Statement<'_>,
     agent_id: &str,
 ) -> Result<Option<crate::thread::SentMessageFacts>, StoreError> {
     let row: Option<(i64, String)> = last_sent_message
         .query_row([agent_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
-    let Some((sequence, raw)) = row else {
-        return Ok(None);
-    };
-    let item: ThreadItem = serde_json::from_str(&raw).map_err(|source| StoreError::Corrupt {
+    let stored = row
+        .map(|(sequence, raw)| sent_message_facts(agent_id, sequence, &raw))
+        .transpose()?
+        .flatten();
+    let pruned = pruned_sent_message_facts(pruned_sent_message, agent_id)?;
+    Ok(newer_sent_message(stored, pruned))
+}
+
+/// What one stored thread item says as a sent message, if it is one.
+pub(super) fn sent_message_facts(
+    agent_id: &str,
+    sequence: i64,
+    raw: &str,
+) -> Result<Option<crate::thread::SentMessageFacts>, StoreError> {
+    let item: ThreadItem = serde_json::from_str(raw).map_err(|source| StoreError::Corrupt {
         path: PathBuf::from(format!("thread_items/{agent_id}/{sequence}")),
         source,
     })?;
@@ -445,6 +460,36 @@ pub(super) fn stored_latest_sent_message(
         ThreadItem::Message(message) => crate::thread::SentMessageFacts::of(&message),
         _ => None,
     })
+}
+
+/// The facts retention recorded for the newest sent message it deleted.
+pub(super) fn pruned_sent_message_facts(
+    pruned_sent_message: &mut rusqlite::Statement<'_>,
+    agent_id: &str,
+) -> Result<Option<crate::thread::SentMessageFacts>, StoreError> {
+    let raw: Option<String> = pruned_sent_message
+        .query_row([agent_id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    raw.map(|raw| {
+        serde_json::from_str(&raw).map_err(|source| StoreError::Corrupt {
+            path: PathBuf::from(format!(
+                "conversation_retention/{agent_id}/latest_sent_message"
+            )),
+            source,
+        })
+    })
+    .transpose()
+}
+
+pub(super) fn newer_sent_message(
+    a: Option<crate::thread::SentMessageFacts>,
+    b: Option<crate::thread::SentMessageFacts>,
+) -> Option<crate::thread::SentMessageFacts> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(if b.sequence > a.sequence { b } else { a }),
+        (a, b) => a.or(b),
+    }
 }
 
 pub(super) fn stored_conversation_summary(

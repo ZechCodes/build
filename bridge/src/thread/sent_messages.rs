@@ -4,12 +4,14 @@
 //! own notices (`from_build`), the same set the session times count. A
 //! conversation is resident only as its tail, so the newest sent message may
 //! sit below it; the store reads it at load and retention folds it in before
-//! trimming, the way the other durable summaries survive.
+//! trimming, the way the other durable summaries survive. When retention
+//! deletes the message from the store, it records these facts in its place.
 
 use super::{MessageOutcome, MessageRole, Thread, ThreadItem, ThreadMessage};
 
-/// What the inbox reads off the newest sent message.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the inbox reads off the newest sent message. Retention keeps exactly
+/// this, never the body, when it prunes the message itself.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SentMessageFacts {
     pub sequence: u64,
     /// When it was sent, as stored.
@@ -67,6 +69,18 @@ impl Thread {
     /// Keep the newest sent message before a trim can drop it.
     pub(super) fn remember_latest_sent_message(&mut self) {
         self.latest_sent_message_summary = self.latest_sent_message();
+    }
+
+    /// A removed message no longer dates the chat. What preceded it is either
+    /// resident or reloaded from the store at the next load.
+    pub(super) fn forget_sent_message(&mut self, sequence: u64) {
+        if self
+            .latest_sent_message_summary
+            .as_ref()
+            .is_some_and(|stored| stored.sequence == sequence)
+        {
+            self.latest_sent_message_summary = None;
+        }
     }
 }
 
@@ -142,5 +156,19 @@ mod tests {
             thread.clone_without_items().completed_at().as_deref(),
             Some(AT)
         );
+    }
+
+    #[test]
+    fn removing_the_newest_sent_comment_forgets_its_date() {
+        let mut thread = Thread::for_agent("agent-a");
+        thread.post_user("look at this", None, AT);
+        let id = thread.post_doc_comment("task-1", "stage", "plan.md", None, "nit", LATER);
+        thread.post_user_from_build("Build restarted", "2026-12-14T12:00:00Z");
+        let first = thread.items.first().map(ThreadItem::sequence).unwrap();
+        let last = thread.last_sequence();
+        thread.apply_retention_boundary(first, last, 0);
+        assert_eq!(thread.last_message_at().as_deref(), Some(LATER));
+        thread.remove_doc_comment(&id).expect("an open comment");
+        assert_eq!(thread.last_message_at().as_deref(), Some(AT));
     }
 }

@@ -156,7 +156,10 @@ fn a_re_paired_device_gets_its_own_keyring_and_keeps_the_old_one() {
     new.confirm_publication(new_key.key_version, 2_000).unwrap();
 
     assert_ne!(new_key.public_key_b64url, old_key.public_key_b64url);
-    assert_eq!(new.begin_publication(1, 3_000).unwrap(), Publication::Current(1));
+    assert_eq!(
+        new.begin_publication(1, 3_000).unwrap(),
+        Publication::Current(1)
+    );
     let kept = RecipientKeyStore::in_dir(dir.path(), FIRST_PAIRING).unwrap();
     assert_eq!(
         kept.begin_publication(1, 3_000).unwrap(),
@@ -169,6 +172,9 @@ fn a_re_paired_device_gets_its_own_keyring_and_keeps_the_old_one() {
 fn a_keyring_is_only_named_after_a_plain_device_id() {
     let dir = tempfile::tempdir().unwrap();
     for bad in ["../escape", "", "5F0C7A52-3B1E-4C2D-9A8B-0D1E2F3A4B5C"] {
-        assert!(RecipientKeyStore::in_dir(dir.path(), bad).is_none(), "{bad:?}");
+        assert!(
+            RecipientKeyStore::in_dir(dir.path(), bad).is_none(),
+            "{bad:?}"
+        );
     }
 }

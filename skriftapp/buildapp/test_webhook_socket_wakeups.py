@@ -15,6 +15,7 @@ from buildapp.db_test_support import (
     engine_for,
     in_memory_session_maker,
     postgres_proof_engine,
+    postgres_request_pool,
     session_maker_for,
 )
 from buildapp.webhook_socket_wakeups import (
@@ -23,7 +24,6 @@ from buildapp.webhook_socket_wakeups import (
     notify_delivery_committed,
 )
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
 
 pytestmark = pytest.mark.asyncio
 
@@ -122,9 +122,7 @@ async def test_a_call_committed_on_one_replica_wakes_another():
 
 async def test_the_listener_leaves_the_request_pool_available():
     async with postgres() as database:
-        requests = create_async_engine(
-            database.url, pool_size=1, max_overflow=0, pool_timeout=0.2
-        )
+        requests = postgres_request_pool(database.url, pool_size=1, pool_timeout=0.2)
         wakes = WakeRegistry()
         try:
             with wakes.subscribe(uuid4()) as ready:

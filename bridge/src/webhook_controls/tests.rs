@@ -127,6 +127,65 @@ async fn an_unsupported_platform_is_refused_before_any_key_or_secret_exists() {
     assert!(!fx.dir.path().join("keys.json").exists());
 }
 
+/// Every hook row in the store, whatever its state.
+fn hook_rows(fx: &Fixture) -> i64 {
+    fx.controls
+        .store
+        .writer_for_test()
+        .query_row("SELECT COUNT(*) FROM webhook_hooks", [], |row| row.get(0))
+        .unwrap()
+}
+
+/// A hook registered before this device could no longer confine scripts
+/// (an older build, another platform) stays listable and deletable; a new
+/// registration leaves no local row and no hosted hook or secret.
+#[tokio::test]
+async fn an_unsupported_platform_keeps_existing_hooks_manageable_and_registers_nothing() {
+    let fx = Fixture::unsupported();
+    let store = &fx.controls.store;
+    store
+        .webhook_hook_reserve(&crate::store::webhook_hooks::NewWebhookHook {
+            registration_key: "reg-1".into(),
+            device_id: DEVICE.into(),
+            device_epoch: 4,
+            project_id: "proj-1".into(),
+            target: WebhookTarget {
+                entity_id: "run-agent-1".into(),
+                agent_id: "agent-1".into(),
+            },
+            handler_revision: format!("sha256:{}", "ab".repeat(32)),
+            label: "CI".into(),
+            reserved_at_ms: 500,
+        })
+        .unwrap();
+    store.webhook_hook_activate("reg-1", "hk_1", 600).unwrap();
+    fx.hosted()
+        .with(|s| s.listed_hooks = vec![listed("hk_1", "active")]);
+
+    let script = fx.script("ci.sh", "cat");
+    let error = fx
+        .controls
+        .register(fx.request("agent-2", "Deploy", &script), 1_000)
+        .await
+        .unwrap_err();
+    assert_eq!(error, ControlError::Unsupported);
+    assert_eq!(hook_rows(&fx), 1, "the refused registration left a row");
+    fx.hosted().with(|s| {
+        assert_eq!(s.register_calls, 0);
+        assert!(s.hooks.is_empty(), "a hosted hook (and its secret) exists");
+        assert!(s.published.is_empty());
+    });
+
+    let names = std::collections::HashMap::new();
+    let page = fx.controls.list(None, None, 20, &names).await.unwrap();
+    let listed: Vec<&str> = page.hooks.iter().map(|h| h.hook_id.as_str()).collect();
+    assert_eq!(listed, ["hk_1"]);
+
+    fx.controls.delete("hk_1", 0, "op-1").await.unwrap();
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
+    fx.hosted().with(|s| assert_eq!(s.deleted, ["hk_1"]));
+}
+
 #[tokio::test]
 async fn a_registration_publishes_the_key_and_discards_the_creation_secret() {
     let fx = Fixture::new();

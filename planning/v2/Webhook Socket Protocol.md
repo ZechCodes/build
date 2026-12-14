@@ -157,3 +157,17 @@ before the runner's first claim and before it starts the socket. The runner
 also calls `Store::webhook_recover_expired` periodically, so a call whose lease
 ran out returns to `pending`. Restarting or redialing the socket leaves every
 running lease with the runner that holds it.
+
+## Failover and crash recovery (#1521)
+
+Replicas share only the database, so any replica can serve a reconnecting
+bridge: it resends every `pending` call, and a receipt that already landed
+through another replica answers `already_applied`. A receipt the hosted
+store could not commit is never acknowledged, so the bridge resends it and
+the call stays `pending`. A receipt 1 ms inside the seven days keeps the
+call for good; one after the sweep expired it is `refused`. On the bridge,
+a crash mid-script reruns the script (an attempt fence discards the dead
+attempt's late settlement), so each call still posts at most one message.
+The installed unit's control-group kill ends the script's background
+children; a bridge run outside the unit does not. Evidence and open risks:
+[Webhook Security Checklist](<Webhook Security Checklist.md>).

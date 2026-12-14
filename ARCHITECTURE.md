@@ -1676,6 +1676,85 @@ probation and the startup sweep.
 fake hosted socket through a real pinned script to a real agent, for
 delivery and for each failure code.
 
+**Crashes.** A bridge that dies mid-script reruns the script after restart
+(at most three attempts per call), and an attempt fence discards any late
+settlement from the dead attempt, so one call still posts at most one
+message. Scripts should therefore be safe to run twice. The script dies
+with the bridge (parent-death `SIGKILL`), but its own background children
+do not inherit that. They are ended only by the installed unit: the
+generated unit sets no `KillMode=`, so systemd's default `control-group`
+kills every process left in the unit's cgroup before the restart
+(`bridge/tests/webhook_unit_kill.rs`, run with `--ignored`). A bridge run
+by hand or under another supervisor has no such guarantee: a script's
+background child can outlive it. That is the unmanaged-run residual.
+
+**Platforms.** Scripts run only where confinement is built in: Linux on
+x86_64, which CI tests, and Linux on aarch64, whose seccomp filter is
+compiled in but has never run in a test. On every other platform,
+including macOS, hook registration is refused before any endpoint or
+secret exists. Existing
+hooks stay listable and deletable, and a delivered call settles
+`script_failed`/`script_setup_failed` with no process started.
+
+#### The hosted queue
+
+The hosted side (`skriftapp/buildapp/webhook_queue.py`, contracts in
+`skriftapp/WEBHOOK_DEVICE_CONTRACT.md` and
+[`planning/v2/Webhook Socket Protocol.md`](<planning/v2/Webhook Socket Protocol.md>))
+seals each call to the device's recipient key before it commits, so the
+database only ever holds ciphertext. A call's lifecycle:
+
+- **Accepted (202).** The queue committed the sealed envelope as `pending`.
+  A sender retry with the same sender key within 30 days answers
+  `duplicate: true` with the first call's id (the same key with another body
+  is a conflict); a call without a sender key is never deduplicated.
+- **Stored.** The bridge's `stored` frame moves the call to `stored` and the
+  envelope is purged in the same transaction. The answer (`applied`,
+  `already_applied`, `refused`) is sent only after that commit; a storage
+  error sends nothing, so the bridge resends. Several sockets or replicas
+  for one device store a call once.
+- **Settled.** The device's outcome (`delivered`, `script_failed`,
+  `refused`) is kept by status and code only.
+- **Closed by the server.** The sweep, which runs on every replica every
+  60 s with or without a device connected (one at a time on PostgreSQL),
+  expires `pending` calls seven days after receipt, cancels open calls
+  whose pairing was replaced, and purges finished rows after 30 days. A
+  `stored` call is never expired: the seven days cover only the wait for
+  the device's receipt. Delete cancels every open call (pending and stored).
+
+Recovery: replicas share nothing but the database. A bridge that fails over
+reconnects to any replica, which resends every `pending` call oldest first;
+wakeups are hints, and a 15 s recovery pass makes a missed one cost latency
+only. Hosted and bridge crashes at each step land in
+[`planning/v2/Webhook Security Checklist.md`](<planning/v2/Webhook Security Checklist.md>),
+which lists the tests that cover them.
+
+**Fingerprint key (rollout prerequisite).** `WEBHOOK_FINGERPRINT_KEY_FILE`
+names a file holding a base64-encoded 32-byte key
+(`webhook_queue_provider.py`). It keys the sender-key and content MACs that
+recognise retries, so every replica and every restart must read the same
+key for the whole 30-day retention; it is independent of hook credentials,
+which rotate without touching it. Deploy it as a dedicated, file-mounted
+secret, never generated at startup: a missing or invalid file answers
+intake with 503 `intake_unavailable` and the device's HTTP routes with 503
+`webhooks_unavailable` while the rest of the app works (the delivery
+socket does not yet answer this case cleanly: an open risk on #1511).
+Without a key the sweep also fails each round (logged as `ValueError`), so
+nothing expires until the key is back. The queue is built only from a key
+that loaded, so restoring the file resumes intake and the sweep on the next
+request or round, without a restart. Back it up with
+the other deployment secrets. If it is lost, install a new key: nothing is
+decrypted with it, but retries of calls received under the old key within
+30 days are stored a second time, and the key holder could confirm a guessed
+body against the `content_mac` of a stored row, so a leaked key is replaced
+the same way.
+
+**What hosted storage, logs and history see.** Envelopes (until the device
+stores them), the hook's label, project and target agent ids, body size,
+times, status and code, plus the two MACs. Never a body, header, script
+path, script output or agent message. Logs carry fixed messages, refusal
+codes and error types only.
+
 ### Sealed push content
 
 A browser push (#191) says what happened (#200): a task's `#N title` and the

@@ -60,6 +60,11 @@ struct Device {
     app: Arc<Mutex<AppState>>,
     store: Store,
     webhooks: Option<crate::app::webhooks::DeviceWebhooks>,
+    /// A second runner over the same store and script root, for the
+    /// process that starts after this one dies (`Setup::TwoProcesses`).
+    restarted: Option<crate::app::webhooks::DeviceWebhooks>,
+    /// Opens the script root the runner runs from.
+    scripts: fn(&std::path::Path) -> std::io::Result<ScriptStore>,
     project: String,
     run: String,
     agent: String,
@@ -74,6 +79,8 @@ enum Setup {
     Healthy,
     /// The hook's local row targets a run this device no longer has.
     RunGone,
+    /// Healthy, with a second process's runner ready to start.
+    TwoProcesses,
 }
 
 fn device(script: &str, setup: Setup) -> Device {
@@ -83,12 +90,17 @@ fn device(script: &str, setup: Setup) -> Device {
     let agent = state.resolve_agent(&run, None).unwrap().id;
     let project = state.projects.project_id_of(&run).unwrap().to_owned();
     let store = state.require_store().unwrap().clone();
-    let (state, webhooks) = state.with_device_webhooks(Some(&paired()), ORIGIN, dir.path());
+    let identity = paired();
+    let (state, webhooks) = state.with_device_webhooks(Some(&identity), ORIGIN, dir.path());
     let webhooks = webhooks.expect("a paired device has a runner");
+    let (state, restarted) = match setup {
+        Setup::TwoProcesses => state.with_device_webhooks(Some(&identity), ORIGIN, dir.path()),
+        Setup::Healthy | Setup::RunGone => (state, None),
+    };
     let (key_version, public) = publish_key(webhooks.keys());
     let revision = pin(dir.path(), script);
     let hooked_run = match setup {
-        Setup::Healthy => run.clone(),
+        Setup::Healthy | Setup::TwoProcesses => run.clone(),
         Setup::RunGone => "run-gone".to_owned(),
     };
     store
@@ -112,6 +124,8 @@ fn device(script: &str, setup: Setup) -> Device {
         app: state.shared(),
         store,
         webhooks: Some(webhooks),
+        restarted,
+        scripts: ScriptStore::open,
         project,
         run,
         agent,
@@ -161,6 +175,17 @@ impl Device {
 
     /// The envelope the hosted ingress seals to `public` for this call.
     fn seal_to(&self, public: &[u8], received_at_ms: u64) -> Vec<u8> {
+        self.seal_request(public, received_at_ms, SIGNATURE, BODY)
+    }
+
+    /// [`Self::seal_to`], carrying `signature` and `body`.
+    fn seal_request(
+        &self,
+        public: &[u8],
+        received_at_ms: u64,
+        signature: &str,
+        body: &[u8],
+    ) -> Vec<u8> {
         let header = EnvelopeHeader {
             device_id: DEVICE.into(),
             hook_id: "hk_1".into(),
@@ -170,7 +195,7 @@ impl Device {
             key_version: self.key_version,
             received_at_ms,
         };
-        let plaintext = test_seal::plaintext(&[("x-hub-signature-256", SIGNATURE)], BODY);
+        let plaintext = test_seal::plaintext(&[("x-hub-signature-256", signature)], body);
         test_seal::seal(public, &header, &plaintext)
     }
 
@@ -339,14 +364,31 @@ fn timing() -> ServiceTiming {
 
 impl Device {
     fn start(&mut self, hosted: &Hosted, limits: HandlerLimits, clock: Arc<AtomicU64>) -> Service {
+        let webhooks = self.webhooks.take().expect("one service per device");
+        self.serve(webhooks, hosted, limits, clock)
+    }
+
+    /// Start the second process's service, after the first one died.
+    fn start_again(&mut self, hosted: &Hosted) -> Service {
+        let webhooks = self.restarted.take().expect("a second process");
+        self.serve(webhooks, hosted, HandlerLimits::default(), real_clock())
+    }
+
+    fn serve(
+        &self,
+        webhooks: crate::app::webhooks::DeviceWebhooks,
+        hosted: &Hosted,
+        limits: HandlerLimits,
+        clock: Arc<AtomicU64>,
+    ) -> Service {
         let url = hosted.url.clone();
         let tuning = ServiceTuning {
             timing: timing(),
             limits,
             clock: Arc::new(move || clock.load(Ordering::SeqCst)),
             socket: Box::new(move |socket: WebhookSocket| socket.dialing(&url, FAST)),
+            scripts: self.scripts,
         };
-        let webhooks = self.webhooks.take().expect("one service per device");
         let (serve, stop) = webhooks
             .tuned_service(self.app.clone(), tuning)
             .expect("a service");
@@ -364,6 +406,14 @@ impl Service {
             .await
             .expect("the service stops")
             .unwrap();
+    }
+
+    /// End the service as a dying process would: no stop signal, the
+    /// connection dropped wherever it was. A script it started is not
+    /// killed here; see the crash case.
+    async fn crash(self) {
+        self.task.abort();
+        let _ = self.task.await;
     }
 }
 
@@ -406,6 +456,11 @@ struct Case {
     before: fn(&Device),
     /// Seal to a key the device never published.
     wrong_key: bool,
+    /// What the call carries.
+    signature: &'static str,
+    body: &'static [u8],
+    /// Opens the script root the runner runs from.
+    scripts: fn(&std::path::Path) -> std::io::Result<ScriptStore>,
 }
 
 impl Default for Case {
@@ -416,6 +471,9 @@ impl Default for Case {
             limits: HandlerLimits::default(),
             before: |_| {},
             wrong_key: false,
+            signature: SIGNATURE,
+            body: BODY,
+            scripts: ScriptStore::open,
         }
     }
 }
@@ -424,6 +482,7 @@ impl Case {
     /// Run the case and return the device and the outcome frame.
     async fn run(self) -> (Device, Value) {
         let mut device = device(self.script, self.setup);
+        device.scripts = self.scripts;
         (self.before)(&device);
         let hosted = Hosted::start().await;
         let service = device.start(&hosted, self.limits, real_clock());
@@ -435,7 +494,7 @@ impl Case {
         } else {
             device.public.clone()
         };
-        let sealed = device.seal_to(&public, received_at_ms);
+        let sealed = device.seal_request(&public, received_at_ms, self.signature, self.body);
         conn.send(device.call_frame(&sealed, received_at_ms)).await;
         assert_eq!(
             conn.expect().await,
@@ -634,4 +693,221 @@ async fn posts_that_keep_failing_are_refused_delivery_failed_without_a_rerun() {
     assert!(device.turns().is_empty());
     assert_eq!(device.attempts(), 1, "the script ran once");
     service.stop().await;
+}
+
+/// Each run appends a line to `runs`. The first records its process group
+/// in `first.pid` and blocks, as the run a dying bridge leaves behind; any
+/// later run answers like [`ECHO`].
+fn counting_script(dir: &std::path::Path) -> String {
+    let runs = dir.join("runs");
+    let pid = dir.join("first.pid");
+    format!(
+        r#"body=$(cat)
+echo run >> '{runs}'
+if [ "$(wc -l < '{runs}')" -eq 1 ]; then
+  echo $$ > '{pid}.tmp' && mv '{pid}.tmp' '{pid}'
+  exec sleep 600
+fi
+printf 'delivery=%s body=%s\n' "$BUILD_WEBHOOK_DELIVERY_ID" "$body""#,
+        runs = runs.display(),
+        pid = pid.display(),
+    )
+}
+
+/// The inbox row's state, read straight from the store.
+fn call_state(device: &Device) -> String {
+    device
+        .store
+        .writer_for_test()
+        .query_row(
+            "SELECT state FROM webhook_inbox WHERE delivery_id=?1",
+            [DELIVERY],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// A bridge that dies mid-script: the next process recovers the call, runs
+/// the script again (the documented re-run) and posts its answer once.
+///
+/// In-process the dead bridge's blocking thread outlives the "crash" and so
+/// does its script: a real bridge's script dies with it (parent-death
+/// `SIGKILL`). The test delivers that kill itself, after the second process
+/// delivered, so the first run then returns and tries to settle its old
+/// attempt; that settlement must be refused and change nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bridge_that_dies_mid_script_reruns_it_once_and_posts_one_message() {
+    let marks = tempfile::tempdir().unwrap();
+    let mut device = device(&counting_script(marks.path()), Setup::TwoProcesses);
+    let hosted = Hosted::start().await;
+    let first = device.start(&hosted, HandlerLimits::default(), real_clock());
+    let mut conn = hosted.accept().await;
+    conn.open(device.hook_frame()).await;
+    let received_at_ms = key_clock_ms();
+    let sealed = device.seal_to(&device.public, received_at_ms);
+    conn.send(device.call_frame(&sealed, received_at_ms)).await;
+    assert_eq!(
+        conn.expect().await,
+        json!({"type": "stored", "delivery_id": DELIVERY})
+    );
+    let pid_file = marks.path().join("first.pid");
+    eventually("the first run is under way", || pid_file.exists()).await;
+    let script: libc::pid_t = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    first.crash().await;
+    assert!(
+        conn.recv(QUIET).await.is_none(),
+        "the dead bridge's connection is gone"
+    );
+    let second = device.start_again(&hosted);
+    let mut conn = hosted.accept().await;
+    conn.open(device.hook_frame()).await;
+    let frame = outcome(&mut conn, &device).await;
+    assert_eq!(frame, redacted("delivered", None));
+
+    // SAFETY: signalling the script's own process group, still unreaped.
+    assert_eq!(unsafe { libc::kill(-script, libc::SIGKILL) }, 0);
+    // SAFETY: probing a pid; the first run reaps it before it settles.
+    eventually("the first run is reaped", || unsafe {
+        libc::kill(script, 0) != 0
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+
+    assert_eq!(call_state(&device), "delivered", "the late settlement lost");
+    assert_eq!(device.unreported(), 0, "no second outcome to report");
+    assert!(
+        conn.recv(Duration::from_secs(6)).await.is_none(),
+        "exactly one outcome frame"
+    );
+    let turns = device.turns();
+    assert_eq!(turns.len(), 1, "exactly one agent message: {turns:?}");
+    assert!(turns[0].contains("body={\"ok\":true}"), "{}", turns[0]);
+    let runs = std::fs::read_to_string(marks.path().join("runs")).unwrap();
+    assert_eq!(runs.lines().count(), 2, "the crash re-ran the script once");
+    assert_eq!(device.attempts(), 2);
+    second.stop().await;
+}
+
+/// Markers the payload log case sends and the scripts print. None may reach
+/// the bridge's log.
+const BODY_MARK: &str = "payloadmark-body-4e1d";
+const LOG_BODY: &[u8] = b"{\"note\":\"payloadmark-body-4e1d\"}";
+const LOG_SIGNATURE: &str = "sha256=feedface5c1e0042";
+const SIGNATURE_MARK: &str = "feedface5c1e0042";
+const STDOUT_MARK: &str = "payloadmark-stdout-9b37";
+const STDERR_MARK: &str = "payloadmark-stderr-62a8";
+/// Written through the bridge's own log line first, so the capture is
+/// known to hold what the bridge logs.
+const LOG_SENTINEL: &str = "webhook-log-capture-sentinel";
+const LOG_CHILD: &str = "app::tests::webhook_end_to_end::payload_log_child";
+const LOG_CHILD_ENV: &str = "BUILD_WEBHOOK_LOG_CAPTURE";
+
+/// Echoes the body and signature, then fails with its own markers on both
+/// streams.
+const FAILING_ECHO: &str = r#"body=$(cat)
+printf '%s %s payloadmark-stdout-9b37\n' "$body" "$BUILD_WEBHOOK_HEADER_X_HUB_SIGNATURE_256"
+printf '%s %s payloadmark-stderr-62a8\n' "$body" "$BUILD_WEBHOOK_HEADER_X_HUB_SIGNATURE_256" >&2
+exit 3"#;
+
+/// The bridge logs to the process's stderr (`logline::say`, `eprintln!`)
+/// with no in-process hook, so this runs a delivered call and a failing
+/// call in a child test process whose stdout and stderr are a file, and
+/// reads that file back.
+#[test]
+fn bridge_logs_carry_no_webhook_payload() {
+    let files = tempfile::tempdir().unwrap();
+    let log = files.path().join("log");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", LOG_CHILD, "--nocapture", "--test-threads=1"])
+        .env(LOG_CHILD_ENV, &log)
+        .current_dir(files.path());
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("BRIDGE_") {
+            child.env_remove(key);
+        }
+    }
+    let status = child.status().unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(status.success(), "the log child failed:\n{logged}");
+    assert!(logged.contains(LOG_SENTINEL), "nothing captured:\n{logged}");
+    assert!(
+        logged.contains("test result: ok. 1 passed"),
+        "the child ran its calls:\n{logged}"
+    );
+    for mark in [BODY_MARK, SIGNATURE_MARK, STDOUT_MARK, STDERR_MARK] {
+        assert!(!logged.contains(mark), "{mark} reached the log:\n{logged}");
+    }
+}
+
+/// The child half of [`bridge_logs_carry_no_webhook_payload`]; does
+/// nothing unless that test started it.
+#[test]
+fn payload_log_child() {
+    use std::os::fd::AsRawFd;
+    let Some(path) = std::env::var_os(LOG_CHILD_ENV) else {
+        return;
+    };
+    let file = std::fs::File::create_new(path).unwrap();
+    for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+        // SAFETY: this child process owns both descriptors.
+        assert_eq!(unsafe { libc::dup2(file.as_raw_fd(), fd) }, fd);
+    }
+    crate::logline::say(LOG_SENTINEL);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let delivered = Case {
+            signature: LOG_SIGNATURE,
+            body: LOG_BODY,
+            ..Case::default()
+        };
+        let (device, frame) = delivered.run().await;
+        assert_eq!(frame, redacted("delivered", None));
+        let turns = device.turns();
+        assert!(
+            turns[0].contains(BODY_MARK),
+            "the payload reached the agent"
+        );
+        assert!(turns[0].contains(SIGNATURE_MARK));
+        let failing = Case {
+            script: FAILING_ECHO,
+            signature: LOG_SIGNATURE,
+            body: LOG_BODY,
+            ..Case::default()
+        };
+        refused_without_a_turn(failing, "script_failed", "script_exit_nonzero").await;
+    });
+}
+
+/// Writes `marker` if it ever runs.
+fn marking_script(marker: &std::path::Path) -> &'static str {
+    let script = format!("cat >/dev/null\ntouch '{}'\necho ran", marker.display());
+    Box::leak(script.into_boxed_str())
+}
+
+/// A call stored on a device whose runner cannot confine scripts settles
+/// `script_setup_failed` with no message, and its script never starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_on_an_unsupported_runner_fails_script_setup_failed_without_a_process() {
+    let marks = tempfile::tempdir().unwrap();
+    let marker = marks.path().join("ran");
+    let case = Case {
+        script: marking_script(&marker),
+        scripts: ScriptStore::open_unsupported_for_tests,
+        ..Case::default()
+    };
+    refused_without_a_turn(case, "script_failed", "script_setup_failed").await;
+    assert!(
+        !marker.exists(),
+        "the unsupported runner started the script"
+    );
 }

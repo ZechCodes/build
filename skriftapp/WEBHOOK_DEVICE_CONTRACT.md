@@ -124,9 +124,10 @@ Repeating a registration, rotation or deletion with the same key or
 `operation_id` returns the original result with `replayed: true` (or `created:
 false`) and `secret: null`. If that reply was lost, rotate again with a new
 `operation_id`. `overlap` keeps the previous secret valid for 15 minutes;
-`immediate` ends it now. Delete cancels the pending calls only when
-`expected_pending` still matches; otherwise it is refused with the actual count
-so the device can confirm again.
+`immediate` ends it now. Delete cancels the open calls (pending and stored:
+every call not yet settled) only when `expected_pending` still matches their
+count; otherwise it is refused with the actual count so the device can confirm
+again.
 
 Withdrawing a recipient key waits for any acceptance that is sealing to it, and
 no acceptance seals to it afterwards.

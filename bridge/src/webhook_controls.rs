@@ -182,6 +182,7 @@ impl<A: WebhookDeviceApi> HookControls<A> {
     }
 
     /// Read key retirement times from `clock` instead of the wall clock.
+    #[cfg(test)]
     pub fn with_key_clock(mut self, clock: KeyClock) -> Self {
         self.key_clock = clock;
         self

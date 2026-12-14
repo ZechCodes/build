@@ -10,7 +10,7 @@ use crate::store::Store;
 use crate::webhook_inbox::{
     DrainReport, EnqueueError, TargetCheck, WebhookInbox, WebhookMessageSink, WebhookTargets,
 };
-use crate::webhook_runner::{drain_resolved, AgentRoster, ClaimTargets};
+use crate::webhook_runner::{drain_resolved, AgentRoster, ClaimTargets, StopSignal};
 use std::cell::RefCell;
 
 const NOW: u64 = 10_000;
@@ -29,6 +29,8 @@ struct FakeAgents {
     post: Result<(), EnqueueError>,
     asked: RefCell<Vec<(String, WebhookTarget)>>,
     posted: Vec<PendingWebhookMessage>,
+    /// Signalled while the receipt is read, as a daemon stop landing there.
+    stop_on_receipt: Option<StopSignal>,
 }
 
 impl FakeAgents {
@@ -39,6 +41,7 @@ impl FakeAgents {
             post: Ok(()),
             asked: RefCell::default(),
             posted: Vec::new(),
+            stop_on_receipt: None,
         }
     }
 }
@@ -58,6 +61,9 @@ impl AgentRoster for FakeAgents {
 
 impl WebhookMessageSink for FakeAgents {
     fn already_enqueued(&self, _operation_id: &str) -> Result<bool, String> {
+        if let Some(stop) = &self.stop_on_receipt {
+            stop.stop();
+        }
         self.receipt.clone()
     }
 
@@ -118,12 +124,17 @@ fn post_failures(store: &Store) -> u32 {
 }
 
 fn drain(store: &Store, agents: &mut FakeAgents) -> DrainReport {
+    drain_until(store, agents, &StopSignal::default())
+}
+
+fn drain_until(store: &Store, agents: &mut FakeAgents, stop: &StopSignal) -> DrainReport {
     let registry = crate::webhook_runner::LocalRegistry::new(store.clone());
     drain_resolved(
         &WebhookInbox::new(store),
         &OpenGate,
         &registry,
         agents,
+        stop,
         NOW,
         1,
     )
@@ -159,6 +170,20 @@ fn an_unknown_receipt_posts_nothing_and_charges_nothing() {
     let mut agents = FakeAgents::healthy();
     agents.receipt = Err("ledger unreadable".into());
     let report = drain(&store, &mut agents);
+    assert_eq!((report.delivered, report.retry), (0, 1));
+    assert!(agents.posted.is_empty());
+    assert_eq!(post_failures(&store), 0);
+    assert_eq!(store.webhook_pending_messages(NOW, 5).unwrap().len(), 1);
+}
+
+#[test]
+fn a_stop_during_the_admission_reads_posts_nothing_and_charges_nothing() {
+    let (_dir, store, _registry) = registry();
+    queued(&store);
+    let stop = StopSignal::default();
+    let mut agents = FakeAgents::healthy();
+    agents.stop_on_receipt = Some(stop.clone());
+    let report = drain_until(&store, &mut agents, &stop);
     assert_eq!((report.delivered, report.retry), (0, 1));
     assert!(agents.posted.is_empty());
     assert_eq!(post_failures(&store), 0);

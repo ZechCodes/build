@@ -15,6 +15,7 @@
 //! `Err` ends the drain without charging the message. The checked result is
 //! carried to `enqueue` for that call only through a one-call slot.
 
+use super::runner::StopSignal;
 use super::targets::LocalRegistry;
 use crate::store::webhook_inbox::{
     PendingWebhookMessage, WebhookBinding, WebhookCallId, WebhookFailureCode, WebhookTarget,
@@ -83,11 +84,16 @@ impl<R: AgentRoster + ?Sized> WebhookTargets for ClaimTargets<'_, R> {
 /// is checked before the registry; the agents' final ownership check and
 /// the post happen together inside `agents`, under whatever lock its caller
 /// holds for the whole drain.
+///
+/// Once `stop` is signalled no further post starts: a stop that lands
+/// during the receipt or registry reads leaves that message queued,
+/// uncharged, for the next process to reconcile by its operation id.
 pub fn drain_resolved<S: WebhookMessageSink + AgentRoster>(
     inbox: &WebhookInbox<'_>,
     gate: &dyn WebhookTargets,
     registry: &LocalRegistry,
     agents: &mut S,
+    stop: &StopSignal,
     now_ms: u64,
     limit: usize,
 ) -> Result<DrainReport, StoreError> {
@@ -95,6 +101,7 @@ pub fn drain_resolved<S: WebhookMessageSink + AgentRoster>(
     let targets = ResolvingTargets {
         gate,
         registry,
+        stop,
         slot: &slot,
     };
     let mut sink = ResolvedSink {
@@ -116,8 +123,13 @@ pub(crate) type Slot = RefCell<Option<Resolved>>;
 struct ResolvingTargets<'a> {
     gate: &'a dyn WebhookTargets,
     registry: &'a LocalRegistry,
+    stop: &'a StopSignal,
     slot: &'a Slot,
 }
+
+/// Why a check that passed still does not admit: the runner is stopping.
+/// Like any unanswered check it charges nothing.
+const STOPPING: &str = "webhook runner stopping";
 
 impl WebhookTargets for ResolvingTargets<'_> {
     fn check(&self, id: &WebhookCallId, binding: &WebhookBinding) -> Result<TargetCheck, String> {
@@ -126,6 +138,7 @@ impl WebhookTargets for ResolvingTargets<'_> {
             return Ok(refused);
         }
         Ok(match self.registry.resolve(id, binding)? {
+            Ok(_) if self.stop.is_stopped() => return Err(STOPPING.to_owned()),
             Ok(run) => {
                 *self.slot.borrow_mut() = Some(Resolved {
                     call: id.clone(),

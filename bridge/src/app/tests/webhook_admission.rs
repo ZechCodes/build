@@ -7,7 +7,7 @@ use crate::store::webhook_inbox::*;
 use crate::webhook_inbox::{
     EnqueueError, TargetCheck, WebhookInbox, WebhookMessageSink, WebhookTargets,
 };
-use crate::webhook_runner::{drain_resolved, AgentRoster, ClaimTargets, LocalRegistry};
+use crate::webhook_runner::{drain_resolved, AgentRoster, ClaimTargets, LocalRegistry, StopSignal};
 
 struct OpenGate;
 
@@ -173,6 +173,7 @@ fn a_project_bound_call_posts_once_to_the_hooks_run_across_replays() {
         &OpenGate,
         &registry,
         &mut LostReply(&mut f.state),
+        &StopSignal::default(),
         3_000,
         1,
     )
@@ -186,7 +187,16 @@ fn a_project_bound_call_posts_once_to_the_hooks_run_across_replays() {
         f.store.webhook_accept(&f.sealed()).unwrap(),
         WebhookAcceptance::Duplicate
     );
-    let replay = drain_resolved(&inbox, &OpenGate, &registry, &mut f.state, 900_000, 1).unwrap();
+    let replay = drain_resolved(
+        &inbox,
+        &OpenGate,
+        &registry,
+        &mut f.state,
+        &StopSignal::default(),
+        900_000,
+        1,
+    )
+    .unwrap();
     assert_eq!(replay.delivered, 1, "{replay:?}");
     assert_eq!(f.turns(&message.operation_id), 1);
 
@@ -213,7 +223,16 @@ fn a_run_moved_to_another_project_before_admission_is_refused_without_a_post() {
         .projects
         .bind_entity(f.run.clone(), "proj-other".into());
     let inbox = WebhookInbox::new(&f.store);
-    let report = drain_resolved(&inbox, &OpenGate, &registry, &mut f.state, 3_000, 1).unwrap();
+    let report = drain_resolved(
+        &inbox,
+        &OpenGate,
+        &registry,
+        &mut f.state,
+        &StopSignal::default(),
+        3_000,
+        1,
+    )
+    .unwrap();
     assert_eq!(report.refused, 1, "{report:?}");
     assert_eq!(f.turns(&message.operation_id), 0);
     assert_eq!(
@@ -231,7 +250,16 @@ fn a_hook_revoked_before_admission_is_refused_without_a_post() {
         .webhook_hook_set_state("hk_1", WebhookHookState::Revoked)
         .unwrap();
     let inbox = WebhookInbox::new(&f.store);
-    let report = drain_resolved(&inbox, &OpenGate, &registry, &mut f.state, 3_000, 1).unwrap();
+    let report = drain_resolved(
+        &inbox,
+        &OpenGate,
+        &registry,
+        &mut f.state,
+        &StopSignal::default(),
+        3_000,
+        1,
+    )
+    .unwrap();
     assert_eq!(report.refused, 1, "{report:?}");
     assert_eq!(f.turns(&message.operation_id), 0);
     assert_eq!(

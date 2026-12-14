@@ -8,7 +8,7 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-it("the cached inbox row agrees with the chat's three running agents and repaints child stops", async () => {
+it("the cached Projects row agrees with the chat's three running agents and repaints child stops", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountProjectLineageInbox(page, basePath);
     // Capture before asserting so a failing regression preserves the actual row.

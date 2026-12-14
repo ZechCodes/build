@@ -6,7 +6,11 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); });
 afterAll(async () => { await session?.close(); });
 
-it.each(["inbox", "projects"])("lets Tab reach a project agent and Enter open the click destination in %s", async (face) => {
+// Project agent rows live on Projects only: the grouped Inbox lists each
+// watched agent as its own chat row (#1610).
+const face = "projects";
+
+it("lets Tab reach a project agent and Enter open the click destination in projects", async () => {
   const routes = [];
   for (const activate of ["keyboard", "click"]) {
     await session.withPage(async ({ page, basePath }) => {
@@ -34,7 +38,7 @@ it.each(["inbox", "projects"])("lets Tab reach a project agent and Enter open th
   expect(routes[0]).toEqual(routes[1]);
 }, 30_000);
 
-it.each(["inbox", "projects"])("keeps project navigation focused across a live reorder in %s", async (face) => {
+it("keeps project navigation focused across a live reorder in projects", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountInboxLayout(page, basePath);
     await showInboxLayoutFace(page, face);
@@ -49,10 +53,8 @@ it.each(["inbox", "projects"])("keeps project navigation focused across a live r
         workspace.id === "quiet-workspace" ? { ...workspace,
           session_started_ms: Date.now() - 3600_000, last_activity_ms: Date.now() } : workspace));
     }, LAYOUT_DEVICE);
-    await page.waitForFunction(({ face, deviceId }) => face === "projects"
-      ? document.querySelector(".inbox-project")?.dataset.project === `${deviceId}/quiet-project`
-      : document.querySelector("#inbox-list > .inbox-entry")?.dataset.key === `workspace:${deviceId}/quiet-workspace`,
-    { face, deviceId: LAYOUT_DEVICE });
+    await page.waitForFunction((deviceId) =>
+      document.querySelector(".inbox-project")?.dataset.project === `${deviceId}/quiet-project`, LAYOUT_DEVICE);
     expect(await row.evaluate((element) => element === window.__focusedProjectRow)).toBe(true);
     expect(await row.evaluate((element) => document.activeElement === element)).toBe(true);
     expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toEqual(routeBefore);

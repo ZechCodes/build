@@ -487,3 +487,20 @@ impl AppState {
         self.pump_task_delivery_notices(screened)
     }
 }
+
+#[cfg(test)]
+impl AppState {
+    pub(in crate::app) fn review6_pump_screened(
+        &mut self,
+        screened: Option<(String, ReleaseStanding)>,
+    ) {
+        assert!(self.pump_task_delivery_notices(screened).unwrap());
+    }
+
+    pub(in crate::app) fn review6_refresh(&self, task: &Task, notice: &DeliveryNotice) {
+        let event: TaskEvent = serde_json::from_value(notice.payload.clone()).unwrap();
+        let msg = &notice.admitted.as_ref().unwrap()[0];
+        assert_eq!(msg["audience"], "holder");
+        self.refreshed_notice_message(task, &event, msg).unwrap();
+    }
+}

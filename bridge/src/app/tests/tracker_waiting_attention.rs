@@ -1641,3 +1641,256 @@ fn held_release_retires_when_its_task_closes() {
 fn held_release_retires_when_its_task_is_done() {
     held_release_retires_when(json!({"verb":"tasks.update","status":"done"}));
 }
+
+struct Review6 {
+    _root: tempfile::TempDir,
+    _repo: tempfile::TempDir,
+    app: AppState,
+    owner: String,
+    agent: String,
+    dependent: String,
+    first: String,
+    before: usize,
+    store: crate::store::Store,
+}
+
+impl Review6 {
+    fn saved(holder: bool) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let (repo, mut app, project) = tracked(root.path());
+        let (owner, agent) = project_agent(&mut app, &project);
+        let dependent = id(&filed(&mut app, &project, "stopped work"));
+        let first = id(&filed(&mut app, &project, "first prerequisite"));
+        if holder {
+            call(
+                &mut app,
+                "tasks.assign",
+                json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":agent}}),
+            );
+            pump(&mut app);
+            call(
+                &mut app,
+                "tasks.update",
+                json!({"task_id":dependent,"status":"ready"}),
+            );
+        }
+        edges(&app, &project, &dependent, std::slice::from_ref(&first));
+        pump(&mut app);
+        let before = task_messages(&mut app, &owner, &agent, &dependent).len();
+        let store = app.tracker_store().unwrap().clone();
+        call(
+            &mut app,
+            "tasks.update",
+            json!({"task_id":first,"status":"done"}),
+        );
+        while store.reconcile_waiting_on(100).unwrap().pending {}
+        app.checkpoint_delivery_notices_for_test();
+        let notice = store.delivery_notices_ready(1).unwrap().pop().unwrap();
+        assert_eq!(notice.payload["kind"], "unblocked");
+        assert_eq!(
+            notice.admitted.as_ref().unwrap()[0]["audience"],
+            if holder { "holder" } else { "coordinator" }
+        );
+        Self {
+            _root: root,
+            _repo: repo,
+            app,
+            owner,
+            agent,
+            dependent,
+            first,
+            before,
+            store,
+        }
+    }
+    fn reopen(&mut self) {
+        call(
+            &mut self.app,
+            "tasks.update",
+            json!({"task_id":self.first,"status":"ready"}),
+        );
+        let task = call(
+            &mut self.app,
+            "tasks.get",
+            json!({"task_id":self.dependent}),
+        );
+        assert_eq!(task["task"]["dependencies"]["blocked"], true);
+    }
+    fn bodies(&mut self) -> Vec<String> {
+        task_messages(&mut self.app, &self.owner, &self.agent, &self.dependent)[self.before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap().to_string())
+            .collect()
+    }
+    fn close_before_reconcile(&mut self) {
+        assert!(self.app.round3_pump_one_notice().unwrap());
+        assert!(self.bodies().is_empty());
+        call(&mut self.app, "tasks.close", json!({"task_id":self.first}));
+        pump(&mut self.app);
+        let task = call(
+            &mut self.app,
+            "tasks.get",
+            json!({"task_id":self.dependent}),
+        );
+        assert_eq!(
+            task["task"]["dependencies"]["waiting_on"][0]["resolved_by"],
+            "close"
+        );
+    }
+}
+
+#[test]
+fn review6_holder_reblocked_after_current_screen() {
+    let mut f = Review6::saved(true);
+    let screened = f.store.screen_next_release(&[]).unwrap();
+    assert_eq!(
+        screened.as_ref().unwrap().1,
+        crate::store::ReleaseStanding::Current
+    );
+    f.reopen();
+    f.app.review6_pump_screened(screened);
+    let premature = f.bodies();
+    pump(&mut f.app);
+    call(
+        &mut f.app,
+        "tasks.update",
+        json!({"task_id":f.first,"status":"done"}),
+    );
+    pump(&mut f.app);
+    let all = f.bodies();
+    let wakes = all.iter().filter(|m| m.contains("Pick it up")).count();
+    assert!(
+        premature.is_empty() && wakes == 1,
+        "early={premature:?}, total wakes={wakes}"
+    );
+}
+
+#[test]
+fn review6_coordinator_superseded_after_current_screen() {
+    let mut f = Review6::saved(false);
+    let screened = f.store.screen_next_release(&[]).unwrap();
+    assert_eq!(
+        screened.as_ref().unwrap().1,
+        crate::store::ReleaseStanding::Current
+    );
+    f.reopen();
+    while f.store.reconcile_waiting_on(100).unwrap().pending {}
+    assert_eq!(
+        f.store.screen_next_release(&[]).unwrap().unwrap().1,
+        crate::store::ReleaseStanding::Superseded
+    );
+    f.app.review6_pump_screened(screened);
+    let bodies = f.bodies();
+    assert!(
+        !bodies
+            .iter()
+            .any(|m| m.contains("has no unresolved prerequisites")),
+        "{bodies:?}"
+    );
+}
+
+#[test]
+fn review6_hold_rechecks_after_reconcile_wins() {
+    let mut f = Review6::saved(true);
+    f.reopen();
+    let store = f.store.clone();
+    let screened = store.review6_screen_then(|| {
+        call(
+            &mut f.app,
+            "tasks.update",
+            json!({"task_id":f.first,"status":"done"}),
+        );
+        while store.reconcile_waiting_on(100).unwrap().pending {}
+    });
+    let id = &screened.as_ref().unwrap().0;
+    assert_eq!(&store.delivery_notices_ready(1).unwrap()[0].id, id);
+    f.app.review6_pump_screened(screened);
+    assert!(f.bodies().is_empty());
+    pump(&mut f.app);
+    assert_eq!(
+        f.bodies()
+            .iter()
+            .filter(|s| s.contains("Pick it up"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn review6_pool_busy_preserves_then_retries() {
+    let mut f = Review6::saved(true);
+    let pool = f.store.read_pool();
+    let mut guards = vec![];
+    while let Some(conn) = pool.try_acquire() {
+        guards.push(conn);
+    }
+    let notice = f.store.delivery_notices_ready(1).unwrap().pop().unwrap();
+    assert!(matches!(
+        f.store.screen_next_release(&[]),
+        Err(crate::store::StoreError::TaskStallReadBusy)
+    ));
+    assert!(f.app.round3_pump_one_notice().is_err());
+    assert_eq!(f.store.delivery_notices_ready(1).unwrap()[0].id, notice.id);
+    drop(guards);
+    pump(&mut f.app);
+    pump(&mut f.app);
+    assert_eq!(
+        f.bodies()
+            .iter()
+            .filter(|s| s.contains("Pick it up"))
+            .count(),
+        1
+    );
+}
+
+/// A coordinator message saved by a bridge on dev (no `audience`, no
+/// `holder_release`) and still queued at upgrade reaches its original
+/// addressee once, with the body it was saved with.
+#[test]
+fn review6_dev_coordinator_message_delivered_once() {
+    let mut f = Review6::saved(false);
+    let sql = "UPDATE tracker_delivery_notices SET record=json_remove(record,'$.admitted[0].audience','$.admitted[0].holder_release') WHERE task_id=?1 AND state='queued'";
+    assert_eq!(
+        f.store
+            .writer_for_test()
+            .execute(sql, [&f.dependent])
+            .unwrap(),
+        1
+    );
+    let saved = f.store.delivery_notices_ready(1).unwrap().pop().unwrap();
+    let saved = saved.admitted.unwrap()[0]["params"]["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.reopen();
+    f.close_before_reconcile();
+    assert_eq!(f.bodies(), vec![saved]);
+}
+
+#[test]
+fn review6_refresh_uses_no_writer_sql_under_lock() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    fn count(event: TraceEvent<'_>) {
+        if let TraceEvent::Profile(stmt, _) = event {
+            READS.fetch_add(1, Ordering::Relaxed);
+            println!(
+                "refresh SQL {}",
+                stmt.sql().chars().take(85).collect::<String>()
+            );
+        }
+    }
+    let f = Review6::saved(true);
+    let task = f.store.load_tracker_task(&f.dependent).unwrap().unwrap();
+    let notice = f.store.delivery_notices_ready(1).unwrap().pop().unwrap();
+    let state = std::sync::Mutex::new(f.app);
+    f.store
+        .writer_for_test()
+        .trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(count));
+    state.lock().unwrap().review6_refresh(&task, &notice);
+    f.store
+        .writer_for_test()
+        .trace_v2(TraceEventCodes::empty(), None);
+    assert_eq!(READS.load(Ordering::Relaxed), 0);
+}

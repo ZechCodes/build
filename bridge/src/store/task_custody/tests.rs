@@ -983,3 +983,132 @@ fn review5_pending_replacement_writer_cost() {
         "pending replacement commit steps {small} -> {large}"
     );
 }
+
+#[test]
+fn review6_prerequisite_rename_writer_cost() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let now = "2026-12-13T14:00:00Z";
+    let p = store
+        .create_tracker_task_waiting_on(
+            Task::drafted("project", "Parked", Actor::User, now),
+            &[],
+            &[],
+        )
+        .unwrap();
+    insert_backlog(&store.writer_for_test(), "older", 2, 10001, "{}");
+    let mut draft = Task::drafted("project", "Pending", Actor::User, now);
+    draft.status = "ready".into();
+    let task = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&p.id))
+        .unwrap();
+    let replace = || {
+        let task = store.load_tracker_task(&task.id).unwrap().unwrap();
+        let assigned = store
+            .accept_delivery_intent(
+                &task,
+                &[],
+                crate::store::DeliveryIntent {
+                    id: String::new(),
+                    task_id: task.id.clone(),
+                    project_path: task.project_path.clone(),
+                    generation: 0,
+                    actor: Actor::User,
+                    sender: None,
+                    note: None,
+                    target: serde_json::json!({"kind":"new_workspace"}),
+                    operation_id: String::new(),
+                    state: String::new(),
+                    reservation: serde_json::Value::Null,
+                    admitted: None,
+                    error: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(assigned.state, "waiting");
+    };
+    replace();
+    let episode = serde_json::json!([
+        serde_json::json!(["parked", "backlog", null, null]).to_string(),
+        "recipient"
+    ])
+    .to_string();
+    store
+        .writer_for_test()
+        .execute(
+            "INSERT INTO task_custody_receipts(task_id,episode,sent_ms,count) VALUES(?1,?2,0,1)",
+            [&p.id, &episode],
+        )
+        .unwrap();
+
+    let change = |title: &str| {
+        let mut task = store.load_tracker_task(&p.id).unwrap().unwrap();
+        task.title = title.into();
+        review5_writer_steps(&store, || {
+            store.save_tracker_task_activity(&task, &[], &[]).unwrap()
+        })
+    };
+    let small = change("Parked A");
+    store
+        .writer_for_test()
+        .execute(
+            "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+        SELECT id,?1,0,number FROM tracker_tasks WHERE id LIKE 'older-%'",
+            [&p.id],
+        )
+        .unwrap();
+    let large = change("Parked B");
+    store
+        .writer_for_test()
+        .execute_batch("DROP TRIGGER IF EXISTS task_custody_prerequisite_changed")
+        .unwrap();
+    let without = change("Parked C");
+    println!("rename with prerequisite trigger disabled {without}");
+    let conn = store.writer_for_test();
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM task_custody_receipts", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    println!("prerequisite rename {small} -> {large}");
+    assert!(
+        large < without + 2000,
+        "prerequisite rename with trigger {large}, without {without}"
+    );
+}
+
+/// A store written by dev `f546a438` has no wait-end table or triggers; it
+/// upgrades in place and task writes work.
+#[test]
+fn review6_upgrade_from_dev_without_wait_ends() {
+    let temp = tempfile::tempdir().unwrap();
+    {
+        let store = Store::new(temp.path()).unwrap();
+        let conn = store.writer_for_test();
+        for (name, _) in super::wait_end_triggers() {
+            conn.execute_batch(&format!("DROP TRIGGER IF EXISTS {name};"))
+                .unwrap();
+        }
+        conn.execute_batch("DROP TABLE task_custody_wait_ends;")
+            .unwrap();
+    }
+    let store = Store::new(temp.path()).unwrap();
+    let now = "2026-12-13T14:00:00Z";
+    let p = store
+        .create_tracker_task_waiting_on(
+            Task::drafted("project", "Prerequisite", Actor::User, now),
+            &[],
+            &[],
+        )
+        .unwrap();
+    let mut t = store
+        .create_tracker_task_waiting_on(
+            Task::drafted("project", "Waiter", Actor::User, now),
+            &[],
+            std::slice::from_ref(&p.id),
+        )
+        .unwrap();
+    t.body = "first edit".into();
+    store.save_tracker_task_activity(&t, &[], &[]).unwrap();
+}

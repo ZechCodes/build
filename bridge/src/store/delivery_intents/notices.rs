@@ -185,3 +185,25 @@ pub(in crate::store) fn requeue_held(tx: &Connection, task_id: &str) -> Result<(
     .execute([task_id])?;
     Ok(())
 }
+
+#[cfg(test)]
+impl Store {
+    pub(crate) fn review6_screen_then(
+        &self,
+        between: impl FnOnce(),
+    ) -> Option<(String, ReleaseStanding)> {
+        let screened = {
+            let mut reader = self.read_pool().try_acquire().unwrap();
+            reader
+                .read(|tx| next_release_standing(tx.connection(), &[]))
+                .unwrap()
+                .unwrap()
+        };
+        let (id, standing) = screened.as_ref().unwrap();
+        assert_eq!(*standing, ReleaseStanding::AwaitingReconciliation);
+        between();
+        self.in_waiting_on_transaction(|tx| hold_awaiting_release(tx, id))
+            .unwrap();
+        screened
+    }
+}

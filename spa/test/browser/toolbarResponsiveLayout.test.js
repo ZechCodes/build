@@ -105,8 +105,10 @@ it.each([320, 390])("fits a long workspace task in a %i px touch viewport", asyn
     for (const selector of controls.slice(1)) {
       await page.keyboard.press("Tab");
       const focused = page.locator(selector);
-      expect(await focused.evaluate((button) => button.matches(":focus-visible"))).toBe(true);
-      expect(await focused.evaluate((button) => getComputedStyle(button).outlineWidth)).toBe("2px");
+      await expect.poll(() => focused.evaluate((button) => ({
+        focusVisible: button.matches(":focus-visible"),
+        outlineWidth: getComputedStyle(button).outlineWidth,
+      })), { message: selector }).toEqual({ focusVisible: true, outlineWidth: "2px" });
     }
     await page.locator(actionsSelector).evaluate((button) => { button.hidden = true; });
     expect(await page.locator(actionsSelector).isVisible()).toBe(false);

@@ -6,6 +6,7 @@ use crate::app::environments::Environment;
 mod test_support;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::isolation::Isolation;
 use crate::reclaim::TaskStallThresholds;
@@ -874,7 +875,7 @@ impl ProjectRegistry {
     }
 
     /// Publish only after the caller's durability step has succeeded.
-    pub(super) fn publish(&mut self, candidate: ProjectCandidate) -> ProjectId {
+    pub(super) fn publish(&mut self, mut candidate: ProjectCandidate) -> ProjectId {
         self.observation_projects.mark(&candidate.project.id);
         let id = ProjectId(candidate.project.id.clone());
         let number = candidate
@@ -891,6 +892,7 @@ impl ProjectRegistry {
                 .push(Self::environment_for_project(&candidate.project));
             self.next_environment += 1;
         }
+        candidate.project.registration_generation = next_registration_generation();
         self.projects.push(candidate.project);
         self.reserve_ids_through(number + 1);
         id
@@ -1119,12 +1121,12 @@ impl ProjectRegistry {
         }
     }
 
-    pub(super) fn restore_project_metadata(&mut self, id: &str, entry: &serde_json::Value) {
+    pub(super) fn restore_project_metadata(&mut self, id: &str, entry: &serde_json::Value) -> bool {
         let Some(environment_id) = entry
             .get("environment_id")
             .and_then(serde_json::Value::as_str)
         else {
-            return;
+            return false;
         };
         let added_sources = super::configured_sources(
             entry
@@ -1170,11 +1172,16 @@ impl ProjectRegistry {
             .unwrap_or_default();
         // Registration resolved the returning home. Only a legacy path key
         // follows that resolution; an opaque sibling identity stays stable.
-        project.project_key = if Some(key) == super::configured_primary_path(entry) {
+        let key = if Some(key) == super::configured_primary_path(entry) {
             project.repo_path.display().to_string()
         } else {
             key.to_string()
         };
+        let store_key_changed = project.project_key != key;
+        if store_key_changed {
+            project.project_key = key;
+            project.registration_generation = next_registration_generation();
+        }
         project.home_path = project.repo_path.clone();
         if let Some(name) = entry.get("name").and_then(serde_json::Value::as_str) {
             project.name = name.to_string();
@@ -1187,7 +1194,14 @@ impl ProjectRegistry {
             project.sources = vec![home];
         }
         self.refresh_environment_projects(environment_id);
+        store_key_changed
     }
+}
+
+/// A restored ID can belong to a new registration even when its store key matches.
+fn next_registration_generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 fn task_stall_thresholds(entry: &serde_json::Value) -> TaskStallThresholds {

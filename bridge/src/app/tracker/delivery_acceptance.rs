@@ -181,11 +181,7 @@ impl AppState {
     }
 
     fn start_immediate_task_delivery(&mut self, intent: DeliveryIntent) -> Result<Value, String> {
-        let Some(mut claimed) = self
-            .tracker_store()?
-            .claim_delivery_intent(&intent.id, intent.generation)
-            .stored()?
-        else {
+        let Some(mut claimed) = self.claim_task_delivery(&intent)? else {
             return self.task_delivery_answer(&intent);
         };
         let git = match self.prepare_delivery_resource(&mut claimed) {

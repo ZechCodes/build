@@ -2,6 +2,7 @@
 identity key (``Authorization: Build-Device <jws>``) and bound to its method, path
 and body; secrets shown once; rotate and delete retry-safe by operation id."""
 
+import base64
 import json
 import logging
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ from buildapp.db_test_support import (
 )
 from buildapp.test_bridge_http_auth import ISSUER, signed
 from buildapp.webhook_device_auth import PURPOSE, body_sha256
-from buildapp.webhook_device_controller import WebhookDeviceController, webhook_routes
+from buildapp.webhook_device_controller import Services, WebhookDeviceController, webhook_routes
 from buildapp.webhook_hook_lifecycle import HookLifecycle
 from buildapp.webhook_ingress_test_support import (
     recreate_signing_device,
@@ -35,7 +36,8 @@ from buildapp.webhook_intake_controller import (
 )
 from buildapp.webhook_intake import WebhookIntake
 from buildapp.webhook_models import HostedWebhookHook
-from buildapp.webhook_queue_test_support import FakeClock, queue_over
+from buildapp.webhook_queue_provider import KEY_FILE_ENV
+from buildapp.webhook_queue_test_support import APPS_BY_STATE_KEY, FakeClock, queue_over
 from buildapp.webhook_recipient_keys import RecipientKeys
 
 pytestmark = pytest.mark.asyncio
@@ -411,3 +413,17 @@ async def test_management_logs_carry_no_secret_or_proof(bridge, caplog):
 def test_routes_live_under_the_signed_audience():
     device_id = uuid4()
     assert webhook_routes(device_id) == f"/api/devices/{device_id}/webhooks"
+
+
+@pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)
+async def test_management_services_use_their_own_apps_maker(tmp_path, monkeypatch, app_over):
+    key_file = tmp_path / "fingerprint.key"
+    key_file.write_bytes(base64.b64encode(bytes(range(32))))
+    monkeypatch.setenv(KEY_FILE_ENV, str(key_file))
+    makers = [in_memory_session_maker(), in_memory_session_maker()]
+    for maker in makers:
+        services = Services(app_over(maker))
+        assert services.keys._sessions is maker
+        assert services.lifecycle._sessions is maker
+        assert services.queue._sessions is maker
+        assert services.history._sessions is maker  # both signed history routes

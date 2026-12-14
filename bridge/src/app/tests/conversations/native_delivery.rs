@@ -492,6 +492,43 @@ fn legacy_native_receipt_preserves_unlisted_messages_between_its_sequences() {
     );
 }
 
+#[test]
+fn native_receipt_pump_logs_its_store_hold() {
+    let (dir, repo) = init_repo();
+    let mut app = qa_state(&repo, dir.path());
+    let owner = adopted_run(&mut app, &repo, dir.path(), "receipt-hold");
+    let agent = primary_agent_id(&app, &owner);
+    post_operation(&mut app, &owner, &agent, "receipt-hold", "confirm delivery");
+    let instance = crate::thread::SessionInstance {
+        id: "session".into(),
+        entity_id: owner.clone(),
+        agent_id: agent.clone(),
+        conversation_id: app
+            .resolve_conversation_address(&owner, Some(&agent))
+            .unwrap()
+            .conversation_id,
+        checkout: dir.path().display().to_string(),
+    };
+    let state = app.shared();
+    let lines = crate::timing::capture_raw_holds_for_test(|| {
+        assert!(
+            crate::app::runtime::delivery::receipts::record_receipts_for_test(
+                &state,
+                instance,
+                crate::harness::TurnReceiptSnapshot {
+                    seen_operation_ids: vec!["receipt-hold".into()],
+                    uncertain_operation_ids: Vec::new(),
+                },
+            )
+        );
+    });
+    assert_eq!(
+        operation_message(&state.lock().unwrap(), &owner, &agent, "receipt-hold").delivery_status,
+        Some(MessageDeliveryStatus::Seen)
+    );
+    assert_eq!(lines, ["app_lock_hold=agent.delivery.receipts/125.0"]);
+}
+
 #[tokio::test]
 async fn buffered_native_receipt_survives_the_session_object_being_dropped() {
     let (dir, repo) = init_repo();

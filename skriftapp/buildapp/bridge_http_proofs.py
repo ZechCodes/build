@@ -17,6 +17,7 @@ TYPES = {
         "registration", "registration-challenge", "discovery", "introspection",
         "hosted-tunnel-challenge", "hosted-tunnel-claim",
         "webhook-device",
+        "webhook-socket",
     )
 }
 
@@ -79,6 +80,7 @@ def audience(issuer, purpose, device_id=""):
         "hosted-tunnel-challenge": f"/api/devices/{device_id}/hosted-tunnel/challenge",
         "hosted-tunnel-claim": f"/api/devices/{device_id}/hosted-tunnel",
         "webhook-device": f"/api/devices/{device_id}/webhooks",
+        "webhook-socket": f"/api/devices/{device_id}/webhook-socket",
     }
     return canonical_origin(issuer) + paths[purpose]
 

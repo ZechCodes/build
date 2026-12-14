@@ -444,6 +444,17 @@ fn waiting_reads_bound_reverse_preview_and_share_summaries() {
 }
 
 #[test]
+fn waiting_on_reconciliation_logs_its_store_hold() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, app, _) = tracked(root.path());
+    let state = app.shared();
+    let lines = crate::timing::capture_raw_holds_for_test(|| {
+        AppState::pump_waiting_on_changes_for_test(&state).unwrap();
+    });
+    assert_eq!(lines, ["app_lock_hold=tasks.waiting_on.reconcile/125.0"]);
+}
+
+#[test]
 fn waiting_on_invalidation_fanout_contract() {
     let root = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(root.path());

@@ -145,6 +145,7 @@ pub(in crate::app) use project_registry::{ProjectConfiguration, ProjectRegistry}
 /// drives tasks on it. Each project gets its own worktrees subdir and orchestrator
 /// so tasks on different repos never interact.
 pub(in crate::app) struct Project {
+    pub(in crate::app) registration_generation: u64,
     pub(in crate::app) environment_id: String,
     pub(in crate::app) project_key: String,
     pub(in crate::app) home_path: std::path::PathBuf,
@@ -441,7 +442,10 @@ impl AppState {
             let isolation = configured_isolation(project, "project isolation");
             self.projects.initialize_legacy_isolation(&id, isolation);
         }
-        self.projects.restore_project_metadata(&id, project);
+        let store_key_changed = self.projects.restore_project_metadata(&id, project);
+        if store_key_changed && self.snapshot_projection_initialized() {
+            self.note_board_lists_while_reconciling(crate::changes::BoardLists::PROJECTS);
+        }
         Some(id)
     }
 
@@ -587,6 +591,7 @@ impl AppState {
                     bridge_exe,
                 );
                 Project {
+                    registration_generation: 0,
                     environment_id: String::new(),
                     project_key: repo_path.display().to_string(),
                     home_path: repo_path.to_path_buf(),

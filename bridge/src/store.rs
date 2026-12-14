@@ -66,6 +66,7 @@ mod delivery_intents;
 mod documents;
 mod project_archive;
 pub(crate) use delivery_intents::holder_stopped_on_a_blocker;
+pub(crate) use delivery_intents::DeliveryClaim;
 pub use delivery_intents::{DeliveryIntent, DeliveryNotice};
 pub(crate) use waiting_on::ReleaseStanding;
 mod entities;
@@ -114,6 +115,7 @@ mod task_summaries;
 mod tracker;
 mod tracker_asks;
 pub mod webhook_inbox;
+pub mod webhook_outcome_rejections;
 pub(crate) use task_observation::{TrackerTaskObservation, TrackerTaskPublication};
 pub use task_summaries::{
     SubtaskDigest, TaskCounts, TaskFilterChoice, TaskQueryFilter, TaskQueryOrder,
@@ -566,6 +568,7 @@ impl Store {
         tracker::initialize_list_key(&conn)?;
         tracker_asks::install(&conn)?;
         webhook_inbox::install(&conn)?;
+        webhook_outcome_rejections::install(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;
         task_custody::install_summary_schema(&conn)?;
         sync::initialize(&mut conn, &dir.join(DB_FILE), restored)?;

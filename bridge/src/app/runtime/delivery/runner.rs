@@ -8,7 +8,7 @@ use crate::app::{
     AGENT_START_DECLINED_SESSION_OVER,
 };
 use crate::operation::OperationStatus;
-use crate::timing::FrameTimer;
+use crate::timing::{FrameTimer, Priority, WaitTimer};
 use crate::update::AdmissionLease;
 use std::sync::{Arc, Mutex};
 
@@ -102,11 +102,14 @@ impl DeliveryRunner {
             return;
         }
         let send_all = {
+            let queued_since = WaitTimer::start();
             let state = Arc::clone(state);
             let clock = Arc::clone(timer.clock());
             move || {
                 let _lease = lease;
-                let timer = clock.frame(AGENT_DELIVERY_METHOD);
+                let timer = clock
+                    .queued_since(Priority::Foreground, queued_since)
+                    .start(AGENT_DELIVERY_METHOD);
                 for compaction in &compactions {
                     send_compaction(&state, &timer, compaction);
                 }
@@ -188,11 +191,12 @@ impl DeliveryRunner {
             return;
         };
         let state = Arc::clone(state);
+        let queued_since = WaitTimer::start();
         let delivering = runtime.spawn_blocking(move || {
             let _lease = lease;
             #[cfg(test)]
             let _background = settlement_probe::background();
-            DeliveryRunner::run(&state, turns)
+            DeliveryRunner::run_queued(&state, turns, queued_since)
         });
         runtime.spawn(async move {
             if let Err(joined) = delivering.await {
@@ -207,8 +211,15 @@ impl DeliveryRunner {
     /// conversation's session lineage — the record the thread reads back as
     /// "the revise agent started here". A warm delivery continues the session
     /// already open.
-    pub(in crate::app) fn run(state: &Arc<Mutex<AppState>>, mut turns: PendingTurns) {
-        let timer = turns.clock.frame(AGENT_DELIVERY_METHOD);
+    pub(in crate::app) fn run(state: &Arc<Mutex<AppState>>, turns: PendingTurns) {
+        Self::run_queued(state, turns, WaitTimer::start());
+    }
+
+    fn run_queued(state: &Arc<Mutex<AppState>>, mut turns: PendingTurns, queued_since: WaitTimer) {
+        let timer = turns
+            .clock
+            .queued_since(Priority::Foreground, queued_since)
+            .start(AGENT_DELIVERY_METHOD);
         let mut completed_delivery_freed_capacity = false;
         while let Some((turn, mark)) = turns.next_turn() {
             if let Some(operation_id) = turn.operation_id.as_deref() {

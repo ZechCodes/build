@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::workspaces::journal_creation::{WorkspaceCreationEvent, WorkspaceCreationObserver};
+use crate::timing::LoggedAppLock;
 use crate::workspace::Workspace;
 
 const STALE_PROJECT_IDENTITY: &str = "saved creation project identity is no longer available";
@@ -265,7 +266,7 @@ pub(super) fn project_step(
         .ok_or("environment missing")?
         .to_owned();
     let result = {
-        let mut app = state.lock().unwrap();
+        let mut app = LoggedAppLock::lock(state, "project.creation.publish");
         app.publish_creation_sources(&evidence);
         app.validate_creation_additions(
             &environment_id,
@@ -393,7 +394,7 @@ fn run_workspace(
     no_prior_workspace_effects: bool,
 ) -> Result<Value, String> {
     let work = {
-        let mut app = state.lock().unwrap();
+        let mut app = LoggedAppLock::lock(state, "workspace.creation.prepare");
         let work =
             app.prepare_creation_workspace(reserved, observer, no_prior_workspace_effects)?;
         app.active_deferred_filesystem_jobs += 1;
@@ -404,7 +405,7 @@ fn run_workspace(
 }
 fn run_work(state: &Arc<Mutex<AppState>>, work: crate::app::DeferredGit) -> Result<Value, String> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work.run()));
-    let mut app = state.lock().unwrap();
+    let mut app = LoggedAppLock::lock(state, "workspace.creation.settle");
     app.active_deferred_filesystem_jobs -= 1;
     app.active_device_registry_jobs -= 1;
     #[cfg(test)]
@@ -667,7 +668,7 @@ fn cleanup(
         Some("Cleaning up…"),
     );
     let work = {
-        let mut app = state.lock().unwrap();
+        let mut app = LoggedAppLock::lock(state, "workspace.creation.prepare_cleanup");
         let work = app.prepare_creation_cleanup(&reserved)?;
         app.active_deferred_filesystem_jobs += 1;
         app.active_device_registry_jobs += 1;

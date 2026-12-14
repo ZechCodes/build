@@ -2,6 +2,7 @@
 use crate::app::{off_the_workers, AppState};
 use crate::changes::{BoardLists, Kind};
 use crate::reviews::sync::{self, ReviewSyncHandle};
+use crate::timing::LoggedAppLock;
 use std::sync::{Arc, Mutex, Weak};
 
 impl AppState {
@@ -32,7 +33,7 @@ impl AppState {
                     return;
                 };
                 let observed = reader.load(&result.workspace_id);
-                let mut app = state.lock().unwrap();
+                let mut app = LoggedAppLock::lock(&state, "review.sync.publish");
                 app.apply_review_sync_result(&result, observed);
             }),
             admission,

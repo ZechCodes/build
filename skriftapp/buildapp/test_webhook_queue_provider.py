@@ -7,6 +7,7 @@ import pytest
 
 from buildapp.db_test_support import in_memory_session_maker
 from buildapp.webhook_queue_provider import KEY_FILE_ENV, load_fingerprint_key, webhook_queue_for_app
+from buildapp.webhook_queue_test_support import APPS_BY_STATE_KEY
 
 
 def write_key(tmp_path, raw: bytes) -> str:
@@ -41,3 +42,20 @@ def test_the_app_builds_one_queue_and_keeps_it(tmp_path, monkeypatch):
     app = SimpleNamespace(state=SimpleNamespace(session_maker_class=in_memory_session_maker()))
     queue = webhook_queue_for_app(app)
     assert webhook_queue_for_app(app) is queue
+
+
+@pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)
+def test_first_use_builds_each_apps_queue_over_that_apps_own_maker(tmp_path, monkeypatch, app_over):
+    monkeypatch.setenv(KEY_FILE_ENV, write_key(tmp_path, bytes(range(32))))
+    makers = [in_memory_session_maker(), in_memory_session_maker()]
+    queues = [webhook_queue_for_app(app_over(maker)) for maker in makers]
+    assert [queue._sessions for queue in queues] == makers
+    assert queues[0]._sessions is makers[0] and queues[1]._sessions is makers[1]
+
+
+@pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)
+def test_an_injected_queue_is_used_as_is(app_over):
+    app = app_over(in_memory_session_maker())
+    injected = object()
+    app.state.webhook_queue = injected
+    assert webhook_queue_for_app(app) is injected

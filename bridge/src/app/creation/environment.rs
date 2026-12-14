@@ -2,6 +2,7 @@
 use super::execution::{checkpoint_effect, progress, set_step};
 use super::*;
 use crate::app::environments::Environment;
+use crate::timing::LoggedAppLock;
 
 pub(super) fn step(
     state: &Arc<Mutex<AppState>>,
@@ -74,7 +75,7 @@ fn persist(
     id: &str,
     mut sources: Vec<crate::app::projects::ProjectSource>,
 ) -> Result<(), String> {
-    let mut app = state.lock().unwrap();
+    let mut app = LoggedAppLock::lock(state, "environment.creation.persist");
     if app.projects.environment(id).is_some() {
         return Ok(());
     }

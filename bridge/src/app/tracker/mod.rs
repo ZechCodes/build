@@ -109,6 +109,7 @@ pub(in crate::app) struct TaskWrite {
     pub(in crate::app) actor: Actor,
     expected_review_version: Option<u64>,
     content_changed: bool,
+    title_changed: bool,
     previous_parent_task_id: Option<String>,
 }
 
@@ -123,6 +124,7 @@ impl TaskWrite {
             actor,
             expected_review_version: None,
             content_changed: false,
+            title_changed: false,
         }
     }
 
@@ -452,7 +454,13 @@ impl AppState {
             .review
             .as_ref()
             .is_some_and(|summary| self.install_workspace_review_parent(summary));
+        // Child inbox rows carry this committed title even without a child write.
+        let child_parent_changed = write.title_changed
+            && self.install_snapshot_task_parent_title(project, &publication.current.task);
         self.note_observed_tasks_changed(project, publication);
+        if child_parent_changed {
+            self.changes.note_board();
+        }
         self.invalidate_task_parents(project, write);
         if workspace_changed {
             let workspace = &publication

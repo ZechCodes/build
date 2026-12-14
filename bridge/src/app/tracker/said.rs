@@ -160,17 +160,12 @@ mod tests {
             "2026-09-20T15:00:00Z",
         );
         task.number = 13;
-        let mut write = TaskWrite {
-            previous_parent_task_id: None,
-            expected_review_version: None,
-            content_changed: false,
-            comments: Vec::new(),
-            events: Vec::new(),
-            actor: Actor::Agent {
+        let mut write = TaskWrite::by(
+            Actor::Agent {
                 agent_id: "agent-1".into(),
             },
             task,
-        };
+        );
         for kind in events {
             write.events.push(TaskEvent::new(
                 &write.task.id,

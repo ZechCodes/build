@@ -7,6 +7,7 @@ use super::StoredAnswer;
 use crate::app::{off_the_workers, AppState, DeliveryRunner};
 use crate::store::task_custody::{CustodyDelivery, CustodyFacts, CustodyPass, PAGE};
 use crate::store::Store;
+use crate::timing::LoggedAppLock;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -99,7 +100,7 @@ fn sweep(state: &Arc<Mutex<AppState>>, store: &Store, now: i64, stop: &AtomicBoo
             return;
         }
         if let Err(error) = sweep_project(store, &project, |facts| {
-            let mut app = state.lock().unwrap();
+            let mut app = LoggedAppLock::lock(state, "tasks.custody.settle");
             if stop.load(Ordering::Acquire) {
                 return Ok(false);
             }

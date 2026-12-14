@@ -5,6 +5,7 @@ use super::snapshot::PushFacts;
 use super::{read_git, run_stat_of, AppState, CheckoutSubject};
 use crate::app::read_view::{ReadViewSlot, SnapshotDelta};
 use crate::changes::{BoardLists, EntityFacts, Kind};
+use crate::timing::LoggedAppLock;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -213,7 +214,7 @@ impl ObservationSink {
         let Some(state) = self.state.upgrade() else {
             return;
         };
-        let mut app = state.lock().unwrap();
+        let mut app = LoggedAppLock::lock(&state, "facts.observations.apply");
         let current = self.view.load();
         let changed = observations
             .into_iter()

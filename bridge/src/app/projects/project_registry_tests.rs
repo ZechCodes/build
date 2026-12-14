@@ -177,6 +177,7 @@ fn missing_repository_recovery_keeps_verbatim_path_without_a_live_binding() {
 fn project_fixture(id: ProjectId, path: &Path, base: &str) -> Project {
     let id = id.into_string();
     Project {
+        registration_generation: 0,
         environment_id: String::new(),
         project_key: path.display().to_string(),
         home_path: path.to_path_buf(),

@@ -15,6 +15,9 @@ import binascii
 import os
 from pathlib import Path
 
+from advanced_alchemy.extensions.litestar import SQLAlchemyPlugin
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from buildapp.webhook_queue import WebhookQueue
 
 KEY_FILE_ENV = "WEBHOOK_FINGERPRINT_KEY_FILE"
@@ -32,10 +35,21 @@ def load_fingerprint_key() -> bytes:
     return key
 
 
+def app_session_maker(app) -> async_sessionmaker[AsyncSession]:
+    """This app's own Skrift session maker. advanced_alchemy renames the state key of
+    every config after the first in a process (``session_maker_class_1``, ...), so an
+    app without the default key is asked which key its SQLAlchemy plugin used."""
+    maker = getattr(app.state, "session_maker_class", None)
+    if maker is None:
+        config = app.plugins.get(SQLAlchemyPlugin).config[0]
+        maker = app.state[config.session_maker_app_state_key]
+    return maker
+
+
 def webhook_queue_for_app(app) -> WebhookQueue:
     """Built once per app and kept on ``app.state.webhook_queue`` (tests may preset it)."""
     queue = getattr(app.state, "webhook_queue", None)
     if queue is None:
-        queue = WebhookQueue(app.state.session_maker_class, load_fingerprint_key())
+        queue = WebhookQueue(app_session_maker(app), load_fingerprint_key())
         app.state.webhook_queue = queue
     return queue

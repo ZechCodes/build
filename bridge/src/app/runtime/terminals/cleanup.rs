@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::{AppState, LifecycleDiagnostic, TabRole};
+use crate::timing::LoggedAppLock;
 
 impl AppState {
     /// Capture registration identities briefly, then probe roots without the
@@ -25,7 +26,9 @@ impl AppState {
             .filter(|candidate| !root_exists(&candidate.key().root));
         let mut reaped = Vec::new();
         for candidate in vanished {
-            if let Some(wire_id) = state.lock().unwrap().reap_terminal_candidate(&candidate) {
+            if let Some(wire_id) = LoggedAppLock::lock(state, "terminal.cleanup.reap")
+                .reap_terminal_candidate(&candidate)
+            {
                 reaped.push(wire_id);
             }
         }

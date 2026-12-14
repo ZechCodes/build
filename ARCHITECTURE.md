@@ -660,21 +660,30 @@ unregistered terminal workspace can schedule adoption on a separate thread.
 aggregates through `bridge.stats`: each has `count`, `sum_ms`, `p50_ms`,
 `p95_ms` and `max_ms`. Counts are completed computations (one for a folded
 read), including zero wait/hold when no app lock was taken. Wait and hold sum
-all app-lock acquisitions within a computation. Queue time starts at carrier
-intake and includes per-wire admission, dispatch and blocking-pool scheduling;
-a fold keeps the earliest caller intake, even when carriers reach dispatch out
-of order. Immediate signaling/attachment handlers include blocking-pool
-scheduling too. Intake-only pings/refusals and
-work dropped before a handler starts remain outside the served counts.
+all explicitly timed app-lock acquisitions within a computation. The spawn
+reservation condition variable releases AppState and reacquires it internally.
+Delivery logs report that interval, including the implicit reacquisition, as
+`spawn_wait_ms`. Queue time starts at carrier intake and includes per-wire
+admission, dispatch and blocking-pool scheduling. Delivery batches measure
+their queue time from before submission to the blocking pool. A fold keeps the
+earliest caller intake, even when carriers reach dispatch out of order.
+Immediate signaling and attachment handlers include blocking-pool scheduling
+too. Intake-only pings and refusals and work dropped before a handler starts
+remain outside the served counts.
 Registered v1/legacy/QA methods and fixed internal work labels have bounded
 records; unknown names share `other`. Histograms use fixed buckets, so
 percentiles are estimates; sums/max retain microsecond resolution. Existing
 total/hold keys and slow-frame log formatting remain. Per-acquisition
 `lock_acquisition_wait` and `lock_hold` histograms distinguish individual mutex
 waits and holds from those frame sums; `lock_holder` and `lock_holder_age_ms`
-identify the observed named holder and its age when a waiter arrives. They do
-not attribute the entire wait to one holder. The priority queues' `p95_ms` fields still describe total
-frame duration, and their depth counts dispatch waiting, not wire admission.
+identify the observed named holder and its age when a waiter arrives. An
+individual hold longer than 100 ms emits `app_lock_hold=<callsite>/<held_ms>`
+after unlocking. This covers named frames and labelled raw guards, including
+snapshot maintenance and review merge progress. A hold ending at a condition
+variable wait carries its recorded `released_at` timestamp when logged after
+the waiter next drops the guard. Each holder sample describes one hold even
+when a waiter encounters several. The priority queues' `p95_ms` fields describe
+total frame duration, and their depth counts dispatch waiting.
 Total duration, per-queue p95, slow-frame `total=`/`queued=` and the 200 ms
 slow-frame threshold now measure from intake, including decrypt and admission;
 compare them only against this change's baseline, not older logs.
@@ -961,6 +970,12 @@ thread identities and replace only advancing leaves, updating cached row
 fragments in the same atomic delta. Preparing or rejecting a candidate cannot
 change the accepted fragments, and direct aggregate replacements invalidate
 their reuse cache. Watched task observations retain unchanged payloads by `Arc`.
+Periodic snapshot maintenance captures each project's task store key and
+publication generation under AppState, then loads counts and watched-task
+observations in one read-only SQLite transaction per project. The apply phase
+installs both from a successful load only while the project is still registered
+with the captured key and generation. Failed reads leave the accepted rows and
+counts available for the next pass.
 
 ### Liveness and signaling
 

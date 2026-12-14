@@ -13,6 +13,7 @@ use crate::app::AppState;
 use crate::changes::BoardLists;
 use crate::reclaim::containment::WorkspaceBoundary;
 use crate::reclaim::{size_is_fresh, size_within, Budget};
+use crate::timing::LoggedAppLock;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -87,10 +88,11 @@ impl AppState {
         };
         let size = walk.and_then(|(boundary, budget)| size_within(&boundary, &budget()));
         if let Some(size) = size {
-            state
-                .lock()
-                .unwrap()
-                .settle_workspace_size(&workspace_id, size, now_ms);
+            LoggedAppLock::lock(state, "workspace.size.settle").settle_workspace_size(
+                &workspace_id,
+                size,
+                now_ms,
+            );
         }
         requests.done(&workspace_id);
         true

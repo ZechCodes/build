@@ -3,6 +3,7 @@ use super::run_recovery::{RunRecoveryEvidence, RunRecoveryWork};
 use crate::app::{off_the_workers, AppState, OffLockJob, TabKey};
 use crate::orchestrator::ActiveRun;
 use crate::store::PersistedRun;
+use crate::timing::LoggedAppLock;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -245,7 +246,7 @@ impl AppState {
                 };
                 off_the_workers(move || {
                     let clock = {
-                        let mut app = state.lock().unwrap();
+                        let mut app = LoggedAppLock::lock(&state, "project.restore.retry");
                         app.schedule_restored_run_recovery(None);
                         app.retry_restored_provider_notices();
                         std::mem::take(&mut app.restored_recovery.delivery_due)

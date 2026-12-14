@@ -8,6 +8,7 @@ pub(super) use report::idle_duration;
 
 use crate::app::{off_the_workers, AppState, DeliveryRunner};
 use crate::store::{Store, TaskStallFact};
+use crate::timing::LoggedAppLock;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -181,10 +182,8 @@ fn sweep_project(
     if facts.is_empty() {
         return Ok(());
     }
-    state
-        .lock()
-        .unwrap()
-        .settle_task_stall_project(store, project_id, project_key, &facts, now_ms)
+    let mut app = LoggedAppLock::lock(state, "tasks.stall_sweep.settle");
+    app.settle_task_stall_project(store, project_id, project_key, &facts, now_ms)
 }
 
 fn clock_ms() -> i64 {

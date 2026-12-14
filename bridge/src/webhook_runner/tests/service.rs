@@ -1,7 +1,6 @@
 //! The background service's order and lifetime with a fake runner: recover
 //! first (retrying with backoff), then dial, then work; stop at once.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -20,7 +19,7 @@ enum Event {
 #[derive(Default)]
 struct FakeSteps {
     events: Mutex<Vec<(Event, Instant)>>,
-    failures_left: AtomicUsize,
+    failures_left: Mutex<usize>,
     stop: StopSignal,
     /// Each tick waits for one message here, as a tick held on the app lock.
     hold_ticks: Mutex<Option<mpsc::Receiver<()>>>,
@@ -30,7 +29,7 @@ struct FakeSteps {
 impl FakeSteps {
     fn failing(times: usize) -> Self {
         Self {
-            failures_left: AtomicUsize::new(times),
+            failures_left: Mutex::new(times),
             ..Self::default()
         }
     }
@@ -64,10 +63,14 @@ impl FakeSteps {
 
 impl ServiceSteps for FakeSteps {
     fn recover_after_restart(&self) -> Result<usize, StoreError> {
-        let failing = self
-            .failures_left
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok();
+        let failing = {
+            let mut failures_left = self.failures_left.lock().unwrap();
+            let failing = *failures_left > 0;
+            if failing {
+                *failures_left -= 1;
+            }
+            failing
+        };
         self.record(Event::Recovered(!failing));
         if failing {
             return Err(StoreError::MutationInvalid("store busy".into()));

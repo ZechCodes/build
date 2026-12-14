@@ -1680,9 +1680,10 @@ the moment it empties, between sweeps too. Store triggers mark the
 prerequisites a write may have released: an unlinked edge, a held waiter that
 stopped qualifying (closed, Done, moved back, unassigned, or a lapsed held
 handoff; a write to a waiter that still qualifies, or never did, marks
-nothing), and any recorded dependency change to the prerequisite itself (a
-`tracker_dependency_reconcile` row, which review verdicts and status changes
-write). Only prerequisites with a parked receipt are marked, and a waiter's
+nothing), and a recorded change to the prerequisite that can move its
+resolution (a `tracker_dependency_reconcile` row for Done or closed changing,
+or for a review or assignment change that can resolve or re-open an approval
+wait; a rename or other edit marks nothing). Only prerequisites with a parked receipt are marked, and a waiter's
 mark names that waiter. Just before every writer transaction commits, the
 writer settles each mark from the final state: a mark whose waiter still
 qualifies is settled by that one edge, read by key, without reading the
@@ -4764,8 +4765,12 @@ release on a reader (#681): where it stands decides what delivery does with
 it. A release on a closed or Done task, or one overtaken by a later recorded
 `blocked` or `unblocked` event, is dropped for every audience, even when that
 later wait resolves before its own release is reconciled; the release that
-ends the later wait wakes the holder once. Both standings are final, so
-acting on a screened one is safe. A release that is still the latest event
+ends the later wait wakes the holder once. A screen notes the store's task
+write generation (a counter bumped after every commit that touched a task)
+before it reads, and the locked step acts on a screened release only if the
+counter has not moved; otherwise it leaves the notice and the next step
+screens it again off the lock, so a prerequisite reopened after a release was
+screened current never lets it through. A release that is still the latest event
 while a wait is unresolved again (a prerequisite moved back before
 reconciliation) is neither posted nor dropped: the writer holds the notice
 (state `waiting`, indexed by task) only after rechecking that standing in its
@@ -4778,9 +4783,12 @@ one wakes the holder. A current release is delivered. Its holder copy needs
 the task open, Ready and held by that agent with no live assignment, checked
 when the notice is frozen and again before each delivery attempt, saved-message
 retries included. A saved message keeps its recipient, conversation and
-operation id, but its body is written again from the task when it is sent,
-so a release held through later changes names a prerequisite closed without
-Done since. A
+operation id, but its body is written again when it is sent from the facts
+the screen read with the release (prerequisites closed without Done, and
+removed prerequisites), so a release held through later changes names a
+prerequisite closed without Done since and the locked step runs no SQL for
+it. A message saved by an older bridge without its audience is sent once, as
+saved. A
 holder whose assignment is still waiting is woken by the dispatch instead,
 and other trackers' releases stay informational; the holder, resolved through
 the coordinator pin for a project-agent assignee, never also gets the

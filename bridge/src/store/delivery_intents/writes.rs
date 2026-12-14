@@ -66,24 +66,35 @@ impl Store {
         id: &str,
         generation: u64,
     ) -> Result<Option<DeliveryIntent>, StoreError> {
+        match self.claim_delivery_intent_observed(id, generation)? {
+            DeliveryClaim::Claimed(intent) => Ok(Some(intent)),
+            DeliveryClaim::Reblocked(_) | DeliveryClaim::Unavailable => Ok(None),
+        }
+    }
+
+    pub(crate) fn claim_delivery_intent_observed(
+        &self,
+        id: &str,
+        generation: u64,
+    ) -> Result<DeliveryClaim, StoreError> {
         self.in_waiting_on_transaction(|tx| {
             let Some(mut intent) = load(tx, id)? else {
-                return Ok(None);
+                return Ok(DeliveryClaim::Unavailable);
             };
             if intent.generation != generation
                 || !authority(tx, &intent)?
                 || !matches!(intent.state.as_str(), "queued" | "provisioning")
             {
-                return Ok(None);
+                return Ok(DeliveryClaim::Unavailable);
             }
             if !is_ready(tx, &intent)? && !has_receipt(tx, &intent)? {
                 intent.state = "waiting".into();
                 write(tx, &intent)?;
-                return Ok(None);
+                return Ok(DeliveryClaim::Reblocked(intent));
             }
             intent.state = "provisioning".into();
             write(tx, &intent)?;
-            Ok(Some(intent))
+            Ok(DeliveryClaim::Claimed(intent))
         })
     }
 

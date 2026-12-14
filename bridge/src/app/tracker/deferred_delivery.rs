@@ -3,7 +3,7 @@ use super::dispatch::{assignment_notice, envelope_of, AssignTarget, Delivered};
 use super::{StoredAnswer, TaskWrite};
 use crate::app::git::deferred::DeferredGit;
 use crate::app::{AgentSender, AppState};
-use crate::store::DeliveryIntent;
+use crate::store::{DeliveryClaim, DeliveryIntent};
 use crate::tracker::{Actor, Task};
 use serde_json::{json, Value};
 
@@ -76,20 +76,19 @@ impl AppState {
         &mut self,
     ) -> Result<Option<TaskDeliveryWork>, String> {
         let excluded = self.archived_project_keys();
-        let ready = self
+        let poll = self
             .tracker_store()?
-            .delivery_intents_ready_excluding_projects(100, &excluded)
-            .stored()?
+            .poll_delivery_intents(100, &excluded)
+            .stored()?;
+        self.publish_reblocked_task_deliveries(&poll.reblocked);
+        let ready = poll
+            .ready
             .into_iter()
             .find(|intent| !self.task_delivery_in_flight.contains(&intent.id));
         let Some(ready) = ready else {
             return Ok(None);
         };
-        let Some(mut intent) = self
-            .tracker_store()?
-            .claim_delivery_intent(&ready.id, ready.generation)
-            .stored()?
-        else {
+        let Some(mut intent) = self.claim_task_delivery(&ready)? else {
             return Ok(None);
         };
         if self.operation_receipt(&intent.operation_id)?.is_some() {
@@ -113,6 +112,46 @@ impl AppState {
                 self.fail_task_delivery(&intent, &error)?;
                 Ok(None)
             }
+        }
+    }
+
+    pub(super) fn claim_task_delivery(
+        &self,
+        intent: &DeliveryIntent,
+    ) -> Result<Option<DeliveryIntent>, String> {
+        match self
+            .tracker_store()?
+            .claim_delivery_intent_observed(&intent.id, intent.generation)
+            .stored()?
+        {
+            DeliveryClaim::Claimed(intent) => Ok(Some(intent)),
+            DeliveryClaim::Reblocked(intent) => {
+                self.publish_reblocked_task_deliveries(std::slice::from_ref(&intent));
+                Ok(None)
+            }
+            DeliveryClaim::Unavailable => Ok(None),
+        }
+    }
+
+    fn publish_reblocked_task_deliveries(&self, intents: &[DeliveryIntent]) {
+        let mut changed = false;
+        let mut tasks = Vec::new();
+        for intent in intents {
+            let Some(project) = self.project_by_key(&intent.project_path) else {
+                continue;
+            };
+            let assignment = super::inbox::deferred_assignment(intent)
+                .expect("a reblocked intent has a waiting assignment");
+            changed |=
+                self.install_snapshot_task_delivery(&project.id, &intent.task_id, assignment);
+            tasks.push((&project.id, &intent.task_id));
+        }
+        if changed {
+            self.publish_task_snapshot_projection();
+            self.changes.note_board();
+        }
+        for (project, task) in tasks {
+            self.changes.note_tasks(project, std::slice::from_ref(task));
         }
     }
 

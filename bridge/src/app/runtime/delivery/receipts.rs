@@ -3,6 +3,7 @@
 use crate::app::{off_the_workers, AppState};
 use crate::harness::{AgentSession, TurnReceiptSnapshot};
 use crate::thread::{MessageDeliveryStatus, SessionInstance};
+use crate::timing::LoggedAppLock;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -40,6 +41,20 @@ pub(in crate::app) fn spawn_receipt_pump(
     });
 }
 
+#[cfg(test)]
+pub(in crate::app) fn record_receipts_for_test(
+    state: &Arc<Mutex<AppState>>,
+    instance: SessionInstance,
+    snapshot: TurnReceiptSnapshot,
+) -> bool {
+    ReceiptPump {
+        state: Arc::downgrade(state),
+        instance,
+        acknowledged: HashSet::new(),
+    }
+    .record(snapshot)
+}
+
 /// What the receipt pump carries from one snapshot to the next. It travels to
 /// the blocking pool and back with each snapshot, because recording a receipt
 /// takes the app mutex.
@@ -57,7 +72,7 @@ impl ReceiptPump {
             return false;
         };
         let instance = &self.instance;
-        let mut app = state.lock().unwrap();
+        let mut app = LoggedAppLock::lock(&state, "agent.delivery.receipts");
         // Receipts describe immutable messages, so replacing a process must
         // not discard its final acknowledgement. A changed conversation binding
         // still invalidates the captured address.

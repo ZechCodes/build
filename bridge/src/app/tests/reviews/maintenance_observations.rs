@@ -443,3 +443,102 @@ fn failed_maintenance_task_load_preserves_counts_and_watched_rows() {
         .iter()
         .any(|row| row["task_id"] == id && row["status"] == "done"));
 }
+
+fn published_watched_task(app: &AppState, task: &Value) -> Value {
+    app.read_view.load().get("board.list", "").unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["task_id"] == task["id"])
+        .expect("task is in the published inbox")
+        .clone()
+}
+
+#[test]
+fn delayed_maintenance_preserves_delivery_service_reblock() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let blocker = filed(&mut app, &project, "Prerequisite");
+    let created = review_call(
+        &mut app,
+        "tasks.create",
+        json!({"project_id":project,"title":"Waiting task","waiting_on":[blocker["id"]]}),
+    );
+    let task = &created["task"];
+    let assignment = review_call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":task["id"],"assignee":{"kind":"project_agent"}}),
+    );
+    assert_eq!(
+        assignment["task"]["deferred_assignment"]["state"],
+        "waiting"
+    );
+
+    review_call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":blocker["id"],"status":"done"}),
+    );
+    let store = app.store.clone().unwrap();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    review_call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":blocker["id"],"status":"ready"}),
+    );
+    app.initialize_snapshot_projection();
+    assert_eq!(
+        published_watched_task(&app, task)["deferred_assignment"]["state"],
+        "queued"
+    );
+    let delayed = app.capture_project_task_refresh().load();
+
+    assert!(app.prepare_task_delivery().unwrap().is_none());
+    let intent = store
+        .current_delivery_intent(task["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(intent.state, "waiting");
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+    assert_eq!(
+        published_watched_task(&app, task)["deferred_assignment"]["state"],
+        "waiting"
+    );
+}
+
+#[test]
+fn parent_rename_publishes_child_digest_even_when_maintenance_is_superseded() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let parent = filed(&mut app, &project, "Old parent title");
+    let created = review_call(
+        &mut app,
+        "tasks.create",
+        json!({"project_id":project,"title":"Watched child","parent_task_id":parent["id"]}),
+    );
+    let child = &created["task"];
+    let unrelated = filed(&mut app, &project, "Unrelated task");
+    app.initialize_snapshot_projection();
+    let before = published_watched_task(&app, child);
+    assert_eq!(before["parent"]["title"], "Old parent title");
+
+    review_call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":parent["id"],"title":"New parent title"}),
+    );
+    let delayed = app.capture_project_task_refresh().load();
+    review_call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":unrelated["id"],"title":"Unrelated edit"}),
+    );
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+
+    let mut expected = before;
+    expected["parent"]["title"] = json!("New parent title");
+    assert_eq!(published_watched_task(&app, child), expected);
+}

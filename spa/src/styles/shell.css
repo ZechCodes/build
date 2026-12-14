@@ -614,7 +614,7 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
    rounded at the top, and no rule under it — the 16px of quiet below its text
    is what ends it. */
 #toolbar { flex:none; background:var(--panel); --dim:var(--shell-chrome-dim);
-  border-radius:10px 10px 0 0;
+  border-radius:10px 10px 0 0; z-index:31;
   container:toolbar-shell / inline-size; }
 /* The body carries no fill of its own: the work column paints --panel, the
    directory rail a step of --panel2, and the agent rail is a region beside
@@ -1035,7 +1035,7 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
    (body.inbox-collapsed #inbox-rail, above), turned round to face the strip. */
 #agent-rail.rail-popover .rail-strip { z-index:37; }
 #agent-rail.rail-popover .rail-panel { position:absolute; z-index:36;
-  top:10px; bottom:10px; right:var(--agent-strip); left:auto;
+  top:calc(var(--toolbar-h) + var(--region-gap)); bottom:10px; right:var(--agent-strip); left:auto;
   width:var(--agent-panel);
   border:1px solid var(--line3, var(--line)); border-radius:10px;
   background:var(--panel); box-shadow:0 18px 48px var(--shadow); }

@@ -55,8 +55,7 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 .tb-workspace-actions { width:44px; color:var(--ink2); }
 .tb-workspace-actions[hidden] { display:none; }
 .toolbar > .workspace-lock-toggle { width:44px; height:44px; }
-/* Keep the last pixel row above the adjoining conversation panel. */
-.tb-jump { margin-left:auto; border-radius:0; z-index:31; }
+.tb-jump { margin-left:auto; border-radius:0; }
 .tb-jump kbd { color:var(--ink2); font:inherit; font-weight:400; white-space:nowrap; }
 .tb-control-icon { display:flex; flex:none; }
 .tb-control-icon svg { width:18px; height:18px; }
@@ -70,11 +69,11 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
   color:var(--accent); background:transparent; box-shadow:none;
 }
 .tb-sel:hover .tb-caret { color:inherit; }
-.toolbar :is(.tb-sel, .tb-jump, .tb-workspace-actions, .workspace-lock-toggle, .tb-breadcrumbs a):focus-visible,
+.toolbar :is(.tb-sel, .tb-workspace-actions, .workspace-lock-toggle, .tb-breadcrumbs a):focus-visible,
 .tb-task-ancestry a:focus-visible {
   outline:2px solid var(--accent); outline-offset:-2px; border-radius:4px;
 }
-.toolbar .tb-jump:focus-visible { border-radius:0; }
+.toolbar .tb-jump:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 
 .tb-right { margin-left:auto; min-height:44px; display:flex; align-items:center; flex:none; }
 .tb-right + .tb-jump { margin-left:0; }

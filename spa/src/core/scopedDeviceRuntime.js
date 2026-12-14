@@ -102,7 +102,8 @@ function boardAgentObservations(deviceId, board) {
   const byOwner = new Map();
   // Runs include unwatched workspaces. Prefer the item where both are
   // present because its digest also includes the detailed surface state.
-  for (const row of [...(board.runs || []), ...(board.items || [])]) {
+  const rows = [board.runs, board.items].filter(Array.isArray).flat();
+  for (const row of rows) {
     const owner = entityIdOf(row);
     if (owner && Array.isArray(row.agents)) byOwner.set(owner, row);
   }

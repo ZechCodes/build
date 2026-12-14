@@ -5844,13 +5844,21 @@ uses the known headless provider to keep chat visible. The open chat retains
 its body and composer as the provisional worker gains its thread ID, and its
 visible reader follows the created conversation for live updates.
 
-A scoped `board.list` pull refreshes agent runtime fields on the matching
-cached rows and conversation generations. Entity state pushes supersede older
-pulls. A stopped agent, or an agent missing from a complete roster, loses its
-cached working flag and clock. Project board rows contain the pin, so a project
-with a cached running worker also refreshes runtime fields through the full
-`agent.list` roster. The journal continues to own roster membership and the
-rail redraws when the cache publishes those observations.
+A scoped `board.list` pull refreshes runtime fields on matching cached rows and
+conversation generations. Unwatched workspaces can appear only in `runs`.
+Where both collections contain the owner, `items` supplies the detailed agent
+digest. Entity state pushes supersede older pulls. A stopped agent, or an agent
+missing from a complete roster, loses its cached working flag and clock.
+A project's board row and ordinary state push carry only its pin, even when
+the wire calls the row a branch. The complete `agent.list` roster supplies
+worker activity after project state invalidations and device recovery. The
+journal continues to own membership.
+
+Agent digests carry compact `surface_activity` with the running harness-agent
+count, background-work flag, and earliest observed start. A zero summary clears
+old activity after recovery even when the lean digest omits surface details.
+Older bridges can still supply activity through detailed surfaces. The rail
+and its descendant summaries redraw when the cache publishes these observations.
 
 The inbox derives project activity from the same complete roster and cached
 lineage as chat, including workers absent from pinned-only board rows. Lineage

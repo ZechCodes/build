@@ -25,8 +25,12 @@ function reconcileSurfaceObservation(runtime, held, incoming) {
   return runtime;
 }
 
-const absentRuntimeAgent = (held, complete) =>
-  complete && (held.working || held.state === "live") ? { ...held, ...inactive, state: "idle" } : held;
+function absentRuntimeAgent(held, complete) {
+  if (!complete || (!held.working && held.state !== "live")) return held;
+  const stopped = { ...held, ...inactive, state: "idle" };
+  delete stopped.surface_activity;
+  return stopped;
+}
 
 function runtimeAgent(held, incoming, complete) {
   if (!incoming) return absentRuntimeAgent(held, complete);

@@ -318,6 +318,42 @@ describe("the running clock from cached agent rows", () => {
     expect(reader.buildAgentsFor(pin.id)[0].state).toBe("running");
   });
 
+  it("clears the parent's clock when a complete project roster omits its surface-only worker", async () => {
+    const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+    const { projectAgentsAddress, rememberProjectAgentsSupport } = await import("../src/core/projectAgentsCache.js");
+    const { railWorkStatus } = await import("../src/core/agentRailModel.js");
+    const now = Date.parse("2026-12-06T22:00:00Z");
+    const pin = { id: "pin", state: "live", working: false };
+    const worker = { id: "worker", created_by: pin.id, working: false, state: "live",
+      surface_activity: { agents_running: 1, background_running: false, since: now - 20000 } };
+    const owner = "project-owner";
+    const address = projectAgentsAddress("dev-1", owner);
+    const roster = (...agents) => ({ entity_id: owner, pinned_agent_id: pin.id, agents });
+    const clock = () => railWorkStatus(null, now, [], "Agent", reader.decorate(pin)).working;
+    await localCache.writeCached({ deviceId: "dev-1", entityId: "", kind: "projects" }, [{ id: "proj-1", entity_id: owner }]);
+    await rememberProjectAgentsSupport("dev-1", { agents: { projectWorkers: true } });
+    await localCache.writeCached(address, roster(pin, worker));
+    await mount();
+    expect(clock()).toBe("0:20");
+
+    await enrichDeviceRuntimeState("dev-1", owner, roster(pin), () => true, { complete: true });
+    await vi.waitFor(() => expect(clock()).toBe(""));
+    const cached = (await localCache.readCached(address)).value.agents[1];
+    expect(cached.state).toBe("idle");
+    expect(cached).not.toHaveProperty("surface_activity");
+  });
+
+  it("ignores compact activity already held by an idle child", async () => {
+    const parent = { id: "parent", state: "live" };
+    const child = { id: "worker", created_by: parent.id, state: "idle", working: false,
+      surface_activity: { agents_running: 1, background_running: true, since: 1000 } };
+    await putRow("parent-owner", { agents: [parent] });
+    await putRow("worker-owner", { agents: [child] });
+    await mount();
+    expect(reader.buildAgentsFor(parent.id)[0]).toMatchObject({ started_at: null, state: "idle" });
+    expect(reader.decorate(parent).running_time).toBeUndefined();
+  });
+
   it("uses the new working interval when the cache missed the idle row", async () => {
     const { railWorkStatus } = await import("../src/core/agentRailModel.js");
     const now = Date.parse("2026-12-06T22:00:00Z");

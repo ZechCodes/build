@@ -21,6 +21,7 @@ import { workspaceDisplayName } from "./workspaceModel.js";
 import { agentIsRunning, agentWorkMode, agentWorkTime } from "./agentRunning.js";
 
 const NOTHING_RUNNING = Object.freeze({ running: false, agentsRunning: 0, since: null });
+const NO_SURFACE_ACTIVITY = Object.freeze({ agentsRunning: 0, backgroundRunning: false, since: null });
 
 const SUBAGENT_RUNNING_STATE = "running";
 
@@ -57,22 +58,22 @@ export function lineageMembers(rows, { projectId, workspaces = [], projects = []
     });
 }
 
-function liveSurfaceEntries(agent, kind) {
-  if (agent?.state && agent.state !== "live") return [];
+function surfaceEntries(agent, kind) {
   const entries = agent?.surfaces?.[kind];
   return Array.isArray(entries) ? entries : [];
 }
 
-const runningSubagents = (agent) => liveSurfaceEntries(agent, "subagents")
+const runningSubagents = (agent) => surfaceEntries(agent, "subagents")
   .filter((entry) => entry?.state === SUBAGENT_RUNNING_STATE);
 
 const SURFACE_RUNNING_STATES = new Set(["running", "working", "in_progress"]);
 const runningSurfaces = (agent) => ["shells", "workflows"].flatMap((kind) =>
-  liveSurfaceEntries(agent, kind).filter((entry) => SURFACE_RUNNING_STATES.has(entry?.state)));
+  surfaceEntries(agent, kind).filter((entry) => SURFACE_RUNNING_STATES.has(entry?.state)));
 
 const isoOfMs = (ms) => (Number.isFinite(ms) ? new Date(ms).toJSON() : null);
 
 function surfaceActivity(agent) {
+  if (agent.state && agent.state !== "live") return NO_SURFACE_ACTIVITY;
   const summary = agent.surface_activity;
   if (summary) {
     return { agentsRunning: summary.agents_running, backgroundRunning: summary.background_running,

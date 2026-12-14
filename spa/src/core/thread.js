@@ -2530,11 +2530,10 @@ export function wireThreadRevisionLinks(root, loadRevision) {
 /// reader. Each page carries only its own base64 wire bytes.
 /// Wire the suggested actions: the picking, and the one press that sends them.
 ///
-/// `submit` takes `{ messageId, optionIds }` and answers with a promise. The
-/// offer shuts the instant it is pressed rather than when the daemon answers —
-/// the reader has made their choice, and a second press would send it twice —
-/// and comes back if the send is refused, with what they picked still marked.
-export function wireThreadOptions(root, submit, threadState = createThreadState()) {
+/// `submit` takes `{ messageId, optionIds }`. A rejected promise or a resolved
+/// `false` gives the offer back with the same chips marked. While the send is
+/// pending, the offer stays shut so the choice can only be sent once.
+export function wireThreadOptions(root, submit, threadState = createThreadState(), repaint) {
   if (!root) return;
   root.querySelectorAll(".thread-options").forEach((group) => {
     const messageId = group.dataset.message;
@@ -2547,6 +2546,11 @@ export function wireThreadOptions(root, submit, threadState = createThreadState(
         chip.disabled = closed;
       });
       if (send) send.disabled = closed || !picked().length;
+    };
+    const finish = (accepted) => {
+      if (!threadState.finishSending(key, accepted) || accepted) return;
+      if (repaint) repaint();
+      else shut(false);
     };
 
     chips.forEach((chip) => {
@@ -2569,14 +2573,8 @@ export function wireThreadOptions(root, submit, threadState = createThreadState(
       threadState.beginSending(key);
       shut(true);
       Promise.resolve(submit({ messageId, optionIds })).then(
-        () => {
-          threadState.finishSending(key, true);
-        },
-        () => {
-          // Refused: the offer is still the last thing said, so it goes back
-          // to being answerable with the same chips still marked.
-          if (threadState.finishSending(key, false)) shut(false);
-        },
+        (accepted) => finish(accepted !== false),
+        () => finish(false),
       );
     };
   });

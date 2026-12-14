@@ -5,6 +5,25 @@ import { ASK_TASK, QUIET_TASK, WATCH_DEVICE, WATCH_PROJECT, adoptWatchedTaskSess
 
 const rowFor = (page, id) => page.locator(`#inbox-list [data-key="tracker_task:${id}"]`);
 
+/** The grouped Inbox lists every watched task once as a conversation row (#1610):
+ *  unfinished ones outside Done, finished ones in Done, unwatched ones nowhere. */
+async function expectInboxConversationRows(page) {
+  await page.evaluate(() => window.__layoutModules.inbox.setInboxView("inbox"));
+  await page.locator("#inbox-list [data-inbox-group] > button").first().waitFor();
+  const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
+  while (await folded.count()) await folded.first().click();
+  const keysIn = (selector) => page.locator(`#inbox-list ${selector} .conversation-row[data-kind="task"]`)
+    .evaluateAll((rows) => rows.map((row) => row.dataset.key).sort());
+  expect(await keysIn('[data-inbox-group]:not([data-inbox-group="done"])')).toEqual([
+    `tracker_task:${ASK_TASK}`, `tracker_task:${QUIET_TASK}`, "tracker_task:review-watched-task",
+  ].sort());
+  expect(await keysIn('[data-inbox-group="done"]')).toEqual(["tracker_task:closed-watched-task", "tracker_task:done-watched-task"]);
+  expect(await page.locator('#inbox-list [data-key="tracker_task:unwatched-task"]').count()).toBe(0);
+  const context = (id) => page.locator(`#inbox-list .conversation-row[data-key="tracker_task:${id}"] .conversation-context`).textContent();
+  expect(await context(QUIET_TASK)).toContain("Build");
+  expect(await context(ASK_TASK)).toContain("Assigned to you");
+}
+
 for (const { label, width, height, hasTouch } of [
   { label: "desktop", width: 1280, height: 720, hasTouch: false },
   { label: "phone", width: 390, height: 760, hasTouch: true },
@@ -13,21 +32,17 @@ for (const { label, width, height, hasTouch } of [
     await withLayoutPage(async ({ page, basePath }) => {
       await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
       await mountWatchedTaskInbox(page, basePath);
-      for (const view of ["projects", "inbox"]) {
-        await page.evaluate((view) => window.__layoutModules.inbox.setInboxView(view), view);
-        expect(await page.locator('#inbox-list [data-key^="tracker_task:"]').evaluateAll((rows) =>
-          rows.map((row) => row.dataset.key)), `${view}: byAnchor order regardless of task attention`).toEqual([
-          `tracker_task:${QUIET_TASK}`, `tracker_task:${ASK_TASK}`, "tracker_task:review-watched-task",
-        ]);
-        const quiet = rowFor(page, QUIET_TASK);
-        expect(await quiet.locator(".inbox-project-line").count()).toBe(view === "inbox" ? 1 : 0);
-        expect(await quiet.locator(".inbox-facts, .inbox-reason").count()).toBe(0);
-        const quietBox = await quiet.boundingBox();
-        const askedBox = await rowFor(page, ASK_TASK).boundingBox();
-        expect(quietBox.height).toBeLessThan(askedBox.height);
-      }
-      expect(await page.evaluate(() => window.__layoutModules.contexts.liveContexts().length)).toBe(0);
+      expect(await page.locator('#inbox-list [data-key^="tracker_task:"]').evaluateAll((rows) =>
+        rows.map((row) => row.dataset.key)), "projects: byAnchor order regardless of task attention").toEqual([
+        `tracker_task:${QUIET_TASK}`, `tracker_task:${ASK_TASK}`, "tracker_task:review-watched-task",
+      ]);
       const quiet = rowFor(page, QUIET_TASK);
+      expect(await quiet.locator(".inbox-project-line").count()).toBe(0);
+      expect(await quiet.locator(".inbox-facts, .inbox-reason").count()).toBe(0);
+      const quietBox = await quiet.boundingBox();
+      const askedBox = await rowFor(page, ASK_TASK).boundingBox();
+      expect(quietBox.height).toBeLessThan(askedBox.height);
+      expect(await page.evaluate(() => window.__layoutModules.contexts.liveContexts().length)).toBe(0);
       expect(await quiet.getAttribute("class")).toContain("inbox-quiet");
       expect(await rowFor(page, ASK_TASK).textContent()).toContain("Assigned to you");
       const title = await quiet.locator(".stitle").boundingBox();
@@ -56,6 +71,8 @@ for (const { label, width, height, hasTouch } of [
       const quietEye = await quiet.locator("[data-unwatch]").boundingBox();
       expect(title.x + title.width).toBeLessThanOrEqual(quietEye.x);
       await captureLayout(page, `watched-task-inbox-${label}.png`);
+      await expectInboxConversationRows(page);
+      await captureLayout(page, `watched-task-inbox-grouped-${label}.png`);
       await disposeWatchedTaskInbox(page);
     }, { width, height, hasTouch });
   }, 30_000);

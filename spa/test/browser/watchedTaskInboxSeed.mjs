@@ -61,7 +61,9 @@ export async function mountWatchedTaskInbox(page, basePath, { unread = false } =
     }
     await rule.rememberNeedsYouRule(deviceId, { tasks: { commentUserNotifies: true } });
     await rail.initInboxRail();
-    inbox.setInboxView("inbox");
+    // Watched task entries, their eye and byAnchor order live on Projects; the
+    // grouped Inbox lists each as a conversation row (#1610).
+    inbox.setInboxView("projects");
     await feed.startFeed();
     if (innerWidth <= 900) await rail.setInboxCollapsed(true, { animate: false, persist: false, reveal: true });
     window.__watchedTaskFixture = tasks;

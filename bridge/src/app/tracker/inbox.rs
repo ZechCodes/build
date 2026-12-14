@@ -13,7 +13,7 @@
 
 use super::notices::{notice_line, NoticeVoice};
 use crate::app::AppState;
-use crate::store::TrackerTaskObservation;
+use crate::store::{DeliveryIntent, TrackerTaskObservation};
 use crate::tracker::summary::{after, attention_bookkeeping, entry_actor, entry_at};
 pub(crate) use crate::tracker::summary::{
     entry_id, event_counts_as_unread, task_activity_session, unread_since_mark, when,
@@ -167,17 +167,16 @@ pub(super) fn extend_observed_waiting_summary(
     if let Some(cursor) = &observation.blocks.next_cursor {
         row["dependencies"]["blocks_next_cursor"] = json!(cursor);
     }
-    if let Some(intent) = observation.delivery.as_ref().filter(|intent| {
-        matches!(
-            intent.state.as_str(),
-            "waiting" | "queued" | "provisioning" | "failed"
-        )
-    }) {
-        let state = match intent.state.as_str() {
-            "provisioning" => "queued",
-            state => state,
-        };
-        row["deferred_assignment"] =
-            json!({"id":intent.id,"target":intent.target,"state":state,"error":intent.error});
+    if let Some(assignment) = observation.delivery.as_ref().and_then(deferred_assignment) {
+        row["deferred_assignment"] = assignment;
     }
+}
+
+pub(super) fn deferred_assignment(intent: &DeliveryIntent) -> Option<Value> {
+    let state = match intent.state.as_str() {
+        "provisioning" => "queued",
+        state @ ("waiting" | "queued" | "failed") => state,
+        _ => return None,
+    };
+    Some(json!({"id":intent.id,"target":intent.target,"state":state,"error":intent.error}))
 }

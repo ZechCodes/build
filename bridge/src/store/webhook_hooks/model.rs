@@ -19,6 +19,8 @@ pub enum WebhookHookError {
     Conflict,
     #[error("no such hook")]
     NotFound,
+    #[error("the hook's target agent no longer exists")]
+    TargetGone,
 }
 
 /// Lifecycle of a registry row. `Registering` rows are reservations made
@@ -123,6 +125,18 @@ pub struct WebhookHookRecord {
     pub credential_issued: bool,
     /// The registry revision of this row's last change.
     pub revision: u64,
+}
+
+impl WebhookHookRecord {
+    /// A reservation the hosted reply has not been recorded for: still
+    /// registering, or retired while its registration was in flight.
+    pub fn awaits_hook_id(&self) -> bool {
+        self.hook_id.is_none()
+            && matches!(
+                self.state,
+                WebhookHookState::Registering | WebhookHookState::TargetMissing
+            )
+    }
 }
 
 /// Position after the last row of a page, in listing order.

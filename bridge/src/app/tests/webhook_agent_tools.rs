@@ -2,6 +2,7 @@
 //! agent in its own project, no reply carries a credential, and both tools
 //! are refused while webhooks are withheld.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use super::project_agent::added_project;
@@ -19,6 +20,9 @@ struct AgentHooks {
     feed: WebhookChangeFeed,
     asked: Mutex<Vec<Value>>,
     refuse: Option<ControlError>,
+    /// Held by a test to stall retirement where it runs.
+    retiring: Mutex<()>,
+    reconciled: Mutex<Vec<HashSet<WebhookTarget>>>,
 }
 
 impl AgentHooks {
@@ -103,6 +107,7 @@ impl WebhookSettings for AgentHooks {
     }
 
     fn target_removed(&self, removed: &WebhookTarget) -> Result<Vec<String>, ControlError> {
+        let _stalled = self.retiring.lock().unwrap();
         self.note(json!({"target_removed": target(removed)}))?;
         Ok(Vec::new())
     }
@@ -110,6 +115,10 @@ impl WebhookSettings for AgentHooks {
     fn entity_removed(&self, entity_id: &str) -> Result<Vec<String>, ControlError> {
         self.note(json!({"entity_removed": entity_id}))?;
         Ok(Vec::new())
+    }
+
+    fn reconcile(&self, live: &HashSet<WebhookTarget>) {
+        self.reconciled.lock().unwrap().push(live.clone());
     }
 }
 
@@ -198,7 +207,7 @@ async fn an_agent_deletes_as_itself_under_one_retryable_operation() {
         .agent_action(&fx.owner, &fx.worker, delete())
         .unwrap();
 
-    let asked = json!({"delete_own": [[fx.owner, fx.worker], "hk_1", "agent-delete-hk_1"]});
+    let asked = json!({"delete_own": [[fx.owner, fx.worker], "hk_1", "agent-delete:hk_1"]});
     assert_eq!(hooks.asked(), [asked.clone(), asked]);
     assert_eq!(first, again);
     assert_eq!(
@@ -246,6 +255,21 @@ async fn a_refusal_names_what_went_wrong_without_blaming_the_agent() {
 }
 
 #[tokio::test]
+async fn both_tools_word_a_hosted_failure_the_same_way() {
+    let hooks = Arc::new(AgentHooks {
+        refuse: Some(ControlError::Unavailable),
+        ..AgentHooks::default()
+    });
+    let mut fx = project_with(hooks, true);
+
+    let created = fx.state.agent_action(&fx.owner, &fx.worker, create());
+    let deleted = fx.state.agent_action(&fx.owner, &fx.worker, delete());
+    let expected = crate::api::v1::webhooks::refusal_message(ControlError::Unavailable);
+    assert_eq!(created.unwrap_err(), expected);
+    assert_eq!(deleted.unwrap_err(), expected);
+}
+
+#[tokio::test]
 async fn removing_an_agent_retires_the_hooks_that_target_it_even_while_withheld() {
     let hooks = Arc::new(AgentHooks::default());
     let mut fx = project_with(hooks.clone(), false);
@@ -253,6 +277,7 @@ async fn removing_an_agent_retires_the_hooks_that_target_it_even_while_withheld(
     fx.state
         .agent_remove(&json!({"entity_id": fx.owner, "agent_id": fx.worker}))
         .unwrap();
+    fx.state.settle_webhook_retirement();
 
     assert_eq!(
         hooks.asked(),
@@ -274,6 +299,7 @@ async fn a_failed_cleanup_never_blocks_removing_the_agent() {
         .unwrap();
 
     assert_eq!(removed["agent_id"], fx.worker);
+    fx.state.settle_webhook_retirement();
     assert_eq!(hooks.asked().len(), 1);
 }
 
@@ -283,6 +309,47 @@ async fn forgetting_a_run_retires_every_hook_its_agents_held() {
     let mut fx = project_with(hooks.clone(), true);
 
     fx.state.forget_run(&fx.owner);
+    fx.state.settle_webhook_retirement();
 
     assert_eq!(hooks.asked(), [json!({"entity_removed": fx.owner})]);
+}
+
+#[tokio::test]
+async fn retirement_runs_off_the_app_lock() {
+    let hooks = Arc::new(AgentHooks::default());
+    let mut fx = project_with(hooks.clone(), true);
+    let stalled = hooks.retiring.lock().unwrap();
+
+    // The removal returns while the retirement it queued cannot run.
+    fx.state
+        .agent_remove(&json!({"entity_id": fx.owner, "agent_id": fx.worker}))
+        .unwrap();
+    assert!(hooks.asked().is_empty());
+
+    drop(stalled);
+    fx.state.settle_webhook_retirement();
+    assert_eq!(
+        hooks.asked(),
+        [json!({"target_removed": [fx.owner, fx.worker]})]
+    );
+}
+
+#[tokio::test]
+async fn a_boot_reconciles_hooks_against_every_agent_it_recovered() {
+    let first = Arc::new(AgentHooks::default());
+    let fx = project_with(first.clone(), true);
+    fx.state.settle_webhook_retirement();
+    assert_eq!(*first.reconciled.lock().unwrap(), [HashSet::new()]);
+
+    let rebooted = Arc::new(AgentHooks::default());
+    let state = fx.state.with_webhook_settings(rebooted.clone());
+    state.settle_webhook_retirement();
+    let live = rebooted.reconciled.lock().unwrap().clone();
+    let held = |agent: &str| WebhookTarget {
+        entity_id: fx.owner.clone(),
+        agent_id: agent.to_owned(),
+    };
+    assert_eq!(live.len(), 1);
+    assert!(live[0].contains(&held(&fx.worker)), "{live:?}");
+    assert!(rebooted.asked().is_empty());
 }

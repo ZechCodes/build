@@ -92,7 +92,7 @@ impl AppState {
 fn create(settings: &dyn WebhookSettings, request: HookRequest) -> Result<Value, String> {
     let hook = settings
         .register(request, now_ms())
-        .map_err(|refused| refused.to_string())?;
+        .map_err(agent_refusal)?;
     reply(&Created {
         hook,
         credential: CREDENTIAL_NOTE,
@@ -106,8 +106,8 @@ fn delete(
     hook_id: &str,
 ) -> Result<Value, String> {
     let deleted = settings
-        .delete_own(owner, hook_id, &format!("agent-delete-{hook_id}"))
-        .map_err(refusal_message)?;
+        .delete_own(owner, hook_id, &agent_delete_operation(hook_id))
+        .map_err(agent_refusal)?;
     reply(&Deleted {
         hook_id: deleted.hook_id,
         state: RevokedState::Revoked,
@@ -116,31 +116,40 @@ fn delete(
     })
 }
 
+/// The operation id an agent's delete of `hook_id` runs under, one per hook
+/// so a retry replays it. Its own prefix keeps it apart from settings' ids.
+fn agent_delete_operation(hook_id: &str) -> String {
+    format!("agent-delete:{hook_id}")
+}
+
+/// What an agent reads when a tool is refused: what is wrong with its own
+/// request said plainly, anything else in the settings wording.
+fn agent_refusal(refused: ControlError) -> String {
+    match refused {
+        ControlError::Unsupported | ControlError::Script | ControlError::TargetMissing => {
+            refused.to_string()
+        }
+        other => refusal_message(other),
+    }
+}
+
 impl AppState {
     /// `agent_id` of `entity_id` is gone: its hooks stop dispatching. Runs
-    /// whether or not webhooks are offered, and never blocks the removal.
+    /// whether or not webhooks are offered, off the lock, and never blocks
+    /// the removal.
     pub(in crate::app) fn retire_agent_hooks(&self, entity_id: &str, agent_id: &str) {
-        let target = WebhookTarget {
-            entity_id: entity_id.to_owned(),
-            agent_id: agent_id.to_owned(),
-        };
-        self.retire_hooks(|settings| settings.target_removed(&target));
+        if let Some(retirement) = &self.webhook_retirement {
+            retirement.target_removed(WebhookTarget {
+                entity_id: entity_id.to_owned(),
+                agent_id: agent_id.to_owned(),
+            });
+        }
     }
 
     /// Every agent of `entity_id` is gone, as [`retire_agent_hooks`](Self::retire_agent_hooks).
     pub(in crate::app) fn retire_entity_hooks(&self, entity_id: &str) {
-        self.retire_hooks(|settings| settings.entity_removed(entity_id));
-    }
-
-    fn retire_hooks(
-        &self,
-        retire: impl FnOnce(&dyn WebhookSettings) -> Result<Vec<String>, ControlError>,
-    ) {
-        let Some(settings) = self.webhook_settings.as_deref() else {
-            return;
-        };
-        if let Err(error) = retire(settings) {
-            eprintln!("webhook target cleanup failed: {error}");
+        if let Some(retirement) = &self.webhook_retirement {
+            retirement.entity_removed(entity_id.to_owned());
         }
     }
 }

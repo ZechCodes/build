@@ -22,11 +22,15 @@ use serde::{Deserialize, Serialize};
 pub const WEBHOOKS_CAPABILITY: &str = "webhooks.v1";
 
 /// The verbs, withheld with the capability while [`WEBHOOKS_ENABLED`] is off.
+pub const WEBHOOKS_LIST: &str = "webhooks.list";
+pub const WEBHOOKS_CALLS: &str = "webhooks.calls";
+pub const WEBHOOKS_DELETE: &str = "webhooks.delete";
+pub const WEBHOOKS_ROTATE: &str = "webhooks.rotate";
 pub const WEBHOOK_METHODS: [&str; 4] = [
-    "webhooks.list",
-    "webhooks.calls",
-    "webhooks.delete",
-    "webhooks.rotate",
+    WEBHOOKS_LIST,
+    WEBHOOKS_CALLS,
+    WEBHOOKS_DELETE,
+    WEBHOOKS_ROTATE,
 ];
 
 /// Off until calls reach agents (#1520): one switch for dispatch and the
@@ -221,7 +225,7 @@ const FAILED: &str = "Build couldn't update its webhook records.";
 /// The sentence a control failure crosses the drain as.
 pub(crate) fn refusal_message(error: ControlError) -> String {
     match error {
-        ControlError::NotFound => NOT_FOUND,
+        ControlError::NotFound | ControlError::TargetMissing => NOT_FOUND,
         ControlError::Conflict => CHANGED,
         ControlError::PendingChanged(_) => PENDING_CHANGED,
         ControlError::Unavailable => UNREACHABLE,
@@ -291,6 +295,7 @@ mod tests {
     fn every_refusal_sentence_reads_back_as_its_code() {
         let codes = [
             (ControlError::NotFound, "not_found"),
+            (ControlError::TargetMissing, "not_found"),
             (ControlError::Conflict, "conflict"),
             (ControlError::PendingChanged(3), "conflict"),
             (ControlError::Unavailable, "unavailable"),

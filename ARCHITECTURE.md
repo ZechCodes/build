@@ -1595,6 +1595,16 @@ revision, truncated}`) is metadata only: it invalidates a scope and clients
 re-read. The controls stay gated until delivery is wired (#1520). Request and
 response fixtures live in `fixtures/api/v1/`.
 
+The registry keeps hook state honest; refusing a call is delivery's job. A
+removed agent, task or plan marks its hooks `target_missing` and the bridge
+revokes them upstream (off the app lock, retried at the next boot or
+registration); a re-pair marks the old pairing's hooks `pairing_replaced`,
+readable but immutable. A delete whose hosted reply says conflict or not found
+settles locally only after a hosted list shows the hook revoked or absent.
+Nothing in production yet refuses a delivered call for a revoked or missing
+target: #1520 owns that delivery-time refusal, and `webhooks.v1` stays
+withheld until it lands.
+
 ### Sealed push content
 
 A browser push (#191) says what happened (#200): a task's `#N title` and the

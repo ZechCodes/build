@@ -2,7 +2,7 @@
 //! app lock on the blocking pool. Each call drives the hosted request on the
 //! bridge's runtime from that thread; never call these from async code.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 use super::{
@@ -56,6 +56,8 @@ pub(crate) trait WebhookSettings: Send + Sync {
     fn target_removed(&self, target: &WebhookTarget) -> Result<Vec<String>, ControlError>;
     /// Every agent of `entity_id` is gone; returns the hooks that changed.
     fn entity_removed(&self, entity_id: &str) -> Result<Vec<String>, ControlError>;
+    /// Settle the registry at boot against the targets that exist.
+    fn reconcile(&self, live: &HashSet<WebhookTarget>);
 }
 
 impl<A: WebhookDeviceApi + Send + Sync> WebhookSettings for HookControls<A> {
@@ -134,6 +136,13 @@ impl<A: WebhookDeviceApi + Send + Sync> WebhookSettings for HookControls<A> {
 
     fn entity_removed(&self, entity_id: &str) -> Result<Vec<String>, ControlError> {
         HookControls::entity_removed(self, entity_id)
+    }
+
+    fn reconcile(&self, live: &HashSet<WebhookTarget>) {
+        let now_ms = u64::try_from(crate::agent::now_ms()).unwrap_or(u64::MAX);
+        if block_on(HookControls::reconcile(self, live, now_ms)).is_err() {
+            eprintln!("webhook registry reconcile could not run");
+        }
     }
 }
 

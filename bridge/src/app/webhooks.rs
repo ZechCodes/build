@@ -1,7 +1,7 @@
 //! The `webhooks.*` settings verbs (#1519): admission under the app lock,
 //! the signed hosted work deferred off it. Only the verified paired device's
 //! user may manage this device's hooks.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -15,19 +15,33 @@ use crate::api::v1::webhooks::{
 use crate::api::v1::{answer, Answer};
 use crate::api::ApiError;
 use crate::execution::CallContext;
+use crate::store::webhook_inbox::WebhookTarget;
 use crate::webhook_controls::{ControlError, IssuedCredential, WebhookSettings, CREDENTIAL_HEADER};
 
 mod agent_hooks;
 mod device;
+mod retirement;
+pub(in crate::app) use retirement::HookRetirement;
 #[cfg(test)]
 mod tests;
 
 type Work = Box<dyn FnOnce(&dyn WebhookSettings) -> Result<Value, String> + Send>;
 
 impl AppState {
+    /// Wire this device's hook controls, and settle their registry against
+    /// the agents this boot recovered.
     pub(crate) fn with_webhook_settings(mut self, settings: Arc<dyn WebhookSettings>) -> Self {
+        self.webhook_retirement = HookRetirement::start(settings.clone(), self.live_targets());
         self.webhook_settings = Some(settings);
         self
+    }
+
+    /// Wait for queued hook retirements, for tests that assert on them.
+    #[cfg(test)]
+    pub(crate) fn settle_webhook_retirement(&self) {
+        if let Some(retirement) = &self.webhook_retirement {
+            retirement.settle();
+        }
     }
 
     #[cfg(test)]
@@ -152,6 +166,21 @@ impl AppState {
             work(settings.as_ref())
         })));
         answer(Ok(Value::Null))
+    }
+
+    /// Every agent a hook may target now.
+    fn live_targets(&self) -> HashSet<WebhookTarget> {
+        let plans = self.plans.iter().map(|(id, plan)| (id, &plan.agents));
+        let runs = self.runs.iter().map(|(id, run)| (id, &run.agents));
+        plans
+            .chain(runs)
+            .flat_map(|(entity_id, roster)| {
+                roster.iter().map(move |agent| WebhookTarget {
+                    entity_id: entity_id.clone(),
+                    agent_id: agent.id.clone(),
+                })
+            })
+            .collect()
     }
 
     /// Every agent's display name by id, for the target column.

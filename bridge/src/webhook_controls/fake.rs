@@ -16,6 +16,14 @@ pub(super) struct FakeState {
     pub pending: BTreeMap<String, u64>,
     pub deleted: Vec<String>,
     pub operations: BTreeMap<String, String>,
+    /// operation id → (hook id, expected pending, first reply), as hosted
+    /// replays a known deletion before it looks at anything else.
+    pub deletions: BTreeMap<String, (String, u64, Deletion)>,
+    pub delete_calls: Vec<(String, u64, String)>,
+    pub lose_next_delete: bool,
+    /// Runs inside the next registration, after the hosted side committed
+    /// it and before its reply reaches the bridge.
+    pub during_register: Option<Box<dyn FnOnce() + Send>>,
     pub register_calls: usize,
     pub lose_next_publish: bool,
     pub lose_next_register: bool,
@@ -109,8 +117,11 @@ impl WebhookDeviceApi for FakeHosted {
                     .insert(hook.registration_key.clone(), (hook_id, hook.clone()));
             }
             let (hook_id, fields) = s.hooks[&hook.registration_key].clone();
-            if &fields != hook {
+            if &fields != hook || s.deleted.contains(&hook_id) {
                 return Err(DeviceFailure::Conflict);
+            }
+            if let Some(interleaved) = s.during_register.take() {
+                interleaved();
             }
             lost(&mut s.lose_next_register)?;
             Ok(Registration { hook_id })
@@ -155,21 +166,42 @@ impl WebhookDeviceApi for FakeHosted {
         operation_id: &str,
     ) -> Result<Deletion, DeviceFailure> {
         self.with(|s| {
+            s.delete_calls
+                .push((hook_id.into(), expected_pending, operation_id.into()));
+            if s.unavailable {
+                return Err(DeviceFailure::Unavailable);
+            }
+            if let Some((hook, expected, first)) = s.deletions.get(operation_id).cloned() {
+                if hook != hook_id || expected != expected_pending {
+                    return Err(DeviceFailure::Conflict);
+                }
+                lost(&mut s.lose_next_delete)?;
+                return Ok(Deletion {
+                    replayed: true,
+                    ..first
+                });
+            }
+            if s.deleted.iter().any(|deleted| deleted == hook_id) {
+                return Err(DeviceFailure::NotFound);
+            }
             let pending = s.pending.get(hook_id).copied().unwrap_or(0);
             if pending != expected_pending {
                 return Err(DeviceFailure::PendingChanged(pending));
             }
-            let replayed = s
-                .operations
-                .insert(operation_id.into(), hook_id.into())
-                .is_some();
+            s.operations.insert(operation_id.into(), hook_id.into());
             s.deleted.push(hook_id.into());
-            Ok(Deletion {
+            let first = Deletion {
                 hook_id: hook_id.into(),
                 cancelled: pending,
                 deleted_at_ms: 7_000,
-                replayed,
-            })
+                replayed: false,
+            };
+            s.deletions.insert(
+                operation_id.into(),
+                (hook_id.into(), expected_pending, first.clone()),
+            );
+            lost(&mut s.lose_next_delete)?;
+            Ok(first)
         })
     }
 
@@ -186,7 +218,9 @@ impl WebhookDeviceApi for FakeHosted {
             }
             Ok(HookPage {
                 hooks: s.listed_hooks.clone(),
-                next_cursor: Some("next-hooks".into()),
+                // The page after `next-hooks` is the last, so callers that
+                // page to the end stop.
+                next_cursor: (cursor.as_deref() != Some("next-hooks")).then(|| "next-hooks".into()),
             })
         })
     }

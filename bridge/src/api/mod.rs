@@ -252,10 +252,10 @@ pub const UNADVERTISED_CAPABILITIES: &[&str] = if v1::webhooks::WEBHOOKS_ENABLED
 } else {
     &[
         v1::webhooks::WEBHOOKS_CAPABILITY,
-        v1::webhooks::WEBHOOK_METHODS[0],
-        v1::webhooks::WEBHOOK_METHODS[1],
-        v1::webhooks::WEBHOOK_METHODS[2],
-        v1::webhooks::WEBHOOK_METHODS[3],
+        v1::webhooks::WEBHOOKS_LIST,
+        v1::webhooks::WEBHOOKS_CALLS,
+        v1::webhooks::WEBHOOKS_DELETE,
+        v1::webhooks::WEBHOOKS_ROTATE,
     ]
 };
 

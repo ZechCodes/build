@@ -384,6 +384,7 @@ pub struct AppState {
     secret_edit: Option<Arc<crate::secrets::EditAdmission>>,
     secret_management: crate::api::v1::secrets::ManagementRollout,
     webhook_settings: Option<Arc<dyn crate::webhook_controls::WebhookSettings>>,
+    webhook_retirement: Option<webhooks::HookRetirement>,
     webhooks: crate::api::v1::webhooks::WebhookRollout,
     secret_upload_opener: Option<Arc<dyn crate::secrets::upload::UploadOpener>>,
     task_secret_upload_opener:
@@ -849,6 +850,7 @@ impl AppState {
             secret_edit: None,
             secret_management: Default::default(),
             webhook_settings: None,
+            webhook_retirement: None,
             webhooks: Default::default(),
             secret_upload_opener: None,
             task_secret_upload_opener: None,

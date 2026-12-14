@@ -34,11 +34,13 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         agent_names: &HashMap<String, String>,
     ) -> Result<HookList, ControlError> {
         let page = self.api.list_hooks(project_id, cursor, limit).await?;
-        let hooks = page
-            .hooks
-            .iter()
-            .map(|hosted| Ok(hook_view(hosted, &self.hook_context(hosted, agent_names)?)))
-            .collect::<Result<_, ControlError>>()?;
+        let mut hooks = Vec::with_capacity(page.hooks.len());
+        for hosted in &page.hooks {
+            hooks.push(hook_view(
+                hosted,
+                &self.hook_context(hosted, agent_names).await?,
+            ));
+        }
         Ok(HookList {
             hooks,
             next_cursor: page.next_cursor,
@@ -54,7 +56,7 @@ impl<A: WebhookDeviceApi> HookControls<A> {
     ) -> Result<CallList, ControlError> {
         let page = self.api.list_calls(hook_id, cursor, limit).await?;
         let ids: Vec<String> = page.calls.iter().map(|c| c.delivery_id.clone()).collect();
-        let progress = self.local_progress(hook_id, &ids)?;
+        let progress = self.local_progress(hook_id, &ids).await?;
         let calls = page
             .calls
             .iter()
@@ -66,18 +68,18 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         })
     }
 
-    fn hook_context(
+    async fn hook_context(
         &self,
         hosted: &HostedHook,
         agent_names: &HashMap<String, String>,
     ) -> Result<HookContext, ControlError> {
-        let record = self.store.webhook_hook(&hosted.hook_id)?;
+        let record = self.store.webhook_hook(&hosted.hook_id).await?;
         let last_ids: Vec<String> = hosted
             .last_call
             .iter()
             .map(|c| c.delivery_id.clone())
             .collect();
-        let mut progress = self.local_progress(&hosted.hook_id, &last_ids)?;
+        let mut progress = self.local_progress(&hosted.hook_id, &last_ids).await?;
         Ok(HookContext {
             agent_name: agent_names.get(&hosted.target_agent_id).cloned(),
             recorded_credential: record.as_ref().map(|r| r.credential.clone()),
@@ -86,12 +88,15 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         })
     }
 
-    fn local_progress(
+    async fn local_progress(
         &self,
         hook_id: &str,
         delivery_ids: &[String],
     ) -> Result<HashMap<String, LocalProgress>, ControlError> {
-        let rows = self.store.webhook_call_progress(hook_id, delivery_ids)?;
+        let rows = self
+            .store
+            .webhook_call_progress(hook_id, delivery_ids)
+            .await?;
         Ok(rows
             .into_iter()
             .filter_map(|(id, row)| {

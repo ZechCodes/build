@@ -38,6 +38,8 @@ CREATE INDEX IF NOT EXISTS webhook_inbox_by_state
  ON webhook_inbox(state, received_at_ms, device_id, device_epoch, delivery_id);
 CREATE INDEX IF NOT EXISTS webhook_inbox_by_hook
  ON webhook_inbox(device_id, hook_id, state, received_at_ms);
+CREATE INDEX IF NOT EXISTS webhook_inbox_by_delivery
+ ON webhook_inbox(hook_id, delivery_id, device_epoch);
 CREATE INDEX IF NOT EXISTS webhook_inbox_queue
  ON webhook_inbox(queue_position) WHERE state='delivering';
 CREATE INDEX IF NOT EXISTS webhook_inbox_target_queue

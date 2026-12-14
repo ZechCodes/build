@@ -131,6 +131,8 @@ impl WebhookSettings for FakeSettings {
     fn entity_removed(&self, _: &str) -> Result<Vec<String>, ControlError> {
         unreachable!("settings never removes a target")
     }
+
+    fn reconcile(&self, _: &std::collections::HashSet<WebhookTarget>) {}
 }
 
 fn app(settings: Arc<FakeSettings>) -> (tempfile::TempDir, AppState) {

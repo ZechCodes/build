@@ -39,7 +39,20 @@ CREATE TABLE IF NOT EXISTS webhook_hook_operations (
  kind TEXT NOT NULL,
  hook_id TEXT NOT NULL,
  result TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS webhook_retired_targets (
+ entity_id TEXT NOT NULL,
+ agent_id TEXT NOT NULL,
+ PRIMARY KEY (entity_id, agent_id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS webhook_hook_delete_requests (
+ operation_id TEXT PRIMARY KEY NOT NULL,
+ hook_id TEXT NOT NULL,
+ expected_pending INTEGER NOT NULL
 ) STRICT;";
+
+/// The `agent_id` a retired-target marker holds for a whole entity.
+pub(super) const WHOLE_ENTITY: &str = "";
 
 pub(super) const COLUMNS: &str = "registration_key, hook_id, device_id, device_epoch, project_id, \
      target_entity_id, target_agent_id, handler_revision, label, state, created_at_ms, \
@@ -58,7 +71,11 @@ pub(super) fn sql_u64(value: u64) -> Result<i64, StoreError> {
 }
 
 fn u64_at(row: &Row<'_>, index: usize) -> rusqlite::Result<u64> {
-    let value: i64 = row.get(index)?;
+    u64_from(index, row.get(index)?)
+}
+
+/// A stored count or time; a negative one is a damaged row, never zero.
+fn u64_from(index: usize, value: i64) -> rusqlite::Result<u64> {
     u64::try_from(value).map_err(|failure| {
         rusqlite::Error::FromSqlConversionFailure(index, Type::Integer, Box::new(failure))
     })
@@ -90,7 +107,7 @@ pub(super) fn record_from_row(row: &Row<'_>) -> rusqlite::Result<WebhookHookReco
         credential: WebhookCredentialMeta {
             key_version: u64_at(row, 11)?,
             rotated_at_ms: u64_at(row, 12)?,
-            previous_valid_until_ms: previous.map(|value| value.max(0) as u64),
+            previous_valid_until_ms: previous.map(|value| u64_from(13, value)).transpose()?,
         },
         credential_issued: row.get(14)?,
         revision: u64_at(row, 15)?,

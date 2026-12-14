@@ -37,6 +37,15 @@ fn active(store: &Store, key: &str, project: &str, agent: &str, hook_id: &str, a
         .expect("activate");
 }
 
+/// Drive an async registry read on a private runtime, as a sync test.
+fn block_on<T>(read: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(read)
+}
+
 fn registry_error(result: Result<impl std::fmt::Debug, StoreError>) -> WebhookHookError {
     match result {
         Err(StoreError::WebhookHooks(error)) => error,
@@ -52,10 +61,11 @@ fn a_reserved_hook_is_unlisted_until_the_hosted_side_issues_its_id() {
         .expect("reserve");
     assert_eq!(reserved.state, WebhookHookState::Registering);
     assert_eq!(reserved.hook_id, None);
-    assert!(store
-        .webhook_hooks_page(&WebhookHookPage::first(None, 50))
-        .expect("list")
-        .is_empty());
+    assert!(
+        block_on(store.webhook_hooks_page(&WebhookHookPage::first(None, 50)))
+            .expect("list")
+            .is_empty()
+    );
 
     let hook = store
         .webhook_hook_activate("reg-1", "hook-1", 2_000)
@@ -71,9 +81,8 @@ fn a_reserved_hook_is_unlisted_until_the_hosted_side_issues_its_id() {
             previous_valid_until_ms: None,
         }
     );
-    let listed = store
-        .webhook_hooks_page(&WebhookHookPage::first(None, 50))
-        .expect("list");
+    let listed =
+        block_on(store.webhook_hooks_page(&WebhookHookPage::first(None, 50))).expect("list");
     assert_eq!(listed, vec![hook]);
 }
 
@@ -151,31 +160,31 @@ fn pages_filter_by_project_and_continue_after_the_cursor() {
     let ids = |page: Vec<WebhookHookRecord>| -> Vec<String> {
         page.into_iter().filter_map(|hook| hook.hook_id).collect()
     };
-    let first = store
-        .webhook_hooks_page(&WebhookHookPage::first(None, 2))
-        .expect("first page");
+    let first =
+        block_on(store.webhook_hooks_page(&WebhookHookPage::first(None, 2))).expect("first page");
     assert_eq!(ids(first.clone()), ["hook-1", "hook-2"]);
     let after = WebhookHookCursor::after(first.last().expect("a row"));
-    let rest = store
-        .webhook_hooks_page(&WebhookHookPage {
-            project_id: None,
-            after: Some(after),
-            limit: 2,
-        })
-        .expect("second page");
+    let rest = block_on(store.webhook_hooks_page(&WebhookHookPage {
+        project_id: None,
+        after: Some(after),
+        limit: 2,
+    }))
+    .expect("second page");
     assert_eq!(ids(rest), ["hook-3"]);
-    let project = store
-        .webhook_hooks_page(&WebhookHookPage::first(Some("proj-a".into()), 50))
-        .expect("project page");
+    let project =
+        block_on(store.webhook_hooks_page(&WebhookHookPage::first(Some("proj-a".into()), 50)))
+            .expect("project page");
     assert_eq!(ids(project), ["hook-1", "hook-3"]);
 }
 
 #[test]
 fn every_change_advances_the_registry_revision() {
     let (_dir, store) = store();
-    let start = store.webhook_hooks_revision().expect("revision");
+    let start = block_on(store.webhook_hooks_revision()).expect("revision");
     active(&store, "reg-1", "proj-a", "agent-1", "hook-1", 2_000);
-    let activated = store.webhook_hook("hook-1").expect("read").expect("hook");
+    let activated = block_on(store.webhook_hook("hook-1"))
+        .expect("read")
+        .expect("hook");
     assert!(activated.revision > start);
     store
         .webhook_hook_record_rotation(
@@ -187,11 +196,13 @@ fn every_change_advances_the_registry_revision() {
             },
         )
         .expect("rotate");
-    let rotated = store.webhook_hook("hook-1").expect("read").expect("hook");
+    let rotated = block_on(store.webhook_hook("hook-1"))
+        .expect("read")
+        .expect("hook");
     assert!(rotated.revision > activated.revision);
     assert_eq!(rotated.credential.key_version, 2);
     assert_eq!(
-        store.webhook_hooks_revision().expect("revision"),
+        block_on(store.webhook_hooks_revision()).expect("revision"),
         rotated.revision
     );
 }
@@ -213,9 +224,8 @@ fn a_revoked_hook_stays_listed_and_frees_its_label() {
         .webhook_hook_reserve(&new_hook("reg-9", "proj-a", "agent-1", "reg-1"))
         .expect("the label is free again");
     assert_eq!(fresh.state, WebhookHookState::Registering);
-    let listed = store
-        .webhook_hooks_page(&WebhookHookPage::first(None, 50))
-        .expect("list");
+    let listed =
+        block_on(store.webhook_hooks_page(&WebhookHookPage::first(None, 50))).expect("list");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].state, WebhookHookState::Revoked);
 }
@@ -238,15 +248,20 @@ fn removing_a_target_marks_only_its_live_hooks() {
         .expect("mark");
     let ids: Vec<_> = affected.iter().filter_map(|h| h.hook_id.clone()).collect();
     assert_eq!(ids, ["hook-1"]);
-    let state = |id: &str| store.webhook_hook(id).expect("read").expect("hook").state;
+    let state = |id: &str| {
+        block_on(store.webhook_hook(id))
+            .expect("read")
+            .expect("hook")
+            .state
+    };
     assert_eq!(state("hook-1"), WebhookHookState::TargetMissing);
     assert_eq!(state("hook-2"), WebhookHookState::Active);
     assert_eq!(state("hook-3"), WebhookHookState::Revoked);
-    // The unfinished reservation is dropped: it never got an id to revoke.
-    assert_eq!(
-        registry_error(store.webhook_hook_activate("reg-4", "hook-4", 3_000)),
-        WebhookHookError::NotFound
-    );
+    // The unfinished reservation is kept, marked: its hosted hook may exist.
+    let late = store
+        .webhook_hook_activate("reg-4", "hook-4", 3_000)
+        .expect("a late reply is still recorded");
+    assert_eq!(late.state, WebhookHookState::TargetMissing);
 }
 
 #[test]
@@ -280,14 +295,19 @@ fn removing_an_entity_marks_every_agent_it_held() {
         .expect("mark");
     let ids: Vec<_> = affected.iter().filter_map(|h| h.hook_id.clone()).collect();
     assert_eq!(ids, ["hook-1", "hook-2"]);
-    let state = |id: &str| store.webhook_hook(id).expect("read").expect("hook").state;
+    let state = |id: &str| {
+        block_on(store.webhook_hook(id))
+            .expect("read")
+            .expect("hook")
+            .state
+    };
     assert_eq!(state("hook-1"), WebhookHookState::TargetMissing);
     assert_eq!(state("hook-2"), WebhookHookState::TargetMissing);
     assert_eq!(state("hook-4"), WebhookHookState::Active);
-    assert_eq!(
-        registry_error(store.webhook_hook_activate("reg-3", "hook-3", 3_000)),
-        WebhookHookError::NotFound
-    );
+    let late = store
+        .webhook_hook_activate("reg-3", "hook-3", 3_000)
+        .expect("a late reply is still recorded");
+    assert_eq!(late.state, WebhookHookState::TargetMissing);
 }
 
 #[test]
@@ -304,12 +324,11 @@ fn an_operation_result_is_recorded_once_and_replayed() {
         .webhook_hook_finish_operation(&op, Some(WebhookHookState::Revoked), None)
         .expect("finish");
     assert_eq!(
-        store.webhook_hook_operation("op-1").expect("read"),
+        block_on(store.webhook_hook_operation("op-1")).expect("read"),
         Some(op.clone())
     );
     assert_eq!(
-        store
-            .webhook_hook("hook-1")
+        block_on(store.webhook_hook("hook-1"))
             .expect("read")
             .expect("hook")
             .state,
@@ -352,7 +371,9 @@ fn a_superseded_rotation_reply_never_replaces_the_current_credential() {
     store
         .webhook_hook_finish_operation(&v3_op, None, Some(&v3))
         .expect("v3 finishes");
-    let current = store.webhook_hook("hook-1").expect("read").expect("hook");
+    let current = block_on(store.webhook_hook("hook-1"))
+        .expect("read")
+        .expect("hook");
     store
         .webhook_hook_finish_operation(&v2_op, None, Some(&v2))
         .expect("the late v2 reply is still recorded");
@@ -362,19 +383,18 @@ fn a_superseded_rotation_reply_never_replaces_the_current_credential() {
     drop(store);
 
     let reopened = Store::new(dir.path()).expect("store reopens");
-    let hook = reopened
-        .webhook_hook("hook-1")
+    let hook = block_on(reopened.webhook_hook("hook-1"))
         .expect("read")
         .expect("hook");
     assert_eq!(hook.credential, v3);
     assert_eq!(hook.revision, current.revision);
     assert!(hook.credential_issued);
     assert_eq!(
-        reopened.webhook_hook_operation("op-v2").expect("read"),
+        block_on(reopened.webhook_hook_operation("op-v2")).expect("read"),
         Some(v2_op)
     );
     assert_eq!(
-        reopened.webhook_hook_operation("op-v3").expect("read"),
+        block_on(reopened.webhook_hook_operation("op-v3")).expect("read"),
         Some(v3_op)
     );
 }
@@ -407,13 +427,242 @@ fn call_progress_reads_the_inbox_by_hook_and_delivery_without_its_contents() {
     assert_eq!(claimed.id.delivery_id, "d-1");
 
     let ids = ["d-1".to_owned(), "d-2".to_owned(), "d-unknown".to_owned()];
-    let progress = store.webhook_call_progress("hk_1", &ids).unwrap();
+    let progress = block_on(store.webhook_call_progress("hk_1", &ids)).unwrap();
     assert_eq!(progress.len(), 2);
     let running = &progress["d-1"];
     assert_eq!((running.state.as_str(), running.attempt), ("running", 1));
     assert_eq!(progress["d-2"].state, "pending");
-    assert!(store
-        .webhook_call_progress("hk_other", &ids)
+    assert!(block_on(store.webhook_call_progress("hk_other", &ids))
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn a_target_retired_before_its_reservation_cannot_be_reserved() {
+    let (_dir, store) = store();
+    store
+        .webhook_hooks_target_removed(&target("agent-1"))
+        .expect("retire");
+    assert_eq!(
+        registry_error(
+            store.webhook_hook_reserve(&new_hook("reg-1", "proj-a", "agent-1", "Deploys"))
+        ),
+        WebhookHookError::TargetGone
+    );
+    store
+        .webhook_hooks_entity_removed("run-agent-2")
+        .expect("retire entity");
+    assert_eq!(
+        registry_error(
+            store.webhook_hook_reserve(&new_hook("reg-2", "proj-a", "agent-2", "Deploys"))
+        ),
+        WebhookHookError::TargetGone
+    );
+    // Another agent is untouched.
+    store
+        .webhook_hook_reserve(&new_hook("reg-3", "proj-a", "agent-3", "Deploys"))
+        .expect("a live target reserves");
+}
+
+#[test]
+fn a_target_retired_before_activation_keeps_its_reservation_for_cleanup() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Store::new(dir.path()).expect("store opens");
+    store
+        .webhook_hook_reserve(&new_hook("reg-1", "proj-a", "agent-1", "Deploys"))
+        .expect("reserve");
+    let announced = store
+        .webhook_hooks_target_removed(&target("agent-1"))
+        .expect("retire");
+    assert!(
+        announced.is_empty(),
+        "a reservation has no hook to announce"
+    );
+    drop(store);
+
+    // The cleanup record survives a restart until its hosted hook is known.
+    let store = Store::new(dir.path()).expect("store reopens");
+    let orphans = store.webhook_hooks_orphaned("dev-1").expect("orphans");
+    assert_eq!(orphans.len(), 1);
+    assert_eq!(orphans[0].registration_key, "reg-1");
+    assert!(store
+        .webhook_hooks_orphaned("dev-2")
+        .expect("orphans")
+        .is_empty());
+    let late = store
+        .webhook_hook_activate("reg-1", "hook-1", 3_000)
+        .expect("activate");
+    assert_eq!(late.state, WebhookHookState::TargetMissing);
+    assert_eq!(late.hook_id.as_deref(), Some("hook-1"));
+    assert!(store
+        .webhook_hooks_orphaned("dev-1")
+        .expect("orphans")
+        .is_empty());
+    // A conflict on re-registration drops a reservation with no hosted hook.
+    store
+        .webhook_hook_reserve(&new_hook("reg-2", "proj-a", "agent-9", "Other"))
+        .expect("reserve");
+    store
+        .webhook_hooks_target_removed(&target("agent-9"))
+        .expect("retire");
+    store.webhook_hook_abandon("reg-2").expect("abandon");
+    assert!(store
+        .webhook_hooks_orphaned("dev-1")
+        .expect("orphans")
+        .is_empty());
+}
+
+#[test]
+fn the_boot_reconcile_replaces_other_pairings_and_retires_missing_targets() {
+    let (_dir, store) = store();
+    active(&store, "reg-1", "proj-a", "agent-1", "hook-1", 2_000);
+    active(&store, "reg-2", "proj-a", "agent-2", "hook-2", 2_000);
+    let mut old_pairing = new_hook("reg-3", "proj-a", "agent-1", "Old");
+    old_pairing.device_id = "dev-0".into();
+    store.webhook_hook_reserve(&old_pairing).expect("reserve");
+    store
+        .webhook_hook_activate("reg-3", "hook-3", 1_500)
+        .expect("activate");
+    store
+        .webhook_hooks_target_removed(&target("agent-5"))
+        .expect("retired last boot");
+
+    let live: std::collections::HashSet<_> = [target("agent-1"), target("agent-5")].into();
+    let changed = store
+        .webhook_hooks_reconcile_boot("dev-1", &live)
+        .expect("reconcile");
+    let mut ids: Vec<_> = changed.iter().filter_map(|h| h.hook_id.clone()).collect();
+    ids.sort();
+    assert_eq!(ids, ["hook-2", "hook-3"]);
+    let state = |id: &str| {
+        block_on(store.webhook_hook(id))
+            .expect("read")
+            .expect("hook")
+            .state
+    };
+    assert_eq!(state("hook-1"), WebhookHookState::Active);
+    assert_eq!(state("hook-2"), WebhookHookState::TargetMissing);
+    // The old pairing's hook stays readable, and final.
+    assert_eq!(state("hook-3"), WebhookHookState::PairingReplaced);
+    // The markers only guard a registration racing a removal; boot clears them.
+    store
+        .webhook_hook_reserve(&new_hook("reg-5", "proj-a", "agent-5", "Back"))
+        .expect("a recovered target reserves again");
+    // A second boot changes nothing.
+    assert!(store
+        .webhook_hooks_reconcile_boot("dev-1", &live)
+        .expect("reconcile")
+        .is_empty());
+}
+
+#[test]
+fn a_delete_request_is_kept_until_its_operation_finishes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Store::new(dir.path()).expect("store opens");
+    active(&store, "reg-1", "proj-a", "agent-1", "hook-1", 2_000);
+    assert_eq!(
+        store
+            .webhook_hook_delete_request("op-1", "hook-1", 3)
+            .expect("record"),
+        3
+    );
+    drop(store);
+    let store = Store::new(dir.path()).expect("store reopens");
+    // A retry repeats the first request, whatever count it now holds.
+    assert_eq!(
+        store
+            .webhook_hook_delete_request("op-1", "hook-1", 0)
+            .expect("replay"),
+        3
+    );
+    assert_eq!(
+        registry_error(store.webhook_hook_delete_request("op-1", "hook-2", 3)),
+        WebhookHookError::Conflict
+    );
+    // A request the hosted side refused uncommitted may be sent anew.
+    store
+        .webhook_hook_forget_delete_request("op-1")
+        .expect("forget");
+    assert_eq!(
+        store
+            .webhook_hook_delete_request("op-1", "hook-1", 5)
+            .expect("record"),
+        5
+    );
+    let op = WebhookHookOperation {
+        operation_id: "op-1".into(),
+        kind: WebhookOperationKind::Delete,
+        hook_id: "hook-1".into(),
+        result: serde_json::json!({"cancelled": 5, "deleted_at_ms": 7_000}),
+    };
+    assert!(store
+        .webhook_hook_finish_operation(&op, Some(WebhookHookState::Revoked), None)
+        .expect("finish"));
+    let left: i64 = store
+        .writer_for_test()
+        .query_row(
+            "SELECT COUNT(*) FROM webhook_hook_delete_requests",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+    assert!(!store
+        .webhook_hook_finish_operation(&op, Some(WebhookHookState::Revoked), None)
+        .expect("replay"));
+}
+
+#[test]
+fn registry_reads_do_not_wait_for_the_writer() {
+    let (_dir, store) = store();
+    active(&store, "reg-1", "proj-a", "agent-1", "hook-1", 2_000);
+    let held = store.writer_for_test();
+    let (hook, progress) = block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let hook = store.webhook_hook("hook-1").await;
+            let page = store
+                .webhook_hooks_page(&WebhookHookPage::first(None, 50))
+                .await;
+            let revision = store.webhook_hooks_revision().await;
+            let operation = store.webhook_hook_operation("op-1").await;
+            assert!(page.is_ok() && revision.is_ok() && operation.is_ok());
+            (
+                hook,
+                store.webhook_call_progress("hk_1", &["d-1".into()]).await,
+            )
+        })
+        .await
+        .expect("reads finish while the writer is held")
+    });
+    drop(held);
+    assert!(hook.expect("read").is_some());
+    assert!(progress.expect("read").is_empty());
+}
+
+#[test]
+fn call_progress_looks_up_the_inbox_by_its_delivery_index() {
+    let (_dir, store) = store();
+    let plan: Vec<String> = {
+        let writer = store.writer_for_test();
+        let mut statement = writer
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT state, attempt, failure_code, settled_at_ms
+                 FROM webhook_inbox WHERE hook_id=?1 AND delivery_id=?2
+                 ORDER BY device_epoch DESC LIMIT 1",
+            )
+            .unwrap();
+        let rows = statement
+            .query_map(["hk_1", "d-1"], |row| row.get::<_, String>(3))
+            .unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    };
+    assert!(
+        plan.iter()
+            .any(|step| step.contains("webhook_inbox_by_delivery")),
+        "{plan:?}"
+    );
+    assert!(
+        !plan.iter().any(|step| step.contains("TEMP B-TREE")),
+        "{plan:?}"
+    );
 }

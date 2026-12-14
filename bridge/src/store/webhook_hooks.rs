@@ -36,6 +36,9 @@ impl Store {
     ) -> Result<WebhookHookRecord, StoreError> {
         validate_new(hook)?;
         self.writer.durable_transaction(|tx| {
+            if target_retired(tx, &hook.target)? {
+                return Err(error(WebhookHookError::TargetGone));
+            }
             if let Some(existing) = select_one(tx, "registration_key=?1", &hook.registration_key)? {
                 return recovered(existing, hook);
             }
@@ -65,31 +68,38 @@ impl Store {
                 return Ok(row);
             }
             let claimed = select_one(tx, "hook_id=?1", hook_id)?.is_some();
-            if row.state != WebhookHookState::Registering || claimed {
+            if !row.awaits_hook_id() || claimed {
                 return Err(error(WebhookHookError::Conflict));
             }
+            // A reservation whose target was retired meanwhile keeps that
+            // state: the caller revokes the hosted hook it now has an id for.
+            let state = match row.state {
+                WebhookHookState::Registering => WebhookHookState::Active,
+                retired => retired,
+            };
             tx.execute(
-                "UPDATE webhook_hooks SET hook_id=?2, state='active', created_at_ms=?3,
+                "UPDATE webhook_hooks SET hook_id=?2, state=?5, created_at_ms=?3,
                  key_version=1, rotated_at_ms=?3, previous_valid_until_ms=NULL, revision=?4
                  WHERE registration_key=?1",
                 params![
                     registration_key,
                     hook_id,
                     created,
-                    sql_u64(next_revision(tx)?)?
+                    sql_u64(next_revision(tx)?)?,
+                    state.as_str(),
                 ],
             )?;
             require_hook(tx, hook_id)
         })
     }
 
-    /// Drop a reservation the hosted service refused. An activated hook is
-    /// never abandoned; it is deleted instead.
+    /// Drop a reservation the hosted service holds no hook for. An activated
+    /// hook is never abandoned; it is deleted instead.
     pub fn webhook_hook_abandon(&self, registration_key: &str) -> Result<(), StoreError> {
         self.in_transaction(
             |tx| match select_one(tx, "registration_key=?1", registration_key)? {
                 None => Ok(()),
-                Some(row) if row.state == WebhookHookState::Registering => {
+                Some(row) if row.awaits_hook_id() => {
                     tx.execute(
                         "DELETE FROM webhook_hooks WHERE registration_key=?1",
                         [registration_key],
@@ -101,12 +111,16 @@ impl Store {
         )
     }
 
-    pub fn webhook_hook(&self, hook_id: &str) -> Result<Option<WebhookHookRecord>, StoreError> {
-        select_one(&self.connection(), "hook_id=?1", hook_id)
+    pub async fn webhook_hook(
+        &self,
+        hook_id: &str,
+    ) -> Result<Option<WebhookHookRecord>, StoreError> {
+        self.webhook_read(|tx| select_one(tx, "hook_id=?1", hook_id))
+            .await
     }
 
     /// Activated hooks in creation order, optionally one project's.
-    pub fn webhook_hooks_page(
+    pub async fn webhook_hooks_page(
         &self,
         page: &WebhookHookPage,
     ) -> Result<Vec<WebhookHookRecord>, StoreError> {
@@ -119,27 +133,43 @@ impl Store {
             .map(|cursor| sql_u64(cursor.created_at_ms))
             .transpose()?;
         let after_id = page.after.as_ref().map(|cursor| cursor.hook_id.as_str());
-        let conn = self.connection();
-        let mut statement = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM webhook_hooks
-             WHERE hook_id IS NOT NULL AND (?1 IS NULL OR project_id=?1)
-               AND (?2 IS NULL OR (created_at_ms, hook_id) > (?2, ?3))
-             ORDER BY created_at_ms, hook_id LIMIT ?4"
-        ))?;
-        let rows = statement.query_map(
-            params![page.project_id, after_ms, after_id, page.limit],
-            record_from_row,
-        )?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        self.webhook_read(|tx| {
+            let mut statement = tx.prepare(&format!(
+                "SELECT {COLUMNS} FROM webhook_hooks
+                 WHERE hook_id IS NOT NULL AND (?1 IS NULL OR project_id=?1)
+                   AND (?2 IS NULL OR (created_at_ms, hook_id) > (?2, ?3))
+                 ORDER BY created_at_ms, hook_id LIMIT ?4"
+            ))?;
+            let rows = statement.query_map(
+                params![page.project_id, after_ms, after_id, page.limit],
+                record_from_row,
+            )?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+        .await
     }
 
-    pub fn webhook_hooks_revision(&self) -> Result<u64, StoreError> {
-        let revision: i64 = self.connection().query_row(
-            "SELECT revision FROM webhook_hooks_revision WHERE id=1",
-            [],
-            |row| row.get(0),
-        )?;
+    pub async fn webhook_hooks_revision(&self) -> Result<u64, StoreError> {
+        let revision: i64 = self
+            .webhook_read(|tx| {
+                Ok(tx.query_row(
+                    "SELECT revision FROM webhook_hooks_revision WHERE id=1",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .await?;
         u64::try_from(revision).map_err(|_| error(WebhookHookError::Invalid))
+    }
+
+    /// One snapshot from the read pool, so settings reads never queue behind
+    /// the writer.
+    async fn webhook_read<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let mut read = self.read_pool().acquire().await;
+        read.read(|tx| work(tx.connection()))?
     }
 
     /// Record a rotation the hosted service confirmed. The credential was
@@ -160,8 +190,10 @@ impl Store {
         self.in_transaction(|tx| apply_state(tx, hook_id, state))
     }
 
-    /// The target agent is gone: its live hooks stop dispatching and its
-    /// unfinished reservations are dropped. Returns the hooks it changed.
+    /// The target agent is gone: its live hooks stop dispatching, and a
+    /// registration still in flight for it will find it gone. An unfinished
+    /// reservation is kept, marked, because the hosted side may already hold
+    /// its hook. Returns the hooks it changed.
     pub fn webhook_hooks_target_removed(
         &self,
         target: &WebhookTarget,
@@ -180,6 +212,98 @@ impl Store {
         self.in_transaction(|tx| mark_targets_missing(tx, entity_id, None))
     }
 
+    /// Settle the registry against the agents that exist at boot, before any
+    /// registration can be in flight: another pairing's unfinished hooks are
+    /// replaced, hooks whose target is gone are marked as on removal, and the
+    /// retired-target markers, needed only while a registration may race a
+    /// removal, are cleared. Returns the hooks it changed.
+    pub fn webhook_hooks_reconcile_boot(
+        &self,
+        device_id: &str,
+        live: &std::collections::HashSet<WebhookTarget>,
+    ) -> Result<Vec<WebhookHookRecord>, StoreError> {
+        self.in_transaction(|tx| {
+            let mut changed = replace_other_pairings(tx, device_id)?;
+            for target in held_targets(tx, device_id)? {
+                if !live.contains(&target) {
+                    changed.extend(mark_targets_missing(
+                        tx,
+                        &target.entity_id,
+                        Some(&target.agent_id),
+                    )?);
+                }
+            }
+            tx.execute("DELETE FROM webhook_retired_targets", [])?;
+            Ok(changed)
+        })
+    }
+
+    /// Reservations of `device_id` whose target was retired before the
+    /// hosted reply was recorded: each may name a hosted hook to revoke.
+    pub fn webhook_hooks_orphaned(
+        &self,
+        device_id: &str,
+    ) -> Result<Vec<WebhookHookRecord>, StoreError> {
+        self.in_transaction(|tx| {
+            let mut statement = tx.prepare(&format!(
+                "SELECT {COLUMNS} FROM webhook_hooks WHERE device_id=?1
+                 AND hook_id IS NULL AND state='target_missing' ORDER BY registration_key"
+            ))?;
+            let rows = statement.query_map([device_id], record_from_row)?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+    }
+
+    /// The expected pending count a deletion under `operation_id` was first
+    /// sent with, recorded now as `expected_pending` if it is new: a retry
+    /// must repeat the request the hosted side may already have committed.
+    pub fn webhook_hook_delete_request(
+        &self,
+        operation_id: &str,
+        hook_id: &str,
+        expected_pending: u64,
+    ) -> Result<u64, StoreError> {
+        validate_identifier(operation_id)?;
+        let expected = sql_u64(expected_pending)?;
+        self.writer.durable_transaction(|tx| {
+            let stored: Option<(String, i64)> = tx
+                .query_row(
+                    "SELECT hook_id, expected_pending FROM webhook_hook_delete_requests
+                     WHERE operation_id=?1",
+                    [operation_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let (stored_hook, stored_expected) = match stored {
+                Some(found) => found,
+                None => {
+                    tx.execute(
+                        "INSERT INTO webhook_hook_delete_requests
+                         (operation_id, hook_id, expected_pending) VALUES (?1, ?2, ?3)",
+                        params![operation_id, hook_id, expected],
+                    )?;
+                    (hook_id.to_owned(), expected)
+                }
+            };
+            if stored_hook != hook_id {
+                return Err(error(WebhookHookError::Conflict));
+            }
+            u64::try_from(stored_expected).map_err(|_| error(WebhookHookError::Invalid))
+        })
+    }
+
+    /// Forget a deletion request the hosted side refused without committing,
+    /// so the operation may be sent again with another count.
+    pub fn webhook_hook_forget_delete_request(&self, operation_id: &str) -> Result<(), StoreError> {
+        self.in_transaction(|tx| {
+            tx.execute(
+                "DELETE FROM webhook_hook_delete_requests WHERE operation_id=?1",
+                [operation_id],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Commit a finished user operation together with its effect, once. A
     /// repeat of the same operation is a no-op; the same id for another
     /// change is a conflict.
@@ -188,12 +312,14 @@ impl Store {
         operation: &WebhookHookOperation,
         state: Option<WebhookHookState>,
         rotation: Option<&WebhookCredentialMeta>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         validate_identifier(&operation.operation_id)?;
         self.in_transaction(|tx| {
             if let Some(existing) = stored_operation(tx, &operation.operation_id)? {
                 let same = existing.kind == operation.kind && existing.hook_id == operation.hook_id;
-                return same.then_some(()).ok_or(error(WebhookHookError::Conflict));
+                return same
+                    .then_some(false)
+                    .ok_or(error(WebhookHookError::Conflict));
             }
             if let Some(state) = state {
                 apply_state(tx, &operation.hook_id, state)?;
@@ -201,6 +327,10 @@ impl Store {
             if let Some(credential) = rotation {
                 apply_rotation(tx, &operation.hook_id, credential)?;
             }
+            tx.execute(
+                "DELETE FROM webhook_hook_delete_requests WHERE operation_id=?1",
+                [&operation.operation_id],
+            )?;
             tx.execute(
                 "INSERT INTO webhook_hook_operations (operation_id, kind, hook_id, result)
                  VALUES (?1, ?2, ?3, ?4)",
@@ -211,7 +341,7 @@ impl Store {
                     operation.result.to_string(),
                 ],
             )?;
-            Ok(())
+            Ok(true)
         })
     }
 
@@ -219,34 +349,37 @@ impl Store {
     /// inbox state, attempt, failure code and settlement time, never the
     /// sealed body or agent input. Ids the inbox doesn't hold are absent; a
     /// delivery id kept across pairing epochs reads from the newest one.
-    pub fn webhook_call_progress(
+    pub async fn webhook_call_progress(
         &self,
         hook_id: &str,
         delivery_ids: &[String],
     ) -> Result<std::collections::HashMap<String, WebhookCallProgress>, StoreError> {
-        let conn = self.connection();
-        let mut statement = conn.prepare_cached(
-            "SELECT state, attempt, failure_code, settled_at_ms FROM webhook_inbox
-             WHERE hook_id=?1 AND delivery_id=?2
-             ORDER BY device_epoch DESC LIMIT 1",
-        )?;
-        let mut found = std::collections::HashMap::new();
-        for delivery_id in delivery_ids {
-            let progress = statement
-                .query_row(params![hook_id, delivery_id], progress_from_row)
-                .optional()?;
-            if let Some(progress) = progress {
-                found.insert(delivery_id.clone(), progress);
+        self.webhook_read(|tx| {
+            let mut statement = tx.prepare_cached(
+                "SELECT state, attempt, failure_code, settled_at_ms FROM webhook_inbox
+                 WHERE hook_id=?1 AND delivery_id=?2
+                 ORDER BY device_epoch DESC LIMIT 1",
+            )?;
+            let mut found = std::collections::HashMap::new();
+            for delivery_id in delivery_ids {
+                let progress = statement
+                    .query_row(params![hook_id, delivery_id], progress_from_row)
+                    .optional()?;
+                if let Some(progress) = progress {
+                    found.insert(delivery_id.clone(), progress);
+                }
             }
-        }
-        Ok(found)
+            Ok(found)
+        })
+        .await
     }
 
-    pub fn webhook_hook_operation(
+    pub async fn webhook_hook_operation(
         &self,
         operation_id: &str,
     ) -> Result<Option<WebhookHookOperation>, StoreError> {
-        stored_operation(&self.connection(), operation_id)
+        self.webhook_read(|tx| stored_operation(tx, operation_id))
+            .await
     }
 }
 
@@ -282,8 +415,10 @@ fn label_holder(
         .optional()?)
 }
 
-/// Drop the unfinished reservations of `entity_id`'s agents (only
-/// `agent_id` when given) and mark their live hooks target-missing.
+/// Mark the hooks and unfinished reservations of `entity_id`'s agents (only
+/// `agent_id` when given) target-missing, and remember the target as retired
+/// so a registration racing this one cannot reserve it afterwards. Returns
+/// the activated hooks it changed.
 fn mark_targets_missing(
     tx: &Connection,
     entity_id: &str,
@@ -291,20 +426,94 @@ fn mark_targets_missing(
 ) -> Result<Vec<WebhookHookRecord>, StoreError> {
     const TARGETED: &str = "target_entity_id=?1 AND (?2 IS NULL OR target_agent_id=?2)";
     tx.execute(
-        &format!("DELETE FROM webhook_hooks WHERE {TARGETED} AND state='registering'"),
-        params![entity_id, agent_id],
+        "INSERT OR IGNORE INTO webhook_retired_targets (entity_id, agent_id) VALUES (?1, ?2)",
+        params![entity_id, agent_id.unwrap_or(WHOLE_ENTITY)],
     )?;
     let mut statement = tx.prepare(&format!(
         "SELECT {COLUMNS} FROM webhook_hooks WHERE {TARGETED}
-         AND state='active' ORDER BY created_at_ms, hook_id"
+         AND state IN {LABEL_HOLDING} ORDER BY created_at_ms, registration_key"
     ))?;
     let rows = statement.query_map(params![entity_id, agent_id], record_from_row)?;
     let affected: Vec<WebhookHookRecord> = rows.collect::<Result<_, _>>()?;
-    affected
-        .iter()
-        .filter_map(|hook| hook.hook_id.as_deref())
-        .map(|hook_id| apply_state(tx, hook_id, WebhookHookState::TargetMissing))
-        .collect()
+    let mut changed = Vec::new();
+    for hook in affected {
+        let marked = force_state(tx, &hook.registration_key, WebhookHookState::TargetMissing)?;
+        if marked.hook_id.is_some() {
+            changed.push(marked);
+        }
+    }
+    Ok(changed)
+}
+
+/// Whether a removal retired `target` (or its whole entity) since boot.
+fn target_retired(tx: &Connection, target: &WebhookTarget) -> Result<bool, StoreError> {
+    Ok(tx
+        .query_row(
+            "SELECT 1 FROM webhook_retired_targets WHERE entity_id=?1 AND agent_id IN (?2, ?3)",
+            params![target.entity_id, target.agent_id, WHOLE_ENTITY],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// Every unfinished hook of another pairing becomes `pairing_replaced`: it
+/// stays visible, and no change reaches it again.
+fn replace_other_pairings(
+    tx: &Connection,
+    device_id: &str,
+) -> Result<Vec<WebhookHookRecord>, StoreError> {
+    let mut statement = tx.prepare(&format!(
+        "SELECT {COLUMNS} FROM webhook_hooks WHERE device_id<>?1
+         AND state NOT IN ('revoked', 'pairing_replaced') ORDER BY created_at_ms, registration_key"
+    ))?;
+    let rows = statement.query_map([device_id], record_from_row)?;
+    let replaced: Vec<WebhookHookRecord> = rows.collect::<Result<_, _>>()?;
+    let mut changed = Vec::new();
+    for hook in replaced {
+        let marked = force_state(
+            tx,
+            &hook.registration_key,
+            WebhookHookState::PairingReplaced,
+        )?;
+        if marked.hook_id.is_some() {
+            changed.push(marked);
+        }
+    }
+    Ok(changed)
+}
+
+/// The targets `device_id`'s reservations and live hooks name.
+fn held_targets(tx: &Connection, device_id: &str) -> Result<Vec<WebhookTarget>, StoreError> {
+    let mut statement = tx.prepare(&format!(
+        "SELECT DISTINCT target_entity_id, target_agent_id FROM webhook_hooks
+         WHERE device_id=?1 AND state IN {LABEL_HOLDING}"
+    ))?;
+    let rows = statement.query_map([device_id], |row| {
+        Ok(WebhookTarget {
+            entity_id: row.get(0)?,
+            agent_id: row.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// A state the registry assigns itself, whatever the row held.
+fn force_state(
+    tx: &Connection,
+    registration_key: &str,
+    state: WebhookHookState,
+) -> Result<WebhookHookRecord, StoreError> {
+    tx.execute(
+        "UPDATE webhook_hooks SET state=?2, revision=?3 WHERE registration_key=?1",
+        params![
+            registration_key,
+            state.as_str(),
+            sql_u64(next_revision(tx)?)?
+        ],
+    )?;
+    select_one(tx, "registration_key=?1", registration_key)?
+        .ok_or(error(WebhookHookError::NotFound))
 }
 
 fn apply_state(

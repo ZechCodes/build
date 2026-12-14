@@ -1,6 +1,7 @@
 use super::fake::FakeHosted;
 use super::*;
 use crate::store::webhook_hooks::WebhookHookState;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 const ISSUER: &str = "https://build.example";
@@ -43,6 +44,27 @@ impl Fixture {
             dir,
             controls: Arc::new(controls),
         }
+    }
+
+    /// The change a registry write to `hook_id` publishes, at the current
+    /// revision.
+    async fn changed(&self, hook_id: &str) -> WebhookChange {
+        WebhookChange {
+            project_id: Some("proj-1".into()),
+            hook_ids: vec![hook_id.to_owned()],
+            revision: self.controls.store.webhook_hooks_revision().await.unwrap(),
+            truncated: false,
+        }
+    }
+
+    async fn state(&self, hook_id: &str) -> WebhookHookState {
+        self.controls
+            .store
+            .webhook_hook(hook_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state
     }
 
     fn hosted(&self) -> &FakeHosted {
@@ -101,7 +123,13 @@ async fn a_registration_publishes_the_key_and_discards_the_creation_secret() {
     let shown = format!("{created:?} {}", serde_json::to_string(&created).unwrap());
     assert!(!shown.contains("whsec"), "{shown}");
 
-    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    let record = fx
+        .controls
+        .store
+        .webhook_hook("hk_1")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(record.state, WebhookHookState::Active);
     assert!(
         !record.credential_issued,
@@ -226,7 +254,13 @@ async fn first_issuance_shows_the_credential_once_and_records_no_secret() {
         .await
         .unwrap();
     assert_eq!(issued.secret.as_ref().unwrap().expose(), "whsec_v2");
-    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    let record = fx
+        .controls
+        .store
+        .webhook_hook("hk_1")
+        .await
+        .unwrap()
+        .unwrap();
     assert!(record.credential_issued);
     assert_eq!(record.credential.key_version, 2);
 
@@ -234,6 +268,7 @@ async fn first_issuance_shows_the_credential_once_and_records_no_secret() {
         .controls
         .store
         .webhook_hook_operation("op-1")
+        .await
         .unwrap()
         .unwrap();
     assert!(!operation.result.to_string().contains("whsec"));
@@ -269,6 +304,7 @@ async fn a_lost_rotation_reply_needs_a_new_operation_for_a_new_credential() {
         .controls
         .store
         .webhook_hook_operation("op-1")
+        .await
         .unwrap()
         .is_none());
 
@@ -300,7 +336,13 @@ async fn an_agent_deletes_only_its_own_hooks() {
         .delete_own(&owner, "hk_1", "op-1")
         .await
         .unwrap();
-    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    let record = fx
+        .controls
+        .store
+        .webhook_hook("hk_1")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(record.state, WebhookHookState::Revoked);
 }
 
@@ -329,7 +371,13 @@ async fn removing_a_target_marks_its_hooks_target_missing() {
 
     let changed = fx.controls.target_removed(&target).unwrap();
     assert_eq!(changed, vec!["hk_1".to_owned()]);
-    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    let record = fx
+        .controls
+        .store
+        .webhook_hook("hk_1")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(record.state, WebhookHookState::TargetMissing);
 }
 
@@ -345,7 +393,13 @@ async fn removing_an_entity_marks_its_hooks_and_announces_them() {
     let changed = fx.controls.entity_removed(&entity_id).unwrap();
 
     assert_eq!(changed, vec!["hk_1".to_owned()]);
-    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    let record = fx
+        .controls
+        .store
+        .webhook_hook("hk_1")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(record.state, WebhookHookState::TargetMissing);
     let announced = changes.next().await.unwrap();
     assert_eq!(announced.hook_ids, ["hk_1"]);
@@ -384,7 +438,13 @@ async fn a_late_first_reply_superseded_by_a_newer_rotation_reveals_nothing() {
         late.credential, newer,
         "the settings row shows the current one"
     );
-    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    let record = fx
+        .controls
+        .store
+        .webhook_hook("hk_1")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(record.credential, newer);
 
     let replay = fx
@@ -397,6 +457,7 @@ async fn a_late_first_reply_superseded_by_a_newer_rotation_reveals_nothing() {
         .controls
         .store
         .webhook_hook_operation("op-v2")
+        .await
         .unwrap()
         .is_some());
 }
@@ -412,7 +473,13 @@ async fn a_delete_reports_its_revocation_and_a_retry_returns_the_first_result() 
     fx.hosted().with(|s| s.pending.insert("hk_1".into(), 2));
 
     let first = fx.controls.delete("hk_1", 2, "op-1").await.unwrap();
-    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    let record = fx
+        .controls
+        .store
+        .webhook_hook("hk_1")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
         first,
         HookDeletion {
@@ -464,7 +531,13 @@ async fn a_rotation_reports_the_registry_revision_it_left() {
         .rotate("hk_1", RotationMode::Immediate, "op-1")
         .await
         .unwrap();
-    let record = fx.controls.store.webhook_hook("hk_1").unwrap().unwrap();
+    let record = fx
+        .controls
+        .store
+        .webhook_hook("hk_1")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(issued.revision, record.revision);
 }
 
@@ -473,18 +546,12 @@ async fn every_registry_change_is_published_once_for_its_project() {
     let fx = Fixture::new();
     let mut changes = WebhookSettings::changes(&*fx.controls);
     let script = fx.script("ci.sh", "cat");
-    let changed = |hook_id: &str| WebhookChange {
-        project_id: Some("proj-1".into()),
-        hook_ids: vec![hook_id.to_owned()],
-        revision: fx.controls.store.webhook_hooks_revision().unwrap(),
-        truncated: false,
-    };
 
     fx.controls
         .register(fx.request("agent-1", "CI", &script), 1_000)
         .await
         .unwrap();
-    assert_eq!(changes.next().await, Some(changed("hk_1")));
+    assert_eq!(changes.next().await, Some(fx.changed("hk_1").await));
     fx.controls
         .register(fx.request("agent-1", "CI", &script), 1_000)
         .await
@@ -493,17 +560,17 @@ async fn every_registry_change_is_published_once_for_its_project() {
         .rotate("hk_1", RotationMode::Immediate, "op-1")
         .await
         .unwrap();
-    assert_eq!(changes.next().await, Some(changed("hk_1")));
+    assert_eq!(changes.next().await, Some(fx.changed("hk_1").await));
     fx.controls.delete("hk_1", 0, "op-2").await.unwrap();
-    assert_eq!(changes.next().await, Some(changed("hk_1")));
+    assert_eq!(changes.next().await, Some(fx.changed("hk_1").await));
     fx.controls.delete("hk_1", 0, "op-2").await.unwrap();
 
     let other = fx.request("agent-2", "Deploys", &script);
     let target = other.target.clone();
     fx.controls.register(other, 2_000).await.unwrap();
-    assert_eq!(changes.next().await, Some(changed("hk_2")));
+    assert_eq!(changes.next().await, Some(fx.changed("hk_2").await));
     fx.controls.target_removed(&target).unwrap();
-    assert_eq!(changes.next().await, Some(changed("hk_2")));
+    assert_eq!(changes.next().await, Some(fx.changed("hk_2").await));
 }
 
 #[tokio::test]
@@ -536,4 +603,253 @@ async fn an_agent_delete_retried_after_a_lost_reply_replays_its_result() {
         .delete_own(&other, "hk_1", "agent-delete-hk_1")
         .await;
     assert_eq!(hidden.unwrap_err(), ControlError::NotFound);
+}
+
+fn listed(hook_id: &str, state: &str) -> crate::http::hosted::webhook_device::HostedHook {
+    serde_json::from_value(serde_json::json!({
+        "hook_id": hook_id, "label": "CI", "state": state, "project_id": "proj-1",
+        "target_agent_id": "agent-1", "handler_revision": "sha256:x",
+        "created_at_ms": 1_000, "pending_count": 0, "oldest_pending_received_at_ms": null,
+        "stored_count": 0, "oldest_stored_received_at_ms": null, "credential_version": 1,
+        "rotated_at_ms": 1_000, "previous_valid_until_ms": null
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_target_retired_before_registration_is_refused_without_calling_out() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    fx.controls.target_removed(&request.target).unwrap();
+
+    let refused = fx.controls.register(request, 1_000).await;
+    assert_eq!(refused.unwrap_err(), ControlError::TargetMissing);
+    fx.hosted().with(|s| assert_eq!(s.register_calls, 0));
+}
+
+#[tokio::test]
+async fn a_target_retired_while_registering_has_its_hosted_hook_revoked() {
+    let fx = Fixture::new();
+    let mut changes = WebhookSettings::changes(&*fx.controls);
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    let (store, target) = (fx.controls.store.clone(), request.target.clone());
+    fx.hosted().with(|s| {
+        s.pending.insert("hk_1".into(), 2);
+        s.during_register = Some(Box::new(move || {
+            store.webhook_hooks_target_removed(&target).unwrap();
+        }));
+    });
+
+    let refused = fx.controls.register(request, 1_000).await;
+    assert_eq!(refused.unwrap_err(), ControlError::TargetMissing);
+    fx.hosted().with(|s| assert_eq!(s.deleted, ["hk_1"]));
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
+    assert_eq!(changes.next().await, Some(fx.changed("hk_1").await));
+}
+
+#[tokio::test]
+async fn a_reservation_retired_after_a_lost_reply_is_revoked_at_the_next_boot() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    let target = request.target.clone();
+    fx.hosted().with(|s| s.lose_next_register = true);
+    let lost = fx.controls.register(request, 1_000).await;
+    assert_eq!(lost.unwrap_err(), ControlError::Unavailable);
+    fx.controls.target_removed(&target).unwrap();
+
+    // The first boot cannot reach the hosted side: the cleanup record stays.
+    fx.hosted().with(|s| s.unavailable = true);
+    fx.controls.reconcile(&HashSet::new(), 2_000).await;
+    let orphans = fx.controls.store.webhook_hooks_orphaned(DEVICE).unwrap();
+    assert_eq!(orphans.len(), 1);
+
+    fx.hosted().with(|s| s.unavailable = false);
+    fx.controls.reconcile(&HashSet::new(), 3_000).await;
+    fx.hosted().with(|s| assert_eq!(s.deleted, ["hk_1"]));
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
+    assert!(fx
+        .controls
+        .store
+        .webhook_hooks_orphaned(DEVICE)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn an_orphan_the_hosted_side_never_kept_is_dropped() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    let target = request.target.clone();
+    fx.hosted().with(|s| s.lose_next_register = true);
+    let _ = fx.controls.register(request, 1_000).await;
+    fx.controls.target_removed(&target).unwrap();
+    // Deleted on the hosted side meanwhile: the same key now conflicts.
+    fx.hosted().with(|s| s.deleted.push("hk_1".into()));
+
+    fx.controls.reconcile(&HashSet::new(), 2_000).await;
+    assert!(fx
+        .controls
+        .store
+        .webhook_hooks_orphaned(DEVICE)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn the_next_registration_cleans_orphans_first() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    let target = request.target.clone();
+    fx.hosted().with(|s| s.lose_next_register = true);
+    let _ = fx.controls.register(request, 1_000).await;
+    fx.controls.target_removed(&target).unwrap();
+
+    fx.controls
+        .register(fx.request("agent-2", "Deploys", &script), 2_000)
+        .await
+        .unwrap();
+    fx.hosted().with(|s| assert_eq!(s.deleted, ["hk_1"]));
+}
+
+#[tokio::test]
+async fn a_lost_delete_reply_is_retried_with_its_first_request() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    fx.hosted().with(|s| {
+        s.pending.insert("hk_1".into(), 2);
+        s.lose_next_delete = true;
+    });
+    let lost = fx.controls.delete("hk_1", 2, "op-1").await;
+    assert_eq!(lost.unwrap_err(), ControlError::Unavailable);
+
+    // The caller's refreshed count is not what the hosted side committed.
+    let retried = fx.controls.delete("hk_1", 0, "op-1").await.unwrap();
+    assert_eq!(retried.cancelled_pending, 2);
+    fx.hosted().with(|s| {
+        let sent: Vec<u64> = s.delete_calls.iter().map(|call| call.1).collect();
+        assert_eq!(sent, [2, 2]);
+    });
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
+}
+
+#[tokio::test]
+async fn a_refused_delete_of_a_hook_the_hosted_list_shows_revoked_settles_locally() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    fx.hosted().with(|s| {
+        s.deleted.push("hk_1".into());
+        s.listed_hooks = vec![listed("hk_1", "revoked")];
+    });
+
+    let settled = fx.controls.delete("hk_1", 0, "op-1").await.unwrap();
+    assert_eq!(settled.cancelled_pending, 0);
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
+    assert_eq!(
+        fx.controls.delete("hk_1", 0, "op-1").await.unwrap(),
+        settled
+    );
+}
+
+#[tokio::test]
+async fn an_operation_conflict_alone_does_not_revoke_a_listed_active_hook() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    fx.hosted().with(|s| {
+        let other = crate::http::hosted::webhook_device::Deletion {
+            hook_id: "hk_9".into(),
+            cancelled: 0,
+            deleted_at_ms: 7_000,
+            replayed: false,
+        };
+        s.deletions.insert("op-1".into(), ("hk_9".into(), 0, other));
+        s.listed_hooks = vec![listed("hk_1", "active")];
+    });
+
+    let refused = fx.controls.delete("hk_1", 0, "op-1").await;
+    assert_eq!(refused.unwrap_err(), ControlError::Conflict);
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Active);
+    // A hook absent from every hosted page is gone.
+    fx.hosted().with(|s| s.listed_hooks.clear());
+    fx.controls.delete("hk_1", 0, "op-1").await.unwrap();
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
+}
+
+#[tokio::test]
+async fn another_pairings_hook_stays_readable_and_cannot_change() {
+    let fx = Fixture::new();
+    let store = &fx.controls.store;
+    store
+        .webhook_hook_reserve(&crate::store::webhook_hooks::NewWebhookHook {
+            registration_key: "reg-old".into(),
+            device_id: "0d1e2f3a-4b5c-4d6e-8f90-a1b2c3d4e5f6".into(),
+            device_epoch: 3,
+            project_id: "proj-1".into(),
+            target: WebhookTarget {
+                entity_id: "run-agent-1".into(),
+                agent_id: "agent-1".into(),
+            },
+            handler_revision: format!("sha256:{}", "ab".repeat(32)),
+            label: "Old".into(),
+            reserved_at_ms: 500,
+        })
+        .unwrap();
+    store
+        .webhook_hook_activate("reg-old", "hk_old", 600)
+        .unwrap();
+    let before = store.webhook_hook("hk_old").await.unwrap().unwrap();
+
+    let rotate = fx
+        .controls
+        .rotate("hk_old", RotationMode::Immediate, "op-1")
+        .await;
+    assert_eq!(rotate.unwrap_err(), ControlError::Conflict);
+    let delete = fx.controls.delete("hk_old", 0, "op-2").await;
+    assert_eq!(delete.unwrap_err(), ControlError::Conflict);
+    fx.hosted().with(|s| assert!(s.delete_calls.is_empty()));
+    assert_eq!(store.webhook_hook("hk_old").await.unwrap().unwrap(), before);
+
+    fx.controls.reconcile(&HashSet::new(), 1_000).await;
+    assert_eq!(fx.state("hk_old").await, WebhookHookState::PairingReplaced);
+}
+
+#[tokio::test]
+async fn a_replayed_rotation_first_recorded_here_is_published() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    let mut changes = WebhookSettings::changes(&*fx.controls);
+    fx.hosted().with(|s| s.lose_next_rotate = true);
+    let lost = fx
+        .controls
+        .rotate("hk_1", RotationMode::Immediate, "op-1")
+        .await;
+    assert_eq!(lost.unwrap_err(), ControlError::Unavailable);
+
+    let replayed = fx
+        .controls
+        .rotate("hk_1", RotationMode::Immediate, "op-1")
+        .await
+        .unwrap();
+    assert!(replayed.replayed);
+    assert_eq!(changes.next().await, Some(fx.changed("hk_1").await));
 }

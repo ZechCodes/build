@@ -4755,9 +4755,9 @@ while a wait is unresolved again (a prerequisite moved back before
 reconciliation) is neither posted nor dropped: the writer holds the notice
 (state `waiting`, indexed by task) only after rechecking that standing in its
 own transaction, so the hold never races reconciliation. The task's next
-reconciliation requeues it; a task that is closed or marked Done is never
-reconciled again, so finishing it requeues its held notices, which delivery
-then drops. If reconciliation records the wait, the release is superseded. If
+reconciliation requeues it. Closing the task or marking it Done reconciles it
+too, since it has waits, so its held notices are requeued and delivery then
+drops them. If reconciliation records the wait, the release is superseded. If
 the wait has already resolved again, no new release is recorded and the held
 one wakes the holder. A current release is delivered. Its holder copy needs
 the task open, Ready and held by that agent with no live assignment, checked

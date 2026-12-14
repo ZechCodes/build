@@ -364,16 +364,6 @@ CREATE INDEX IF NOT EXISTS tracker_delivery_notices_ready
 -- Notices held for reconciliation, found by task when it reconciles (#1571).
 CREATE INDEX IF NOT EXISTS tracker_delivery_notices_waiting
     ON tracker_delivery_notices(task_id) WHERE state='waiting';
--- A task that is closed or Done is never reconciled again, so its held
--- notices go back to the queue, where delivery retires them.
-CREATE TRIGGER IF NOT EXISTS tracker_delivery_notices_task_finished
-AFTER UPDATE OF state,status ON tracker_tasks
-WHEN NOT (NEW.state='open' AND NEW.status<>'done')
-BEGIN
-    UPDATE tracker_delivery_notices
-    SET state='queued', record=json_set(record,'$.state','queued')
-    WHERE state='waiting' AND task_id=NEW.id;
-END;
 
 -- One task review names one workspace. Snapshots are separate rows so adding
 -- one never rewrites older metadata. Git bodies and patches stay in Git.

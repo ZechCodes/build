@@ -1572,8 +1572,7 @@ fn review5_retirement_cancels_held_notice() {
     assert!(task_messages(&mut app, &owner, &agent, &dependent).is_empty());
 }
 
-#[test]
-fn held_release_retires_when_its_task_finishes() {
+fn held_release_retires_when(finish: Value) {
     let root = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(root.path());
     let (owner, agent) = project_agent(&mut app, &project);
@@ -1606,7 +1605,10 @@ fn held_release_retires_when_its_task_finishes() {
     };
     assert_eq!(held(), 1);
 
-    call(&mut app, "tasks.close", json!({"task_id":dependent}));
+    let mut finish = finish;
+    finish["task_id"] = json!(dependent);
+    let verb = finish.as_object_mut().unwrap().remove("verb").unwrap();
+    call(&mut app, verb.as_str().unwrap(), finish);
     pump(&mut app);
     assert_eq!(held(), 0);
     let messages = task_messages(&mut app, &owner, &agent, &dependent);
@@ -1617,4 +1619,14 @@ fn held_release_retires_when_its_task_finishes() {
             .contains("has no unresolved prerequisites")),
         "{messages:?}"
     );
+}
+
+#[test]
+fn held_release_retires_when_its_task_closes() {
+    held_release_retires_when(json!({"verb":"tasks.close"}));
+}
+
+#[test]
+fn held_release_retires_when_its_task_is_done() {
+    held_release_retires_when(json!({"verb":"tasks.update","status":"done"}));
 }

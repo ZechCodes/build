@@ -15,9 +15,12 @@ A stopped process alone does not set `ended_at`, and `state` is unchanged:
 the bridge never reports `state: "ended"` for this. Blocked and other
 outcomes do not end a chat.
 
-Both facts come from the resident thread plus one indexed row read per agent
-at load (`THREAD_LAST_SENT_MESSAGE_SQL`), kept across retention trims. No
-per-row history fetch.
+At load, the bridge compares the latest retained sent message with the
+summary in `conversation_retention` by sequence. Pruning writes only the
+sequence, timestamp and completion flag for the latest sent message in the
+deleted history. The summary survives restarts and resets with its conversation.
+Messages pruned before this upgrade cannot be recovered from the summary.
+The inbox reads these facts from the cached roster without fetching history.
 
 ## Task summaries (`tasks.list` rows and summary pushes)
 

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, expect, it } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { navigationCatalog } from "../src/core/navigationModel.js";
@@ -15,7 +16,94 @@ const feed = { projects: [project("one", "p", "Build"), project("two", "p", "Bui
 const catalog = () => navigationCatalog(feed, { devices: [{ id: "one", name: "Workshop" }, { id: "two", name: "Laptop" }] });
 const route = (workspaceId = "w", deviceId = "one") => ({ name: "workspace", deviceId, projectId: "p", workspaceId, tab: "files" });
 const storage = () => { const held = new Map(); return { getItem: (key) => held.get(key) ?? null, setItem: (key, value) => held.set(key, value), removeItem: (key) => held.delete(key) }; };
+const sectionKeys = (picker) => picker.sections.map(({ key, destinations }) => [key, destinations.map(row => row.key)]);
+function renderedPicker(picker) {
+  const list = document.createElement("div");
+  list.innerHTML = globalPickerEntries(picker).map(row => row.html).join("");
+  return list;
+}
 beforeEach(async () => { resetNavigationVisits(); await wipeUiRecords(); });
+
+it("opens and browses the same-name project on the correct device with separately named controls", () => {
+  const held = catalog();
+  const list = renderedPicker(globalNavigationPicker(held));
+  const buttons = [...list.querySelectorAll("button[data-navigation-browse-project]")];
+  expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual([
+    "Browse workspaces in Build · Laptop", "Browse workspaces in Build · Workshop",
+  ]);
+  expect(buttons.map(button => button.dataset.navigationBrowseProject)).toEqual(["two/p", "one/p"]);
+  for (const button of buttons) {
+    const option = held.projects.find(group => group.key === button.dataset.navigationBrowseProject).destination;
+    const link = button.previousElementSibling;
+    expect(button.parentElement.classList.contains("tb-project-row")).toBe(true);
+    expect(link.matches("a[data-destination-kind=project]")).toBe(true);
+    expect(link.dataset.project).toBe(option.key);
+    expect(link.dataset.destination).toBe(option.key);
+    expect(link.getAttribute("href")).toBe(option.hash);
+    expect(link.textContent).toContain(button.getAttribute("aria-label").split(" · ")[1]);
+  }
+  expect(list.querySelectorAll("a[data-workspace]")).toHaveLength(0);
+});
+
+it("partitions mixed devices into five recent projects and alphabetical remaining projects", () => {
+  const nowMs = 100 * 3600_000;
+  const projects = ["Zebra", "Alpine", "Bird", "Drift", "Echo", "Crane", "Elm"].map((name, index) =>
+    ({ ...project("one", name, name), last_activity_ms: nowMs - index * 3600_000 }));
+  const held = navigationCatalog({
+    projects: [...projects, project("two", "p", "Breakwater")],
+    workspaces: [workspace("two", "p", "w", "Work")],
+  });
+  const picker = globalNavigationPicker(held, { nowMs, support: { one: true }, visits: [
+    { kind: "workspace", key: "two/w", at: nowMs },
+    { kind: "project", key: "two/p", at: nowMs },
+  ] });
+  expect(sectionKeys(picker)).toEqual([
+    ["recent", ["two/p", "one/Zebra", "one/Alpine", "one/Bird", "one/Drift"]],
+    ["other", ["one/Crane", "one/Echo", "one/Elm"]],
+  ]);
+  const list = renderedPicker(picker);
+  expect(list.querySelector(".tb-jump-section-recent").textContent).toContain("Last 24 hours");
+  expect(list.querySelector(".tb-jump-section-other").textContent).toContain("Other projects");
+  expect(list.querySelectorAll("a[data-project]")).toHaveLength(8);
+});
+
+it("omits empty sections and filters recent activity at the 24 hour boundary", () => {
+  const nowMs = 100 * 3600_000;
+  const held = navigationCatalog({ projects: [
+    { ...project("one", "expired", "Expired"), last_activity_ms: nowMs - 24 * 3600_000 - 1 },
+    { ...project("one", "new", "New"), last_activity_ms: nowMs - 24 * 3600_000 },
+  ] });
+  expect(sectionKeys(globalNavigationPicker(held, { nowMs, support: { one: true } }))).toEqual([
+    ["recent", ["one/new"]], ["other", ["one/expired"]],
+  ]);
+  expect(sectionKeys(globalNavigationPicker(held, { nowMs }))).toEqual([["other", ["one/expired", "one/new"]]]);
+  const none = renderedPicker(globalNavigationPicker(held, { query: "zzzzzzzz" }));
+  expect(none.querySelector(".tb-none").textContent).toBe("No matching projects or workspaces");
+  expect(none.querySelector(".tb-jump-section")).toBeNull();
+});
+
+it("keeps route ancestry and aggregate unread on the project row when the current workspace is absent", () => {
+  const held = catalog();
+  held.projects.find(group => group.key === "one/p").unreadCount = 11;
+  const list = renderedPicker(globalNavigationPicker(held, { route: route("finished") }));
+  const link = list.querySelector('a[data-project="one/p"]');
+  expect(link.textContent).toContain("Current project");
+  expect(link.textContent).toContain("11");
+  expect(link.hasAttribute("aria-current")).toBe(false);
+  expect(list.querySelector('a[data-project="two/p"]').textContent).not.toContain("Current project");
+});
+
+it("keeps live search keys, surviving order and revised row labels", () => {
+  const state = (rows) => globalPickerEntries(globalNavigationPicker(navigationCatalog({
+    projects: [project("one", "p", "Build")],
+    workspaces: rows.map(([id, name]) => workspace("one", "p", id, name)),
+  }), { query: "release" }));
+  const before = state([["z", "Release notes"], ["b", "Release prep"], ["a", "Release ships"]]);
+  const next = state([["z", "Release v2"], ["b", "Release prep"], ["c", "Release draft"]]);
+  const entries = reconcilePickerOrder(before, next);
+  expect(entries.map(row => row.key)).toEqual(["destination:workspace:one/z", "destination:workspace:one/b", "destination:workspace:one/c"]);
+  expect(entries[0].html).toContain("Release v2");
+});
 it("P1 across_projects_two_activations exposes direct destination routes", () => {
   const picker = globalNavigationPicker(catalog());
   expect(picker.groups.flatMap((group) => group.destinations).find((row) => row.key === "two/w").route).toMatchObject({ name: "workspace", deviceId: "two", workspaceId: "w" });
@@ -119,8 +207,9 @@ it("environment grouping searches workspace names while default rows go to proje
   expect(searched.groups[0].destinations.map(row => row.key)).toEqual(["one/w"]);
   expect(searched.lastVisited).toEqual([]);
   const entries = globalPickerEntries(searched);
-  expect(entries[0].html).toContain(identityBadgeHtml({key:"one/e", name:"Environment"}, "environment"));
-  expect(entries[1].html).toContain(identityBadgeHtml({key:"one/e", name:"Café 文"}, "workspace"));
+  expect(entries).toHaveLength(1);
+  expect(entries[0].html).toContain(identityBadgeHtml({key:"one/e", name:"Café 文"}, "workspace"));
+  expect(renderedPicker(searched).querySelector("a[data-workspace] .md").textContent).toContain("Project");
 });
 
 it.each([{}, { support: { two: true } }])("legacy switcher hides archived projects and recent visits until searched (%j)", options => {
@@ -138,18 +227,46 @@ it("environment search finds archived projects with a tag but omits them from th
   const options = { support: { one: true }, environments: [{ id: "e", deviceId: "one", name: "Environment" }] };
   expect(globalNavigationPicker(held, options).groups).toEqual([]);
   expect(globalNavigationPicker(held, { ...options, query: "Retired" }).groups[0].destinations[0].archived).toBe(true);
+  expect(renderedPicker(globalNavigationPicker(held, { ...options, query: "Retired" })).querySelector("a[data-project]").textContent).toContain("Archived");
 });
 
-it("preserves legacy Last visited alongside capable Recent in a mixed account", () => {
+it("retains legacy visit data while Jump renders each mixed-device project once", () => {
   const held = navigationCatalog({ projects: [{ ...project("one", "p", "New"), environment_id: "e", last_activity_ms: 100 * 3600_000 }, project("two", "p", "Legacy")],
     workspaces: [workspace("two", "p", "w", "Legacy work")] });
   const visits = [{ kind: "workspace", key: "two/w", at: 1 }, { kind: "project", key: "two/p", at: 3 }, { kind: "project", key: "one/p", at: 4 }];
   const picker = globalNavigationPicker(held, { visits, nowMs: 100 * 3600_000, support: { one: true }, environments: [{ id: "e", deviceId: "one", name: "New environment" }] });
   expect(picker.legacyLastVisited.map(row => `${row.kind}:${row.key}`)).toEqual(["project:two/p", "workspace:two/w"]);
   expect(picker.lastVisited.map(row => row.key)).toEqual(["one/p"]);
-  const rows = globalPickerEntries(picker);
-  expect(rows.find(row => row.key === "last-visited").html).toContain("Last visited");
-  expect(rows.filter(row => row.groupKey === "legacy-visits").slice(1).map(row => row.key))
-    .toEqual(["visit:project:two/p", "visit:workspace:two/w"]);
+  expect(sectionKeys(picker)).toEqual([["recent", ["one/p"]], ["other", ["two/p"]]]);
+  expect(globalPickerEntries(picker).filter(row => row.key.startsWith("destination:")).map(row => row.key))
+    .toEqual(["destination:project:one/p", "destination:project:two/p"]);
   expect(globalNavigationPicker(held, { support: { one: true }, visits, query: "Legacy" }).legacyLastVisited).toEqual([]);
+});
+
+it("qualifies workspace results by parent and device and leaves finished rows out of global search", () => {
+  const finished = { ...workspace("one", "p", "finished", "Café 文 finished"), status: "finished" };
+  const held = navigationCatalog({ ...feed, workspaces: [...feed.workspaces, finished] }, {
+    devices: [{ id: "one", name: "Workshop" }, { id: "two", name: "Laptop" }],
+  });
+  const picker = globalNavigationPicker(held, { query: "Café 文" });
+  const list = renderedPicker(picker);
+  expect([...list.querySelectorAll("a[data-workspace]")].map(link => link.dataset.destination)).toEqual(["two/w", "one/w"]);
+  expect([...list.querySelectorAll("a[data-workspace] .md")].map(context => context.textContent)).toEqual([
+    "Build · Laptop / Workspace", "Build · Workshop / Workspace",
+  ]);
+  expect(list.querySelector(".tb-jump-section")).toBeNull();
+});
+
+it("distinguishes equal project names on one device by environment", () => {
+  const held = navigationCatalog({ projects: [
+    { ...project("one", "p", "Build"), environment_id: "first" },
+    { ...project("one", "q", "Build"), environment_id: "second" },
+  ] });
+  const picker = globalNavigationPicker(held, { support: { one: true }, environments: [
+    { id: "first", deviceId: "one", name: "Work" }, { id: "second", deviceId: "one", name: "Personal" },
+  ] });
+  const list = renderedPicker(picker);
+  expect([...list.querySelectorAll("button[data-navigation-browse-project]")].map(button => button.getAttribute("aria-label")))
+    .toEqual(["Browse workspaces in Build · Work", "Browse workspaces in Build · Personal"]);
+  expect(list.querySelector("[data-environment-group]")).toBeNull();
 });

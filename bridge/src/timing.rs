@@ -944,6 +944,9 @@ pub(crate) fn recording_clock() -> (Arc<FrameClock>, Arc<Mutex<Vec<String>>>) {
 mod aggregate_tests;
 
 #[cfg(test)]
+pub(crate) use tests::count_allocations;
+
+#[cfg(test)]
 mod tests {
     use super::app_lock::TestLockClock;
     use super::*;
@@ -974,6 +977,13 @@ mod tests {
             // SAFETY: The pointer was allocated by System with this layout.
             unsafe { std::alloc::System.dealloc(pointer, layout) }
         }
+    }
+
+    pub(crate) fn count_allocations<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        ALLOCATIONS.with(|counter| counter.set(Some(0)));
+        let result = std::hint::black_box(run());
+        let count = ALLOCATIONS.with(|counter| counter.replace(None).unwrap());
+        (result, count)
     }
 
     #[test]
@@ -1304,18 +1314,6 @@ mod tests {
         );
         assert_eq!(method["held"]["sum_ms"], method["lock_hold"]["sum_ms"]);
         assert_eq!(done["lock_holder_age_ms"], Value::Null);
-    }
-
-    #[test]
-    fn uncontended_spawn_claim_reserves_no_hold_samples() {
-        let (clock, _) = recording_clock();
-        let state = Arc::new(Mutex::new(()));
-        let timer = clock.frame("agent.deliver");
-        ALLOCATIONS.with(|counter| counter.set(Some(0)));
-        let claim = std::hint::black_box(timer.lock(&state));
-        let allocations = ALLOCATIONS.with(|counter| counter.replace(None));
-        drop(claim);
-        assert_eq!(allocations, Some(0));
     }
 
     #[test]

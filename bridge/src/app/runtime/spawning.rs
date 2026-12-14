@@ -870,3 +870,31 @@ impl AppState {
         SettlingHandle(self.self_handle.clone())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uncontended_spawn_claim_reserves_no_hold_samples() {
+        let home = tempfile::tempdir().unwrap();
+        let app = AppState::new_unrooted(home.path(), "main", true, "unused");
+        let clock = Arc::clone(&app.frame_clock);
+        let state = Arc::new(Mutex::new(app));
+        let agent = crate::router::new_router_agent_id();
+        let key = TabKey::agent(home.path(), &agent);
+        let request = AgentSpawnRequest {
+            owner: "missing-capture",
+            agent_id: &agent,
+            conversation_id: &agent,
+            model_choice: &ModelChoice::default(),
+            force_fresh: false,
+            phase: "start",
+        };
+        let timer = clock.frame("agent.deliver");
+        let (decision, allocations) =
+            crate::timing::count_allocations(|| claim_agent_spawn(&state, &key, &request, &timer));
+        assert!(matches!(decision, Ok(SpawnDecision::NoSession)));
+        assert_eq!(allocations, 0);
+    }
+}

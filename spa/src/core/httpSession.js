@@ -12,7 +12,7 @@ const legacyOptionalOperations = [
   taskSecretDetailOperation, ...managementOperations,
   "project_set_task_stall_thresholds", "tasks_dismiss_ask", "thread_dismiss_failed",
 ];
-// The current bridge withholds these from its opening until webhooks ship.
+// A 3.54.0 bridge withholds these from its opening; 3.55.0 lists them.
 const bridgeWithheldOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];
 // An opening may omit these; a call to one then refuses locally as unsupported.
 // fixtures/api/http/optional-operations.json pins both groups for the SPA,

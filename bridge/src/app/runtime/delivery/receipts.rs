@@ -40,6 +40,20 @@ pub(in crate::app) fn spawn_receipt_pump(
     });
 }
 
+#[cfg(test)]
+pub(in crate::app) fn record_receipts_for_test(
+    state: &Arc<Mutex<AppState>>,
+    instance: SessionInstance,
+    snapshot: TurnReceiptSnapshot,
+) -> bool {
+    ReceiptPump {
+        state: Arc::downgrade(state),
+        instance,
+        acknowledged: HashSet::new(),
+    }
+    .record(snapshot)
+}
+
 /// What the receipt pump carries from one snapshot to the next. It travels to
 /// the blocking pool and back with each snapshot, because recording a receipt
 /// takes the app mutex.

@@ -31,6 +31,8 @@ use crate::logline::Throttle;
 pub(crate) mod phase_samples;
 
 mod app_lock;
+#[cfg(test)]
+pub(crate) use app_lock::capture_raw_holds_for_test;
 pub(crate) use app_lock::LoggedAppLock;
 use app_lock::{app_lock_now, report_app_lock_hold, LONG_APP_HOLD};
 
@@ -1251,6 +1253,15 @@ mod tests {
         );
         assert_eq!(method["held"]["sum_ms"], method["lock_hold"]["sum_ms"]);
         assert_eq!(done["lock_holder_age_ms"], Value::Null);
+    }
+
+    #[test]
+    fn uncontended_spawn_claim_reserves_no_hold_samples() {
+        let (clock, _) = recording_clock();
+        let state = Arc::new(Mutex::new(()));
+        let timer = clock.frame("agent.deliver");
+        let claim = timer.lock_for_spawn(&state, Duration::from_secs(30));
+        assert_eq!(claim.condvar_releases.capacity(), 0);
     }
 
     #[test]

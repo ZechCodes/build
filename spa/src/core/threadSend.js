@@ -141,20 +141,24 @@ async function recoverPost(controller, submission, error) {
 const uncertainDelivery = (error) => error.uncertain === true || (error.timedOut && error.uncertain !== false);
 const interruptedPost = (error) => error.error_code === "scope_ended" || isTransientTransportError(error);
 
-async function recoverAndSettle(controller, submission, settle, error, allowResume) {
+async function settleRefusedRetry(submission, settle, failure, initialSend) {
+  // The initial choice handler can reopen the original offer on refusal.
+  if (initialSend && submission.message.option_reply) throw failure;
+  await settle({ localStatus: "failed", retryable: false, legacy: "restore" });
+  return false;
+}
+
+async function recoverAndSettle(controller, submission, settle, error, initialSend) {
   let posted;
   try {
     posted = await recoverPost(controller, submission, error);
   } catch (failure) {
-    if (failure.unapplied) {
-      await settle({ localStatus: "failed", retryable: false, legacy: "restore" });
-      return false;
-    }
+    if (failure.unapplied) return settleRefusedRetry(submission, settle, failure, initialSend);
     const uncertain = uncertainDelivery(error) || uncertainDelivery(failure);
     const retry = controller.hasPostLedger(submission) || !uncertain
       ? () => controller.sendInOrder(submission, () => recoverAndSettle(controller, submission, settle, error, false)) : null;
     await settle({ localStatus: uncertain ? "uncertain" : "failed", retryable: Boolean(retry),
-      resume: allowResume && Boolean(retry) && interruptedPost(failure) });
+      resume: initialSend && Boolean(retry) && interruptedPost(failure) });
     controller.retainLocalRetry(submission, failure, retry, uncertain ? "uncertain" : "rejected");
     return false;
   }

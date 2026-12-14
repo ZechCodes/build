@@ -394,7 +394,11 @@ const sourceFingerprintParts = {
   // #1485: the existing board.list refresh also checks cached running project
   // workers via literal agent.list with include_project_workers. Both roster
   // paths use entity_id or run_id. The new background read only updates runtime fields.
-  "core/cacheSync.js": ["b59dd2e7", "57535e1d", "34e7d8ad", "4e694462", "bc2c52c7", "d9e24957", "ecf41a75", "d8532003"],
+  // #1627: foreground board recovery and coalesced owner pushes refresh
+  // held workers through the existing background agent.list call. Its method,
+  // selector and request fields are unchanged. Cache admission still fences
+  // newer pushes and now rechecks project-worker support.
+  "core/cacheSync.js": ["e15af552", "dfa2bb98", "13320bd9", "15c86453", "22da5305", "c818611a", "d436d5f9", "7a28ced1"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["66de7f78", "fbbd155f", "c29e58b8", "da80c68a", "2069fabf", "03333d95", "69b155a6", "382df322"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.

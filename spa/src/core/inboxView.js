@@ -116,7 +116,7 @@ const writeFolds = () => foldRecord?.write({ entries: [...folds] });
 let blocksPainted = new Map();
 const errors = new Map(); // row key → the message its row is showing
 const workspacesBeingFinished = new Set();
-// The watched unfinished tasks, followed through the cache
+// The watched tasks, followed through the cache
 // while the rail is mounted.
 let watchedTasks = null;
 const renderedInboxRow = (entry, ui) => entry.kind === TRACKER_TASK && watchedTasks
@@ -175,8 +175,7 @@ function onCaptureBlur(event) {
   });
 }
 
-/** The top badge (#183): every project's numeric unread total, over the rows
- *  either face paints, independent of the heads' status dots. */
+/** Workspace and project rows on the Projects face. */
 function workRows(rows) {
   const taskUnread = watchedTasks?.taskUnread() || NO_TASK_UNREAD;
   const entries = navigationUnreadEntries({ projects, workspaces, items: rows, runs, taskUnread });
@@ -227,8 +226,7 @@ export function setInboxView(next) {
   draw();
 }
 
-/** Every row the rail paints, in one anchor order regardless of its kind or
- *  attention. The projects face groups these same rows by project. */
+/** Projects groups these rows by project after sorting by activity streak. */
 function railRows() {
   const rows = projectOptimistic(INBOX_SCOPE, mergedItems(), { keyOf: entryKeyOf });
   return visibleProjectRows([...captureEntries(rows, projects), ...watchedTaskRows(), ...workRows(rows)], projects).sort(byAnchor);

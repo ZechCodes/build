@@ -40,6 +40,8 @@ export function createConversationInbox({ redraw, open, create, renderTask }) {
     const projects = projectMenuModel({ projects: feed.projects, devices });
     if (!projects.some(item => item.key === projectKey)) projectKey = null;
     const rows = visibleProjectRows(inboxConversations(feed), feed.projects);
+    const names = new Map(projects.filter(item => item.clash).map(item => [item.key, item.deviceName || item.deviceId]));
+    for (const row of rows) row.deviceName = names.get(row.projectKey);
     const activeKey = activeConversationKey(rows, route, { selectedAgentId });
     const options = { expanded, projectKey, kind, now, activeKey };
     const result = grouping.project(rows, options);

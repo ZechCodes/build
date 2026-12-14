@@ -52,3 +52,9 @@ it("offers both creation actions through a keyboard menu", () => {
   expect(change).toHaveBeenCalledWith("task");
   vi.unstubAllGlobals();
 });
+
+it("shows the actual status of a row staying in its old group and the agent behind a topic", () => {
+  model.groups.unread = [{ ...row, name: "Update rail", agentName: "Tracker", unreadCount: 0, done: true }];
+  renderInboxGroups(list, model);
+  expect(list.querySelector(".conversation-context").textContent).toBe("Done · Build · Tracker");
+});

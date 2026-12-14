@@ -157,3 +157,8 @@ describe("activeConversationKey", () => {
     expect(activeConversationKey(rows, null)).toBeNull();
   });
 });
+
+it("keeps the agent name available when the chat has a topic", () => {
+  const rows = inboxConversations(snapshot({ workspaceAgents: [agent("worker", { topic: "Repair layout", name: "Tracker" })] }));
+  expect(rows[0]).toMatchObject({ name: "Repair layout", agentName: "Tracker" });
+});

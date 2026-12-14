@@ -74,10 +74,16 @@ function timeLabel(ms) {
   return `<time datetime="${date.toISOString()}" title="${esc(date.toLocaleString())}">${esc(format.format(date))}</time>`;
 }
 
-function rowHtml(row, current) {
+function rowContext(row, group, status) {
+  const held = row.unreadCount === 0 && status !== labels[group];
+  const agent = row.name === row.agentName ? null : row.agentName;
+  return [held && status, row.project, row.deviceName, agent, row.detail || row.facts].filter(Boolean).join(" · ");
+}
+
+function rowHtml(row, current, group) {
   const task = row.kind === "task";
   const status = row.done ? "Done" : row.working ? "Working" : "Idle";
-  const context = [row.project, row.deviceName, row.detail || row.facts].filter(Boolean).join(" · ");
+  const context = rowContext(row, group, status);
   const badge = row.unreadCount > 0 ? `<span class="conversation-count" aria-label="${row.unreadCount} unread">${row.unreadCount}</span>` : "";
   return `<div class="conversation-row" data-kind="${row.kind}">
     <button type="button" ${current ? 'aria-current="page"' : ""} title="${esc(row.name)} · ${esc(context)}">
@@ -105,7 +111,7 @@ function paintSection(host, model) {
   patchList(container, expanded ? rows : [], {
     keyOf: row => row.key,
     render: row => {
-      const render = () => rowHtml(row, row.key === model.activeKey);
+      const render = () => rowHtml(row, row.key === model.activeKey, id);
       return row.kind === "task" ? model.renderTask(row, render) : render();
     },
   });

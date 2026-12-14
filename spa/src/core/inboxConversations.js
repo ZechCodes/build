@@ -14,7 +14,7 @@
 //
 // No DOM, no app imports.
 
-import { agentDisplayName } from "./agentName.js";
+import { agentDisplayName, agentName } from "./agentName.js";
 import { agentIsRunning } from "./agentRunning.js";
 import { conversationUnreadCount, conversationIsWatched } from "./conversationUnread.js";
 import { freshestRosters } from "./inboxRoster.js";
@@ -74,6 +74,7 @@ function chatRow({ place, agent }, projectNames) {
     projectKey: place.projectKey,
     project: projectNames.get(place.projectKey) || place.page.projectId,
     name: agent.topic?.trim() || agentDisplayName(agent),
+    agentName: agentName(agent),
     route: conversationRoute({ ...place.page, agentId: agent.id }),
     unreadCount: conversationUnreadCount(agent),
     working: agentIsRunning(agent),

@@ -3,7 +3,7 @@ use crate::agent_message::MessageKind;
 use crate::app::runtime::stall_activity::StallAgentActivity;
 use crate::app::AppState;
 use crate::store::{TaskStallFact, TaskStallReports};
-use crate::templates::{fill, MESSAGE_STALLED_TASKS};
+use crate::templates::{fill, MESSAGE_STALLED_TASKS, STALLED_TASKS_MESSAGE_FOOTER};
 use crate::tracker::Assignee;
 use jiff::civil::Date;
 use serde_json::json;
@@ -66,6 +66,7 @@ pub(super) fn prepare_report(
             .is_none_or(|sent| sent < *day)
     });
     let mut lines = Vec::new();
+    let mut first_task = None;
     for (fact, idle) in &decision.deepest {
         let generation = fact.stalled.as_deref().unwrap_or(at);
         if daily.is_none()
@@ -76,14 +77,13 @@ pub(super) fn prepare_report(
         {
             continue;
         }
+        first_task.get_or_insert(*fact);
         lines.push(report_line(fact, *idle, agents, coordinator));
         receipt
             .reported
             .insert(fact.id.clone(), generation.to_owned());
     }
-    if lines.is_empty() {
-        return None;
-    }
+    let first_task = first_task?;
     // Keep current generations, including marked parents temporarily
     // suppressed from the digest by a stalled child.
     let current: HashMap<_, _> = facts
@@ -101,9 +101,18 @@ pub(super) fn prepare_report(
     } else {
         "Newly stalled tasks"
     };
+    let count = lines.len();
     let body = fill(
         MESSAGE_STALLED_TASKS,
-        &[("heading", heading), ("tasks", &lines.join("\n"))],
+        &[
+            ("count", &count.to_string()),
+            ("task_noun", if count == 1 { "task" } else { "tasks" }),
+            ("first_number", &first_task.number.to_string()),
+            ("first_title", &task_title(first_task)),
+            ("heading", heading),
+            ("tasks", &lines.join("\n")),
+            ("footer", STALLED_TASKS_MESSAGE_FOOTER),
+        ],
     );
     Some(Report { body, receipt })
 }
@@ -114,7 +123,7 @@ fn report_line(
     agents: &HashMap<String, StallAgentActivity>,
     coordinator: Option<&str>,
 ) -> String {
-    let title = fact.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = task_title(fact);
     let (assignee, state) = match assignee_id(fact, coordinator) {
         Some(id) => agents.get(id).map_or((id, "unavailable"), |agent| {
             (agent.name.as_deref().unwrap_or(id), agent.state)
@@ -132,6 +141,10 @@ fn report_line(
     )
 }
 
+fn task_title(fact: &TaskStallFact) -> String {
+    fact.title.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub(in crate::app::tracker) fn idle_duration(seconds: u64) -> String {
     [(3600, "h"), (60, "m"), (1, "s")]
         .into_iter()
@@ -144,4 +157,59 @@ pub(in crate::app::tracker) fn idle_duration(seconds: u64) -> String {
         .map(|(count, suffix)| format!("{count}{suffix}"))
         .reduce(|value, part| format!("{value} {part}"))
         .unwrap_or_else(|| "0s".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stalled_report_headline_counts_only_tasks_in_the_report() {
+        const EARLIER: &str = "2026-12-14T12:00:00Z";
+        const NOW: &str = "2026-12-14T13:00:00Z";
+        let facts = [
+            task(1, "Already reported", Some(EARLIER)),
+            task(2, "First\nnew stall", None),
+            task(3, "Second new stall", None),
+        ];
+        let decision = Decision {
+            changes: vec![],
+            deepest: facts.iter().map(|fact| (fact, 7200)).collect(),
+        };
+        let receipt = TaskStallReports {
+            reported: [(facts[0].id.clone(), EARLIER.to_owned())].into(),
+            ..Default::default()
+        };
+
+        let report = prepare_report(
+            &facts,
+            &decision,
+            (&HashMap::new(), None),
+            receipt,
+            NOW,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            report.body.lines().next(),
+            Some("2 stalled tasks — #2 First new stall")
+        );
+        assert!(report.body.contains("- #2 \"First new stall\""));
+        assert!(report.body.contains("- #3 \"Second new stall\""));
+        assert!(!report.body.contains("Already reported"));
+    }
+
+    fn task(number: u64, title: &str, stalled: Option<&str>) -> TaskStallFact {
+        TaskStallFact {
+            id: format!("task-{number}"),
+            number,
+            title: title.into(),
+            status: "in_progress".into(),
+            parent_id: None,
+            assignee: None,
+            blocked: false,
+            stalled: stalled.map(str::to_owned),
+            last_activity_ms: 0,
+        }
+    }
 }

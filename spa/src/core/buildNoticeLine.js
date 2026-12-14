@@ -18,12 +18,12 @@
 //
 // Pure: no DOM, no app imports.
 
+import { firstLine } from "./activityDigest.js";
 import { clockTime } from "./text.js";
 
 /** The first sentence of a body, which is what every notice leads with and is
  *  the honest fallback for one whose shape is unrecognised. */
-function firstSentence(body) {
-  const line = String(body || "").split("\n").find((one) => one.trim()) || "";
+function firstSentence(line) {
   const stop = line.indexOf(". ");
   return (stop === -1 ? line : line.slice(0, stop + 1)).trim();
 }
@@ -39,9 +39,9 @@ function restartSummary(body) {
 
 /** "Build: 9 tasks still held — #38, #34, #33 and 6 more." The list is the
  *  news; the instructions under it are for the agent. */
-function heldSummary(body) {
+function heldSummary(body, headline) {
   const numbers = [...String(body || "").matchAll(/^-\s*#(\d+)/gm)].map((one) => `#${one[1]}`);
-  if (!numbers.length) return firstSentence(body);
+  if (!numbers.length) return firstSentence(headline);
   const shown = numbers.slice(0, 3).join(", ");
   const rest = numbers.length - 3;
   const said = rest > 0 ? `${shown} and ${rest} more` : shown;
@@ -58,8 +58,10 @@ function heldSummary(body) {
 export function buildNoticeSummary(message) {
   const body = String(message?.body || "");
   if (/^Build restarted at /.test(body)) return restartSummary(body);
-  if (/tasks? assigned to you (are|is) still open/.test(body)) return heldSummary(body);
-  return firstSentence(body) || "Build sent a notice";
+  const headline = firstLine(body).trim();
+  if (/^\d+ stalled tasks? — #\d+\b/.test(headline)) return headline;
+  if (/tasks? assigned to you (are|is) still open/.test(headline)) return heldSummary(body, headline);
+  return firstSentence(headline) || "Build sent a notice";
 }
 
 /** Whether there is more to the notice than its line says, which is what

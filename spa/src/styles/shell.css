@@ -1411,9 +1411,10 @@ body .toolbar button.tb-switch:active:not(:disabled, [aria-disabled="true"]) { b
    while an agent works (or when the session began), the surface pills, and how
    far the branch stands from upstream with its diffstat. Three items, left to
    right, and the pills take whatever room the other two leave. Hidden (not just
-   empty) when none of the three has anything to say. */
+   empty) when none of the three has anything to say. The panel background
+   keeps the labels readable while the transcript scrolls beneath the footer. */
 .rail-status { display:flex; align-items:center; gap:10px; min-height:28px; padding:0 0 7px;
-  font-size:11.5px; color:var(--dim); }
+  background:var(--panel); font-size:11.5px; color:var(--dim); }
 .rail-status[hidden] { display:none; }
 .rail-status-lead { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; }

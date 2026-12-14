@@ -12,6 +12,41 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const LAST_WORKED: &str = "2026-01-01T12:00:00Z";
 
 #[test]
+fn custody_headlines_do_not_change_stall_maintenance_classification() {
+    use crate::app::runtime::stall_activity::is_stall_maintenance_message;
+    use crate::thread::{Thread, ThreadItem, WebhookProvenance};
+
+    let mut thread = Thread::new("custody");
+    let old_body = "Build task custody\n\n#1 Task (In progress) — no agent assigned.";
+    let new_body = concat!(
+        "In progress task #1 has no assigned agent\n\n",
+        "Check the task and arrange its next step.\n\n",
+        "This task custody notice is from Build.",
+    );
+    thread.post_user_from_build(old_body, LAST_WORKED);
+    thread.post_user_from_build(new_body, LAST_WORKED);
+    thread.post_user(new_body, None, LAST_WORKED);
+    thread.post_user(new_body, None, LAST_WORKED);
+    thread.wear_webhook(WebhookProvenance {
+        hook_id: "hook-1".into(),
+        delivery_id: "delivery-1".into(),
+        handler_revision: "revision-1".into(),
+        received_at: LAST_WORKED.into(),
+    });
+
+    let saved = serde_json::to_string(&thread.items).unwrap();
+    let restored: Vec<ThreadItem> = serde_json::from_str(&saved).unwrap();
+    let classified: Vec<_> = restored
+        .iter()
+        .filter_map(|item| match item {
+            ThreadItem::Message(message) => Some(is_stall_maintenance_message(message)),
+            ThreadItem::Event(_) => None,
+        })
+        .collect();
+    assert_eq!(classified, [true, true, false, false]);
+}
+
+#[test]
 fn startup_retires_a_persisted_clock_with_no_resume_roster() {
     let mut standing = standing_on(boot);
     let (state, root, owner, agent) = standing.parts();
@@ -334,7 +369,7 @@ fn begin_interrupted_report(state: &mut AppState, owner: &str, agent: &str) {
             thread.post_user_from_build(
                 format!(
                     "{}The coordinator was reading this when Build stopped.",
-                    crate::templates::STALLED_TASKS_MESSAGE_PREFIX
+                    crate::templates::LEGACY_STALLED_TASKS_MESSAGE_PREFIX
                 ),
                 now_rfc3339(),
             );

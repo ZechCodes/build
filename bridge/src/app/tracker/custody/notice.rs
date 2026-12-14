@@ -2,7 +2,7 @@ use super::policy::Watch;
 use crate::agent_message::MessageKind;
 use crate::app::AppState;
 use crate::store::task_custody::{CustodyDelivery, CustodyFacts};
-use crate::templates::{fill, MESSAGE_CUSTODY};
+use crate::templates::{fill, CUSTODY_MESSAGE_FOOTER, MESSAGE_CUSTODY};
 use crate::tracker::COLUMNS;
 
 impl AppState {
@@ -39,10 +39,6 @@ impl AppState {
 
 pub(super) fn body(facts: &CustodyFacts, watch: &Watch<'_>, now: i64) -> String {
     let task = &facts.task;
-    let column = COLUMNS
-        .iter()
-        .find(|column| column.id == task.status)
-        .map_or(task.status.as_str(), |c| c.name);
     let elapsed = super::super::stall_service::idle_duration(
         now.saturating_sub(watch.since).max(0) as u64 / 1_000,
     );
@@ -51,21 +47,49 @@ pub(super) fn body(facts: &CustodyFacts, watch: &Watch<'_>, now: i64) -> String 
     } else {
         format!("Work task #{} {}. ", watch.work.number, watch.work.title)
     };
+    // Without a review author, the assignee in the headline holds the work task.
+    let headline_task = if watch.merge || watch.review_author {
+        task
+    } else {
+        watch.work
+    };
+    let holder = if watch.review_author {
+        "Author of review"
+    } else {
+        "Agent assigned to"
+    };
+    let headline = fill(
+        watch.reason.headline_template(),
+        &[
+            ("number", &headline_task.number.to_string()),
+            ("status", column_name(&headline_task.status)),
+            ("holder", holder),
+        ],
+    );
     fill(
         MESSAGE_CUSTODY,
         &[
+            ("headline", &headline),
             ("number", &task.number.to_string()),
             ("title", &task.title),
-            ("status", column),
+            ("status", column_name(&task.status)),
             ("work", &work),
             ("assignee", &watch.assignee),
             ("elapsed", &elapsed),
-            ("reason", watch.reason),
+            ("reason", watch.reason.description()),
             ("dependents", &downstream(facts)),
             ("note", &holder_note(watch)),
             ("action", watch.action),
+            ("footer", CUSTODY_MESSAGE_FOOTER),
         ],
     )
+}
+
+fn column_name(status: &str) -> &str {
+    COLUMNS
+        .iter()
+        .find(|column| column.id == status)
+        .map_or(status, |column| column.name)
 }
 
 /// Only the named holder's own words: a merge or an unassigned task has no

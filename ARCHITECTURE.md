@@ -1818,7 +1818,10 @@ A workspace agent can own the merge. Other notices go to a project-level
 agent. The filing project agent and pinned coordinator are fallbacks. User-held
 work is exempt. Receipts persist the current assignment or approval and repeat
 after 15, 30 and then 60 minutes while the same situation continues. Notices
-carry Build authorship and live in the recipient's conversation.
+carry Build authorship and live in the recipient's conversation. Each reason
+has its own headline with the task number for the collapsed thread row. The
+stall clock recognises new notices by their stable footer and stored notices
+by their original opening line.
 
 A prerequisite parked in Backlog (Later included) or Ready with no assignee
 gets the same notice as soon as held work (assigned, In progress or In review,
@@ -3446,13 +3449,14 @@ caches. It has no effect on the task column or unread state.
 
 Each project's coordinator gets one notice per sweep with the deepest
 newly stalled tasks, and a daily digest at the quiet-workspace digest time
-while tasks remain stalled. The delivery receipt and coordinator message
-land in one transaction. A notice wakes the coordinator even if it holds
-the stalled task. The resume roster records whether an interrupted turn was
-maintenance. A restart notice for an idle agent or an interrupted maintenance
-turn preserves the work clock, including any automatic compaction that prepares
-the notice. A resumed ordinary work turn or delivery of ordinary unread work
-counts as activity.
+while tasks remain stalled. The headline names the first task and counts
+the tasks actually listed in that report. The delivery receipt and
+coordinator message land in one transaction. A notice wakes the coordinator
+even if it holds the stalled task. The resume roster records whether an
+interrupted turn was maintenance. A restart notice for an idle agent or an
+interrupted maintenance turn preserves the work clock, including any
+automatic compaction that prepares the notice. A resumed ordinary work turn
+or delivery of ordinary unread work counts as activity.
 
 ### Task reviews
 

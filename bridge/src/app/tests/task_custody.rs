@@ -26,11 +26,12 @@ fn notices(app: &AppState, owner: &str, agent: &str) -> Vec<String> {
             ThreadItem::Message(message)
                 if message
                     .body
-                    .starts_with(crate::templates::CUSTODY_MESSAGE_PREFIX) =>
+                    .ends_with(crate::templates::CUSTODY_MESSAGE_FOOTER) =>
             {
                 assert!(message.from_build);
                 assert!(message.from_task.is_none() && message.from_agent.is_none());
                 assert!(!message.is_reviewer_message());
+                assert!(crate::app::runtime::stall_activity::is_stall_maintenance_message(message));
                 Some(message.body.clone())
             }
             _ => None,
@@ -49,6 +50,10 @@ fn unassigned_custody_is_immediate_repeats_and_cancels() {
     app.scan_task_custody_at(now);
     let first = notices(&app, &owner, &coordinator);
     assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(
+        first[0].lines().next(),
+        Some("In progress task #1 has no assigned agent")
+    );
     for text in ["#1 Land the work", "In progress", "unassigned", "0s"] {
         assert!(first[0].contains(text), "{first:?}");
     }
@@ -156,6 +161,10 @@ fn custody_waits_for_live_work_and_never_chases_user_held_tasks() {
     app.scan_task_custody_at(now + 5 * MINUTE);
     let notice = notices(&app, &owner, &coordinator);
     assert_eq!(notice.len(), 1, "{notice:?}");
+    assert_eq!(
+        notice[0].lines().next(),
+        Some("Agent assigned to #1 unexpectedly went idle")
+    );
     assert!(notice[0].contains("#1 Agent held"), "{notice:?}");
     assert!(notice[0].contains("5m"), "{notice:?}");
     assert!(store.load_tracker_timeline(&held.id).unwrap().is_empty());
@@ -307,6 +316,8 @@ fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
     app.scan_task_custody_at(now);
     let messages = notices(app, &lead_owner, &lead);
     assert_eq!(messages.len(), 1, "{messages:?}");
+    let headline = format!("Approved review #{} is waiting to be merged", card.number);
+    assert_eq!(messages[0].lines().next(), Some(headline.as_str()));
     assert!(
         messages[0].contains("approved, yours to merge"),
         "{messages:?}"
@@ -320,6 +331,83 @@ fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
 
     assert_single_changes_requested_notice(app, &fixture.owner, &reviewer, &fixture.pin, &review);
     assert_eq!(notices(app, &lead_owner, &lead).len(), 2);
+}
+
+#[test]
+fn custody_uses_the_work_task_for_a_review_without_an_agent_author() {
+    use super::project_agent::workspace;
+    use super::project_workers::WorkerProject;
+    use crate::tracker::{Assignee, ReviewVerdict};
+    use serde_json::json;
+
+    let mut fixture = WorkerProject::new();
+    let reviewer = fixture.worker("Reviewer");
+    let holder = fixture.worker("Work holder");
+    let app = &mut fixture.state;
+    let workspace_id = workspace(app, &fixture.project_id, "User review workspace");
+    let mut work = task(app, &fixture.project_id, "Underlying work");
+    let opened = app.handle(super::req(
+        "tasks.review.open",
+        json!({
+            "workspace_id": workspace_id, "request_id": "custody-no-author",
+            "title": "User review", "description": "Review", "for_task_id": work.id,
+            "reviewer": {"kind": "agent", "agent_id": reviewer}
+        }),
+    ));
+    assert_eq!(opened["ok"], true, "{opened}");
+    let review = &opened["result"];
+    let review_id = review["task"]["id"].as_str().unwrap();
+    let store = app.store.clone().unwrap();
+    let card = store.load_tracker_task(review_id).unwrap().unwrap();
+    assert_eq!(card.status, "in_review");
+    assert_eq!(card.links.parent_task_id.as_deref(), Some(work.id.as_str()));
+    assert_eq!(
+        card.assignee,
+        Some(Assignee::Agent {
+            agent_id: reviewer.clone()
+        })
+    );
+    assert!(store
+        .load_review(review_id)
+        .unwrap()
+        .unwrap()
+        .pull_request
+        .unwrap()
+        .author
+        .is_none());
+    decide_custody_review(
+        app,
+        &fixture.owner,
+        &reviewer,
+        review,
+        ReviewVerdict::RequestChanges,
+    );
+    app.delivery_queue = Default::default();
+
+    // Requested changes move the review to In progress. Keep the work card
+    // in a different column so the first headline also tests the column source.
+    work.status = "in_review".into();
+    store.save_tracker_task_activity(&work, &[], &[]).unwrap();
+    let now = crate::agent::now_ms() as i64 + 6 * MINUTE;
+    app.scan_task_custody_at(now);
+    work.assignee = Some(Assignee::Agent { agent_id: holder });
+    store.save_tracker_task_activity(&work, &[], &[]).unwrap();
+    app.scan_task_custody_at(now);
+
+    // The underlying work may have its own notice. Check those about the review.
+    let messages = notices(app, &fixture.owner, &fixture.pin);
+    let review_headlines: Vec<_> = messages
+        .iter()
+        .filter(|body| body.contains("Work task #1 Underlying work."))
+        .filter_map(|body| body.lines().next())
+        .collect();
+    assert_eq!(
+        review_headlines,
+        [
+            "In review task #1 has no assigned agent",
+            "Agent assigned to #1 unexpectedly went idle",
+        ]
+    );
 }
 
 fn decide_custody_review(
@@ -388,6 +476,11 @@ fn assert_single_changes_requested_notice(
     app.scan_task_custody_at(crate::agent::now_ms() as i64 + 6 * MINUTE);
     let messages = notices(app, owner, coordinator);
     assert_eq!(messages.len(), 1, "{messages:?}");
+    let headline = format!(
+        "Author of review #{} unexpectedly went idle",
+        review["task"]["number"]
+    );
+    assert_eq!(messages[0].lines().next(), Some(headline.as_str()));
     assert!(messages[0].contains("Ready review"), "{messages:?}");
     assert!(messages[0].contains("Underlying work"), "{messages:?}");
 }
@@ -505,6 +598,10 @@ fn custody_rechecks_the_card_before_appending_a_notice() {
     app.scan_task_custody_at(now);
     let messages = notices(&app, &owner, &coordinator);
     assert_eq!(messages.len(), 1, "{messages:?}");
+    assert_eq!(
+        messages[0].lines().next(),
+        Some("Agent assigned to #1 is unavailable")
+    );
     assert!(messages[0].contains("assigned agent unavailable"));
     assert!(messages[0].contains("@agent:retired-test-agent"));
 }
@@ -726,6 +823,10 @@ fn a_prerequisite_nobody_holds_nudges_a_project_agent_while_held_work_waits() {
     app.scan_task_custody_at(now);
     let messages = notices(&app, &owner, &coordinator);
     assert_eq!(messages.len(), 1, "{messages:?}");
+    assert_eq!(
+        messages[0].lines().next(),
+        Some("Task #1 is blocking other work and has no assigned agent")
+    );
     for text in [
         "#1 Parked prerequisite (Backlog) — a prerequisite nobody holds.",
         "Assignee: unassigned.",

@@ -10,7 +10,7 @@ use crate::webhook_runner::LocalRegistry;
 
 const DEVICE: &str = "dev-1";
 
-fn revision() -> String {
+pub(super) fn revision() -> String {
     format!("sha256:{}", "ab".repeat(32))
 }
 
@@ -22,7 +22,7 @@ fn target() -> WebhookTarget {
 }
 
 /// A store holding active hook `hk_1` for `target()` at epoch 4.
-fn registry() -> (tempfile::TempDir, Store, LocalRegistry) {
+pub(super) fn registry() -> (tempfile::TempDir, Store, LocalRegistry) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     store
@@ -44,7 +44,7 @@ fn registry() -> (tempfile::TempDir, Store, LocalRegistry) {
 
 /// A call as the socket stores it: the hosted hook names the project, not
 /// the run, so the binding's `entity_id` is the project id.
-fn call() -> (WebhookCallId, WebhookBinding) {
+pub(super) fn call() -> (WebhookCallId, WebhookBinding) {
     (
         WebhookCallId {
             device_id: DEVICE.into(),

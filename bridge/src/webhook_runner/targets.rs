@@ -2,7 +2,9 @@
 //! registry and the agent roster, each able to refuse a call.
 
 use crate::store::webhook_hooks::{WebhookHookRecord, WebhookHookState};
-use crate::store::webhook_inbox::{WebhookBinding, WebhookCallId, WebhookFailureCode};
+use crate::store::webhook_inbox::{
+    WebhookBinding, WebhookCallId, WebhookFailureCode, WebhookTarget,
+};
 use crate::store::Store;
 use crate::webhook_inbox::{TargetCheck, WebhookTargets};
 
@@ -26,24 +28,39 @@ impl LocalRegistry {
     }
 }
 
-impl WebhookTargets for LocalRegistry {
-    fn check(&self, id: &WebhookCallId, binding: &WebhookBinding) -> Result<TargetCheck, String> {
+impl LocalRegistry {
+    /// The run this call's hook delivers to, from its validated active
+    /// record, or why the call is refused. `Err` is a registry outage.
+    pub fn resolve(
+        &self,
+        id: &WebhookCallId,
+        binding: &WebhookBinding,
+    ) -> Result<Result<WebhookTarget, WebhookFailureCode>, String> {
         let hook = self
             .store
             .webhook_hook_for_delivery(&binding.hook_id)
             .map_err(|_| "webhook registry unavailable".to_owned())?;
         Ok(match hook {
-            Some(hook) => registry_check(&hook, id, binding),
-            None => TargetCheck::Refuse(WebhookFailureCode::HookRevoked),
+            Some(hook) => registry_refusal(&hook, id, binding).map_or(Ok(hook.target), Err),
+            None => Err(WebhookFailureCode::HookRevoked),
         })
     }
 }
 
-fn registry_check(
+impl WebhookTargets for LocalRegistry {
+    fn check(&self, id: &WebhookCallId, binding: &WebhookBinding) -> Result<TargetCheck, String> {
+        Ok(match self.resolve(id, binding)? {
+            Ok(_) => TargetCheck::Deliver,
+            Err(code) => TargetCheck::Refuse(code),
+        })
+    }
+}
+
+fn registry_refusal(
     hook: &WebhookHookRecord,
     id: &WebhookCallId,
     binding: &WebhookBinding,
-) -> TargetCheck {
+) -> Option<WebhookFailureCode> {
     let same_pairing = hook.device_id == id.device_id && hook.device_epoch == id.device_epoch;
     let refusal = match hook.state {
         _ if !same_pairing => Some(WebhookFailureCode::HookRevoked),
@@ -55,11 +72,7 @@ fn registry_check(
     let bound = hook.project_id == binding.target.entity_id
         && hook.target.agent_id == binding.target.agent_id
         && hook.handler_revision == binding.handler_revision;
-    match refusal {
-        Some(code) => TargetCheck::Refuse(code),
-        None if bound => TargetCheck::Deliver,
-        None => TargetCheck::Refuse(WebhookFailureCode::TargetMismatch),
-    }
+    refusal.or((!bound).then_some(WebhookFailureCode::TargetMismatch))
 }
 
 /// Every check in order; the first refusal or outage wins.

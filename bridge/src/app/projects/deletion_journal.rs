@@ -208,6 +208,7 @@ impl AppState {
         }
         for id in &plan.plan_ids {
             self.plans.remove(id);
+            self.retire_entity_hooks(id);
             self.committed_entities.forget(id);
             self.projects.unbind_entity(id);
             self.board.attention_mut().remove_entity_clocks(id);

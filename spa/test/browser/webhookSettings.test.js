@@ -10,6 +10,9 @@ const calls = methods["webhooks.calls"].result;
 const onDevice = methods["webhooks.calls"].examples.find(example => example.name === "on_device").result;
 const rotated = methods["webhooks.rotate"].result;
 const alreadyShown = methods["webhooks.rotate"].examples[0].result;
+const unissued = methods["webhooks.list"].examples.find(example => example.name === "credential_not_issued").result;
+const superseded = methods["webhooks.rotate"].examples.find(example => example.name === "superseded").result;
+const handoffRefused = methods["webhooks.calls"].examples.find(example => example.name === "handoff_refused").result;
 const CREDENTIAL = rotated.credential;
 const PROJECT = "project-synthetic";
 const hook = listed.hooks[0];
@@ -246,6 +249,8 @@ it("keeps a hook whose pairing was replaced readable but offers no rotation", as
     const row = hookRow(page, stale.hook_id);
     await row.getByText("Device pairing replaced", { exact: true }).waitFor();
     expect(await row.getByRole("button", { name: "Rotate credential…" }).count()).toBe(0);
+    expect(await row.getByRole("button", { name: "Get credential" }).count()).toBe(0);
+    expect(await row.getByRole("button", { name: "Delete…" }).count()).toBe(0);
     await row.getByRole("button", { name: "Recent calls" }).click();
     await waitForCall(page, 2);
     expect(await callAt(page, 1)).toEqual({ method: "webhooks.calls", params: { hook_id: stale.hook_id, cursor: null, limit: 20 } });
@@ -353,3 +358,141 @@ it("keeps device and project scopes apart", async () => {
     expect(await cachedInventory(page)).toBeNull();
   });
 }, 30_000);
+
+it("gets a first credential through an immediate rotation and shows it once", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    const logged = [];
+    page.on("console", message => logged.push(message.text()));
+    const fresh = unissued.hooks[0];
+    await openPanel(page, basePath, { inventory: inventoryPage(unissued) });
+    await waitForCall(page, 1);
+    const row = hookRow(page, fresh.hook_id);
+    expect(await row.getByRole("button", { name: "Rotate credential…" }).count()).toBe(0);
+    await row.getByRole("button", { name: "Get credential" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText("Build shows this credential once and does not save it.").waitFor();
+    await dialog.getByText("If you lose it, getting a new one replaces it.").waitFor();
+    expect(await dialog.getByRole("radio").count()).toBe(0);
+    await dialog.getByRole("button", { name: "Get credential" }).click();
+    await waitForCall(page, 2);
+    const sent = await callAt(page, 1);
+    expect(sent.method).toBe("webhooks.rotate");
+    expect(sent.params).toMatchObject({ hook_id: fresh.hook_id, mode: "immediate" });
+    expect(sent.params.operation_id).toMatch(/^[0-9a-f-]{36}$/);
+    await answer(page, 1, { ...rotated, hook_id: fresh.hook_id, key_version: 1, previous_valid_until_ms: null });
+    const field = dialog.getByLabel(`${rotated.header_name} value`);
+    await field.waitFor();
+    expect(await field.inputValue()).toBe(CREDENTIAL);
+    await dialog.getByText("This is the only time Build shows this credential.").waitFor();
+    await dialog.getByText("If you lose it, getting a new one replaces it.").waitFor();
+    const words = await dialog.innerText();
+    expect(words).not.toMatch(/recover|old credential/i);
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await dialog.waitFor({ state: "detached" });
+    expect(await page.evaluate(credential => document.body.innerHTML.includes(credential)
+      || [...document.querySelectorAll("input")].some(input => input.value === credential), CREDENTIAL)).toBe(false);
+    expect(await browserSinkContains(page, CREDENTIAL)).toBe(false);
+    expect(logged.join("\n")).not.toContain(CREDENTIAL);
+    await waitForCall(page, 3);
+    expect((await callAt(page, 2)).method).toBe("webhooks.list");
+  });
+}, 30_000);
+
+it("offers a new credential, never a recovered one, when the first reply is lost", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    const fresh = unissued.hooks[0];
+    await openPanel(page, basePath, { inventory: inventoryPage(unissued) });
+    await waitForCall(page, 1);
+    await hookRow(page, fresh.hook_id).getByRole("button", { name: "Get credential" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Get credential" }).click();
+    await waitForCall(page, 2);
+    await refuse(page, 1, "unavailable", "The device stopped answering.");
+    await dialog.getByText("Build cannot show the credential, and it cannot be recovered.").waitFor();
+    await dialog.getByRole("button", { name: "Get a new credential" }).click();
+    await waitForCall(page, 3);
+    const [first, second] = [await callAt(page, 1), await callAt(page, 2)];
+    expect(second.params).toMatchObject({ hook_id: fresh.hook_id, mode: "immediate" });
+    expect(second.params.operation_id).not.toBe(first.params.operation_id);
+  });
+}, 30_000);
+
+it("explains hand-off refusals in recent calls without blaming the script", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await openPanel(page, basePath, { inventory: inventoryPage(listed) });
+    await waitForCall(page, 1);
+    await hookRow(page).getByRole("button", { name: "Recent calls" }).click();
+    await waitForCall(page, 2);
+    await answer(page, 1, handoffRefused);
+    const recent = page.locator(`[data-webhook-calls="${hook.hook_id}"]`);
+    await recent.getByText("Build couldn't confirm delivery to the agent after 10 attempts").waitFor();
+    await recent.getByText("The target agent or conversation was closed, so Build didn't hand the call to it").waitFor();
+    const text = await recent.innerText();
+    expect(text).not.toContain("not recognised");
+    expect(text).not.toContain("Script failed");
+  });
+}, 30_000);
+
+for (const [scope, projectId] of [["project", PROJECT], ["device", null]]) {
+  it(`keeps the cached ${scope} list and calls painted when webhooks.list and webhooks.calls fail`, async () => {
+    await withLayoutPage(async ({ page, basePath }) => {
+      const scoped = projectScope(listed, projectId);
+      await openPanel(page, basePath, { projectId, inventory: inventoryPage(scoped) });
+      await page.evaluate(async ({ hookId, page }) => window.__layoutModules.cache.writeCallsPage("laptop", hookId, page, { cursor: null }),
+        { hookId: hook.hook_id, page: { calls: calls.calls, nextCursor: null, serverNowMs: calls.server_now_ms } });
+      const heldList = await cachedInventory(page, projectId);
+      const heldCalls = () => page.evaluate(id => window.__layoutModules.cache.readCalls("laptop", id), hook.hook_id);
+      const callsBefore = await heldCalls();
+      await waitForCall(page, 1);
+      await refuse(page, 0, "unavailable", "This device is offline.");
+      await hookRow(page).getByRole("button", { name: "Recent calls" }).click();
+      const recent = page.locator(`[data-webhook-calls="${hook.hook_id}"]`);
+      await recent.getByText("Not received within seven days").waitFor();
+      await waitForCall(page, 2);
+      expect((await callAt(page, 1)).method).toBe("webhooks.calls");
+      await refuse(page, 1, "internal", "The device failed.");
+      await page.waitForTimeout(50);
+      expect(await hookRow(page).getByText("Synthetic deploys").count()).toBe(1);
+      expect(await recent.getByText("The script ran out of time").count()).toBe(1);
+      expect(await cachedInventory(page, projectId)).toEqual(heldList);
+      expect(await heldCalls()).toEqual(callsBefore);
+      expect(await page.locator("#panel [role=alert]").innerText()).toBe("");
+    });
+  }, 30_000);
+}
+
+for (const [name, reply] of [["as sent", superseded], ["even with a stray value", { ...superseded, credential: CREDENTIAL }]]) {
+  it(`reveals nothing when a newer rotation superseded the reply (${name}) and refreshes the row from it`, async () => {
+    await withLayoutPage(async ({ page, basePath }) => {
+      await openPanel(page, basePath, { inventory: inventoryPage(listed) });
+      await waitForCall(page, 1);
+      await hookRow(page).getByText("Credential version 2").waitFor();
+      await hookRow(page).getByRole("button", { name: "Rotate credential…" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Rotate" }).click();
+      await waitForCall(page, 2);
+      // The dialog is still open, waiting on this operation, when the late reply lands.
+      await dialog.getByText("Waiting for the device.").waitFor();
+      await answer(page, 1, reply);
+      await dialog.getByText("A newer rotation replaced this one.").waitFor();
+      await dialog.getByText("This credential cannot be recovered. Rotate again to see a new one.").waitFor();
+      expect(await dialog.locator("input").count()).toBe(0);
+      expect(await dialog.getByRole("button", { name: "Copy" }).count()).toBe(0);
+      expect(await page.evaluate(credential => document.body.innerHTML.includes(credential), CREDENTIAL)).toBe(false);
+      await hookRow(page).getByText("Credential version 3").waitFor();
+      // The row shows the returned key_version, rotated_at_ms and overlap end.
+      expect(await hookRow(page).innerText()).toContain(
+        "Credential version 3, rotated 2027-01-15 08:10 UTC; the old one works until 2027-01-15 08:25 UTC");
+      const held = await cachedInventory(page);
+      expect(held.hooks[0].credential).toEqual({ key_version: 3, rotated_at_ms: superseded.rotated_at_ms,
+        previous_valid_until_ms: superseded.previous_valid_until_ms, issued: true });
+      expect(JSON.stringify(held)).not.toContain(CREDENTIAL);
+      expect(await browserSinkContains(page, CREDENTIAL)).toBe(false);
+      await dialog.getByRole("button", { name: "Rotate again" }).click();
+      await waitForCall(page, 3);
+      const [first, second] = [await callAt(page, 1), await callAt(page, 2)];
+      expect(second.method).toBe("webhooks.rotate");
+      expect(second.params.operation_id).not.toBe(first.params.operation_id);
+    });
+  }, 30_000);
+}

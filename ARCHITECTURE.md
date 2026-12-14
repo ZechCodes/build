@@ -1212,7 +1212,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.53.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.54.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.54.0 serves `webhooks.list`, `webhooks.calls`, `webhooks.delete` and
+  `webhooks.rotate` as explicit HTTP resources but advertises nothing new:
+  the verbs and `webhooks.v1` stay withheld until delivery is wired (#1520).
   3.53.0 advertises `tasks.waitingOnReviewApproval`. Task creation and
   dependency addition accept `{task_id, condition: "review_approved"}` alongside
   string IDs, which keep the Done condition. Prerequisite detail includes
@@ -1594,6 +1597,34 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   application wire version (`bridge/src/http/hosted/claim.rs`). The issuer
   uses it to determine whether the device can claim a hosted address before
   an application session opens.
+
+Webhook settings (#1519) are four optional methods behind the `webhooks.v1`
+capability: `webhooks.list` (optional `project_id`, cursor pages),
+`webhooks.calls` (one hook's redacted call metadata, cursor pages),
+`webhooks.delete` and `webhooks.rotate` (each under a client `operation_id`
+whose retry replays). Only the verified paired device's user may call them;
+the hosted reads are authoritative, with local progress overlaid by delivery
+id. A rotation's secret crosses only in that one reply, never in a cache,
+log or ACK-confirmed method. `webhooks.changed` (`{project_id, hook_ids,
+revision, truncated}`) is metadata only: it invalidates a scope and clients
+re-read. The controls stay gated until delivery is wired (#1520). Request and
+response fixtures live in `fixtures/api/v1/`.
+
+The registry keeps hook state honest; refusing a call is delivery's job. A
+removed agent, task or plan marks its hooks `target_missing` at once, with no
+network call. The retirement worker, off the app lock, then deletes each of
+this device's `target_missing` hooks on the hosted side; a reservation whose
+reply was lost is first recovered by replaying its registration key. A hook
+stays `target_missing` until a delete commits, so one that fails, including
+after a late registration reply, is retried at the next boot or registration
+with its first delete request. A re-pair marks the old pairing's hooks
+`pairing_replaced`, readable but immutable; this bridge never calls the hosted
+side for them, since they belong to another device's identity. A delete whose
+hosted reply says conflict or not found settles locally only after a hosted
+list shows the hook revoked or absent.
+Nothing in production yet refuses a delivered call for a revoked or missing
+target: #1520 owns that delivery-time refusal, and `webhooks.v1` stays
+withheld until it lands.
 
 ### Sealed push content
 
@@ -4322,6 +4353,20 @@ one reset; cancelling the chooser keeps the conversation. Detail and compact
 settings are retained, and the empty conversation opens in the same place.
 
 ### MCP tools
+
+While webhooks are offered (the bridge's `WEBHOOKS_ENABLED` rollout, off until
+#1520 wires delivery), Coding and Project sessions list `create_webhook`
+(`label`, absolute `script`) and `delete_webhook` (`hook_id`); otherwise both
+are unknown tools and the bridge refuses them too. The project and the target
+agent come from the calling session's binding, never from an argument. Create
+pins the script (`#!`, at most 256 KiB), reserves the hook by label so a retry
+after a lost reply recovers the same one, and replies with the hook id,
+endpoint and header name only: the hosted registration secret is discarded,
+and the user gets a credential once from Settings, Webhooks. Delete reaches
+only the caller's own hooks under the fixed operation `agent-delete-<hook_id>`,
+so a retry replays. Hosted calls run off the app lock as deferred work.
+Removing an agent, or forgetting its whole run, marks its hooks
+`target_missing` whether or not webhooks are offered.
 
 With wire 3.46 or later, an agent's local producer feeds
 `buildctl --env <channel> secrets stage-task` via stdin. Staging and status

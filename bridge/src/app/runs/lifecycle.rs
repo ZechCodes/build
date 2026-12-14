@@ -516,6 +516,7 @@ impl AppState {
         self.board.diff_mut().remove_run_files_changed_at(run_id);
         self.invalidate_run_stat(run_id);
         self.forget_live_roster_entity(run_id);
+        self.retire_entity_hooks(run_id);
     }
 
     /// Mint a plan-less run around one of the project's external worktrees

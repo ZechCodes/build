@@ -60,6 +60,7 @@ pub mod sync;
 pub mod tasks;
 pub mod thread;
 pub mod updates;
+pub mod webhooks;
 pub mod workspace;
 pub mod writes;
 
@@ -435,7 +436,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: Serialize>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 16] {
+fn families() -> [&'static [(&'static str, Handler)]; 17] {
     [
         board::methods(),
         environment::methods(),
@@ -451,6 +452,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 16] {
         lifecycle::methods(),
         push::methods(),
         updates::methods(),
+        webhooks::methods(),
         workspace::methods(),
         writes::methods(),
     ]

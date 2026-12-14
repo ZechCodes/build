@@ -28,6 +28,10 @@ const FAILURES = new Map([
   ["decrypt_failed", "This device could not open the call"],
   ["retention_elapsed", "Not received within seven days"],
   ["pairing_replaced", "Device pairing replaced. Tracking ended; if this device had received the call, whether it ran is unknown"],
+  // Hand-off refusals: neither says the script failed or that the agent
+  // never saw the call; delivery_failed in particular leaves that unknown.
+  ["target_closed", "The target agent or conversation was closed, so Build didn't hand the call to it"],
+  ["delivery_failed", "Build couldn't confirm delivery to the agent after 10 attempts"],
 ]);
 
 const HOOK_STATES = new Map([
@@ -41,10 +45,13 @@ export const callStateLabel = state => CALL_STATES.get(state)?.label ?? "Unknown
 export const failureLabel = code => FAILURES.get(code) ?? "Failed: reason not recognised";
 export const hookStateLabel = state => HOOK_STATES.get(state) ?? "Unknown state";
 export const isSettled = state => CALL_STATES.get(state)?.settled === true;
+/** An active hook whose first credential has never been shown. */
+export const awaitsFirstCredential = hook => hook.state === "active" && hook.credential.issued === false;
 
 const text = value => typeof value === "string" ? value : null;
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const time = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const flag = value => typeof value === "boolean" ? value : null;
 const known = (map, value) => typeof value === "string" && map.has(value) ? value : "unknown";
 
 function lastCallOf(raw) {
@@ -53,6 +60,34 @@ function lastCallOf(raw) {
     delivery_id: text(raw.delivery_id), state: known(CALL_STATES, raw.state), failure_code: text(raw.failure_code),
     received_at_ms: time(raw.received_at_ms), settled_at_ms: time(raw.settled_at_ms),
   };
+}
+
+function credentialOf(raw) {
+  return {
+    key_version: count(raw?.key_version),
+    rotated_at_ms: time(raw?.rotated_at_ms),
+    previous_valid_until_ms: time(raw?.previous_valid_until_ms),
+    // null on rows from bridges (or caches) older than the field: treated as issued.
+    issued: flag(raw?.issued),
+  };
+}
+
+export { credentialOf };
+
+// A webhooks.rotate reply, read for the dialog. Only a `shown` reply carries a
+// value. A `superseded` reply (a newer rotation committed first) never reveals
+// one, even if a value arrives by mistake: its top-level fields describe the
+// newer credential the row should show.
+const ROTATION_OUTCOMES = {
+  shown: result => typeof result.credential === "string" ? { kind: "shown", secret: result.credential } : { kind: "lost" },
+  superseded: result => ({ kind: "superseded", credential: credentialOf({ ...result, issued: true }) }),
+};
+
+/** What a rotate reply lets the dialog do: show a value, say it was
+ *  superseded, or say the value is lost. */
+export function rotationOutcomeOf(result) {
+  const read = Object.hasOwn(ROTATION_OUTCOMES, result?.credential_state) ? ROTATION_OUTCOMES[result.credential_state] : null;
+  return read ? read(result) : { kind: "lost" };
 }
 
 /** One hook row, or null when it lacks an id. */
@@ -65,11 +100,7 @@ export function hookOf(raw) {
     state: known(HOOK_STATES, raw.state),
     target: { agent_id: text(raw.target?.agent_id), agent_name: text(raw.target?.agent_name) },
     created_at_ms: time(raw.created_at_ms),
-    credential: {
-      key_version: count(raw.credential?.key_version),
-      rotated_at_ms: time(raw.credential?.rotated_at_ms),
-      previous_valid_until_ms: time(raw.credential?.previous_valid_until_ms),
-    },
+    credential: credentialOf(raw.credential),
     pending: { count: count(raw.pending?.count), oldest_received_at_ms: time(raw.pending?.oldest_received_at_ms) },
     last_call: lastCallOf(raw.last_call),
     revision: count(raw.revision),

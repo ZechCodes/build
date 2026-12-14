@@ -317,21 +317,7 @@ const metadataUses = {
 
 // Staged consumers remain real methods. Exclude only an audited occurrence
 // until its bridge wire/HTTP owner lands; mapped methods must retire the entry.
-// #1519 registers these resources. The adapter also checks rotation before dispatch.
-const webhookDeferral = "#1519 adds HTTP routes for the settings calls gated by webhooks.v1.";
-const stagedConsumerExclusions = {
-  "core/bridgeApi/v1/index.js": [
-    { use: ["webhooks.rotate","( method === [\"webhooks.rotate\"] && capabilities .",["b84ae535", "b6037219", "155cd74b", "c3be0705", "9408e056", "2b5b33dc", "b537a1e3", "79503976"].join("")], reason: webhookDeferral },
-  ],
-  "core/webhookPanel.js": [
-    { use: ["webhooks.list",". rpc ( [\"webhooks.list\"] , { ...",["b9832f4e", "f6ab8b04", "0e270ccf", "9a07689a", "510b4489", "4f928ae6", "f991be1b", "acbe1d89"].join("")], reason: webhookDeferral },
-    { use: ["webhooks.calls",". rpc ( [\"webhooks.calls\"] , { hook_id",["8761cc7f", "5096a2db", "32f161aa", "f4d7e24f", "90117026", "2516beb7", "29f0ae53", "ce5050bb"].join("")], reason: webhookDeferral },
-    { use: ["webhooks.delete",". rpc ( [\"webhooks.delete\"] , { hook_id",["2f87fc25", "f682b44f", "42499119", "64f6fa09", "3757bc55", "63b7cd92", "6c8668d8", "8207c11a"].join("")], reason: webhookDeferral },
-  ],
-  "core/webhookRotateDialog.js": [
-    { use: ["webhooks.rotate","await rpc ( [\"webhooks.rotate\"] , { hook_id",["9471ee0b", "b5d6aac1", "38c21420", "b597a3fe", "c321b005", "fe499717", "4c869b43", "a1f75216"].join("")], reason: webhookDeferral },
-  ],
-};
+const stagedConsumerExclusions = {};
 
 // Conservatively pin source containing method-shaped producers, recognized
 // RPC calls or audited metadata. This catches changed alias/assignment edges
@@ -460,7 +446,7 @@ const sourceFingerprintParts = {
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
   // #1550 Only session.hello retries through wireCall on the same opening and route.
-  "core/httpSession.js": ["04f5443c", "368460d6", "dbdade72", "70345bba", "6fce388e", "484443b7", "baf8305a", "e674df73"],
+  "core/httpSession.js": ["9f779260", "f558d762", "670eb7e0", "3c26f8a9", "f6caeec0", "576d2cb5", "991b2097", "ac18ca0d"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   "core/inboxCaptures.js": ["48a7f5fb", "b2132a83", "5901fb31", "4fb0c5ae", "97005297", "2d0b9db6", "be2c3e6d", "1271b663"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
@@ -581,8 +567,8 @@ const sourceFingerprintParts = {
   "core/watchedTaskFollower.js": ["d08812f3", "b1c71fd1", "c45cc354", "8e0d2495", "ad2f20de", "f54548b0", "89d31f41", "17aa347f"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
-  "core/webhookPanel.js": ["fbf0881f", "4bace3d0", "a5714431", "bec8de54", "2167db75", "58698dd4", "a9bd4781", "bcf0492b"],
-  "core/webhookRotateDialog.js": ["9c68663f", "17e444ce", "87c20695", "6190beeb", "57ab7bb9", "0a28fc5c", "b370a328", "a47358e3"],
+  "core/webhookPanel.js": ["f385188e", "b87a1135", "d0cad001", "9aa3a6ae", "38a03f47", "e100d57f", "f4ef19e8", "af192b1c"],
+  "core/webhookRotateDialog.js": ["230faf4f", "06037327", "033c01ba", "44d410b7", "3d244b50", "98c6ed36", "1dbc74bd", "2d8da8d1"],
   "core/workspaceDefaults.js": ["26caf0ff", "77dcee98", "234785f1", "a7858438", "d1599850", "87f6f3f6", "90d71240", "2d106714"],
   "core/workspaceGitInitialization.js": ["2b018fe5", "248c6586", "27051b5b", "6a7f6f9e", "daebd529", "68ef1bc8", "af4ea4be", "ae2c1581"],
   "core/workspaceLifecycleSetting.js": ["4ad9bc4f", "dd00b9fd", "caaa9df1", "4505ccac", "c595d946", "71332599", "74ffa587", "2db60c71"],
@@ -1488,7 +1474,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /178 explicit resource routes; generated artifacts current/);
+  assert.match(output, /182 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1515,7 +1501,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 178);
+  assert.equal(manifest.operations.length, 182);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

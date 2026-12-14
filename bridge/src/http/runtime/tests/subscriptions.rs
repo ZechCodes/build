@@ -449,9 +449,35 @@ async fn opening_advertises_stream_bound_resources_once_streams_are_mounted() {
     let expected = super::super::super::routes::manifest()
         .operations
         .iter()
+        .filter(|operation| {
+            !crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str())
+        })
         .map(|operation| operation.operation_id.as_str())
         .collect::<Vec<_>>();
     assert_eq!(opening["transport"]["operation_ids"], json!(expected));
+}
+
+#[tokio::test]
+async fn opening_withholds_the_operations_the_greeting_withholds() {
+    let app = router_with(pushing_execution(), verifier(authority()));
+    let opening = opened(&app).await;
+    let advertised = opening["transport"]["operation_ids"].as_array().unwrap();
+    let manifest = super::super::super::routes::manifest();
+    for operation in &manifest.operations {
+        let withheld = crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str());
+        let listed = advertised.contains(&json!(operation.operation_id));
+        assert_eq!(listed, !withheld, "{} listed={listed}", operation.method);
+    }
+    if !crate::api::v1::webhooks::WEBHOOKS_ENABLED {
+        for id in [
+            "webhooks_list",
+            "webhooks_calls",
+            "webhooks_delete",
+            "webhooks_rotate",
+        ] {
+            assert!(!advertised.contains(&json!(id)), "{id} is withheld");
+        }
+    }
 }
 
 #[tokio::test]

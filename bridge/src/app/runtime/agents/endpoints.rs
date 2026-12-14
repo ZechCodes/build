@@ -1396,6 +1396,7 @@ impl AppState {
         // Retirement is a real runtime effect even when the canonical save
         // failed; never restore the process or a queued delivery from a copy.
         self.retire_agent(&root, &removed.id);
+        self.retire_agent_hooks(&entity_id, &removed.id);
         if persisted.is_err() {
             self.session_registry
                 .retire_agent_binding(&entity_id, &removed.id);

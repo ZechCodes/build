@@ -1011,6 +1011,9 @@ fn opening_body(
     let operation_ids = super::routes::manifest()
         .operations
         .iter()
+        .filter(|operation| {
+            !crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str())
+        })
         .map(|operation| operation.operation_id.as_str())
         .collect::<Vec<_>>();
     let mut transport = json!({
@@ -1196,6 +1199,7 @@ pub(crate) use tests::secret_qualification::HttpQualification;
 
 #[cfg(test)]
 mod tests {
+    pub(super) mod advertised;
     mod discovery;
     mod project_unread;
     mod secret_edit;

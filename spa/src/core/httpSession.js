@@ -7,10 +7,17 @@ import { TERMINAL_PROTOCOL } from "./terminalWebSocket.js";
 
 const taskSecretDetailOperation = "tasks_secretDetail";
 const managementOperations = ["secrets_inventory", "secrets_edit"];
-const optionalOperations = new Set([
+// Older bridges predate these operations.
+const legacyOptionalOperations = [
   taskSecretDetailOperation, ...managementOperations,
   "project_set_task_stall_thresholds", "tasks_dismiss_ask", "thread_dismiss_failed",
-]);
+];
+// The current bridge withholds these from its opening until webhooks ship.
+const bridgeWithheldOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];
+// An opening may omit these; a call to one then refuses locally as unsupported.
+// fixtures/api/http/optional-operations.json pins both groups for the SPA,
+// desktop and bridge tests.
+const optionalOperations = new Set([...legacyOptionalOperations, ...bridgeWithheldOperations]);
 
 const optionsOf = (options) => typeof options === "number" || options === null ? { timeoutMs: options } : options;
 const handle = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;

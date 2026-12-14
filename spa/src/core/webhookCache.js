@@ -1,8 +1,8 @@
 // Cached webhook settings: whether a device's bridge speaks webhooks.v1, each
 // scope's hook inventory and each hook's recent calls. The panels paint only
-// from these records. Rotation results are never written here; a rotate is
-// followed by a fresh webhooks.list, which carries metadata only.
-import { callOf, hookOf } from "./webhookModel.js";
+// from these records. A rotation reply writes only the newer credential's
+// metadata onto its hook row; the credential value is never written here.
+import { callOf, credentialOf, hookOf } from "./webhookModel.js";
 import { mergeCachedAtomically, readCached, subscribeCache } from "./localCache.js";
 
 export const webhookSupportAddress = deviceId => ({ deviceId, entityId: "", kind: "webhook-support", sub: "" });
@@ -46,6 +46,17 @@ export const writeInventoryPage = (deviceId, projectId, page, { cursor }) =>
 
 export const writeCallsPage = (deviceId, hookId, page, { cursor }) =>
   writePage(webhookCallsAddress(deviceId, hookId), "calls", callOf, page, cursor);
+
+/** Put a newer credential's metadata (never a value) on one cached hook row.
+ *  A credential older than the row's is ignored. */
+export function writeHookCredential(deviceId, projectId, hookId, credential) {
+  const fresh = credentialOf(credential);
+  return mergeCachedAtomically(webhookInventoryAddress(deviceId, projectId), held => {
+    const hook = held?.hooks?.find(row => row.hook_id === hookId);
+    if (!hook || fresh.key_version < hook.credential.key_version) return null;
+    return { ...held, hooks: held.hooks.map(row => row === hook ? { ...row, credential: fresh } : row) };
+  });
+}
 
 /** Hear writes to one address; answers the way to stop. */
 export const watchWebhookRecord = (address, listener) => subscribeCache(address, listener);

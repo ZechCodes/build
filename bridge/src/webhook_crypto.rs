@@ -30,9 +30,11 @@
 //! Errors name the kind of failure and nothing else: never a key, a header
 //! value or a byte of the body.
 
+mod key_store;
 mod keyring;
 mod wire;
 
+pub use key_store::{KeyStoreError, Publication, RecipientKeyStore};
 pub use keyring::{
     RecipientKeyRegistration, RecipientKeyring, StoredRecipientKey, StoredRecipientKeyring,
 };

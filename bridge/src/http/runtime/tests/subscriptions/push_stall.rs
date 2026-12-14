@@ -6,6 +6,10 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// Runs the SPA's own HTTPS client against a mounted bridge: the witness
+/// passes this bridge's real opening through `openHttpSession`, which refuses
+/// it in `validateHttpOpening` unless every operation the opening omits is one
+/// the SPA treats as optional.
 #[tokio::test(flavor = "multi_thread")]
 async fn mounted_thread_receives_pushes_alongside_project_terminals() {
     let dir = tempfile::tempdir().unwrap();

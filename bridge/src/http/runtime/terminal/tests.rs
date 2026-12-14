@@ -485,9 +485,8 @@ async fn mounted_default_serves_terminal_routes_and_advertises_wss() {
             contract["base"]["transport"]["terminal"]
         );
         assert_eq!(transport["resource_manifest_version"], resources["version"]);
-        assert_eq!(
-            transport["operation_ids"],
-            resources["transport"]["operation_ids"]
+        crate::http::runtime::tests::advertised::assert_advertised_operations(
+            &transport["operation_ids"],
         );
         assert!(opening["greeting"]["capabilities"]
             .as_array()

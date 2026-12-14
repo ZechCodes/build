@@ -1,12 +1,12 @@
 {
-  "sourceTask": 1535,
-  "sourceCommit": "6952b376d7e5def71a2d070b1d994226f20c7b54",
+  "sourceTask": 1519,
+  "sourceCommit": "ee0786b0c971e35c50de97cd019d2d0f70a97e96",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "26e594a2574b58c4fcceaaba04cf66ec01effe03f9959221ed86a56f0c87ad82",
+  "sha256": "38025228b055bab4b6e2bb11e257c5eb38e04640afe7f0b076e68622c70acf51",
   "predecessor": {
-    "sourceTask": 1480,
-    "sourceCommit": "5e4f1010ce6859abb0a6089e1066439d9790d582",
-    "sha256": "0d72cae22cb33572b6b540a12a3029138d96897159d0fb628a781ca9027a4f2f"
+    "sourceTask": 1535,
+    "sourceCommit": "6952b376d7e5def71a2d070b1d994226f20c7b54",
+    "sha256": "26e594a2574b58c4fcceaaba04cf66ec01effe03f9959221ed86a56f0c87ad82"
   },
-  "scope": "#1535 packages the 178-operation manifest with conditional task prerequisites."
+  "scope": "#1519 packages the 182-operation manifest with the withheld webhook settings resources."
 }

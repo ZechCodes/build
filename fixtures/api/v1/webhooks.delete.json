@@ -1,0 +1,26 @@
+{
+  "method": "webhooks.delete",
+  "since": "3.54.0",
+  "params": {
+    "hook_id": "hook-synthetic-1",
+    "expected_pending": 2,
+    "operation_id": "33333333-3333-4333-8333-333333333333"
+  },
+  "result": {
+    "hook_id": "hook-synthetic-1",
+    "state": "revoked",
+    "cancelled_pending": 2,
+    "revoked_at_ms": 1800000610000,
+    "revision": 8
+  },
+  "errors": [
+    "invalid_params",
+    "not_found",
+    "conflict",
+    "unavailable",
+    "busy",
+    "internal",
+    "unsupported_feature"
+  ],
+  "notes": "expected_pending is the pending count the user confirmed. If the hook's pending count differs when the bridge commits, it refuses with conflict and changes nothing; the client re-reads and asks again with the new count. A retry with the same operation_id returns the first result."
+}

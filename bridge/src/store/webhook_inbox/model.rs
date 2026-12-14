@@ -31,7 +31,7 @@ pub struct WebhookCallId {
 }
 
 /// The agent a hook delivers to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WebhookTarget {
     pub entity_id: String,
     pub agent_id: String,

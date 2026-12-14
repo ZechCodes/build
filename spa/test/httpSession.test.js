@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { openHttpSession } from "../src/core/httpSession.js";
+import { openHttpSession, validateHttpOpening } from "../src/core/httpSession.js";
 import resources from "../../fixtures/api/http/resource-manifest.json";
 import currentGreeting from "../../fixtures/api/v1/session.hello.json";
 import previousWire from "../../fixtures/api/history/verbs-3.48.json";
+import optional from "../../fixtures/api/http/optional-operations.json";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
 import { selectAdapter } from "../src/core/bridgeApi/index.js";
 
@@ -10,6 +11,7 @@ const inventoryOperation = "secrets_inventory";
 const editOperation = "secrets_edit";
 const managementOperations = [inventoryOperation, editOperation];
 const failedMessageDismissal = "thread_dismiss_failed";
+const webhookOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];
 const previousCapabilities = previousWire.capabilities.filter((name) => name !== "secrets.management");
 
 const readOnlyGreeting = {
@@ -87,10 +89,44 @@ describe("HTTP session adapter and fences", () => {
     session.close();
   });
 
+  it("opens a bridge that withholds the webhook operations and refuses their calls locally", async () => {
+    const advertised = resources.transport.operation_ids.filter((id) => !webhookOperations.includes(id));
+    expect(advertised).toHaveLength(resources.operations.length - webhookOperations.length);
+    const { endpoint } = make({
+      open: vi.fn().mockResolvedValue({ ...opening, transport: { ...resources.transport, operation_ids: advertised } }),
+    });
+    const session = await openHttpSession({ endpoint, routes: createHttpRoutes(resources) });
+    session.allowRefresh();
+    for (const [method, params] of [
+      ["webhooks.list", {}], ["webhooks.calls", { hook_id: "hk_1" }],
+      ["webhooks.delete", { hook_id: "hk_1" }], ["webhooks.rotate", { hook_id: "hk_1" }],
+    ]) {
+      await expect(session.rawCall(method, params)).rejects.toMatchObject({ code: "unsupported" });
+    }
+    expect(endpoint.request).not.toHaveBeenCalled();
+    session.close();
+  });
+
+  it("refuses an opening missing any operation outside the shared optional fixture", () => {
+    expect(optional.legacy_client_optional).toEqual([
+      "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal,
+    ]);
+    expect(optional.bridge_withheld).toEqual(webhookOperations);
+    const allowed = new Set([...optional.legacy_client_optional, ...optional.bridge_withheld]);
+    const routes = createHttpRoutes(resources);
+    const accepts = (id) => {
+      const transport = { ...resources.transport, operation_ids: resources.transport.operation_ids.filter((other) => other !== id) };
+      try { validateHttpOpening({ ...opening, transport }, routes); return true; } catch (error) { expect(error.code).toBe("unsupported"); return false; }
+    };
+    const accepted = resources.operations.map(({ operationId }) => operationId).filter(accepts);
+    expect(accepted).toEqual(resources.operations.map(({ operationId }) => operationId).filter((id) => allowed.has(id)));
+    expect(accepted).toHaveLength(10);
+  });
+
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
     const baseline = resources.operations.filter(({ operationId }) =>
-      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal].includes(operationId));
+      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, ...webhookOperations].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };

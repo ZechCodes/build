@@ -36,7 +36,7 @@ impl AppState {
                 crate::app::snapshot_projection::work_counts::project_capture::project(&project.id);
                 let conversation = self.project_snapshot_conversation_run(&project.id);
                 let scope = crate::compaction::CompactionScope::Project(project.id.clone());
-                let (open_tasks, total_tasks) = self.project_task_counts(&project.id);
+                let (open_tasks, total_tasks) = self.project_task_counts_of(project);
                 ProjectListRow {
                     compaction_thresholds: self
                         .compaction_thresholds(&scope)

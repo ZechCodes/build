@@ -1,17 +1,57 @@
 //! Task observation loads for periodic snapshot maintenance.
 use super::*;
+use crate::app::projects::Project;
 use crate::store::{ReadPool, StoreError, TrackerTaskObservation};
 
-#[derive(Default)]
 pub(super) struct ProjectTaskRows {
+    registration: ProjectRegistration,
     generation: u64,
     counts: (u64, u64),
     watched: Vec<Arc<Value>>,
 }
 
+impl ProjectTaskRows {
+    fn new(project: &Project) -> Self {
+        Self {
+            registration: ProjectRegistration::capture(project),
+            generation: 0,
+            counts: (0, 0),
+            watched: Vec::new(),
+        }
+    }
+
+    fn for_project<'a>(rows: &'a mut BTreeMap<String, Self>, project: &Project) -> &'a mut Self {
+        let current = rows
+            .entry(project.id.clone())
+            .or_insert_with(|| Self::new(project));
+        if !current.registration.matches(project) {
+            *current = Self::new(project);
+        }
+        current
+    }
+}
+
+struct ProjectRegistration {
+    generation: u64,
+    key: String,
+}
+
+impl ProjectRegistration {
+    fn capture(project: &Project) -> Self {
+        Self {
+            generation: project.registration_generation,
+            key: project.project_key.clone(),
+        }
+    }
+
+    fn matches(&self, project: &Project) -> bool {
+        self.generation == project.registration_generation && self.key == project.project_key
+    }
+}
+
 struct ProjectTaskScope {
     id: String,
-    key: String,
+    registration: ProjectRegistration,
     generation: u64,
 }
 
@@ -40,8 +80,9 @@ impl ProjectTaskRefresh {
         for scope in self.projects {
             let result = connection
                 .read(|transaction| {
-                    let counts = transaction.tracker_project_counts(&scope.key)?;
-                    let watched = transaction.watched_tracker_task_observations(&scope.key)?;
+                    let key = &scope.registration.key;
+                    let counts = transaction.tracker_project_counts(key)?;
+                    let watched = transaction.watched_tracker_task_observations(key)?;
                     Ok::<_, StoreError>((counts, watched))
                 })
                 .and_then(std::convert::identity);
@@ -71,8 +112,11 @@ impl AppState {
                 .iter()
                 .map(|project| ProjectTaskScope {
                     id: project.id.clone(),
-                    key: project.project_key.clone(),
-                    generation: rows.get(&project.id).map_or(0, |row| row.generation),
+                    registration: ProjectRegistration::capture(project),
+                    generation: rows
+                        .get(&project.id)
+                        .filter(|row| row.registration.matches(project))
+                        .map_or(0, |row| row.generation),
                 })
                 .collect(),
         }
@@ -80,7 +124,11 @@ impl AppState {
 
     pub(in crate::app) fn install_project_task_refresh(&self, refresh: LoadedProjectTaskRefresh) {
         let mut rows = self.snapshot_observations.project_tasks.lock().unwrap();
-        rows.retain(|id, _| self.projects.get(id).is_some());
+        rows.retain(|id, row| {
+            self.projects
+                .get(id)
+                .is_some_and(|project| row.registration.matches(project))
+        });
         for LoadedProjectTasks {
             scope,
             counts,
@@ -90,25 +138,27 @@ impl AppState {
             if self
                 .projects
                 .get(&scope.id)
-                .is_none_or(|project| project.project_key != scope.key)
+                .is_none_or(|project| !scope.registration.matches(project))
             {
                 continue;
             }
-            let current = rows.entry(scope.id.clone()).or_default();
-            if current.generation != scope.generation {
+            if rows.get(&scope.id).map_or(0, |row| row.generation) != scope.generation {
                 continue;
             }
-            *current = ProjectTaskRows {
-                generation: self.read_view.next_version(),
-                counts,
-                watched: watched
-                    .iter()
-                    .filter_map(|observation| {
-                        self.watched_task_observation_row(&scope.id, observation)
-                    })
-                    .map(Arc::new)
-                    .collect(),
-            };
+            let watched = watched
+                .iter()
+                .filter_map(|observation| self.watched_task_observation_row(&scope.id, observation))
+                .map(Arc::new)
+                .collect();
+            rows.insert(
+                scope.id,
+                ProjectTaskRows {
+                    registration: scope.registration,
+                    generation: self.read_view.next_version(),
+                    counts,
+                    watched,
+                },
+            );
         }
     }
 
@@ -117,7 +167,11 @@ impl AppState {
             .project_tasks
             .lock()
             .unwrap()
-            .retain(|id, _| self.projects.get(id).is_some());
+            .retain(|id, row| {
+                self.projects
+                    .get(id)
+                    .is_some_and(|project| row.registration.matches(project))
+            });
         for project in self.projects.iter() {
             self.refresh_project_task_counts(&project.id)?;
             self.refresh_project_snapshot_task_observations(&project.id)?;
@@ -126,14 +180,18 @@ impl AppState {
     }
 
     pub(in crate::app) fn refresh_project_task_counts(&self, project: &str) -> Result<(), String> {
+        let project = self
+            .projects
+            .get(project)
+            .ok_or_else(|| format!("unknown project_id: {project}"))?;
         let counts = match &self.store {
             Some(store) => store
-                .tracker_project_counts(&self.tracker_project_path(project)?)
+                .tracker_project_counts(&project.project_key)
                 .map_err(|error| error.to_string()),
             None => Ok((0, 0)),
         };
         let mut rows = self.snapshot_observations.project_tasks.lock().unwrap();
-        let current = rows.entry(project.to_owned()).or_default();
+        let current = ProjectTaskRows::for_project(&mut rows, project);
         // A committed task write fences old maintenance even if its own
         // observation query fails and the previous counts must stay visible.
         current.generation = self.read_view.next_version();
@@ -142,11 +200,18 @@ impl AppState {
     }
 
     pub(in crate::app) fn project_task_counts(&self, project: &str) -> (u64, u64) {
+        self.projects
+            .get(project)
+            .map_or((0, 0), |project| self.project_task_counts_of(project))
+    }
+
+    pub(in crate::app) fn project_task_counts_of(&self, project: &Project) -> (u64, u64) {
         self.snapshot_observations
             .project_tasks
             .lock()
             .unwrap()
-            .get(project)
+            .get(&project.id)
+            .filter(|row| row.registration.matches(project))
             .map_or((0, 0), |row| row.counts)
     }
 
@@ -154,9 +219,13 @@ impl AppState {
         &self,
         project: &str,
     ) -> Result<(), String> {
-        let watched = self.watched_task_rows_for_project(project);
+        let project = self
+            .projects
+            .get(project)
+            .ok_or_else(|| format!("unknown project_id: {project}"))?;
+        let watched = self.watched_task_rows_for_project(&project.id);
         let mut rows = self.snapshot_observations.project_tasks.lock().unwrap();
-        let current = rows.entry(project.to_owned()).or_default();
+        let current = ProjectTaskRows::for_project(&mut rows, project);
         current.generation = self.read_view.next_version();
         current.watched = watched?.into_iter().map(Arc::new).collect();
         Ok(())
@@ -168,8 +237,11 @@ impl AppState {
         task: &str,
         row: Option<Value>,
     ) {
+        let Some(project) = self.projects.get(project) else {
+            return;
+        };
         let mut projects = self.snapshot_observations.project_tasks.lock().unwrap();
-        let current = projects.entry(project.to_owned()).or_default();
+        let current = ProjectTaskRows::for_project(&mut projects, project);
         current.generation = self.read_view.next_version();
         let rows = &mut current.watched;
         match row {
@@ -187,8 +259,11 @@ impl AppState {
         task: &str,
         assignment: Value,
     ) -> bool {
+        let Some(project) = self.projects.get(project) else {
+            return false;
+        };
         let mut projects = self.snapshot_observations.project_tasks.lock().unwrap();
-        let current = projects.entry(project.to_owned()).or_default();
+        let current = ProjectTaskRows::for_project(&mut projects, project);
         // The delivery service committed a change even if the task has no inbox row.
         current.generation = self.read_view.next_version();
         let Some(row) = current
@@ -210,8 +285,14 @@ impl AppState {
         project: &str,
         parent: &crate::tracker::Task,
     ) -> bool {
+        let Some(project) = self.projects.get(project) else {
+            return false;
+        };
         let mut projects = self.snapshot_observations.project_tasks.lock().unwrap();
-        let Some(current) = projects.get_mut(project) else {
+        let Some(current) = projects
+            .get_mut(&project.id)
+            .filter(|row| row.registration.matches(project))
+        else {
             return false;
         };
         let mut changed = false;
@@ -240,7 +321,11 @@ impl AppState {
             .lock()
             .unwrap()
             .iter()
-            .filter(|(id, _)| self.projects.get(id).is_some())
+            .filter(|(id, row)| {
+                self.projects
+                    .get(id)
+                    .is_some_and(|project| row.registration.matches(project))
+            })
             .flat_map(|(_, rows)| &rows.watched)
             .cloned()
             .collect()

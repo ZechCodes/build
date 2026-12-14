@@ -326,12 +326,17 @@ fn legacy_message_activity(agent: &Agent) -> Option<i64> {
 
 pub(in crate::app) fn is_stall_maintenance_message(message: &ThreadMessage) -> bool {
     message.from_build
+        && message.from_webhook.is_none()
+        && message.from_task.is_none()
         && (message
             .body
             .starts_with(crate::templates::STALLED_TASKS_MESSAGE_PREFIX)
             || message
                 .body
-                .starts_with(crate::templates::CUSTODY_MESSAGE_PREFIX)
+                .starts_with(crate::templates::LEGACY_CUSTODY_MESSAGE_PREFIX)
+            || message
+                .body
+                .ends_with(crate::templates::CUSTODY_MESSAGE_FOOTER)
             || message
                 .body
                 .starts_with(crate::templates::RESTART_MESSAGE_PREFIX))

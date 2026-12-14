@@ -1,18 +1,55 @@
 use crate::app::tracker::StoredAnswer;
 use crate::app::AppState;
 use crate::store::task_custody::{CustodyFacts, CustodyReceipt, CustodyTask};
+use crate::templates::{
+    MESSAGE_CUSTODY_IDLE, MESSAGE_CUSTODY_NO_AGENT, MESSAGE_CUSTODY_PARKED,
+    MESSAGE_CUSTODY_TO_MERGE, MESSAGE_CUSTODY_UNAVAILABLE,
+};
 use crate::tracker::Assignee;
 use serde_json::json;
 
 const MINUTE: i64 = 60_000;
 const QUIET_MS: i64 = 5 * MINUTE;
 
+pub(super) enum Reason {
+    ToMerge,
+    NoAgent,
+    Unavailable,
+    Idle,
+    Parked,
+}
+
+impl Reason {
+    /// The idle variants also use this value in existing persisted episode keys.
+    pub(super) fn description(&self) -> &'static str {
+        match self {
+            Self::ToMerge => "approved, yours to merge",
+            Self::NoAgent => "no agent assigned",
+            Self::Unavailable => "assigned agent unavailable",
+            Self::Idle => "assigned agent idle",
+            Self::Parked => "a prerequisite nobody holds",
+        }
+    }
+
+    pub(super) fn headline_template(&self) -> &'static str {
+        match self {
+            Self::ToMerge => MESSAGE_CUSTODY_TO_MERGE,
+            Self::NoAgent => MESSAGE_CUSTODY_NO_AGENT,
+            Self::Unavailable => MESSAGE_CUSTODY_UNAVAILABLE,
+            Self::Idle => MESSAGE_CUSTODY_IDLE,
+            Self::Parked => MESSAGE_CUSTODY_PARKED,
+        }
+    }
+}
+
 pub(super) struct Watch<'a> {
     pub work: &'a CustodyTask,
     pub merge: bool,
     pub since: i64,
     pub assignee: String,
-    pub reason: &'static str,
+    pub reason: Reason,
+    /// For requested changes, the review author is the agent the policy observed.
+    pub review_author: bool,
     pub action: &'static str,
     /// The named assignee's latest comment on the work: why it stopped.
     /// Read only once a notice is due.
@@ -108,7 +145,8 @@ impl AppState {
             assignee: self
                 .custody_assignee(project, work)
                 .map_or_else(|| "unassigned".into(), |id| format!("@agent:{id}")),
-            reason: "approved, yours to merge",
+            reason: Reason::ToMerge,
+            review_author: false,
             action: "Check the current review and move the merge forward.",
             note: None,
             holder: None,
@@ -150,15 +188,16 @@ impl AppState {
             return None;
         }
         let assignee = self.custody_assignee(project, work);
-        let holder = requested
-            .and_then(|review| review.author.as_deref())
-            .or(assignee.as_deref());
+        let review_author = requested.and_then(|review| review.author.as_deref());
+        let holder = review_author.or(assignee.as_deref());
         let (since, reason) = self.custody_idle_since(project, task, holder, now)?;
+        let episode_reason = reason.description();
         Some(Watch {
             work,
             merge: false,
             since,
             reason,
+            review_author: review_author.is_some(),
             action: ARRANGE,
             note: None,
             holder: assignee.clone(),
@@ -174,7 +213,7 @@ impl AppState {
                 work.id,
                 work.transition,
                 work.assignment_generation,
-                reason
+                episode_reason
             ])
             .to_string(),
         })
@@ -186,15 +225,15 @@ impl AppState {
         task: &CustodyTask,
         id: Option<&str>,
         now: i64,
-    ) -> Option<(i64, &'static str)> {
+    ) -> Option<(i64, Reason)> {
         let Some(agent) = id else {
-            return Some((task.entered_ms, "no agent assigned"));
+            return Some((task.entered_ms, Reason::NoAgent));
         };
         if task.waiting_on_review {
             return None;
         }
         let Ok(owner) = self.live_task_delivery_agent(project, agent) else {
-            return Some((task.entered_ms, "assigned agent unavailable"));
+            return Some((task.entered_ms, Reason::Unavailable));
         };
         if task.blocked || task.pending_ask || task.required_children {
             return None;
@@ -207,7 +246,7 @@ impl AppState {
             .activity_ms
             .max(task.entered_ms)
             .max(evidence.last_activity_ms.unwrap_or_default());
-        (now.saturating_sub(since) >= QUIET_MS).then_some((since, "assigned agent idle"))
+        (now.saturating_sub(since) >= QUIET_MS).then_some((since, Reason::Idle))
     }
 
     fn custody_assignee(&self, project: &str, task: &CustodyTask) -> Option<String> {
@@ -282,7 +321,8 @@ fn parked_prerequisite_watch(task: &CustodyTask) -> Option<Watch<'_>> {
         merge: false,
         since: task.entered_ms,
         assignee: "unassigned".into(),
-        reason: "a prerequisite nobody holds",
+        reason: Reason::Parked,
+        review_author: false,
         action: "Assign it, or remove the wait if the downstream work no longer needs it.",
         episode: json!([
             "parked",

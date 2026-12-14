@@ -1818,7 +1818,10 @@ A workspace agent can own the merge. Other notices go to a project-level
 agent. The filing project agent and pinned coordinator are fallbacks. User-held
 work is exempt. Receipts persist the current assignment or approval and repeat
 after 15, 30 and then 60 minutes while the same situation continues. Notices
-carry Build authorship and live in the recipient's conversation.
+carry Build authorship and live in the recipient's conversation. Each reason
+has its own headline with the task number for the collapsed thread row. The
+stall clock recognises new notices by their stable footer and stored notices
+by their original opening line.
 
 A prerequisite parked in Backlog (Later included) or Ready with no assignee
 gets the same notice as soon as held work (assigned, In progress or In review,

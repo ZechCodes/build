@@ -2,7 +2,7 @@ use super::policy::Watch;
 use crate::agent_message::MessageKind;
 use crate::app::AppState;
 use crate::store::task_custody::{CustodyDelivery, CustodyFacts};
-use crate::templates::{fill, MESSAGE_CUSTODY};
+use crate::templates::{fill, CUSTODY_MESSAGE_FOOTER, MESSAGE_CUSTODY};
 use crate::tracker::COLUMNS;
 
 impl AppState {
@@ -51,19 +51,31 @@ pub(super) fn body(facts: &CustodyFacts, watch: &Watch<'_>, now: i64) -> String 
     } else {
         format!("Work task #{} {}. ", watch.work.number, watch.work.title)
     };
+    let number = task.number.to_string();
+    let holder = if watch.review_author {
+        "Author of review"
+    } else {
+        "Agent assigned to"
+    };
+    let headline = fill(
+        watch.reason.headline_template(),
+        &[("number", &number), ("status", column), ("holder", holder)],
+    );
     fill(
         MESSAGE_CUSTODY,
         &[
-            ("number", &task.number.to_string()),
+            ("headline", &headline),
+            ("number", &number),
             ("title", &task.title),
             ("status", column),
             ("work", &work),
             ("assignee", &watch.assignee),
             ("elapsed", &elapsed),
-            ("reason", watch.reason),
+            ("reason", watch.reason.description()),
             ("dependents", &downstream(facts)),
             ("note", &holder_note(watch)),
             ("action", watch.action),
+            ("footer", CUSTODY_MESSAGE_FOOTER),
         ],
     )
 }

@@ -465,7 +465,10 @@ fn parked_episode_ends_when_the_last_held_wait_lets_go() {
         "UPDATE tracker_task_query_sources SET pending_held=0 WHERE task_id='handoff-000004';
          UPDATE tracker_task_query_sources SET pending_held=1 WHERE task_id='handoff-000004'",
     );
-    assert!(parked(), "a handoff replaced in one transaction still holds");
+    assert!(
+        parked(),
+        "a handoff replaced in one transaction still holds"
+    );
     write("UPDATE tracker_task_query_sources SET pending_held=0 WHERE task_id='handoff-000004'");
     assert!(!parked(), "a lapsed handoff ends the last wait");
 
@@ -484,13 +487,18 @@ fn parked_episode_ends_when_the_last_held_wait_lets_go() {
     write("DELETE FROM tracker_task_dependencies WHERE task_id='held-000002'");
     assert!(!parked(), "an unlinked edge ends the last wait");
 
-    write("INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
-           VALUES('held-000002','task-000001',0,2)");
+    write(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+           VALUES('held-000002','task-000001',0,2)",
+    );
     receipt();
     write("UPDATE tracker_tasks SET status='done' WHERE id='task-000001'");
     assert!(parked(), "nothing marked the prerequisite yet");
     write("INSERT INTO tracker_dependency_reconcile(source_task_id,at) VALUES('task-000001','t')");
-    assert!(!parked(), "a recorded change that resolves the last wait ends it");
+    assert!(
+        !parked(),
+        "a recorded change that resolves the last wait ends it"
+    );
 }
 
 /// #1571: a database that ran ef5be7db holds `task_custody_parked` on
@@ -678,7 +686,8 @@ fn still_held_waiter_marks_nothing() {
                 row.get(0)
             })
             .unwrap();
-        conn.execute_batch("DELETE FROM task_custody_wait_ends").unwrap();
+        conn.execute_batch("DELETE FROM task_custody_wait_ends")
+            .unwrap();
         count
     };
     assert_eq!(

@@ -1498,6 +1498,10 @@ fn review4_pending_replacement_keeps_backoff() {
     assert_eq!(after.len(), 1, "{after:?}");
 }
 
+fn reconcile_all(store: &crate::store::Store) {
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+}
+
 #[test]
 fn review4_review_approval_gap() {
     use super::project_workers::WorkerProject;
@@ -1580,7 +1584,7 @@ fn review4_review_approval_gap() {
         &review,
         crate::tracker::ReviewVerdict::Approve,
     );
-    while store.reconcile_waiting_on(100).unwrap().pending {}
+    reconcile_all(&store);
     let read = app.handle(super::req("tasks.get", json!({"task_id":dep_id})));
     let deps = &read["result"]["task"]["dependencies"];
     assert_eq!(deps["blocked"], false, "{read:?}");
@@ -1599,7 +1603,7 @@ fn review4_review_approval_gap() {
         &review,
         crate::tracker::ReviewVerdict::RequestChanges,
     );
-    while store.reconcile_waiting_on(100).unwrap().pending {}
+    reconcile_all(&store);
     let read = app.handle(super::req("tasks.get", json!({"task_id":dep_id})));
     assert_eq!(read["result"]["task"]["dependencies"]["blocked"], true);
     assert!(store

@@ -49,7 +49,7 @@ def test_channel_config_is_production_with_dev_endpoints_and_database_isolation(
         "https://getbuild.ing/app/static/html-preview-shell-v2.html",
         "https://dev.getbuild.ing/app/static/html-preview-shell-v2.html",
     )
-    expected["db"].update(pool_size=2, pool_overflow=0)
+    expected["db"].update(pool_size=4, pool_overflow=0)
     assert dev == expected
     assert prod["auth"]["redirect_base_url"] == "https://getbuild.ing"
 
@@ -111,6 +111,8 @@ def test_manifests_are_namespace_local_with_no_cluster_bootstrap():
     by_name = {(d["kind"], d["metadata"]["name"]): d for d in docs}
     app = by_name["Deployment", "build-app"]
     relay = by_name["Deployment", "build-relay"]
+    assert app["spec"]["replicas"] == 1
+    assert app["spec"]["strategy"] == {"type": "Recreate"}
     assert relay["spec"]["strategy"]["type"] == "Recreate"
     env = {e["name"]: e for e in relay["spec"]["template"]["spec"]["containers"][0]["env"]}
     for key in ("API_INTERNAL_URL", "RELAY_API_URL"):

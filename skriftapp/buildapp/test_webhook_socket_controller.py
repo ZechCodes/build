@@ -4,9 +4,9 @@ import asyncio
 import base64
 import queue as queue_module
 from datetime import timedelta
+from uuid import UUID
 
 import pytest
-from advanced_alchemy.extensions.litestar import SQLAlchemyAsyncConfig, SQLAlchemyPlugin
 from litestar import Litestar
 from litestar.di import Provide
 from litestar.exceptions import WebSocketDisconnect
@@ -23,11 +23,14 @@ from buildapp.db_test_support import (
 from buildapp.models import Device
 from buildapp.clock import utc_now
 from buildapp.test_bridge_http_auth import ISSUER, paired, signed
+from buildapp.webhook_models import HostedWebhookDelivery
+from buildapp.webhook_queue import DELIVERY_TTL
 from buildapp.webhook_queue_provider import KEY_FILE_ENV
 from buildapp.webhook_queue_test_support import (
     APPS_BY_STATE_KEY,
     FakeClock,
     call,
+    paired_device,
     queue_over,
     registration,
     seal,
@@ -220,48 +223,24 @@ def test_the_proof_must_be_fresh(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_startup_runs_the_sweep_and_shutdown_stops_it(tmp_path, monkeypatch):
     swept = asyncio.Event()
-
-    class Queue:
-        async def sweep(self):
-            swept.set()
-
     maker = file_session_maker(tmp_path / "app.db")
+
+    async def sweep(sessions, _now):
+        assert sessions is maker
+        swept.set()
+
+    monkeypatch.setattr(controller, "sweep_once", sweep)
     app = Litestar(route_handlers=[WebhookSocketController])
     app.state.session_maker_class = maker
-    app.state.webhook_queue = Queue()
     await controller.start_background(app)
     tasks = list(app.state.webhook_socket_tasks)
-    await asyncio.wait_for(swept.wait(), 2)
-    await controller.stop_background(app)
+    try:
+        await asyncio.wait_for(swept.wait(), 2)
+    finally:
+        await controller.stop_background(app)
+        await engine_for(maker).dispose()
     assert all(task.done() for task in tasks)
     assert app.state.webhook_socket_tasks == []
-
-
-@pytest.mark.asyncio
-async def test_startup_finds_the_session_maker_under_the_plugins_own_key(tmp_path):
-    # advanced_alchemy renames the state key of every config after the first in a
-    # process (session_maker_class_1, ...), as when several Skrift apps are built.
-    swept = asyncio.Event()
-
-    class Queue:
-        async def sweep(self):
-            swept.set()
-
-    maker = file_session_maker(tmp_path / "app.db")
-    config = SQLAlchemyAsyncConfig(
-        engine_instance=engine_for(maker),
-        session_maker_app_state_key="session_maker_class_7",
-    )
-    app = Litestar(
-        route_handlers=[WebhookSocketController],
-        plugins=[SQLAlchemyPlugin(config=config)],
-    )
-    app.state[config.session_maker_app_state_key] = maker
-    app.state.webhook_queue = Queue()
-    await controller.start_background(app)
-    await asyncio.wait_for(swept.wait(), 2)
-    await controller.stop_background(app)
-    await engine_for(maker).dispose()
 
 
 def use_fingerprint_key(tmp_path, monkeypatch):
@@ -328,23 +307,35 @@ def test_first_socket_use_authenticates_and_queues_in_its_own_apps_database(
 
 @pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)
 @pytest.mark.asyncio
-async def test_startup_sweeps_through_each_apps_own_queue_built_on_first_use(
+async def test_startup_expires_calls_in_each_apps_own_database_without_the_fingerprint_key(
     tmp_path, monkeypatch, app_over
 ):
-    use_fingerprint_key(tmp_path, monkeypatch)
+    monkeypatch.delenv(KEY_FILE_ENV, raising=False)
     makers = [file_session_maker(tmp_path / f"{name}.db") for name in "ab"]
     apps = [
         app_over(maker, route_handlers=[WebhookSocketController]) for maker in makers
     ]
-    for app, maker in zip(apps, makers):
-        await create_skrift_tables(engine_for(maker))
-        await controller.start_background(app)
     try:
+        receipts = []
         for app, maker in zip(apps, makers):
+            await create_skrift_tables(engine_for(maker))
+            device = await paired_device(maker)
+            clock = FakeClock(utc_now() - DELIVERY_TTL - timedelta(seconds=1))
+            queue = queue_over(maker, clock)
+            hook = await queue.register(device.actor, registration())
+            credential = await queue.authenticate(hook.secret)
+            receipts.append(await queue.accept(credential, call("overdue"), seal))
+            await controller.start_background(app)
+        for maker, receipt in zip(makers, receipts):
             async with asyncio.timeout(2):
-                while getattr(app.state, "webhook_queue", None) is None:
+                while True:
+                    async with maker() as db:
+                        delivery = await db.get(HostedWebhookDelivery, UUID(receipt.delivery_id))
+                    if delivery.status == "expired":
+                        break
                     await asyncio.sleep(0.01)
-            assert app.state.webhook_queue._sessions is maker
+            assert delivery.closed_code == "retention_elapsed"
+            assert delivery.envelope is None
     finally:
         for app, maker in zip(apps, makers):
             await controller.stop_background(app)

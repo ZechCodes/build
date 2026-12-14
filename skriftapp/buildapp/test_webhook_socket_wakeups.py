@@ -15,6 +15,7 @@ from buildapp.db_test_support import (
     engine_for,
     in_memory_session_maker,
     postgres_proof_engine,
+    postgres_request_pool,
     session_maker_for,
 )
 from buildapp.webhook_socket_wakeups import (
@@ -22,6 +23,7 @@ from buildapp.webhook_socket_wakeups import (
     listen_for_deliveries,
     notify_delivery_committed,
 )
+from sqlalchemy import text
 
 pytestmark = pytest.mark.asyncio
 
@@ -116,6 +118,24 @@ async def test_a_call_committed_on_one_replica_wakes_another():
             finally:
                 listener.cancel()
                 await asyncio.gather(listener, return_exceptions=True)
+
+
+async def test_the_listener_leaves_the_request_pool_available():
+    async with postgres() as database:
+        requests = postgres_request_pool(database.url, pool_size=1, pool_timeout=0.2)
+        wakes = WakeRegistry()
+        try:
+            with wakes.subscribe(uuid4()) as ready:
+                listener = asyncio.create_task(listen_for_deliveries(requests, wakes))
+                try:
+                    await asyncio.wait_for(ready.wait(), 5)
+                    async with requests.connect() as connection:
+                        assert await connection.scalar(text("SELECT 1")) == 1
+                finally:
+                    listener.cancel()
+                    await asyncio.gather(listener, return_exceptions=True)
+        finally:
+            await requests.dispose()
 
 
 async def test_intake_waking_through_the_session_maker_reaches_another_replica():

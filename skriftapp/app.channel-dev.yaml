@@ -47,8 +47,10 @@ db:
   # Keep framework and Build model metadata unqualified. The restricted
   # build_dev role's verified search_path scopes every runtime query; setting
   # db.schema mutates metadata after Skrift has already imported its User model.
-  # Keep two app slots; the dedicated dev role has a ten-connection limit.
-  pool_size: 2
+  # Budget for the ten-connection dev role: four pooled app slots plus one
+  # webhook listener, three hosted-tunnel worker connections and one migration.
+  # The dev app uses Recreate so two app pods do not share this budget.
+  pool_size: 4
   pool_overflow: 0
 auth:
   # Also the pinned WebAuthn origin/RP ID for passkeys — must match the app host.

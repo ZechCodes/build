@@ -1739,10 +1739,9 @@ secret, never generated at startup: a missing or invalid file answers
 intake with 503 `intake_unavailable` and the device's HTTP routes with 503
 `webhooks_unavailable` while the rest of the app works (the delivery
 socket does not yet answer this case cleanly: an open risk on #1511).
-Without a key the sweep also fails each round (logged as `ValueError`), so
-nothing expires until the key is back. The queue is built only from a key
-that loaded, so restoring the file resumes intake and the sweep on the next
-request or round, without a restart. Back it up with
+The sweep uses only the database and continues when the key is missing.
+The queue is built only from a key that loaded, so restoring the file
+resumes intake on the next request without a restart. Back it up with
 the other deployment secrets. If it is lost, install a new key: nothing is
 decrypted with it, but retries of calls received under the old key within
 30 days are stored a second time, and the key holder could confirm a guessed

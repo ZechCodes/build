@@ -61,10 +61,10 @@ async def statuses(sessions):
         return sorted((await db.scalars(select(HostedWebhookDelivery.status))).all())
 
 
-async def one_scheduled_round(queue, sessions):
+async def one_scheduled_round(sessions, clock):
     _, sleep = sleeps_then_stop(1)
     with pytest.raises(Stop):
-        await run_sweeps(lambda: sweep_once(queue, engine_for(sessions)), sleep=sleep)
+        await run_sweeps(lambda: sweep_once(sessions, clock()), sleep=sleep)
 
 
 async def test_an_expired_call_releases_capacity_with_no_socket_open(sessions):
@@ -77,18 +77,19 @@ async def test_an_expired_call_releases_capacity_with_no_socket_open(sessions):
     with pytest.raises(QueueFull):
         await queue.accept(credential, call("b"), seal)
     clock.advance(DELIVERY_TTL)
-    await one_scheduled_round(queue, sessions)
+    await one_scheduled_round(sessions, clock)
     assert await statuses(sessions) == ["expired"]
     await queue.accept(credential, call("b"), seal)
 
 
 async def test_a_replaced_pairing_closes_its_open_calls(sessions):
-    queue = queue_over(sessions, FakeClock())
+    clock = FakeClock()
+    queue = queue_over(sessions, clock)
     device = await paired_device(sessions)
     hook = await queue.register(device.actor, registration())
     await queue.accept(await queue.authenticate(hook.secret), call("a"), seal)
     await repair_device(sessions, device)
-    await one_scheduled_round(queue, sessions)
+    await one_scheduled_round(sessions, clock)
     assert await statuses(sessions) == ["cancelled"]
 
 
@@ -140,13 +141,13 @@ async def test_only_one_replica_sweeps_at_a_time():
             assert await other_replica.scalar(
                 text("SELECT pg_try_advisory_lock(:key)"), {"key": SWEEP_LOCK}
             )
-            assert await sweep_once(queue, engine) is None
+            assert await sweep_once(sessions, clock()) is None
             assert await statuses(sessions) == ["pending"]
             await other_replica.execute(
                 text("SELECT pg_advisory_unlock(:key)"), {"key": SWEEP_LOCK}
             )
-        result = await sweep_once(queue, engine)
+        result = await sweep_once(sessions, clock())
         assert result.expired == 1
         assert await statuses(sessions) == ["expired"]
         # The lock was released: the next round sweeps too.
-        assert await sweep_once(queue, engine) is not None
+        assert await sweep_once(sessions, clock()) is not None

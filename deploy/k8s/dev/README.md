@@ -145,7 +145,9 @@ objects, grants or NetworkPolicies.
 - Check `max_connections`, current connections and resource headroom. Create
   only the new `build_dev` login role with `CONNECTION LIMIT 10`, NOSUPERUSER,
   NOCREATEDB, NOCREATEROLE, NOREPLICATION and NOBYPASSRLS, with no memberships in
-  existing roles. The app uses a two-connection pool with no overflow.
+  existing roles. Budget four pooled app connections with no overflow, one
+  dedicated webhook listener, three for the hosted-tunnel worker (listener,
+  reconcile lock and one store session), and one for the migration job.
 - Grant the new role CONNECT on `build`; create schema `build_dev` owned by
   `build_dev`; set that role's default `search_path` to `build_dev`. Grant no
   rights on production objects. Use a fresh password through private input,
@@ -234,7 +236,10 @@ images, and writes only the phases selected by that rollout:
    completion. It validates the dev database identity and upgrades only the dev
    schema and checks the operator bootstrap marker/invite before permitting the
    rollout; a fresh unbootstrapped database fails closed. Then apply the
-   dev app/Service/Ingress and wait for readiness. Then apply the hosted tunnel
+   dev app/Service/Ingress and wait for readiness. The app uses `Recreate` so
+   old and new app pods cannot exhaust the role's connection budget together.
+   Expect a brief gap in availability while the replacement app starts.
+   Then apply the hosted tunnel
    provisioner with the same digest and wait for its Deployment rollout.
    Migration failure stops both rollouts. Migrations must remain compatible
    with the previous app image.

@@ -63,7 +63,7 @@ __all__ = [
     "AckResult", "AcceptReceipt", "AuthenticatedHook", "DeliveryBinding", "DeviceActor",
     "FinalOutcome", "HookNotFound", "HookRegistration", "IdempotencyConflict", "IncomingCall",
     "InvalidSeal", "NotAccepting", "OwnerActor", "QueueFull", "RegisteredHook", "RegistrationConflict",
-    "Rotation", "SealedPayload", "SweepResult", "WebhookQueue",
+    "Rotation", "SealedPayload", "SweepResult", "WebhookQueue", "sweep_deliveries",
 ]
 
 DELIVERY_TTL = timedelta(days=7)
@@ -306,6 +306,38 @@ async def delete_hook(db: AsyncSession, hook: HostedWebhookHook, now: datetime) 
         HostedWebhookDelivery.hook_id == hook.id, HostedWebhookDelivery.status.in_(OPEN_STATUSES),
     ).values(status="cancelled", closed_at=now, closed_code="hook_revoked", envelope=None))
     return cancelled.rowcount
+
+
+async def sweep_deliveries(db: AsyncSession, now: datetime) -> SweepResult:
+    """Expire pending calls, cancel replaced pairings, and purge old finished
+    calls and empty deleted hooks in the caller's transaction."""
+    cutoff = now - DEDUPE_RETENTION
+    expired = await db.execute(update(HostedWebhookDelivery).where(
+        HostedWebhookDelivery.status == "pending", HostedWebhookDelivery.expires_at <= now,
+    ).values(status="expired", closed_at=now, closed_code="retention_elapsed", envelope=None))
+    stranded = await db.execute(update(HostedWebhookDelivery).where(
+        HostedWebhookDelivery.status.in_(OPEN_STATUSES),
+        HostedWebhookDelivery.hook_id.in_(select(HostedWebhookHook.id).where(pairing_replaced())),
+    ).values(status="cancelled", closed_at=now, closed_code="pairing_replaced", envelope=None))
+    purged = await db.execute(delete(HostedWebhookDelivery).where(
+        HostedWebhookDelivery.status.in_(CLOSED_STATUSES + SETTLED_STATUSES),
+        HostedWebhookDelivery.received_at <= cutoff,
+        or_(HostedWebhookDelivery.closed_at.is_(None), HostedWebhookDelivery.closed_at <= cutoff),
+        or_(HostedWebhookDelivery.settled_at.is_(None), HostedWebhookDelivery.settled_at <= cutoff),
+    ))
+    removed = await _remove_emptied_hooks(db)
+    return SweepResult(expired.rowcount, purged.rowcount, removed, stranded.rowcount)
+
+
+async def _remove_emptied_hooks(db: AsyncSession) -> int:
+    emptied = list(await db.scalars(select(HostedWebhookHook.id).where(
+        HostedWebhookHook.deleted_at.is_not(None),
+        ~exists().where(HostedWebhookDelivery.hook_id == HostedWebhookHook.id),
+    ).with_for_update()))
+    if emptied:
+        await db.execute(delete(HostedWebhookCredential).where(HostedWebhookCredential.hook_id.in_(emptied)))
+        await db.execute(delete(HostedWebhookHook).where(HostedWebhookHook.id.in_(emptied)))
+    return len(emptied)
 
 
 class WebhookQueue:
@@ -558,38 +590,8 @@ class WebhookQueue:
     # Retention
 
     async def sweep(self) -> SweepResult:
-        """Expire pending calls past their window, cancel open calls whose pairing was
-        replaced (no device can finish them any more), purge finished rows whose last
-        event is older than ``DEDUPE_RETENTION``, and remove deleted hooks with no calls left."""
-        now = self._clock()
-        cutoff = now - DEDUPE_RETENTION
         async with self._sessions.begin() as db:
-            expired = await db.execute(update(HostedWebhookDelivery).where(
-                HostedWebhookDelivery.status == "pending", HostedWebhookDelivery.expires_at <= now,
-            ).values(status="expired", closed_at=now, closed_code="retention_elapsed", envelope=None))
-            stranded = await db.execute(update(HostedWebhookDelivery).where(
-                HostedWebhookDelivery.status.in_(OPEN_STATUSES),
-                HostedWebhookDelivery.hook_id.in_(select(HostedWebhookHook.id).where(pairing_replaced())),
-            ).values(status="cancelled", closed_at=now, closed_code="pairing_replaced", envelope=None))
-            purged = await db.execute(delete(HostedWebhookDelivery).where(
-                HostedWebhookDelivery.status.in_(CLOSED_STATUSES + SETTLED_STATUSES),
-                HostedWebhookDelivery.received_at <= cutoff,
-                or_(HostedWebhookDelivery.closed_at.is_(None), HostedWebhookDelivery.closed_at <= cutoff),
-                or_(HostedWebhookDelivery.settled_at.is_(None), HostedWebhookDelivery.settled_at <= cutoff),
-            ))
-            removed = await self._remove_emptied_hooks(db)
-        return SweepResult(expired.rowcount, purged.rowcount, removed, stranded.rowcount)
-
-    @staticmethod
-    async def _remove_emptied_hooks(db: AsyncSession) -> int:
-        emptied = list(await db.scalars(select(HostedWebhookHook.id).where(
-            HostedWebhookHook.deleted_at.is_not(None),
-            ~exists().where(HostedWebhookDelivery.hook_id == HostedWebhookHook.id),
-        ).with_for_update()))
-        if emptied:
-            await db.execute(delete(HostedWebhookCredential).where(HostedWebhookCredential.hook_id.in_(emptied)))
-            await db.execute(delete(HostedWebhookHook).where(HostedWebhookHook.id.in_(emptied)))
-        return len(emptied)
+            return await sweep_deliveries(db, self._clock())
 
     # Redacted views
 

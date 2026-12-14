@@ -12,11 +12,12 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from buildapp.webhook_queue import SweepResult, WebhookQueue
+from buildapp.webhook_queue import SweepResult, sweep_deliveries
 
 __all__ = ["SWEEP_LOCK", "SweepSchedule", "run_sweeps", "sweep_once"]
 
@@ -38,21 +39,16 @@ class SweepSchedule:
         return min(self.retry_base * 2 ** (failures - 1), self.retry_cap)
 
 
-async def sweep_once(queue: WebhookQueue, engine: AsyncEngine) -> SweepResult | None:
-    """Sweep unless another replica holds the sweep lock (then None)."""
-    if engine.dialect.name != "postgresql":
-        return await queue.sweep()
-    async with engine.connect() as connection:
-        if not await connection.scalar(
-            text("SELECT pg_try_advisory_lock(:key)"), {"key": SWEEP_LOCK}
+async def sweep_once(
+    sessions: async_sessionmaker[AsyncSession], now: datetime
+) -> SweepResult | None:
+    """Sweep on one connection, holding the PostgreSQL lock through commit."""
+    async with sessions.begin() as db:
+        if db.get_bind().dialect.name == "postgresql" and not await db.scalar(
+            text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": SWEEP_LOCK}
         ):
             return None
-        try:
-            return await queue.sweep()
-        finally:
-            await connection.execute(
-                text("SELECT pg_advisory_unlock(:key)"), {"key": SWEEP_LOCK}
-            )
+        return await sweep_deliveries(db, now)
 
 
 async def run_sweeps(

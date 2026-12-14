@@ -66,6 +66,11 @@ def postgres_proof_engine(url: str | URL) -> AsyncEngine:
     return _new_engine(url, poolclass=NullPool)
 
 
+def postgres_request_pool(url: URL, *, pool_size: int, pool_timeout: float) -> AsyncEngine:
+    """A bounded request pool over a caller's disposable PostgreSQL database."""
+    return _new_engine(url, pool_size=pool_size, max_overflow=0, pool_timeout=pool_timeout)
+
+
 @asynccontextmanager
 async def disposable_postgres_database(raw_url: str, *, role: str) -> AsyncIterator[AsyncEngine]:
     """Isolate a proof in a fresh database on an explicitly named local test server."""

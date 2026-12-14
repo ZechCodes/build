@@ -70,7 +70,18 @@ const SURFACE_RUNNING_STATES = new Set(["running", "working", "in_progress"]);
 const runningSurfaces = (agent) => ["shells", "workflows"].flatMap((kind) =>
   liveSurfaceEntries(agent, kind).filter((entry) => SURFACE_RUNNING_STATES.has(entry?.state)));
 
-const isoOfMs = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+const isoOfMs = (ms) => (Number.isFinite(ms) ? new Date(ms).toJSON() : null);
+
+function surfaceActivity(agent) {
+  const summary = agent.surface_activity;
+  if (summary) {
+    return { agentsRunning: summary.agents_running, backgroundRunning: summary.background_running,
+      since: isoOfMs(summary.since) };
+  }
+  const agents = runningSubagents(agent), background = runningSurfaces(agent);
+  return { agentsRunning: agents.length, backgroundRunning: background.length > 0,
+    since: earliest([...agents, ...background].map((entry) => isoOfMs(entry.started_at))) };
+}
 
 /** The earliest of some moments, as the ISO string it started as. */
 function earliest(moments) {
@@ -132,19 +143,15 @@ export function agentLineage(members, { namesMakers = true } = {}) {
     if (rollups.has(agentId)) return rollups.get(agentId);
     const member = byId.get(agentId);
     if (!member || member.agent.state === "ended") return NOTHING_RUNNING;
-    const subagents = runningSubagents(member.agent);
+    const activity = surfaceActivity(member.agent);
     const madeRunning = (children.get(agentId) || [])
       .map((child) => ({ child, rollup: rollupOf(child.agent.id) }))
       .filter(({ rollup }) => rollup.running);
-    const agentsRunning = subagents.length + madeRunning.length;
-    const surfaces = runningSurfaces(member.agent);
+    const agentsRunning = activity.agentsRunning + madeRunning.length;
     const answer = {
-      running: agentIsRunning({ working: member.agent.working, agents_running: agentsRunning, background_running: surfaces.length > 0 }),
+      running: agentIsRunning({ working: member.agent.working, agents_running: agentsRunning, background_running: activity.backgroundRunning }),
       agentsRunning,
-      since: ownSince(member.agent) || earliest([
-        ...[...subagents, ...surfaces].map((entry) => isoOfMs(entry.started_at)),
-        ...madeRunning.map(({ rollup }) => rollup.since),
-      ]),
+      since: ownSince(member.agent) || earliest([activity.since, ...madeRunning.map(({ rollup }) => rollup.since)]),
     };
     rollups.set(agentId, answer);
     return answer;
@@ -166,11 +173,12 @@ export function agentLineage(members, { namesMakers = true } = {}) {
  *  about. The same object when nothing in its panel runs. */
 export function withRollup(agent, lineage) {
   if (!agent || agent.state === "ended") return agent;
-  const rollup = lineage?.rollup(agent.id) || NOTHING_RUNNING;
-  const surfaces = runningSurfaces(agent);
-  if (!rollup.agentsRunning && !surfaces.length) return agent;
-  return { ...agent, agents_running: rollup.agentsRunning, background_running: surfaces.length > 0,
-    agents_since: rollup.since || earliest(surfaces.map((entry) => isoOfMs(entry.started_at))) };
+  const rollup = lineage?.rollup(agent.id);
+  const activity = surfaceActivity(agent);
+  const agentsRunning = rollup?.agentsRunning || activity.agentsRunning;
+  if (!agentsRunning && !activity.backgroundRunning) return agent;
+  return { ...agent, agents_running: agentsRunning, background_running: activity.backgroundRunning,
+    agents_since: rollup?.since || activity.since };
 }
 
 /** Where a Build agent stands on its creator's panel. */
@@ -227,8 +235,7 @@ export function buildAgentChatRoute({ agentId, kind, workspaceId }, { deviceId, 
 
 const workPrint = (agent) => [
   agent.state ?? null, !!agent.working, agent.working_time?.since || null, agent.turn_open ?? null,
-  runningSubagents(agent).map((entry) => entry.started_at ?? null),
-  runningSurfaces(agent).map((entry) => entry.started_at ?? null),
+  surfaceActivity(agent),
 ];
 
 /** What the lineage answers depend on, as one string: who made whom, where

@@ -198,6 +198,126 @@ describe("where its Build agents live", () => {
 });
 
 describe("the running clock from cached agent rows", () => {
+  it("stops an unwatched child's clock from a board recovery without opening its conversation", async () => {
+    const { enrichDeviceRuntimeBoard, enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+    const { pushFence } = await import("../src/core/pushFence.js");
+    const { railWorkStatus } = await import("../src/core/agentRailModel.js");
+    const now = Date.parse("2026-12-06T22:00:00Z");
+    const parent = { id: "parent", state: "live", working: false };
+    const child = (id, seconds) => ({ id, created_by: parent.id, watched: false,
+      state: "live", working: true, turn_open: true,
+      working_time: { since: new Date(now - seconds * 1000).toISOString() } });
+    const stopped = child("finished", 90);
+    const sibling = child("sibling", 30);
+    const workspace = (agent) => ({ run_id: agent.id, project_id: "proj-1", agents: [agent] });
+    const idle = (agent) => ({ ...agent, working: false, working_time: null, turn_open: false });
+    const recover = (agents, fence) =>
+      enrichDeviceRuntimeBoard("dev-1", { items: [], runs: agents.map(workspace) }, () => true, { fence });
+    const clocks = () => Object.fromEntries(reader.buildAgentsFor(parent.id).map(({ id, started_at }) => [id, started_at]));
+    const parentClock = () => railWorkStatus(null, now, [], "Agent", reader.decorate(parent)).working;
+    await putRow("project", { kind: "project", agents: [parent] });
+    for (const agent of [stopped, sibling]) await putRow(agent.id, { kind: "workspace", agents: [agent] });
+    await mount();
+    expect(clocks()).toEqual({ finished: now - 90000, sibling: now - 30000 });
+    expect(parentClock()).toBe("1:30");
+
+    // Unwatched runs carry their digests in runs, with no matching inbox item.
+    await recover([idle(stopped), sibling]);
+    await vi.waitFor(() => expect(clocks()).toEqual({ finished: null, sibling: now - 30000 }));
+    expect(reader.decorate(parent).agents_running).toBe(1);
+    expect(parentClock()).toBe("1:30");
+
+    await recover([idle(stopped), idle(sibling)]);
+    await vi.waitFor(() => expect(parentClock()).toBe(""));
+    expect(clocks()).toEqual({ finished: null, sibling: null });
+
+    const oldRead = pushFence();
+    await enrichDeviceRuntimeState("dev-1", stopped.id, workspace(child(stopped.id, 2)), () => true, { pushed: true });
+    await vi.waitFor(() => expect(parentClock()).toBe("0:02"));
+    await recover([idle(stopped), idle(sibling)], oldRead);
+    expect(clocks()).toEqual({ finished: now - 2000, sibling: null });
+    expect((await localCache.readCached({ deviceId: "dev-1", entityId: stopped.id, kind: "row" })).value.agents[0])
+      .toMatchObject({ working: true, working_time: child(stopped.id, 2).working_time });
+  });
+
+  it("keeps unwatched descendants in lineage on devices with only a cached board run", async () => {
+    const live = { id: "worker", created_by: "parent", working: true, watched: false };
+    const feed = { deviceId: "dev-1", entityId: "", kind: "feed" };
+    const run = { run_id: "worker-owner", project_id: "proj-1", agents: [live] };
+    await localCache.writeCached(feed, { items: [], runs: [run] });
+    await mount();
+    expect(reader.buildAgentsFor("parent")?.[0]?.state).toBe("running");
+
+    await localCache.writeCached(feed, { items: [], runs: [{ ...run, agents: [{ ...live, working: false }] }] });
+    await vi.waitFor(() => expect(reader.buildAgentsFor("parent")?.[0]?.state).toBe("idle"));
+  });
+
+  it("replaces old surface activity with a compact idle observation for an unopened child", async () => {
+    const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+    const { railWorkStatus } = await import("../src/core/agentRailModel.js");
+    const now = Date.parse("2026-12-06T22:00:00Z");
+    const parent = { id: "parent", state: "live", working: false };
+    const child = { id: "worker", state: "live", working: false, turn_open: false, created_by: parent.id,
+      surfaces: { shells: [{ state: "running", started_at: now - 62000 }] } };
+    await putRow("parent-owner", { agents: [parent] });
+    await putRow("worker-owner", { agents: [child] });
+    await mount();
+    const parentClock = () => railWorkStatus(null, now, [], "Agent", reader.decorate(parent)).working;
+    expect(parentClock()).toBe("1:02");
+    const { surfaces: _surfaces, ...compact } = child;
+    const observe = (surface_activity) => enrichDeviceRuntimeState("dev-1", "worker-owner", { agents: [{
+      ...compact, surface_activity,
+    }] }, () => true);
+    await observe({ agents_running: 0, background_running: true, since: now - 62000 });
+    expect(parentClock()).toBe("1:02");
+    await observe({ agents_running: 0, background_running: false, since: null });
+    await vi.waitFor(() => expect(parentClock()).toBe(""));
+    expect(reader.buildAgentsFor(parent.id)[0].state).toBe("idle");
+
+    await observe({ agents_running: 1, background_running: false, since: now - 3000 });
+    await vi.waitFor(() => expect(parentClock()).toBe("0:03"));
+    expect(reader.buildAgentsFor(parent.id)[0].state).toBe("running");
+  });
+
+  it("keeps old-device surface facts only while their process identity matches", async () => {
+    const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+    const old = { id: "worker", state: "live", working: false, created_by: "parent",
+      surface_session_generation: "first", surfaces: { shells: [{ state: "running", started_at: 1000 }] } };
+    const other = { deviceId: "dev-2", entityId: "worker-owner", kind: "row" };
+    const { surfaces, ...compact } = old;
+    await localCache.writeCached(other, { agents: [old] });
+    await putRow("worker-owner", { agents: [old] });
+    await mount();
+    await enrichDeviceRuntimeState("dev-1", "worker-owner", { agents: [compact] }, () => true);
+    expect(reader.buildAgentsFor("parent")[0].state).toBe("running");
+    await enrichDeviceRuntimeState("dev-1", "worker-owner", { agents: [{
+      ...compact, surface_session_generation: "second",
+    }] }, () => true);
+    await vi.waitFor(() => expect(reader.buildAgentsFor("parent")[0].state).toBe("idle"));
+    expect((await localCache.readCached(other)).value.agents[0].surfaces).toEqual(surfaces);
+  });
+
+  it("keeps worker activity when the project owner's branch push carries only its pin", async () => {
+    const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+    const { projectAgentsAddress, rememberProjectAgentsSupport } = await import("../src/core/projectAgentsCache.js");
+    const pin = { id: "pin", working: true, state: "live" };
+    const worker = { id: "worker", created_by: "pin", working: true, state: "live" };
+    const address = projectAgentsAddress("dev-1", "project-owner");
+    await localCache.writeCached({ deviceId: "dev-1", entityId: "", kind: "projects" },
+      [{ id: "proj-1", entity_id: "project-owner" }]);
+    await rememberProjectAgentsSupport("dev-1", { agents: { projectWorkers: true } });
+    await putRow("project-owner", { kind: "project", agents: [pin] });
+    await localCache.writeCached(address, { entity_id: "project-owner", pinned_agent_id: pin.id, agents: [pin, worker] });
+    await mount();
+
+    await enrichDeviceRuntimeState("dev-1", "project-owner", {
+      kind: "branch", run_id: "project-owner", agents: [{ ...pin, working: false }],
+    }, () => true, { pushed: true, complete: true });
+    const roster = (await localCache.readCached(address)).value;
+    expect(roster.agents.map((agent) => agent.working)).toEqual([false, true]);
+    expect(reader.buildAgentsFor(pin.id)[0].state).toBe("running");
+  });
+
   it("uses the new working interval when the cache missed the idle row", async () => {
     const { railWorkStatus } = await import("../src/core/agentRailModel.js");
     const now = Date.parse("2026-12-06T22:00:00Z");

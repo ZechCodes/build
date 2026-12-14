@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
-import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
+import { hoverNavigationControl, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
 import { assertEdgeInput, mountJump, targetPixels } from "./chevronHitTargetHarness.mjs";
 
 let session;
@@ -145,9 +145,11 @@ for (const width of [390, 1280]) {
   it(`keeps hover and keyboard focus visible across the Jump target at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       const switcher = await mountJump(page, basePath, { pinned: true });
-      await switcher.hover();
-      const hover = await appearance(switcher);
-      expect.soft(hover.colour).toBe(hover.accent);
+      await hoverNavigationControl(page, switcher);
+      await expect.poll(async () => {
+        const hover = await appearance(switcher);
+        return hover.colour === hover.accent;
+      }).toBe(true);
       expect.soft((await targetPixels(switcher)).misses).toEqual([]);
 
       await page.mouse.move(0, 0);

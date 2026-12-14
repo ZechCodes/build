@@ -99,3 +99,15 @@ describe("agentDraftRefusal", () => {
     expect(agentDraftRefusal(draft({ placement: AGENT_PLACEMENTS.newWorkspace, workspaceName: "wire" }), "k")).toBe("");
   });
 });
+
+it("limits creation to active projects and unfinished workspaces", () => {
+  expect(projectChoices([{ ...projects[1], archived_at: "2026-11-01" }])).toEqual([]);
+  expect(workspaceChoices([{ id: "old", projectKey: "d/p", status: "finished" }], "d/p")).toEqual([]);
+});
+
+it("distinguishes identically named projects on different devices", () => {
+  const second = { ...projects[2], name: "Build" };
+  const devices = [{ id: "dev-1", name: "Laptop" }, { id: "dev-2", name: "Desk" }];
+  const choices = projectChoices([projects[1], second], devices);
+  expect(choices.map(row => row.label).sort()).toEqual(["Build · Desk", "Build · Laptop"]);
+});

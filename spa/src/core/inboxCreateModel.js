@@ -6,6 +6,8 @@
 //
 // No DOM, no app imports beyond pure helpers.
 
+import { projectIsArchived } from "./archivedProjectModel.js";
+import { deviceTags } from "./inboxProjects.js";
 import { workspaceDisplayName } from "./workspaceModel.js";
 
 /** Where a new agent stands: the project itself (a worker beside its
@@ -29,19 +31,24 @@ const byLabel = (left, right) =>
 const projectIdOf = (project) => project.id || project.project_id || "";
 
 /** Every project the inbox knows, once each, in name order. */
-export function projectChoices(projects) {
+export function projectChoices(projects, devices = []) {
   const seen = new Map();
   for (const project of projects || []) {
-    if (!project?.projectKey || seen.has(project.projectKey)) continue;
+    if (!project?.projectKey || projectIsArchived(project)) continue;
+    seen.set(project.projectKey, project);
+  }
+  const visible = [...seen.values()];
+  const tags = deviceTags(visible, devices);
+  return visible.map(project => {
+    const { clash, deviceName } = tags.get(project.projectKey);
     const projectId = projectIdOf(project);
-    seen.set(project.projectKey, {
+    return {
       key: project.projectKey,
       deviceId: project.deviceId,
       projectId,
-      label: project.name || projectId,
-    });
-  }
-  return [...seen.values()].sort(byLabel);
+      label: (project.name || projectId) + (clash ? ` · ${deviceName || project.deviceId}` : ""),
+    };
+  }).sort(byLabel);
 }
 
 /** The project the modal opens on: the inbox's filter when it is listed, the
@@ -55,7 +62,7 @@ export function initialProjectKey(choices, projectKey) {
 export function workspaceChoices(workspaces, projectKey) {
   if (!projectKey) return [];
   return (workspaces || [])
-    .filter((workspace) => workspace?.projectKey === projectKey)
+    .filter((workspace) => workspace?.projectKey === projectKey && workspace.status !== "finished")
     .map((workspace) => ({
       id: workspace.workspace_id || workspace.id,
       label: workspace.label || workspaceDisplayName(workspace),

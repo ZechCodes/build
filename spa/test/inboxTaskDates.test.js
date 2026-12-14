@@ -25,3 +25,9 @@ describe("Inbox task activity", () => {
     expect(watchedTaskEntries([{ ...source, details: new Map() }])[0].lastMessageMs).toBeNull();
   });
 });
+
+it("orders by a newer cached comment before the list refresh, ignoring later events", () => {
+  const timeline = [{ type: "comment", created_at: finish }, { type: "event", created_at: "2026-12-13T12:00:00Z" }];
+  const source = { project, tasks: [task], details: new Map([["t", { task, timeline }]]) };
+  expect(watchedTaskEntries([source], { includeFinished: true })[0].lastMessageMs).toBe(Date.parse(finish));
+});

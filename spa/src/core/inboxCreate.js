@@ -92,7 +92,7 @@ export function openInboxCreate(kind, options = {}) {
   if (!spec) throw new Error(`Unknown create kind: ${kind}`);
   const navigate = options.navigate || goFromInbox;
   const opener = options.anchor || document.activeElement;
-  const state = { choices: projectChoices(options.projects), projectKey: "", panel: null, away: null, done: false,
+  const state = { choices: projectChoices(options.projects, options.devices), projectKey: "", panel: null, away: null, done: false,
     madeWorkspaces: [] };
   const record = {};
 

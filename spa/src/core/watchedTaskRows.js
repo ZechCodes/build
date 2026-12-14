@@ -93,10 +93,11 @@ const taskActivityWord = (task, group) => task.stalled ? "Stalled" : taskHasRead
 // A change of status or assignment is never a message. Older summaries
 // may have only the already-cached comments to supply a date.
 function lastCommentMs(task, detail) {
-  if (task.last_comment_at !== undefined) return ms(task.last_comment_at);
-  const comments = (detail?.timeline || []).filter(item => item.type === "comment");
-  const latest = comments.at(-1);
-  return ms(latest?.at ?? latest?.created_at);
+  const listed = ms(task.last_comment_at);
+  const latest = detail?.timeline?.findLast(item => item.type === "comment");
+  const cached = ms(latest?.created_at ?? latest?.at);
+  if (listed === null || cached === null) return listed ?? cached;
+  return Math.max(listed, cached);
 }
 
 function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf, reviewSupport, reviewFacts, parent) {

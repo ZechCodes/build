@@ -108,3 +108,34 @@ it("opens both real editors from + with the filtered project on a phone", async 
     }
   }, { width: 390, height: 800, hasTouch: true });
 });
+
+it("holds a read chat while open and for five seconds after navigation", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, false);
+    await page.clock.install();
+    const unread = page.locator("#group-unread .conversation-row").filter({ hasText: "Bridge reconnect" });
+    await page.evaluate(async () => {
+      const { app, cache, rail } = window.__layoutModules;
+      app.App.route = { name: "project", deviceId: "device", projectId: "Build", agent: "a0" };
+      rail.inboxRouteChanged();
+      const key = { kind: "feed", deviceId: "device", entityId: "" };
+      const record = await cache.readCached(key);
+      record.value.items[0].agents[0].unread_count = 0;
+      await cache.writeCached(key, record.value);
+    });
+    await unread.locator(".conversation-count").waitFor({ state: "detached", timeout: 4000 });
+    await page.clock.fastForward(30000);
+    expect(await unread.count()).toBe(1);
+    await page.evaluate(() => {
+      const { app, rail } = window.__layoutModules;
+      app.App.route = { name: "inbox" };
+      rail.inboxRouteChanged();
+    });
+    await page.clock.fastForward(4500);
+    expect(await unread.count()).toBe(1);
+    await page.clock.fastForward(600);
+    expect(await unread.count()).toBe(0);
+    await page.locator("[data-inbox-group=idle] .conversation-heading").click();
+    expect(await page.locator("#group-idle .conversation-row").filter({ hasText: "Bridge reconnect" }).count()).toBe(1);
+  }, { width: 1280, height: 800 });
+});

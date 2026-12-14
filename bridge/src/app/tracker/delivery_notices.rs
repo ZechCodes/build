@@ -3,20 +3,25 @@ use super::dispatch::envelope_of;
 use super::notice_words;
 use super::StoredAnswer;
 use crate::app::AppState;
-use crate::store::{DeliveryIntent, DeliveryNotice, ReleaseStanding};
+use crate::store::{DeliveryIntent, DeliveryNotice, ReleaseFacts, ReleaseStanding, ScreenedRelease};
 use crate::tracker::{Assignee, Task, TaskEvent, TaskEventKind};
 use serde_json::{json, Value};
 
 impl AppState {
     /// Delivers the next ready notice. A release is acted on only with the
-    /// standing `screened` found for it outside the app lock; one that was
-    /// not screened is left for the next step to screen. A screened release
-    /// that was held counts as progress.
+    /// standing and facts `screened` found for it outside the app lock, and
+    /// only while no task write has committed since that screen began; any
+    /// other release is left for the next step to screen again. A screened
+    /// release that was held counts as progress.
     pub(super) fn pump_task_delivery_notices(
         &mut self,
-        screened: Option<(String, ReleaseStanding)>,
+        screened: Option<ScreenedRelease>,
     ) -> Result<bool, String> {
-        let held = matches!(screened, Some((_, ReleaseStanding::AwaitingReconciliation)));
+        let held = screened
+            .as_ref()
+            .is_some_and(|release| release.standing == ReleaseStanding::AwaitingReconciliation);
+        let generation = self.tracker_store()?.task_write_generation();
+        let screened = screened.filter(|release| release.generation == generation);
         let excluded = self.archived_project_keys();
         let Some(mut notice) = self
             .tracker_store()?
@@ -31,10 +36,10 @@ impl AppState {
             Ok(found) if found.1.project_path == notice.project_path => found,
             _ => return self.settle_task_delivery_notice(&notice.id),
         };
-        let standing = match screened {
-            Some((id, standing)) if id == notice.id => standing,
+        let (standing, facts) = match screened {
+            Some(release) if release.id == notice.id => (release.standing, release.facts),
             _ if notice.payload["kind"] == "unblocked" => return Ok(true),
-            _ => ReleaseStanding::Current,
+            _ => (ReleaseStanding::Current, ReleaseFacts::default()),
         };
         match standing {
             ReleaseStanding::Current => {}
@@ -43,8 +48,9 @@ impl AppState {
                 return self.settle_task_delivery_notice(&notice.id)
             }
         }
+        let release = Release { standing, facts };
         if notice.admitted.is_none() {
-            let frozen = self.freeze_task_delivery_notice(&project, &task, &notice, standing)?;
+            let frozen = self.freeze_task_delivery_notice(&project, &task, &notice, &release)?;
             notice = self
                 .tracker_store()?
                 .checkpoint_delivery_notice(&notice.id, frozen)
@@ -59,7 +65,7 @@ impl AppState {
             .as_array()
             .ok_or("invalid saved dependency notice")?
         {
-            self.post_saved_delivery_notice(&project, &task, &event, message)?;
+            self.post_saved_delivery_notice(&project, &task, &event, message, &release)?;
         }
         self.settle_task_delivery_notice(&notice.id)
     }
@@ -75,6 +81,7 @@ impl AppState {
         task: &Task,
         event: &TaskEvent,
         message: &Value,
+        release: &Release,
     ) -> Result<(), String> {
         let params = &message["params"];
         let Some(agent) = params["agent_id"].as_str() else {
@@ -84,7 +91,7 @@ impl AppState {
         // holder may have been reassigned or picked the task up meanwhile.
         if message["holder_release"].is_string()
             && self
-                .current_holder_release(project, task, ReleaseStanding::Current)?
+                .current_holder_release(project, task, release.standing)?
                 .as_deref()
                 != Some(agent)
         {
@@ -115,26 +122,9 @@ impl AppState {
         if Some(self.conversation_at(&address)?.id.as_str()) != params["thread_id"].as_str() {
             return Ok(());
         }
-        let message = self.refreshed_notice_message(task, event, message)?;
+        let message = refreshed_notice_message(task, event, message, &release.facts);
         self.thread_post_frozen_task(&message)?;
         Ok(())
-    }
-
-    /// The saved message with its body written from the task as it is now:
-    /// recipients, conversation and operation stay as saved, but a release
-    /// held through later changes names what is true when it is sent.
-    fn refreshed_notice_message(
-        &self,
-        task: &Task,
-        event: &TaskEvent,
-        message: &Value,
-    ) -> Result<Value, String> {
-        let Some(audience) = ReleaseAudience::saved(&message["audience"]) else {
-            return Ok(message.clone());
-        };
-        let mut message = message.clone();
-        message["params"]["body"] = json!(self.task_delivery_notice_body(task, event, audience)?);
-        Ok(message)
     }
 
     fn freeze_task_delivery_notice(
@@ -142,8 +132,9 @@ impl AppState {
         project: &str,
         task: &Task,
         notice: &DeliveryNotice,
-        standing: ReleaseStanding,
+        release: &Release,
     ) -> Result<Value, String> {
+        let standing = release.standing;
         let event: TaskEvent =
             serde_json::from_value(notice.payload.clone()).map_err(|e| e.to_string())?;
         let recipients = self.task_delivery_notice_recipients(project, task, &event, standing)?;
@@ -155,7 +146,7 @@ impl AppState {
             let address = self.resolve_conversation_address(&entity, Some(&agent))?;
             let audience =
                 self.release_audience(project, task, &event, standing, &entity, &agent)?;
-            let body = self.task_delivery_notice_body(task, &event, audience)?;
+            let body = task_delivery_notice_body(task, &event, audience, &release.facts);
             let holder_release = (audience == ReleaseAudience::Holder).then_some(&event.id);
             messages.push(json!({
                 "params":{"entity_id":entity,"agent_id":agent,"conversation_id":address.conversation_id,
@@ -369,49 +360,86 @@ impl AppState {
     }
 
     fn removed_prerequisite_context(&self, event: &TaskEvent) -> Result<String, String> {
-        let Some(ids) = event.payload["removed_task_ids"].as_array() else {
-            return Ok(String::new());
-        };
-        let mut names = Vec::new();
-        for id in ids.iter().filter_map(Value::as_str) {
-            let name = match self.tracker_store()?.load_tracker_task(id).stored()? {
-                Some(task) => notice_words::removed_prerequisite(task.number, &task.title, id),
-                None => id.to_string(),
-            };
-            names.push(name);
+        let mut removed = Vec::new();
+        for id in event.payload["removed_task_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let task = self.tracker_store()?.load_tracker_task(id).stored()?;
+            removed.push((id.to_string(), task.map(|t| (t.number, t.title))));
         }
-        if names.is_empty() {
-            return Ok(String::new());
-        }
-        Ok(notice_words::prerequisites_removed(&names))
+        Ok(removed_prerequisites_text(&removed))
     }
+}
 
-    fn task_delivery_notice_body(
-        &self,
-        task: &Task,
-        event: &TaskEvent,
-        audience: ReleaseAudience,
-    ) -> Result<String, String> {
-        let mut body = match audience {
-            ReleaseAudience::Holder => notice_words::holder_release_line(task),
-            _ => {
-                notice_words::dependency_line(task, event, audience == ReleaseAudience::Coordinator)
-            }
+/// The saved message with its body written from the facts screened for it:
+/// recipients, conversation and operation stay as saved, but a release held
+/// through later changes names what is true when it is sent. A message saved
+/// without an audience is sent as it was saved.
+fn refreshed_notice_message(
+    task: &Task,
+    event: &TaskEvent,
+    message: &Value,
+    facts: &ReleaseFacts,
+) -> Value {
+    let mut message = message.clone();
+    if let Some(audience) = ReleaseAudience::saved(&message["audience"]) {
+        message["params"]["body"] = json!(task_delivery_notice_body(task, event, audience, facts));
+    }
+    message
+}
+
+fn removed_prerequisites_text(removed: &[(String, Option<(u64, String)>)]) -> String {
+    if removed.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = removed
+        .iter()
+        .map(|(id, task)| match task {
+            Some((number, title)) => notice_words::removed_prerequisite(*number, title, id),
+            None => id.clone(),
+        })
+        .collect();
+    notice_words::prerequisites_removed(&names)
+}
+
+fn task_delivery_notice_body(
+    task: &Task,
+    event: &TaskEvent,
+    audience: ReleaseAudience,
+    facts: &ReleaseFacts,
+) -> String {
+    let mut body = match audience {
+        ReleaseAudience::Holder => notice_words::holder_release_line(task),
+        _ => notice_words::dependency_line(task, event, audience == ReleaseAudience::Coordinator),
+    };
+    if event.kind == TaskEventKind::Unblocked {
+        let closed: Vec<notice_words::ClosedPrerequisite> = facts
+            .closed
+            .iter()
+            .map(|edge| (edge.number, edge.title.as_str(), edge.task_id.as_str()))
+            .collect();
+        let closure = if closed.is_empty() {
+            String::new()
+        } else {
+            notice_words::prerequisites_closed(&closed, task)
         };
-        if event.kind == TaskEventKind::Unblocked {
-            let removed = self.removed_prerequisite_context(event)?;
-            if !removed.is_empty() {
-                body.push_str("\n\n");
-                body.push_str(&removed);
-            }
-            let context = self.assignment_closure_context(task)?;
+        for context in [removed_prerequisites_text(&facts.removed), closure] {
             if !context.is_empty() {
                 body.push_str("\n\n");
                 body.push_str(&context);
             }
         }
-        Ok(body)
     }
+    body
+}
+
+/// The standing and facts a delivery attempt acts on, from the screen.
+struct Release {
+    standing: ReleaseStanding,
+    facts: ReleaseFacts,
 }
 
 /// Who a dependency notice speaks to, which picks its opening line. Saved
@@ -461,13 +489,15 @@ impl AppState {
             .filter(|notice| notice.admitted.is_none())
         {
             let (project, task) = self.tracker_task(&notice.task_id).unwrap();
-            let standing = self
-                .tracker_store()
-                .unwrap()
-                .unblocked_release_standing(&task.project_path, &task.id, &notice.id)
-                .unwrap();
+            let store = self.tracker_store().unwrap().clone();
+            let release = Release {
+                standing: store
+                    .unblocked_release_standing(&task.project_path, &task.id, &notice.id)
+                    .unwrap(),
+                facts: store.release_facts_for_test(&notice),
+            };
             let frozen = self
-                .freeze_task_delivery_notice(&project, &task, &notice, standing)
+                .freeze_task_delivery_notice(&project, &task, &notice, &release)
                 .unwrap();
             self.tracker_store()
                 .unwrap()
@@ -490,17 +520,20 @@ impl AppState {
 
 #[cfg(test)]
 impl AppState {
-    pub(in crate::app) fn review6_pump_screened(
-        &mut self,
-        screened: Option<(String, ReleaseStanding)>,
-    ) {
+    pub(in crate::app) fn review6_pump_screened(&mut self, screened: Option<ScreenedRelease>) {
         assert!(self.pump_task_delivery_notices(screened).unwrap());
     }
 
-    pub(in crate::app) fn review6_refresh(&self, task: &Task, notice: &DeliveryNotice) {
+    /// Refreshes a saved holder message from facts screened off the lock.
+    pub(in crate::app) fn review6_refresh(
+        &self,
+        task: &Task,
+        notice: &DeliveryNotice,
+        facts: &ReleaseFacts,
+    ) {
         let event: TaskEvent = serde_json::from_value(notice.payload.clone()).unwrap();
         let msg = &notice.admitted.as_ref().unwrap()[0];
         assert_eq!(msg["audience"], "holder");
-        self.refreshed_notice_message(task, &event, msg).unwrap();
+        refreshed_notice_message(task, &event, msg, facts);
     }
 }

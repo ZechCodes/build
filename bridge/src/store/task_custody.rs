@@ -242,8 +242,9 @@ fn ended_parked_sql() -> &'static str {
 // the run empties, between sweeps too (#1571). A write that may end one marks
 // the prerequisite: an unlinked edge, a held waiter that stopped qualifying
 // (closed, Done, moved back, unassigned, or a held handoff that lapsed), or a
-// recorded change to the prerequisite itself, such as a review verdict that
-// resolves or re-opens an approval wait. A write to a waiter that was not
+// recorded change to the prerequisite that can move its resolution: Done or
+// closed changing, or a review verdict that resolves or re-opens an approval
+// wait. A rename or other edit to the prerequisite marks nothing. A write to a waiter that was not
 // held marks nothing. The writer then settles each mark from the
 // transaction's final state, so a value that drops and returns inside one
 // transaction (a replaced handoff) never ends an episode. Only prerequisites
@@ -304,7 +305,8 @@ fn wait_end_triggers() -> Vec<(&'static str, String)> {
             "task_custody_prerequisite_changed",
             format!(
                 "CREATE TRIGGER task_custody_prerequisite_changed
-                 AFTER INSERT ON tracker_dependency_reconcile BEGIN {} END",
+                 AFTER INSERT ON tracker_dependency_reconcile
+                 WHEN NEW.resolution_changed=1 OR NEW.self_done=1 BEGIN {} END",
                 mark("NEW.source_task_id", "''")
             ),
         ),

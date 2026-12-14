@@ -68,6 +68,7 @@ mod project_archive;
 pub(crate) use delivery_intents::holder_stopped_on_a_blocker;
 pub(crate) use delivery_intents::DeliveryClaim;
 pub use delivery_intents::{DeliveryIntent, DeliveryNotice};
+pub(crate) use delivery_intents::notices::{ReleaseFacts, ScreenedRelease};
 pub(crate) use waiting_on::ReleaseStanding;
 mod entities;
 pub(crate) use entities::RunNotice;

@@ -67,7 +67,7 @@ fn delivery_step(weak: &Weak<Mutex<AppState>>) -> Option<Result<bool, String>> {
 /// Screens the next ready release on the store outside the app lock (#681).
 fn screen_next_release(
     state: &Mutex<AppState>,
-) -> Result<Option<(String, crate::store::ReleaseStanding)>, String> {
+) -> Result<Option<crate::store::ScreenedRelease>, String> {
     let (store, excluded) = {
         let app = state.lock().unwrap();
         let Ok(store) = app.tracker_store() else {

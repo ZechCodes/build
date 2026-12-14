@@ -1744,7 +1744,7 @@ fn review6_holder_reblocked_after_current_screen() {
     let mut f = Review6::saved(true);
     let screened = f.store.screen_next_release(&[]).unwrap();
     assert_eq!(
-        screened.as_ref().unwrap().1,
+        screened.as_ref().unwrap().standing,
         crate::store::ReleaseStanding::Current
     );
     f.reopen();
@@ -1770,13 +1770,13 @@ fn review6_coordinator_superseded_after_current_screen() {
     let mut f = Review6::saved(false);
     let screened = f.store.screen_next_release(&[]).unwrap();
     assert_eq!(
-        screened.as_ref().unwrap().1,
+        screened.as_ref().unwrap().standing,
         crate::store::ReleaseStanding::Current
     );
     f.reopen();
     while f.store.reconcile_waiting_on(100).unwrap().pending {}
     assert_eq!(
-        f.store.screen_next_release(&[]).unwrap().unwrap().1,
+        f.store.screen_next_release(&[]).unwrap().unwrap().standing,
         crate::store::ReleaseStanding::Superseded
     );
     f.app.review6_pump_screened(screened);
@@ -1802,7 +1802,7 @@ fn review6_hold_rechecks_after_reconcile_wins() {
         );
         while store.reconcile_waiting_on(100).unwrap().pending {}
     });
-    let id = &screened.as_ref().unwrap().0;
+    let id = &screened.as_ref().unwrap().id;
     assert_eq!(&store.delivery_notices_ready(1).unwrap()[0].id, id);
     f.app.review6_pump_screened(screened);
     assert!(f.bodies().is_empty());
@@ -1884,11 +1884,12 @@ fn review6_refresh_uses_no_writer_sql_under_lock() {
     let f = Review6::saved(true);
     let task = f.store.load_tracker_task(&f.dependent).unwrap().unwrap();
     let notice = f.store.delivery_notices_ready(1).unwrap().pop().unwrap();
+    let facts = f.store.release_facts_for_test(&notice);
     let state = std::sync::Mutex::new(f.app);
     f.store
         .writer_for_test()
         .trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(count));
-    state.lock().unwrap().review6_refresh(&task, &notice);
+    state.lock().unwrap().review6_refresh(&task, &notice, &facts);
     f.store
         .writer_for_test()
         .trace_v2(TraceEventCodes::empty(), None);

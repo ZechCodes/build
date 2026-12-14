@@ -7,8 +7,10 @@ use crate::store::Store;
 use crate::webhook_inbox::{TargetCheck, WebhookTargets};
 
 /// The hook as this device last committed it. A hook is delivered to only
-/// while it is active, for this pairing, bound to the target and script
-/// revision the call carries.
+/// while it is active, for this pairing, bound to the project, agent and
+/// script revision the call carries. The call's `target.entity_id` is the
+/// hosted hook's project id (the socket stores what the hosted side sends);
+/// the run the agent lives in is known only to this registry.
 ///
 /// `Err` means the registry could not be read at all, so it is the same for
 /// every call: the inbox leaves the call untouched and charges no attempt,
@@ -49,7 +51,10 @@ fn registry_check(
         WebhookHookState::TargetMissing => Some(WebhookFailureCode::TargetMissing),
         _ => Some(WebhookFailureCode::HookRevoked),
     };
-    let bound = hook.target == binding.target && hook.handler_revision == binding.handler_revision;
+    // The hosted hook names the project; the run behind it is local only.
+    let bound = hook.project_id == binding.target.entity_id
+        && hook.target.agent_id == binding.target.agent_id
+        && hook.handler_revision == binding.handler_revision;
     match refusal {
         Some(code) => TargetCheck::Refuse(code),
         None if bound => TargetCheck::Deliver,

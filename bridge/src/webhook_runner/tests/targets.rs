@@ -42,6 +42,8 @@ fn registry() -> (tempfile::TempDir, Store, LocalRegistry) {
     (dir, store, registry)
 }
 
+/// A call as the socket stores it: the hosted hook names the project, not
+/// the run, so the binding's `entity_id` is the project id.
 fn call() -> (WebhookCallId, WebhookBinding) {
     (
         WebhookCallId {
@@ -53,7 +55,10 @@ fn call() -> (WebhookCallId, WebhookBinding) {
             hook_id: "hk_1".into(),
             handler_revision: revision(),
             key_version: 1,
-            target: target(),
+            target: WebhookTarget {
+                entity_id: "proj-1".into(),
+                agent_id: "agent-1".into(),
+            },
         },
     )
 }
@@ -115,7 +120,7 @@ fn a_call_bound_to_another_target_or_revision_is_a_mismatch() {
     binding.target.agent_id = "agent-2".into();
     assert_eq!(check(&registry, &id, &binding), MISMATCH);
     let (id, mut binding) = call();
-    binding.target.entity_id = "run-2".into();
+    binding.target.entity_id = "proj-2".into();
     assert_eq!(check(&registry, &id, &binding), MISMATCH);
     let (id, mut binding) = call();
     binding.handler_revision = format!("sha256:{}", "cd".repeat(32));

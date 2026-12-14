@@ -128,6 +128,28 @@ pub(super) fn select_one(
         .optional()?)
 }
 
+/// One hook for delivery. The row's values are decoded inside the query
+/// callback and handed back as data, so a row that cannot be decoded is
+/// told apart from the query itself failing (preparing, stepping, a busy
+/// or unreadable store), which stays an error.
+pub(super) fn select_for_delivery(
+    tx: &Connection,
+    hook_id: &str,
+) -> Result<DeliveryHook, StoreError> {
+    let row = tx
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM webhook_hooks WHERE hook_id=?1"),
+            [hook_id],
+            |row| Ok(record_from_row(row)),
+        )
+        .optional()?;
+    Ok(match row {
+        None => DeliveryHook::Absent,
+        Some(Ok(hook)) => DeliveryHook::Found(Box::new(hook)),
+        Some(Err(_)) => DeliveryHook::Unreadable,
+    })
+}
+
 pub(super) fn require_hook(
     tx: &Connection,
     hook_id: &str,

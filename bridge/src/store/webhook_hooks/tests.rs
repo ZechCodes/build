@@ -712,21 +712,61 @@ fn call_progress_looks_up_the_inbox_by_its_delivery_index() {
 #[test]
 fn the_delivery_lookup_reads_the_hook_as_last_committed() {
     let (_dir, store) = store();
-    assert_eq!(store.webhook_hook_for_delivery("hook-1").unwrap(), None);
+    assert_eq!(
+        store.webhook_hook_for_delivery("hook-1").unwrap(),
+        DeliveryHook::Absent
+    );
     active(&store, "reg-1", "proj-a", "agent-1", "hook-1", 2_000);
-    let hook = store.webhook_hook_for_delivery("hook-1").unwrap().unwrap();
-    assert_eq!(hook.state, WebhookHookState::Active);
+    let state = |store: &Store| match store.webhook_hook_for_delivery("hook-1").unwrap() {
+        DeliveryHook::Found(hook) => hook.state,
+        other => panic!("expected the hook, got {other:?}"),
+    };
+    assert_eq!(state(&store), WebhookHookState::Active);
     store
         .webhook_hook_set_state("hook-1", WebhookHookState::Revoked)
         .unwrap();
-    assert_eq!(
-        store
-            .webhook_hook_for_delivery("hook-1")
-            .unwrap()
-            .unwrap()
-            .state,
-        WebhookHookState::Revoked
-    );
+    assert_eq!(state(&store), WebhookHookState::Revoked);
+}
+
+/// A stored row whose values cannot be read is that one hook's problem:
+/// the lookup answers it as unusable, beside a healthy hook, and the row is
+/// left exactly as it was.
+#[test]
+fn a_hook_row_with_unreadable_values_is_unusable_not_a_lookup_failure() {
+    for damage in [
+        "UPDATE webhook_hooks SET state='mystery' WHERE hook_id='hook-a'",
+        "UPDATE webhook_hooks SET created_at_ms=-1 WHERE hook_id='hook-a'",
+        "UPDATE webhook_hooks SET device_epoch=-1 WHERE hook_id='hook-a'",
+    ] {
+        let (_dir, store) = store();
+        active(&store, "reg-a", "proj-a", "agent-a", "hook-a", 2_000);
+        active(&store, "reg-b", "proj-a", "agent-b", "hook-b", 2_000);
+        store.writer_for_test().execute_batch(damage).unwrap();
+        let before = raw_row(&store, "hook-a");
+
+        assert_eq!(
+            store.webhook_hook_for_delivery("hook-a").unwrap(),
+            DeliveryHook::Unreadable,
+            "{damage}"
+        );
+        assert!(matches!(
+            store.webhook_hook_for_delivery("hook-b").unwrap(),
+            DeliveryHook::Found(_)
+        ));
+        assert_eq!(raw_row(&store, "hook-a"), before, "{damage}");
+    }
+}
+
+fn raw_row(store: &Store, hook_id: &str) -> String {
+    store
+        .writer_for_test()
+        .query_row(
+            "SELECT json_array(state, created_at_ms, device_epoch, revision)
+             FROM webhook_hooks WHERE hook_id=?1",
+            [hook_id],
+            |row| row.get(0),
+        )
+        .unwrap()
 }
 
 #[test]

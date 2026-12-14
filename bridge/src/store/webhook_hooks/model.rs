@@ -107,6 +107,18 @@ pub struct WebhookCredentialMeta {
     pub previous_valid_until_ms: Option<u64>,
 }
 
+/// A hook as the delivery path reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeliveryHook {
+    /// No row has this hook id.
+    Absent,
+    /// The row was read but holds values this version cannot use (an
+    /// unknown state, a negative count or time). Retrying cannot change
+    /// that, so delivery treats it as having no usable registration.
+    Unreadable,
+    Found(Box<WebhookHookRecord>),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebhookHookRecord {
     pub registration_key: String,

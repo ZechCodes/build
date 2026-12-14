@@ -1,7 +1,7 @@
 //! The runner's target checks: the connection's hook list, the local
 //! registry and the agent roster, each able to refuse a call.
 
-use crate::store::webhook_hooks::{WebhookHookRecord, WebhookHookState};
+use crate::store::webhook_hooks::{DeliveryHook, WebhookHookRecord, WebhookHookState};
 use crate::store::webhook_inbox::{
     WebhookBinding, WebhookCallId, WebhookFailureCode, WebhookTarget,
 };
@@ -17,6 +17,13 @@ use crate::webhook_inbox::{TargetCheck, WebhookTargets};
 /// `Err` means the registry could not be read at all, so it is the same for
 /// every call: the inbox leaves the call untouched and charges no attempt,
 /// and there is no per-call deferral to manage.
+///
+/// A hook whose stored row cannot be read (an unknown state, a negative
+/// count or time) has no usable local registration, exactly like a hook
+/// that is missing: its call is refused `hook_revoked` at whichever check
+/// reads it, so one damaged row never holds up other hooks' calls. The row
+/// and the hosted hook are left as they are, and nothing about the row is
+/// logged or reported beyond that code.
 #[derive(Clone)]
 pub struct LocalRegistry {
     store: Store,
@@ -41,8 +48,10 @@ impl LocalRegistry {
             .webhook_hook_for_delivery(&binding.hook_id)
             .map_err(|_| "webhook registry unavailable".to_owned())?;
         Ok(match hook {
-            Some(hook) => registry_refusal(&hook, id, binding).map_or(Ok(hook.target), Err),
-            None => Err(WebhookFailureCode::HookRevoked),
+            DeliveryHook::Found(hook) => {
+                registry_refusal(&hook, id, binding).map_or(Ok(hook.target), Err)
+            }
+            DeliveryHook::Absent | DeliveryHook::Unreadable => Err(WebhookFailureCode::HookRevoked),
         })
     }
 }

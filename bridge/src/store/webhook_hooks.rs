@@ -122,13 +122,13 @@ impl Store {
     /// The hook as last committed, for the runner's checks just before a
     /// script starts and before a message is posted. Reads through the
     /// writer, so a revocation committed before the read is always seen; the
-    /// runner calls it on a blocking thread. An `Err` is a whole-registry
-    /// failure, never a missing hook.
-    pub fn webhook_hook_for_delivery(
-        &self,
-        hook_id: &str,
-    ) -> Result<Option<WebhookHookRecord>, StoreError> {
-        select_one(&self.connection(), "hook_id=?1", hook_id)
+    /// runner calls it on a blocking thread.
+    ///
+    /// An `Err` is a failure to prepare or run the query or read the store,
+    /// never a missing hook or a damaged row: a row that was read but holds
+    /// values this version cannot use is [`DeliveryHook::Unreadable`].
+    pub fn webhook_hook_for_delivery(&self, hook_id: &str) -> Result<DeliveryHook, StoreError> {
+        select_for_delivery(&self.connection(), hook_id)
     }
 
     /// Activated hooks in creation order, optionally one project's.

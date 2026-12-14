@@ -954,9 +954,9 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     .await;
     // First, and without the app lock: a webhook step still running claims,
     // runs and posts nothing more.
-    if let Some(stop) = &webhook_stop {
-        stop.stop();
-    }
+    webhook_stop
+        .iter()
+        .for_each(build_bridge::webhook_runner::ServiceStop::stop);
     stop_http_service(http_service.take()).await;
     // The one exit the daemon has, whichever way the loop ended: record who was
     // working before the harnesses go with the process. Rolling the binary

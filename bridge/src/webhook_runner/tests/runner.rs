@@ -186,9 +186,14 @@ fn welcome(gate: &RevocationGate, epoch: u64) {
 impl Fixture {
     /// Store a call as the socket would, sealed to `public`.
     fn accept_sealed_to(&self, public: &[u8], delivery: &str) {
+        self.accept_for_hook("hk_1", public, delivery);
+    }
+
+    /// Store a call for `hook` as the socket would, sealed to `public`.
+    fn accept_for_hook(&self, hook: &str, public: &[u8], delivery: &str) {
         let header = EnvelopeHeader {
             device_id: DEVICE.into(),
-            hook_id: "hk_1".into(),
+            hook_id: hook.into(),
             delivery_id: delivery.into(),
             handler_revision: revision(),
             device_epoch: EPOCH,
@@ -205,7 +210,7 @@ impl Fixture {
                     delivery_id: delivery.into(),
                 },
                 binding: WebhookBinding {
-                    hook_id: "hk_1".into(),
+                    hook_id: hook.into(),
                     handler_revision: revision(),
                     key_version: 1,
                     target: WebhookTarget {
@@ -619,7 +624,7 @@ fn a_post_whose_reply_was_lost_is_reconciled_after_restart_never_reposted() {
     let agents = agents.lock().unwrap();
     assert_eq!(
         agents.lookups.borrow().as_slice(),
-        [original.operation_id.clone()]
+        std::slice::from_ref(&original.operation_id)
     );
     assert_eq!(agents.posted, [original], "never posted twice");
     assert_eq!(fx.script_runs(), 1, "the script never reran");
@@ -746,6 +751,230 @@ fn a_tick_without_a_hook_list_runs_and_charges_nothing() {
     fx.accept();
     fx.gate.invalidate();
     assert!(!fx.runner.tick(true));
+    assert_eq!(fx.script_runs(), 0);
+    assert_uncharged_and_pending(&fx);
+}
+
+/// A second hook, `hk_2`, on the same run, in force on both the socket's
+/// list and the registry.
+fn add_hook_b(fx: &Fixture) {
+    fx.store
+        .webhook_hook_reserve(&NewWebhookHook {
+            registration_key: "reg-2".into(),
+            device_id: DEVICE.into(),
+            device_epoch: EPOCH,
+            project_id: "proj-1".into(),
+            target: WebhookTarget {
+                entity_id: "run-1".into(),
+                agent_id: "agent-1".into(),
+            },
+            handler_revision: revision(),
+            label: "CD".into(),
+            reserved_at_ms: 1_000,
+        })
+        .unwrap();
+    fx.store
+        .webhook_hook_activate("reg-2", "hk_2", 2_000)
+        .unwrap();
+    let hook = |id: &str| Hook {
+        hook_id: id.into(),
+        project_id: "proj-1".into(),
+        target_agent_id: "agent-1".into(),
+        handler_revision: revision(),
+    };
+    fx.gate.update(
+        DEVICE,
+        &HookList {
+            device_epoch: EPOCH,
+            hooks: vec![hook("hk_1"), hook("hk_2")],
+        },
+    );
+}
+
+/// Calls `a` for `hk_1`, then `b` for `hk_2`, in that order.
+fn a_then_b(answer: &str) -> Fixture {
+    let fx = fixture(Ok(answer.into()));
+    add_hook_b(&fx);
+    let public = fx.public.clone();
+    fx.accept_for_hook("hk_1", &public, "a");
+    fx.accept_for_hook("hk_2", &public, "b");
+    fx
+}
+
+/// Leave `hk_1`'s row holding a value this version cannot read.
+fn damage_hook_a(fx: &Fixture) {
+    fx.store
+        .writer_for_test()
+        .execute(
+            "UPDATE webhook_hooks SET state='mystery' WHERE hook_id='hk_1'",
+            [],
+        )
+        .unwrap();
+}
+
+fn call_state(fx: &Fixture, delivery: &str) -> String {
+    fx.store
+        .writer_for_test()
+        .query_row(
+            "SELECT state FROM webhook_inbox WHERE delivery_id=?1",
+            [delivery],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn ran_deliveries(fx: &Fixture) -> Vec<String> {
+    let runs = fx.script.runs.lock().unwrap();
+    runs.iter()
+        .map(|(_, request)| request.delivery_id().as_str().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_damaged_hook_row_at_claim_refuses_its_call_and_the_next_hook_runs() {
+    let fx = a_then_b("deployed");
+    damage_hook_a(&fx);
+    assert_eq!(fx.runner.run_one().unwrap(), Ran::Settled(Ok(())));
+    assert_eq!(ran_deliveries(&fx), ["b"], "only B's script ran");
+    assert_eq!(call_state(&fx, "a"), "refused");
+    assert_eq!(fx.runner.drain(1).unwrap().delivered, 1);
+    let posted = fx.posted();
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].id.delivery_id, "b");
+    let outcomes = fx.store.webhook_unreported_outcomes(10).unwrap();
+    let a = outcomes
+        .iter()
+        .find(|o| o.id.delivery_id == "a")
+        .expect("A has an outcome");
+    assert_eq!(
+        (a.state, a.failure_code),
+        (
+            WebhookCallState::Refused,
+            Some(WebhookFailureCode::HookRevoked)
+        )
+    );
+    assert_eq!(hook_a_state(&fx), "mystery", "the row is left as it was");
+}
+
+fn hook_a_state(fx: &Fixture) -> String {
+    fx.store
+        .writer_for_test()
+        .query_row(
+            "SELECT state FROM webhook_hooks WHERE hook_id='hk_1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_damaged_hook_row_at_admission_refuses_its_message_and_the_next_is_posted() {
+    let fx = a_then_b("deployed");
+    assert_eq!(fx.runner.run_one().unwrap(), Ran::Settled(Ok(())));
+    assert_eq!(fx.runner.run_one().unwrap(), Ran::Settled(Ok(())));
+    damage_hook_a(&fx);
+    let first = fx.runner.drain(1).unwrap();
+    assert_eq!((first.refused, first.delivered), (1, 0));
+    assert!(fx.posted().is_empty(), "A was never posted");
+    let second = fx.runner.drain(1).unwrap();
+    assert_eq!(second.delivered, 1);
+    let posted = fx.posted();
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].id.delivery_id, "b");
+    assert_eq!(call_state(&fx, "a"), "refused");
+    assert_eq!(call_state(&fx, "b"), "delivered");
+    assert_eq!(hook_a_state(&fx), "mystery");
+}
+
+fn drop_the_hook_table(fx: &Fixture) {
+    fx.store
+        .writer_for_test()
+        .execute("DROP TABLE webhook_hooks", [])
+        .unwrap();
+}
+
+#[test]
+fn a_registry_outage_at_claim_keeps_the_call_pending_and_uncharged() {
+    let fx = fixture(Ok("x".into()));
+    fx.accept();
+    drop_the_hook_table(&fx);
+    assert!(matches!(fx.runner.run_one(), Err(RunError::Claim(_))));
+    assert_eq!(fx.script_runs(), 0);
+    assert_uncharged_and_pending(&fx);
+}
+
+#[test]
+fn a_registry_outage_at_admission_posts_nothing_and_keeps_it_queued() {
+    let fx = fixture(Ok("x".into()));
+    fx.accept();
+    assert_eq!(fx.runner.run_one().unwrap(), Ran::Settled(Ok(())));
+    drop_the_hook_table(&fx);
+    let _ = fx.runner.drain(1);
+    assert!(fx.posted().is_empty());
+    assert_eq!(call_state(&fx, "d1"), "delivering");
+}
+
+/// Hold the store's writer from another thread as the recheck starts, so
+/// its registry read waits; `during` lands while it waits, then the writer
+/// is released. Returns the helper thread to join.
+fn while_the_recheck_waits_on_the_writer(
+    fx: &mut Fixture,
+    during: impl Fn(&RevocationGate, &StopSignal) + Send + Sync + 'static,
+) -> Arc<Mutex<Option<std::thread::JoinHandle<()>>>> {
+    let store = fx.store.clone();
+    let gate = fx.gate.clone();
+    let stop = fx.runner.stop_signal();
+    let helper = Arc::new(Mutex::new(None));
+    let slot = helper.clone();
+    let during = Arc::new(during);
+    let runner = std::mem::replace(&mut fx.runner, fixture(Ok(String::new())).runner);
+    fx.runner = runner.with_probe(move |at| {
+        if at != Waypoint::Recheck {
+            return;
+        }
+        let (held, holding) = mpsc::channel();
+        let (store, gate, stop, during) =
+            (store.clone(), gate.clone(), stop.clone(), during.clone());
+        *slot.lock().unwrap() = Some(std::thread::spawn(move || {
+            let guard = store.writer_for_test();
+            held.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            during(&gate, &stop);
+            drop(guard);
+        }));
+        holding.recv().unwrap();
+    });
+    helper
+}
+
+fn join(helper: &Mutex<Option<std::thread::JoinHandle<()>>>) {
+    helper
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the recheck was reached")
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn a_stop_while_the_recheck_waits_on_the_writer_starts_no_script() {
+    let mut fx = fixture(Ok("x".into()));
+    fx.accept();
+    let helper = while_the_recheck_waits_on_the_writer(&mut fx, |_, stop| stop.stop());
+    assert_eq!(fx.runner.run_one().unwrap(), Ran::Stopped);
+    join(&helper);
+    assert_eq!(fx.script_runs(), 0);
+    assert_uncharged_and_pending(&fx);
+}
+
+#[test]
+fn a_disconnect_while_the_recheck_waits_on_the_writer_starts_no_script() {
+    let mut fx = fixture(Ok("x".into()));
+    fx.accept();
+    let helper = while_the_recheck_waits_on_the_writer(&mut fx, |gate, _| gate.invalidate());
+    assert!(matches!(fx.runner.run_one(), Err(RunError::Claim(_))));
+    join(&helper);
     assert_eq!(fx.script_runs(), 0);
     assert_uncharged_and_pending(&fx);
 }

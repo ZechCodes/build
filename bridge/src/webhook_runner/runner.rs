@@ -242,9 +242,19 @@ impl<A: WebhookMessageSink + AgentRoster> WebhookRunner<A> {
     /// dropped the hook, while the claim waited on the roster and the
     /// keyring. With no hook list the claim goes back uncharged; a hook no
     /// longer in force refuses the call. `None` means the script may start.
+    ///
+    /// The registry read may itself wait on the store's writer, so the hook
+    /// list and then the stop signal are read after it: a disconnect, a
+    /// fresh welcome or a stop during that wait still keeps the script from
+    /// starting.
     fn recheck_binding(&self, claimed: &ClaimedWebhookCall) -> Result<Option<Ran>, RunError> {
-        let current = AllOf(&[&self.gate, &self.registry]);
-        match current.check(&claimed.id, &claimed.binding) {
+        self.reached(Waypoint::Recheck);
+        let current = AllOf(&[&self.registry, &self.gate]).check(&claimed.id, &claimed.binding);
+        if self.stop.is_stopped() {
+            self.hand_back(claimed)?;
+            return Ok(Some(Ran::Stopped));
+        }
+        match current {
             Ok(TargetCheck::Deliver) => Ok(None),
             Ok(TargetCheck::Refuse(code)) => {
                 let refusal = WebhookSettlement::Refused(code);
@@ -387,6 +397,9 @@ pub(crate) enum Waypoint {
     AppLock,
     /// After the claim, about to read the keyring.
     Prepare,
+    /// After the stop check that follows the keyring, about to read the
+    /// registry again (which may wait on the store's writer).
+    Recheck,
 }
 
 /// The inbox code for a script failure. Every handler code has one; an

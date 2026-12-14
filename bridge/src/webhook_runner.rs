@@ -13,8 +13,9 @@
 //!    refused before any script.
 //! 3. The call is opened with the device's keyring; a call that cannot be
 //!    opened is refused `decrypt_failed`, redacted, with no script.
-//! 4. Just before the script, the hook list and registry are checked again:
-//!    the claim may have waited on the app lock and the keyring meanwhile.
+//! 4. Just before the script, the registry and then the hook list are
+//!    checked again, and the stop signal after both: the claim may have
+//!    waited on the app lock, the keyring and the store's writer meanwhile.
 //!    No list (between connections) hands the claim back uncharged; a hook
 //!    no longer in force refuses the call.
 //! 5. The pinned script runs off the app lock with the trusted receipt time
@@ -31,6 +32,13 @@
 //!
 //! The socket reports every settled outcome, by code only, to hosted
 //! history and settings.
+//!
+//! A hook with no usable local registration refuses its calls
+//! `hook_revoked` wherever it is read (claim, recheck, admission): a missing
+//! row, and equally a row holding values this version cannot read. The row
+//! is left as it is and nothing about it is logged, so one damaged hook
+//! never holds up the others. Only a failure to read the store at all is an
+//! outage, which leaves every call where it is, uncharged.
 //!
 //! # At most one message per delivery
 //!

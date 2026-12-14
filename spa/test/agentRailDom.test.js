@@ -6505,17 +6505,10 @@ describe("sending to an agent that is already there", () => {
     await flush();
   };
 
-  it("reopens a refused suggested option so the same choice can be sent again", async () => {
-    const firstReply = Promise.withResolvers();
-    const answer = bridge.call;
-    bridge.call = vi.fn(async (method, params) => {
-      if (method !== "thread.post" || callsTo(method).length) return answer(method, params);
-      calls.push({ method, params });
-      return firstReply.promise;
-    });
-    const option = () => timeline()?.querySelector('[data-option-id="inspect"]');
-    const sendChoice = () => timeline()?.querySelector(".thread-options-send");
-    const pendingChoice = () => timeline()?.querySelector('[data-delivery-status="sending"]');
+  const option = () => timeline()?.querySelector('[data-option-id="inspect"]');
+  const sendChoice = () => timeline()?.querySelector(".thread-options-send");
+  const pendingChoice = () => timeline()?.querySelector('[data-delivery-status="sending"]');
+  const mountOptionOffer = async () => {
     await writeRailThread("run-3", "ag-1", { items: [{
       type: "message",
       data: {
@@ -6524,6 +6517,17 @@ describe("sending to an agent that is already there", () => {
       },
     }] });
     await mount({}, () => waitForRailPaint(() => expect(option()?.disabled).toBe(false)));
+  };
+
+  it("reopens a refused suggested option so the same choice can be sent again", async () => {
+    const firstReply = Promise.withResolvers();
+    const answer = bridge.call;
+    bridge.call = vi.fn(async (method, params) => {
+      if (method !== "thread.post" || callsTo(method).length) return answer(method, params);
+      calls.push({ method, params });
+      return firstReply.promise;
+    });
+    await mountOptionOffer();
 
     option().click();
     sendChoice().click();
@@ -6547,6 +6551,78 @@ describe("sending to an agent that is already there", () => {
       { message_id: "offer-1", option_ids: ["inspect"] },
     ]);
     await called(refreshFeed, () => refreshFeed.mock.calls.length >= 2);
+  });
+
+  it("reopens a suggested option when the ledger confirms its refused retry is absent", async () => {
+    const firstReply = Promise.withResolvers();
+    const answer = bridge.call;
+    bridge.call = vi.fn(async (method, params) => {
+      if (method === "thread.operation") {
+        calls.push({ method, params });
+        throw Object.assign(new Error("Unknown operation"), { error_code: "not_found" });
+      }
+      if (method !== "thread.post") return answer(method, params);
+      calls.push({ method, params });
+      if (callsTo(method).length === 1) return firstReply.promise;
+      if (callsTo(method).length === 2) throw new Error("Option retry refused");
+      const { operation_id, entity_id, agent_id, conversation_id } = params;
+      return { operation_id, entity_id, agent_id, conversation_id, posted_sequence: 7, operation_status: "queued" };
+    });
+    chatRepository.configureCapabilities({ api_version: "3.24.0", capabilities: ["threads.postOperations"] });
+    await mountOptionOffer();
+
+    option().click();
+    sendChoice().click();
+    await waitForCall("thread.post");
+    await waitForRailPaint(() => expect(pendingChoice()).toBeTruthy());
+    firstReply.reject(Object.assign(new Error("thread.post timed out"), { timedOut: true, uncertain: true }));
+    await called(refreshFeed);
+    await waitForRailPaint(() => expect(pendingChoice()).toBeNull());
+
+    const relevantCalls = calls.filter(({ method }) => method === "thread.post" || method === "thread.operation");
+    expect(relevantCalls.map(({ method }) => method)).toEqual(["thread.post", "thread.operation", "thread.post", "thread.operation"]);
+    const firstPost = relevantCalls[0].params;
+    expect(relevantCalls.map(({ params }) => params.operation_id)).toEqual(Array(4).fill(firstPost.operation_id));
+    expect(relevantCalls[2].params.option_reply).toEqual(firstPost.option_reply);
+    expect({
+      optionDisabled: option().disabled,
+      selected: option().getAttribute("aria-pressed"),
+      sendDisabled: sendChoice().disabled,
+    }).toEqual({ optionDisabled: false, selected: "true", sendDisabled: false });
+
+    sendChoice().click();
+    await waitForCall("thread.post", 3);
+    const newPost = callsTo("thread.post")[2].params;
+    expect(newPost.operation_id).not.toBe(firstPost.operation_id);
+    expect(newPost.option_reply).toEqual({ message_id: "offer-1", option_ids: ["inspect"] });
+    await called(refreshFeed, () => refreshFeed.mock.calls.length >= 2);
+  });
+
+  it("keeps an accepted suggested option closed when waking the agent fails", async () => {
+    payload = branchRow({ agents: [agent({ state: "exited" })] });
+    const wakeReply = Promise.withResolvers();
+    const answer = bridge.call;
+    bridge.call = vi.fn(async (method, params) => {
+      if (method !== "agent.start") return answer(method, params);
+      calls.push({ method, params });
+      return wakeReply.promise;
+    });
+    await mountOptionOffer();
+
+    option().click();
+    sendChoice().click();
+    await waitForCall("agent.start");
+    await waitForRailPaint(() => expect(timeline().querySelector('[data-delivery-status="queued"]')).toBeTruthy());
+    expect(sendChoice().disabled).toBe(true);
+    wakeReply.reject(new Error("No session could be spawned"));
+    await called(refreshFeed);
+
+    expect(notifyError).toHaveBeenCalledWith("Message failed", "No session could be spawned");
+    expect(option().disabled).toBe(true);
+    expect(sendChoice().disabled).toBe(true);
+    expect(callsTo("thread.post").map(({ params }) => params.option_reply)).toEqual([
+      { message_id: "offer-1", option_ids: ["inspect"] },
+    ]);
   });
 
   // Task #58: the device's limit remains visible while the conversation

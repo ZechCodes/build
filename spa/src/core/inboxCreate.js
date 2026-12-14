@@ -15,7 +15,7 @@
 
 import "../styles/inboxCreate.css";
 import { openModal, modalDialogHtml } from "./modal.js";
-import { esc } from "./text.js";
+import { esc, messageOf } from "./text.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import { creationCall } from "./inboxDevices.js";
@@ -49,6 +49,7 @@ const dialogHtml = (title) => modalDialogHtml(`
       <span>Project</span>
       <select name="project" data-create-project></select>
     </label>
+    <div class="error" role="alert" data-project-error hidden></div>
     <p class="sub inbox-create-empty" hidden>No projects yet. Make one to start.</p>
     <div class="inbox-create-panel" data-create-panel></div>`, { className: "inbox-create", labelledBy: TITLE_ID });
 
@@ -139,6 +140,7 @@ export function openInboxCreate(kind, options = {}) {
 
   function choose(projectKey) {
     if (projectKey === state.projectKey && state.panel) return;
+    dialog.querySelector("[data-project-error]").hidden = true;
     state.projectKey = projectKey;
     record.projectKey = projectKey;
     void save();
@@ -162,9 +164,12 @@ export function openInboxCreate(kind, options = {}) {
     record.agent = { ...(record.agent || emptyAgentDraft()), placement: AGENT_PLACEMENTS.workspace, workspaceId };
   }
 
-  function comeBack() {
+  function comeBack(error) {
     state.away = null;
     if (state.done) return;
+    const alert = dialog.querySelector("[data-project-error]");
+    alert.hidden = !error;
+    alert.textContent = error ? messageOf(error) : "";
     modal.setVisible(true);
     picker.value = state.projectKey;
     (state.projectKey ? panelHost.querySelector("input, textarea, select") : null)?.focus({ preventScroll: true });

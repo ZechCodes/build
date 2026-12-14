@@ -56,6 +56,22 @@ function whenSurfacesClose(settled) {
   };
 }
 
+// Before the wizard reads its targets and draft, an empty screen means
+// "still opening". Only start watching for dismissal after that read.
+function watchWizard(wizard, onDone) {
+  let disposed = false;
+  let stop;
+  const watch = error => {
+    if (!disposed) stop = whenSurfacesClose(() => onDone(error));
+  };
+  wizard.ready.then(() => watch(), watch);
+  return () => {
+    disposed = true;
+    if (stop) stop();
+    else wizard.detach?.();
+  };
+}
+
 /** A route the wizard opens, as the project the modal should choose. */
 const madeFromRoute = (route) => (route?.projectId && route?.deviceId
   ? { projectId: route.projectId, deviceId: route.deviceId, workspaceId: route.workspaceId || "" }
@@ -91,7 +107,7 @@ export function startNewProject({ deviceId = "", devices = [], environmentNaviga
   const made = (target) => {
     if (target?.projectId && target?.deviceId) onMade(target);
   };
-  if (offersWizard(support, deviceId)) openWizard(deviceId, made);
-  else openSheet({ deviceId, devices, support }, made);
+  if (offersWizard(support, deviceId)) return watchWizard(openWizard(deviceId, made), onDone);
+  openSheet({ deviceId, devices, support }, made);
   return whenSurfacesClose(onDone);
 }

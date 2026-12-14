@@ -263,6 +263,41 @@ describe("making a project on the way", () => {
     expect(picker().value).toBe("dev-1/proj-2");
   });
 
+  it("keeps the editor hidden across slow wizard startup and progress handoff", async () => {
+    const startup = Promise.withResolvers();
+    mocks.wizard.mockReturnValue({ ready: startup.promise });
+    await open("agent", { projectKey: "dev-1/proj-1", environmentNavigation: { creationSupport: { "dev-1": true } } });
+    type("[name=agent-label]", "Keeper");
+    pick("__new__");
+    await settle();
+    expect(dialog()).toBeNull();
+    const wizard = document.body.appendChild(document.createElement("div"));
+    wizard.id = "create-scrim";
+    startup.resolve();
+    await flush();
+    wizard.remove();
+    await flush();
+    const progress = document.body.appendChild(document.createElement("div"));
+    progress.id = "create-workspace-progress-scrim";
+    await settle();
+    expect(dialog()).toBeNull();
+    progress.remove();
+    await settle();
+    expect(field("[name=agent-label]").value).toBe("Keeper");
+    expect(dialog().contains(document.activeElement)).toBe(true);
+  });
+
+  it("returns the editor if the wizard cannot read its targets", async () => {
+    const startup = Promise.withResolvers();
+    mocks.wizard.mockReturnValue({ ready: startup.promise });
+    await open("agent", { projectKey: "dev-1/proj-2", environmentNavigation: { creationSupport: { "dev-1": true } } });
+    pick("__new__");
+    startup.reject(new Error("Targets unavailable"));
+    await settle();
+    expect(picker().value).toBe("dev-1/proj-2");
+    expect(dialog().textContent).toContain("Targets unavailable");
+  });
+
   it("uses the wizard on environment devices, even with no projects, and keeps the route it made", async () => {
     let scrim;
     mocks.wizard.mockImplementation(() => {

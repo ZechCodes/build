@@ -476,3 +476,35 @@ fn parked_episode_ends_when_the_last_held_wait_lets_go() {
     write("DELETE FROM tracker_task_dependencies WHERE task_id='held-000002'");
     assert!(!parked(), "an unlinked edge ends the last wait");
 }
+
+/// #1571: a database that ran ef5be7db holds `task_custody_parked` on
+/// tracker_tasks. The parked page's summary index must not be shadowed by it.
+#[test]
+fn parked_page_survives_the_ef5be7db_index() {
+    let temp = tempfile::tempdir().unwrap();
+    {
+        let store = Store::new(temp.path()).unwrap();
+        let conn = store.writer_for_test();
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS task_custody_parked_summaries;
+             DROP INDEX IF EXISTS task_custody_parked;
+             CREATE INDEX task_custody_parked ON tracker_tasks(project_key,id)
+             WHERE state='open' AND status IN ('backlog','ready')
+             AND CASE WHEN json_valid(record) THEN json_extract(record,'$.assignee') END IS NULL;",
+        )
+        .unwrap();
+    }
+    let store = Store::new(temp.path()).unwrap();
+    store
+        .custody_pass_page("project", CustodyPass::Parked, "")
+        .unwrap();
+    let stale: i64 = store
+        .writer_for_test()
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name='task_custody_parked'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stale, 0, "the ef5be7db index is dropped");
+}

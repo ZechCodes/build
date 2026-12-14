@@ -82,13 +82,16 @@ macro_rules! parked_candidate {
     };
 }
 
+// `task_custody_parked` was an earlier build's parked index on tracker_tasks
+// (#1571); nothing reads it now, so it is dropped rather than left to shadow.
 const SUMMARY_SCHEMA: &str = concat!(
     "CREATE INDEX IF NOT EXISTS task_custody_review_wait
      ON tracker_task_summaries(project_key,json_extract(record,'$.links.parent_task_id'))
      WHERE ",
     linked_review_wait!(),
     ";
-     CREATE INDEX IF NOT EXISTS task_custody_parked
+     DROP INDEX IF EXISTS task_custody_parked;
+     CREATE INDEX IF NOT EXISTS task_custody_parked_summaries
      ON tracker_task_summaries(project_key,task_id) WHERE ",
     parked_candidate!(),
     ";"
@@ -175,7 +178,7 @@ fn parked_page_sql() -> &'static str {
     SQL.get_or_init(|| {
         format!(
             "SELECT p.id FROM (SELECT task_id FROM tracker_task_summaries
-               INDEXED BY task_custody_parked
+               INDEXED BY task_custody_parked_summaries
                WHERE project_key=?1 AND task_id>?2 AND {}) s
              CROSS JOIN tracker_tasks p ON p.id=s.task_id
              WHERE p.state='open' AND p.status IN ('backlog','ready')

@@ -105,7 +105,7 @@ fn valid_dns_host(host: &str) -> bool {
         })
 }
 
-/// Keeps keys out of Debug/logging and permits only the three reviewed purposes.
+/// Keeps keys out of Debug/logging and signs only the reviewed `build-http-*+jwt` purposes.
 pub(super) struct PairedDeviceProof {
     device_id: String,
     issuer: CanonicalOrigin,

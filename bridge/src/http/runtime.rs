@@ -1011,6 +1011,9 @@ fn opening_body(
     let operation_ids = super::routes::manifest()
         .operations
         .iter()
+        .filter(|operation| {
+            !crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str())
+        })
         .map(|operation| operation.operation_id.as_str())
         .collect::<Vec<_>>();
     let mut transport = json!({

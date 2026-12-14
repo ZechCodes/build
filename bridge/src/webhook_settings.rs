@@ -10,7 +10,23 @@
 use serde::{Deserialize, Serialize};
 
 use crate::http::hosted::webhook_device::{HostedCall, HostedHook};
-use crate::store::webhook_hooks::WebhookCredentialMeta;
+use crate::store::webhook_hooks::{WebhookCredentialMeta, MAX_LABEL_BYTES};
+
+/// What settings shows for a hosted state, status or code token it does not
+/// know. The SPA labels it generically and never renders the raw token.
+const UNKNOWN: &str = "unknown";
+const HOOK_STATES: [&str; 4] = ["active", "revoked", "target_missing", "pairing_replaced"];
+const CALL_STATES: [&str; 8] = [
+    "pending",
+    "stored",
+    "running",
+    "delivered",
+    "script_failed",
+    "expired",
+    "cancelled",
+    "refused",
+];
+const MAX_CODE_BYTES: usize = 64;
 
 const TERMINAL: [&str; 5] = [
     "delivered",
@@ -80,6 +96,42 @@ impl LocalProgress {
     }
 }
 
+/// A hosted token settings knows, or [`UNKNOWN`].
+fn known(token: &str, allowed: &[&str]) -> String {
+    allowed
+        .iter()
+        .find(|&&known| known == token)
+        .map_or(UNKNOWN, |known| known)
+        .to_owned()
+}
+
+/// A hosted failure code shaped like one (`[a-z0-9_]`, bounded), or
+/// [`UNKNOWN`]. Settings never relays free text from the hosted side.
+fn code_token(code: &str) -> String {
+    let shaped = (1..=MAX_CODE_BYTES).contains(&code.len())
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+    if shaped {
+        code.to_owned()
+    } else {
+        UNKNOWN.to_owned()
+    }
+}
+
+/// A hosted label that keeps the rules a hook was registered under, or empty
+/// (settings then names the hook generically).
+fn shown_label(label: &str) -> String {
+    let valid = !label.trim().is_empty()
+        && label.len() <= MAX_LABEL_BYTES
+        && !label.chars().any(char::is_control);
+    if valid {
+        label.to_owned()
+    } else {
+        String::new()
+    }
+}
+
 /// #1515's `handler_code_mapping`: runner codes never reach settings.
 fn settings_failure_code(code: &str) -> String {
     match code {
@@ -136,7 +188,7 @@ impl From<CallView> for LastCallView {
 pub fn call_view(hosted: &HostedCall, local: Option<&LocalProgress>) -> CallView {
     let mut view = CallView {
         delivery_id: hosted.delivery_id.clone(),
-        state: hosted.status.clone(),
+        state: known(&hosted.status, &CALL_STATES),
         failure_code: None,
         received_at_ms: hosted.received_at_ms,
         settled_at_ms: None,
@@ -146,12 +198,12 @@ pub fn call_view(hosted: &HostedCall, local: Option<&LocalProgress>) -> CallView
     };
     match hosted.status.as_str() {
         "expired" | "cancelled" => {
-            view.failure_code = hosted.closed_code.clone();
+            view.failure_code = hosted.closed_code.as_deref().map(code_token);
             view.settled_at_ms = hosted.closed_at_ms;
         }
         "delivered" => view.settled_at_ms = hosted.settled_at_ms,
         "script_failed" | "refused" => {
-            view.failure_code = hosted.failure_code.clone();
+            view.failure_code = hosted.failure_code.as_deref().map(code_token);
             view.settled_at_ms = hosted.settled_at_ms;
         }
         _ => {}
@@ -227,8 +279,8 @@ pub fn hook_view(hosted: &HostedHook, context: &HookContext) -> HookView {
     HookView {
         hook_id: hosted.hook_id.clone(),
         project_id: hosted.project_id.clone(),
-        label: hosted.label.clone(),
-        state: hosted.state.clone(),
+        label: shown_label(&hosted.label),
+        state: known(&hosted.state, &HOOK_STATES),
         target: TargetView {
             agent_id: hosted.target_agent_id.clone(),
             agent_name: context.agent_name.clone(),

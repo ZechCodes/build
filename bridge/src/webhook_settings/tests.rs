@@ -210,3 +210,66 @@ fn handler_codes_are_reported_in_settings_terms() {
         Some("delivery_failed")
     );
 }
+
+#[test]
+fn an_unknown_hosted_call_status_reaches_settings_as_unknown() {
+    let view = call_view(&hosted_call("<b>later</b>"), None);
+    assert_eq!(view.state, "unknown");
+}
+
+#[test]
+fn an_unknown_hosted_hook_state_reaches_settings_as_unknown() {
+    let mut hosted = hosted_hook(1);
+    hosted.state = "frozen\u{7}".into();
+    assert_eq!(hook_view(&hosted, &HookContext::default()).state, "unknown");
+}
+
+#[test]
+fn every_contract_hook_state_passes_through() {
+    for state in ["active", "revoked", "target_missing", "pairing_replaced"] {
+        let mut hosted = hosted_hook(1);
+        hosted.state = state.into();
+        assert_eq!(hook_view(&hosted, &HookContext::default()).state, state);
+    }
+}
+
+#[test]
+fn a_malformed_hosted_failure_code_reaches_settings_as_unknown() {
+    let mut call = hosted_call("refused");
+    call.failure_code = Some("Bad Code\n".into());
+    assert_eq!(
+        call_view(&call, None).failure_code.as_deref(),
+        Some("unknown")
+    );
+    let mut call = hosted_call("expired");
+    call.closed_code = Some("x".repeat(65));
+    assert_eq!(
+        call_view(&call, None).failure_code.as_deref(),
+        Some("unknown")
+    );
+    let mut call = hosted_call("refused");
+    call.failure_code = Some("target_missing".into());
+    assert_eq!(
+        call_view(&call, None).failure_code.as_deref(),
+        Some("target_missing")
+    );
+}
+
+#[test]
+fn a_hosted_label_outside_the_label_rules_reaches_settings_empty() {
+    for label in ["", "   ", "line\nbreak", &"x".repeat(121)] {
+        let mut hosted = hosted_hook(1);
+        hosted.label = label.into();
+        assert_eq!(
+            hook_view(&hosted, &HookContext::default()).label,
+            "",
+            "{label:?}"
+        );
+    }
+    let mut hosted = hosted_hook(1);
+    hosted.label = "Deploys · main".into();
+    assert_eq!(
+        hook_view(&hosted, &HookContext::default()).label,
+        "Deploys · main"
+    );
+}

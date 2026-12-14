@@ -30,7 +30,8 @@ const COPY = {
   rotate: {
     title: label => `Rotate credential for ${label}`,
     intro: "Build shows the new credential once and does not save it.",
-    choice: MODE_CHOICE, send: "Rotate", shownTitle: "New credential",
+    choice: MODE_CHOICE, send: "Rotate", sending: "Rotating…", refused: "Credential not rotated",
+    shownTitle: "New credential",
     keep: "Build does not save it. If you lose it, rotate again.",
     lost: "Build cannot show the new credential, and it cannot be recovered.",
     lostNext: "The rotation may still have happened. Rotate again for a new credential; the attempt uses a new operation ID.",
@@ -43,7 +44,8 @@ const COPY = {
   first: {
     title: label => `Get credential for ${label}`,
     intro: `Build shows this credential once and does not save it. ${REPLACES}`,
-    choice: "", send: "Get credential", shownTitle: "Your credential",
+    choice: "", send: "Get credential", sending: "Getting credential…", refused: "Credential not issued",
+    shownTitle: "Your credential",
     keep: `Build does not save it. ${REPLACES}`,
     lost: "Build cannot show the credential, and it cannot be recovered.",
     lostNext: "A credential may still have been made. Get a new one; it replaces any made before.",
@@ -60,7 +62,7 @@ const choiceHtml = (hook, words) => `
   <div class="row"><button class="btn" type="button" data-rotate-close>Cancel</button>
     <button class="btn primary" type="button" data-rotate-send>${esc(words.send)}</button></div>`;
 
-const sendingHtml = () => '<h3 id="webhook-rotate-title">Rotating…</h3><p class="sub" role="status">Waiting for the device.</p>';
+const sendingHtml = words => `<h3 id="webhook-rotate-title">${esc(words.sending)}</h3><p class="sub" role="status">Waiting for the device.</p>`;
 
 const shownHtml = (result, words) => `
   <h3 id="webhook-rotate-title">${esc(words.shownTitle)}</h3>
@@ -87,8 +89,8 @@ const supersededHtml = words => `
   <div class="row"><button class="btn" type="button" data-rotate-close>Close</button>
     <button class="btn primary" type="button" data-rotate-send>${esc(words.again)}</button></div>`;
 
-const refusedHtml = message => `
-  <h3 id="webhook-rotate-title">Credential not rotated</h3>
+const refusedHtml = (message, words) => `
+  <h3 id="webhook-rotate-title">${esc(words.refused)}</h3>
   <p class="sub" role="alert">${esc(message)}</p>
   <div class="row"><button class="btn primary" type="button" data-rotate-close>Close</button></div>`;
 
@@ -148,12 +150,12 @@ export function openRotateDialog({
   async function send() {
     mode = body.querySelector("[name=webhook-rotate-mode]:checked")?.value || mode;
     sending = true;
-    show(sendingHtml());
+    show(sendingHtml(words));
     try {
       const result = await rpc("webhooks.rotate", { hook_id: hook.hook_id, mode, operation_id: crypto.randomUUID() });
       reveal(result);
     } catch (error) {
-      show(REFUSALS.has(error?.code) ? refusedHtml(error.message) : lostHtml(words));
+      show(REFUSALS.has(error?.code) ? refusedHtml(error.message, words) : lostHtml(words));
     } finally {
       sending = false;
     }

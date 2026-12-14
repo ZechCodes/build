@@ -1,7 +1,7 @@
 // Cached webhook settings: whether a device's bridge speaks webhooks.v1, each
 // scope's hook inventory and each hook's recent calls. The panels paint only
-// from these records. Rotation results are never written here; a rotate is
-// followed by a fresh webhooks.list, which carries metadata only.
+// from these records. A rotation reply writes only the newer credential's
+// metadata onto its hook row; the credential value is never written here.
 import { callOf, credentialOf, hookOf } from "./webhookModel.js";
 import { mergeCachedAtomically, readCached, subscribeCache } from "./localCache.js";
 

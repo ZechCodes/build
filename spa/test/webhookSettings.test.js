@@ -339,3 +339,36 @@ describe("webhook dispatch", () => {
     expect(bridge.call).toHaveBeenCalledWith("webhooks.list", { cursor: null, limit: 50 });
   });
 });
+
+describe("webhook rotate dialog wording", () => {
+  const hook = { hook_id: "hk_1", label: "Deploys" };
+  const pending = () => new Promise(() => {});
+  const opened = [];
+  afterEach(() => {
+    opened.splice(0).forEach(({ dialog, host }) => { dialog.close(); host.remove(); });
+  });
+  async function waiting(firstCredential, rpc = pending) {
+    const { openRotateDialog } = await import("../src/core/webhookRotateDialog.js");
+    const host = document.createElement("div");
+    document.body.append(host);
+    opened.push({ dialog: openRotateDialog({ rpc, hook, host, firstCredential }), host });
+    host.querySelector("[data-rotate-send]").click();
+    await Promise.resolve();
+    return host;
+  }
+  const title = host => host.querySelector("#webhook-rotate-title").textContent;
+
+  it("names getting the first credential while it waits", async () => {
+    expect(title(await waiting(true))).toBe("Getting credential…");
+  });
+
+  it("keeps Rotating while a rotation waits", async () => {
+    expect(title(await waiting(false))).toBe("Rotating…");
+  });
+
+  it("names a refused first credential as not issued", async () => {
+    const refusal = Object.assign(new Error("No."), { code: "unsupported_feature" });
+    const host = await waiting(true, async () => { throw refusal; });
+    await vi.waitFor(() => expect(title(host)).toBe("Credential not issued"));
+  });
+});

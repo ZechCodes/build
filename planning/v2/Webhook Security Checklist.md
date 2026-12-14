@@ -65,7 +65,7 @@ queue"). Provisioning it is a rollout step, outside #1521.
 
 1. **Label rules differ.** Hosted labels must be `str.isprintable()`. The
    bridge refuses only `char::is_control`, so a bidi or zero-width format
-   character (`‮`, `​`) passes the bridge and fails hosted
+   character (U+202E, U+200B) passes the bridge and fails hosted
    (`bridge/src/store/webhook_hooks/rows.rs`,
    `bridge/src/webhook_settings.rs`). Settings render labels as escaped
    text; no handler text is shown. Reported on #1511.

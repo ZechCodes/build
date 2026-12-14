@@ -231,8 +231,7 @@ impl Thread {
             last_attention_sequence_summary,
             conversation_activity_at_summary,
             conversation_working,
-            // Folded in from the resident items, which the copy leaves behind.
-            latest_sent_message_summary: _,
+            latest_sent_message_summary,
             scope,
             earlier_item_count,
             resident_from_sequence,
@@ -255,7 +254,7 @@ impl Thread {
             last_attention_sequence_summary: *last_attention_sequence_summary,
             conversation_activity_at_summary: conversation_activity_at_summary.clone(),
             conversation_working: *conversation_working,
-            latest_sent_message_summary: self.latest_sent_message(),
+            latest_sent_message_summary: latest_sent_message_summary.clone(),
             scope: scope.clone(),
             earlier_item_count: *earlier_item_count,
             resident_from_sequence: *resident_from_sequence,

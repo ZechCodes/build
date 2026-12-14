@@ -67,7 +67,7 @@ impl Thread {
     }
 
     /// Keep the newest sent message before a trim can drop it.
-    pub(super) fn remember_latest_sent_message(&mut self) {
+    pub(crate) fn remember_latest_sent_message(&mut self) {
         self.latest_sent_message_summary = self.latest_sent_message();
     }
 

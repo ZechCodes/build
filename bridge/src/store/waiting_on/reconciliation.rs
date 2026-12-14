@@ -187,6 +187,7 @@ pub(super) fn reconcile_task(
 ) -> Result<Option<TaskEvent>, StoreError> {
     let forward = reads::forward(tx, &task.id)?;
     let blocked = !task.is_finished() && forward.iter().any(|d| !d.resolved);
+    super::super::delivery_intents::notices::requeue_held(tx, &task.id)?;
     let (before, removed) = readiness(tx, &task.id)?;
     save_readiness(tx, &task.id, blocked, if blocked { &removed } else { &[] })?;
     if before == blocked || task.is_finished() {

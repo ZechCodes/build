@@ -65,8 +65,11 @@ mod conversations;
 mod delivery_intents;
 mod documents;
 mod project_archive;
+pub(crate) use delivery_intents::holder_stopped_on_a_blocker;
+pub(crate) use delivery_intents::notices::{ReleaseFacts, ScreenedRelease};
 pub(crate) use delivery_intents::DeliveryClaim;
 pub use delivery_intents::{DeliveryIntent, DeliveryNotice};
+pub(crate) use waiting_on::ReleaseStanding;
 mod entities;
 pub(crate) use entities::RunNotice;
 mod legacy;
@@ -193,6 +196,23 @@ pub enum StoreError {
     WaitingOnInvalid(String),
     #[error("conflict: unresolved waiting-on dependencies")]
     WaitingOnConflict,
+    /// A new unfinished wait on active work: the holder's way forward is
+    /// to put its task back in Ready first (#1571). Keeps the conflict
+    /// prefix clients classify on.
+    #[error(
+        "conflict: unresolved waiting-on dependencies: a task In progress or In review cannot \
+         start waiting on unfinished work. Call move_task with status \"ready\", then call \
+         link_task again"
+    )]
+    WaitingOnActiveTask,
+    /// The same refusal for a task created active with an unfinished wait:
+    /// it is created Ready instead (#1571).
+    #[error(
+        "conflict: unresolved waiting-on dependencies: a task cannot be created In progress or \
+         In review while it waits on unfinished work. Call create_task again with status \
+         \"ready\""
+    )]
+    WaitingOnActiveCreation,
     #[error("webhook inbox: {0}")]
     WebhookInbox(#[from] webhook_inbox::WebhookInboxError),
     #[error("webhook hooks: {0}")]
@@ -555,7 +575,7 @@ impl Store {
         webhook_hooks::install(&conn)?;
         webhook_outcome_rejections::install(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;
-        conn.execute_batch(task_custody::SUMMARY_SCHEMA)?;
+        task_custody::install_summary_schema(&conn)?;
         sync::initialize(&mut conn, &dir.join(DB_FILE), restored)?;
         secrets::inventory::projection::initialize(&mut conn)?;
         maintenance::configure_incremental_vacuum(&conn)?;

@@ -15,6 +15,9 @@ pub struct StoreWriter {
     pub(super) connection: Arc<Mutex<Connection>>,
     pub(super) wakeup: Arc<tokio::sync::Notify>,
     pub(super) custody_wakeup: Arc<tokio::sync::Notify>,
+    /// Counts committed transactions that touched a task, so work screened
+    /// on a reader can tell, without SQL, whether tasks changed since.
+    pub(super) task_commits: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) secret_read_retries: Arc<super::secrets::SecretReadRetries>,
     pub(super) secret_clock: Arc<SecretReadClock>,
     secret_change_observer: Arc<Mutex<Option<SecretChangeObserver>>>,
@@ -30,6 +33,7 @@ impl StoreWriter {
             connection: Arc::new(Mutex::new(connection)),
             wakeup: Arc::new(tokio::sync::Notify::new()),
             custody_wakeup: Arc::new(tokio::sync::Notify::new()),
+            task_commits: Arc::default(),
             secret_read_retries: Arc::new(super::secrets::SecretReadRetries::default()),
             secret_clock: Arc::new(SecretReadClock::default()),
             secret_change_observer: Arc::new(Mutex::new(None)),
@@ -183,6 +187,7 @@ impl StoreWriter {
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let mut batch = super::sync::PublicationBatch::default();
                 let result = work(&transaction, &mut batch)?;
+                super::task_custody::settle_wait_ends(&transaction)?;
                 {
                     #[cfg(test)]
                     let _phase = crate::timing::phase_samples::phase("sql.write.publication");
@@ -195,6 +200,8 @@ impl StoreWriter {
                 let _phase = crate::timing::phase_samples::phase("sql.write.commit");
                 transaction.commit()?;
                 if batch.touches_task() {
+                    self.task_commits
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     self.custody_wakeup.notify_one();
                 }
                 Ok(result)

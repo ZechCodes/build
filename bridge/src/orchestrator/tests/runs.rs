@@ -567,6 +567,21 @@ fn conversation_prompt_carries_one_user_ask_note_for_a_rendered_phase() {
             .count(),
         1
     );
+    assert_eq!(prompt.matches("**When you are blocked**").count(), 1);
+}
+
+#[test]
+fn conversation_prompt_teaches_a_direct_delivery_where_blockers_go() {
+    // A task assignment is a direct workspace delivery with no phase
+    // template (#1571): the cold prompt is the only place its holder learns
+    // the blocker rule, and it comes before the ask note it points to.
+    let prompt = conversation_prompt("Work on #12.");
+    assert_eq!(prompt.matches("**When you are blocked**").count(), 1);
+    let blocker = prompt.find("Blocked on other work").expect("blocker rule");
+    let ask = prompt
+        .find("**When work needs the user**")
+        .expect("ask note");
+    assert!(blocker < ask, "{prompt}");
 }
 
 #[test]

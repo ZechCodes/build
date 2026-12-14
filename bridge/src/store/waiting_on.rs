@@ -224,6 +224,70 @@ impl Store {
             Ok(changes)
         })
     }
+
+    #[cfg(test)]
+    /// Where `release` stands, read on a reader so it never waits for the
+    /// writer (#681). See [`release_standing`].
+    pub(crate) fn unblocked_release_standing(
+        &self,
+        project: &str,
+        task_id: &str,
+        release: &str,
+    ) -> Result<ReleaseStanding, StoreError> {
+        let mut reader = self
+            .read_pool()
+            .try_acquire()
+            .ok_or(StoreError::TaskStallReadBusy)?;
+        reader.read(|tx| release_standing(tx.connection(), project, task_id, release))?
+    }
+}
+
+/// Where `release` stands. A release on a task that is closed or Done tells
+/// nobody anything any more. A release overtaken by a later `blocked` or
+/// `unblocked` transition is stale, even once that wait resolves before its
+/// own release is reconciled: the later one counts (#1571). Both are final.
+/// A release that is still the latest transition while a wait is unresolved
+/// again waits for reconciliation, which either records that wait
+/// (superseding it) or finds it resolved again (making it current).
+pub(in crate::store) fn release_standing(
+    conn: &Connection,
+    project: &str,
+    task_id: &str,
+    release: &str,
+) -> Result<ReleaseStanding, StoreError> {
+    let live: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM tracker_tasks WHERE id=?1 AND state='open' AND status<>'done')",
+        )?
+        .query_row([task_id], |row| row.get(0))?;
+    if !live {
+        return Ok(ReleaseStanding::Finished);
+    }
+    let latest: Option<String> = conn
+        .prepare_cached(
+            "SELECT id FROM tracker_events WHERE task_id=?1
+             AND CASE WHEN json_valid(record) THEN json_extract(record,'$.kind') IN ('blocked','unblocked') END
+             ORDER BY at DESC,id DESC LIMIT 1",
+        )?
+        .query_row([task_id], |row| row.get(0))
+        .optional()?;
+    if latest.as_deref() != Some(release) {
+        return Ok(ReleaseStanding::Superseded);
+    }
+    Ok(if is_blocked(conn, task_id, project)? {
+        ReleaseStanding::AwaitingReconciliation
+    } else {
+        ReleaseStanding::Current
+    })
+}
+
+/// See [`release_standing`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReleaseStanding {
+    Finished,
+    Superseded,
+    AwaitingReconciliation,
+    Current,
 }
 
 fn create_task_in_tx(
@@ -243,7 +307,11 @@ fn create_task_in_tx(
         &[],
         &task.created_by,
         &task.created_at,
-    )?;
+    )
+    .map_err(|error| match error {
+        StoreError::WaitingOnActiveTask => StoreError::WaitingOnActiveCreation,
+        error => error,
+    })?;
     require_task(tx, &task.project_path, &task.id)
 }
 

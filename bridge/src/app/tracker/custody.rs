@@ -5,7 +5,7 @@ mod policy;
 
 use super::StoredAnswer;
 use crate::app::{off_the_workers, AppState, DeliveryRunner};
-use crate::store::task_custody::{CustodyDelivery, CustodyFacts, PAGE};
+use crate::store::task_custody::{CustodyDelivery, CustodyFacts, CustodyPass, PAGE};
 use crate::store::Store;
 use crate::timing::LoggedAppLock;
 use std::sync::{
@@ -76,6 +76,7 @@ impl AppState {
         let Some(receipt) = watch.next_receipt(facts.receipt.as_ref(), now) else {
             return Ok(false);
         };
+        let watch = watch.quote_holder(self)?;
         let body = notice::body(facts, &watch, now);
         self.deliver_custody(&owner, &agent, body, &CustodyDelivery { facts, receipt })?;
         Ok(true)
@@ -119,18 +120,35 @@ fn sweep_project(
     project: &str,
     mut settle: impl FnMut(&CustodyFacts) -> Result<bool, String>,
 ) -> Result<(), String> {
+    store.end_parked_custody(project).stored()?;
+    for pass in [CustodyPass::Active, CustodyPass::Parked] {
+        if !sweep_pass(store, project, pass, &mut settle)? {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// One kind of candidate, paged on its own cursor. False when settling
+/// stopped the sweep.
+fn sweep_pass(
+    store: &Store,
+    project: &str,
+    pass: CustodyPass,
+    settle: &mut impl FnMut(&CustodyFacts) -> Result<bool, String>,
+) -> Result<bool, String> {
     let mut after = String::new();
     loop {
-        let facts = store.custody_page(project, &after).stored()?;
+        let facts = store.custody_pass_page(project, pass, &after).stored()?;
         for task in &facts {
             match settle(task) {
                 Ok(true) => {}
-                Ok(false) => return Ok(()),
+                Ok(false) => return Ok(false),
                 Err(error) => eprintln!("task custody {}: {error}", task.task.id),
             }
         }
         if facts.len() < PAGE {
-            return Ok(());
+            return Ok(true);
         }
         after.clone_from(&facts.last().expect("full page").task.id);
     }

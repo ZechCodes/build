@@ -1,3 +1,4 @@
+use crate::app::tracker::StoredAnswer;
 use crate::app::AppState;
 use crate::store::task_custody::{CustodyFacts, CustodyReceipt, CustodyTask};
 use crate::tracker::Assignee;
@@ -12,6 +13,12 @@ pub(super) struct Watch<'a> {
     pub since: i64,
     pub assignee: String,
     pub reason: &'static str,
+    pub action: &'static str,
+    /// The named assignee's latest comment on the work: why it stopped.
+    /// Read only once a notice is due.
+    pub note: Option<String>,
+    /// The agent whose comment becomes `note`.
+    holder: Option<String>,
     episode: String,
 }
 
@@ -19,6 +26,17 @@ impl Watch<'_> {
     pub(super) fn addressed_to(mut self, agent: &str) -> Self {
         self.episode = json!([self.episode, agent]).to_string();
         self
+    }
+
+    /// Quotes the holder's latest comment, read once the notice is due.
+    pub(super) fn quote_holder(mut self, app: &AppState) -> Result<Self, String> {
+        if let Some(agent) = self.holder.as_deref() {
+            self.note = app
+                .tracker_store()?
+                .custody_holder_note(&self.work.id, agent)
+                .stored()?;
+        }
+        Ok(self)
     }
 
     pub(super) fn next_receipt(
@@ -56,7 +74,13 @@ impl AppState {
         now: i64,
     ) -> Option<Watch<'a>> {
         let task = &facts.task;
-        if !matches!(task.status.as_str(), "in_progress" | "in_review") || user_held(task) {
+        if user_held(task) {
+            return None;
+        }
+        if matches!(task.status.as_str(), "backlog" | "ready") {
+            return parked_prerequisite_watch(task);
+        }
+        if !matches!(task.status.as_str(), "in_progress" | "in_review") {
             return None;
         }
         if let Some(review) = &task.review {
@@ -85,6 +109,9 @@ impl AppState {
                 .custody_assignee(project, work)
                 .map_or_else(|| "unassigned".into(), |id| format!("@agent:{id}")),
             reason: "approved, yours to merge",
+            action: "Check the current review and move the merge forward.",
+            note: None,
+            holder: None,
             episode: json!([
                 "merge",
                 snapshot,
@@ -132,6 +159,9 @@ impl AppState {
             merge: false,
             since,
             reason,
+            action: ARRANGE,
+            note: None,
+            holder: assignee.clone(),
             assignee: assignee.map_or_else(|| "unassigned".into(), |id| format!("@agent:{id}")),
             episode: json!([
                 task.status,
@@ -228,6 +258,42 @@ impl AppState {
         (workspace_allowed || self.is_project_snapshot_conversation_owner(&owner))
             .then(|| (owner, agent.into()))
     }
+}
+
+const ARRANGE: &str = "Check the task and arrange its next step.";
+
+/// A prerequisite outside the active columns that held work waits on, with
+/// nobody assigned or being assigned: the waiting task recorded its blocker,
+/// and only a project agent can move it (#1571).
+fn parked_prerequisite_watch(task: &CustodyTask) -> Option<Watch<'_>> {
+    let handed = matches!(
+        task.assignment_state.as_deref(),
+        Some("queued" | "provisioning")
+    );
+    if task.assignee.is_some() || task.pending_held || handed {
+        return None;
+    }
+    // Waiters joining or leaving do not change the episode. A sweep that
+    // finds no qualifying wait ends it (`end_parked_custody`), so the next
+    // wait gets its own first notice rather than the old backoff.
+    task.held_wait.as_ref()?;
+    Some(Watch {
+        work: task,
+        merge: false,
+        since: task.entered_ms,
+        assignee: "unassigned".into(),
+        reason: "a prerequisite nobody holds",
+        action: "Assign it, or remove the wait if the downstream work no longer needs it.",
+        episode: json!([
+            "parked",
+            task.status,
+            task.transition,
+            task.assignment_generation
+        ])
+        .to_string(),
+        note: None,
+        holder: None,
+    })
 }
 
 fn user_held(task: &CustodyTask) -> bool {

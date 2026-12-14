@@ -62,16 +62,18 @@ pub(super) fn body(facts: &CustodyFacts, watch: &Watch<'_>, now: i64) -> String 
             ("elapsed", &elapsed),
             ("reason", watch.reason),
             ("dependents", &downstream(facts)),
-            (
-                "action",
-                if watch.merge {
-                    "Check the current review and move the merge forward."
-                } else {
-                    "Check the task and arrange its next step."
-                },
-            ),
+            ("note", &holder_note(watch)),
+            ("action", watch.action),
         ],
     )
+}
+
+/// Only the named holder's own words: a merge or an unassigned task has no
+/// holder whose comment explains it.
+fn holder_note(watch: &Watch<'_>) -> String {
+    watch.note.as_deref().map_or_else(String::new, |note| {
+        format!("Assignee's latest comment on the task: {}\n\n", note.trim())
+    })
 }
 
 fn downstream(facts: &CustodyFacts) -> String {

@@ -128,6 +128,10 @@ pub(crate) const MESSAGE_NEW_THREAD_MESSAGES: &str = template!("messages/new_thr
 pub(crate) const MESSAGE_TASK_RELEASED_TO_COORDINATOR: &str =
     template!("messages/task_released_to_coordinator.md");
 
+/// The holder that stopped on its waits, told to resume: its one wake-up.
+pub(crate) const MESSAGE_TASK_RELEASED_TO_HOLDER: &str =
+    template!("messages/task_released_to_holder.md");
+
 /// A task's prerequisites resolved, said as information.
 pub(crate) const MESSAGE_TASK_UNBLOCKED: &str = template!("messages/task_unblocked.md");
 
@@ -401,15 +405,25 @@ const WORKSPACE_NOTE: &str = template!("notes/workspace.md");
 /// when it needed to reach two.
 const TASK_TOOLS_NOTE: &str = template!("notes/task_tools.md");
 
+/// Where each kind of blocker is recorded before an agent stops (#1571). A
+/// reason left only in a thread is one custody cannot see: other work becomes
+/// a `waiting_on` link, the user's decision an ask on the task, and a problem
+/// only the coordinator can fix a task comment before `Blocked`.
+pub(crate) const BLOCKER_NOTE: &str = template!("notes/blockers.md");
+
 /// Shared by the task-capable role templates, cold workspace deliveries and MCP.
 pub(crate) const USER_ASK_NOTE: &str = template!("notes/user_ask.md");
 
-/// Drop the cold protocol's copy when the other prompt already carries it.
-pub(crate) fn without_trailing_user_ask_note(prompt: &str) -> &str {
-    prompt
+/// Drop the cold protocol's copy of the standing notes (the blocker note,
+/// then the ask note) when the other prompt already carries them.
+pub(crate) fn without_trailing_standing_notes(prompt: &str) -> &str {
+    let rest = prompt
         .strip_suffix(USER_ASK_NOTE)
         .map(str::trim_end)
-        .unwrap_or(prompt)
+        .unwrap_or(prompt);
+    rest.strip_suffix(BLOCKER_NOTE)
+        .map(str::trim_end)
+        .unwrap_or(rest)
 }
 
 /// The reference shapes an agent can write, so a link into Build costs a few
@@ -429,7 +443,7 @@ fn phase_template(base: &str) -> String {
 /// agents on its project, and it can cut a checkout of its own to put one of
 /// them on.
 fn coding_template(base: &str) -> String {
-    format!("{base}\n\n{MESSAGE_AGENT_NOTE}\n\n{WORKSPACE_NOTE}\n\n{TASK_TOOLS_NOTE}\n\n{USER_ASK_NOTE}\n\n{LINK_MARKUP_NOTE}")
+    format!("{base}\n\n{MESSAGE_AGENT_NOTE}\n\n{WORKSPACE_NOTE}\n\n{TASK_TOOLS_NOTE}\n\n{BLOCKER_NOTE}\n\n{USER_ASK_NOTE}\n\n{LINK_MARKUP_NOTE}")
 }
 
 /// A template whose phase ends in changed code, so its terminal message body is the
@@ -475,7 +489,7 @@ impl Default for Templates {
             // in its own words, and the tracker is the one thing it has that
             // that prompt predates.
             project_agent: format!(
-                "{PROJECT_AGENT}\n\n{TASK_TOOLS_NOTE}\n\n{USER_ASK_NOTE}\n\n{LINK_MARKUP_NOTE}"
+                "{PROJECT_AGENT}\n\n{TASK_TOOLS_NOTE}\n\n{BLOCKER_NOTE}\n\n{USER_ASK_NOTE}\n\n{LINK_MARKUP_NOTE}"
             ),
             project_worker: coding_template(PROJECT_WORKER),
         }
@@ -751,6 +765,36 @@ mod tests {
                 "{name} must scope blocked to environment/implementation problems: {template}"
             );
         }
+    }
+
+    #[test]
+    fn every_template_teaching_blocked_states_the_blocker_rule() {
+        // A blocker left only in a thread is invisible to custody (#1571):
+        // the rule says where each kind of blocker is recorded. The router
+        // holds no task, so its Blocked hands the capture back instead.
+        let t = Templates::default();
+        for (name, template) in [
+            ("plan", &t.plan),
+            ("build", &t.build),
+            ("build_stage", &t.build_stage),
+            ("message", &t.message),
+            ("project_agent", &t.project_agent),
+        ] {
+            let text = collapse_whitespace(template);
+            for step in [
+                "Blocked on other work",
+                "Move your own task to Ready with `move_task`, call `link_task` with `waiting_on`",
+                "read whether the task it returns is blocked. If it is, stop",
+                "If it is not, that work finished meanwhile: check with `get_task` how it ended, move your task back to In progress, and continue.",
+                "Blocked on the user's decision: ask on your task with `comment_task` and `mention_user: true`",
+                "Blocked on something only your coordinator can fix",
+                "say on your task with `comment_task` what is wrong",
+                "If you are the project's coordinator and cannot fix it yourself, ask the user on the task instead",
+            ] {
+                assert!(text.contains(step), "{name} lacks {step:?}: {template}");
+            }
+        }
+        assert!(!t.router.contains("Blocked on other work"));
     }
 
     #[test]

@@ -5,13 +5,9 @@ use crate::tracker::Task;
 
 impl AppState {
     /// Read retained edges directly so queued lifecycle reconciliation cannot
-    /// omit closures that predate the final release or the assignment.
-    pub(in crate::app) fn assignment_closure_context(&self, task: &Task) -> Result<String, String> {
-        self.assignment_closure(task).map(|(context, _)| context)
-    }
-
-    /// The receipt fence tracks assessment IDs for conditional waits. The
-    /// message keeps the existing brief for legacy Done waits.
+    /// omit closures that predate the final release or the assignment. The
+    /// receipt fence tracks assessment IDs for conditional waits. The message
+    /// keeps the existing brief for legacy Done waits.
     pub(super) fn assignment_closure(&self, task: &Task) -> Result<(String, Vec<String>), String> {
         let summary = self
             .tracker_store()?

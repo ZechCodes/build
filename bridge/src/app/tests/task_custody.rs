@@ -209,7 +209,10 @@ fn unassigned_custody_still_nudges_while_an_assigned_holder_can_wait() {
             )
             .unwrap();
     }
+    // Somebody holds the reopened prerequisite, so the assigned task's wait
+    // is a recorded wait (#1571 covers the prerequisite nobody holds).
     prerequisite.status = "backlog".into();
+    prerequisite.assignee = Some(Assignee::User);
     store
         .save_tracker_task_activity(&prerequisite, &[], &[])
         .unwrap();
@@ -656,4 +659,964 @@ async fn custody_waits_for_saved_restart_admission() {
     let messages = notices(&app, &owner, &coordinator);
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(!messages[0].contains("Interrupted work"), "{messages:?}");
+}
+
+fn comment(
+    task_id: &str,
+    author: Actor,
+    body: &str,
+    created_at: &str,
+) -> crate::tracker::TaskComment {
+    crate::tracker::TaskComment {
+        review_notice: None,
+        id: crate::tracker::new_comment_id(),
+        task_id: task_id.into(),
+        author,
+        body: body.into(),
+        anchor: None,
+        reply_to: None,
+        opinion: None,
+        mentions_user: false,
+        ask_pending: false,
+        notifies_user: false,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        created_at: created_at.into(),
+        author_context: None,
+    }
+}
+
+/// #1571: a store refuses a new wait on In-progress work, so a blocked
+/// holder moves its task to Ready and records the prerequisite there, out
+/// of custody's active columns. A prerequisite in Later with nobody on it
+/// would then park both tasks silently; instead the prerequisite carries
+/// the notice to a project agent until somebody holds it.
+#[test]
+fn a_prerequisite_nobody_holds_nudges_a_project_agent_while_held_work_waits() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let mut prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    assert_eq!(prerequisite.status, "backlog");
+    let mut draft = Task::drafted(&key, "Blocked work", Actor::User, AT);
+    draft.status = "ready".into();
+    let mut blocked = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    // Nobody holds the downstream task either: nothing is waiting yet.
+    app.scan_task_custody_at(now);
+    assert!(notices(&app, &owner, &coordinator).is_empty());
+
+    blocked.assignee = Some(Assignee::Agent {
+        agent_id: "builder-test-agent".into(),
+    });
+    store
+        .save_tracker_task_activity(&blocked, &[], &[])
+        .unwrap();
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    for text in [
+        "#1 Parked prerequisite (Backlog) — a prerequisite nobody holds.",
+        "Assignee: unassigned.",
+        "Downstream tasks waiting: #2 Blocked work.",
+        "Assign it, or remove the wait",
+    ] {
+        assert!(messages[0].contains(text), "{text}: {messages:?}");
+    }
+    app.scan_task_custody_at(now + 14 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    app.scan_task_custody_at(now + 15 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 2);
+
+    prerequisite.assignee = Some(Assignee::User);
+    store
+        .save_tracker_task_activity(&prerequisite, &[], &[])
+        .unwrap();
+    app.scan_task_custody_at(now + 120 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 2);
+}
+
+/// #1571: the idle notice carries the holder's own account of the task, so
+/// whoever receives it does not have to open the task to learn the blocker.
+#[test]
+fn the_idle_notice_quotes_the_holders_latest_comment() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let mut work = task(&app, &project, "Needs access");
+    work.assignee = Some(Assignee::Agent {
+        agent_id: coordinator.clone(),
+    });
+    let holder = Actor::Agent {
+        agent_id: coordinator.clone(),
+    };
+    let comments = [
+        comment(
+            &work.id,
+            holder.clone(),
+            "Started on it.",
+            "2026-12-13T13:58:00Z",
+        ),
+        comment(
+            &work.id,
+            holder,
+            "Blocked: the dev relay refuses this workspace's token.",
+            "2026-12-13T13:59:00Z",
+        ),
+        comment(&work.id, Actor::User, "Any news?", "2026-12-13T13:59:30Z"),
+    ];
+    store
+        .save_tracker_task_activity(&work, &comments, &[])
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    app.scan_task_custody_at(now + 6 * MINUTE);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains(
+            "Assignee's latest comment on the task: Blocked: the dev relay refuses this workspace's token."
+        ),
+        "{messages:?}"
+    );
+    assert!(!messages[0].contains("Started on it."), "{messages:?}");
+    assert!(!messages[0].contains("Any news?"), "{messages:?}");
+}
+
+#[test]
+fn an_unassigned_notice_quotes_no_comment() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let work = task(&app, &project, "Nobody yet");
+    let note = comment(
+        &work.id,
+        Actor::Agent {
+            agent_id: coordinator.clone(),
+        },
+        "Filed for later.",
+        AT,
+    );
+    app.store
+        .as_ref()
+        .unwrap()
+        .save_tracker_task_activity(&work, &[note], &[])
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(!messages[0].contains("latest comment"), "{messages:?}");
+}
+
+#[test]
+fn review1573_project_agent_comment() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let mut work = task(&app, &project, "Needs access");
+    work.assignee = Some(Assignee::ProjectAgent);
+    let holder = Actor::Agent {
+        agent_id: coordinator.clone(),
+    };
+    let comments = [
+        comment(
+            &work.id,
+            holder.clone(),
+            "Started on it.",
+            "2026-12-13T13:58:00Z",
+        ),
+        comment(
+            &work.id,
+            holder,
+            "Blocked: the dev relay refuses this workspace's token.",
+            "2026-12-13T13:59:00Z",
+        ),
+        comment(&work.id, Actor::User, "Any news?", "2026-12-13T13:59:30Z"),
+    ];
+    store
+        .save_tracker_task_activity(&work, &comments, &[])
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    app.scan_task_custody_at(now + 6 * MINUTE);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains(
+            "Assignee's latest comment on the task: Blocked: the dev relay refuses this workspace's token."
+        ),
+        "{messages:?}"
+    );
+    assert!(!messages[0].contains("Started on it."), "{messages:?}");
+    assert!(!messages[0].contains("Any news?"), "{messages:?}");
+}
+
+#[test]
+fn review1573_approved_linked_child() {
+    use super::project_workers::WorkerProject;
+    use crate::mcp::BridgeAction;
+    use crate::tracker::Assignee;
+    use serde_json::json;
+
+    let mut fixture = WorkerProject::new();
+    let (_, lead_owner, lead) = fixture.workspace_agent("Workspace lead");
+    let (workspace_id, author_owner, author) = fixture.workspace_agent("Author");
+    let reviewer = fixture.worker("Reviewer");
+    let app = &mut fixture.state;
+    let work = task(app, &fixture.project_id, "Underlying work");
+    let assignment = app
+        .agent_action(
+            &lead_owner,
+            &lead,
+            BridgeAction::TrackerAssignTask {
+                task_id: work.id.clone(),
+                assignee: json!({"kind":"agent","agent_id":author}),
+                note: None,
+                track: None,
+                notify_user: None,
+            },
+        )
+        .unwrap();
+    assert!(assignment["error"].is_null(), "{assignment}");
+
+    let review = app.agent_action(&author_owner, &author, BridgeAction::TrackerOpenReview {
+        params: serde_json::from_value(json!({
+            "workspace_id":workspace_id, "request_id":"custody-test", "title":"Ready review",
+            "description":"Review", "for_task_id":work.id,
+            "reviewer":{"kind":"agent","agent_id":reviewer}
+        })).unwrap(),
+    }).unwrap();
+    let id = review["task"]["id"].as_str().unwrap();
+    let store = app.store.clone().unwrap();
+    let card = store.load_tracker_task(id).unwrap().unwrap();
+    assert_eq!(
+        card.assignee,
+        Some(Assignee::Agent {
+            agent_id: reviewer.clone()
+        })
+    );
+    let mut parent = store.load_tracker_task(&work.id).unwrap().unwrap();
+    parent.status = "ready".into();
+    parent.assignee = None;
+    store.save_tracker_task_activity(&parent, &[], &[]).unwrap();
+    let created = app.handle(super::req(
+        "tasks.create",
+        json!({
+            "project_id":fixture.project_id,"title":"Depends on approval","status":"ready",
+            "waiting_on":[{"task_id":parent.id, "condition":"review_approved"}]
+        }),
+    ));
+    assert_eq!(created["ok"], true, "{created:?}");
+    assert_eq!(
+        created["result"]["task"]["dependencies"]["blocked"], true,
+        "{created:?}"
+    );
+    let dep_id = created["result"]["task"]["id"].as_str().unwrap();
+    let mut dep = store.load_tracker_task(dep_id).unwrap().unwrap();
+    dep.assignee = Some(Assignee::Agent {
+        agent_id: author.clone(),
+    });
+    store.save_tracker_task_activity(&dep, &[], &[]).unwrap();
+    decide_custody_review(
+        app,
+        &fixture.owner,
+        &reviewer,
+        &review,
+        crate::tracker::ReviewVerdict::Approve,
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    let read = app.handle(super::req("tasks.get", json!({"task_id":dep_id})));
+    let deps = &read["result"]["task"]["dependencies"];
+    assert_eq!(deps["blocked"], false, "{read:?}");
+    assert_eq!(
+        deps["waiting_on"][0]["approval_state"], "approved",
+        "{read:?}"
+    );
+    let parent = store.load_tracker_task(&parent.id).unwrap().unwrap();
+    assert_eq!(parent.status, "ready");
+    assert_eq!(parent.assignee, None);
+    app.scan_task_custody_at(crate::agent::now_ms() as i64);
+    let messages = notices(app, &fixture.owner, &fixture.pin);
+    assert!(
+        !messages
+            .iter()
+            .any(|m| m.contains("a prerequisite nobody holds")),
+        "{deps:?} {messages:?}"
+    );
+}
+
+#[test]
+fn review1573_direct_cold_delivery() {
+    assert!(
+        crate::orchestrator::conversation_prompt("do the work").contains("Blocked on other work")
+    );
+}
+
+#[test]
+fn review1573_rearm_for_new_wait() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    assert_eq!(prerequisite.status, "backlog");
+    let mut draft = Task::drafted(&key, "Blocked work", Actor::User, AT);
+    draft.status = "ready".into();
+    let mut blocked = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    // Nobody holds the downstream task either: nothing is waiting yet.
+    app.scan_task_custody_at(now);
+    assert!(notices(&app, &owner, &coordinator).is_empty());
+
+    blocked.assignee = Some(Assignee::Agent {
+        agent_id: "builder-test-agent".into(),
+    });
+    store
+        .save_tracker_task_activity(&blocked, &[], &[])
+        .unwrap();
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    for text in [
+        "#1 Parked prerequisite (Backlog) — a prerequisite nobody holds.",
+        "Assignee: unassigned.",
+        "Downstream tasks waiting: #2 Blocked work.",
+        "Assign it, or remove the wait",
+    ] {
+        assert!(messages[0].contains(text), "{text}: {messages:?}");
+    }
+
+    store
+        .edit_waiting_on(
+            &key,
+            &blocked.id,
+            &[],
+            std::slice::from_ref(&prerequisite.id),
+            &Actor::User,
+            "2026-12-13T14:01:00Z",
+        )
+        .unwrap();
+    assert!(store.custody_page(&key, "").unwrap().is_empty());
+    app.scan_task_custody_at(now + MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    let mut draft = Task::drafted(&key, "New downstream", Actor::User, "2026-12-13T14:02:00Z");
+    draft.status = "ready".into();
+    let mut new = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    new.assignee = Some(Assignee::Agent {
+        agent_id: "builder-test-agent".into(),
+    });
+    store.save_tracker_task_activity(&new, &[], &[]).unwrap();
+    let facts = store.custody_page(&key, "").unwrap();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].dependents, vec![(3, "New downstream".into())]);
+    app.scan_task_custody_at(now + 2 * MINUTE);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages[1].contains("New downstream"), "{messages:?}");
+}
+
+fn deferred_new_workspace(app: &AppState, task: &Task) {
+    app.store
+        .as_ref()
+        .unwrap()
+        .accept_delivery_intent(
+            task,
+            &[],
+            crate::store::DeliveryIntent {
+                id: String::new(),
+                task_id: task.id.clone(),
+                project_path: task.project_path.clone(),
+                generation: 0,
+                actor: Actor::User,
+                sender: None,
+                note: None,
+                target: serde_json::json!({"kind":"new_workspace"}),
+                operation_id: String::new(),
+                state: String::new(),
+                reservation: serde_json::Value::Null,
+                admitted: None,
+                error: None,
+            },
+        )
+        .unwrap();
+}
+
+/// #1571: a deferred `new_workspace` assignment has no assignee until it is
+/// dispatched. A waiter with one is held; a prerequisite with one is taken.
+#[test]
+fn a_pending_held_assignment_counts_as_held_on_both_sides_of_a_wait() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    let mut draft = Task::drafted(&key, "Blocked work", Actor::User, AT);
+    draft.status = "ready".into();
+    let blocked = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    deferred_new_workspace(&app, &blocked);
+    let blocked = store.load_tracker_task(&blocked.id).unwrap().unwrap();
+    assert_eq!(blocked.assignee, None, "deferred until dispatch");
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(
+        messages.len(),
+        1,
+        "a pending held waiter is held: {messages:?}"
+    );
+    assert!(
+        messages[0].contains("#1 Parked prerequisite"),
+        "{messages:?}"
+    );
+
+    let prerequisite = store.load_tracker_task(&prerequisite.id).unwrap().unwrap();
+    deferred_new_workspace(&app, &prerequisite);
+    assert!(store
+        .custody_page(&key, "")
+        .unwrap()
+        .iter()
+        .all(|f| f.task.id != prerequisite.id));
+    app.scan_task_custody_at(now + 120 * MINUTE);
+    assert_eq!(
+        notices(&app, &owner, &coordinator).len(),
+        1,
+        "a prerequisite being assigned is not parked"
+    );
+}
+
+#[test]
+fn review1573_rearm_for_same_wait() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    assert_eq!(prerequisite.status, "backlog");
+    let mut draft = Task::drafted(&key, "Blocked work", Actor::User, AT);
+    draft.status = "ready".into();
+    let mut blocked = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    // Nobody holds the downstream task either: nothing is waiting yet.
+    app.scan_task_custody_at(now);
+    assert!(notices(&app, &owner, &coordinator).is_empty());
+
+    blocked.assignee = Some(Assignee::Agent {
+        agent_id: "builder-test-agent".into(),
+    });
+    store
+        .save_tracker_task_activity(&blocked, &[], &[])
+        .unwrap();
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    for text in [
+        "#1 Parked prerequisite (Backlog) — a prerequisite nobody holds.",
+        "Assignee: unassigned.",
+        "Downstream tasks waiting: #2 Blocked work.",
+        "Assign it, or remove the wait",
+    ] {
+        assert!(messages[0].contains(text), "{text}: {messages:?}");
+    }
+
+    store
+        .edit_waiting_on(
+            &key,
+            &blocked.id,
+            &[],
+            std::slice::from_ref(&prerequisite.id),
+            &Actor::User,
+            "2026-12-13T14:01:00Z",
+        )
+        .unwrap();
+    assert!(store.custody_page(&key, "").unwrap().is_empty());
+    app.scan_task_custody_at(now + MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+
+    store
+        .edit_waiting_on(
+            &key,
+            &blocked.id,
+            std::slice::from_ref(&prerequisite.id),
+            &[],
+            &Actor::User,
+            "2026-12-13T14:02:00Z",
+        )
+        .unwrap();
+    let facts = store.custody_page(&key, "").unwrap();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].dependents, vec![(2, "Blocked work".into())]);
+    app.scan_task_custody_at(now + 2 * MINUTE);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages[1].contains("Blocked work"), "{messages:?}");
+}
+
+/// #1571: a waiter joining and leaving while another waits continuously is
+/// the same episode; its backoff holds.
+#[test]
+fn parked_backoff_holds_while_another_waiter_stays() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    let held = |title: &str| {
+        let mut draft = Task::drafted(&key, title, Actor::User, AT);
+        draft.status = "ready".into();
+        let mut task = store
+            .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+            .unwrap();
+        task.assignee = Some(Assignee::Agent {
+            agent_id: "builder-test-agent".into(),
+        });
+        store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+        task
+    };
+    held("Staying");
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    app.scan_task_custody_at(now);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+
+    let passing = held("Passing");
+    app.scan_task_custody_at(now + MINUTE);
+    store
+        .edit_waiting_on(
+            &key,
+            &passing.id,
+            &[],
+            std::slice::from_ref(&prerequisite.id),
+            &Actor::User,
+            "2026-12-13T14:02:00Z",
+        )
+        .unwrap();
+    app.scan_task_custody_at(now + 2 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    app.scan_task_custody_at(now + 15 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 2);
+}
+
+#[test]
+fn round3_gap_same() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    assert_eq!(prerequisite.status, "backlog");
+    let mut draft = Task::drafted(&key, "Blocked work", Actor::User, AT);
+    draft.status = "ready".into();
+    let mut blocked = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    // Nobody holds the downstream task either: nothing is waiting yet.
+    app.scan_task_custody_at(now);
+    assert!(notices(&app, &owner, &coordinator).is_empty());
+
+    blocked.assignee = Some(Assignee::Agent {
+        agent_id: "builder-test-agent".into(),
+    });
+    store
+        .save_tracker_task_activity(&blocked, &[], &[])
+        .unwrap();
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    for text in [
+        "#1 Parked prerequisite (Backlog) — a prerequisite nobody holds.",
+        "Assignee: unassigned.",
+        "Downstream tasks waiting: #2 Blocked work.",
+        "Assign it, or remove the wait",
+    ] {
+        assert!(messages[0].contains(text), "{text}: {messages:?}");
+    }
+
+    store
+        .edit_waiting_on(
+            &key,
+            &blocked.id,
+            &[],
+            std::slice::from_ref(&prerequisite.id),
+            &Actor::User,
+            "2026-12-13T14:01:00Z",
+        )
+        .unwrap();
+    assert!(store.custody_page(&key, "").unwrap().is_empty());
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+
+    store
+        .edit_waiting_on(
+            &key,
+            &blocked.id,
+            std::slice::from_ref(&prerequisite.id),
+            &[],
+            &Actor::User,
+            "2026-12-13T14:02:00Z",
+        )
+        .unwrap();
+    let facts = store.custody_page(&key, "").unwrap();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].dependents, vec![(2, "Blocked work".into())]);
+    app.scan_task_custody_at(now + 2 * MINUTE);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages[1].contains("Blocked work"), "{messages:?}");
+}
+
+#[test]
+fn round3_gap_new() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    assert_eq!(prerequisite.status, "backlog");
+    let mut draft = Task::drafted(&key, "Blocked work", Actor::User, AT);
+    draft.status = "ready".into();
+    let mut blocked = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    // Nobody holds the downstream task either: nothing is waiting yet.
+    app.scan_task_custody_at(now);
+    assert!(notices(&app, &owner, &coordinator).is_empty());
+
+    blocked.assignee = Some(Assignee::Agent {
+        agent_id: "builder-test-agent".into(),
+    });
+    store
+        .save_tracker_task_activity(&blocked, &[], &[])
+        .unwrap();
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    for text in [
+        "#1 Parked prerequisite (Backlog) — a prerequisite nobody holds.",
+        "Assignee: unassigned.",
+        "Downstream tasks waiting: #2 Blocked work.",
+        "Assign it, or remove the wait",
+    ] {
+        assert!(messages[0].contains(text), "{text}: {messages:?}");
+    }
+
+    store
+        .edit_waiting_on(
+            &key,
+            &blocked.id,
+            &[],
+            std::slice::from_ref(&prerequisite.id),
+            &Actor::User,
+            "2026-12-13T14:01:00Z",
+        )
+        .unwrap();
+    assert!(store.custody_page(&key, "").unwrap().is_empty());
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    let mut draft = Task::drafted(&key, "New downstream", Actor::User, "2026-12-13T14:02:00Z");
+    draft.status = "ready".into();
+    let mut new = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    new.assignee = Some(Assignee::Agent {
+        agent_id: "builder-test-agent".into(),
+    });
+    store.save_tracker_task_activity(&new, &[], &[]).unwrap();
+    let facts = store.custody_page(&key, "").unwrap();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].dependents, vec![(3, "New downstream".into())]);
+    app.scan_task_custody_at(now + 2 * MINUTE);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages[1].contains("New downstream"), "{messages:?}");
+}
+
+#[test]
+fn round3_lower_number_joins() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    let held = |title: &str| {
+        let mut draft = Task::drafted(&key, title, Actor::User, AT);
+        draft.status = "ready".into();
+        let mut task = store
+            .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+            .unwrap();
+        task.assignee = Some(Assignee::Agent {
+            agent_id: "builder-test-agent".into(),
+        });
+        store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+        task
+    };
+    let mut passing = held("Passing");
+    let who = passing.assignee.take();
+    store
+        .save_tracker_task_activity(&passing, &[], &[])
+        .unwrap();
+    held("Staying");
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    app.scan_task_custody_at(now);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+
+    passing.assignee = who;
+    store
+        .save_tracker_task_activity(&passing, &[], &[])
+        .unwrap();
+    app.scan_task_custody_at(now + MINUTE);
+    store
+        .edit_waiting_on(
+            &key,
+            &passing.id,
+            &[],
+            std::slice::from_ref(&prerequisite.id),
+            &Actor::User,
+            "2026-12-13T14:02:00Z",
+        )
+        .unwrap();
+    app.scan_task_custody_at(now + 2 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    app.scan_task_custody_at(now + 15 * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 2);
+}
+
+#[test]
+fn review4_pending_replacement_keeps_backoff() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let store = app.store.clone().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Parked prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = store
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    let mut draft = Task::drafted(&key, "Blocked work", Actor::User, AT);
+    draft.status = "ready".into();
+    let blocked = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    deferred_new_workspace(&app, &blocked);
+    let blocked = store.load_tracker_task(&blocked.id).unwrap().unwrap();
+    assert_eq!(blocked.assignee, None, "deferred until dispatch");
+    app.scan_task_custody_at(now);
+    let messages = notices(&app, &owner, &coordinator);
+    assert_eq!(
+        messages.len(),
+        1,
+        "a pending held waiter is held: {messages:?}"
+    );
+    assert!(
+        messages[0].contains("#1 Parked prerequisite"),
+        "{messages:?}"
+    );
+
+    // Replacing a held intent is one transaction. No committed gap in the wait.
+    deferred_new_workspace(&app, &blocked);
+    app.scan_task_custody_at(now + MINUTE);
+    let after = notices(&app, &owner, &coordinator);
+    assert_eq!(after.len(), 1, "{after:?}");
+}
+
+fn reconcile_all(store: &crate::store::Store) {
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+}
+
+#[test]
+fn review4_review_approval_gap() {
+    use super::project_workers::WorkerProject;
+    use crate::mcp::BridgeAction;
+    use crate::tracker::Assignee;
+    use serde_json::json;
+
+    let mut fixture = WorkerProject::new();
+    let (_, lead_owner, lead) = fixture.workspace_agent("Workspace lead");
+    let (workspace_id, author_owner, author) = fixture.workspace_agent("Author");
+    let reviewer = fixture.worker("Reviewer");
+    let app = &mut fixture.state;
+    let work = task(app, &fixture.project_id, "Underlying work");
+    let assignment = app
+        .agent_action(
+            &lead_owner,
+            &lead,
+            BridgeAction::TrackerAssignTask {
+                task_id: work.id.clone(),
+                assignee: json!({"kind":"agent","agent_id":author}),
+                note: None,
+                track: None,
+                notify_user: None,
+            },
+        )
+        .unwrap();
+    assert!(assignment["error"].is_null(), "{assignment}");
+
+    let review = app.agent_action(&author_owner, &author, BridgeAction::TrackerOpenReview {
+        params: serde_json::from_value(json!({
+            "workspace_id":workspace_id, "request_id":"custody-test", "title":"Ready review",
+            "description":"Review", "for_task_id":work.id,
+            "reviewer":{"kind":"agent","agent_id":reviewer}
+        })).unwrap(),
+    }).unwrap();
+    let id = review["task"]["id"].as_str().unwrap();
+    let store = app.store.clone().unwrap();
+    let card = store.load_tracker_task(id).unwrap().unwrap();
+    assert_eq!(
+        card.assignee,
+        Some(Assignee::Agent {
+            agent_id: reviewer.clone()
+        })
+    );
+    let mut parent = store.load_tracker_task(&work.id).unwrap().unwrap();
+    parent.status = "ready".into();
+    parent.assignee = None;
+    store.save_tracker_task_activity(&parent, &[], &[]).unwrap();
+    let created = app.handle(super::req(
+        "tasks.create",
+        json!({
+            "project_id":fixture.project_id,"title":"Depends on approval","status":"ready",
+            "waiting_on":[{"task_id":parent.id, "condition":"review_approved"}]
+        }),
+    ));
+    assert_eq!(created["ok"], true, "{created:?}");
+    assert_eq!(
+        created["result"]["task"]["dependencies"]["blocked"], true,
+        "{created:?}"
+    );
+    let dep_id = created["result"]["task"]["id"].as_str().unwrap();
+    let mut dep = store.load_tracker_task(dep_id).unwrap().unwrap();
+    dep.assignee = Some(Assignee::Agent {
+        agent_id: author.clone(),
+    });
+    store.save_tracker_task_activity(&dep, &[], &[]).unwrap();
+    let now = crate::agent::now_ms() as i64;
+    let count = |app: &AppState| {
+        notices(app, &fixture.owner, &fixture.pin)
+            .iter()
+            .filter(|m| m.contains("a prerequisite nobody holds"))
+            .count()
+    };
+    app.scan_task_custody_at(now);
+    assert_eq!(count(app), 1);
+    decide_custody_review(
+        app,
+        &fixture.owner,
+        &reviewer,
+        &review,
+        crate::tracker::ReviewVerdict::Approve,
+    );
+    reconcile_all(&store);
+    let read = app.handle(super::req("tasks.get", json!({"task_id":dep_id})));
+    let deps = &read["result"]["task"]["dependencies"];
+    assert_eq!(deps["blocked"], false, "{read:?}");
+    assert_eq!(
+        deps["waiting_on"][0]["approval_state"], "approved",
+        "{read:?}"
+    );
+    let parent = store.load_tracker_task(&parent.id).unwrap().unwrap();
+    assert_eq!(parent.status, "ready");
+    assert_eq!(parent.assignee, None);
+    // No sweep while approved. Changing the verdict starts a new wait.
+    decide_custody_review(
+        app,
+        &fixture.owner,
+        &reviewer,
+        &review,
+        crate::tracker::ReviewVerdict::RequestChanges,
+    );
+    reconcile_all(&store);
+    let read = app.handle(super::req("tasks.get", json!({"task_id":dep_id})));
+    assert_eq!(read["result"]["task"]["dependencies"]["blocked"], true);
+    assert!(store
+        .custody_page(&parent.project_path, "")
+        .unwrap()
+        .iter()
+        .any(|f| f.task.id == parent.id));
+    app.scan_task_custody_at(now + MINUTE);
+    assert_eq!(
+        count(app),
+        2,
+        "a new approval wait should notify immediately"
+    );
+    app.scan_task_custody_at(now + 15 * MINUTE);
+    assert_eq!(count(app), 2);
 }

@@ -62,7 +62,7 @@ impl AppState {
             .tracker_store()?
             .reconcile_waiting_on_excluding_projects(100, &self.archived_project_keys())
             .stored()?;
-        let noticed = self.pump_task_delivery_notices()?;
+        let noticed = self.round3_pump_one_notice()?;
         let Some(work) = self.prepare_task_delivery()? else {
             return Ok(page.pending || noticed);
         };

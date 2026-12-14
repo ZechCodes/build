@@ -140,7 +140,11 @@ fn validate_new_resolution(tx: &Transaction, task: &Task, id: &str) -> Result<()
     if (task.is_finished() || matches!(task.status.as_str(), "in_progress" | "in_review"))
         && reads::is_blocked_on(tx, &task.id, &task.project_path, Some(id))?
     {
-        return Err(StoreError::WaitingOnConflict);
+        return Err(if task.is_finished() {
+            StoreError::WaitingOnConflict
+        } else {
+            StoreError::WaitingOnActiveTask
+        });
     }
     Ok(())
 }

@@ -1673,7 +1673,7 @@ The daemon starts the custody service alongside its other background services.
 A saved restart roster holds custody until the resume path has admitted its turns.
 A committed task publication wakes the service. A periodic pass also observes agent
 lifecycle changes and retries after a restart. The service reads indexed
-pages of active task facts on a read-only connection, checks the current
+pages of active task facts, plus parked prerequisites, on a read-only connection, checks the current
 project roster and runtime, and revalidates the facts in the transaction
 that saves each conversation notice and its private receipt. The receipt
 check reads the maintained required-child counts and seeks eligible linked
@@ -1691,6 +1691,54 @@ agent. The filing project agent and pinned coordinator are fallbacks. User-held
 work is exempt. Receipts persist the current assignment or approval and repeat
 after 15, 30 and then 60 minutes while the same situation continues. Notices
 carry Build authorship and live in the recipient's conversation.
+
+A prerequisite parked in Backlog (Later included) or Ready with no assignee
+gets the same notice as soon as held work (assigned, In progress or In review,
+or with a deferred held assignment such as `new_workspace` still pending)
+waits on it through an unresolved edge, so a filed blocker cannot park
+silently; the action asks for an assignee or for the wait to be removed. A
+pending held assignment on the prerequisite counts as assigned. The edge test
+is the same unresolved predicate dependency reads use, so a `review_approved`
+wait stops counting once its review is approved. Parked candidates are paged
+on their own cursor, after the active pass, from a partial index on the
+project's task summaries (open Backlog or Ready with a nonzero
+`blocks_count`), so Backlog tasks nothing waits on and other projects' edges
+cost nothing. The card records the first qualifying wait (dependent and edge
+row) only so the locked recheck can read that one edge by key; a review's
+parent card reads no waits at all. The episode is the run of qualifying waits:
+waiters joining or leaving while others wait keep its backoff. The run ends
+the moment it empties, between sweeps too. Store triggers mark the
+prerequisites a write may have released: an unlinked edge, a held waiter that
+stopped qualifying (closed, Done, moved back, unassigned, or a lapsed held
+handoff; a write to a waiter that still qualifies, or never did, marks
+nothing), and a recorded change to the prerequisite that can move its
+resolution (a `tracker_dependency_reconcile` row for Done or closed changing,
+or for a review or assignment change that can resolve or re-open an approval
+wait; a rename or other edit marks nothing). Only prerequisites with a parked receipt are marked, and a waiter's
+mark names that waiter. Just before every writer transaction commits, the
+writer settles each mark from the final state: a mark whose waiter still
+qualifies is settled by that one edge, read by key, without reading the
+prerequisite's other dependents; otherwise the receipt is deleted if the task
+has no qualifying wait. So a value that drops and returns inside one
+transaction (a replaced handoff) keeps the backoff, while an approval that clears the wait
+ends the episode even if changes are requested before the next sweep. A wait
+that starts afterwards gets a fresh first notice even if SQLite reuses the
+edge's row id. Each sweep also first
+deletes (`end_parked_custody`) any parked receipt left with no qualifying
+wait: found on a reader, and the writer rechecks only those tasks' own edges. The idle notice quotes the
+latest comment on the task by the assignee it names (the pinned coordinator
+for a project-agent assignee), capped at 600 characters, read on a reader
+through an author-keyed comment index only once backoff makes a notice due, as
+its stated reason: the task is where the blocker rule puts that reason, and a
+`Blocked` thread report is private to the holder's conversation and need not
+be its last word on the task. Agent templates, and the cold prompt of a direct delivery
+such as a task assignment, tell an agent to record each blocker on its
+task first: a `waiting_on` link for other work (after moving its own task to
+Ready; the store refuses the link on an active task and its refusal names that
+move, and creating an active task with an unfinished wait is refused with a
+retry as Ready; both keep the `conflict:` prefix), a `mention_user` ask for the user's decision, or a comment before
+`Blocked` for a problem only the coordinator can fix (a coordinator that
+cannot fix it asks the user on the task).
 
 ### Stores and persistence
 
@@ -4745,6 +4793,51 @@ waking its holder. Comments still arrive; Complete reminders and automatic
 moves exclude blocked or undelivered assignments. A blocked user assignment
 is not an assignment-only ask; explicit questions and existing watch/read/
 dismissal marks remain effective, and unblock makes the assignment actionable.
+An agent holder that records a blocker moves its task back to Ready, which
+cancels its delivered assignment, and calls `link_task`. If the task it
+returns is blocked, it stops; if not, the prerequisite finished meanwhile, so
+it checks how with `get_task`, moves its task back to In progress and
+continues. When the task's last
+unresolved prerequisite becomes Done or closed, the `unblocked` release
+(`bridge/src/app/tracker/delivery_notices.rs`) is its one wake-up: an agent
+assignee, or the pinned coordinator for a project-agent assignee, of a Ready
+task with no live assignment gets a notice telling it to move the task back
+to In progress and continue. A prerequisite closed without Done is named in
+it, as in an assignment brief. Releases are per blocked-to-unblocked
+transition, so prerequisites clearing in turn wake it once, on the last.
+Before delivery takes the app lock, the service screens the next ready
+release on a reader (#681): where it stands decides what delivery does with
+it. A release on a closed or Done task, or one overtaken by a later recorded
+`blocked` or `unblocked` event, is dropped for every audience, even when that
+later wait resolves before its own release is reconciled; the release that
+ends the later wait wakes the holder once. A screen notes the store's task
+write generation (a counter bumped after every commit that touched a task)
+before it reads, and the locked step acts on a screened release only if the
+counter has not moved; otherwise it leaves the notice and the next step
+screens it again off the lock, so a prerequisite reopened after a release was
+screened current never lets it through. A release that is still the latest event
+while a wait is unresolved again (a prerequisite moved back before
+reconciliation) is neither posted nor dropped: the writer holds the notice
+(state `waiting`, indexed by task) only after rechecking that standing in its
+own transaction, so the hold never races reconciliation. The task's next
+reconciliation requeues it. Closing the task or marking it Done reconciles it
+too, since it has waits, so its held notices are requeued and delivery then
+drops them. If reconciliation records the wait, the release is superseded. If
+the wait has already resolved again, no new release is recorded and the held
+one wakes the holder. A current release is delivered. Its holder copy needs
+the task open, Ready and held by that agent with no live assignment, checked
+when the notice is frozen and again before each delivery attempt, saved-message
+retries included. A saved message keeps its recipient, conversation and
+operation id, but its body is written again when it is sent from the facts
+the screen read with the release (prerequisites closed without Done, and
+removed prerequisites), so a release held through later changes names a
+prerequisite closed without Done since and the locked step runs no SQL for
+it. A message saved by an older bridge without its audience is sent once, as
+saved. A
+holder whose assignment is still waiting is woken by the dispatch instead,
+and other trackers' releases stay informational; the holder, resolved through
+the coordinator pin for a project-agent assignee, never also gets the
+tracker's copy.
 
 **Placement.** Where a task sits is its parent and its `later` flag
 (`bridge/src/tracker/placement.rs`; writes in

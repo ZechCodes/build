@@ -806,3 +806,1095 @@ fn waiting_review_finished_unresolved_task_refuses_user_assignment() {
         );
     }
 }
+
+#[test]
+fn review1573_already_dispatched_holder_wakes() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "already dispatched"));
+    let blocker = id(&filed(&mut app, &project, "existing prerequisite"));
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    let started = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(started["task"]["status"], "in_progress", "{started:?}");
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[blocker]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":blocker,"status":"done"}),
+    );
+    pump(&mut app);
+    let released = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(
+        released["task"]["dependencies"]["blocked"], false,
+        "{released:?}"
+    );
+    let messages = task_messages(&mut app, &owner, &holder, &dependent);
+    assert!(
+        messages.len() > before,
+        "before={before} after={} {released:?}",
+        messages.len()
+    );
+}
+
+/// A holder that recorded a blocker and stopped is woken once, on the last of
+/// its prerequisites, and a prerequisite closed without Done is named.
+#[test]
+fn stopped_holder_is_woken_once_when_its_last_wait_clears() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    let second = id(&filed(&mut app, &project, "second prerequisite"));
+    let third = id(&filed(&mut app, &project, "abandoned prerequisite"));
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first, second, third]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":second,"status":"done"}),
+    );
+    pump(&mut app);
+    assert!(wakes(&mut app).is_empty(), "{:?}", wakes(&mut app));
+
+    call(&mut app, "tasks.close", json!({"task_id":third}));
+    pump(&mut app);
+    pump(&mut app);
+    let woken = wakes(&mut app);
+    assert_eq!(woken.len(), 1, "{woken:?}");
+    for text in [
+        "which you hold",
+        "move_task",
+        "closed without Done",
+        "abandoned prerequisite",
+    ] {
+        assert!(woken[0].contains(text), "{text}: {woken:?}");
+    }
+    let read = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(
+        read["task"]["status"], "ready",
+        "the wake-up assigns nothing"
+    );
+}
+
+#[test]
+fn review1573_reblocked_before_notice() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    let second = id(&filed(&mut app, &project, "second prerequisite"));
+
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .filter(|m| m.contains("which you hold") || m.contains("Pick it up"))
+            .collect::<Vec<_>>()
+    };
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    let released = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(released["task"]["dependencies"]["blocked"], false);
+    assert!(wakes(&mut app).is_empty());
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[second]}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    let blocked = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(blocked["task"]["dependencies"]["blocked"], true);
+    pump(&mut app);
+    let stale = wakes(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":second,"status":"done"}),
+    );
+    pump(&mut app);
+    pump(&mut app);
+    let all = wakes(&mut app);
+    assert!(
+        stale.is_empty() && all.len() == 1,
+        "stale={stale:?} all={all:?}"
+    );
+}
+
+/// #1571: a holder release saved before a new wait overtook it is checked
+/// again when the saved message is delivered, and dropped; the later
+/// release wakes the holder once.
+#[test]
+fn saved_holder_release_overtaken_by_a_new_wait_is_dropped() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    let second = id(&filed(&mut app, &project, "second prerequisite"));
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .filter(|m| m.contains("which you hold") || m.contains("Pick it up"))
+            .collect::<Vec<_>>()
+    };
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.checkpoint_delivery_notices_for_test();
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[second]}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    pump(&mut app);
+    let stale = wakes(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":second,"status":"done"}),
+    );
+    pump(&mut app);
+    pump(&mut app);
+    let all = wakes(&mut app);
+    assert!(
+        stale.is_empty() && all.len() == 1,
+        "stale={stale:?} all={all:?}"
+    );
+}
+
+#[test]
+fn round3_role_reblocked() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    let second = id(&filed(&mut app, &project, "second prerequisite"));
+
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"project_agent"}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .filter(|m| {
+                m.contains("is unblocked")
+                    || m.contains("which you hold")
+                    || m.contains("Pick it up")
+            })
+            .collect::<Vec<_>>()
+    };
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    let released = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(released["task"]["dependencies"]["blocked"], false);
+    assert!(wakes(&mut app).is_empty());
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[second]}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    let blocked = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(blocked["task"]["dependencies"]["blocked"], true);
+    pump(&mut app);
+    let stale = wakes(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":second,"status":"done"}),
+    );
+    pump(&mut app);
+    pump(&mut app);
+    let all = wakes(&mut app);
+    assert!(
+        stale.is_empty() && all.len() == 1,
+        "stale={stale:?} all={all:?}"
+    );
+}
+
+#[test]
+fn round3_release_before_second_reconcile() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    let second = id(&filed(&mut app, &project, "second prerequisite"));
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .filter(|m| m.contains("which you hold") || m.contains("Pick it up"))
+            .collect::<Vec<_>>()
+    };
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.checkpoint_delivery_notices_for_test();
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[second]}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":second,"status":"done"}),
+    );
+    // The delivery service can run before the separate reconciliation worker.
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(current["task"]["dependencies"]["blocked"], false);
+    app.round3_pump_one_notice().unwrap();
+    let stale = wakes(&mut app);
+    pump(&mut app);
+    pump(&mut app);
+    let all = wakes(&mut app);
+    assert!(
+        stale.is_empty() && all.len() == 1,
+        "stale={stale:?} all={all:?}"
+    );
+}
+
+#[test]
+fn round3_two_releases_before_delivery() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    let second = id(&filed(&mut app, &project, "second prerequisite"));
+
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .filter(|m| m.contains("which you hold") || m.contains("Pick it up"))
+            .collect::<Vec<_>>()
+    };
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    let released = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(released["task"]["dependencies"]["blocked"], false);
+    assert!(wakes(&mut app).is_empty());
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[second]}),
+    );
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":second,"status":"done"}),
+    );
+    // A is still queued. B is already Done, with its fanout pending.
+    pump(&mut app);
+    pump(&mut app);
+    let all = wakes(&mut app);
+    assert!(all.len() == 1, "all={all:?}");
+}
+
+#[test]
+fn review4_rapid_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .filter(|m| m.contains("which you hold") || m.contains("Pick it up"))
+            .collect::<Vec<_>>()
+    };
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.checkpoint_delivery_notices_for_test();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"ready"}),
+    );
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(current["task"]["dependencies"]["blocked"], true);
+    // Let delivery observe the reopened prerequisite before reconciliation.
+    assert!(app.round3_pump_one_notice().unwrap());
+    assert!(wakes(&mut app).is_empty());
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    pump(&mut app);
+    pump(&mut app);
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(current["task"]["dependencies"]["blocked"], false);
+    assert_eq!(current["task"]["status"], "ready");
+    let all = wakes(&mut app);
+    assert_eq!(all.len(), 1, "{all:?}");
+}
+
+#[test]
+fn review5_saved_release_names_final_closure() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .filter(|m| m.contains("which you hold") || m.contains("Pick it up"))
+            .collect::<Vec<_>>()
+    };
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.checkpoint_delivery_notices_for_test();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"ready"}),
+    );
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(current["task"]["dependencies"]["blocked"], true);
+    // Let delivery observe the reopened prerequisite before reconciliation.
+    assert!(app.round3_pump_one_notice().unwrap());
+    assert!(wakes(&mut app).is_empty());
+
+    call(&mut app, "tasks.close", json!({"task_id":first}));
+    pump(&mut app);
+    pump(&mut app);
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(
+        current["task"]["dependencies"]["waiting_on"][0]["resolved_by"],
+        "close"
+    );
+    let all = wakes(&mut app);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(
+        all[0].contains("closed without Done") && all[0].contains("first prerequisite"),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn review5_unsaved_release_names_final_closure() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, holder) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "stopped work"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    call(
+        &mut app,
+        "tasks.assign",
+        json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":holder}}),
+    );
+    pump(&mut app);
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"ready"}),
+    );
+    call(
+        &mut app,
+        "tasks.waiting_on.add",
+        json!({"task_id":dependent,"waiting_on":[first]}),
+    );
+    pump(&mut app);
+    let before = task_messages(&mut app, &owner, &holder, &dependent).len();
+    let wakes = |app: &mut AppState| {
+        task_messages(app, &owner, &holder, &dependent)[before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap_or_default().to_string())
+            .filter(|m| m.contains("which you hold") || m.contains("Pick it up"))
+            .collect::<Vec<_>>()
+    };
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"ready"}),
+    );
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(current["task"]["dependencies"]["blocked"], true);
+    // Let delivery observe the reopened prerequisite before reconciliation.
+    assert!(app.round3_pump_one_notice().unwrap());
+    assert!(wakes(&mut app).is_empty());
+
+    call(&mut app, "tasks.close", json!({"task_id":first}));
+    pump(&mut app);
+    pump(&mut app);
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(
+        current["task"]["dependencies"]["waiting_on"][0]["resolved_by"],
+        "close"
+    );
+    let all = wakes(&mut app);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(
+        all[0].contains("closed without Done") && all[0].contains("first prerequisite"),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn review5_superseded_coordinator_release_is_quiet() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, agent) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "coordinator assessment"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    edges(&app, &project, &dependent, std::slice::from_ref(&first));
+    pump(&mut app);
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.checkpoint_delivery_notices_for_test();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"ready"}),
+    );
+
+    assert!(app.round3_pump_one_notice().unwrap());
+    assert!(task_messages(&mut app, &owner, &agent, &dependent).is_empty());
+    pump(&mut app);
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(current["task"]["dependencies"]["blocked"], true);
+    let messages = task_messages(&mut app, &owner, &agent, &dependent);
+    assert!(
+        !messages.iter().any(|m| m["body"]
+            .as_str()
+            .unwrap()
+            .contains("has no unresolved prerequisites")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn review5_finished_task_does_not_strand_notice() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, agent) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "coordinator assessment"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    edges(&app, &project, &dependent, std::slice::from_ref(&first));
+    pump(&mut app);
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.checkpoint_delivery_notices_for_test();
+
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":dependent,"status":"done"}),
+    );
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"ready"}),
+    );
+
+    pump(&mut app);
+    let current = call(&mut app, "tasks.get", json!({"task_id":dependent}));
+    assert_eq!(current["task"]["status"], "done");
+    let messages = task_messages(&mut app, &owner, &agent, &dependent);
+    let conn = store.writer_for_test();
+    let state:(i64,i64)=conn.query_row("SELECT (SELECT count(*) FROM tracker_dependency_reconcile), (SELECT count(*) FROM tracker_delivery_notices WHERE state='waiting' AND task_id=?1)",[&dependent],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(
+        state,
+        (0, 0),
+        "remaining markers and held notices, messages={messages:?}"
+    );
+}
+
+#[test]
+fn review5_retirement_cancels_held_notice() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, agent) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "coordinator assessment"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    edges(&app, &project, &dependent, std::slice::from_ref(&first));
+    pump(&mut app);
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.checkpoint_delivery_notices_for_test();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"ready"}),
+    );
+
+    assert!(app.round3_pump_one_notice().unwrap());
+    let key = app.tracker_project_path(&project).unwrap();
+    let state = || {
+        store.writer_for_test().query_row("SELECT state,json_extract(record,'$.state') FROM tracker_delivery_notices WHERE task_id=?1 ORDER BY rowid DESC LIMIT 1",[&dependent],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap()
+    };
+    assert_eq!(state(), ("waiting".into(), "waiting".into()));
+    let blockers = store.project_archive_task_blockers(&key).unwrap();
+    assert!(!blockers.iter().any(|b| b.contains("pending task notice")));
+    assert!(blockers
+        .iter()
+        .any(|b| b.contains("dependency reconciliation")));
+    store.retire_task_deliveries_of_project(&key).unwrap();
+    assert_eq!(state(), ("cancelled".into(), "cancelled".into()));
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    pump(&mut app);
+    assert_eq!(state(), ("cancelled".into(), "cancelled".into()));
+    assert!(task_messages(&mut app, &owner, &agent, &dependent).is_empty());
+}
+
+fn held_release_retires_when(finish: Value) {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, agent) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "coordinator assessment"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    edges(&app, &project, &dependent, std::slice::from_ref(&first));
+    pump(&mut app);
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"ready"}),
+    );
+    assert!(app.round3_pump_one_notice().unwrap());
+    let held = || {
+        store
+            .writer_for_test()
+            .query_row(
+                "SELECT count(*) FROM tracker_delivery_notices WHERE state='waiting' AND task_id=?1",
+                [&dependent],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(held(), 1);
+
+    let mut finish = finish;
+    finish["task_id"] = json!(dependent);
+    let verb = finish.as_object_mut().unwrap().remove("verb").unwrap();
+    call(&mut app, verb.as_str().unwrap(), finish);
+    pump(&mut app);
+    assert_eq!(held(), 0);
+    let messages = task_messages(&mut app, &owner, &agent, &dependent);
+    assert!(
+        !messages.iter().any(|m| m["body"]
+            .as_str()
+            .unwrap()
+            .contains("has no unresolved prerequisites")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn held_release_retires_when_its_task_closes() {
+    held_release_retires_when(json!({"verb":"tasks.close"}));
+}
+
+#[test]
+fn held_release_retires_when_its_task_is_done() {
+    held_release_retires_when(json!({"verb":"tasks.update","status":"done"}));
+}
+
+struct Review6 {
+    _root: tempfile::TempDir,
+    _repo: tempfile::TempDir,
+    app: AppState,
+    owner: String,
+    agent: String,
+    dependent: String,
+    first: String,
+    before: usize,
+    store: crate::store::Store,
+}
+
+impl Review6 {
+    fn saved(holder: bool) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let (repo, mut app, project) = tracked(root.path());
+        let (owner, agent) = project_agent(&mut app, &project);
+        let dependent = id(&filed(&mut app, &project, "stopped work"));
+        let first = id(&filed(&mut app, &project, "first prerequisite"));
+        if holder {
+            call(
+                &mut app,
+                "tasks.assign",
+                json!({"task_id":dependent,"assignee":{"kind":"agent","agent_id":agent}}),
+            );
+            pump(&mut app);
+            call(
+                &mut app,
+                "tasks.update",
+                json!({"task_id":dependent,"status":"ready"}),
+            );
+        }
+        edges(&app, &project, &dependent, std::slice::from_ref(&first));
+        pump(&mut app);
+        let before = task_messages(&mut app, &owner, &agent, &dependent).len();
+        let store = app.tracker_store().unwrap().clone();
+        call(
+            &mut app,
+            "tasks.update",
+            json!({"task_id":first,"status":"done"}),
+        );
+        while store.reconcile_waiting_on(100).unwrap().pending {}
+        app.checkpoint_delivery_notices_for_test();
+        let notice = store.delivery_notices_ready(1).unwrap().pop().unwrap();
+        assert_eq!(notice.payload["kind"], "unblocked");
+        assert_eq!(
+            notice.admitted.as_ref().unwrap()[0]["audience"],
+            if holder { "holder" } else { "coordinator" }
+        );
+        Self {
+            _root: root,
+            _repo: repo,
+            app,
+            owner,
+            agent,
+            dependent,
+            first,
+            before,
+            store,
+        }
+    }
+    fn reopen(&mut self) {
+        call(
+            &mut self.app,
+            "tasks.update",
+            json!({"task_id":self.first,"status":"ready"}),
+        );
+        let task = call(
+            &mut self.app,
+            "tasks.get",
+            json!({"task_id":self.dependent}),
+        );
+        assert_eq!(task["task"]["dependencies"]["blocked"], true);
+    }
+    fn bodies(&mut self) -> Vec<String> {
+        task_messages(&mut self.app, &self.owner, &self.agent, &self.dependent)[self.before..]
+            .iter()
+            .map(|m| m["body"].as_str().unwrap().to_string())
+            .collect()
+    }
+    fn close_before_reconcile(&mut self) {
+        assert!(self.app.round3_pump_one_notice().unwrap());
+        assert!(self.bodies().is_empty());
+        call(&mut self.app, "tasks.close", json!({"task_id":self.first}));
+        pump(&mut self.app);
+        let task = call(
+            &mut self.app,
+            "tasks.get",
+            json!({"task_id":self.dependent}),
+        );
+        assert_eq!(
+            task["task"]["dependencies"]["waiting_on"][0]["resolved_by"],
+            "close"
+        );
+    }
+}
+
+#[test]
+fn review6_holder_reblocked_after_current_screen() {
+    let mut f = Review6::saved(true);
+    let screened = f.store.screen_next_release(&[]).unwrap();
+    assert_eq!(
+        screened.as_ref().unwrap().standing,
+        crate::store::ReleaseStanding::Current
+    );
+    f.reopen();
+    f.app.review6_pump_screened(screened);
+    let premature = f.bodies();
+    pump(&mut f.app);
+    call(
+        &mut f.app,
+        "tasks.update",
+        json!({"task_id":f.first,"status":"done"}),
+    );
+    pump(&mut f.app);
+    let all = f.bodies();
+    let wakes = all.iter().filter(|m| m.contains("Pick it up")).count();
+    assert!(
+        premature.is_empty() && wakes == 1,
+        "early={premature:?}, total wakes={wakes}"
+    );
+}
+
+#[test]
+fn review6_coordinator_superseded_after_current_screen() {
+    let mut f = Review6::saved(false);
+    let screened = f.store.screen_next_release(&[]).unwrap();
+    assert_eq!(
+        screened.as_ref().unwrap().standing,
+        crate::store::ReleaseStanding::Current
+    );
+    f.reopen();
+    while f.store.reconcile_waiting_on(100).unwrap().pending {}
+    assert_eq!(
+        f.store.screen_next_release(&[]).unwrap().unwrap().standing,
+        crate::store::ReleaseStanding::Superseded
+    );
+    f.app.review6_pump_screened(screened);
+    let bodies = f.bodies();
+    assert!(
+        !bodies
+            .iter()
+            .any(|m| m.contains("has no unresolved prerequisites")),
+        "{bodies:?}"
+    );
+}
+
+#[test]
+fn review6_hold_rechecks_after_reconcile_wins() {
+    let mut f = Review6::saved(true);
+    f.reopen();
+    let store = f.store.clone();
+    let screened = store.review6_screen_then(|| {
+        call(
+            &mut f.app,
+            "tasks.update",
+            json!({"task_id":f.first,"status":"done"}),
+        );
+        while store.reconcile_waiting_on(100).unwrap().pending {}
+    });
+    let id = &screened.as_ref().unwrap().id;
+    assert_eq!(&store.delivery_notices_ready(1).unwrap()[0].id, id);
+    f.app.review6_pump_screened(screened);
+    assert!(f.bodies().is_empty());
+    pump(&mut f.app);
+    assert_eq!(
+        f.bodies()
+            .iter()
+            .filter(|s| s.contains("Pick it up"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn review6_pool_busy_preserves_then_retries() {
+    let mut f = Review6::saved(true);
+    let pool = f.store.read_pool();
+    let mut guards = vec![];
+    while let Some(conn) = pool.try_acquire() {
+        guards.push(conn);
+    }
+    let notice = f.store.delivery_notices_ready(1).unwrap().pop().unwrap();
+    assert!(matches!(
+        f.store.screen_next_release(&[]),
+        Err(crate::store::StoreError::TaskStallReadBusy)
+    ));
+    assert!(f.app.round3_pump_one_notice().is_err());
+    assert_eq!(f.store.delivery_notices_ready(1).unwrap()[0].id, notice.id);
+    drop(guards);
+    pump(&mut f.app);
+    pump(&mut f.app);
+    assert_eq!(
+        f.bodies()
+            .iter()
+            .filter(|s| s.contains("Pick it up"))
+            .count(),
+        1
+    );
+}
+
+/// A coordinator message saved by a bridge on dev (no `audience`, no
+/// `holder_release`) and still queued at upgrade reaches its original
+/// addressee once, with the body it was saved with.
+#[test]
+fn review6_dev_coordinator_message_delivered_once() {
+    let mut f = Review6::saved(false);
+    let sql = "UPDATE tracker_delivery_notices SET record=json_remove(record,'$.admitted[0].audience','$.admitted[0].holder_release') WHERE task_id=?1 AND state='queued'";
+    assert_eq!(
+        f.store
+            .writer_for_test()
+            .execute(sql, [&f.dependent])
+            .unwrap(),
+        1
+    );
+    let saved = f.store.delivery_notices_ready(1).unwrap().pop().unwrap();
+    let saved = saved.admitted.unwrap()[0]["params"]["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.reopen();
+    f.close_before_reconcile();
+    assert_eq!(f.bodies(), vec![saved]);
+}
+
+#[test]
+fn review6_refresh_uses_no_writer_sql_under_lock() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    fn count(event: TraceEvent<'_>) {
+        if let TraceEvent::Profile(stmt, _) = event {
+            READS.fetch_add(1, Ordering::Relaxed);
+            println!(
+                "refresh SQL {}",
+                stmt.sql().chars().take(85).collect::<String>()
+            );
+        }
+    }
+    let f = Review6::saved(true);
+    let task = f.store.load_tracker_task(&f.dependent).unwrap().unwrap();
+    let notice = f.store.delivery_notices_ready(1).unwrap().pop().unwrap();
+    let facts = f.store.release_facts_for_test(&notice);
+    let state = std::sync::Mutex::new(f.app);
+    f.store
+        .writer_for_test()
+        .trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(count));
+    state
+        .lock()
+        .unwrap()
+        .review6_refresh(&task, &notice, &facts);
+    f.store
+        .writer_for_test()
+        .trace_v2(TraceEventCodes::empty(), None);
+    assert_eq!(READS.load(Ordering::Relaxed), 0);
+}

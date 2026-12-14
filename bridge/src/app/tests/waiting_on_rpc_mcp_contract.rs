@@ -736,3 +736,97 @@ fn waiting_on_rpc_mcp_contract_conflict_details_keep_conditions_and_skip_approve
         assert_eq!(blockers[0]["condition"], "review_approved");
     }
 }
+
+/// #1571: an agent that hits a blocker records it as a prerequisite. Its own
+/// task is still In progress, where a new wait is refused, so the refusal
+/// says how to proceed instead of leaving the agent to stop.
+#[test]
+fn waiting_on_rpc_mcp_contract_active_task_refusal_names_the_move_to_ready() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut app, project) = tracked(tmp.path());
+    let who = coding_agent(&mut app, &project, "blocked-builder");
+    let blocker = filed(&mut app, &project, "missing piece");
+    let task = rpc(
+        &mut app,
+        "tasks.create",
+        json!({"project_id":project,"title":"blocked work","status":"in_progress"}),
+    );
+    let id = task["task"]["id"].as_str().unwrap();
+    let error = call(
+        &mut app,
+        &who,
+        tool(
+            "link_task",
+            json!({"task_id":id,"waiting_on":[blocker["id"]]}),
+        ),
+    )
+    .unwrap_err();
+    for words in [
+        "conflict: unresolved waiting-on dependencies",
+        "move_task",
+        "\"ready\"",
+        "then call link_task again",
+    ] {
+        assert!(error.contains(words), "{words}: {error}");
+    }
+
+    call(
+        &mut app,
+        &who,
+        tool("move_task", json!({"task_id":id,"status":"ready"})),
+    )
+    .unwrap();
+    call(
+        &mut app,
+        &who,
+        tool(
+            "link_task",
+            json!({"task_id":id,"waiting_on":[blocker["id"]]}),
+        ),
+    )
+    .unwrap();
+    let reread = rpc(&mut app, "tasks.get", json!({"task_id":id}));
+    assert_eq!(
+        reread["task"]["dependencies"]["waiting_on"][0]["task_id"],
+        blocker["id"]
+    );
+}
+
+#[test]
+fn waiting_on_rpc_mcp_contract_active_creation_refusal_names_creation_as_ready() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut app, project) = tracked(tmp.path());
+    let who = coding_agent(&mut app, &project, "creating-builder");
+    let blocker = filed(&mut app, &project, "missing piece");
+    let error = call(
+        &mut app,
+        &who,
+        tool(
+            "create_task",
+            json!({"title":"blocked work","status":"in_progress",
+                   "waiting_on":[blocker["id"]]}),
+        ),
+    )
+    .unwrap_err();
+    for words in [
+        "conflict: unresolved waiting-on dependencies",
+        "create_task",
+        "\"ready\"",
+    ] {
+        assert!(error.contains(words), "{words}: {error}");
+    }
+    assert!(!error.contains("link_task"), "{error}");
+    let refused = app.handle(req(
+        "tasks.create",
+        json!({"project_id":project,"title":"blocked work","status":"in_review",
+               "waiting_on":[blocker["id"]]}),
+    ));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("conflict: unresolved waiting-on dependencies"),
+        "{refused}"
+    );
+}

@@ -1081,3 +1081,18 @@ mod greeting_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod idle_monitor_tests {
+    use super::*;
+
+    #[test]
+    fn idle_monitor_logs_its_appstate_hold() {
+        let home = tempfile::tempdir().unwrap();
+        let state = AppState::new_unrooted(home.path(), "main", true, "unused").shared();
+        let lines = crate::timing::capture_raw_holds_for_test(|| {
+            AppState::sweep_idle(&state, Duration::from_secs(600));
+        });
+        assert_eq!(lines, ["app_lock_hold=agent.idle_monitor.sweep/125.0"]);
+    }
+}

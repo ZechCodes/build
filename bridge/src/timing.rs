@@ -663,8 +663,12 @@ impl<'a, T> LockedFor<'a, T> {
     ) -> LockedFor<'a, T> {
         let started = Instant::now();
         while !ready(&mut self) {
-            let (guard, timed_out) =
-                self.wait_once(condvar, timeout.saturating_sub(started.elapsed()), log);
+            let (guard, timed_out) = self.wait_once(
+                condvar,
+                timeout.saturating_sub(started.elapsed()),
+                log,
+                OffsetDateTime::now_utc,
+            );
             self = guard;
             if timed_out {
                 break;
@@ -678,6 +682,7 @@ impl<'a, T> LockedFor<'a, T> {
         condvar: &Condvar,
         timeout: Duration,
         log: &mut SpawnWaitLog<'_>,
+        stamp_release: impl FnOnce() -> OffsetDateTime,
     ) -> (Self, bool) {
         #[cfg(test)]
         self.phase_sample.take();
@@ -685,7 +690,7 @@ impl<'a, T> LockedFor<'a, T> {
         self.timer.clock.hold_ended();
         let release = app_lock_now();
         let held = release.duration_since(self.acquired_at);
-        let stamp = (held > LONG_APP_HOLD).then(OffsetDateTime::now_utc);
+        let stamp = (held > LONG_APP_HOLD).then(stamp_release);
         let result = condvar.wait_timeout(guard, timeout);
         let acquired_at = app_lock_now();
         self.record_hold(held);
@@ -1428,6 +1433,26 @@ mod tests {
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].starts_with("app_lock_hold=agent.deliver/125.0 released_at="));
+    }
+
+    #[test]
+    fn spawn_wait_starts_after_stamping_the_hold() {
+        let (clock, _) = recording_clock();
+        let state = Arc::new(Mutex::new(()));
+        let time = TestLockClock::start();
+        let timer = clock.frame("agent.deliver");
+        let mut releases = [None; 1];
+        let mut log = SpawnWaitLog::new(&timer, &mut releases);
+        let guard = timer.lock(&state);
+        time.advance_ms(125);
+
+        let (guard, timed_out) = guard.wait_once(&Condvar::new(), Duration::ZERO, &mut log, || {
+            time.advance_ms(25);
+            OffsetDateTime::now_utc()
+        });
+        assert!(timed_out);
+        drop(guard);
+        assert_eq!(timer.spent().spawn_wait, Some(Duration::ZERO));
     }
 
     #[test]

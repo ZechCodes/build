@@ -65,6 +65,7 @@ mod conversations;
 mod delivery_intents;
 mod documents;
 mod project_archive;
+pub(crate) use delivery_intents::DeliveryClaim;
 pub use delivery_intents::{DeliveryIntent, DeliveryNotice};
 mod entities;
 pub(crate) use entities::RunNotice;

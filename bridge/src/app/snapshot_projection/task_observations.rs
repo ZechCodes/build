@@ -181,6 +181,52 @@ impl AppState {
         }
     }
 
+    pub(in crate::app) fn install_snapshot_task_delivery(
+        &self,
+        project: &str,
+        task: &str,
+        assignment: Value,
+    ) -> bool {
+        let mut projects = self.snapshot_observations.project_tasks.lock().unwrap();
+        let current = projects.entry(project.to_owned()).or_default();
+        // The delivery service committed a change even if the task has no inbox row.
+        current.generation = self.read_view.next_version();
+        let Some(row) = current
+            .watched
+            .iter_mut()
+            .find(|row| row["task_id"] == task)
+        else {
+            return false;
+        };
+        if row["deferred_assignment"] == assignment {
+            return false;
+        }
+        Arc::make_mut(row)["deferred_assignment"] = assignment;
+        true
+    }
+
+    pub(in crate::app) fn install_snapshot_task_parent_title(
+        &self,
+        project: &str,
+        parent: &crate::tracker::Task,
+    ) -> bool {
+        let mut projects = self.snapshot_observations.project_tasks.lock().unwrap();
+        let Some(current) = projects.get_mut(project) else {
+            return false;
+        };
+        let mut changed = false;
+        for row in &mut current.watched {
+            if row["parent"]["id"] == parent.id && row["parent"]["title"] != parent.title {
+                Arc::make_mut(row)["parent"]["title"] = json!(parent.title);
+                changed = true;
+            }
+        }
+        if changed {
+            current.generation = self.read_view.next_version();
+        }
+        changed
+    }
+
     pub(in crate::app) fn snapshot_watched_task_rows(&self) -> Vec<Value> {
         self.snapshot_watched_task_shared_rows()
             .into_iter()

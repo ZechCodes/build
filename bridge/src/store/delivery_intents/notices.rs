@@ -1,8 +1,8 @@
 use super::*;
 use crate::operation::DEPENDENCY_NOTICE_OPERATION_PREFIX;
 use crate::store::waiting_on::release_standing;
-use crate::store::{DependencyDigest, ReleaseStanding};
 use crate::store::ReadTransaction;
+use crate::store::{DependencyDigest, ReleaseStanding};
 use crate::tracker::TaskEvent;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -208,7 +208,7 @@ pub(crate) fn release_facts(
         .filter(|edge| edge.resolved_by.as_deref() == Some("close"))
         .collect();
     let mut removed = Vec::new();
-    for id in notice.payload["removed_task_ids"]
+    for id in notice.payload["payload"]["removed_task_ids"]
         .as_array()
         .into_iter()
         .flatten()
@@ -284,6 +284,9 @@ impl Store {
     /// The facts a release would name, read on a reader as the screen does.
     pub(crate) fn release_facts_for_test(&self, notice: &DeliveryNotice) -> ReleaseFacts {
         let mut reader = self.read_pool().try_acquire().unwrap();
-        reader.read(|tx| release_facts(tx, notice)).unwrap().unwrap()
+        reader
+            .read(|tx| release_facts(tx, notice))
+            .unwrap()
+            .unwrap()
     }
 }

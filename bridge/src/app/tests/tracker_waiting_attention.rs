@@ -1889,7 +1889,10 @@ fn review6_refresh_uses_no_writer_sql_under_lock() {
     f.store
         .writer_for_test()
         .trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(count));
-    state.lock().unwrap().review6_refresh(&task, &notice, &facts);
+    state
+        .lock()
+        .unwrap()
+        .review6_refresh(&task, &notice, &facts);
     f.store
         .writer_for_test()
         .trace_v2(TraceEventCodes::empty(), None);

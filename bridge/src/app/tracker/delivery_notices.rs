@@ -3,7 +3,9 @@ use super::dispatch::envelope_of;
 use super::notice_words;
 use super::StoredAnswer;
 use crate::app::AppState;
-use crate::store::{DeliveryIntent, DeliveryNotice, ReleaseFacts, ReleaseStanding, ScreenedRelease};
+use crate::store::{
+    DeliveryIntent, DeliveryNotice, ReleaseFacts, ReleaseStanding, ScreenedRelease,
+};
 use crate::tracker::{Assignee, Task, TaskEvent, TaskEventKind};
 use serde_json::{json, Value};
 

@@ -496,6 +496,14 @@ fn parked_episode_ends_when_the_last_held_wait_lets_go() {
     assert!(parked(), "nothing marked the prerequisite yet");
     write("INSERT INTO tracker_dependency_reconcile(source_task_id,at) VALUES('task-000001','t')");
     assert!(
+        parked(),
+        "a change that cannot move resolution marks nothing"
+    );
+    write(
+        "INSERT INTO tracker_dependency_reconcile(source_task_id,at,resolution_changed)
+           VALUES('task-000001','t',1)",
+    );
+    assert!(
         !parked(),
         "a recorded change that resolves the last wait ends it"
     );

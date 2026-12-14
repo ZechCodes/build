@@ -1,7 +1,6 @@
 import { visibleProjectRows } from "./archivedProjectModel.js";
 // The Inbox lists individual watched conversations. Projects keeps workspace
 // controls, captures, and its own per-project activity and Recent ordering.
-import { openInboxCreate } from "./inboxCreate.js";
 import { createConversationInbox } from "./conversationInbox.js";
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
 import { projectEnvironmentIdentity } from "./environmentIdentity.js";
@@ -959,6 +958,21 @@ export function unmountInboxList() {
   disposeCaptureRows();
 }
 
+// Keep the task editor and its styles out of the shell until creation is requested.
+async function openCreateEditor(kind, projectKey, anchor) {
+  const owner = conversations;
+  try {
+    const { openInboxCreate } = await import("./inboxCreate.js");
+    if (owner !== conversations || view !== "inbox" || !anchor.isConnected) return;
+    openInboxCreate(kind, {
+      projects, workspaces, projectKey, anchor, environmentNavigation, items, runs, devices: App.devices,
+      getProjects: () => projects, deviceId: App.deviceFilter,
+    });
+  } catch (error) {
+    notifyError("Could not open the editor", messageOf(error));
+  }
+}
+
 /** Mount once. Re-entrant: a reconnect calls this again and it just repaints. */
 export function mountInboxList() {
   if (mounted) {
@@ -973,10 +987,7 @@ export function mountInboxList() {
   conversations = createConversationInbox({
     redraw: draw,
     open: row => row?.route && goFromInbox(row.route),
-    create: (kind, projectKey, anchor) => openInboxCreate(kind, {
-      projects, workspaces, projectKey, anchor, environmentNavigation, items, runs, devices: App.devices,
-      getProjects: () => projects, deviceId: App.deviceFilter,
-    }),
+    create: openCreateEditor,
     renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
   });
   clock = createInboxClock(draw);

@@ -247,7 +247,9 @@ fn wait_end_triggers() -> String {
         format!("SELECT waiting_on_task_id FROM tracker_task_dependencies WHERE task_id={task}")
     };
     let assignee = |row: &str| {
-        format!("CASE WHEN json_valid({row}.record) THEN json_extract({row}.record,'$.assignee') END")
+        format!(
+            "CASE WHEN json_valid({row}.record) THEN json_extract({row}.record,'$.assignee') END"
+        )
     };
     format!(
         "CREATE TRIGGER IF NOT EXISTS task_custody_wait_unlinked

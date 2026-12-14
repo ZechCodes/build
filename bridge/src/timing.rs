@@ -980,6 +980,7 @@ mod tests {
     }
 
     pub(crate) fn count_allocations<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        let _time = TestLockClock::start();
         ALLOCATIONS.with(|counter| counter.set(Some(0)));
         let result = std::hint::black_box(run());
         let count = ALLOCATIONS.with(|counter| counter.replace(None).unwrap());

@@ -1039,15 +1039,24 @@ async fn a_delayed_confirmation_starts_the_old_keys_retention_when_it_lands() {
     let old_public = fx.hosted().with(|s| s.published[0].public_key.clone());
 
     // Re-paired: the next registration publishes a key for epoch 5. It
-    // sampled its time at `began`; confirmation lands two hours later.
-    fx.hosted().with(|s| s.epoch = 5);
+    // sampled its time at `began`; the hosted side takes two hours to answer
+    // the publication, so the clock moves only while that reply is pending.
     let began = 10_000_000;
     let confirmed = began + 2 * HOUR_MS;
-    fx.clock.store(confirmed, Ordering::SeqCst);
+    fx.clock.store(began, Ordering::SeqCst);
+    let clock = fx.clock.clone();
+    fx.hosted().with(|s| {
+        s.epoch = 5;
+        s.during_publish = Some(Box::new(move || clock.store(confirmed, Ordering::SeqCst)));
+    });
     fx.controls
         .register(fx.request("agent-2", "CI 2", &script), began)
         .await
         .unwrap();
+    assert!(
+        fx.hosted().with(|s| s.during_publish.is_none()),
+        "the publication reply was the one delayed"
+    );
 
     let header = EnvelopeHeader {
         device_id: DEVICE.into(),

@@ -102,6 +102,7 @@ export function mountWorkspaceTasksTab(body, { route, context, feed, selection, 
     body.innerHTML = `<div id="task-pane" class="task-surface"></div>`;
     return mountTaskPage(body.querySelector("#task-pane"), {
       ...shared,
+      route,
       taskId: route.taskId,
       onTaskRead: sayWhichTask,
       // A review's canonical address belongs to its dedicated task page.

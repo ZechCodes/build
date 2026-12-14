@@ -55,7 +55,8 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 .tb-workspace-actions { width:44px; color:var(--ink2); }
 .tb-workspace-actions[hidden] { display:none; }
 .toolbar > .workspace-lock-toggle { width:44px; height:44px; }
-.tb-jump { margin-left:auto; }
+.tb-jump { margin-left:auto; border-radius:0; }
+.toolbar .tb-jump:focus-visible { border-radius:0; }
 .tb-jump kbd { color:var(--ink2); font:inherit; font-weight:400; white-space:nowrap; }
 .tb-control-icon { display:flex; flex:none; }
 .tb-control-icon svg { width:18px; height:18px; }
@@ -97,4 +98,7 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 }
 @container toolbar-shell (max-width:340px) {
   .tb-project > .identity-kind { display:none; }
+}
+@container toolbar-shell (max-width:260px) {
+  .toolbar { flex-wrap:wrap; }
 }

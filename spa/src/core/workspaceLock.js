@@ -62,7 +62,9 @@ export function paintWorkspaceLock(host, state, changed) {
   let button = host.querySelector("[data-workspace-lock]");
   if (!state) { button?.remove(); return; }
   if (!button) {
-    host.querySelector(".toolbar").insertAdjacentHTML("beforeend", workspaceLockHtml(state));
+    const actions = host.querySelector('[data-select="workspace-actions"]');
+    const anchor = actions || host.querySelector(".toolbar");
+    anchor.insertAdjacentHTML(actions ? "beforebegin" : "beforeend", workspaceLockHtml(state));
     button = host.querySelector("[data-workspace-lock]");
   }
   updateButton(button, state);

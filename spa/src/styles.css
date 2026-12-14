@@ -3,6 +3,8 @@
    Modules that own those regions also import their sheet directly, which keeps
    the cascade order (shell/surfaces after the base) whichever path loads first. */
 @import "./styles/shell.css";
+@import "./styles/toolbar.css";
+@import "./styles/navigation-picker.css";
 @import "./styles/surfaces.css";
 @import "./styles/markdownTasks.css";
 @import "./styles/markdown.css";

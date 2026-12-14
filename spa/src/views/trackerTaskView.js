@@ -62,6 +62,7 @@ export async function renderTrackerTask() {
     if (item) App.viewingContext?.set?.({ version: 1, items: [item] });
   };
   const page = mountTaskPage($("#task-pane"), {
+    route,
     onTaskRead: sayWhichTask,
     projectId: route.projectId,
     deviceId: context.deviceId,

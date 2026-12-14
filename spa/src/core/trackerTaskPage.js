@@ -516,6 +516,7 @@ export function mountTaskPage(host, options) {
   };
 
   const pageContext = () => ({
+    route: options.route,
     columns: state.columns,
     agentLabels: agentLabels(groups()),
     agentProviders: agentProviders(groups()),

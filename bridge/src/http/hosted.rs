@@ -12,6 +12,8 @@ mod connector;
 ))]
 mod session;
 pub(crate) mod webhook_device;
+mod webhook_socket_proof;
+pub(crate) use webhook_socket_proof::WebhookSocketProof;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};

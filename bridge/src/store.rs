@@ -113,6 +113,7 @@ mod tracker;
 mod tracker_asks;
 pub mod webhook_hooks;
 pub mod webhook_inbox;
+pub mod webhook_outcome_rejections;
 pub(crate) use task_observation::{TrackerTaskObservation, TrackerTaskPublication};
 pub use task_summaries::{
     SubtaskDigest, TaskCounts, TaskFilterChoice, TaskQueryFilter, TaskQueryOrder,
@@ -551,6 +552,7 @@ impl Store {
         tracker_asks::install(&conn)?;
         webhook_inbox::install(&conn)?;
         webhook_hooks::install(&conn)?;
+        webhook_outcome_rejections::install(&conn)?;
         let summaries_initialized = task_summaries::initialize(&mut conn)?;
         conn.execute_batch(task_custody::SUMMARY_SCHEMA)?;
         sync::initialize(&mut conn, &dir.join(DB_FILE), restored)?;

@@ -131,5 +131,6 @@ pub mod webhook_crypto;
 pub mod webhook_handler;
 pub mod webhook_inbox;
 pub(crate) mod webhook_settings;
+pub mod webhook_socket;
 pub mod workspace;
 pub mod worktree;

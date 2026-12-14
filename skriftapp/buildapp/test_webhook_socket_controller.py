@@ -1,0 +1,361 @@
+"""The webhook socket route: who gets through the handshake, and what they get."""
+
+import asyncio
+import base64
+import queue as queue_module
+from datetime import timedelta
+
+import pytest
+from advanced_alchemy.extensions.litestar import SQLAlchemyAsyncConfig, SQLAlchemyPlugin
+from litestar import Litestar
+from litestar.di import Provide
+from litestar.exceptions import WebSocketDisconnect
+from litestar.testing import TestClient
+
+from buildapp import bridge_http_auth as auth
+from buildapp import webhook_socket_controller as controller
+from buildapp.db_test_support import (
+    asgi_app,
+    create_skrift_tables,
+    engine_for,
+    file_session_maker,
+)
+from buildapp.models import Device
+from buildapp.clock import utc_now
+from buildapp.test_bridge_http_auth import ISSUER, paired, signed
+from buildapp.webhook_queue_provider import KEY_FILE_ENV
+from buildapp.webhook_queue_test_support import (
+    APPS_BY_STATE_KEY,
+    FakeClock,
+    call,
+    queue_over,
+    registration,
+    seal,
+)
+from buildapp.webhook_socket_controller import PURPOSE, WebhookSocketController
+from buildapp.webhook_socket_test_support import pinned
+
+PATH = "/api/devices/{}/webhook-socket"
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        WebhookSocketController,
+        "dependencies",
+        {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)},
+    )
+    maker = file_session_maker(tmp_path / "app.db")
+    app = asgi_app([WebhookSocketController], session_maker=maker)
+    app.state.webhook_queue = queue_over(maker, FakeClock())
+    with TestClient(app=app, raise_server_exceptions=False) as test_client:
+        yield test_client
+
+
+def run(client, coroutine_function, *args):
+    async def call_it():
+        async with client.app.state.make_session() as db:
+            return await coroutine_function(db, *args)
+
+    with client.portal() as portal:
+        return portal.call(call_it)
+
+
+def queue(client):
+    return client.app.state.webhook_queue
+
+
+def run_queue(client, method, *args):
+    with client.portal() as portal:
+        return portal.call(method, *args)
+
+
+def device_with_pending_call(client):
+    _user, device, key = run(client, paired)
+    actor = run_queue(client, pinned, client.app.state.make_session, device.id)
+    hook = run_queue(client, queue(client).register, actor, registration())
+    credential = run_queue(client, queue(client).authenticate, hook.secret)
+    receipt = run_queue(client, queue(client).accept, credential, call("a"), seal)
+    return device, key, receipt
+
+
+def close_code(socket) -> int | None:
+    """The code the server closes with, skipping frames before it; None if it never does."""
+    try:
+        for _ in range(10):
+            socket.receive_json(timeout=3)
+    except WebSocketDisconnect as closed:
+        return closed.code
+    except queue_module.Empty:
+        pass
+    return None
+
+
+def test_a_paired_device_answering_the_challenge_gets_its_calls(client):
+    device, key, receipt = device_with_pending_call(client)
+    with client.websocket_connect(PATH.format(device.id)) as socket:
+        challenge = socket.receive_json()
+        assert challenge["type"] == "challenge" and challenge["issuer"] == ISSUER
+        assert len(challenge["nonce"]) >= 43
+        socket.send_json(
+            {
+                "type": "auth",
+                "proof": signed(key, device, PURPOSE, nonce=challenge["nonce"]),
+            }
+        )
+        assert socket.receive_json()["type"] == "welcome"
+        frame = socket.receive_json()
+        assert (frame["type"], frame["delivery_id"]) == ("call", receipt.delivery_id)
+        socket.send_json({"type": "stored", "delivery_id": receipt.delivery_id})
+        assert socket.receive_json() == {
+            "type": "stored_ack",
+            "delivery_id": receipt.delivery_id,
+            "result": "applied",
+        }
+
+
+def test_the_proof_purpose_and_audience_are_the_socket_route(client):
+    _user, device, _key = run(client, paired)
+    assert auth.TYPES[PURPOSE] == "build-http-webhook-socket+jwt"
+    assert auth.audience(ISSUER, PURPOSE, str(device.id)) == ISSUER + PATH.format(
+        device.id
+    )
+
+
+def wrong_nonce(key, device, nonce):
+    return signed(key, device, PURPOSE, nonce=nonce[::-1])
+
+
+def no_nonce(key, device, nonce):
+    return signed(key, device, PURPOSE)
+
+
+def other_purpose(key, device, nonce):
+    return signed(key, device, "hosted-tunnel-claim", nonce=nonce)
+
+
+def other_key(key, device, nonce):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    return signed(Ed25519PrivateKey.generate(), device, PURPOSE, nonce=nonce)
+
+
+@pytest.mark.parametrize("bad_proof", [wrong_nonce, no_nonce, other_purpose, other_key])
+def test_a_bad_proof_closes_4401_before_any_call(client, bad_proof):
+    device, key, _ = device_with_pending_call(client)
+    with client.websocket_connect(PATH.format(device.id)) as socket:
+        nonce = socket.receive_json()["nonce"]
+        socket.send_json({"type": "auth", "proof": bad_proof(key, device, nonce)})
+        assert close_code(socket) == 4401
+
+
+def test_a_proof_for_one_challenge_does_not_open_another(client):
+    device, key, _ = device_with_pending_call(client)
+    with client.websocket_connect(PATH.format(device.id)) as socket:
+        first = socket.receive_json()["nonce"]
+    with client.websocket_connect(PATH.format(device.id)) as socket:
+        socket.receive_json()
+        socket.send_json(
+            {"type": "auth", "proof": signed(key, device, PURPOSE, nonce=first)}
+        )
+        assert close_code(socket) == 4401
+
+
+def test_an_unapproved_device_closes_4401(client):
+    device, key, _ = device_with_pending_call(client)
+
+    async def unapprove(db, device_id):
+        row = await db.get(Device, device_id)
+        row.approved = False
+        await db.commit()
+
+    run(client, unapprove, device.id)
+    with client.websocket_connect(PATH.format(device.id)) as socket:
+        nonce = socket.receive_json()["nonce"]
+        socket.send_json(
+            {"type": "auth", "proof": signed(key, device, PURPOSE, nonce=nonce)}
+        )
+        assert close_code(socket) == 4401
+
+
+def test_anything_but_auth_first_closes_4401(client):
+    device, _key, _ = device_with_pending_call(client)
+    with client.websocket_connect(PATH.format(device.id)) as socket:
+        socket.receive_json()
+        socket.send_json({"type": "stored", "delivery_id": "x"})
+        assert close_code(socket) == 4401
+
+
+def test_a_silent_bridge_is_dropped_after_the_auth_timeout(client, monkeypatch):
+    monkeypatch.setattr(controller, "AUTH_TIMEOUT", 0.2)
+    device, _key, _ = device_with_pending_call(client)
+    with client.websocket_connect(PATH.format(device.id)) as socket:
+        socket.receive_json()
+        assert close_code(socket) == 4401
+
+
+def test_an_oversized_frame_closes_1009(client):
+    device, key, _ = device_with_pending_call(client)
+    with client.websocket_connect(PATH.format(device.id)) as socket:
+        nonce = socket.receive_json()["nonce"]
+        socket.send_json(
+            {"type": "auth", "proof": signed(key, device, PURPOSE, nonce=nonce)}
+        )
+        socket.receive_json()  # welcome
+        socket.send_text("x" * (32 * 1024 + 1))
+        assert close_code(socket) == 1009
+
+
+def test_the_proof_must_be_fresh(client, monkeypatch):
+    device, key, _ = device_with_pending_call(client)
+    monkeypatch.setattr(controller, "utc_now", lambda: utc_now() + timedelta(minutes=5))
+    with client.websocket_connect(PATH.format(device.id)) as socket:
+        nonce = socket.receive_json()["nonce"]
+        socket.send_json(
+            {"type": "auth", "proof": signed(key, device, PURPOSE, nonce=nonce)}
+        )
+        assert close_code(socket) == 4401
+
+
+@pytest.mark.asyncio
+async def test_startup_runs_the_sweep_and_shutdown_stops_it(tmp_path, monkeypatch):
+    swept = asyncio.Event()
+
+    class Queue:
+        async def sweep(self):
+            swept.set()
+
+    maker = file_session_maker(tmp_path / "app.db")
+    app = Litestar(route_handlers=[WebhookSocketController])
+    app.state.session_maker_class = maker
+    app.state.webhook_queue = Queue()
+    await controller.start_background(app)
+    tasks = list(app.state.webhook_socket_tasks)
+    await asyncio.wait_for(swept.wait(), 2)
+    await controller.stop_background(app)
+    assert all(task.done() for task in tasks)
+    assert app.state.webhook_socket_tasks == []
+
+
+@pytest.mark.asyncio
+async def test_startup_finds_the_session_maker_under_the_plugins_own_key(tmp_path):
+    # advanced_alchemy renames the state key of every config after the first in a
+    # process (session_maker_class_1, ...), as when several Skrift apps are built.
+    swept = asyncio.Event()
+
+    class Queue:
+        async def sweep(self):
+            swept.set()
+
+    maker = file_session_maker(tmp_path / "app.db")
+    config = SQLAlchemyAsyncConfig(
+        engine_instance=engine_for(maker),
+        session_maker_app_state_key="session_maker_class_7",
+    )
+    app = Litestar(
+        route_handlers=[WebhookSocketController],
+        plugins=[SQLAlchemyPlugin(config=config)],
+    )
+    app.state[config.session_maker_app_state_key] = maker
+    app.state.webhook_queue = Queue()
+    await controller.start_background(app)
+    await asyncio.wait_for(swept.wait(), 2)
+    await controller.stop_background(app)
+    await engine_for(maker).dispose()
+
+
+def use_fingerprint_key(tmp_path, monkeypatch):
+    key_file = tmp_path / "fingerprint.key"
+    key_file.write_bytes(base64.b64encode(bytes(range(32))))
+    monkeypatch.setenv(KEY_FILE_ENV, str(key_file))
+
+
+def socket_app(app_over, maker):
+    """The socket route alone, its maker under the state key ``app_over`` picks, its
+    tables built on startup and no queue preset: the first call builds it."""
+
+    async def create_tables(app):
+        await create_skrift_tables(engine_for(maker))
+
+    app = app_over(
+        maker, route_handlers=[WebhookSocketController], on_startup=[create_tables]
+    )
+    app.state.make_session = maker  # the tests' own name for reading rows
+    return app
+
+
+def handshake_frame(client, device, key):
+    """The first frame after answering the challenge for ``device``, or the close code."""
+    with client.websocket_connect(PATH.format(device.id)) as socket:
+        nonce = socket.receive_json()["nonce"]
+        socket.send_json(
+            {"type": "auth", "proof": signed(key, device, PURPOSE, nonce=nonce)}
+        )
+        try:
+            return socket.receive_json(timeout=3)["type"]
+        except WebSocketDisconnect as closed:
+            return closed.code
+
+
+@pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)
+def test_first_socket_use_authenticates_and_queues_in_its_own_apps_database(
+    tmp_path, monkeypatch, app_over
+):
+    use_fingerprint_key(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        WebhookSocketController,
+        "dependencies",
+        {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)},
+    )
+    makers = [file_session_maker(tmp_path / f"{name}.db") for name in "ab"]
+    apps = [socket_app(app_over, maker) for maker in makers]
+    with TestClient(app=apps[0]) as first, TestClient(app=apps[1]) as second:
+        _user, device, key = run(first, paired)
+        actor = run_queue(first, pinned, makers[0], device.id)
+        hook = run_queue(
+            first, queue_over(makers[0], FakeClock()).register, actor, registration()
+        )
+        with first.websocket_connect(PATH.format(device.id)) as socket:
+            nonce = socket.receive_json()["nonce"]
+            socket.send_json(
+                {"type": "auth", "proof": signed(key, device, PURPOSE, nonce=nonce)}
+            )
+            welcome = socket.receive_json()
+        assert welcome["type"] == "welcome"
+        assert [h["hook_id"] for h in welcome["hooks"]] == [str(hook.hook_id)]
+        assert handshake_frame(second, device, key) == 4401
+
+
+@pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)
+@pytest.mark.asyncio
+async def test_startup_sweeps_through_each_apps_own_queue_built_on_first_use(
+    tmp_path, monkeypatch, app_over
+):
+    use_fingerprint_key(tmp_path, monkeypatch)
+    makers = [file_session_maker(tmp_path / f"{name}.db") for name in "ab"]
+    apps = [
+        app_over(maker, route_handlers=[WebhookSocketController]) for maker in makers
+    ]
+    for app, maker in zip(apps, makers):
+        await create_skrift_tables(engine_for(maker))
+        await controller.start_background(app)
+    try:
+        for app, maker in zip(apps, makers):
+            async with asyncio.timeout(2):
+                while getattr(app.state, "webhook_queue", None) is None:
+                    await asyncio.sleep(0.01)
+            assert app.state.webhook_queue._sessions is maker
+    finally:
+        for app, maker in zip(apps, makers):
+            await controller.stop_background(app)
+            await engine_for(maker).dispose()
+
+
+@pytest.mark.asyncio
+async def test_an_app_without_the_socket_route_starts_nothing():
+    # Skrift hooks are process-wide: once this module is imported, every Skrift app
+    # in the process runs them, including ones that never serve the socket.
+    app = Litestar(route_handlers=[])
+    await controller.start_background(app)
+    assert getattr(app.state, "webhook_socket_tasks", []) == []
+    await controller.stop_background(app)

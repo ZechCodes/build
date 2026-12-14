@@ -7,6 +7,7 @@ import { settled } from "./chatMenuSeed.mjs";
 // without starting account/transport orchestration. Its pairing field has the
 // same code traits as the production Add device sheet captured here.
 export const INPUT_SOURCES = {
+  "core/inboxCreateAgentForm.js": "workspace and agent labels (covered by groupedInbox)",
   "commentPop.js": "comment popover",
   "core/agentRail.js": "new conversation",
   "core/agentRolesPanel.js": "device settings",
@@ -87,6 +88,7 @@ export const INPUT_FILE_SOURCES = {
   "core/taskComposer.js": "hidden task attachment picker",
 };
 export const INPUT_RADIO_SOURCES = {
+  "core/inboxCreateAgentForm.js": "agent placement (covered by groupedInbox)",
   "core/secretComposer.js": "secret scope choices (covered by secretComposerLayout)",
   "core/webhookRotateDialog.js": "rotation revoke-now or overlap choices (covered by webhookSettings browser test)",
 };

@@ -41,8 +41,8 @@ export async function mountWatchedTaskInbox(page, basePath, { unread = false } =
         created_at: minutesAgo(6), updated_at: minutesAgo(6) }),
       makeTask("review-watched-task", 477, "Agent review", { status: "in_review",
         created_at: minutesAgo(3), updated_at: minutesAgo(3) }),
-      makeTask("done-watched-task", 478, "Completed inbox work", { status: "done" }),
-      makeTask("closed-watched-task", 479, "Closed inbox work", { state: "closed" }),
+      makeTask("done-watched-task", 478, "Completed inbox work", { status: "done", done_at: minutesAgo(2) }),
+      makeTask("closed-watched-task", 479, "Closed inbox work", { state: "closed", closed_at: minutesAgo(1) }),
       makeTask("unwatched-task", 480, "Unwatched inbox work", { watched: false }),
     ];
     await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);

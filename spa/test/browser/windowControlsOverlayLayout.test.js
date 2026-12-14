@@ -11,6 +11,12 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
+// The labelled New project action belongs to the Projects face.
+async function showProjects(page) {
+  await page.locator('[data-inbox-view="projects"]').evaluate(button => button.click());
+  await page.locator('#inbox-list[data-view="projects"]').waitFor({ state: "attached" });
+}
+
 it.each([
   [900, true, false], [900, false, false], [760, true, false], [760, false, false],
   [600, true, false], [600, false, false], [1280, false, false], [1280, true, true],
@@ -20,6 +26,7 @@ it.each([
     await mountWindowControls(page, basePath, { install: false, pinned });
     if (!pinned) await page.locator("#inbox-open").click();
     if (banner) await page.locator("#verbar").evaluate((element) => { element.hidden = false; });
+    await showProjects(page);
     const presentation = () => page.evaluate(() => {
       const styles = (selector, properties) => {
         const style = getComputedStyle(document.querySelector(selector));
@@ -52,6 +59,8 @@ for (const width of [1280, 901, 900, 600]) for (const pinned of [true, false]) {
         expect(geometry.head.height).toBe(44);
         expect(geometry.firstInbox.x).toBe(84);
         expect(geometry.firstToolbar.x).toBeLessThan(geometry.toolbar.x + 84);
+        expect(await page.locator("#inbox-add button").isVisible()).toBe(true);
+        await showProjects(page);
         expect(await page.locator("#inbox-new-project span").evaluate((element) => {
           const range = document.createRange();
           range.selectNodeContents(element);
@@ -221,6 +230,7 @@ it.each([
         await Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => {})));
       });
     }
+    await showProjects(page);
     const result = await page.evaluate(async (clicks) => {
       const samples = [];
       const collapsedStates = [];
@@ -259,6 +269,7 @@ it("switches directly to ordinary popover styling with reduced motion", async ()
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountWindowControls(page, basePath);
+    await showProjects(page);
     const firstFrame = await page.evaluate(async () => {
       const head = document.querySelector(".inbox-head");
       const button = document.querySelector(".inbox-new-project");

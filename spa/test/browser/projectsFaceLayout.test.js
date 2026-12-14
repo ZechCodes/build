@@ -141,15 +141,8 @@ for (const { label, width, height, hasTouch } of [
     await session.withPage(async ({ page, basePath }) => {
       await mountProjectsFace(page, basePath);
       await page.evaluate(() => window.__layoutModules.view.setInboxView("inbox"));
-      const ungrouped = page.locator("#inbox-list > .inbox-recent > .inbox-recent-toggle");
-      await ungrouped.waitFor();
-      const ungroupedBox = await ungrouped.boundingBox();
-      const ungroupedCaret = await ungrouped.locator(".inbox-recent-caret").boundingBox();
-      // Chromium can place the box a thousandth of a pixel off its column
-      // (32.999 for 33) while the view settles; the column is what matters.
-      expect(ungroupedBox.x).toBeCloseTo(label === "phone" ? 33 : 20, 1);
-      expect(ungroupedCaret.x).toBeCloseTo(ungroupedBox.x + 6, 1);
-
+      expect(await page.locator("#inbox-list .inbox-recent").count()).toBe(0);
+      expect(await page.locator("[data-inbox-group] .conversation-heading").count()).toBe(4);
       await page.evaluate(() => window.__layoutModules.view.setInboxView("projects"));
       const toggles = page.locator(".inbox-project .inbox-recent-toggle");
       expect(await toggles.count()).toBe(2);
@@ -305,7 +298,7 @@ for (const { label, width, height, hasTouch } of [
   }
 
   for (const theme of ["light", "dark"]) {
-    it(`visibly darkens standing, resting, ungrouped and head hover on ${label} ${theme} (#540)`, async () => {
+    it(`visibly darkens standing, resting, chat and head hover on ${label} ${theme} (#540)`, async () => {
       await session.withPage(async ({ page, basePath }) => {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await mountProjectsFace(page, basePath, { standing: true });
@@ -332,12 +325,11 @@ for (const { label, width, height, hasTouch } of [
           }
         }
         await page.evaluate(() => window.__layoutModules.view.setInboxView("inbox"));
-        const selector = '#inbox-list > [data-key="workspace:projects-review/build-live"]';
+        const selector = '#group-unread [data-kind="chat"] button';
         const { rest, hover } = await hoverPixels(page, selector, theme);
-        samples.push({ surface: "ungrouped", rest, hover, step: brightness(rest) - brightness(hover) });
-        for (const [channel, value] of hover.entries()) expect.soft(value, `ungrouped RGB ${channel}`).toBeLessThan(rest[channel]);
-        expect.soft(brightness(rest) - brightness(hover), "ungrouped visible step").toBeGreaterThanOrEqual(minimumStep);
-        for (const error of await rowMaskPixelErrors(page, selector)) expect.soft(error, "ungrouped mask").toBeLessThanOrEqual(1);
+        samples.push({ surface: "chat", rest, hover, step: brightness(rest) - brightness(hover) });
+        for (const [channel, value] of hover.entries()) expect.soft(value, `chat RGB ${channel}`).toBeLessThan(rest[channel]);
+        expect.soft(brightness(rest) - brightness(hover), "chat visible step").toBeGreaterThanOrEqual(minimumStep);
         if (process.env.BUILD_HOVER_EVIDENCE) await writeFile(`${process.env.BUILD_HOVER_EVIDENCE}/${label}-${theme}.json`,
           `${JSON.stringify({ width, theme, referenceStep, minimumStep, samples }, null, 2)}\n`);
       }, { width, height, hasTouch });

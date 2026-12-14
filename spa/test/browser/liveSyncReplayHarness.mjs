@@ -80,7 +80,7 @@ export async function runLiveSyncReplay({ revision, intervalMs = 375, stallMs = 
         };
         const address = (entityId, kind, sub = "") => ({ deviceId: "replay-device", entityId, kind, sub });
         const projects = Array.from({ length: 6 }, (_, index) => ({ id: `p${index}`, projectKey: `replay-device/p${index}`, project_id: `p${index}`, name: `Project ${index}`, metadata: "p".repeat(1750), entity_id: `run-${index}`, deviceId: "replay-device" }));
-        const agents = Array.from({ length: 109 }, (_, index) => ({ id: `agent-${index}`, conversation_id: `agent-${index}`, thread_id: `thread-${index}`, thread_generation_revision: 1, ordinal: index + 1, working: index === 0, state: "live", watched: index === 0, unread_count: index === 0 ? 1 : 0, read_through_sequence: 1100, name: `Agent ${index}` }));
+        const agents = Array.from({ length: 109 }, (_, index) => ({ id: `agent-${index}`, conversation_id: `agent-${index}`, thread_id: `thread-${index}`, thread_generation_revision: 1, ordinal: index + 1, working: index === 0, state: "live", watched: index < 2, unread_count: index === 0 ? 1 : 0, read_through_sequence: 1100, name: `Agent ${index}` }));
         const rows = projects.map((project, index) => ({ kind: "branch", deviceId: "replay-device", project_id: project.project_id, projectKey: project.projectKey, run_id: project.entity_id,
           worktree_id: `wt-${index}`, branch: `build/${index}`, state: "building", agents: agents.filter((_, number) => number % 6 === index),
           last_activity_ms: index === 0 ? Date.now() : Date.now() - 30 * 86400000, session_started_ms: (index === 0 ? Date.now() : Date.now() - 30 * 86400000) - 60000 }));
@@ -248,6 +248,10 @@ export async function runLiveSyncReplay({ revision, intervalMs = 375, stallMs = 
         window.__liveSyncMetrics.startupAttribution = readAttribution.createReadAttribution(() => performance.now(), sourcePhase);
         window.__liveSyncMetrics.startupStorageAttribution = readAttribution.createReadAttribution(() => performance.now(), sourcePhase);
         inbox.mountInboxList();
+        // Keep four visible conversations in the replay (two agents and two tasks).
+        for (const group of ["working", "idle"]) {
+          document.querySelector(`[data-inbox-group="${group}"] .conversation-heading[aria-expanded=false]`)?.click();
+        }
         const rail = agentRail.mountAgentRail(document.querySelector("#agent-rail"), {
           kind: "branch", branch: "build/0", deviceId: "replay-device", projectId: "p0", entityId: "run-0", openAgentId: "agent-0", panelOpen: true,
           call: fixture.context.rpc,
@@ -280,7 +284,7 @@ export async function runLiveSyncReplay({ revision, intervalMs = 375, stallMs = 
         stats.seedVisibleInboxRows = [...document.querySelectorAll("#inbox-list [data-key]")].filter((node) => node.getBoundingClientRect().height > 0).length;
         stats.seedCanvasCount = document.querySelectorAll("canvas").length;
         stats.animatingCanvasCount = canvas.animatingRendererCount();
-        stats.seedInboxRows = document.querySelectorAll("#inbox-list .inbox-entry").length;
+        stats.seedInboxRows = document.querySelectorAll("#inbox-list .conversation-row, #inbox-list .inbox-entry").length;
         const realSeen = new Set();
         stats.realPaintLatencies = [];
         stats.realPaintSchedulerTurns = [];

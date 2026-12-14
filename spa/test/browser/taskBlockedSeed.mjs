@@ -120,7 +120,7 @@ export async function mountBlockedInbox(page, basePath, { question = false, them
       await tracker.writeTaskRecord(deviceId, projectId, task.id, tracker.taskRecord(task, timeline));
     }
     await rule.rememberNeedsYouRule(deviceId, { tasks: { commentUserNotifies: true } });
-    await rail.initInboxRail(); inbox.setInboxView("inbox"); await feed.startFeed();
+    await rail.initInboxRail(); inbox.setInboxView("projects"); await feed.startFeed();
     if (innerWidth <= 900) await rail.setInboxCollapsed(true, { animate: false, persist: false, reveal: true });
   }, { tasks: blockedTasks(), deviceId: BLOCK_DEVICE, projectId: BLOCK_PROJECT, question });
   await page.locator('[data-key="tracker_task:blocked-user"]').waitFor();

@@ -33,9 +33,9 @@ pub const WEBHOOK_METHODS: [&str; 4] = [
     WEBHOOKS_ROTATE,
 ];
 
-/// Off until calls reach agents (#1520): one switch for dispatch and the
-/// advertised capability.
-pub(crate) const WEBHOOKS_ENABLED: bool = false;
+/// One switch for dispatch and the advertised capability. On since 3.55.0,
+/// once verified calls reach agents (#1520).
+pub(crate) const WEBHOOKS_ENABLED: bool = true;
 
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 100;
@@ -326,13 +326,16 @@ mod tests {
     }
 
     #[test]
-    fn the_verbs_and_capability_are_withheld_while_webhooks_are_off() {
+    fn the_verbs_and_capability_follow_the_rollout_switch() {
         let advertised = crate::api::capabilities(false);
         for name in WEBHOOK_METHODS.iter().chain([&WEBHOOKS_CAPABILITY]) {
             assert_eq!(advertised.contains(name), WEBHOOKS_ENABLED, "{name}");
         }
-        let refused = WebhookRollout::default().require().unwrap_err();
+        assert!(WEBHOOKS_ENABLED, "on since delivery is wired (#1520)");
+        assert!(WebhookRollout::default().require().is_ok());
+        let refused = WebhookRollout::override_for_test(false)
+            .require()
+            .unwrap_err();
         assert_eq!(refused.code(), "unsupported_feature");
-        assert!(WebhookRollout::override_for_test(true).require().is_ok());
     }
 }

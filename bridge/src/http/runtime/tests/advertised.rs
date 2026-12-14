@@ -7,8 +7,9 @@ const OPTIONAL_OPERATIONS: &str =
 
 /// Asserts an opening lists exactly the manifest operations this bridge
 /// advertises, in manifest order. The ones it withholds must be among the
-/// `bridge_withheld` operations the SPA and desktop clients treat as optional;
-/// while webhooks are off they are exactly those four, leaving 178 of 182.
+/// `bridge_withheld` operations the SPA and desktop clients treat as optional.
+/// Since 3.55.0 webhooks are on and the opening lists all 182; a 3.54.0
+/// bridge withheld exactly those four, leaving 178.
 pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
     let manifest = super::super::super::routes::manifest();
     let (expected, omitted): (Vec<_>, Vec<_>) = manifest.operations.iter().partition(|operation| {
@@ -29,9 +30,7 @@ pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
         omitted.iter().all(|id| withheld.contains(id)),
         "{omitted:?}"
     );
-    if !crate::api::v1::webhooks::WEBHOOKS_ENABLED {
-        assert_eq!(omitted, withheld);
-        assert_eq!(operation_ids.as_array().unwrap().len(), 178);
-        assert_eq!(manifest.operations.len(), 182);
-    }
+    assert!(omitted.is_empty(), "{omitted:?}");
+    assert_eq!(operation_ids.as_array().unwrap().len(), 182);
+    assert_eq!(manifest.operations.len(), 182);
 }

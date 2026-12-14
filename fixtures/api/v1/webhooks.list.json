@@ -1,6 +1,6 @@
 {
   "method": "webhooks.list",
-  "since": "3.54.0",
+  "since": "3.55.0",
   "params": {
     "project_id": "project-synthetic",
     "cursor": null,

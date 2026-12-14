@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 pub(super) const CREATE_TOOL: &str = "create_webhook";
 pub(super) const DELETE_TOOL: &str = "delete_webhook";
 
-/// Offered beside `webhooks.v1`: off until calls reach agents (#1520).
+/// Offered beside `webhooks.v1`, on since calls reach agents (#1520).
 pub(super) fn offered() -> bool {
     crate::api::v1::webhooks::WEBHOOKS_ENABLED
 }
@@ -125,29 +125,32 @@ mod tests {
         assert!(!names(&router, true)
             .iter()
             .any(|name| name.ends_with("_webhook")));
-        assert!(!offered(), "withheld until delivery is wired (#1520)");
+        assert!(offered(), "offered since delivery is wired (#1520)");
         for surface in [McpSurface::Coding, McpSurface::Project] {
-            assert!(!DoneServer::tool_names_of(surface)
-                .iter()
-                .any(|name| name.ends_with("_webhook")));
+            let listed = DoneServer::tool_names_of(surface);
+            for tool in [CREATE_TOOL, DELETE_TOOL] {
+                assert!(listed.iter().any(|name| name == tool), "{surface:?}");
+            }
         }
+        assert!(!DoneServer::tool_names_of(McpSurface::Router)
+            .iter()
+            .any(|name| name.ends_with("_webhook")));
     }
 
     #[test]
-    fn a_withheld_tool_is_unknown_on_every_surface() {
-        for server in [
-            DoneServer::new("task-1"),
-            DoneServer::for_owner("project-01H"),
-        ] {
-            let handled = server.handle_message(
-                &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                    "name": CREATE_TOOL,
-                    "arguments": {"label": "CI", "script": "/srv/hook.sh"}}})
-                .to_string(),
-            );
-            assert!(handled.action.is_none());
-            assert_eq!(reply_text(&handled)["result"]["isError"], true);
+    fn a_withheld_tool_is_not_handled_and_the_router_never_knows_it() {
+        let params = arguments(json!({"label": "CI", "script": "/srv/hook.sh"}));
+        for tool in [CREATE_TOOL, DELETE_TOOL] {
+            assert!(call(json!(1), tool, Some(&params), false).is_none());
         }
+        let handled = DoneServer::for_owner("router-abc").handle_message(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                "name": CREATE_TOOL,
+                "arguments": {"label": "CI", "script": "/srv/hook.sh"}}})
+            .to_string(),
+        );
+        assert!(handled.action.is_none());
+        assert_eq!(reply_text(&handled)["result"]["isError"], true);
     }
 
     #[test]

@@ -1212,10 +1212,15 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.54.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.55.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.55.0 advertises `webhooks.v1` and the four settings verbs, now that
+  verified calls reach agents (#1520); the opening lists all 182 operations.
+  Clients still gate on `webhooks.v1` and keep the four operations optional,
+  because a 3.54.0 bridge withholds them.
   3.54.0 serves `webhooks.list`, `webhooks.calls`, `webhooks.delete` and
   `webhooks.rotate` as explicit HTTP resources but advertises nothing new:
-  the verbs and `webhooks.v1` stay withheld until delivery is wired (#1520).
+  the verbs and `webhooks.v1` are registered and withheld, and its opening
+  lists 178 operations.
   3.53.0 advertises `tasks.waitingOnReviewApproval`. Task creation and
   dependency addition accept `{task_id, condition: "review_approved"}` alongside
   string IDs, which keep the Done condition. Prerequisite detail includes
@@ -1607,7 +1612,7 @@ the hosted reads are authoritative, with local progress overlaid by delivery
 id. A rotation's secret crosses only in that one reply, never in a cache,
 log or ACK-confirmed method. `webhooks.changed` (`{project_id, hook_ids,
 revision, truncated}`) is metadata only: it invalidates a scope and clients
-re-read. The controls stay gated until delivery is wired (#1520). Request and
+re-read. Request and
 response fixtures live in `fixtures/api/v1/`.
 
 The registry keeps hook state honest; refusing a call is delivery's job. A
@@ -1622,9 +1627,54 @@ with its first delete request. A re-pair marks the old pairing's hooks
 side for them, since they belong to another device's identity. A delete whose
 hosted reply says conflict or not found settles locally only after a hosted
 list shows the hook revoked or absent.
-Nothing in production yet refuses a delivered call for a revoked or missing
-target: #1520 owns that delivery-time refusal, and `webhooks.v1` stays
-withheld until it lands.
+Delivery refuses a call for a revoked or missing target at claim time and
+again just before admission (see [Webhook delivery](#webhook-delivery)).
+
+### Webhook delivery
+
+A paired device with a task store runs one background service that takes
+sealed webhook calls from the hosted service to its agents
+(`bridge/src/webhook_runner.rs`, `bridge/src/webhook_socket.rs`). It works
+with no browser connected. The daemon builds it in
+`bridge/src/app/webhooks/device.rs`. That builder shares the hook controls'
+keyring and script root, and the service is spawned only after update
+probation and the startup sweep.
+
+- **Startup.** Calls the last process left running return to pending (the
+  last attempt instead settles `script_interrupted`). Only then does the
+  socket dial. The runner claims nothing until a fresh welcome gives the
+  socket gate this connection's hook list.
+- **Receipt.** The socket commits each sealed call to `webhook_inbox`
+  before it answers `stored`. `stored` means the device has the call, not
+  that the call was delivered.
+- **Claim.** The oldest call passes the gate's hook list, the local hook
+  registry, which resolves the run behind the hook, and the agent roster.
+  The call is then opened with the device keyring. The registry and the
+  hook list are checked again before the pinned script runs off the app
+  lock. The script gets the trusted receipt time, so it can check a
+  provider signature's freshness.
+- **Admission.** Under the app lock the drain reconciles the message's
+  operation id first, then checks the hook list, the registry, the hook
+  list again and the roster. Only then does it post the script's answer to
+  the agent, as the webhook rather than as the user.
+- **Delivered.** A call counts as delivered only once that message is
+  durable. A lost reply or a crash after the post is reconciled by the
+  operation id, so each delivery posts at most one message and the script
+  never reruns for a post retry.
+- **Outcomes.** They reach hosted history by status and code only: no body,
+  output or headers. The pairs are `delivered`, `script_failed` (with
+  `script_exit_nonzero`, `script_timeout`, `script_output_invalid`,
+  `script_setup_failed` or `script_interrupted`) and `refused` (with
+  `decrypt_failed`, `hook_revoked`, `target_missing`, `target_closed`,
+  `target_mismatch` or `delivery_failed`, which follows ten failed posts).
+- **Interruptions.** A disconnect, a shutdown or a store outage leaves a
+  call or message where it is, uncharged. A hook that is gone from the
+  latest welcome, or whose local row is missing or unreadable, is refused
+  `hook_revoked`.
+
+`bridge/src/app/tests/webhook_end_to_end.rs` runs this whole path, from a
+fake hosted socket through a real pinned script to a real agent, for
+delivery and for each failure code.
 
 ### Sealed push content
 
@@ -4354,8 +4404,8 @@ settings are retained, and the empty conversation opens in the same place.
 
 ### MCP tools
 
-While webhooks are offered (the bridge's `WEBHOOKS_ENABLED` rollout, off until
-#1520 wires delivery), Coding and Project sessions list `create_webhook`
+While webhooks are offered (the bridge's `WEBHOOKS_ENABLED` rollout switch,
+on since delivery was wired in #1520), Coding and Project sessions list `create_webhook`
 (`label`, absolute `script`) and `delete_webhook` (`hook_id`); otherwise both
 are unknown tools and the bridge refuses them too. The project and the target
 agent come from the calling session's binding, never from an argument. Create

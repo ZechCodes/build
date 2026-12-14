@@ -107,6 +107,19 @@ describe("HTTP session adapter and fences", () => {
     session.close();
   });
 
+  it("accepts the 182-operation 3.55 opening and the 178-operation 3.54 opening, not one missing a required operation", () => {
+    const routes = createHttpRoutes(resources);
+    const all = resources.transport.operation_ids;
+    expect(all).toHaveLength(182);
+    expect(all).toEqual(expect.arrayContaining(webhookOperations));
+    const withheld = all.filter((id) => !webhookOperations.includes(id));
+    expect(withheld).toHaveLength(178);
+    const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
+    expect(() => validateHttpOpening(at("3.55.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.54.0", withheld), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.54.0", withheld.filter((id) => id !== "tasks_get")), routes)).toThrow(expect.objectContaining({ code: "unsupported" }));
+  });
+
   it("refuses an opening missing any operation outside the shared optional fixture", () => {
     expect(optional.legacy_client_optional).toEqual([
       "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal,

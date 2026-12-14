@@ -6505,6 +6505,50 @@ describe("sending to an agent that is already there", () => {
     await flush();
   };
 
+  it("reopens a refused suggested option so the same choice can be sent again", async () => {
+    const firstReply = Promise.withResolvers();
+    const answer = bridge.call;
+    bridge.call = vi.fn(async (method, params) => {
+      if (method !== "thread.post" || callsTo(method).length) return answer(method, params);
+      calls.push({ method, params });
+      return firstReply.promise;
+    });
+    const option = () => timeline()?.querySelector('[data-option-id="inspect"]');
+    const sendChoice = () => timeline()?.querySelector(".thread-options-send");
+    const pendingChoice = () => timeline()?.querySelector('[data-delivery-status="sending"]');
+    await writeRailThread("run-3", "ag-1", { items: [{
+      type: "message",
+      data: {
+        id: "offer-1", sequence: 1, role: "agent", body: "What should I do next?",
+        options: [{ id: "inspect", label: "Inspect the log" }],
+      },
+    }] });
+    await mount({}, () => waitForRailPaint(() => expect(option()?.disabled).toBe(false)));
+
+    option().click();
+    sendChoice().click();
+    expect(option().disabled).toBe(true);
+    expect(sendChoice().disabled).toBe(true);
+    await waitForCall("thread.post");
+    await waitForRailPaint(() => expect(pendingChoice()).toBeTruthy());
+    expect(option().disabled).toBe(true);
+    firstReply.reject(new Error("Option reply refused"));
+    await called(refreshFeed);
+    expect(notifyError).toHaveBeenCalledWith("Message failed", "Option reply refused");
+
+    await waitForRailPaint(() => expect(pendingChoice()).toBeNull());
+    expect(option().disabled).toBe(false);
+    expect(option().getAttribute("aria-pressed")).toBe("true");
+    expect(sendChoice().disabled).toBe(false);
+    sendChoice().click();
+    await waitForCall("thread.post", 2);
+    expect(callsTo("thread.post").map(({ params }) => params.option_reply)).toEqual([
+      { message_id: "offer-1", option_ids: ["inspect"] },
+      { message_id: "offer-1", option_ids: ["inspect"] },
+    ]);
+    await called(refreshFeed, () => refreshFeed.mock.calls.length >= 2);
+  });
+
   // Task #58: the device's limit remains visible while the conversation
   // still delivers messages.
   it("shows a usage limit without attributing a queued message to it", async () => {

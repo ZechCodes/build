@@ -706,3 +706,280 @@ fn still_held_waiter_marks_nothing() {
         "unassigned and moved back"
     );
 }
+
+fn review5_writer_steps(store: &Store, work: impl FnOnce()) -> u64 {
+    {
+        let conn = store.writer_for_test();
+        conn.flush_prepared_statement_cache();
+        STEPS.set(0);
+        conn.trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(count_all_steps));
+    }
+    work();
+    store
+        .writer_for_test()
+        .trace_v2(TraceEventCodes::empty(), None);
+    STEPS.get()
+}
+
+fn review5_measure_update(sql: &str) -> (u64, u64) {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let conn = store.writer_for_test();
+    insert_backlog(&conn, "task", 1, 3, "{}");
+    conn.execute(
+        "UPDATE tracker_tasks SET status='ready',number=1000000,record=json_object('assignee',json_object('kind','agent','agent_id','one')) WHERE number=3",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+        VALUES('task-000003','task-000002',0,1000000)",
+        [],
+    )
+    .unwrap();
+    let episode = serde_json::json!([
+        serde_json::json!(["parked", "backlog", null, null]).to_string(),
+        "recipient"
+    ])
+    .to_string();
+    conn.execute("INSERT INTO task_custody_receipts(task_id,episode,sent_ms,count) SELECT id,?1,0,1 FROM tracker_tasks WHERE number=2", [&episode]).unwrap();
+
+    conn.execute("INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number) VALUES('task-000001','task-000002',0,1)",[]).unwrap();
+    drop(conn);
+
+    let change = |value: &str| {
+        review5_writer_steps(&store, || {
+            store
+                .in_transaction(|tx| {
+                    tx.execute(sql, [value])?;
+                    Ok(())
+                })
+                .unwrap()
+        })
+    };
+    let small = change("two");
+    let conn = store.writer_for_test();
+    insert_backlog(&conn, "waiter", 10, 10_009, "{}");
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+        SELECT id,'task-000002',0,number FROM tracker_tasks WHERE id LIKE 'waiter-%'",
+        [],
+    )
+    .unwrap();
+
+    drop(conn);
+    let large = change("three");
+    let conn = store.writer_for_test();
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM task_custody_receipts", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM task_custody_wait_ends", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    println!("full writer steps {sql}: {small} -> {large}");
+    (small, large)
+}
+
+#[test]
+fn review5_reassign_real_writer_cost() {
+    let (small,large)=review5_measure_update("UPDATE tracker_tasks SET record=json_set(record,'$.assignee.agent_id',?1) WHERE id='task-000003'");
+    assert!(
+        large < small + 1000,
+        "reassignment commit steps {small} -> {large}"
+    );
+}
+
+#[test]
+fn review5_unheld_body_real_writer_cost() {
+    let (small, large) = review5_measure_update(
+        "UPDATE tracker_tasks SET record=json_set(record,'$.body',?1) WHERE id='task-000001'",
+    );
+    assert!(
+        large < small + 1000,
+        "body-only commit steps {small} -> {large}"
+    );
+}
+
+#[test]
+fn review5_empty_writer_cost() {
+    let (small, large) = review5_measure_update("UPDATE tracker_tasks SET status=?1 WHERE 0");
+    assert!(
+        large < small + 1000,
+        "empty commit steps {small} -> {large}"
+    );
+}
+
+#[test]
+fn review5_requeue_by_task_cost() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let measure = || {
+        review5_writer_steps(&store, || {
+            store
+                .in_transaction(|tx| {
+                    crate::store::delivery_intents::notices::requeue_held(tx, "unrelated")?;
+                    Ok(())
+                })
+                .unwrap()
+        })
+    };
+    let small = measure();
+    {
+        let conn = store.writer_for_test();
+        insert_backlog(&conn, "other", 1, 10_000, "{}");
+        conn.execute(
+            "INSERT INTO tracker_delivery_notices(id,task_id,project_key,state,record)
+        SELECT 'notice-'||id,id,'project','waiting','{}' FROM tracker_tasks",
+            [],
+        )
+        .unwrap();
+    }
+    let large = measure();
+    println!("requeue by task {small} -> {large}");
+    assert!(
+        large < small + 1000,
+        "unrelated waiting notices, requeue steps {small} -> {large}"
+    );
+}
+
+#[test]
+fn review5_trigger_cookie_and_repair() {
+    let temp = tempfile::tempdir().unwrap();
+    let inspect = || {
+        let store = Store::new(temp.path()).unwrap();
+        let conn = store.writer_for_test();
+        for (name, sql) in super::wait_end_triggers() {
+            let stored: String = conn
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?1",
+                    [name],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(stored, sql);
+        }
+        conn.query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let a = inspect();
+    let b = inspect();
+    assert_eq!(a, b);
+    {
+        let store = Store::new(temp.path()).unwrap();
+        store.writer_for_test().execute_batch("DROP TRIGGER task_custody_wait_unlinked;
+          CREATE TRIGGER task_custody_wait_unlinked AFTER DELETE ON tracker_task_dependencies BEGIN SELECT 1; END;
+          DROP TRIGGER task_custody_prerequisite_changed;").unwrap();
+    }
+    let c = inspect();
+    assert!(c > b);
+    assert_eq!(c, inspect());
+    println!("schema cookies {a}, {b}, {c}, {c}");
+}
+
+#[test]
+fn review5_release_read_while_writer_busy() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let reader = store.clone();
+    let (ready, started) = channel();
+    let (done, finished) = channel();
+    let guard = store.writer_for_test();
+    let handle = std::thread::spawn(move || {
+        ready.send(()).unwrap();
+        let _ = reader.unblocked_release_standing("project", "task", "event");
+        done.send(()).unwrap();
+    });
+    started.recv().unwrap();
+    let result = finished.recv_timeout(Duration::from_millis(500));
+    drop(guard);
+    handle.join().unwrap();
+    assert!(result.is_ok(), "release read waited for writer mutex");
+}
+
+#[test]
+fn review5_pending_replacement_writer_cost() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let now = "2026-12-13T14:00:00Z";
+    let p = store
+        .create_tracker_task_waiting_on(
+            Task::drafted("project", "Parked", Actor::User, now),
+            &[],
+            &[],
+        )
+        .unwrap();
+    insert_backlog(&store.writer_for_test(), "older", 2, 10001, "{}");
+    let mut draft = Task::drafted("project", "Pending", Actor::User, now);
+    draft.status = "ready".into();
+    let task = store
+        .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&p.id))
+        .unwrap();
+    let replace = || {
+        let task = store.load_tracker_task(&task.id).unwrap().unwrap();
+        let assigned = store
+            .accept_delivery_intent(
+                &task,
+                &[],
+                crate::store::DeliveryIntent {
+                    id: String::new(),
+                    task_id: task.id.clone(),
+                    project_path: task.project_path.clone(),
+                    generation: 0,
+                    actor: Actor::User,
+                    sender: None,
+                    note: None,
+                    target: serde_json::json!({"kind":"new_workspace"}),
+                    operation_id: String::new(),
+                    state: String::new(),
+                    reservation: serde_json::Value::Null,
+                    admitted: None,
+                    error: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(assigned.state, "waiting");
+    };
+    replace();
+    let episode = serde_json::json!([
+        serde_json::json!(["parked", "backlog", null, null]).to_string(),
+        "recipient"
+    ])
+    .to_string();
+    store
+        .writer_for_test()
+        .execute(
+            "INSERT INTO task_custody_receipts(task_id,episode,sent_ms,count) VALUES(?1,?2,0,1)",
+            [&p.id, &episode],
+        )
+        .unwrap();
+    let small = review5_writer_steps(&store, replace);
+    store
+        .writer_for_test()
+        .execute(
+            "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+        SELECT id,?1,0,number FROM tracker_tasks WHERE id LIKE 'older-%'",
+            [&p.id],
+        )
+        .unwrap();
+    let large = review5_writer_steps(&store, replace);
+    let conn = store.writer_for_test();
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM task_custody_receipts", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    println!("pending replacement {small} -> {large}");
+    assert!(
+        large < small + 2000,
+        "pending replacement commit steps {small} -> {large}"
+    );
+}

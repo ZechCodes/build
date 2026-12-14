@@ -3312,7 +3312,10 @@ mod tests {
         let h = server().handle_message(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let v = parse(&h.reply.unwrap());
         let tools = v["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 7 + WORKSPACE_TOOLS.len() + TASK_TOOLS.len());
+        assert_eq!(
+            tools.len(),
+            7 + WORKSPACE_TOOLS.len() + TASK_TOOLS.len() + WEBHOOK_TOOLS.len()
+        );
         assert_eq!(tools[0]["name"], "post_thread_message");
         assert_eq!(tools[1]["name"], "message_agent");
         assert_eq!(tools[2]["name"], "search_conversation");
@@ -3905,6 +3908,9 @@ mod tests {
         "update_review_base",
     ];
 
+    /// Offered after the board on both working surfaces since 3.55.0 (#1520).
+    const WEBHOOK_TOOLS: [&str; 2] = ["create_webhook", "delete_webhook"];
+
     #[test]
     fn task_secret_mcp_attach_contract() {
         let name = "attach_task_secrets";
@@ -3914,6 +3920,10 @@ mod tests {
             let legacy = legacy.as_array().unwrap();
             let capable = capable.as_array().unwrap();
             assert_eq!(capable.len(), legacy.len() + 1);
+            let (capable, webhooks) = capable.split_at(capable.len() - WEBHOOK_TOOLS.len());
+            for (tool, expected) in webhooks.iter().zip(WEBHOOK_TOOLS) {
+                assert_eq!(tool["name"], expected);
+            }
             let task_tools = &capable[capable.len() - 27..];
             for (tool, expected) in task_tools.iter().zip(TASK_TOOLS) {
                 assert_eq!(tool["name"], expected);
@@ -4055,7 +4065,10 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             let mut all_names = names(&legacy);
-            all_names.push("attach_task_secrets".into());
+            all_names.insert(
+                all_names.len() - WEBHOOK_TOOLS.len(),
+                "attach_task_secrets".into(),
+            );
             assert_eq!(names(&capable), all_names);
             for (name, target, required) in [
                 ("create_task", "new_body", json!(["title"])),
@@ -4855,7 +4868,8 @@ mod tests {
                 // its project and is offered no such tool.
                 &["set_name", "set_workspace_name"][..],
                 &WORKSPACE_TOOLS[..],
-                &TASK_TOOLS[..]
+                &TASK_TOOLS[..],
+                &WEBHOOK_TOOLS[..],
             ]
             .concat(),
             "a coding agent has its conversation, the workspaces of its project, and its board"
@@ -4876,6 +4890,7 @@ mod tests {
                 ][..],
                 &conversation[..],
                 &TASK_TOOLS[..],
+                &WEBHOOK_TOOLS[..],
             ]
             .concat(),
             "and the project agent has the same three, plus the project's own sources"

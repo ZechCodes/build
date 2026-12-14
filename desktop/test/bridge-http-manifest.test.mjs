@@ -153,6 +153,20 @@ test("failed-message dismissal is available on new openings and optional on olde
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
 });
 
+test("desktop opens the 182-operation 3.55 opening and the 178-operation 3.54 opening", () => {
+  const current = manifest();
+  const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
+  assert.equal(current.transport.operation_ids.length, 182);
+  for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
+  assert.doesNotThrow(() => compatibleTransport(current, current.transport));
+  const withheld = current.transport.operation_ids.filter((id) => !webhooks.includes(id));
+  assert.equal(withheld.length, 178);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withheld }));
+  assert.throws(() => compatibleTransport(current, {
+    ...current.transport, operation_ids: withheld.filter((id) => id !== "tasks_get"),
+  }), { code: "incompatible_transport" });
+});
+
 test("reviewed upload exceptions and stream requirements remain exact", () => {
   const m = manifest();
   const route = (method) => m.operations.find((o) => o.method === method);

@@ -1,6 +1,6 @@
 {
   "method": "webhooks.rotate",
-  "since": "3.54.0",
+  "since": "3.55.0",
   "params": {
     "hook_id": "hook-synthetic-1",
     "mode": "overlap",

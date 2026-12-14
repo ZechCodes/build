@@ -4,10 +4,6 @@
 use super::*;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use hpke::aead::ChaCha20Poly1305;
-use hpke::kdf::HkdfSha256;
-use hpke::kem::X25519HkdfSha256;
-use hpke::{Deserializable, OpModeS, Serializable};
 use std::collections::BTreeSet;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -68,42 +64,7 @@ fn header(delivery_id: &str, device_epoch: u64, key_version: u64) -> EnvelopeHea
     }
 }
 
-/// A CSPRNG for the test sealer, on the libsodium source the bridge already
-/// uses (`hpke` wants `rand_core` 0.9's traits).
-struct SodiumRng;
-
-impl hpke::rand_core::RngCore for SodiumRng {
-    fn next_u32(&mut self) -> u32 {
-        u32::from_le_bytes(crate::transport::random_bytes(4).try_into().unwrap())
-    }
-    fn next_u64(&mut self) -> u64 {
-        u64::from_le_bytes(crate::transport::random_bytes(8).try_into().unwrap())
-    }
-    fn fill_bytes(&mut self, dst: &mut [u8]) {
-        dst.copy_from_slice(&crate::transport::random_bytes(dst.len()));
-    }
-}
-
-impl hpke::rand_core::CryptoRng for SodiumRng {}
-
-/// What the hosted ingress does, for envelopes the fixture cannot hold
-/// (keys generated in the test).
-fn seal(public_key: &[u8], header: &EnvelopeHeader, plaintext: &[u8]) -> Vec<u8> {
-    let encoded = encode_header(header);
-    let public = <X25519HkdfSha256 as hpke::Kem>::PublicKey::from_bytes(public_key).unwrap();
-    let info = [INFO_LABEL, encoded.as_slice()].concat();
-    let (enc, ciphertext) =
-        hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256, _>(
-            &OpModeS::Base,
-            &public,
-            &info,
-            plaintext,
-            b"",
-            &mut SodiumRng,
-        )
-        .unwrap();
-    [encoded, enc.to_bytes().to_vec(), ciphertext].concat()
-}
+use super::test_seal::seal;
 
 fn body_only(body: &[u8]) -> Vec<u8> {
     [&[0u8, 0][..], body].concat()

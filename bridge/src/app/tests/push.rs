@@ -271,7 +271,8 @@ async fn the_greeting_announces_push_events() {
             "rtc.diagnostics",
             "harnesses.changed",
             "compaction.changed",
-            "secrets.changed"
+            "secrets.changed",
+            "webhooks.changed"
         ]),
         "{hello:?}"
     );

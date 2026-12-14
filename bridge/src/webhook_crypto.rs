@@ -50,6 +50,16 @@ pub const MAX_HEADER_VALUE_BYTES: usize = 1024;
 /// The hosted seven-day retention of sealed deliveries, plus an hour of slack.
 pub const RETIRED_KEY_RETENTION_MS: u64 = (7 * 24 + 1) * 60 * 60 * 1000;
 
+/// The one clock key retirement and pruning read: the wall clock, in ms
+/// since the epoch. Retirement and its retention cutoff must share it.
+pub fn key_clock_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
 /// Signature headers the ingress may carry, lowercase. Credentials
 /// (`authorization`, `cookie`, `x-gitlab-token`, Build's own) are never here.
 pub const SIGNATURE_HEADER_ALLOWLIST: [&str; MAX_HEADERS] = [
@@ -132,5 +142,7 @@ pub enum KeyringError {
     InvalidStored,
 }
 
+#[cfg(test)]
+pub(crate) mod test_seal;
 #[cfg(test)]
 mod tests;

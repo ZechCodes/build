@@ -303,13 +303,19 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   assert.equal(dismissal.api_version, "3.52.0");
   assert.ok(dismissal.capabilities.includes("threads.dismissFailed"));
   assert.ok(!dismissal.capabilities.includes("tasks.waitingOnReviewApproval"));
-  const approvals = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.53.json", import.meta.url)));
+  const approvals = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.53.json", import.meta.url)));
   assert.equal(approvals.api_version, "3.53.0");
   assert.ok(approvals.capabilities.includes("tasks.waitingOnReviewApproval"));
   assert.ok(!approvals.verbs.includes("webhooks.list"));
-  assert.equal(greeting.api_version, "3.54.0");
+  const withheld = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.54.json", import.meta.url)));
+  assert.equal(withheld.api_version, "3.54.0");
+  assert.ok(!withheld.capabilities.includes("webhooks.v1"));
+  assert.ok(!withheld.verbs.includes("webhooks.list"));
+  assert.equal(greeting.api_version, "3.55.0");
   assert.ok(greeting.capabilities.includes("tasks.waitingOnReviewApproval"));
-  assert.ok(!greeting.capabilities.includes("webhooks.v1"));
+  assert.ok(greeting.capabilities.includes("webhooks.v1"));
+  for (const verb of ["webhooks.list", "webhooks.calls", "webhooks.delete", "webhooks.rotate"])
+    assert.ok(greeting.capabilities.includes(verb), verb);
   assert.ok(greeting.capabilities.includes("tasks.stalled"));
   assert.ok(greeting.capabilities.includes("secrets.management"));
   assert.ok(greeting.capabilities.includes("tasks.asks"));

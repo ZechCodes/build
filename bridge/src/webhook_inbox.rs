@@ -30,15 +30,23 @@ pub enum TargetCheck {
     Refuse(WebhookFailureCode),
 }
 
-/// The local hook registry and agent roster, as the inbox sees them. An
-/// `Err` is a transient lookup failure: the call is left as it is.
+/// The local hook registry and agent roster, as the inbox sees them.
+///
+/// An `Err` means the whole registry did not answer (its store is
+/// unavailable), never that one call's target is in doubt: the call is left
+/// as it is, charged nothing, and a drain stops there until a later one, so
+/// no other call overtakes it. A target that is gone, closed or changed is a
+/// [`TargetCheck::Refuse`], which settles that call alone.
 pub trait WebhookTargets {
     fn check(&self, id: &WebhookCallId, binding: &WebhookBinding) -> Result<TargetCheck, String>;
 }
 
 /// Where queued messages go. `enqueue` must be idempotent on
 /// `message.operation_id`; `already_enqueued` answers whether an earlier
-/// attempt landed even though its reply was lost.
+/// attempt landed even though its reply was lost. Its `Err`, like
+/// [`WebhookTargets::check`]'s, means receipts could not be read at all:
+/// the message stays queued, uncharged and unposted, and the drain stops, so
+/// an uncertain receipt never leads to a post.
 pub trait WebhookMessageSink {
     fn already_enqueued(&self, operation_id: &str) -> Result<bool, String>;
     fn enqueue(&mut self, message: &PendingWebhookMessage) -> Result<(), EnqueueError>;

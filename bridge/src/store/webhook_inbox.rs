@@ -337,15 +337,24 @@ impl Store {
     /// failed read is an error, never an empty set: an empty set would let
     /// the keyring delete keys a backlog still needs.
     pub fn webhook_retained_key_versions(&self) -> Result<BTreeSet<u64>, StoreError> {
-        let sql = format!(
-            "SELECT DISTINCT key_version FROM webhook_inbox WHERE state IN {SEALED_STATES}"
-        );
+        retained_key_versions(&self.connection())
+    }
+
+    /// Run `prune` with the retained key versions while still holding the
+    /// writer, so no receipt commits between the scan and the prune. A failed
+    /// scan returns the error without running `prune`. `prune` must not touch
+    /// this store, await or use the network: it runs under the writer lock,
+    /// which makes the lock order writer → key store.
+    ///
+    /// A receipt blocked behind the prune commits after it. The keyring's
+    /// retention covers that one: see `webhook_runner`'s module docs.
+    pub fn webhook_with_retained_key_versions<T>(
+        &self,
+        prune: impl FnOnce(&BTreeSet<u64>) -> T,
+    ) -> Result<T, StoreError> {
         let conn = self.connection();
-        let versions = conn
-            .prepare_cached(&sql)?
-            .query_map([], |row| u64_at(row, 0))?
-            .collect::<Result<_, _>>()?;
-        Ok(versions)
+        let versions = retained_key_versions(&conn)?;
+        Ok(prune(&versions))
     }
 
     /// Forget reported outcomes settled before `settled_before_ms`. A replay
@@ -585,6 +594,16 @@ fn outcome_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WebhookOutcome>
         settled_at_ms: u64_at(row, 7)?,
         operation_id: row.get(8)?,
     })
+}
+
+fn retained_key_versions(conn: &Connection) -> Result<BTreeSet<u64>, StoreError> {
+    let sql =
+        format!("SELECT DISTINCT key_version FROM webhook_inbox WHERE state IN {SEALED_STATES}");
+    let versions = conn
+        .prepare_cached(&sql)?
+        .query_map([], |row| u64_at(row, 0))?
+        .collect::<Result<_, _>>()?;
+    Ok(versions)
 }
 
 #[cfg(test)]

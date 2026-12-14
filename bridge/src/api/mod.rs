@@ -92,7 +92,8 @@ use std::collections::BTreeSet;
 /// 3.51.0 adds persistent task asks and explicit comment dismissal (#1464).
 /// 3.53.0 adds per-prerequisite review approval conditions (#1535).
 /// 3.54.0 adds the withheld webhook settings verbs (#1519).
-pub const API_VERSION: &str = "3.54.0";
+/// 3.55.0 advertises `webhooks.v1` and the webhook settings verbs (#1520).
+pub const API_VERSION: &str = "3.55.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -121,7 +122,7 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
-    // Since 3.54.0: webhook settings (#1519), withheld until delivery (#1520).
+    // Since 3.55.0: webhook settings (#1519), advertised once delivery is wired (#1520).
     v1::webhooks::WEBHOOKS_CAPABILITY,
     "tasks.asks",    // Since 3.51.0: pending ask comments and dismissal (#1464).
     "tasks.stalled", // Since 3.50.0: task stall markers and project thresholds (#1460).
@@ -245,8 +246,8 @@ pub const TASKS_SUBTASKS_CAPABILITY: &str = "tasks.subtasks";
 /// lists and sync scopes, and `subtasks`/`parent` on rows and tasks.get (#1220).
 pub const TASKS_LIST_SUBTASKS_CAPABILITY: &str = "tasks.listSubtasks";
 /// Registered methods and features withheld from the greeting. The webhook
-/// settings verbs and `webhooks.v1` wait here until calls reach agents
-/// (#1520), when [`v1::webhooks::WEBHOOKS_ENABLED`] turns on.
+/// settings verbs and `webhooks.v1` waited here through 3.54.0; since 3.55.0
+/// [`v1::webhooks::WEBHOOKS_ENABLED`] is on and nothing is withheld.
 pub const UNADVERTISED_CAPABILITIES: &[&str] = if v1::webhooks::WEBHOOKS_ENABLED {
     &[]
 } else {

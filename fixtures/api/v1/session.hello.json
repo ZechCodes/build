@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.54.0",
+    "api_version": "3.55.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -287,6 +287,11 @@
       "unread.watchScoped",
       "updates.replaceDevelopmentBuild",
       "user.present",
+      "webhooks.calls",
+      "webhooks.delete",
+      "webhooks.list",
+      "webhooks.rotate",
+      "webhooks.v1",
       "workspace.add_directory",
       "workspace.create",
       "workspace.delete",

@@ -148,7 +148,10 @@ fn next_release_standing(
     conn: &Connection,
     excluded_projects: &[String],
 ) -> Result<Option<(String, ReleaseStanding)>, StoreError> {
-    let Some(notice) = ready_notices(conn, 1, excluded_projects)?.into_iter().next() else {
+    let Some(notice) = ready_notices(conn, 1, excluded_projects)?
+        .into_iter()
+        .next()
+    else {
         return Ok(None);
     };
     if notice.payload["kind"] != "unblocked" {

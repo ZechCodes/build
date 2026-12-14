@@ -542,3 +542,83 @@ fn parent_rename_publishes_child_digest_even_when_maintenance_is_superseded() {
     expected["parent"]["title"] = json!("New parent title");
     assert_eq!(published_watched_task(&app, child), expected);
 }
+
+#[test]
+fn delayed_maintenance_rejects_a_previous_project_registration() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, _) = tracked(home.path());
+    app.initialize_snapshot_projection();
+    let source = tempfile::tempdir().unwrap();
+    let project = added_project(&mut app, source.path());
+    let key = app.tracker_project_path(&project).unwrap();
+    let task = crate::tracker::Task::drafted(
+        &key,
+        "Task retained from a previous registration",
+        crate::tracker::Actor::User,
+        &crate::store::now_rfc3339(),
+    );
+    app.tracker_store()
+        .unwrap()
+        .create_tracker_task(task, &[])
+        .unwrap();
+    let config = app.config_value(&app.projects_dir, app.default_harness, app.isolation);
+    let registration = config["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == project)
+        .unwrap();
+    let delayed = app.capture_project_task_refresh().load();
+
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+    app.projects.remove(&project);
+    app.tracker_store()
+        .unwrap()
+        .delete_tracker_tasks_of_project(&key, |_| Ok(()))
+        .unwrap();
+    assert_eq!(
+        app.restore_configured_project(registration),
+        Some(project.clone())
+    );
+    assert_eq!(app.tracker_project_path(&project).unwrap(), key);
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+    assert!(app.snapshot_watched_task_rows().is_empty());
+}
+
+#[test]
+fn maintenance_hides_cached_rows_after_a_store_key_change() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let old_task = filed(&mut app, &project, "Task under the old key");
+    app.initialize_snapshot_projection();
+    let delayed = app.capture_project_task_refresh().load();
+
+    let mut config = app.config_value(&app.projects_dir, app.default_harness, app.isolation);
+    config["projects"][0]["project_key"] = json!("replacement-key");
+    assert_eq!(
+        app.restore_configured_project(&config["projects"][0]),
+        Some(project.clone())
+    );
+    assert_eq!(
+        app.tracker_project_path(&project).unwrap(),
+        "replacement-key"
+    );
+    let view = app.read_view.load();
+    let board = view.get("board.list", "").unwrap();
+    assert!(board["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["task_id"] != old_task["id"]));
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+
+    app.install_project_task_refresh(delayed);
+    app.publish_snapshot_projection();
+
+    assert!(app.snapshot_watched_task_rows().is_empty());
+    assert_eq!(app.project_task_counts(&project), (0, 0));
+}

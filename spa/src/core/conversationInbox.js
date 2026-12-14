@@ -7,6 +7,12 @@ import { renderInboxGroups, mountInboxAdd } from "./inboxGroupView.js";
 import { publishInboxAttentionCount } from "./inboxAttention.js";
 import { projectMenuModel } from "./toolbarModel.js";
 
+// A message time becomes a date at local midnight, including on DST changes.
+function nextRedraw(list, now, deadline) {
+  if (!list.querySelector("time")) return deadline;
+  return Math.min(deadline ?? Infinity, new Date(now).setHours(24, 0, 0, 0));
+}
+
 export function createConversationInbox({ redraw, open, create, renderTask }) {
   const grouping = createInboxGroups();
   const expanded = new Set(["unread"]);
@@ -50,6 +56,7 @@ export function createConversationInbox({ redraw, open, create, renderTask }) {
     if (visible && list) {
       renderInboxGroups(list, { ...options, ...result, projects, onFilter, onClear, onToggle,
         renderTask, onOpen: key => open(rows.find(row => row.key === key)) });
+      return nextRedraw(list, now, result.nextAt);
     }
     return result.nextAt;
   }

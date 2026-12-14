@@ -58,3 +58,33 @@ it("shows the actual status of a row staying in its old group and the agent behi
   renderInboxGroups(list, model);
   expect(list.querySelector(".conversation-context").textContent).toBe("Done · Build · Tracker");
 });
+
+it("follows keyboard focus to the row or the folded group that now contains it", () => {
+  renderInboxGroups(list, model);
+  list.querySelector(".conversation-row button").focus();
+  model.groups.unread = [];
+  model.groups.working = [{ ...row, working: true, unreadCount: 0 }];
+  model.expanded.add("working");
+  renderInboxGroups(list, model);
+  expect(document.activeElement).toBe(list.querySelector("#group-working .conversation-row button"));
+  model.groups.working = [];
+  model.groups.idle = [{ ...row, unreadCount: 0 }];
+  renderInboxGroups(list, model);
+  expect(document.activeElement).toBe(list.querySelector("[data-inbox-group=idle] .conversation-heading"));
+});
+
+it("offers Clear Filters without announcing a zero count", () => {
+  renderInboxGroups(list, { ...model, kind: "chat" });
+  expect(list.querySelector("[data-inbox-clear]").closest("[hidden]")).toBeNull();
+  expect(list.querySelector("[role=status]").textContent).toBe("");
+  list.querySelector("[data-inbox-clear]").click();
+  expect(change).toHaveBeenCalledOnce();
+});
+
+it("uses the render time for dates and names the unread badge", () => {
+  const now = new Date(2025, 4, 15, 12).getTime();
+  model.groups.unread = [{ ...row, lastMessageMs: now }];
+  renderInboxGroups(list, { ...model, now });
+  expect(list.querySelector("time").textContent).toBe(new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(now));
+  expect(list.querySelector('.conversation-count[role=img][aria-label="4 unread"]')).not.toBeNull();
+});

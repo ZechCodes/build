@@ -5,14 +5,18 @@
 //! published, so a lost publication reply re-sends the same version and
 //! public key instead of minting another; confirmation is persisted after the
 //! hosted side has it. Every read-modify-write runs under one lock, so racing
-//! registrations share one pending key. #1520 reuses this store for opening,
-//! retention and revocation.
+//! registrations share one pending key. #1520's runner holds a clone of the
+//! same store for opening and retention pruning.
+//!
+//! Explicit revocation is not wired: [`RecipientKeyring::revoke`] has no
+//! production caller, and the hosted withdrawal it must pair with is not
+//! called either. #1600 adds both, with a persisted, retried operation.
 //!
 //! A file that is unreadable, corrupt or another device's is refused and left
 //! in place: replacing it would destroy keys sealed deliveries still need.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use super::{KeyringError, RecipientKeyRegistration, RecipientKeyring, StoredRecipientKeyring};
 
@@ -37,10 +41,15 @@ pub enum KeyStoreError {
     Keyring(#[from] KeyringError),
 }
 
+/// Clones share one lock: hook registration and the webhook runner hold
+/// clones of the one store the daemon opens, so their read-modify-writes of
+/// the file never interleave. Two stores opened separately on the same file
+/// would not share it.
+#[derive(Clone)]
 pub struct RecipientKeyStore {
     path: PathBuf,
     device_id: String,
-    lock: Mutex<()>,
+    lock: Arc<Mutex<()>>,
 }
 
 impl std::fmt::Debug for RecipientKeyStore {
@@ -57,7 +66,7 @@ impl RecipientKeyStore {
         Self {
             path,
             device_id: device_id.to_owned(),
-            lock: Mutex::new(()),
+            lock: Arc::new(Mutex::new(())),
         }
     }
 

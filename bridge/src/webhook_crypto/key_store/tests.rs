@@ -178,3 +178,37 @@ fn a_keyring_is_only_named_after_a_plain_device_id() {
         );
     }
 }
+
+/// Registration and the runner's prune hold clones of one store: a change
+/// through one clone finishes before the other reads or writes the file.
+#[test]
+fn clones_of_a_store_share_its_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let registration = store_in(&dir);
+    let runner = registration.clone();
+    let (inside_tx, inside_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        registration
+            .update(|keyring| {
+                inside_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                keyring.generate_next(4, 1_000)
+            })
+            .unwrap()
+    });
+    inside_rx.recv().unwrap();
+    let (read_tx, read_rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || read_tx.send(runner.load().unwrap()).unwrap());
+    assert!(
+        read_rx
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_err(),
+        "the other clone waits for the change in progress"
+    );
+    release_tx.send(()).unwrap();
+    let generated = holder.join().unwrap();
+    let seen = read_rx.recv().unwrap().expect("the change landed first");
+    assert_eq!(seen.pending_registration(4), Some(generated));
+    reader.join().unwrap();
+}

@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { recordAnimations, settleMotion, stopRecordingAnimations } from "./motionRecorder.js";
 import { sessionAnswering } from "./deviceSessionFixture.js";
-import { holds, painted } from "./waits.js";
+import { called, holds, painted } from "./waits.js";
 
 /** The one bridge this file's device answers through: a test that hands over
  *  a new `call` is that bridge answering differently, not another machine. */
@@ -81,6 +81,7 @@ const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S
 const shellCss = readFileSync(resolve("src/styles/shell.css"), "utf8");
 const sharedCss = readFileSync(resolve("src/styles.css"), "utf8");
 
+// The rail refreshes the feed after its send settles, including any wake.
 const refreshFeed = vi.fn(async () => []);
 // A Set, matching the real module (core/taskFeed.js) — more than one
 // subscriber at once is the normal case there, not an edge case to special-
@@ -253,6 +254,11 @@ const panel = () => railHost().querySelector(".rail-panel");
 const headWho = (root = railHost()) => root.querySelector(".rail-who").title;
 const tuiToggle = () => panel().querySelector(".rail-tui");
 const callsTo = (method) => calls.filter((call) => call.method === method);
+const waitForCall = (method, count = 1) => called(bridge.call, () => callsTo(method).length >= count);
+const pressSend = (body) => {
+  panel().querySelector("#railinput").value = body;
+  panel().querySelector("#railsend").click();
+};
 const railStatus = () => railHost().querySelector("#rail-status");
 const railStatusLead = () => railHost().querySelector("#rail-status-lead");
 const railStatusPills = () => railHost().querySelector("#rail-status-pills");
@@ -355,6 +361,7 @@ beforeEach(async () => {
   markSeen.mockReset().mockResolvedValue(true);
   mountAgentTab.mockClear();
   notifyError.mockClear();
+  refreshFeed.mockReset().mockResolvedValue([]);
   catalog = CATALOG; // asked for once per device; each test gets its own
   bridge.call = vi.fn(async (method, params) => {
     calls.push({ method, params });
@@ -2942,7 +2949,7 @@ describe("the bubble strip", () => {
     await flush();
     railHost().querySelector("#railinput").value = "start here";
     railHost().querySelector("#railsend").click();
-    await flush();
+    await called(refreshFeed);
     expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "codex" });
     expect(callsTo("agent.add")[0].params).not.toHaveProperty("made_by_agent");
     expect(callsTo("thread.post")[0].params).toMatchObject({ entity_id: "run-3", agent_id: "ag-2", body: "start here" });
@@ -3958,9 +3965,8 @@ describe("the conversation panel", () => {
     await flush();
     tuiToggle().click();
     await flush();
-    panel().querySelector("#railinput").value = "carry on";
-    panel().querySelector("#railsend").click();
-    await flush();
+    pressSend("carry on");
+    await called(refreshFeed);
 
     expect(callsTo("thread.post")).toHaveLength(1);
     expect(callsTo("agent.start")).toHaveLength(1);
@@ -3989,13 +3995,13 @@ describe("the conversation panel", () => {
 
     panel().querySelector("#railinput").value = "wake up";
     panel().querySelector("#railsend").click();
-    await flush();
-    expect(bubbles()[0].classList.contains("starting")).toBe(true);
+    await waitForRailPaint(() => expect(bubbles()[0].classList.contains("starting")).toBe(true));
 
-    panel().querySelector("#railinput").value = "and carry on";
-    panel().querySelector("#railsend").click();
+    pressSend("and carry on");
 
-    await vi.waitFor(() => expect(callsTo("thread.post")).toHaveLength(2));
+    await waitForCall("agent.start");
+    await called(refreshFeed);
+    expect(callsTo("thread.post")).toHaveLength(2);
     expect(callsTo("agent.start")).toHaveLength(1);
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
   });
@@ -4071,9 +4077,8 @@ describe("the conversation panel", () => {
 
     tuiToggle().click();
     await flush();
-    panel().querySelector("#railinput").value = "try again";
-    panel().querySelector("#railsend").click();
-    await flush();
+    pressSend("try again");
+    await waitForCall("agent.start", 2);
 
     expect(callsTo("agent.start")).toHaveLength(2);
   });
@@ -4808,7 +4813,8 @@ describe("the first message", () => {
     await mount();
     panel().querySelector("#railinput").value = "please look at this";
     panel().querySelector("#railsend").click();
-    await vi.waitFor(() => expect(callsTo("agent.start")).toHaveLength(1));
+    await waitForCall("agent.start");
+    expect(callsTo("agent.start")).toHaveLength(1);
     expect(callsTo("thread.post")[0].params).toMatchObject({
       entity_id: "run-3", agent_id: "ag-1", body: "please look at this",
     });
@@ -4822,17 +4828,16 @@ describe("the first message", () => {
   it("names a page on the post it is about to throw away", async () => {
     payload = branchRow({ agents: [agent({ state: "idle" })] });
     await mount();
-    panel().querySelector("#railinput").value = "one more word";
-    panel().querySelector("#railsend").click();
-    await flush();
+    pressSend("one more word");
+    await waitForCall("thread.post");
     expect(callsTo("thread.post")[0].params.thread_limit).toBe(FIRST_PAGE_ITEMS);
   });
 
   it("says nothing twice to an agent already listening", async () => {
     await mount();
-    panel().querySelector("#railinput").value = "hi";
-    panel().querySelector("#railsend").click();
-    await flush();
+    pressSend("hi");
+    await called(refreshFeed);
+    expect(callsTo("thread.post")).toHaveLength(1);
     expect(callsTo("agent.start")).toEqual([]);
   });
 
@@ -4847,7 +4852,7 @@ describe("the first message", () => {
 
     panel().querySelector("#railinput").value = "start here";
     panel().querySelector("#railsend").click();
-    await flush();
+    await waitForCall("thread.post");
 
     expect(callsTo("run.adopt")).toHaveLength(1);
     expect(callsTo("thread.post")[0].params).toMatchObject({ entity_id: "run-9", body: "start here" });
@@ -4856,12 +4861,12 @@ describe("the first message", () => {
   it("leaves a task's first message to start its own planning agent", async () => {
     payload = { task_id: "plan-1", project_id: "p1", agents: [agent({ state: "idle" })], thread: { items: [] } };
     await mount({ kind: "task", projectId: "p1", taskId: "plan-1" });
-    // Send once the task's roster has put its agent on the strip, and wait
-    // for the post rather than a count of turns.
+    // Send once the task's roster has put its agent on the strip.
     await waitForRailPaint(() => expect(bubbles().map((b) => b.dataset.agent)).toEqual(["ag-1"]));
     panel().querySelector("#railinput").value = "plan this";
     panel().querySelector("#railsend").click();
-    await vi.waitFor(() => expect(callsTo("thread.post")).toHaveLength(1));
+    await called(refreshFeed);
+    expect(callsTo("thread.post")).toHaveLength(1);
     expect(callsTo("thread.post")[0].params).toMatchObject({ entity_id: "plan-1", agent_id: "ag-1" });
     expect(callsTo("agent.start")).toEqual([]);
   });
@@ -4877,9 +4882,8 @@ describe("the chat tab of a branch with no agent", () => {
   const card = (provider) => cards().find((entry) => entry.dataset.provider === provider);
   const chosenCard = () => cards().find((entry) => entry.classList.contains("chosen"));
   const send = async (body) => {
-    panel().querySelector("#railinput").value = body;
-    panel().querySelector("#railsend").click();
-    await flush();
+    pressSend(body);
+    await waitForCall("agent.start");
   };
 
   it("offers the two agents, with the account's default already chosen", async () => {
@@ -5253,7 +5257,7 @@ describe("the composer's model menu", () => {
     await flush();
     expect(panel().querySelector("#railsend").disabled).toBe(false);
     panel().querySelector("#railsend").click();
-    await flush();
+    await waitForCall("thread.post");
 
     expect(callsTo("thread.post")[0].params).toMatchObject({
       agent_id: "ag-1",
@@ -5282,7 +5286,7 @@ describe("the composer's model menu", () => {
     composer.value = "continue with these settings";
     composer.dispatchEvent(new Event("input", { bubbles: true }));
     panel().querySelector("#railsend").click();
-    await flush();
+    await waitForCall("thread.post");
 
     expect(callsTo("agent.choose").at(-1).params).toMatchObject({
       agent_id: "ag-1",
@@ -5389,7 +5393,7 @@ describe("interrupting the turn", () => {
     input.dispatchEvent(new Event("input"));
     expect(send().dataset.action).toBe("send");
     send().click();
-    await flush();
+    await waitForCall("thread.post");
     expect(callsTo("thread.post")[0].params.body).toBe("when you get a moment");
     expect(callsTo("agent.interrupt")).toHaveLength(0);
   });
@@ -5512,7 +5516,7 @@ describe("the conversation's local cache", () => {
     await mount();
     panel().querySelector("#railinput").value = "and mine";
     panel().querySelector("#railsend").click();
-    await flush();
+    await called(refreshFeed);
 
     const record = await readCached({ deviceId: "dev-1", entityId: "run-3", kind: "thread", sub: "ag-1" });
     expect(record.value.items.map((entry) => entry.data.body)).toEqual(["fresh words", "and mine"]);
@@ -5895,12 +5899,13 @@ describe("a workspace's conversation", () => {
     input.value = "fix the deployed workspace";
     railHost().querySelector("#railsend").click();
 
-    await vi.waitFor(() => expect(callsTo("thread.post")[0]?.params).toMatchObject({
+    await waitForCall("thread.post");
+    expect(callsTo("thread.post")[0].params).toMatchObject({
       entity_id: "run-3",
       agent_id: "ag-workspace",
       conversation_id: "conversation-workspace",
       body: "fix the deployed workspace",
-    }));
+    });
   });
 
   it("shows the shared new-conversation composer without creating storage on open", async () => {
@@ -5941,7 +5946,7 @@ describe("a workspace's conversation", () => {
     await mount({ kind: "workspace", projectId: "p1", workspaceId: "workspace-1", autofocusComposer: true });
     railHost().querySelector("#railinput").value = "start in this workspace";
     railHost().querySelector("#railsend").click();
-    await flush();
+    await waitForCall("agent.start");
 
     expect(calls.filter((entry) => ["workspace.ensure_conversation", "agent.add", "thread.post", "agent.start"].includes(entry.method))
       .map((entry) => entry.method)).toEqual(["workspace.ensure_conversation", "agent.add", "thread.post", "agent.start"]);
@@ -5982,9 +5987,226 @@ describe("a workspace's conversation", () => {
     expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "workspace unavailable");
 
     railHost().querySelector("#railsend").click();
-    await flush();
+    await waitForCall("agent.add");
     expect(callsTo("workspace.ensure_conversation")).toHaveLength(2);
     expect(callsTo("agent.add")).toHaveLength(1);
+  });
+
+  it("sends the restored workspace draft while the failed creation is refreshing", async () => {
+    const refreshStarted = Promise.withResolvers();
+    const heldRefresh = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const answer = bridge.call;
+    bridge.call = vi.fn(async (method, params) => {
+      if (method === "workspace.ensure_conversation") {
+        calls.push({ method, params });
+        if (callsTo(method).length === 1) throw new Error("workspace unavailable");
+        return { entity_id: "run-workspace" };
+      }
+      const reply = await answer(method, params);
+      if (method === "agent.start") started.resolve();
+      return reply;
+    });
+
+    await mount({ kind: "workspace", projectId: "p1", workspaceId: "workspace-1", autofocusComposer: true },
+      () => waitForRailPaint(() => expect(railHost().querySelector("#railinput")).toBeTruthy()));
+    refreshFeed.mockImplementationOnce(() => {
+      refreshStarted.resolve();
+      return heldRefresh.promise;
+    });
+    try {
+      railHost().querySelector("#railinput").value = "keep this draft";
+      railHost().querySelector("#railsend").click();
+      await refreshStarted.promise;
+      expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "workspace unavailable");
+      expect(railHost().querySelector("#railinput").value).toBe("keep this draft");
+
+      railHost().querySelector("#railsend").click();
+      expect(bubbles().some((bubble) => bubble.dataset.bubble === "agent")).toBe(true);
+      await started.promise;
+      expect(callsTo("workspace.ensure_conversation")).toHaveLength(2);
+      expect(callsTo("thread.post").map(({ params }) => params)).toEqual([
+        expect.objectContaining({ entity_id: "run-workspace", agent_id: "ag-2", body: "keep this draft" }),
+      ]);
+    } finally {
+      heldRefresh.resolve([]);
+    }
+  });
+
+  it.each(["immediate retry", "queued send"])("recovers a refused %s alongside newer workspace text", async (kind) => {
+    const queued = kind === "queued send";
+    const refreshStarted = Promise.withResolvers();
+    const heldRefresh = Promise.withResolvers();
+    const retryStarted = Promise.withResolvers();
+    const retryReply = Promise.withResolvers();
+    const refusalReported = Promise.withResolvers();
+    const recoveredPosts = [Promise.withResolvers(), Promise.withResolvers()];
+    const creationSettled = Promise.withResolvers();
+    const answer = bridge.call;
+    const typeDraft = (body) => {
+      const input = railHost().querySelector("#railinput");
+      input.value = body;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const send = () => railHost().querySelector("#railsend").click();
+    const retryRecovery = (body) => {
+      const row = [...railHost().querySelectorAll(".chat-recovery-entry")].find((entry) => entry.textContent.includes(body));
+      expect(row?.textContent ?? "").toContain("retry refused");
+      row.querySelector('[data-recovery-action="retry"]').click();
+    };
+    const attach = async (name) => {
+      const drop = new Event("drop", { bubbles: true, cancelable: true });
+      drop.dataTransfer = { files: [new File(["notes"], name, { type: "text/plain" })] };
+      railHost().querySelector("#railinput").dispatchEvent(drop);
+      await waitForRailPaint(() => expect(railHost().querySelector(".composer-chip.ready .composer-chip-name")?.textContent).toBe(name));
+    };
+    bridge.call = vi.fn(async (method, params) => {
+      if (method === "workspace.ensure_conversation") return { entity_id: "run-workspace" };
+      if (method === "thread.attach") return { path: `uploads/${params.filename}`, name: params.filename };
+      if (method === "agent.add" && callsTo(method).length < 2) {
+        calls.push({ method, params });
+        if (callsTo(method).length === 1) throw new Error("first refusal");
+        retryStarted.resolve();
+        return retryReply.promise;
+      }
+      if (method === "agent.start" && !callsTo(method).length) {
+        refreshFeed.mockImplementationOnce(async () => {
+          creationSettled.resolve();
+          return [];
+        });
+      }
+      const reply = await answer(method, params);
+      if (method === "thread.post") recoveredPosts[callsTo(method).length - 1]?.resolve(params);
+      return reply;
+    });
+    notifyError.mockImplementation((heading, reason) => {
+      if (heading === (queued ? "Message failed" : "Could not start the agent") && reason === "retry refused") {
+        refusalReported.resolve();
+      }
+    });
+
+    try {
+      await mount({ kind: "workspace", projectId: "p1", workspaceId: "workspace-1", autofocusComposer: true },
+        () => waitForRailPaint(() => expect(railHost().querySelector("#railinput")).toBeTruthy()));
+      refreshFeed.mockImplementationOnce(() => {
+        refreshStarted.resolve();
+        return heldRefresh.promise;
+      });
+      typeDraft("draft to retry");
+      await attach("retry.txt");
+      send();
+      await refreshStarted.promise;
+      expect(railHost().querySelector("#railinput").value).toBe("draft to retry");
+      expect(railHost().querySelector(".composer-chip.ready .composer-chip-name")?.textContent).toBe("retry.txt");
+
+      send();
+      await retryStarted.promise;
+      if (queued) {
+        typeDraft("queued draft");
+        await attach("queued.txt");
+        send();
+      }
+      typeDraft("newer unsent text");
+      retryReply.reject(new Error("retry refused"));
+      await refusalReported.promise;
+
+      expect(railHost().querySelector("#railinput").value).toBe("newer unsent text");
+      expect(callsTo("thread.post")).toEqual([]);
+      const body = queued ? "queued draft" : "draft to retry";
+      const filename = queued ? "queued.txt" : "retry.txt";
+      retryRecovery(body);
+      expect(await recoveredPosts[0].promise).toMatchObject({
+        body, attachments: [{ path: `uploads/${filename}`, name: filename }],
+      });
+      if (queued) {
+        await creationSettled.promise;
+        retryRecovery("draft to retry");
+        expect(await recoveredPosts[1].promise).toMatchObject({
+          agent_id: "ag-2", body: "draft to retry", attachments: [{ path: "uploads/retry.txt", name: "retry.txt" }],
+        });
+        expect(callsTo("agent.add")).toHaveLength(3);
+      }
+      expect(railHost().querySelector("#railinput").value).toBe("newer unsent text");
+    } finally {
+      notifyError.mockReset();
+      heldRefresh.resolve([]);
+    }
+  });
+
+  it("keeps recovery pending when a separate queued send repaints the rail", async () => {
+    const initialAdd = Promise.withResolvers();
+    const initialReply = Promise.withResolvers();
+    const refusal = Promise.withResolvers();
+    const recoveryAdd = Promise.withResolvers();
+    const recoveryReply = Promise.withResolvers();
+    const recoveryPost = Promise.withResolvers();
+    const postReply = Promise.withResolvers();
+    const queuedPost = Promise.withResolvers();
+    const answer = bridge.call;
+    const created = { agent: agent({ id: "ag-2", state: "idle" }) };
+    const type = (body) => {
+      const input = railHost().querySelector("#railinput");
+      input.value = body;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const send = () => railHost().querySelector("#railsend").click();
+    const retry = () => railHost().querySelector('[data-recovery-action="retry"]');
+    bridge.call = vi.fn(async (method, params) => {
+      if (method === "workspace.ensure_conversation") return { entity_id: "run-workspace" };
+      if (method === "agent.add") {
+        calls.push({ method, params });
+        if (callsTo(method).length === 1) {
+          initialAdd.resolve();
+          return initialReply.promise;
+        }
+        recoveryAdd.resolve();
+        return recoveryReply.promise;
+      }
+      if (method === "thread.post" && params.body === "recovered draft") {
+        calls.push({ method, params });
+        recoveryPost.resolve();
+        return postReply.promise;
+      }
+      const reply = await answer(method, params);
+      if (method === "thread.post") queuedPost.resolve();
+      return reply;
+    });
+    notifyError.mockImplementation((_heading, reason) => {
+      if (reason === "first refusal") refusal.resolve();
+    });
+
+    try {
+      await mount({ kind: "workspace", projectId: "p1", workspaceId: "workspace-1", autofocusComposer: true },
+        () => waitForRailPaint(() => expect(railHost().querySelector("#railinput")).toBeTruthy()));
+      type("recovered draft");
+      send();
+      await initialAdd.promise;
+      type("separate queued draft");
+      initialReply.reject(new Error("first refusal"));
+      await refusal.promise;
+
+      const firstButton = retry();
+      firstButton.click();
+      await recoveryAdd.promise;
+      send();
+      expect(retry()).not.toBe(firstButton);
+      expect(retry()?.disabled).toBe(true);
+      expect(retry()?.textContent).toBe("Retrying…");
+      retry().click();
+
+      recoveryReply.resolve(created);
+      await recoveryPost.promise;
+      expect(retry()?.disabled).toBe(true);
+      retry().click();
+      postReply.resolve({ posted_sequence: 6 });
+      await queuedPost.promise;
+      expect(callsTo("agent.add")).toHaveLength(2);
+      expect(callsTo("thread.post").map(({ params }) => params.body)).toEqual(["recovered draft", "separate queued draft"]);
+    } finally {
+      recoveryReply.resolve(created);
+      postReply.resolve({ posted_sequence: 6 });
+      notifyError.mockReset();
+    }
   });
 });
 
@@ -6018,8 +6240,7 @@ describe("creating an agent, before the daemon has answered for it", () => {
   };
 
   const press = async (body) => {
-    composer().value = body;
-    railHost().querySelector("#railsend").click();
+    pressSend(body);
     await flush();
   };
 
@@ -6053,7 +6274,8 @@ describe("creating an agent, before the daemon has answered for it", () => {
     await mount();
     const release = holdAgentAdd();
 
-    await press("start here");
+    pressSend("start here");
+    await waitForCall("agent.add");
 
     expect(bubbles().map((bubble) => bubble.dataset.bubble)).toEqual(["agent", "add"]);
     expect(bubbles()[0].classList.contains("active")).toBe(true);
@@ -6064,14 +6286,15 @@ describe("creating an agent, before the daemon has answered for it", () => {
     expect(callsTo("thread.post")).toEqual([]);
 
     release();
-    await flush();
+    await waitForCall("agent.start");
   });
 
   it("renames the bubble to the agent the daemon made, without rebuilding anything", async () => {
     payload = agentless();
     await mount();
     const release = holdAgentAdd();
-    await press("start here");
+    pressSend("start here");
+    await waitForCall("agent.add");
     const bubble = bubbles()[0];
     const painter = livePainters().at(-1);
     const body = railHost().querySelector("#rail-body");
@@ -6079,7 +6302,7 @@ describe("creating an agent, before the daemon has answered for it", () => {
     input.focus();
 
     release();
-    await flush();
+    await waitForCall("agent.start");
 
     expect(bubbles()[0]).toBe(bubble);
     expect(bubble.dataset.agent).toBe("ag-2");
@@ -6107,13 +6330,14 @@ describe("creating an agent, before the daemon has answered for it", () => {
       return { posted_sequence: 7 };
     });
 
-    await press("start here");
+    pressSend("start here");
+    await waitForCall("thread.post");
 
     expect(bubbles()[0].dataset.agent).toBe("ag-2");
     expect(timeline().textContent).toContain("start here");
 
     releasePost();
-    await flush();
+    await called(refreshFeed);
     expect(timeline().textContent).toContain("start here");
   });
 
@@ -6233,12 +6457,12 @@ describe("creating an agent, before the daemon has answered for it", () => {
     });
     await mount();
     const release = holdAgentAdd();
-    await press("start here");
-    await press("and this too");
+    pressSend("start here");
+    await waitForCall("agent.add");
+    pressSend("and this too");
 
     release();
-    await flush();
-    await flush();
+    await waitForCall("thread.post", 2);
 
     const posts = callsTo("thread.post");
     expect(posts.map((call) => call.params.body)).toEqual(["start here", "and this too"]);
@@ -6277,8 +6501,7 @@ describe("sending to an agent that is already there", () => {
   };
 
   const press = async (body) => {
-    composer().value = body;
-    railHost().querySelector("#railsend").click();
+    pressSend(body);
     await flush();
   };
 
@@ -6302,7 +6525,8 @@ describe("sending to an agent that is already there", () => {
     expect(composer().disabled).toBe(false);
 
     const release = holdThreadPost();
-    await press("are you still on this?");
+    pressSend("are you still on this?");
+    await waitForCall("thread.post");
     expect(callsTo("thread.post")).toHaveLength(1);
     expect(callsTo("thread.post")[0].params.body).toBe("are you still on this?");
     await vi.waitFor(() => expect(timeline().querySelector('[data-delivery-status="sending"]')).not.toBeNull());
@@ -6321,7 +6545,8 @@ describe("sending to an agent that is already there", () => {
     await mount();
     const release = holdThreadPost();
 
-    await press("look at the login flow");
+    pressSend("look at the login flow");
+    await waitForCall("thread.post");
 
     // IndexedDB publication is asynchronous; the still-held RPC is the
     // boundary this test promises to beat, rather than a fixed timer count.
@@ -6359,7 +6584,8 @@ describe("sending to an agent that is already there", () => {
     payload = branchRow({ agents: [agent({ state: "live" })] });
     await mount();
     const release = holdThreadPost();
-    await press("first on the wire");
+    pressSend("first on the wire");
+    await waitForCall("thread.post");
     await press("edit this before sending");
     await press("delete this before sending");
     const rows = () => [...timeline().querySelectorAll("[data-thread-local-post]")];
@@ -6374,9 +6600,11 @@ describe("sending to an agent that is already there", () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
 
     release();
-    await vi.waitFor(() => expect(callsTo("thread.post").map(({ params }) => params.body))
-      .toEqual(["first on the wire", "edited on the wire"]));
-    await vi.waitFor(() => expect(rows()).toHaveLength(0));
+    // The deleted send also settles after its turn on the send queue.
+    await called(refreshFeed, () => refreshFeed.mock.calls.length >= 3);
+    await waitForRailPaint(() => expect(rows()).toHaveLength(0));
+    expect(callsTo("thread.post").map(({ params }) => params.body))
+      .toEqual(["first on the wire", "edited on the wire"]);
   });
 
   it.each([
@@ -6404,8 +6632,9 @@ describe("sending to an agent that is already there", () => {
     composer().dispatchEvent(new Event("input", { bubbles: true }));
 
     release();
-    await vi.waitFor(() => expect(callsTo("thread.post").map(({ params }) => params.body))
-      .toEqual(["first on the wire", "original message"]));
+    await waitForCall("thread.post", 2);
+    expect(callsTo("thread.post").map(({ params }) => params.body))
+      .toEqual(["first on the wire", "original message"]);
     if (staleSave) {
       await vi.waitFor(() => expect(editorOf()).toBeNull());
       typeEdit();
@@ -6469,12 +6698,13 @@ describe("sending to an agent that is already there", () => {
       throw new Error("no session could be spawned");
     });
 
-    await press("look at the login flow");
+    pressSend("look at the login flow");
+    await called(notifyError);
 
     expect(callsTo("thread.post")).toHaveLength(1);
-    await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
+    await waitForRailPaint(() => expect(copiesOf("look at the login flow")).toBe(1));
     expect(composer().value).toBe("");
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledTimes(1));
+    expect(notifyError).toHaveBeenCalledTimes(1);
   });
 
   // The post landed. A start behind it that outlives the timer says nothing
@@ -6493,11 +6723,12 @@ describe("sending to an agent that is already there", () => {
       throw timedOut;
     });
 
-    await press("look at the login flow");
+    pressSend("look at the login flow");
+    await called(refreshFeed);
 
     expect(callsTo("thread.post")).toHaveLength(1);
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
-    await vi.waitFor(() => expect(callsTo("agent.start")).toHaveLength(1));
+    expect(callsTo("agent.start")).toHaveLength(1);
     expect(composer().value).toBe("");
     expect(notifyError).not.toHaveBeenCalled();
   });
@@ -6518,7 +6749,8 @@ describe("sending to an agent that is already there", () => {
       throw timedOut;
     });
 
-    await press("look at the login flow");
+    pressSend("look at the login flow");
+    await called(refreshFeed);
 
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
     expect(composer().value).toBe("");
@@ -6542,7 +6774,8 @@ describe("sending to an agent that is already there", () => {
       throw timedOut;
     });
 
-    await press("look at the login flow");
+    pressSend("look at the login flow");
+    await called(refreshFeed);
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
 
     const operationId = callsTo("thread.post")[0].params.operation_id;
@@ -6562,7 +6795,8 @@ describe("sending to an agent that is already there", () => {
     await mount();
     refuseThreadPost("the conversation is gone");
 
-    await press("look at the login flow");
+    pressSend("look at the login flow");
+    await called(notifyError);
 
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(0));
     expect(composer().value).toBe("look at the login flow");
@@ -7404,9 +7638,8 @@ describe("a new agent on a project's rail", () => {
   };
 
   const send = async (body) => {
-    panel().querySelector("#railinput").value = body;
-    panel().querySelector("#railsend").click();
-    await flush();
+    pressSend(body);
+    await waitForCall("agent.start");
   };
 
   it("starts on the harness, model and effort the device chose for project agents", async () => {
@@ -7420,7 +7653,7 @@ describe("a new agent on a project's rail", () => {
     // under load: wait for the card the setting chose, and for the call.
     await vi.waitFor(() => expect(chosenCard()?.dataset.provider).toBe("codex"));
     await send("what is in this project?");
-    await vi.waitFor(() => expect(callsTo("agent.add")).toHaveLength(1));
+    expect(callsTo("agent.add")).toHaveLength(1);
     expect(callsTo("agent.add")[0].params).toMatchObject({
       entity_id: "run-project", provider: "codex", model: "gpt-5.6-sol", effort: "medium",
     });
@@ -8365,7 +8598,8 @@ describe("cached project worker rail", () => {
     await waitForRailPaint(() => expect(panel()?.querySelector("#railinput")).toBeTruthy());
     panel().querySelector("#railinput").value = "edit original source";
     panel().querySelector("#railsend").click();
-    await vi.waitFor(() => expect(callsTo("thread.post")).toHaveLength(1));
+    await waitForCall("thread.post");
+    expect(callsTo("thread.post")).toHaveLength(1);
     expect(callsTo("thread.post")[0].params).toMatchObject({ entity_id: owner, agent_id: "project-worker", conversation_id: "project-worker-chat" });
     railHost().querySelector('[data-agent="project-pin"][data-bubble="agent"]').click();
     await flush();

@@ -357,6 +357,8 @@ class ChatController {
   #hadDurableOperations = false;
   #postTail = Promise.resolve();
   #localPostIds = new Set();
+  // A retry keeps its claim even when delivery replaces the operation record.
+  #retryingRecoveries = new Set();
 
   constructor(repository, identity) {
     this.#repository = repository;
@@ -582,7 +584,12 @@ class ChatController {
       ...message,
       ...(this.#repository.secretAttachments() === true ? { secret_ids: staged.map((secret) => secret.secret_id) } : {}),
     }));
-    const originalDraft = { ...draftSnapshot(this.#draft), body: captured.body, attachments: captured.attachments, secrets: staged };
+    const originalDraft = {
+      ...draftSnapshot(this.#draft),
+      body: captured.body,
+      attachments: draftAttachmentsForMessage(captured.attachments),
+      secrets: staged,
+    };
     const call = this.#repository.currentCall();
     this.#draft = {
       ...EMPTY_DRAFT,
@@ -1038,7 +1045,7 @@ class ChatController {
   recoveries() {
     const durable = this.#durableRecoveries();
     const durableIds = new Set(this.#repository.writeOperationsFor(this.#identity).map((operation) => operation.operationId));
-    return [...durable, ...[...this.#operations.values()]
+    const local = [...this.#operations.values()]
       .filter((operation) => !durableIds.has(operation.submission.operationId))
       .filter((operation) => !operation.inlineRecovery)
       .filter((operation) => ["uncertain", "rejected", "execution_error"].includes(operation.status))
@@ -1051,13 +1058,26 @@ class ChatController {
         attachmentCount: operation.submission.message?.attachments?.length || 0,
         retryPost: Boolean(operation.retry),
         canRetry: canRetryLocalPost(operation),
-      }))];
+      }));
+    return [...durable, ...local].map((recovery) => ({
+      ...recovery,
+      retrying: this.#retryingRecoveries.has(recovery.operationId),
+    }));
   }
 
-  async retryOperation(operationId, { retryCreation } = {}) {
-    const durable = this.#durableRecoveries().find((row) => row.operationId === operationId);
-    if (durable) return this.#retryDurable(durable);
-    return this.#retryLegacyOperation(operationId, retryCreation);
+  async retryOperation(operationId, { retryCreation, beforeRetry } = {}) {
+    if (this.#retryingRecoveries.has(operationId)) return;
+    this.#retryingRecoveries.add(operationId);
+    try {
+      this.announce();
+      if (beforeRetry) await beforeRetry();
+      const durable = this.#durableRecoveries().find((row) => row.operationId === operationId);
+      if (durable) return await this.#retryDurable(durable);
+      return await this.#retryLegacyOperation(operationId, retryCreation);
+    } finally {
+      this.#retryingRecoveries.delete(operationId);
+      this.announce();
+    }
   }
 
   async #retryLegacyOperation(operationId, retryCreation) {
@@ -1135,31 +1155,39 @@ class ChatController {
   restoreRejected(submission, error) {
     if (!this.#repository.active || !this.#repository.isCurrentConversation(submission.address)) return "retired";
     this.#repository.assertSubmissionActive(submission);
-    const noNewerDraft = this.#draft.revision === submission.clearedDraftRevision;
-    if (noNewerDraft) {
-      this.#operations.delete(submission.operationId);
-      this.#draft = {
-        body: submission.originalDraft.body,
-        attachments: cloneAttachments(submission.originalDraft.attachments),
-        secrets: cloneSecrets(submission.originalDraft.secrets),
-        viewing_context: draftContext(submission.originalDraft),
-        revision: this.#draft.revision + 1,
-        attachmentRevision: this.#draft.attachmentRevision + 1,
-      };
-      this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
-      this.#cacheDraft?.schedule(this.#storedDraft());
-      this.announce();
-      return "restored";
+    if (this.#draft.revision !== submission.clearedDraftRevision) {
+      this.#retainRejectedDraft(submission, error);
+      return "retained";
     }
+    this.#operations.delete(submission.operationId);
+    this.#draft = {
+      body: submission.originalDraft.body,
+      attachments: cloneAttachments(submission.originalDraft.attachments),
+      secrets: cloneSecrets(submission.originalDraft.secrets),
+      viewing_context: draftContext(submission.originalDraft),
+      revision: this.#draft.revision + 1,
+      attachmentRevision: this.#draft.attachmentRevision + 1,
+    };
+    this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
+    this.#cacheDraft?.schedule(this.#storedDraft());
+    this.announce();
+    return "restored";
+  }
+
+  #retainRejectedDraft(submission, error) {
+    const reason = error?.message || String(error);
     this.#failures.push(Object.freeze({
       operationId: submission.operationId,
       address: submission.address,
       choiceRevision: submission.choiceRevision,
       message: submission.message,
-      error: (error && error.message) || String(error),
+      error: reason,
     }));
+    const operation = this.#operations.get(submission.operationId);
+    if (operation?.status === "creating" || operation?.kind === "creation") {
+      this.#operations.set(submission.operationId, { ...operation, status: "rejected", kind: "creation", error: reason });
+    }
     this.announce();
-    return "retained";
   }
 
   retryableFailures() {

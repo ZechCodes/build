@@ -220,7 +220,7 @@ impl WebhookDeviceApi for FakeHosted {
                 hooks: s.listed_hooks.clone(),
                 // The page after `next-hooks` is the last, so callers that
                 // page to the end stop.
-                next_cursor: (cursor.as_deref() != Some("next-hooks")).then(|| "next-hooks".into()),
+                next_cursor: (cursor != Some("next-hooks")).then(|| "next-hooks".into()),
             })
         })
     }

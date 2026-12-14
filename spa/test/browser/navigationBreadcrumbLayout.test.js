@@ -51,8 +51,8 @@ it("B3 task_route_host", async () => {
     expect(await page.locator(".tb-breadcrumbs ol li").count()).toBe(2);
     expect(await page.locator(".task-page-marks").textContent()).toContain("#542");
     expect(await page.locator("#toolbar [data-tasks-parent], #toolbar .tb-leaf").count()).toBe(0);
-    await page.evaluate(() => document.body.classList.remove("agent-open"));
-    await page.locator("[data-tasks-parent]").click();
+    await page.locator(".rail-panel").evaluate((panel) => panel.setAttribute("aria-hidden", "true"));
+    await page.locator("[data-tasks-parent]").click({ timeout: 5000 });
     await page.waitForFunction(() => window.__navigationHarness.navigations.length === 1);
     expect(await page.evaluate(() => window.__navigationHarness.navigations[0])).toMatchObject({ name: "workspace", workspaceId: "current", tab: "tasks", view: "board" });
   }, { width: 320, height: 740, hasTouch: true });
@@ -90,8 +90,8 @@ it.each(["projectTask", "branch"])("B3 task_route_host preserves %s ancestry and
     if (kind === "projectTask") {
       expect(await page.locator(".tb-breadcrumbs ol li").count()).toBe(1);
       expect(await page.locator(".task-page-head [data-tasks-parent]").count()).toBe(1);
-      await page.evaluate(() => document.body.classList.remove("agent-open"));
-    await page.locator("[data-tasks-parent]").click();
+      await page.locator(".rail-panel").evaluate((panel) => panel.setAttribute("aria-hidden", "true"));
+      await page.locator("[data-tasks-parent]").click({ timeout: 5000 });
       await page.waitForFunction(() => window.__navigationHarness.navigations.length === 1);
       expect(await page.evaluate(() => window.__navigationHarness.navigations[0])).toMatchObject({ name: "project", projectId: "build", tab: "tasks" });
     } else {

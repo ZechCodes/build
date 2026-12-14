@@ -65,7 +65,7 @@ export async function windowControlsGeometry(page) {
       return { x, y, right, bottom, width, height, drag: getComputedStyle(node).webkitAppRegion };
     };
     return { toolbar: box(".toolbar"), head: box(".inbox-head"), toggle: box("#inbox-open"),
-      firstInbox: box(".inbox-views"), firstToolbar: box(".tb-jump"),
+      firstInbox: box(".inbox-views"), firstToolbar: box("[data-project-return]"),
       scrollWidth: document.documentElement.scrollWidth };
   });
 }

@@ -128,7 +128,10 @@ for (const width of [901, 1280]) for (const theme of ["light", "dark"]) {
       await mountNavigationBreadcrumbs(page, basePath, { theme, kind: "project", inboxHeader: true });
       // At the desktop breakpoint, leave room for a single row. At 1280px
       // both panels remain open, as in the reported project-page layout.
-      if (width === 901) await page.evaluate(() => document.querySelector("#agent-rail").classList.add("rail-collapsed"));
+      if (width === 901) await page.evaluate(() => {
+        document.querySelector("#agent-rail").classList.add("rail-collapsed");
+        document.querySelector(".rail-panel").setAttribute("aria-hidden", "true");
+      });
       await page.evaluate(() => window.__layoutModules.inbox.setInboxCollapsed(true, { animate: false, persist: false, reveal: false }));
       await settle(page);
       const unpinned = await toolbarGeometry(page);

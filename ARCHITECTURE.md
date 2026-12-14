@@ -1596,12 +1596,15 @@ re-read. The controls stay gated until delivery is wired (#1520). Request and
 response fixtures live in `fixtures/api/v1/`.
 
 The registry keeps hook state honest; refusing a call is delivery's job. A
-removed agent, task or plan marks its hooks `target_missing` in the local
-registry only: the hosted hook stays active until the user deletes it. The
-bridge revokes upstream only a registration whose target was retired before
-its hosted reply was recorded (off the app lock, retried at the next boot or
-registration). A re-pair marks the old pairing's hooks `pairing_replaced`,
-readable but immutable, and does not revoke them upstream. A delete whose
+removed agent, task or plan marks its hooks `target_missing` at once, with no
+network call. The retirement worker, off the app lock, then deletes each of
+this device's `target_missing` hooks on the hosted side; a reservation whose
+reply was lost is first recovered by replaying its registration key. A hook
+stays `target_missing` until a delete commits, so one that fails, including
+after a late registration reply, is retried at the next boot or registration
+with its first delete request. A re-pair marks the old pairing's hooks
+`pairing_replaced`, readable but immutable; this bridge never calls the hosted
+side for them, since they belong to another device's identity. A delete whose
 hosted reply says conflict or not found settles locally only after a hosted
 list shows the hook revoked or absent.
 Nothing in production yet refuses a delivered call for a revoked or missing

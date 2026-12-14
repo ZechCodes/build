@@ -1571,3 +1571,50 @@ fn review5_retirement_cancels_held_notice() {
     assert_eq!(state(), ("cancelled".into(), "cancelled".into()));
     assert!(task_messages(&mut app, &owner, &agent, &dependent).is_empty());
 }
+
+#[test]
+fn held_release_retires_when_its_task_finishes() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let (owner, agent) = project_agent(&mut app, &project);
+    let dependent = id(&filed(&mut app, &project, "coordinator assessment"));
+    let first = id(&filed(&mut app, &project, "first prerequisite"));
+    edges(&app, &project, &dependent, std::slice::from_ref(&first));
+    pump(&mut app);
+    let store = app.tracker_store().unwrap().clone();
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"done"}),
+    );
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":first,"status":"ready"}),
+    );
+    assert!(app.round3_pump_one_notice().unwrap());
+    let held = || {
+        store
+            .writer_for_test()
+            .query_row(
+                "SELECT count(*) FROM tracker_delivery_notices WHERE state='waiting' AND task_id=?1",
+                [&dependent],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(held(), 1);
+
+    call(&mut app, "tasks.close", json!({"task_id":dependent}));
+    pump(&mut app);
+    assert_eq!(held(), 0);
+    let messages = task_messages(&mut app, &owner, &agent, &dependent);
+    assert!(
+        !messages.iter().any(|m| m["body"]
+            .as_str()
+            .unwrap()
+            .contains("has no unresolved prerequisites")),
+        "{messages:?}"
+    );
+}

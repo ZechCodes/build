@@ -6,6 +6,7 @@ use crate::app::{
 };
 use crate::isolation::{Isolation, IsolationAvailability};
 use crate::lifecycle::{PendingRow, WorktreeChange};
+use crate::timing::LoggedAppLock;
 use crate::worktree::ExternalWorktree;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -618,7 +619,7 @@ pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(
         let claim = job.claim();
         let decided = tokio::task::spawn_blocking(move || job.decide()).await;
         off_the_workers(move || {
-            let mut app = state.lock().unwrap();
+            let mut app = LoggedAppLock::lock(&state, "app.off_lock_job.apply");
             match decided {
                 Ok(decided) => J::apply(&mut app, claim, decided),
                 Err(_) => J::abandon(&mut app, claim),

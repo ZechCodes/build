@@ -39,6 +39,7 @@ use crate::reclaim::containment::WorkspaceBoundary;
 use crate::reclaim::{
     Budget, IndexSnapshot, LifecycleRecord, LinkedTask, ReclaimPolicy, Subject, HOLD_LOCKED,
 };
+use crate::timing::LoggedAppLock;
 use crate::tracker::{Actor, Task, TaskEventKind, TaskState};
 use crate::workspace::{Workspace, WorkspaceStatus};
 use serde_json::{json, Value};
@@ -284,7 +285,7 @@ impl AppState {
         racer: &dyn Fn(PrunePhase),
     ) {
         let (subjects, stop) = {
-            let app = state.lock().unwrap();
+            let app = LoggedAppLock::lock(state, "workspace.reclaim.capture");
             (app.reclaim_subjects(), Arc::clone(&app.reclaim_stop))
         };
         let mut measured = Vec::new();
@@ -308,9 +309,7 @@ impl AppState {
             }
             measured.push((subject, record));
         }
-        state
-            .lock()
-            .unwrap()
+        LoggedAppLock::lock(state, "workspace.reclaim.settle")
             .settle_workspace_sweep(measured, now_ms, policy);
     }
 
@@ -330,7 +329,7 @@ impl AppState {
             return record;
         };
         let (stop, tasks) = {
-            let mut app = state.lock().unwrap();
+            let mut app = LoggedAppLock::lock(state, "workspace.reclaim.reserve");
             match app.prune_holds(&subject.workspace_id, false) {
                 Some((holds, tasks)) if holds.is_empty() => {
                     app.reserve_workspace(&subject.workspace_id);
@@ -377,7 +376,7 @@ impl AppState {
             racer(PrunePhase::Validated);
         }
         let moved = {
-            let mut app = state.lock().unwrap();
+            let mut app = LoggedAppLock::lock(state, "workspace.reclaim.move");
             let moved = if app.spoken_to_since(&subject, &mut fresh) {
                 Vec::new()
             } else if let Some(snapshots) = &snapshots {

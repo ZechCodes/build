@@ -11,6 +11,7 @@ use crate::execution::CallContext as SessionSender;
 use crate::execution::FrameHandler;
 use crate::orchestrator::OrchestratorError;
 use crate::timing::FrameTimer;
+use crate::timing::LoggedAppLock;
 use crate::transport;
 use crate::transport::Frame;
 use crate::update::AdmissionLease;
@@ -749,7 +750,7 @@ impl AppState {
             management,
             control,
         ) = {
-            let mut app = state.lock().unwrap();
+            let mut app = LoggedAppLock::lock(&state, "rpc.handler.initialize");
             app.initialize_snapshot_projection();
             app.initialize_read_context();
             (

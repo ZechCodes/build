@@ -2,6 +2,7 @@
 //! tokio workers; each app-lock section processes at most one fan-out page.
 use super::StoredAnswer;
 use crate::app::{off_the_workers, AppState};
+use crate::timing::LoggedAppLock;
 use crate::tracker::Task;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, Weak};
@@ -150,7 +151,7 @@ impl AppState {
 
 fn reconcile_page(weak: &Weak<Mutex<AppState>>) -> Option<Result<bool, String>> {
     let state = weak.upgrade()?;
-    let app = state.lock().unwrap();
+    let app = LoggedAppLock::lock(&state, "tasks.waiting_on.reconcile");
     Some((|| {
         let store = app.tracker_store()?;
         let page = store

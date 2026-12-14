@@ -5,6 +5,7 @@ use crate::app::{
 use crate::harness::{AgentSession, AgentStatus};
 use crate::screen::{ScreenHandle, TERM_FLUSH_MS};
 use crate::thread::SessionInstance;
+use crate::timing::LoggedAppLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -569,7 +570,7 @@ pub(in crate::app) fn end_of_session(
     // reading itself is a filesystem walk, so it happens here, between the two
     // acquisitions, and not inside either.
     let report = SelfReport::read(session);
-    let mut s = state.lock().unwrap();
+    let mut s = LoggedAppLock::lock(state, "agent.session_end.persist");
     // A replacement can have taken the tab over while that walk ran. Its turn
     // is in flight and its conversation is its own; this session's findings
     // would close the one and overwrite the other.
@@ -985,7 +986,7 @@ pub(in crate::app) fn capture_conversation_names(state: &Arc<Mutex<AppState>>) {
     if moved.is_empty() {
         return;
     }
-    let mut s = state.lock().unwrap();
+    let mut s = LoggedAppLock::lock(state, "agent.self_report.persist");
     for (key, instance, session, said) in moved {
         if still_pumping_instance(&s, &key, &session, &instance) {
             s.note_self_report(&instance.entity_id, &instance.agent_id, &instance, said);

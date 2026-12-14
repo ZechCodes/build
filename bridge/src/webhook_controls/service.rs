@@ -131,17 +131,32 @@ impl<A: WebhookDeviceApi + Send + Sync> WebhookSettings for HookControls<A> {
     }
 
     fn target_removed(&self, target: &WebhookTarget) -> Result<Vec<String>, ControlError> {
-        HookControls::target_removed(self, target)
+        let changed = HookControls::target_removed(self, target)?;
+        self.retire_upstream_now();
+        Ok(changed)
     }
 
     fn entity_removed(&self, entity_id: &str) -> Result<Vec<String>, ControlError> {
-        HookControls::entity_removed(self, entity_id)
+        let changed = HookControls::entity_removed(self, entity_id)?;
+        self.retire_upstream_now();
+        Ok(changed)
     }
 
     fn reconcile(&self, live: &HashSet<WebhookTarget>) {
         let now_ms = u64::try_from(crate::agent::now_ms()).unwrap_or(u64::MAX);
         if block_on(HookControls::reconcile(self, live, now_ms)).is_err() {
             eprintln!("webhook registry reconcile could not run");
+        }
+    }
+}
+
+impl<A: WebhookDeviceApi + Send + Sync> HookControls<A> {
+    /// After the local retirement has committed, revoke upstream; a failure
+    /// leaves the hook for the next boot or registration.
+    fn retire_upstream_now(&self) {
+        let now_ms = u64::try_from(crate::agent::now_ms()).unwrap_or(u64::MAX);
+        if block_on(self.retire_upstream(now_ms)).is_err() {
+            eprintln!("webhook hosted revocation could not run");
         }
     }
 }
@@ -175,6 +190,37 @@ mod tests {
         let page = WebhookSettings::calls(&settings, "hk_1", None, 20).unwrap();
         assert!(page.calls.is_empty());
         assert_eq!(WebhookSettings::device_id(&settings), "dev-1");
+    }
+
+    #[test]
+    fn a_removed_target_is_revoked_upstream_after_its_local_retirement() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = controls(dir.path());
+        let target = WebhookTarget {
+            entity_id: "run-agent-1".into(),
+            agent_id: "agent-1".into(),
+        };
+        settings
+            .store
+            .webhook_hook_reserve(&crate::store::webhook_hooks::NewWebhookHook {
+                registration_key: "reg-1".into(),
+                device_id: "dev-1".into(),
+                device_epoch: 4,
+                project_id: "proj-1".into(),
+                target: target.clone(),
+                handler_revision: format!("sha256:{}", "ab".repeat(32)),
+                label: "CI".into(),
+                reserved_at_ms: 1_000,
+            })
+            .unwrap();
+        settings
+            .store
+            .webhook_hook_activate("reg-1", "hk_1", 1_000)
+            .unwrap();
+
+        let changed = WebhookSettings::target_removed(&settings, &target).unwrap();
+        assert_eq!(changed, ["hk_1"]);
+        settings.api.with(|s| assert_eq!(s.deleted, ["hk_1"]));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

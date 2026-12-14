@@ -198,7 +198,7 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         }
         let revision = self.scripts.pin(&request.script)?.to_string();
         let _serialized = self.registration.lock().await;
-        self.revoke_orphans(now_ms).await;
+        self.revoke_unconfirmed(now_ms).await;
         let device_epoch = self.ensure_key_published(now_ms).await?;
         let reservation = self.store.webhook_hook_reserve(&NewWebhookHook {
             registration_key: uuid::Uuid::new_v4().to_string(),
@@ -245,16 +245,33 @@ impl<A: WebhookDeviceApi> HookControls<A> {
         Ok(self.created(hook_id, true))
     }
 
-    /// Revoke the hosted hooks registered for targets retired before their
-    /// reply was recorded. One that fails stays for the next attempt.
-    async fn revoke_orphans(&self, now_ms: u64) {
-        let orphans = match self.store.webhook_hooks_orphaned(self.keys.device_id()) {
-            Ok(orphans) => orphans,
-            Err(error) => return eprintln!("webhook orphan lookup failed: {error}"),
+    /// Revoke this device's retired hosted hooks now, serialized with
+    /// registration. One that fails stays for the next boot or registration.
+    pub async fn retire_upstream(&self, now_ms: u64) {
+        let _serialized = self.registration.lock().await;
+        self.revoke_unconfirmed(now_ms).await;
+    }
+
+    /// Revoke every retired hook of this device whose hosted revocation is
+    /// unconfirmed: a recorded hook is deleted, a reservation is first
+    /// recovered. One that fails stays for the next attempt.
+    async fn revoke_unconfirmed(&self, now_ms: u64) {
+        let device_id = self.keys.device_id();
+        let retired = match self
+            .store
+            .webhook_hooks_awaiting_revocation(device_id)
+            .await
+        {
+            Ok(retired) => retired,
+            Err(error) => return eprintln!("webhook retirement lookup failed: {error}"),
         };
-        for orphan in orphans {
-            if let Err(error) = self.revoke_orphan(&orphan, now_ms).await {
-                eprintln!("webhook orphan cleanup failed: {error}");
+        for record in retired {
+            let revoked = match record.hook_id {
+                Some(_) => self.revoke_retired(&record).await.map(drop),
+                None => self.revoke_orphan(&record, now_ms).await,
+            };
+            if let Err(error) = revoked {
+                eprintln!("webhook hosted revocation failed: {error}");
             }
         }
     }
@@ -549,7 +566,7 @@ impl<A: WebhookDeviceApi> HookControls<A> {
             Ok(changed) => drop(self.announce(changed)),
             Err(error) => eprintln!("webhook registry reconcile failed: {error}"),
         }
-        self.revoke_orphans(now_ms).await;
+        self.revoke_unconfirmed(now_ms).await;
     }
 
     /// The target agent is gone. Returns the hooks that changed.

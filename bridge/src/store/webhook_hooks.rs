@@ -238,20 +238,22 @@ impl Store {
         })
     }
 
-    /// Reservations of `device_id` whose target was retired before the
-    /// hosted reply was recorded: each may name a hosted hook to revoke.
-    pub fn webhook_hooks_orphaned(
+    /// `device_id`'s retired hooks whose hosted revocation is unconfirmed:
+    /// reservations that may name a hosted hook, and recorded hooks whose
+    /// delete has not committed. Another pairing's rows are never listed.
+    pub async fn webhook_hooks_awaiting_revocation(
         &self,
         device_id: &str,
     ) -> Result<Vec<WebhookHookRecord>, StoreError> {
-        self.in_transaction(|tx| {
+        self.webhook_read(|tx| {
             let mut statement = tx.prepare(&format!(
                 "SELECT {COLUMNS} FROM webhook_hooks WHERE device_id=?1
-                 AND hook_id IS NULL AND state='target_missing' ORDER BY registration_key"
+                 AND state='target_missing' ORDER BY registration_key"
             ))?;
             let rows = statement.query_map([device_id], record_from_row)?;
             Ok(rows.collect::<Result<_, _>>()?)
         })
+        .await
     }
 
     /// The expected pending count a deletion under `operation_id` was first
@@ -512,8 +514,9 @@ fn force_state(
             sql_u64(next_revision(tx)?)?
         ],
     )?;
-    select_one(tx, "registration_key=?1", registration_key)?
-        .ok_or(error(WebhookHookError::NotFound))
+    let hook = select_one(tx, "registration_key=?1", registration_key)?
+        .ok_or(error(WebhookHookError::NotFound))?;
+    forget_final_deletes(tx, hook)
 }
 
 fn apply_state(
@@ -532,7 +535,22 @@ fn apply_state(
         "UPDATE webhook_hooks SET state=?2, revision=?3 WHERE hook_id=?1",
         params![hook_id, state.as_str(), sql_u64(next_revision(tx)?)?],
     )?;
-    require_hook(tx, hook_id)
+    forget_final_deletes(tx, require_hook(tx, hook_id)?)
+}
+
+/// A hook nothing can change again needs no unconfirmed delete request:
+/// those are kept only so a retry repeats what the hosted side may hold.
+fn forget_final_deletes(
+    tx: &Connection,
+    hook: WebhookHookRecord,
+) -> Result<WebhookHookRecord, StoreError> {
+    if let (true, Some(hook_id)) = (hook.state.is_final(), hook.hook_id.as_deref()) {
+        tx.execute(
+            "DELETE FROM webhook_hook_delete_requests WHERE hook_id=?1",
+            [hook_id],
+        )?;
+    }
+    Ok(hook)
 }
 
 fn apply_rotation(

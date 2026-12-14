@@ -24,6 +24,7 @@ pub(super) struct FakeState {
     /// Runs inside the next registration, after the hosted side committed
     /// it and before its reply reaches the bridge.
     pub during_register: Option<Box<dyn FnOnce() + Send>>,
+    pub during_delete: Option<Box<dyn FnOnce() + Send>>,
     pub register_calls: usize,
     pub lose_next_publish: bool,
     pub lose_next_register: bool,
@@ -190,6 +191,9 @@ impl WebhookDeviceApi for FakeHosted {
             }
             s.operations.insert(operation_id.into(), hook_id.into());
             s.deleted.push(hook_id.into());
+            if let Some(interleaved) = s.during_delete.take() {
+                interleaved();
+            }
             let first = Deletion {
                 hook_id: hook_id.into(),
                 cancelled: pending,

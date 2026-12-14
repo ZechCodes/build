@@ -67,6 +67,19 @@ impl Fixture {
             .state
     }
 
+    /// This device's retired hooks whose hosted revocation is unconfirmed.
+    async fn awaiting(&self) -> Vec<String> {
+        let records = self
+            .controls
+            .store
+            .webhook_hooks_awaiting_revocation(DEVICE);
+        let records = records.await.unwrap();
+        records
+            .into_iter()
+            .map(|r| r.hook_id.unwrap_or(r.registration_key))
+            .collect()
+    }
+
     fn hosted(&self) -> &FakeHosted {
         &self.controls.api
     }
@@ -663,19 +676,13 @@ async fn a_reservation_retired_after_a_lost_reply_is_revoked_at_the_next_boot() 
     // The first boot cannot reach the hosted side: the cleanup record stays.
     fx.hosted().with(|s| s.unavailable = true);
     fx.controls.reconcile(&HashSet::new(), 2_000).await;
-    let orphans = fx.controls.store.webhook_hooks_orphaned(DEVICE).unwrap();
-    assert_eq!(orphans.len(), 1);
+    assert_eq!(fx.awaiting().await.len(), 1);
 
     fx.hosted().with(|s| s.unavailable = false);
     fx.controls.reconcile(&HashSet::new(), 3_000).await;
     fx.hosted().with(|s| assert_eq!(s.deleted, ["hk_1"]));
     assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
-    assert!(fx
-        .controls
-        .store
-        .webhook_hooks_orphaned(DEVICE)
-        .unwrap()
-        .is_empty());
+    assert!(fx.awaiting().await.is_empty());
 }
 
 #[tokio::test]
@@ -691,12 +698,7 @@ async fn an_orphan_the_hosted_side_never_kept_is_dropped() {
     fx.hosted().with(|s| s.deleted.push("hk_1".into()));
 
     fx.controls.reconcile(&HashSet::new(), 2_000).await;
-    assert!(fx
-        .controls
-        .store
-        .webhook_hooks_orphaned(DEVICE)
-        .unwrap()
-        .is_empty());
+    assert!(fx.awaiting().await.is_empty());
 }
 
 #[tokio::test]
@@ -714,6 +716,162 @@ async fn the_next_registration_cleans_orphans_first() {
         .await
         .unwrap();
     fx.hosted().with(|s| assert_eq!(s.deleted, ["hk_1"]));
+}
+
+#[tokio::test]
+async fn removing_a_target_retires_locally_then_revokes_its_hosted_hook() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    let target = request.target.clone();
+    fx.controls.register(request, 1_000).await.unwrap();
+    fx.hosted().with(|s| s.pending.insert("hk_1".into(), 2));
+
+    // The local retirement needs no network.
+    fx.hosted().with(|s| s.unavailable = true);
+    assert_eq!(fx.controls.target_removed(&target).unwrap(), ["hk_1"]);
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::TargetMissing);
+    fx.controls.retire_upstream(2_000).await;
+    assert_eq!(fx.awaiting().await, ["hk_1"]);
+
+    fx.hosted().with(|s| s.unavailable = false);
+    fx.controls.retire_upstream(3_000).await;
+    fx.hosted().with(|s| assert_eq!(s.deleted, ["hk_1"]));
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
+    assert!(fx.awaiting().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_revocation_is_retried_at_the_next_boot() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    let target = request.target.clone();
+    fx.controls.register(request, 1_000).await.unwrap();
+    fx.hosted().with(|s| s.unavailable = true);
+    fx.controls.target_removed(&target).unwrap();
+    fx.controls.retire_upstream(2_000).await;
+
+    fx.hosted().with(|s| s.unavailable = false);
+    fx.controls.reconcile(&HashSet::new(), 3_000).await;
+    fx.hosted().with(|s| assert_eq!(s.deleted, ["hk_1"]));
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
+}
+
+#[tokio::test]
+async fn a_failed_revocation_is_retried_at_the_next_registration() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    let target = request.target.clone();
+    fx.controls.register(request, 1_000).await.unwrap();
+    fx.hosted().with(|s| s.unavailable = true);
+    fx.controls.target_removed(&target).unwrap();
+    fx.controls.retire_upstream(2_000).await;
+
+    fx.hosted().with(|s| s.unavailable = false);
+    fx.controls
+        .register(fx.request("agent-2", "Deploys", &script), 3_000)
+        .await
+        .unwrap();
+    fx.hosted().with(|s| assert_eq!(s.deleted, ["hk_1"]));
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
+}
+
+#[tokio::test]
+async fn a_late_reply_whose_revocation_is_lost_is_retried_with_the_same_request() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    let request = fx.request("agent-1", "CI", &script);
+    let (store, target) = (fx.controls.store.clone(), request.target.clone());
+    fx.hosted().with(|s| {
+        s.pending.insert("hk_1".into(), 1);
+        s.lose_next_delete = true;
+        s.during_register = Some(Box::new(move || {
+            store.webhook_hooks_target_removed(&target).unwrap();
+        }));
+    });
+
+    let refused = fx.controls.register(request, 1_000).await;
+    assert_eq!(refused.unwrap_err(), ControlError::Unavailable);
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::TargetMissing);
+    assert_eq!(fx.awaiting().await, ["hk_1"]);
+
+    fx.controls.reconcile(&HashSet::new(), 2_000).await;
+    assert_eq!(fx.state("hk_1").await, WebhookHookState::Revoked);
+    fx.hosted().with(|s| {
+        assert_eq!(s.deleted, ["hk_1"]);
+        let sent: Vec<u64> = s.delete_calls.iter().map(|call| call.1).collect();
+        assert_eq!(sent, [0, 1, 1], "the retry repeats the committed request");
+    });
+}
+
+#[tokio::test]
+async fn retirement_never_touches_another_pairings_hooks() {
+    let fx = Fixture::new();
+    let store = &fx.controls.store;
+    let mut old = crate::store::webhook_hooks::NewWebhookHook {
+        registration_key: "reg-old".into(),
+        device_id: "0d1e2f3a-4b5c-4d6e-8f9a-0b1c2d3e4f5a".into(),
+        device_epoch: 3,
+        project_id: "proj-1".into(),
+        target: WebhookTarget {
+            entity_id: "run-agent-1".into(),
+            agent_id: "agent-1".into(),
+        },
+        handler_revision: format!("sha256:{}", "ab".repeat(32)),
+        label: "Old".into(),
+        reserved_at_ms: 500,
+    };
+    store.webhook_hook_reserve(&old).unwrap();
+    store
+        .webhook_hook_activate("reg-old", "hk_old", 600)
+        .unwrap();
+    old.registration_key = "reg-old-2".into();
+    old.label = "Unanswered".into();
+    store.webhook_hook_reserve(&old).unwrap();
+    fx.controls.target_removed(&old.target).unwrap();
+
+    fx.controls.retire_upstream(1_000).await;
+    fx.controls.reconcile(&HashSet::new(), 2_000).await;
+    fx.hosted().with(|s| {
+        assert!(s.delete_calls.is_empty());
+        assert_eq!(s.register_calls, 0);
+    });
+    assert_eq!(fx.state("hk_old").await, WebhookHookState::PairingReplaced);
+}
+
+#[tokio::test]
+async fn a_delete_another_attempt_committed_first_is_not_published_twice() {
+    let fx = Fixture::new();
+    let script = fx.script("ci.sh", "cat");
+    fx.controls
+        .register(fx.request("agent-1", "CI", &script), 1_000)
+        .await
+        .unwrap();
+    let mut changes = WebhookSettings::changes(&*fx.controls);
+    let store = fx.controls.store.clone();
+    fx.hosted().with(|s| {
+        s.during_delete = Some(Box::new(move || {
+            let operation = WebhookHookOperation {
+                operation_id: "op-1".into(),
+                kind: WebhookOperationKind::Delete,
+                hook_id: "hk_1".into(),
+                result: serde_json::json!({"cancelled": 0, "deleted_at_ms": 7_000}),
+            };
+            let committed = store
+                .webhook_hook_finish_operation(&operation, Some(WebhookHookState::Revoked), None)
+                .unwrap();
+            assert!(committed, "the other attempt commits first");
+        }));
+    });
+
+    let deleted = fx.controls.delete("hk_1", 0, "op-1").await.unwrap();
+    assert_eq!(deleted.revoked_at_ms, 7_000);
+    // The next change published is another hook's: hk_1's was not repeated.
+    let other = fx.request("agent-2", "Deploys", &script);
+    fx.controls.register(other, 2_000).await.unwrap();
+    assert_eq!(changes.next().await, Some(fx.changed("hk_2").await));
 }
 
 #[tokio::test]

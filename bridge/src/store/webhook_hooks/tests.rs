@@ -465,7 +465,7 @@ fn a_target_retired_before_its_reservation_cannot_be_reserved() {
 }
 
 #[test]
-fn a_target_retired_before_activation_keeps_its_reservation_for_cleanup() {
+fn a_retired_hook_awaits_revocation_until_it_is_revoked() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = Store::new(dir.path()).expect("store opens");
     store
@@ -480,24 +480,27 @@ fn a_target_retired_before_activation_keeps_its_reservation_for_cleanup() {
     );
     drop(store);
 
-    // The cleanup record survives a restart until its hosted hook is known.
+    // The cleanup record survives a restart until its hosted hook is revoked.
     let store = Store::new(dir.path()).expect("store reopens");
-    let orphans = store.webhook_hooks_orphaned("dev-1").expect("orphans");
-    assert_eq!(orphans.len(), 1);
-    assert_eq!(orphans[0].registration_key, "reg-1");
-    assert!(store
-        .webhook_hooks_orphaned("dev-2")
-        .expect("orphans")
-        .is_empty());
+    let awaiting =
+        |device: &str| block_on(store.webhook_hooks_awaiting_revocation(device)).expect("awaiting");
+    let pending = awaiting("dev-1");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].registration_key, "reg-1");
+    assert!(awaiting("dev-2").is_empty(), "only this device's hooks");
     let late = store
         .webhook_hook_activate("reg-1", "hook-1", 3_000)
         .expect("activate");
     assert_eq!(late.state, WebhookHookState::TargetMissing);
     assert_eq!(late.hook_id.as_deref(), Some("hook-1"));
-    assert!(store
-        .webhook_hooks_orphaned("dev-1")
-        .expect("orphans")
-        .is_empty());
+    // A recorded hook id is not a revocation: it still awaits one.
+    let pending = awaiting("dev-1");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].hook_id.as_deref(), Some("hook-1"));
+    store
+        .webhook_hook_set_state("hook-1", WebhookHookState::Revoked)
+        .expect("revoked");
+    assert!(awaiting("dev-1").is_empty());
     // A conflict on re-registration drops a reservation with no hosted hook.
     store
         .webhook_hook_reserve(&new_hook("reg-2", "proj-a", "agent-9", "Other"))
@@ -506,10 +509,49 @@ fn a_target_retired_before_activation_keeps_its_reservation_for_cleanup() {
         .webhook_hooks_target_removed(&target("agent-9"))
         .expect("retire");
     store.webhook_hook_abandon("reg-2").expect("abandon");
-    assert!(store
-        .webhook_hooks_orphaned("dev-1")
-        .expect("orphans")
-        .is_empty());
+    assert!(awaiting("dev-1").is_empty());
+}
+
+#[test]
+fn an_active_hook_retired_on_removal_awaits_revocation() {
+    let (_dir, store) = store();
+    active(&store, "reg-1", "proj-a", "agent-1", "hook-1", 2_000);
+    store
+        .webhook_hooks_target_removed(&target("agent-1"))
+        .expect("retire");
+    let awaiting = block_on(store.webhook_hooks_awaiting_revocation("dev-1")).expect("awaiting");
+    let ids: Vec<_> = awaiting
+        .iter()
+        .filter_map(|h| h.hook_id.as_deref())
+        .collect();
+    assert_eq!(ids, ["hook-1"]);
+}
+
+#[test]
+fn a_final_hook_forgets_its_unconfirmed_delete_requests() {
+    let (_dir, store) = store();
+    active(&store, "reg-1", "proj-a", "agent-1", "hook-1", 2_000);
+    let first = store
+        .webhook_hook_delete_request("op-1", "hook-1", 2)
+        .expect("recorded");
+    assert_eq!(first, 2);
+    // While the hook is live, a retry repeats the first request.
+    assert_eq!(
+        store
+            .webhook_hook_delete_request("op-1", "hook-1", 5)
+            .expect("kept"),
+        2
+    );
+    store
+        .webhook_hook_set_state("hook-1", WebhookHookState::Revoked)
+        .expect("revoked elsewhere");
+    // Nothing can delete a revoked hook again, so the request was dropped.
+    assert_eq!(
+        store
+            .webhook_hook_delete_request("op-1", "hook-1", 5)
+            .expect("fresh"),
+        5
+    );
 }
 
 #[test]

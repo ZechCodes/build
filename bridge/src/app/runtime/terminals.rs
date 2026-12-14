@@ -10,7 +10,7 @@ use crate::execution::{AfterReply, CallContext as SessionSender};
 use crate::models::AgentProvider;
 use crate::pty::HarnessSpec;
 use crate::screen::{AttachSnapshot, SnapshotTooLarge, TerminalHandle};
-use crate::timing::FrameTimer;
+use crate::timing::{FrameTimer, LoggedAppLock};
 use portable_pty::PtySize;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -703,7 +703,7 @@ impl AppState {
     /// the live agents their conversations' names.
     fn sweep_idle(state: &Arc<Mutex<AppState>>, quiet_threshold: Duration) {
         let (demoted, routers) = {
-            let mut app = state.lock().unwrap();
+            let mut app = LoggedAppLock::lock(state, "agent.idle_monitor.sweep");
             // A router process that died mid-decision told nobody, and its
             // capture would otherwise read as being routed forever.
             let demoted = app.mark_idle_tasks(quiet_threshold);

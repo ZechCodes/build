@@ -639,3 +639,61 @@ fn review4_still_held_cost() {
         "still held update steps {small} -> {large}"
     );
 }
+
+/// #1571: a waiter that still qualifies after its write marks nothing, so
+/// the commit-time settle never walks its prerequisite's other dependents.
+#[test]
+fn still_held_waiter_marks_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path()).unwrap();
+    let conn = store.writer_for_test();
+    insert_backlog(&conn, "task", 1, 1, "{}");
+    insert_backlog(
+        &conn,
+        "waiter",
+        2,
+        2,
+        r#"{"assignee":{"kind":"agent","agent_id":"one"}}"#,
+    );
+    conn.execute(
+        "INSERT INTO tracker_task_dependencies(task_id,waiting_on_task_id,position,task_number)
+         VALUES('waiter-000002','task-000001',0,2)",
+        [],
+    )
+    .unwrap();
+    let episode = serde_json::json!([
+        serde_json::json!(["parked", "backlog", null, null]).to_string(),
+        "recipient"
+    ])
+    .to_string();
+    conn.execute(
+        "INSERT INTO task_custody_receipts(task_id,episode,sent_ms,count) VALUES('task-000001',?1,0,1)",
+        [&episode],
+    )
+    .unwrap();
+    let marked = |sql: &str| -> i64 {
+        conn.execute_batch(sql).unwrap();
+        let count = conn
+            .query_row("SELECT count(*) FROM task_custody_wait_ends", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        conn.execute_batch("DELETE FROM task_custody_wait_ends").unwrap();
+        count
+    };
+    assert_eq!(
+        marked("UPDATE tracker_tasks SET record=json_set(record,'$.assignee.agent_id','two') WHERE id='waiter-000002'"),
+        0,
+        "reassigned but still held"
+    );
+    assert_eq!(
+        marked("UPDATE tracker_tasks SET status='in_progress' WHERE id='waiter-000002'"),
+        0,
+        "moved but still held"
+    );
+    assert_eq!(
+        marked("UPDATE tracker_tasks SET status='ready',record='{}' WHERE id='waiter-000002'"),
+        1,
+        "unassigned and moved back"
+    );
+}

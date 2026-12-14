@@ -61,14 +61,7 @@ fn stall_service_delivers_to_a_coordinator_holding_the_task_until_they_act() {
     let stall = child_detail["timeline"].as_array().unwrap().last().unwrap();
     assert_eq!(stall["kind"], "stalled");
     assert_eq!(stall["actor"], json!({"kind":"build"}));
-    assert_eq!(seen_reports(&state, &owner, &coordinator).len(), 1);
-    let first = &seen_reports(&state, &owner, &coordinator)[0];
-    assert_eq!(
-        first.lines().next(),
-        Some("1 stalled task — #2 Coordinator action")
-    );
-    assert!(first.contains("#2 \"Coordinator action\""), "{first}");
-    assert!(!first.contains("#1 \"Epic\""), "{first}");
+    assert_initial_report(&seen_reports(&state, &owner, &coordinator));
 
     AppState::sweep_task_stalls_at(&state, idle_at + 1_000);
     assert_eq!(seen_reports(&state, &owner, &coordinator).len(), 1);
@@ -109,6 +102,17 @@ fn stall_service_delivers_to_a_coordinator_holding_the_task_until_they_act() {
             entry["kind"] == "stall_cleared" && entry["actor"] == json!({"kind":"build"})
         }));
     }
+}
+
+fn assert_initial_report(reports: &[String]) {
+    assert_eq!(reports.len(), 1);
+    let first = &reports[0];
+    assert_eq!(
+        first.lines().next(),
+        Some("1 stalled task — #2 Coordinator action")
+    );
+    assert!(first.contains("#2 \"Coordinator action\""), "{first}");
+    assert!(!first.contains("#1 \"Epic\""), "{first}");
 }
 
 fn assert_running_report_excluded(

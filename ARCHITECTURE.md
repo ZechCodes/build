@@ -943,6 +943,10 @@ finished. A `working_since` roster save keeps its independent committed
 publication and admission update. Direct status APIs and end-of-stream handling
 keep immediate attention publication. Context, reset and usage helpers keep
 their existing save and failure behavior.
+An individual provider working or turn-open transition also owes a state
+notification after the final owner publication. This covers a stop after a
+completion report already cleared the saved clock, even while a sibling keeps
+the owner's aggregate attention working.
 
 An RPC `thread.post` keeps its durable message publication and both attention
 saves, but publishes the two human attention stamps together before returning

@@ -15,9 +15,8 @@ let liveFeedSnapshot, stampRow;
 let removeFeedRow, patchFeedRow, feedRowTarget, hideProject;
 const deviceId = "watching-device";
 const address = (kind, entityId = "") => ({ deviceId, entityId, kind });
-// Every project also has its project agent's row (#103); watching is about
-// the workspace rows.
-const rows = () => [...document.querySelectorAll("#inbox-list .inbox-entry:not(.inbox-project-agent)")];
+// Inbox has individual chats while Projects retains workspace rows.
+const rows = () => [...document.querySelectorAll("#inbox-list .inbox-entry:not(.inbox-project-agent), #inbox-list .conversation-row[data-kind=chat]")];
 
 async function seed({ watched, agents = [{ id: "agent-1", watched }], createdByAgent = false, entityId = "run-1" } = {}) {
   const project = { id: "project-1", project_id: "project-1", name: "Payments", deviceId, projectKey: `${deviceId}/project-1` };
@@ -40,6 +39,11 @@ beforeEach(async () => {
   ({ writeCached } = await import("../src/core/localCache.js"));
   ({ startFeed, stopFeed, dropFeedDevice, subscribeFeed } = await import("../src/core/taskFeed.js"));
   ({ mountInboxList, unmountInboxList, setInboxView } = await import("../src/core/inboxView.js"));
+  const mount = mountInboxList;
+  mountInboxList = () => {
+    mount();
+    for (const button of document.querySelectorAll('[data-inbox-group] button[aria-expanded=false]')) button.click();
+  };
   ({ openCreateWorkspaceWizard } = await import("../src/core/createWorkspaceWizard.js"));
   ({ adoptDeviceSession, resetDeviceContexts } = await import("../src/core/deviceContexts.js"));
   ({ liveFeedSnapshot, stampRow } = await import("../src/core/feedMerge.js"));
@@ -267,6 +271,7 @@ describe("cached watching on both inbox faces", () => {
   }
 
   it("shows a UI-created, agentless workspace before the next board read", async () => {
+    setInboxView("projects");
     await seed({ agents: [] });
     mountInboxList();
     await startFeed();

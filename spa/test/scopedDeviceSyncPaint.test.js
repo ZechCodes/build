@@ -66,7 +66,7 @@ async function mountCachedRows({ workspaces = [], items = [] } = {}) {
   const { writeRailBoard } = await import("./railCacheFixture.js");
   await writeRailBoard({ projects: [project("Cached project")], workspaces, items }, { deviceId });
   await cache.writeCached(address("device-projects"), [project("Cached project")]);
-  inbox.setInboxView("inbox"); inbox.mountInboxList(); await feed.startFeed();
+  inbox.setInboxView("projects"); inbox.mountInboxList(); await feed.startFeed();
   const { deviceProjectsPanelHtml, mountDeviceProjects } = await import("../src/views/deviceProjects.js");
   const host = document.createElement("section");
   host.id = "device-directory"; host.innerHTML = deviceProjectsPanelHtml(); document.body.appendChild(host);
@@ -74,7 +74,7 @@ async function mountCachedRows({ workspaces = [], items = [] } = {}) {
   // must paint before this request, or any device-scope request, answers.
   void mountDeviceProjects(host, { deviceId, deviceName: "Synthetic device", callRpc: () => new Promise(() => {}) });
   await vi.waitFor(() => {
-    expect(document.querySelector(`#inbox-list [data-key="project-agent:${deviceId}/proj-1"] .stitle`)?.textContent).toBe("Cached project");
+    expect(document.querySelector(`#inbox-list [data-project="${deviceId}/proj-1"] .inbox-project-name`)?.textContent).toBe("Cached project");
     expect(host.querySelector(".pname")?.textContent).toBe("Cached project");
   });
   return host;
@@ -123,7 +123,7 @@ it("keeps cached inbox and directory DOM and records identical through a long fe
   expect(await caughtUp).toBe(true);
   vi.useRealTimers();
   await vi.waitFor(() => {
-    expect(document.querySelector("#inbox-list .stitle")?.textContent).toBe("Caught-up project");
+    expect(document.querySelector("#inbox-list .inbox-project-name")?.textContent).toBe("Caught-up project");
     expect(host.querySelector(".pname")?.textContent).toBe("Caught-up project");
   });
   expect(onError).not.toHaveBeenCalled();
@@ -142,7 +142,7 @@ it("reports a persisting genuine failure through the engine's existing error cal
   await settledRetry(request, 3, 5000, () => vi.advanceTimersByTimeAsync(2000));
   expect(request).toHaveBeenCalledTimes(3);
   expect(onError).toHaveBeenCalledWith(failure);
-  expect(document.querySelector("#inbox-list .stitle")?.textContent).toBe("Cached project");
+  expect(document.querySelector("#inbox-list .inbox-project-name")?.textContent).toBe("Cached project");
 });
 
 

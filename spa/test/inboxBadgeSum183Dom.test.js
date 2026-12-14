@@ -104,7 +104,7 @@ const fold = async (projectId, folded) => {
 
 // Build: its agent 1 + #113 2 + the Recent workspace 2. #159 is fully read.
 // smarter-dev: its agent 1 + its workspace 1. #50 counts nowhere.
-const BUILD = 1 + 2 + 2;
+const BUILD = 1 + 2 + 2 + 803; // Unread wins over Done, even outside the 72-hour window.
 const SMARTER = 1 + 1;
 
 const expectHeadStatus = (projectId, { unread, running = false }) => {
@@ -166,10 +166,11 @@ describe("the inbox's top badge", () => {
     expect(published).toBe(BUILD + SMARTER - 1);
   });
 
-  it("stays the same number on the flat face", async () => {
+  it("counts the completed task once in Unread on the Inbox face", async () => {
     await vi.waitFor(() => expect(published).toBe(BUILD + SMARTER), WAIT);
     modules.inboxView.setInboxView("inbox");
-    await vi.waitFor(() => expect(row(`project-agent:${keyOf("build")}`)).not.toBe(null), WAIT);
+    const badge = document.querySelector('[data-inbox-group="unread"] [data-key="tracker_task:i-50"] .conversation-count');
+    expect(badge.textContent).toBe("803");
     expect(published).toBe(BUILD + SMARTER);
   });
 });

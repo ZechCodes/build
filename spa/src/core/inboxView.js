@@ -1,6 +1,7 @@
 import { visibleProjectRows } from "./archivedProjectModel.js";
 // The Inbox lists individual watched conversations. Projects keeps workspace
 // controls, captures, and its own per-project activity and Recent ordering.
+import { openInboxCreate } from "./inboxCreate.js";
 import { createConversationInbox } from "./conversationInbox.js";
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
 import { projectEnvironmentIdentity } from "./environmentIdentity.js";
@@ -961,7 +962,7 @@ export function unmountInboxList() {
 }
 
 /** Mount once. Re-entrant: a reconnect calls this again and it just repaints. */
-export function mountInboxList(openInboxCreate) {
+export function mountInboxList() {
   if (mounted) {
     draw();
     return;
@@ -976,7 +977,7 @@ export function mountInboxList(openInboxCreate) {
     open: row => row?.route && goFromInbox(row.route),
     create: (kind, projectKey, anchor) => openInboxCreate(kind, {
       projects, workspaces, projectKey, anchor, environmentNavigation, items, runs, devices: App.devices,
-      getProjects: () => projects,
+      getProjects: () => projects, deviceId: App.deviceFilter,
     }),
     renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
   });
@@ -1031,6 +1032,7 @@ export function mountInboxList(openInboxCreate) {
       draw();
     }),
   ];
+  draw();
 }
 
 /** Repaint so the entry the route stands on is the marked one. */

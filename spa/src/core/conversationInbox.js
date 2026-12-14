@@ -53,4 +53,3 @@ export function createConversationInbox({ redraw, open, create, renderTask }) {
 
   return { update, dispose: () => menu?.closeMenu() };
 }
-

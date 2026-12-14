@@ -94,6 +94,9 @@ const cachedProject = { id: "proj-1", project_id: "proj-1", name: "Payments", de
 /** Everything a boot paint reads: the account's machines, and one machine's
  *  board with its two lists. */
 async function warmCache(devices = [device("dev-1")]) {
+  // These boot checks exercise workspace overlays on the Projects face.
+  const { writeUiRecord } = await import("../src/core/localUiStore.js");
+  await writeUiRecord({ deviceId: "", entityId: "", kind: "ui-filter", sub: "inbox:face" }, { view: "projects" });
   await writeCached(DEVICES_ADDRESS, devices);
   await writeCached({ deviceId: "dev-1", entityId: "", kind: "feed" }, {
     items: [],
@@ -185,7 +188,9 @@ describe("booting from the cache", () => {
       namespacesAtReaderStart = readIndex.mock.calls.flatMap(([namespace], index) =>
         readIndex.mock.contexts[index].name === "namespace" ? [namespace] : []);
     });
+    const { setInboxView } = await import("../src/core/inboxView.js");
     account.fetchDevices.mockImplementation(() => {
+      setInboxView("projects");
       firstPaint = document.querySelector('[data-key="workspace:dev-1/ws-1"]')?.textContent;
       return new Promise(() => {});
     });
@@ -218,7 +223,7 @@ describe("booting from the cache", () => {
 
     expect(App.gated).toBe(false);
     expect(document.getElementById("waitlist")).toBeNull();
-    expect(railEntries()).toEqual(["workspace:dev-1/ws-1"]);
+    await vi.waitFor(() => expect(railEntries()).toEqual(["workspace:dev-1/ws-1"]));
     expect(document.querySelector('[data-key="workspace:dev-1/ws-1"] .inbox-away')?.textContent).toBe("offline");
     expect(unreachableMark()).not.toBeNull();
   });
@@ -245,7 +250,7 @@ describe("booting from the cache", () => {
     await boot();
 
     expect(App.gated).toBe(false);
-    expect(railEntries()).toEqual(["workspace:dev-1/ws-1"]);
+    await vi.waitFor(() => expect(railEntries()).toEqual(["workspace:dev-1/ws-1"]));
     expect(unreachableMark()).not.toBeNull();
     // The gate's own three seconds: the one thing that re-enters the app when
     // a machine comes back, now that the painted app has no Retry button.

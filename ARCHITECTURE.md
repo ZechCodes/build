@@ -1661,11 +1661,19 @@ cost nothing. The card records the first qualifying wait (dependent and edge
 row) only so the locked recheck can read that one edge by key; a review's
 parent card reads no waits at all. The episode is the run of qualifying waits:
 waiters joining or leaving while others wait keep its backoff. The run ends
-the moment it empties, between sweeps too: store triggers on an unlinked edge,
-a waiter no longer held (closed, Done, moved back or unassigned) and a lapsed
-held handoff delete the parked receipt of each prerequisite that write touched
-once it has no qualifying wait, so a wait that starts afterwards gets a fresh
-first notice even if SQLite reuses the edge's row id. Each sweep also first
+the moment it empties, between sweeps too. Store triggers mark the
+prerequisites a write may have released: an unlinked edge, a waiter that
+stopped qualifying (closed, Done, moved back, unassigned, or a lapsed held
+handoff; a waiter that still qualifies marks nothing), and any recorded
+dependency change to the prerequisite itself (a `tracker_dependency_reconcile`
+row, which review verdicts and status changes write). Only prerequisites with
+a parked receipt are marked. Just before every writer transaction commits,
+the writer deletes each marked receipt whose task has no qualifying wait in
+the final state, so a value that drops and returns inside one transaction (a
+replaced handoff) keeps the backoff, while an approval that clears the wait
+ends the episode even if changes are requested before the next sweep. A wait
+that starts afterwards gets a fresh first notice even if SQLite reuses the
+edge's row id. Each sweep also first
 deletes (`end_parked_custody`) any parked receipt left with no qualifying
 wait: found on a reader, and the writer rechecks only those tasks' own edges. The idle notice quotes the
 latest comment on the task by the assignee it names (the pinned coordinator
@@ -4737,9 +4745,15 @@ The holder is checked when the notice is frozen and again before each
 delivery attempt, saved-message retries included: the task must be open,
 Ready and held by that agent with no live assignment, with nothing it waits
 on unresolved now, and the release must be the task's latest `blocked` or
-`unblocked` event. A release overtaken by a new wait is dropped, even when
-that wait resolves before its own release is reconciled, and the release that
-ends the later wait wakes the holder once. A
+`unblocked` event. A release overtaken by a recorded new wait is dropped,
+even when that wait resolves before its own release is reconciled, and the
+release that ends the later wait wakes the holder once. A release that is
+still the latest event while a wait is unresolved again (a prerequisite moved
+back before reconciliation) is neither posted nor dropped: the notice is held
+(state `waiting`) until the task's next reconciliation requeues it. If that
+reconciliation records the wait, the release is superseded. If the wait has
+already resolved again, no new release is recorded and the held one wakes the
+holder. A
 holder whose assignment is still waiting is woken by the dispatch instead,
 and other trackers' releases stay informational; the holder, resolved through
 the coordinator pin for a project-agent assignee, never also gets the

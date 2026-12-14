@@ -242,7 +242,7 @@ fn ended_parked_sql() -> &'static str {
 // from the transaction's final state, so a value that drops and returns
 // inside one transaction (a replaced handoff) never ends an episode. Only
 // prerequisites with a parked receipt are marked.
-fn wait_end_triggers() -> String {
+fn wait_end_triggers() -> Vec<(&'static str, String)> {
     let mark = |prerequisites: &str| {
         format!(
             "INSERT OR IGNORE INTO task_custody_wait_ends(task_id)
@@ -266,27 +266,61 @@ fn wait_end_triggers() -> String {
                         WHERE q.task_id=NEW.id AND q.pending_held=1))",
         assignee("NEW")
     );
-    format!(
-        "DROP TRIGGER IF EXISTS task_custody_wait_unlinked;
-         DROP TRIGGER IF EXISTS task_custody_waiter_released;
-         DROP TRIGGER IF EXISTS task_custody_handoff_lapsed;
-         DROP TRIGGER IF EXISTS task_custody_prerequisite_changed;
-         CREATE TRIGGER task_custody_wait_unlinked
-         AFTER DELETE ON tracker_task_dependencies BEGIN {} END;
-         CREATE TRIGGER task_custody_waiter_released
-         AFTER UPDATE OF state,status,record ON tracker_tasks
-         WHEN OLD.state='open' AND OLD.status<>'done' AND NOT ({still_held})
-         BEGIN {} END;
-         CREATE TRIGGER task_custody_handoff_lapsed
-         AFTER UPDATE OF pending_held ON tracker_task_query_sources
-         WHEN OLD.pending_held=1 AND NEW.pending_held=0 BEGIN {} END;
-         CREATE TRIGGER task_custody_prerequisite_changed
-         AFTER INSERT ON tracker_dependency_reconcile BEGIN {} END;",
-        mark("OLD.waiting_on_task_id"),
-        mark(&waits_of("NEW.id")),
-        mark(&waits_of("NEW.task_id")),
-        mark("NEW.source_task_id"),
-    )
+    vec![
+        (
+            "task_custody_wait_unlinked",
+            format!(
+                "CREATE TRIGGER task_custody_wait_unlinked
+                 AFTER DELETE ON tracker_task_dependencies BEGIN {} END",
+                mark("OLD.waiting_on_task_id")
+            ),
+        ),
+        (
+            "task_custody_waiter_released",
+            format!(
+                "CREATE TRIGGER task_custody_waiter_released
+                 AFTER UPDATE OF state,status,record ON tracker_tasks
+                 WHEN OLD.state='open' AND OLD.status<>'done' AND NOT ({still_held})
+                 BEGIN {} END",
+                mark(&waits_of("NEW.id"))
+            ),
+        ),
+        (
+            "task_custody_handoff_lapsed",
+            format!(
+                "CREATE TRIGGER task_custody_handoff_lapsed
+                 AFTER UPDATE OF pending_held ON tracker_task_query_sources
+                 WHEN OLD.pending_held=1 AND NEW.pending_held=0 BEGIN {} END",
+                mark(&waits_of("NEW.task_id"))
+            ),
+        ),
+        (
+            "task_custody_prerequisite_changed",
+            format!(
+                "CREATE TRIGGER task_custody_prerequisite_changed
+                 AFTER INSERT ON tracker_dependency_reconcile BEGIN {} END",
+                mark("NEW.source_task_id")
+            ),
+        ),
+    ]
+}
+
+/// Replaces a trigger only when its stored definition differs, so reopening
+/// an up-to-date store leaves the schema untouched.
+fn install_wait_end_triggers(conn: &Connection) -> Result<(), StoreError> {
+    for (name, sql) in wait_end_triggers() {
+        let stored: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?1",
+                [name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if stored.as_deref() != Some(sql.as_str()) {
+            conn.execute_batch(&format!("DROP TRIGGER IF EXISTS {name}; {sql};"))?;
+        }
+    }
+    Ok(())
 }
 
 // Ends each marked parked receipt whose task has no qualifying wait in the
@@ -320,7 +354,7 @@ pub(super) fn settle_wait_ends(conn: &Connection) -> Result<(), StoreError> {
 /// projection; runs once that projection exists.
 pub(super) fn install_summary_schema(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(SUMMARY_SCHEMA)?;
-    conn.execute_batch(&wait_end_triggers())?;
+    install_wait_end_triggers(conn)?;
     Ok(())
 }
 

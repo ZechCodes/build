@@ -140,3 +140,35 @@ fn debug_output_never_shows_a_private_key() {
     let error = format!("{:?} {}", KeyStoreError::Corrupt, KeyStoreError::Corrupt);
     assert!(!error.contains(&private_key));
 }
+
+const FIRST_PAIRING: &str = "5f0c7a52-3b1e-4c2d-9a8b-0d1e2f3a4b5c";
+const SECOND_PAIRING: &str = "a9e8d7c6-b5a4-4392-8170-6f5e4d3c2b1a";
+
+#[test]
+fn a_re_paired_device_gets_its_own_keyring_and_keeps_the_old_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = RecipientKeyStore::in_dir(dir.path(), FIRST_PAIRING).unwrap();
+    let old_key = pending(old.begin_publication(1, 1_000).unwrap());
+    old.confirm_publication(old_key.key_version, 1_000).unwrap();
+
+    let new = RecipientKeyStore::in_dir(dir.path(), SECOND_PAIRING).unwrap();
+    let new_key = pending(new.begin_publication(1, 2_000).unwrap());
+    new.confirm_publication(new_key.key_version, 2_000).unwrap();
+
+    assert_ne!(new_key.public_key_b64url, old_key.public_key_b64url);
+    assert_eq!(new.begin_publication(1, 3_000).unwrap(), Publication::Current(1));
+    let kept = RecipientKeyStore::in_dir(dir.path(), FIRST_PAIRING).unwrap();
+    assert_eq!(
+        kept.begin_publication(1, 3_000).unwrap(),
+        Publication::Current(1),
+        "the old pairing's keys stay for opening its sealed deliveries"
+    );
+}
+
+#[test]
+fn a_keyring_is_only_named_after_a_plain_device_id() {
+    let dir = tempfile::tempdir().unwrap();
+    for bad in ["../escape", "", "5F0C7A52-3B1E-4C2D-9A8B-0D1E2F3A4B5C"] {
+        assert!(RecipientKeyStore::in_dir(dir.path(), bad).is_none(), "{bad:?}");
+    }
+}

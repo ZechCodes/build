@@ -1,6 +1,6 @@
 //! The device-private recipient keyring file (#1519).
 //!
-//! One file per device, beside the identity, owner-only (`0600` in a `0700`
+//! One file per device (`recipient-keys-<device_id>.json`), beside the identity, owner-only (`0600` in a `0700`
 //! directory) and replaced atomically. A key is persisted *before* it is
 //! published, so a lost publication reply re-sends the same version and
 //! public key instead of minting another; confirmation is persisted after the
@@ -59,6 +59,19 @@ impl RecipientKeyStore {
             device_id: device_id.to_owned(),
             lock: Mutex::new(()),
         }
+    }
+
+    /// The keyring of `device_id` in `dir`, one file per pairing: a re-paired
+    /// device starts its own and the old one stays for opening deliveries
+    /// sealed to it. `None` unless `device_id` is a plain UUID, so it can
+    /// only ever name a file inside `dir`.
+    pub fn in_dir(dir: &Path, device_id: &str) -> Option<Self> {
+        crate::identity::is_plain_uuid(device_id).then(|| {
+            Self::new(
+                dir.join(format!("recipient-keys-{device_id}.json")),
+                device_id,
+            )
+        })
     }
 
     pub fn device_id(&self) -> &str {
@@ -149,7 +162,12 @@ impl RecipientKeyStore {
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     crate::identity::write_owner_only(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    std::fs::rename(&tmp, path)?;
+    // The rename is durable only once its directory entry is.
+    match path.parent() {
+        Some(parent) => std::fs::File::open(parent)?.sync_all(),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

@@ -154,7 +154,7 @@ pub fn retire(path: &Path, identity: &StoredIdentity) -> Result<PathBuf> {
 }
 
 /// Whether `id` is a UUID in the lowercase hyphenated form `generate` writes.
-fn is_plain_uuid(id: &str) -> bool {
+pub(crate) fn is_plain_uuid(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.hyphenated().to_string() == id)
 }
 

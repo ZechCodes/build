@@ -28,6 +28,9 @@ impl AppState {
             return self;
         };
         let private = state_root.join("webhooks");
+        let Some(keys) = RecipientKeyStore::in_dir(&private, &identity.device_id) else {
+            return self;
+        };
         let scripts = match crate::private_dir::create_all(&private)
             .and_then(|()| ScriptStore::open(&private.join("scripts")))
         {
@@ -40,7 +43,7 @@ impl AppState {
         let controls = HookControls::new(HookControlsConfig {
             store,
             api,
-            keys: RecipientKeyStore::new(private.join("recipient-keys.json"), &identity.device_id),
+            keys,
             scripts,
             identity_private_key_b64: identity.identity_private_key_b64.clone(),
             issuer: issuer.to_owned(),

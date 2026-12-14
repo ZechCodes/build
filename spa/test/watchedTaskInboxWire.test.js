@@ -166,9 +166,11 @@ describe("a watched task in the inbox, over the real wire", () => {
 
     await reach(done);
     await expect.poll(() => rowsNamed(taskId).length, WAIT).toBe(0);
-    // The grouped Inbox keeps a finished watched task under Done.
+    // The real completion carries unread timeline entries. Unread takes
+    // precedence even though the task itself is finished.
+    expect(done.list.tasks.find(task => task.id === taskId).unread_count).toBeGreaterThan(0);
     await inGroupedInbox(async () => {
-      await expect.poll(() => groupOf(taskId), WAIT).toBe("done");
+      await expect.poll(() => groupOf(taskId), WAIT).toBe("unread");
       expect(conversationFor(taskId).querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Task, Done");
     });
   });

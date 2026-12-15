@@ -626,3 +626,5 @@ fn maintenance_reuses_unchanged_watched_rows_and_preserves_old_readers() {
     assert_ne!(before[0]["deferred_assignment"]["state"], "waiting");
     assert_eq!(changed[0]["deferred_assignment"]["state"], "waiting");
 }
+
+mod metadata;

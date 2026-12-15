@@ -94,6 +94,7 @@ pub(in crate::app) fn spawn_status_pump(
         recorded_completed_success_count: 0,
         recorded_turn_end_count: 0,
         recorded_turn_open: None,
+        recorded_working: false,
         carries_restart_clock: None,
         recorded_limit: super::usage_limits::UsageObservation::default(),
     };
@@ -127,6 +128,7 @@ struct StatusPump {
     recorded_completed_success_count: u64,
     recorded_turn_end_count: u64,
     recorded_turn_open: Option<bool>,
+    recorded_working: bool,
     carries_restart_clock: Option<bool>,
     recorded_limit: super::usage_limits::UsageObservation,
 }
@@ -176,19 +178,18 @@ impl StatusPump {
                 snapshot,
                 carried_clock,
             );
-            if std::mem::replace(&mut self.recorded_turn_open, snapshot.turn_open)
-                != snapshot.turn_open
+            let turn_open_changed =
+                std::mem::replace(&mut self.recorded_turn_open, snapshot.turn_open)
+                    != snapshot.turn_open;
+            let working = matches!(snapshot.status, AgentStatus::Working);
+            let working_changed = std::mem::replace(&mut self.recorded_working, working) != working;
+            if turn_open_changed
+                && snapshot.turn_open == Some(true)
+                && !app
+                    .session_registry
+                    .stall_nudge_only(owner, &instance.agent_id, Some(snapshot))
             {
-                app.changes.note_entity(owner);
-                if snapshot.turn_open == Some(true)
-                    && !app.session_registry.stall_nudge_only(
-                        owner,
-                        &instance.agent_id,
-                        Some(snapshot),
-                    )
-                {
-                    app.nudge_stall_sweep();
-                }
+                app.nudge_stall_sweep();
             }
             if snapshot.context_reset_count > self.recorded_context_reset_count {
                 app.forget_agent_context(owner, &instance.agent_id);
@@ -227,6 +228,11 @@ impl StatusPump {
                     }
                     _ => something_waits_for_the_turn(app, owner, &instance.agent_id),
                 };
+            // A sibling can keep owner attention working after this session
+            // stops. Deliver the individual transition when its snapshot lands.
+            if working_changed || turn_open_changed {
+                app.mark_deferred_attention_notice(owner);
+            }
             #[cfg(test)]
             status_publication_probe::before_final_publication();
             if refresh_metadata {

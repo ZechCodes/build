@@ -21,7 +21,7 @@ const tooltipFacts = async (page, selector) => JSON.parse(await page.locator(sel
 
 // This fixture has no real bridge, pairing or account. The replica and the
 // device repository are production objects; only RPC answers are stood in.
-async function seedProjectWorkers({ scoped = false } = {}) {
+async function seedProjectWorkers({ scoped = false, activity = false } = {}) {
   const { app, cache, contexts, events, scope, feed, merge, rail, sync } = window.__layoutModules;
   const deviceId = "workers-device";
   const projectId = "workers-project";
@@ -38,6 +38,15 @@ async function seedProjectWorkers({ scoped = false } = {}) {
   const pin = agent("project-pin", "Build coordinator", "coordinator");
   const worker = agent("project-worker", "Project worker", "worker");
   const own = agent("workspace-agent", "Workspace editor", null);
+  const workspaceOwner = { id: "workers-workspace", project_id: projectId, entity_id: "workspace-owner", name: "Workspace" };
+  if (activity) {
+    pin.turn_open = false;
+    for (const [child, seconds] of [[worker, 90], [own, 30]]) {
+      Object.assign(child, { created_by: pin.id, watched: false, working: true, turn_open: true,
+        working_time: { since: new Date(Date.now() - seconds * 1000).toISOString() } });
+    }
+  }
+  window.__workspaceDigest = own;
   window.__workerRoster = { entity_id: entityId, pinned_agent_id: pin.id, agents: [worker, pin] };
   window.__workerCalls = [];
   const provider = scoped ? "claude_adk" : "codex";
@@ -47,13 +56,14 @@ async function seedProjectWorkers({ scoped = false } = {}) {
   const syncReply = (revision) => ({ status: "ok", scope: { kind: "device" },
     incarnation: "journal", bridge_epoch: "epoch", cursor: `workers-${revision}`, watermark: revision, head: revision });
   const record = (kind, key, row, revision = "1") => ({ kind, key, row, revision });
-  const agentRecords = (digest, revision) => {
+  const agentRecords = (digest, revision, owner = entityId, workspaceId = null) => {
     // The device journal owns durable identities. Full RPC digests also
     // carry runtime fields that are absent from a first journal projection.
-    const { id, ordinal, provider, name, topic, conversation_id, thread_id, thread_generation_revision, project_role } = digest;
+    const { id, ordinal, provider, name, topic, conversation_id, thread_id, thread_generation_revision, project_role,
+      created_by, watched } = digest;
     return [
       record("agent", id, { id, ordinal, provider, name, topic, conversation_id, thread_id,
-        thread_generation_revision, owner_id: entityId, project_id: projectId }, revision),
+        thread_generation_revision, owner_id: owner, project_id: projectId, workspace_id: workspaceId, created_by, watched }, revision),
       record("identity", id, { agent_id: id, ordinal, name, provider, project_role }, revision),
     ];
   };
@@ -61,9 +71,14 @@ async function seedProjectWorkers({ scoped = false } = {}) {
     window.__workerCalls.push({ method, params });
     if (method === "session.hello") return { api_version: scoped ? "3.49.0" : "3.24.0", push_events: scoped,
       ...(scoped ? { bridge_epoch: "epoch" } : {}), capabilities: window.__legacyWorkers ? [] : ["agents.projectWorkers", "tasks.assignProjectAgent",
-        ...(scoped ? ["bridge.epoch", "changes.subscriptions", "sync.device", "sync.projectTasks", "sync.task"] : [])] };
+        ...(scoped ? ["bridge.epoch", "changes.subscriptions", "sync.device", "sync.projectTasks", "sync.task"] : []),
+        ...(activity ? ["agents.createdBy"] : [])] };
     if (method === "models.list") return catalog;
     if (method === "agent.list") return window.__workerRoster;
+    if (activity && method === "board.list") return { items: [], runs: [
+      { run_id: entityId, project_id: projectId, agents: [pin] },
+      { run_id: "workspace-owner", project_id: projectId, agents: [window.__workspaceDigest] },
+    ] };
     if (method === "agent.add") {
       if (scoped) await new Promise((resolve) => { window.__finishWorkerAdd = resolve; });
       const created = { ...agent("created-worker", params.name, "worker"), provider: params.provider,
@@ -83,6 +98,11 @@ async function seedProjectWorkers({ scoped = false } = {}) {
       record("project", projectId, { id: projectId, project_id: projectId, name: "Build", path: "/fixture" }),
       record("owner_session", entityId, { owner_id: entityId, project_id: projectId, pinned_agent_id: pin.id }),
       ...agentRecords(pin, "1"), ...agentRecords(worker, "1"),
+      ...(activity ? [
+        record("workspace", workspaceOwner.id, workspaceOwner),
+        record("owner_session", "workspace-owner", { owner_id: "workspace-owner", project_id: projectId, workspace_id: workspaceOwner.id }),
+        ...agentRecords(own, "1", "workspace-owner", workspaceOwner.id),
+      ] : []),
     ] };
     if (method === "sync.changes") {
       const created = createdWorker();
@@ -97,6 +117,7 @@ async function seedProjectWorkers({ scoped = false } = {}) {
   };
   await cache.writeCached({ deviceId, entityId: "", kind: "project-agents-support" },
     { projectWorkers: true, assignProjectAgent: true });
+  if (activity) await cache.writeCached({ deviceId, entityId: "", kind: "agent-lineage-support" }, { namesMakers: true });
   await cache.writeCached({ deviceId, entityId, kind: "project-agents" }, window.__workerRoster);
   // Legacy rows and lists retain only the pin. The full roster is a separate
   // replica, intentionally ordered worker-first to expose first-agent aliases.
@@ -107,9 +128,7 @@ async function seedProjectWorkers({ scoped = false } = {}) {
   await cache.writeCached({ deviceId, entityId: "workspace-owner", kind: "row" }, {
     kind: "workspace", entity_id: "workspace-owner", workspace_id: "workers-workspace", project_id: projectId, agents: [own],
   });
-  await cache.writeCached({ deviceId, entityId: "", kind: "workspaces" }, [merge.stampWorkspace({
-    id: "workers-workspace", project_id: projectId, entity_id: "workspace-owner", name: "Workspace",
-  }, deviceId)]);
+  await cache.writeCached({ deviceId, entityId: "", kind: "workspaces" }, [merge.stampWorkspace(workspaceOwner, deviceId)]);
   for (const held of [pin, worker]) {
     await cache.writeCached({ deviceId, entityId, kind: "thread", sub: held.conversation_id }, { items: [
       { type: "message", data: { sequence: 1, role: "agent", body: `Cached ${held.name} conversation`,
@@ -156,7 +175,7 @@ async function mountWorkers(page, basePath, options) {
   await mountLayout(page, markup, { basePath, styles: SHELL_STYLES });
   await loadChatOverviewModules(page, basePath, workspaceAgentModules);
   await page.evaluate(seedProjectWorkers, options);
-  await page.locator(WORKER).waitFor();
+  await page.locator(options?.activity ? "#rail-panel" : WORKER).waitFor();
 }
 
 async function selectWithKeyboard(page, selector) {
@@ -218,6 +237,57 @@ it("omits unread from accessible names when the worker and pin have no badge", a
     expect(await page.locator(`${PIN} .rail-count`).isHidden()).toBe(true);
   });
 });
+
+it("updates visible parent and child clocks while both child conversations stay closed", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWorkers(page, basePath, { scoped: true, activity: true });
+    await page.locator('[data-surface-kind="subagents"]').click();
+    const parentClock = page.locator(".rail-status-working .rail-status-text");
+    const clock = (id) => page.locator(`[data-build-agent="${id}"] [data-running-since]`);
+    const workerClock = clock("project-worker");
+    const workspaceClock = clock("workspace-agent");
+    await Promise.all([parentClock.waitFor(), workerClock.waitFor(), workspaceClock.waitFor()]);
+    await captureLayout(page, "1627-clocks-running.png");
+
+    await page.evaluate(async () => {
+      const { events, sync } = window.__layoutModules;
+      const [worker, pin] = window.__workerRoster.agents;
+      window.__workerRoster.agents = [{ ...worker, working: false, turn_open: false, working_time: null }, pin];
+      await window.__greetWorkers();
+      await sync.syncDevice("workers-device", "connection");
+      return events.dispatchChangeEvent({ type: "changes", subscription_id: "s-inbox",
+        items: [{ entity_id: "project-owner", state: { kind: "branch", run_id: "project-owner", agents: [pin] } }] }, "workers-device");
+    });
+    await workerClock.waitFor({ state: "detached" });
+    expect(await workspaceClock.isVisible()).toBe(true);
+    expect(await parentClock.isVisible()).toBe(true);
+    await captureLayout(page, "1627-one-child-running.png");
+
+    await page.evaluate(async () => {
+      const { events } = window.__layoutModules;
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.__workspaceDigest = { ...window.__workspaceDigest, working: false, turn_open: false, working_time: null };
+      return events.dispatchChangeEvent({ type: "changes", subscription_id: "s-inbox",
+        items: [{ entity_id: "board", state: { revision: 4 } }] }, "workers-device");
+    });
+    await page.waitForFunction(async () => {
+      const record = await window.__layoutModules.cache.readCached({ deviceId: "workers-device",
+        entityId: "workspace-owner", kind: "row" });
+      return document.hidden && record?.value.agents[0]?.working === false;
+    });
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await workspaceClock.waitFor({ state: "detached" });
+    await parentClock.waitFor({ state: "hidden" });
+    expect(await page.locator("#rail-panel").getAttribute("data-conversation")).toBe("project-owner:project-pin:thread-project-pin");
+    expect(await page.evaluate(() => window.__workerCalls.filter(({ method, params }) =>
+      method.startsWith("thread.") && (params.agent_id === "project-worker" || params.agent_id === "workspace-agent")))).toEqual([]);
+    await captureLayout(page, "1627-clocks-cleared.png");
+  });
+}, 40_000);
 
 it("announces a workspace agent's unread badge through the same accessible name", async () => {
   await session.withPage(async ({ page, basePath }) => {

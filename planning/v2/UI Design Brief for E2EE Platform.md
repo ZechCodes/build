@@ -2,6 +2,54 @@
 
 > This describes the WebRTC path. See [Account types and hosted tunnels](<Account Types and Hosted Tunnels Plan.md>).
 
+## Global inbox and conversations · #1661 design (2026-12-15)
+
+The inbox and the workspace have independent selections. Opening a chat
+from another project leaves the current workspace, editor, selection and
+console in place. **Open in project** navigates to the owner. Only share
+viewing context with a conversation on the same device and project. Check
+the destination again when sending, including when answering an option.
+
+| Layout | Opening an item | Returning to work |
+| --- | --- | --- |
+| Workspace | A floating panel swaps the list for the conversation. | Back returns to the list. Clicking outside dismisses the panel. |
+| One column | A docked panel swaps the list for the conversation. | Back restores the list and keyboard position. |
+| Two columns | The conversation opens between the list and the workspace. | The list remains available for the next selection. |
+
+The layout icon and the inbox header's context menu offer the same three
+choices. Remember the preference across sessions. When space runs out,
+collapse Two columns to One column, then to Workspace. Restore the chosen
+layout as space returns. Carry the draft, focus and reading position with
+the conversation.
+
+The compact header groups device, project and type filters in one popover.
+Show the active filter count and offer Reset. **Mark all read** applies to
+matching rows at the time of the click, including those below the fold.
+Filtered-out items and subsequent messages stay unread. Keep collapsed
+group headings accessible at the bottom. Maintain Unread, Working, Idle,
+Done order independently in the scrolling list and in the bottom stack.
+
+Task replies are comments on that task. Keep questions and replies visible.
+Fold consecutive actions by the same agent only when they belong to the
+task's own timeline. Split runs at comments, day changes and unread
+boundaries. Full conversations retain agent configuration, option replies
+and model controls. Both views place the Unread divider immediately above
+the first unread item.
+
+### Motion and color
+
+- Use 120 ms for selection and small controls, 190 ms for panels, group
+  movement and disclosure changes. Use `cubic-bezier(.2,0,0,1)` for both.
+- Start a reversal at the current visible position. Input, focus and read
+  tracking follow the new state immediately. A late animation callback
+  cannot take focus or close a pane that has since reopened.
+- Leave first paint, preference restoration and ordinary cache redraws
+  still. Switching on reduced motion settles the current movement immediately.
+- Use neutral grayscale surfaces across the app. Dark uses electric mint
+  (`#5AFFC2`) for active controls. Light uses `#00684F` for foreground
+  accents. Both use `#131313` on solid mint. System follows OS changes.
+  Retain distinct error, warning, diff and syntax colors.
+
 ## Watched inbox — #1610 implementation amendment (2026-12-14)
 
 Inbox opens with Unread expanded and Working, Idle and Done folded at the

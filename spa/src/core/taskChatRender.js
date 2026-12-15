@@ -54,6 +54,7 @@ const composerHtml = (inputId) => `<form class="task-chat-composer task-composer
 export const taskChatFrameHtml = ({ inputId }) => `${headerHtml()}
 <div class="task-chat-scroll" data-task-chat-scroll>
   <p class="task-chat-empty" data-task-chat-empty hidden>Nothing has been said on this task yet.</p>
+  <button type="button" class="btn mini ghost task-chat-earlier" data-task-chat-earlier hidden>Show earlier messages</button>
   <ol class="task-chat-transcript" data-task-chat-transcript></ol>
 </div>
 ${composerHtml(inputId)}`;

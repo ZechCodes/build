@@ -57,6 +57,15 @@ describe("the frame", () => {
     expect(form.querySelector("button[type=submit]").getAttribute("aria-label")).toBe("Send reply");
     expect(form.querySelector(".composer-model, .composer-reasoning, select")).toBeNull();
   });
+
+  it("keeps a press for earlier messages above the transcript, hidden until there are any", () => {
+    const earlier = frame().querySelector("[data-task-chat-earlier]");
+
+    expect(earlier.type).toBe("button");
+    expect(earlier.hidden).toBe(true);
+    expect(earlier.textContent).toBe("Show earlier messages");
+    expect(earlier.nextElementSibling.matches("[data-task-chat-transcript]")).toBe(true);
+  });
 });
 
 describe("the identity line", () => {

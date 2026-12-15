@@ -533,6 +533,71 @@ async fn diagnose_busy_topic_publication_phases() {
     );
 }
 
+#[test]
+#[ignore = "diagnostic only: four snapshot maintenance ticks against the full busy-state seed"]
+fn diagnose_maintenance_install_phases() {
+    const TICKS: usize = 4;
+    // Synchronous setup leaves the automatic maintenance loop idle. Entering
+    // this runtime queues follow-up jobs without polling or running them.
+    let busy = Busy::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let clock = Arc::clone(&busy.state.lock().unwrap().frame_clock);
+    let samples = clock.capture_phases();
+    let timer = |stage| {
+        let timer = clock.frame("other");
+        timer.sample_tool(stage);
+        timer
+    };
+    for _ in 0..TICKS {
+        let inputs = {
+            let timer = timer("snapshot.maintenance.capture");
+            let mut app = timer.lock(&busy.state);
+            app.capture_maintenance_inputs()
+        };
+        let results = {
+            let timer = timer("snapshot.maintenance.load");
+            timer.sample_read_work(|| inputs.load())
+        };
+        let projection = {
+            let _runtime = runtime.enter();
+            let timer = timer("snapshot.maintenance.install");
+            let mut app = timer.lock(&busy.state);
+            app.install_maintenance_results(results)
+                .expect("fixture can capture the maintenance projection")
+        };
+        let delta = {
+            let timer = timer("snapshot.maintenance.assemble");
+            timer.sample_read_work(|| projection.assemble())
+        };
+        let timer = timer("snapshot.maintenance.publish");
+        let app = timer.lock(&busy.state);
+        assert!(app.can_publish_snapshot_projection());
+        app.publish_prepared_snapshot_projection(delta);
+    }
+    assert_eq!(samples.active_frames(), 0);
+    let measurements = samples.snapshot();
+    assert_eq!(
+        measurements["other:snapshot.maintenance.install"]["entered.lock"]["count"],
+        TICKS
+    );
+    println!(
+        "MAINTENANCE_INSTALL_DIAGNOSTIC {}",
+        json!({
+            "ticks": TICKS,
+            "conversations": CONVERSATIONS,
+            "worktrees": WORKTREES,
+            "initial_tasks": TASKS,
+            "history_items_per_conversation": HISTORY_ITEMS,
+            "simulated_running_agents": AGENTS,
+            "follow_up_jobs_polled": false,
+            "phases_exclusive": true,
+            "measurements": measurements,
+        })
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "realistic 200-conversation/190-worktree/700-task hold-time fixture"]
 async fn busy_writers_keep_app_lock_holds_below_budget() {

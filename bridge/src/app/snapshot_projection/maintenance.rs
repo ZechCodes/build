@@ -99,11 +99,21 @@ impl AppState {
         &mut self,
         results: MaintenanceResults,
     ) -> Option<MaintenanceProjection> {
+        #[cfg(test)]
+        let apply = crate::timing::phase_samples::stage("maintenance.apply");
         MaintenanceInstall(self).apply(results);
+        #[cfg(test)]
+        drop(apply);
         // Alias and live binding changes need a fresh admission overlay even
         // on ticks where no workspace manifest required a write.
+        #[cfg(test)]
+        let metadata = crate::timing::phase_samples::stage("maintenance.metadata");
         let _ownership = self.begin_snapshot_ownership();
         self.publish_read_metadata_only();
+        #[cfg(test)]
+        drop(metadata);
+        #[cfg(test)]
+        let _projection = crate::timing::phase_samples::stage("maintenance.projection");
         self.capture_maintenance_projection()
     }
 

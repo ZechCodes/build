@@ -117,3 +117,22 @@ describe("the arrival's stylesheet", () => {
     expect(styles).toMatch(/@media \(prefers-reduced-motion: ?reduce\) \{[^}]*\.chat-enter \{ animation:none; \}/);
   });
 });
+
+describe("a run's disclosure", () => {
+  const styles = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const mark = styles.match(/\n\.thread-activity-group-toggle::before \{[^}]*\}/)?.[0] || "";
+
+  it("turns its mark with a transition, which a second press reverses from where it is", () => {
+    expect(mark).toContain("transition:transform var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1))");
+    expect(mark).not.toMatch(/animation/);
+    expect(styles).toMatch(/\n\.thread-activity-group-toggle\[aria-expanded="true"\]::before \{ transform:rotate\(45deg\); \}/);
+  });
+
+  it("keeps the whole row pressable: the mark is not the overlay", () => {
+    expect(styles).toMatch(/\n\.thread-activity-group-toggle::after \{ content:""; position:absolute; inset:0; z-index:1; \}/);
+  });
+
+  it("turns at once for a reader who asked for less motion", () => {
+    expect(styles).toMatch(/@media \(prefers-reduced-motion: ?reduce\) \{[^}]*\.thread-activity-group-toggle::before \{ transition:none; \}/);
+  });
+});

@@ -37,11 +37,18 @@ describe("chat bubble colours", () => {
 
 });
 
+/// Whether the text at `at` opens a rule: it starts the sheet or a line, or
+/// follows the rule before it.
+const opensRule = (at) => at === 0 || /[}\n][ \t]*$/.test(styles.slice(0, at));
+
 /// The declarations of the one rule whose selector is exactly `selector`.
 function ruleOf(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const found = styles.match(new RegExp(`(?:^|\\})\\s*${escaped} \\{([^}]+)\\}`, "m"));
-  return found ? found[1] : null;
+  const opening = `${selector} {`;
+  let at = styles.indexOf(opening);
+  while (at >= 0 && !opensRule(at)) at = styles.indexOf(opening, at + 1);
+  if (at < 0) return null;
+  const from = at + opening.length;
+  return styles.slice(from, styles.indexOf("}", from));
 }
 
 describe("the conversation's rows", () => {

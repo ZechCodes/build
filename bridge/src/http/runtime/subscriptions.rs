@@ -21,7 +21,7 @@ use serde_json::json;
 
 use super::{
     auth_refusal, bearer, body_refusal, exact_header, refusal, resource_opening,
-    resource_session_id, HttpResult, HttpState, LIFECYCLE_BYTES,
+    resource_session_id, HttpResult, HttpState, OpeningTrace, RequestTimer, Stage, LIFECYCLE_BYTES,
 };
 use crate::execution::session::{
     DeliveryError, EncodedEvent, EventBinding, EventSink, RequestAuthorization, SessionError,
@@ -86,6 +86,7 @@ fn delivery_error(error: sse::DeliveryError) -> DeliveryError {
 
 /// A verified caller's own opening, resumed under this request's grant.
 struct StreamOpening {
+    trace: Arc<OpeningTrace>,
     session: SessionLease,
     authorization: RequestAuthorization,
     deadline: tokio::time::Instant,
@@ -117,6 +118,7 @@ async fn stream_opening(state: &HttpState, request: &Parts) -> HttpResult<Stream
         .deadline()
         .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
     Ok(StreamOpening {
+        trace: opening.trace,
         session: opening.session,
         authorization: opening.authorization,
         deadline,
@@ -170,14 +172,22 @@ enum SubscriptionKind {
 }
 
 pub(super) async fn create(State(state): State<HttpState>, request: Request<Body>) -> Response {
-    created(&state, request)
+    let mut timer = RequestTimer::start();
+    let response = created(&state, request, &mut timer)
         .await
-        .unwrap_or_else(|error| *error)
+        .unwrap_or_else(|error| *error);
+    timer.response(response.status());
+    response
 }
 
-async fn created(state: &HttpState, request: Request<Body>) -> HttpResult<Response> {
+async fn created(
+    state: &HttpState,
+    request: Request<Body>,
+    timer: &mut RequestTimer,
+) -> HttpResult<Response> {
     let (parts, body) = request.into_parts();
     let opening = stream_opening(state, &parts).await?;
+    timer.stage(&opening.trace, Stage::Subscribe);
     let predecessor = subscription_header(&parts.headers)?.map(str::to_owned);
     let check = opening.check();
     let body =
@@ -210,18 +220,25 @@ pub(super) async fn events(
     State(state): State<HttpState>,
     request: Request<Body>,
 ) -> Response {
-    streamed(&state, subscription_id, request)
-        .await
-        .unwrap_or_else(|error| *error)
+    let mut timer = RequestTimer::start();
+    match streamed(&state, subscription_id, request, &mut timer).await {
+        Ok(response) => response.map(|body| timer.observe_hello(body)),
+        Err(error) => {
+            timer.response(error.status());
+            *error
+        }
+    }
 }
 
 async fn streamed(
     state: &HttpState,
     subscription_id: String,
     request: Request<Body>,
+    timer: &mut RequestTimer,
 ) -> HttpResult<Response> {
     let (parts, _) = request.into_parts();
     let opening = stream_opening(state, &parts).await?;
+    timer.stage(&opening.trace, Stage::Sse);
     if parts.headers.contains_key("Last-Event-ID") {
         return Err(refusal(StatusCode::BAD_REQUEST, "cursor_unsupported").into());
     }

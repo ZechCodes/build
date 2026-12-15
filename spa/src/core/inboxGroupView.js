@@ -13,8 +13,9 @@ import "../styles/inboxGroups.css";
 const EMPTY = Object.freeze({ unread: "You’re all caught up", working: "Nothing working", idle: "Nothing idle",
   done: "Nothing completed in the last 72 hours" });
 const HEADING_TITLE = Object.freeze({ done: "Completed in the last 72 hours" });
+// The label is bare text: a group's direct `button span` is always a count.
 const MARK_READ = `<button type="button" class="conversation-mark-read" data-inbox-mark-read hidden>
-    ${ICON_CHECK_CHECK}<span>Mark all read</span></button>`;
+    ${ICON_CHECK_CHECK}Mark all read</button>`;
 const frames = new WeakMap(); // #inbox-list -> its mounted frame
 
 export function mountInboxAdd(host, onChoose) {

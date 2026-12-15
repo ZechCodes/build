@@ -49,6 +49,18 @@ async function mount(page, basePath, mobile) {
 const groupsIn = (list, stack) => list.locator(`.${stack} > [data-inbox-group]`)
   .evaluateAll(nodes => nodes.map(node => node.dataset.inboxGroup));
 
+// The shared pointer feedback paints a light inset shadow over buttons; inbox surfaces paint their own shade instead.
+async function expectOneHoverPaint(page, list) {
+  for (const selector of ["#group-unread .conversation-row button", "[data-inbox-group=unread] .conversation-heading",
+    "[data-inbox-mark-read]"]) {
+    const surface = list.locator(selector).first();
+    await surface.hover();
+    expect(await surface.evaluate(el => getComputedStyle(el).boxShadow), selector).toBe("none");
+    expect(await surface.evaluate(el => getComputedStyle(el).backgroundColor), selector).not.toBe("rgba(0, 0, 0, 0)");
+  }
+  await page.mouse.move(0, 0);
+}
+
 async function chooseProject(page, key) {
   await page.locator("[data-inbox-filter-open]").click();
   await page.locator('[data-inbox-filter=project]').selectOption(key);
@@ -81,6 +93,7 @@ for (const width of [1280, 390]) {
       const unreadHeading = await list.locator("[data-inbox-group=unread] .conversation-heading").boundingBox();
       expect(markRead.x).toBeGreaterThan(unreadHeading.x + unreadHeading.width - 1);
       expect(Math.abs(markRead.y + markRead.height / 2 - (unreadHeading.y + unreadHeading.height / 2))).toBeLessThan(1);
+      if (!mobile) await expectOneHoverPaint(page, list);
       const working = list.locator("[data-inbox-group=working] button").first();
       await working.press("Enter");
       expect(await names.count()).toBe(5);

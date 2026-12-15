@@ -117,17 +117,130 @@ scripts/buildctl --env dev app deploy <ref>         # fast-forward dev
 scripts/buildctl --env dev app status
 ```
 
-The first bridge deployment stages a binary but an unpaired machine fails the
-bridge's install gate. Run `bridge pair`, approve the printed link on dev, then
-`bridge deploy` again with the same ref. Current/previous records advance only
-after the unit is active, `/proc/<pid>/exe` matches the staged binary's SHA-256,
-and a fresh relay authentication appears after the old process stops and the
-new one starts. An existing unrecorded bridge is reported as unmanaged; the
-first verified deployment takes it over without inventing a rollback target.
-Binaries now stage in `~/.local/state/build-dev/builds/<sha>/`; legacy binaries
-outside that root are left alone. Failed verification leaves records unchanged,
-but may leave a changed unit/process; inspect status/logs and explicitly redeploy
-or rollback. See [`tools/buildctl/README.md`](tools/buildctl/README.md) for recovery,
+### Deploying or rolling back the dev bridge
+
+`bridge deploy` and `bridge rollback` stop and restart the dev bridge. That
+ends every Build agent session and terminal tab served by it. In Build task
+#1632 the deploy session returned no exit and the bridge stayed stopped for
+nearly 12 hours; the cause of that interruption is unconfirmed.
+
+buildctl now runs the whole operation (build, install, restart, verification
+and the record write) in a transient systemd user service, the worker. The user
+manager owns it, outside the bridge and its agent scopes. It holds the migration
+and management locks until it exits and has no time limit; only verification is
+bounded, to 60 seconds after start. The command you run just launches the worker
+and waits for it. The worker's output goes only to that caller, through unnamed
+temporary files. If the caller dies (with an agent session, a closed terminal,
+Ctrl-C or an external `timeout`) the worker keeps running, but its printed
+result and diagnostics are lost. systemd removes the unit when it exits. Do not
+wrap buildctl in `timeout`, `nohup` or another `systemd-run`; they add nothing,
+and a timeout stops only the waiting caller, never the operation.
+
+**Before an authorized rollout**, open a local terminal or SSH session on the
+bridge host as the bridge's service user, not a Build agent or Build terminal
+tab. Keep it open until verification passes; it is your recovery access while
+the bridge is down. `loginctl show-user "$USER" -p Linger` should print
+`Linger=yes` so the user manager, and with it the worker, outlives any login.
+Be the single writer: one operator runs `bridge deploy`, `rollback`, `pair` and
+`prune`, one at a time, and no agent runs them meanwhile. The worker runs the
+buildctl and Git repository of the checkout you start it from, with your `PATH`,
+so check that checkout and toolchain first:
+
+```bash
+cd /absolute/path/to/Build   # keep untouched until the worker exits
+git fetch origin
+git status --porcelain                    # must print nothing
+git diff --quiet HEAD origin/dev -- tools/buildctl scripts/buildctl && echo buildctl current
+sha='<approved-full-commit-sha>'
+git cat-file -e "$sha^{commit}" && echo target present
+uv --version && git --version && cargo --version && rustc --version  # the worker's PATH
+systemd-run --version | head -n 1         # systemd 254 or newer
+systemctl --user list-units --type=service --no-legend --plain --full |
+  grep -F 'buildctl.worker --env dev bridge'   # must print nothing: no worker running
+scripts/buildctl --env dev bridge status
+```
+
+Save that status. Note `current`, `previous` and `running.commit`;
+`activation_pending` must be `false`, otherwise an earlier attempt is unverified
+and needs recovery first. For an app-and-bridge rollout, deploy the app first
+and check its workflow, app SHA and health. Then run the deploy with its output
+in a file:
+
+```bash
+runs="$HOME/.local/state/buildctl-dev-runs"; install -d -m 700 "$runs"
+started=$(date '+%Y-%m-%d %H:%M:%S')
+log="$runs/$(date -u +%Y%m%dT%H%M%SZ)-deploy.log"
+printf 'started=%s\n' "$started" >"$log"
+scripts/buildctl --env dev bridge deploy "$sha" >>"$log" 2>&1; echo "exit=$?" >>"$log"
+cat "$log"
+```
+
+Use `bridge rollback` in place of `bridge deploy "$sha"` for a rollback.
+`exit=0` comes with one JSON line holding `current`, `previous` and the
+transport evidence. `another buildctl bridge operation is running` means a
+worker still holds the locks: watch it, do not retry.
+
+**If the caller was lost** (no `exit=` line, a signal exit of 130, 137 or 143,
+or the terminal died), do not launch again. Wait until no worker is listed,
+then read its exit from the user journal (set `started` from the log if the
+shell is new):
+
+```bash
+while systemctl --user list-units --type=service --no-legend --plain --full |
+    grep -F 'buildctl.worker --env dev bridge'; do sleep 30; done
+unit=$(journalctl --user --since "$started" -g 'buildctl\.worker --env dev bridge' \
+  -o cat --output-fields=USER_UNIT | sort -u)
+journalctl --user -u "$unit" -o cat
+```
+
+A `Main process exited … status=N` line means the worker failed; with only its
+start lines, it exited 0. `activation_pending` alone does not show completion:
+it stays `false` while the worker builds, before anything is installed.
+
+**Verify actual completion**, after either path:
+
+1. No `buildctl.worker` unit is listed.
+2. `bridge status` shows `state: active`, `activation_pending: false`, `current`
+   equal to the target and `running.managed: true` with `running.commit` equal
+   to the target.
+3. `bridge logs` shows fresh startup evidence for the new process: `bridge
+   transport: <running.pid> <invocation> hosted-ready` (or `personal-ready`), or
+   a new `relay: authenticated` on the WebRTC path.
+4. `https://dev.getbuild.ing/healthz` and `/readyz` return 200,
+   `https://relay-dev.getbuild.ing/health` answers, and the dev app reconnects
+   to this bridge.
+
+buildctl only clears `activation_pending` and advances the records after the
+unit is active, the live `/proc/<pid>/exe` digest matches the staged binary and
+that fresh evidence appeared. A staged binary under
+`~/.local/state/build-dev/builds/<sha>/` is only a candidate.
+
+**To recover** after the worker has exited, read `bridge status` and
+`bridge logs`, then decide from `activation_pending` and `current`:
+
+- `activation_pending: false` with `current` and `running` unchanged: the
+  attempt stopped before installing anything (refused ref, build failure, held
+  lock). The bridge was not touched. Run the deploy again from this terminal to
+  see the error.
+- `activation_pending: true` with `current` set: activation is unverified and
+  the unit may be stopped or running the candidate. `bridge rollback` now
+  reinstalls and verifies `current` and leaves `previous` as it is. It works
+  with a single verified build and can be retried. A reviewed forward fix via
+  `bridge deploy` also clears it.
+- `activation_pending: false` and the verified `current` is the release to
+  leave: `bridge rollback` goes to the verified `previous` and swaps the two
+  records, so running it again reverses it. It refuses `no previous verified
+  build` when `previous` is unset; deploy a known-good full SHA instead.
+- `current: null` (first deployment, or a legacy bridge that status reports as
+  unmanaged with no commit): there is no verified build and rollback refuses. On
+  an unpaired machine the first deploy fails the install gate: run `bridge
+  pair`, approve the printed link on dev, then deploy the same SHA again.
+  Otherwise deploy a known-good full SHA.
+
+Read `activation_pending` again before every rollback, because it decides the
+target. Run recovery with the same log capture and the same completion checks.
+
+See [`tools/buildctl/README.md`](tools/buildctl/README.md) for recovery,
 configuration, requirements and offline checks. Never bypass `buildctl` by
 setting inherited `BRIDGE_*` variables or running a bridge binary by hand. The
 [prod-to-dev migration runbook](tools/buildctl/README.md#prod-to-dev-state-cutover)

@@ -32,20 +32,20 @@ impl ProjectTaskRows {
 }
 
 struct ProjectRegistration {
-    generation: u64,
+    generation: Option<u64>,
     key: String,
 }
 
 impl ProjectRegistration {
     fn capture(project: &Project) -> Self {
         Self {
-            generation: project.registration_generation,
+            generation: Some(project.registration_generation),
             key: project.project_key.clone(),
         }
     }
 
     fn matches(&self, project: &Project) -> bool {
-        self.generation == project.registration_generation && self.key == project.project_key
+        self.generation == Some(project.registration_generation) && self.key == project.project_key
     }
 }
 
@@ -53,6 +53,29 @@ struct ProjectTaskScope {
     id: String,
     registration: ProjectRegistration,
     generation: u64,
+}
+
+impl ProjectTaskScope {
+    fn returning(entry: &Value) -> Option<Self> {
+        let id = entry["id"].as_str()?.to_owned();
+        let key = crate::app::projects::configured_project_key(entry)?;
+        // A legacy path key follows a symlink to the returning home. A
+        // sibling's opaque key never follows that path. Check the result
+        // against the final registration before installing any rows.
+        let key = if Some(key) == crate::app::projects::configured_primary_path(entry) {
+            std::fs::canonicalize(key).ok()?.display().to_string()
+        } else {
+            key.to_owned()
+        };
+        Some(Self {
+            id,
+            registration: ProjectRegistration {
+                generation: None,
+                key,
+            },
+            generation: 0,
+        })
+    }
 }
 
 #[must_use = "load task observations off-lock, then install them before publication"]
@@ -70,6 +93,12 @@ struct LoadedProjectTasks {
 }
 
 impl ProjectTaskRefresh {
+    pub(super) fn with_returning(mut self, returned: &[Value]) -> Self {
+        self.projects
+            .extend(returned.iter().filter_map(ProjectTaskScope::returning));
+        self
+    }
+
     pub(in crate::app) fn load(self) -> LoadedProjectTaskRefresh {
         // If request readers have borrowed the whole pool, keep the accepted
         // rows and try again on the next tick.
@@ -99,6 +128,22 @@ impl ProjectTaskRefresh {
             }
         }
         LoadedProjectTaskRefresh(loaded)
+    }
+}
+
+impl LoadedProjectTaskRefresh {
+    /// Only bind parked rows to projects this exact workspace refresh
+    /// restored. An independently registered project keeps its own rows.
+    pub(super) fn bind_revivals(&mut self, app: &AppState, revived: &[String]) {
+        for loaded in &mut self.0 {
+            let scope = &mut loaded.scope;
+            if scope.registration.generation.is_none() && revived.contains(&scope.id) {
+                scope.registration.generation = app
+                    .projects
+                    .get(&scope.id)
+                    .map(|project| project.registration_generation);
+            }
+        }
     }
 }
 

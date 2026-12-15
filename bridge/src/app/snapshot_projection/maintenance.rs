@@ -23,11 +23,13 @@ pub(in crate::app) struct MaintenanceResults {
 
 impl MaintenanceInputs {
     pub(in crate::app) fn load(self) -> MaintenanceResults {
+        let workspaces = self.workspaces.load();
+        let tasks = self.tasks.with_returning(&workspaces.returned);
         MaintenanceResults {
-            workspaces: self.workspaces.load(),
+            workspaces,
             board: self.board.load(),
             projects: self.projects.render(),
-            tasks: self.tasks.load(),
+            tasks: tasks.load(),
             observations: self.observations.load(),
         }
     }
@@ -46,9 +48,10 @@ impl AppState {
 
     pub(in crate::app) fn install_maintenance_results(
         &mut self,
-        results: MaintenanceResults,
+        mut results: MaintenanceResults,
     ) -> Option<MaintenanceProjection> {
-        self.install_workspace_snapshot_refresh(results.workspaces);
+        let revived = self.install_workspace_snapshot_refresh(results.workspaces);
+        results.tasks.bind_revivals(self, &revived);
         self.install_snapshot_observations(results.observations);
         self.install_board_refresh(results.board);
         self.install_project_task_refresh(results.tasks);

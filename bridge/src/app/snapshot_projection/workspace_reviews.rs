@@ -174,7 +174,7 @@ impl WorkspaceReviewRefresh {
     }
 
     pub(in crate::app) fn load(self) -> RenderedWorkspaceReviewRefresh {
-        RenderedWorkspaceReviewRefresh {
+        let refresh = RenderedWorkspaceReviewRefresh {
             observations: self
                 .workspaces
                 .into_iter()
@@ -192,7 +192,10 @@ impl WorkspaceReviewRefresh {
                     (owner, observed)
                 })
                 .collect(),
-        }
+        };
+        #[cfg(test)]
+        super::work_counts::reviews_loaded();
+        refresh
     }
 }
 

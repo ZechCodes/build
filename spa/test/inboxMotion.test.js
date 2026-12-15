@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createInboxMotion, motionTiming } from "../src/core/inboxMotion.js";
+import { createInboxMotion } from "../src/core/inboxMotion.js";
 
 let reduced;
 let preference;
@@ -35,17 +35,30 @@ afterEach(() => {
   delete window.matchMedia;
 });
 
-it("reads its pace from the motion tokens and falls back to the agreed values", () => {
+it("uses the fast token for controls and the panel token for moving groups", () => {
+  const motion = createInboxMotion();
   const element = section(0);
-  expect(motionTiming(element, "fast")).toEqual({ duration: 120, easing: "cubic-bezier(.2,0,0,1)" });
-  expect(motionTiming(element, "panel").duration).toBe(190);
   document.documentElement.style.setProperty("--motion-panel", ".3s");
   document.documentElement.style.setProperty("--motion-fast", "80ms");
   document.documentElement.style.setProperty("--motion-ease", "linear");
-  expect(motionTiming(element, "panel")).toEqual({ duration: 300, easing: "linear" });
-  expect(motionTiming(element, "fast").duration).toBe(80);
-  reduced = true;
-  expect(motionTiming(element, "panel").duration).toBe(0);
+  motion.appear(element);
+  expect(element.played[0].timing).toEqual({ duration: 80, easing: "linear" });
+  const play = motion.capture([element]);
+  standAt(element, 100);
+  play();
+  expect(element.played[1].timing).toEqual({ duration: 300, easing: "linear" });
+  motion.settle();
+});
+
+it("falls back to the panel duration when a theme omits the time unit", () => {
+  document.documentElement.style.setProperty("--motion-panel", "190");
+  const motion = createInboxMotion();
+  const moved = section(300);
+  const play = motion.capture([moved]);
+  standAt(moved, 100);
+  play();
+  expect(moved.played[0].timing.duration).toBe(190);
+  moved.played[0].onfinish();
 });
 
 it("sends a moved section from where it stood and leaves an unmoved one alone", () => {

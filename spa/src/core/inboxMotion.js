@@ -7,30 +7,11 @@
 // Keyboard focus and input never wait on any of it, a cache update that moves
 // nothing starts nothing, and reduced motion ends every animation at once.
 
-const FALLBACK_MS = Object.freeze({ fast: 120, panel: 190 });
-const FALLBACK_EASE = "cubic-bezier(.2,0,0,1)";
+import { motionTiming } from "./motionTokens.js";
+
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const TRAVELLING = "inbox-travelling";
 const SMALLEST_MOVE = 0.5;
-
-function milliseconds(text) {
-  const value = parseFloat(text);
-  if (!Number.isFinite(value)) return null;
-  return /ms\s*$/.test(text) ? value : value * 1000;
-}
-
-const prefersReducedMotion = (view) => view?.matchMedia?.(REDUCED_MOTION).matches === true;
-
-/** `{ duration, easing }` for a pace (`fast` or `panel`) where `element` stands. */
-export function motionTiming(element, pace) {
-  const view = element.ownerDocument.defaultView;
-  if (prefersReducedMotion(view)) return { duration: 0, easing: FALLBACK_EASE };
-  const style = view.getComputedStyle(element);
-  return {
-    duration: milliseconds(style.getPropertyValue(`--motion-${pace}`)) ?? FALLBACK_MS[pace],
-    easing: style.getPropertyValue("--motion-ease").trim() || FALLBACK_EASE,
-  };
-}
 
 export function createInboxMotion() {
   const running = new Map(); // Animation -> its one-time cleanup
@@ -67,7 +48,7 @@ export function createInboxMotion() {
 
   function play(element, keyframes, pace, afterwards = null) {
     if (typeof element.animate !== "function") return null;
-    const timing = motionTiming(element, pace);
+    const timing = motionTiming(pace, element.ownerDocument);
     const animation = timing.duration > 0 ? start(element, keyframes, timing) : null;
     if (!animation) return null;
     const finish = () => {

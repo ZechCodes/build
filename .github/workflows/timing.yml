@@ -16,12 +16,13 @@ name: Bridge timing tests
 # (src/app/tracker/sync_tests.rs),
 # bounded_reads_carrier_max_and_p99_with_both_locks_held
 # (tests/bounded_task_carrier_perf.rs), aggregate task query latency
-# (tests/bounded_task_query_perf.rs), guard-free MCP catalog and review reads,
+# (tests/bounded_task_query_perf.rs), guard-free MCP SQL, catalog and review reads,
 # retained history and long task open, contended maintenance guard drop,
 # the four owner-commit native snapshot scale rows at 16 and 32 agents per run,
 # stalled_stream_leaves_push_latency_p50_p95
 # (src/http/runtime/tests/subscriptions/stream_bounds.rs), term.list with both
-# AppState and the screen mutex held, and the terminal witnesses in
+# AppState and the screen mutex held, term.list before and after closing a
+# shell with an unrelated plan borrowed, and the terminal witnesses in
 # src/http/runtime/terminal/tests/snapshot_slots.rs:
 # mounted_tls_lost_close_stops_spa_ticket_requests,
 # mounted_tls_trickling_readers_recover_both_snapshot_slots,
@@ -34,7 +35,7 @@ name: Bridge timing tests
 # fixed ceilings, which a machine running other suites breaks with nothing wrong in
 # the bridge, so they are out of `cargo test` and run here instead, alone on a
 # fresh runner. The git, PTY flood, maintenance guard and terminal witnesses use the debug profile; the busy lock-hold,
-# MCP read, held-screen roster, SSE push latency and task-carrier regressions use the release profile
+# MCP read, terminal roster, SSE push latency and task-carrier regressions use the release profile
 # the local shipping build uses. Stream order and delivery beside a stalled client
 # stay in default tests. The carrier's content/protocol/reporting/byte checks still run in
 # default tests through the same twelve-scenario fixture.
@@ -203,14 +204,19 @@ jobs:
           grep -Fx -- "$test: test" <<< "$listed"
           nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
 
-      - name: Terminal observation while both locks are held
+      - name: Terminal and MCP SQL reads with locks held
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          test=app::tests::runtime::terminals::observations::terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held
-          nice -n 10 cargo test --release --locked --lib -- --ignored --exact --list "$test" |
-            grep -Fx -- "$test: test"
-          nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
+          for test in \
+            app::tests::runtime::terminals::observations::terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held \
+            app::tests::runtime::terminals::observations::terminal_observation_lists_before_and_after_close_within_100ms \
+            app::tests::mcp_task_reads::guardfree::mcp_guardfree_sql_reads_meet_latency_budget
+          do
+            listed=$(nice -n 10 cargo test --release --locked --lib -- --ignored --exact --list "$test")
+            grep -Fx -- "$test: test" <<< "$listed"
+            nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
+          done
 
   bounded-task-carrier:
     name: Bounded task carrier latency (release)

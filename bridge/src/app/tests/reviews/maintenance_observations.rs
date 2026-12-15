@@ -622,3 +622,22 @@ fn maintenance_hides_cached_rows_after_a_store_key_change() {
     assert!(app.snapshot_watched_task_rows().is_empty());
     assert_eq!(app.project_task_counts(&project), (0, 0));
 }
+
+#[test]
+fn maintenance_reuses_unchanged_watched_rows_and_preserves_old_readers() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let task = filed(&mut app, &project, "Keep this payload");
+    app.initialize_snapshot_projection();
+    let before = app.snapshot_watched_task_shared_rows();
+    assert_eq!(before.len(), 1);
+    app.install_project_task_refresh(app.capture_project_task_refresh().load());
+    let refreshed = app.snapshot_watched_task_shared_rows();
+    assert!(Arc::ptr_eq(&before[0], &refreshed[0]));
+    let id = task["id"].as_str().unwrap();
+    app.install_snapshot_task_delivery(&project, id, json!({"state":"waiting"}));
+    let changed = app.snapshot_watched_task_shared_rows();
+    assert!(!Arc::ptr_eq(&before[0], &changed[0]));
+    assert_ne!(before[0]["deferred_assignment"]["state"], "waiting");
+    assert_eq!(changed[0]["deferred_assignment"]["state"], "waiting");
+}

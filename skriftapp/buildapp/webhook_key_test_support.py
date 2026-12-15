@@ -8,8 +8,9 @@ import base64
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from buildapp.webhook_fingerprint_key import FingerprintKeyStore
+from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, FingerprintKeyStore
 from buildapp.webhook_key_models import HostedWebhookKeyMarker, HostedWebhookKeyWrap
+from buildapp.webhook_queue_test_support import FINGERPRINT_KEY
 
 APP_SECRET = b"the app secret these specs agree on"
 OTHER_APP_SECRET = b"another app secret, for a mismatch"
@@ -51,6 +52,20 @@ def _written_forms(secret: bytes) -> tuple[str, ...]:
         secret.decode("latin-1"), repr(secret), secret.hex(),
         base64.b64encode(secret).decode(), base64.urlsafe_b64encode(secret).decode(),
     )
+
+
+def as_deployed(key: bytes) -> bytes:
+    """A key file's contents as #22 deployed them: base64 on one line."""
+    return base64.b64encode(key) + b"\n"
+
+
+def mount_key_file(monkeypatch, directory, contents: bytes | None = None):
+    """Point #22's setting at a file in ``directory``. Unless told otherwise it holds
+    ``FINGERPRINT_KEY``, the key the queue specs already use."""
+    path = directory / "fingerprint-key"
+    path.write_bytes(as_deployed(FINGERPRINT_KEY) if contents is None else contents)
+    monkeypatch.setenv(KEY_FILE_ENV, str(path))
+    return path
 
 
 class CommitsAfterRival:

@@ -1,6 +1,7 @@
 """The hosted app owns its fingerprint key: made once on first use and kept wrapped
 in the database, so every replica and every restart reads the same one."""
 
+import base64
 from uuid import uuid4
 
 import pytest
@@ -11,7 +12,17 @@ from buildapp.db_test_support import create_skrift_tables, engine_for, file_sess
 from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, KeyUnavailable
 from buildapp.webhook_key_models import HostedWebhookKeyMarker as Marker
 from buildapp.webhook_key_models import HostedWebhookKeyWrap as Wrap
-from buildapp.webhook_key_test_support import CommitsAfterRival, markers, quotes, replica, rows, wraps
+from buildapp.webhook_key_test_support import (
+    CommitsAfterRival,
+    as_deployed,
+    markers,
+    mount_key_file,
+    quotes,
+    replica,
+    rows,
+    wraps,
+)
+from buildapp.webhook_queue_test_support import FINGERPRINT_KEY
 
 pytestmark = pytest.mark.asyncio
 
@@ -122,3 +133,108 @@ async def test_a_key_wrapped_for_another_environment_does_not_open(sessions):
     await replica(sessions, environment="prod").key()
     with pytest.raises(KeyUnavailable, match="failed authentication"):
         await replica(sessions, environment="dev").key()
+
+
+# The mounted file from #22
+
+
+async def test_a_valid_mounted_key_is_adopted_unchanged_and_the_mount_becomes_optional(sessions, monkeypatch, tmp_path):
+    mount_key_file(monkeypatch, tmp_path)
+    assert await replica(sessions).key() == FINGERPRINT_KEY
+    assert await replica(sessions).key() == FINGERPRINT_KEY  # the file still agrees with the row
+    [marker] = await markers(sessions)
+    assert marker.source == "adopted" and len(await wraps(sessions)) == 1
+    monkeypatch.delenv(KEY_FILE_ENV)
+    assert await replica(sessions).key() == FINGERPRINT_KEY
+
+
+async def test_a_generated_key_is_marked_as_generated(sessions):
+    await replica(sessions).key()
+    [marker] = await markers(sessions)
+    assert marker.source == "generated"
+
+
+@pytest.mark.parametrize("dangling", [False, True], ids=["no file", "a link to nothing"])
+async def test_a_setting_that_names_no_file_is_no_mount(sessions, monkeypatch, tmp_path, dangling):
+    path = tmp_path / "fingerprint-key"
+    if dangling:
+        path.symlink_to("..data/fingerprint-key")
+    monkeypatch.setenv(KEY_FILE_ENV, str(path))
+    key = await replica(sessions).key()
+    assert len(key) == 32 and await replica(sessions).key() == key
+    [marker] = await markers(sessions)
+    assert marker.source == "generated"
+
+
+ENCODED = base64.b64encode(FINGERPRINT_KEY)
+INVALID_FILES = {
+    "empty": b"",
+    "a truncated key": ENCODED[:-4],
+    "a short key": base64.b64encode(FINGERPRINT_KEY[:16]),
+    "a long key": base64.b64encode(FINGERPRINT_KEY + b"\0"),
+    "not base64": b"!" * 44,
+    "two keys": ENCODED + b"\n" + ENCODED,
+}
+
+
+@pytest.mark.parametrize("contents", INVALID_FILES.values(), ids=INVALID_FILES)
+async def test_an_invalid_mounted_file_closes_and_makes_no_key(sessions, monkeypatch, tmp_path, contents):
+    path = mount_key_file(monkeypatch, tmp_path, contents)
+    for _attempt in range(2):
+        with pytest.raises(KeyUnavailable, match=KEY_FILE_ENV) as refusal:
+            await replica(sessions).key()
+    assert await rows(sessions) == ([], [])
+    assert str(path) not in str(refusal.value) and str(tmp_path) not in str(refusal.value)
+    assert not contents or contents.decode() not in str(refusal.value)
+
+
+async def test_a_mounted_directory_closes_and_makes_no_key(sessions, monkeypatch, tmp_path):
+    monkeypatch.setenv(KEY_FILE_ENV, str(tmp_path))
+    with pytest.raises(KeyUnavailable, match=KEY_FILE_ENV):
+        await replica(sessions).key()
+    assert await rows(sessions) == ([], [])
+
+
+async def test_an_invalid_mounted_file_closes_a_store_that_already_has_its_key(sessions, monkeypatch, tmp_path):
+    key = await replica(sessions).key()
+    before = await rows(sessions)
+    path = mount_key_file(monkeypatch, tmp_path, b"")
+    with pytest.raises(KeyUnavailable, match=KEY_FILE_ENV):
+        await replica(sessions).key()
+    assert await rows(sessions) == before
+    path.unlink()
+    assert await replica(sessions).key() == key
+
+
+async def test_a_mounted_key_that_differs_from_the_stored_key_stops_and_picks_neither(sessions, monkeypatch, tmp_path):
+    key = await replica(sessions).key()
+    before = await rows(sessions)
+    mount_key_file(monkeypatch, tmp_path)
+    for _attempt in range(2):
+        with pytest.raises(KeyUnavailable, match="differ") as refusal:
+            await replica(sessions).key()
+    assert await rows(sessions) == before
+    assert not quotes(str(refusal.value), key, FINGERPRINT_KEY)
+    mount_key_file(monkeypatch, tmp_path, as_deployed(key))
+    assert await replica(sessions).key() == key
+    monkeypatch.delenv(KEY_FILE_ENV)
+    assert await replica(sessions).key() == key
+
+
+async def test_replicas_adopting_together_end_with_the_one_adopted_key(sessions, monkeypatch, tmp_path):
+    mount_key_file(monkeypatch, tmp_path)
+    winner = replica(sessions)
+    loser = replica(CommitsAfterRival(sessions, winner.key))
+    assert await loser.key() == FINGERPRINT_KEY
+    assert len(await markers(sessions)) == 1 and len(await wraps(sessions)) == 1
+
+
+async def test_a_replica_with_the_mount_that_loses_first_use_to_one_without_stops(sessions, monkeypatch, tmp_path):
+    mount_key_file(monkeypatch, tmp_path)
+    winner = replica(sessions, mounted=lambda: None)
+    loser = replica(CommitsAfterRival(sessions, winner.key))
+    with pytest.raises(KeyUnavailable, match="differ"):
+        await loser.key()
+    [marker] = await markers(sessions)
+    assert marker.source == "generated" and len(await wraps(sessions)) == 1
+    assert await winner.key() != FINGERPRINT_KEY

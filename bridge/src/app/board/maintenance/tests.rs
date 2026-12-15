@@ -70,3 +70,46 @@ fn a_delayed_vanished_run_verdict_cannot_archive_a_replacement_checkout() {
     assert!(!app.vanished_run_sweep_in_flight);
     assert_ne!(app.runs["moved"].run.state, RunState::Archived);
 }
+
+#[test]
+fn vanished_sweep_neither_publishes_nor_fetches_a_checkout_restored_before_decide() {
+    use crate::app::runtime::recovery::{StagePublicationQuery, VanishedRunSweep};
+    use crate::app::OffLockJob;
+    use crate::git_fixture::{git_in, init_repo};
+    use crate::worktree::WorktreeManager;
+
+    let (root, repo) = init_repo();
+    let checkout = root.path().join("checkout");
+    let saved = root.path().join("saved");
+    git_in(&repo, &["switch", "-c", "stage"]);
+    git_in(&repo, &["clone", ".", checkout.to_str().unwrap()]);
+    crate::isolation::write_rift_marker(&checkout, &repo).unwrap();
+    git_in(&repo, &["commit", "--allow-empty", "-m", "completed stage"]);
+    git_in(&repo, &["switch", "main"]);
+    git_in(
+        &repo,
+        &["remote", "add", "origin", checkout.to_str().unwrap()],
+    );
+    let project = git2::Repository::open(&repo).unwrap();
+    let tip = || project.refname_to_id("refs/heads/stage").unwrap();
+    let completion = tip();
+
+    std::fs::rename(&checkout, &saved).unwrap();
+    let sweep = VanishedRunSweep {
+        queries: vec![StagePublicationQuery {
+            run_id: "moved".into(),
+            worktrees: Some(WorktreeManager::new(&repo, root.path())),
+            checkout: checkout.clone(),
+            branch: "stage".into(),
+            base_branch: "main".into(),
+            completions: vec![("stage-1".into(), completion.to_string())],
+        }],
+        gate: None,
+    };
+    std::fs::rename(saved, checkout).unwrap();
+    let decisions = sweep.decide();
+
+    assert_eq!(tip(), completion, "published the restored older tip");
+    assert!(!repo.join(".git/FETCH_HEAD").exists(), "ran git fetch");
+    assert!(decisions.is_empty(), "the checkout is no longer missing");
+}

@@ -298,3 +298,22 @@ impl AppState {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Default)]
+pub(super) struct PhysicalVersions;
+
+impl AppState {
+    pub(super) fn capture_snapshot_observations(&mut self) -> WorkspaceReviewRefresh {
+        self.refresh_snapshot_observations()
+    }
+
+    pub(super) fn install_snapshot_observations(
+        &mut self,
+        refresh: super::workspace_reviews::RenderedWorkspaceReviewRefresh,
+    ) {
+        self.install_workspace_review_refresh(refresh);
+    }
+}

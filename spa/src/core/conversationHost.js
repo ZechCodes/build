@@ -33,6 +33,10 @@ let host = null; // { element, mountTaskChat, navigate, stop }
 let task = null; // { key, row, chat, snapshot, header, stopFeed }
 let toldKey = null;
 let focusIntent = 0;
+// Focus resting on the panel itself until its conversation has somewhere to
+// put it: a project's rail stands up only once its owner is read from the
+// cache, and a rail paints its composer after its head. Watched while it lasts.
+let parked = null;
 const listeners = new Set();
 
 const headerFor = () => (layoutState().effective === "two" ? "compact" : "single");
@@ -89,16 +93,21 @@ function sync() {
   tellListeners();
 }
 
+/** Focus is nowhere the reader put it: refused (the body) or parked on the panel. */
+const focusAdrift = () => [null, document.body, host.element].includes(document.activeElement);
+
 /** Ask for focus until it lands or a later move replaces this one, so a
- *  reversed navigation never has an old pane take focus back. */
+ *  reversed navigation never has an old pane take focus back. A reader who
+ *  put focus somewhere meanwhile keeps it. */
 function moveFocus(attempt, landed) {
   focusIntent += 1;
+  unpark();
   const intent = focusIntent;
   const ask = (framesLeft) => {
     if (intent !== focusIntent || !host) return;
     attempt();
     if (landed() || framesLeft === 0) return;
-    requestAnimationFrame(() => ask(framesLeft - 1));
+    requestAnimationFrame(() => host && focusAdrift() && ask(framesLeft - 1));
   };
   ask(FOCUS_FRAMES);
 }
@@ -107,11 +116,10 @@ const focusQuietly = (element) => element?.focus({ preventScroll: true });
 // A touch keyboard would cover the conversation the reader just opened: there
 // focus goes to the pane, and the composer waits to be tapped.
 const typesOnGlass = () => Boolean(window.matchMedia?.("(pointer: coarse)").matches);
-/** The agent's composer, or its Back button while there is none to type in. */
-function agentFocusTarget() {
-  const rail = $("#agent-rail");
-  return rail?.querySelector("textarea:not([disabled])") || rail?.querySelector("[data-chat-back]");
-}
+/** The agent's composer. Never a control of the head: the rail repaints its
+ *  head as it stands up, and focus put there would fall off the page with it.
+ *  While there is nothing to type in, focus waits on the panel. */
+const agentFocusTarget = () => $("#agent-rail")?.querySelector("textarea:not([disabled])");
 
 const DETAIL_FOCUS = {
   task: () => task.chat.focusComposer(),
@@ -119,16 +127,44 @@ const DETAIL_FOCUS = {
   none: () => {},
 };
 
+/** Into the conversation; onto the panel itself while nothing in it can take
+ *  focus yet, so focus never stays behind on a row that has gone inert. */
 function focusDetail() {
-  const attempt = typesOnGlass() ? () => focusQuietly(host.element) : () => DETAIL_FOCUS[shownKind()]();
-  moveFocus(attempt, () => host.element.contains(document.activeElement));
+  const onGlass = typesOnGlass();
+  const inside = () => host.element.contains(document.activeElement);
+  moveFocus(() => {
+    if (!onGlass) DETAIL_FOCUS[shownKind()]();
+    if (!inside()) focusQuietly(host.element);
+    if (!onGlass && document.activeElement === host.element) park();
+  }, () => inside() && !parked);
+}
+
+function park() {
+  if (parked) return;
+  parked = new MutationObserver(promoteParkedFocus);
+  parked.observe(host.element, { childList: true, subtree: true });
+}
+
+function unpark() {
+  parked?.disconnect();
+  parked = null;
+}
+
+/** The conversation changed under parked focus: it may have a composer now.
+ *  A reader who took focus elsewhere meanwhile keeps it. */
+function promoteParkedFocus() {
+  if (document.activeElement === host?.element) DETAIL_FOCUS[shownKind()]();
+  if (document.activeElement !== host?.element) unpark();
 }
 
 const rowKeyOf = (row) => row.dataset.conversationKey ?? row.dataset.key;
 
+/** The row's control: the list draws a row as a box around its button. */
+const rowControl = (row) => (row.matches(FOCUSABLE) ? row : row.querySelector(FOCUSABLE));
+
 function listTarget(key) {
-  const rows = [...document.querySelectorAll(LIST_ROWS)];
-  return rows.find((row) => rowKeyOf(row) === key) || $("#inbox-rail")?.querySelector(FOCUSABLE);
+  const row = [...document.querySelectorAll(LIST_ROWS)].find((candidate) => rowKeyOf(candidate) === key);
+  return (row && rowControl(row)) || $("#inbox-rail")?.querySelector(FOCUSABLE);
 }
 
 function focusList() {
@@ -268,6 +304,7 @@ export function initConversationHost({ mountTaskChat = builtInTaskChat, navigate
   sync();
   return () => {
     dropTask();
+    unpark();
     for (const stop of stops) stop();
     element.removeEventListener("click", onHeaderPress);
     host = null;

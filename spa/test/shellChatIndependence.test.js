@@ -287,6 +287,33 @@ describe("the conversation's own place", () => {
   });
 });
 
+describe("a project's conversation whose owner is still being found", () => {
+  const project = { name: "project", deviceId: "dev-1", projectId: "p-1", agent: "agent-9" };
+  const waiting = () => document.querySelector("#agent-rail [data-chat-waiting]");
+
+  it("has a head with Back and the layout menu from the moment it is opened", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(project);
+    expect(mountAgentRail).toHaveBeenCalledTimes(1); // the page's own, before
+    expect(waiting().querySelector("[data-chat-back]")).not.toBeNull();
+    expect(waiting().querySelector("[data-layout-menu]")).not.toBeNull();
+  });
+
+  it("gives that head up to the conversation that takes its place", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(project);
+    shell.openChatRoute(workspace("w-1", { agent: "agent-1" }));
+    expect(waiting()).toBeNull();
+  });
+
+  it("gives it up when the shell stops", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(project);
+    shell.stopShell();
+    expect(waiting()).toBeNull();
+  });
+});
+
 describe("an archived project", () => {
   const ARCHIVED = { id: "p-2", name: "Old line", archived_at: "2026-12-01T00:00:00Z" };
   const listProjects = (...rows) => writeCached({ deviceId: "dev-1", entityId: "", kind: "projects" }, rows);

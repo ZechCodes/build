@@ -20,6 +20,17 @@ const backHtml = () =>
 const endHtml = (href) => `${layoutMenuButtonHtml()}<a class="iconbtn chat-open-project" data-chat-open-project
     href="${esc(href)}" title="${OPEN_LABEL}" aria-label="${OPEN_LABEL}">${ICON_EXTERNAL_LINK}</a>`;
 
+const WAITING = "data-chat-waiting";
+
+/** The head a conversation wears while it is still being found (a project's
+ *  owner is read before its rail goes up): the way back and the layout menu,
+ *  so a single panel is never a pane with no way out of it. */
+export const waitingHeadHtml = () =>
+  `<section class="rail-panel" ${WAITING}><header class="rail-head">${backHtml()}${layoutMenuButtonHtml()}</header></section>`;
+
+/** The stand-in head under `host`, or null once a conversation is there. */
+export const waitingHead = (host) => host?.querySelector(`[${WAITING}]`) || null;
+
 /** A head formed by core/chatHeader.js says which form it took, and carries
  *  the controls of that form with the conversation's page already on them. */
 const formsItsOwnControls = (head) => head.dataset.chatHeader !== undefined;

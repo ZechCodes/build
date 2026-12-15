@@ -26,6 +26,7 @@ import { $ } from "../dom.js";
 import { App, replaceChatSelection, setChatAgentView } from "../app.js";
 import { mountAgentRail } from "./agentRail.js";
 import { mountArchivedProjectLock } from "./archivedProjectView.js";
+import { waitingHead, waitingHeadHtml } from "./hostedChatHead.js";
 import { layoutFloats, layoutState, paneShown, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { mountConsole } from "./console.js";
 import { createAgentSelection } from "./agentSelection.js";
@@ -306,6 +307,7 @@ function placeChat(parts, standing) {
 function disposeChat() {
   generation += 1;
   dropChatLock();
+  waitingHead($("#agent-rail"))?.remove();
   chat?.rail?.dispose?.();
   chat = null;
 }
@@ -379,8 +381,19 @@ function standRail(parts, context) {
   dropChatLock();
   chat.rail?.dispose?.();
   chat.rail = null;
-  if (parts.mintsProjectConversation) chat.projectRailReady = standProjectRail(parts, context, mine);
-  else chat.rail = mountRail(parts.rail, context);
+  if (!parts.mintsProjectConversation) {
+    chat.rail = mountRail(parts.rail, context);
+    return;
+  }
+  standWaitingHead();
+  chat.projectRailReady = standProjectRail(parts, context, mine);
+}
+
+/** A project's rail goes up only once its owner is found. Until then the pane
+ *  wears a head with the way back, so a single panel is never a dead end. */
+function standWaitingHead() {
+  const host = $("#agent-rail");
+  if (host) host.innerHTML = waitingHeadHtml();
 }
 
 /**
@@ -594,6 +607,7 @@ function dropChatLock() {
 function mountRail(descriptor, context) {
   const host = $("#agent-rail");
   dropChatLock();
+  waitingHead(host)?.remove();
   chatLock = mountArchivedProjectLock(host, { deviceId: context.deviceId, projectId: descriptor.projectId });
   return mountAgentRail(host, {
     ...descriptor,

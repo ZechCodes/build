@@ -63,9 +63,11 @@ const hostEl = () => document.querySelector("#conversation-host");
 const face = () => document.body.dataset.panelFace;
 const listRows = (...keys) => {
   document.querySelector("#inbox-rail").innerHTML = `<div id="inbox-list">${keys.map((key) =>
-    `<button class="conversation-row" data-key='${key}'>row</button>`).join("")}</div>`;
+    `<div class="conversation-row" data-key='${key}'><button>row</button></div>`).join("")}</div>`;
 };
-const rowFor = (key) => [...document.querySelectorAll(".conversation-row")].find((row) => row.dataset.key === key);
+/** The control of a row: the row itself is a box around it, as the list draws it. */
+const rowFor = (key) => [...document.querySelectorAll(".conversation-row")]
+  .find((row) => row.dataset.key === key).querySelector("button");
 const frames = async (count = 3) => {
   for (let i = 0; i < count; i += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
 };
@@ -157,6 +159,77 @@ describe("opening an agent's conversation", () => {
     host.openConversation(chatRow("w-2", "agent-2"));
     await frames();
     expect(face()).toBe("detail");
+    expect(document.activeElement).toBe(document.querySelector("#agent-rail textarea"));
+  });
+
+  describe("whose rail stands up late (a project's, found in the cache)", () => {
+    const projectRow = {
+      key: chatRowKey("dev-1/p-1", "agent-9"), kind: "chat", agentId: "agent-9", deviceId: "dev-1", projectId: "p-1",
+      projectKey: "dev-1/p-1", workspaceId: null,
+      route: { name: "project", deviceId: "dev-1", projectId: "p-1", agent: "agent-9" },
+    };
+    const composer = () => document.querySelector("#agent-rail textarea");
+
+    beforeEach(async () => {
+      widthIs(MEDIUM);
+      await writeCached({ deviceId: "dev-1", entityId: "", kind: "projects" },
+        [{ project_id: "p-1", id: "p-1", entity_id: "owner-1", name: "Line" }]);
+      listRows(projectRow.key);
+      rowFor(projectRow.key).focus();
+      mountAgentRail.mockClear();
+    });
+
+    it("holds focus on the panel, off the row that left, then gives it to the composer", async () => {
+      host.openConversation(projectRow);
+      expect(mountAgentRail).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(hostEl());
+      // Longer than the frames a move of focus keeps asking for.
+      await frames(16);
+      await vi.waitFor(() => expect(mountAgentRail).toHaveBeenCalled());
+      expect(document.activeElement).toBe(composer());
+    });
+
+    it("goes back to the list from the head that stands in for it", () => {
+      host.openConversation(projectRow);
+      hostEl().querySelector("[data-chat-waiting] [data-chat-back]").click();
+      expect(face()).toBe("list");
+      expect(host.selectedConversationKey()).toBe(projectRow.key);
+    });
+
+    it("leaves focus where the reader took it meanwhile", async () => {
+      document.querySelector("#root").innerHTML = "<button id='elsewhere'>Elsewhere</button>";
+      host.openConversation(projectRow);
+      document.querySelector("#elsewhere").focus();
+      await vi.waitFor(() => expect(mountAgentRail).toHaveBeenCalled());
+      await frames();
+      expect(document.activeElement).toBe(document.querySelector("#elsewhere"));
+    });
+
+    it("leaves focus on the panel where typing is on glass", async () => {
+      window.matchMedia = (query) => ({ matches: query === "(pointer: coarse)" });
+      try {
+        host.openConversation(projectRow);
+        await vi.waitFor(() => expect(mountAgentRail).toHaveBeenCalled());
+        await frames();
+        expect(document.activeElement).toBe(hostEl());
+      } finally {
+        delete window.matchMedia;
+      }
+    });
+  });
+
+  it("waits on the panel while the conversation has a head and no composer, not on a head it will repaint", async () => {
+    widthIs(MEDIUM);
+    mountAgentRail.mockImplementationOnce((element) => {
+      element.innerHTML = `<header class="rail-head"><button data-chat-back>Inbox</button></header>`;
+      return { dispose: vi.fn(), setAgentView: vi.fn(() => true), hostChanged: vi.fn() };
+    });
+    host.openConversation(chatRow("w-2", "agent-2"));
+    // Longer than the frames a move of focus keeps asking for.
+    await frames(16);
+    expect(document.activeElement).toBe(hostEl());
+    document.querySelector("#agent-rail").innerHTML = `<header class="rail-head"><button data-chat-back>Inbox</button></header><textarea></textarea>`;
+    await frames(2);
     expect(document.activeElement).toBe(document.querySelector("#agent-rail textarea"));
   });
 

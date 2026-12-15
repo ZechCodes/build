@@ -38,6 +38,7 @@ import { toolbarHtml, patchToolbarProjectIdentity } from "./toolbarRender.js";
 import { navigationCatalog } from "./navigationModel.js";
 import { globalNavigationPicker, reconcilePickerOrder } from "./navigationPickerModel.js";
 import { globalPickerEntries } from "./navigationPickerRender.js";
+import { pickerArrowTarget, pickerGridRows } from "./pickerGridFocus.js";
 import { mountNavigationVisits } from "./navigationVisits.js";
 import { followNavigationTaskUnread } from "./navigationTaskUnread.js";
 import { setInboxCollapsed } from "./inboxShell.js";
@@ -674,20 +675,28 @@ function cycleMenuTab(event) {
   controls[(index + step + controls.length) % controls.length]?.focus();
 }
 
+// A project link and its expand control share one visual row.
+const pickerRowOf = (cell) => cell.closest(".tb-project-row") ?? cell;
+
+function movePickerFocus(event) {
+  const rows = pickerGridRows(pickerRows(open.element.querySelector(".tbmenu-list")), pickerRowOf);
+  const move = pickerArrowTarget(rows, document.activeElement, event.key, open.arrowColumn);
+  // Up and Down never move the search caret, even with no rows to reach.
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") event.preventDefault();
+  if (!move) return;
+  event.preventDefault();
+  open.arrowColumn = move;
+  move.target.focus();
+}
+
 function onMenuKeydown(event) {
   if (event.key === "Tab") return cycleMenuTab(event);
-  const rows = pickerRows(open.element.querySelector(".tbmenu-list"));
-  const index = rows.indexOf(document.activeElement);
-  const moves = { ArrowDown: 1, ArrowUp: -1 };
-  if (moves[event.key]) {
+  if (event.key === "Enter" && document.activeElement.matches(".tb-filter")) {
     event.preventDefault();
-    const start = moves[event.key] > 0 ? 0 : rows.length - 1;
-    const next = index < 0 ? start : (index + moves[event.key] + rows.length) % rows.length;
-    rows[next]?.focus();
-  } else if (event.key === "Enter" && document.activeElement.matches(".tb-filter")) {
-    event.preventDefault();
-    rows[0]?.click();
+    pickerRows(open.element.querySelector(".tbmenu-list"))[0]?.click();
+    return;
   }
+  movePickerFocus(event);
 }
 
 function manageWorkspaces() {

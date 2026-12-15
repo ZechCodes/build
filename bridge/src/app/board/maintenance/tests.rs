@@ -258,3 +258,148 @@ async fn check_queued_rebind(rebind: impl FnOnce(&mut AppState, &Path)) {
     assert!(!fetched, "a superseded run triggered git fetch");
     assert_ne!(state, RunState::Archived);
 }
+
+// Each repository has its own FETCH_HEAD so the first fetch can succeed
+// without hiding an unwanted fetch for the second project.
+#[cfg(unix)]
+mod delayed_batch {
+    use super::{completed_missing_run, AppState, Path};
+    use crate::git_fixture::{git_in, init_repo_named};
+    use crate::run::{RunState, StagePublication};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+    use tokio::time::{sleep, timeout};
+
+    fn add_later_run(app: &mut AppState, root: &Path) -> String {
+        let repo = init_repo_named(root, "second");
+        let remote = root.join("other-remote");
+        git_in(&repo, &["branch", "later"]);
+        git_in(&repo, &["clone", ".", remote.to_str().unwrap()]);
+        git_in(&remote, &["switch", "later"]);
+        git_in(
+            &remote,
+            &["commit", "--allow-empty", "-m", "second completion"],
+        );
+        git_in(
+            &repo,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        git_in(&repo, &["config", "branch.later.remote", "origin"]);
+        git_in(&repo, &["config", "branch.later.merge", "refs/heads/later"]);
+
+        let id = app.add_project(repo, "main".into());
+        let mut later = crate::orchestrator::ActiveRun::workspace_conversation(
+            crate::run::RunId::new("later"),
+            "later".into(),
+            root.join("absent"),
+            Default::default(),
+        );
+        later.worktree.recorded_branch = "later".into();
+        later.worktree.base_branch = "main".into();
+        later.stages = app.runs["moved"].stages.clone();
+        let remote = git2::Repository::open(remote).unwrap();
+        later.stages[0].completion_sha = Some(remote.refname_to_id("HEAD").unwrap().to_string());
+        app.projects.bind_entity("later".into(), id.clone());
+        app.runs.insert("later".into(), later);
+        id
+    }
+
+    fn pause_first_fetch(root: &Path) {
+        let gate = root.join("hold-upload");
+        std::fs::write(
+            &gate,
+            r#"#!/bin/sh
+base=$(dirname "$0")
+touch "$base/entered" || exit 1
+i=0
+while [ ! -f "$base/resume" ]; do
+  i=$((i+1))
+  [ "$i" -le 1000 ] || exit 2
+  sleep 0.01
+done
+exec git upload-pack "$@"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&gate, std::fs::Permissions::from_mode(0o700)).unwrap();
+        git_in(
+            &root.join("repo"),
+            &["config", "remote.origin.uploadpack", gate.to_str().unwrap()],
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn rechecks_the_second_registration_after_the_first_fetch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut app = completed_missing_run(root);
+        let id = add_later_run(&mut app, root);
+        let generation = app.projects.get(&id).unwrap().registration_generation;
+        let first_sha = app.runs["moved"].stages[0].completion_sha.clone().unwrap();
+        let second = root.join("second");
+        let second_fetch = second.join(".git/FETCH_HEAD");
+        let later = &app.runs["later"];
+        let saved = (later.run.state, later.stages.clone());
+        assert_eq!(saved.0, RunState::Review);
+        assert_eq!(saved.1[0].publication, StagePublication::Local);
+        assert!(!second_fetch.exists());
+        pause_first_fetch(root);
+        let shared = app.shared();
+        {
+            let mut app = shared.lock().unwrap();
+            let batch = ["moved", "later"]
+                .into_iter()
+                .map(|key| app.vanished_query(key, &app.runs[key]))
+                .collect();
+            app.schedule_vanished_runs(batch);
+        }
+        timeout(Duration::from_secs(8), async {
+            while !root.join("entered").exists() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("first fetch did not reach upload-pack");
+
+        {
+            let mut app = shared.lock().unwrap();
+            assert!(app.vanished_run_sweep_in_flight);
+            assert!(!second_fetch.exists());
+            app.projects.remove(&id);
+            let registration = serde_json::json!({"id":id,"path":second});
+            assert_eq!(
+                app.restore_configured_project(&registration),
+                Some(id.clone())
+            );
+            app.projects.bind_entity("later".into(), id.clone());
+            let replacement = app.projects.get(&id).unwrap();
+            assert_eq!(replacement.repo_path, second);
+            assert_ne!(replacement.registration_generation, generation);
+            let current = &app.runs["later"];
+            assert_eq!((current.run.state, &current.stages), (saved.0, &saved.1));
+            assert!(!second_fetch.exists());
+        }
+        std::fs::write(root.join("resume"), "").unwrap();
+        timeout(Duration::from_secs(10), async {
+            while shared.lock().unwrap().vanished_run_sweep_in_flight {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the two-run sweep did not settle");
+
+        let fetched = std::fs::read_to_string(root.join("repo/.git/FETCH_HEAD")).unwrap();
+        assert_eq!(fetched.split_whitespace().next(), Some(first_sha.as_str()));
+        let app = shared.lock().unwrap();
+        assert_eq!(
+            app.runs["moved"].stages[0].publication,
+            StagePublication::Pushed
+        );
+        assert_eq!(app.runs["moved"].run.state, RunState::Archived);
+        let current = &app.runs["later"];
+        assert_eq!(
+            (second_fetch.exists(), current.run.state, &current.stages),
+            (false, saved.0, &saved.1)
+        );
+    }
+}

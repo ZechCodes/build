@@ -18,6 +18,19 @@ const backHtml = () =>
 const endHtml = (href) => `${layoutMenuButtonHtml()}<a class="iconbtn chat-open-project" data-chat-open-project
     href="${esc(href)}" title="${OPEN_LABEL}" aria-label="${OPEN_LABEL}">${ICON_EXTERNAL_LINK}</a>`;
 
+/** A head formed by core/chatHeader.js says which form it took, and carries
+ *  the controls of that form with the conversation's page already on them. */
+const formsItsOwnControls = (head) => head.dataset.chatHeader !== undefined;
+
+function dress(head, href) {
+  if (!head.querySelector(BACK)) {
+    head.insertAdjacentHTML("afterbegin", backHtml());
+    head.insertAdjacentHTML("beforeend", endHtml(href));
+  }
+  const open = head.querySelector(OPEN_IN_PROJECT);
+  if (open.getAttribute("href") !== href) open.setAttribute("href", href);
+}
+
 /**
  * Dress `head` for the host, or bring the controls it already has up to date.
  *
@@ -27,12 +40,7 @@ const endHtml = (href) => `${layoutMenuButtonHtml()}<a class="iconbtn chat-open-
  */
 export function standHostedHead(head, { href, onPage }) {
   if (!head) return;
-  if (!head.querySelector(BACK)) {
-    head.insertAdjacentHTML("afterbegin", backHtml());
-    head.insertAdjacentHTML("beforeend", endHtml(href));
-  }
+  if (!formsItsOwnControls(head)) dress(head, href);
   const open = head.querySelector(OPEN_IN_PROJECT);
-  if (!open) return;
-  if (open.getAttribute("href") !== href) open.setAttribute("href", href);
-  setHidden(open, onPage);
+  if (open) setHidden(open, onPage);
 }

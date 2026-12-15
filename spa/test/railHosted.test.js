@@ -182,6 +182,32 @@ describe("a hosted rail's head", () => {
     expect(head().querySelectorAll("[data-chat-open-project]")).toHaveLength(1);
   });
 
+  it("leaves a head that forms its own controls as it stands", async () => {
+    await mountRail();
+    head().innerHTML = '<div class="chat-head-bar"></div><a data-chat-open-project href="#/own"></a>';
+    head().dataset.chatHeader = "compact";
+
+    rail.hostChanged();
+
+    expect(head().querySelector("[data-chat-back]")).toBeNull();
+    expect(head().querySelectorAll("[data-chat-open-project]")).toHaveLength(1);
+    expect(head().querySelector("[data-chat-open-project]").getAttribute("href")).toBe("#/own");
+  });
+
+  it("is painted again when the layout gives the header another form", async () => {
+    let layout = "single";
+    await mountRail({ headerLayout: () => layout });
+    // Nothing but a paint puts the panel back.
+    panel().remove();
+    rail.hostChanged();
+    expect(panel()).toBeNull();
+
+    layout = "two-column";
+    rail.hostChanged();
+
+    expect(panel()).not.toBeNull();
+  });
+
   it("is left as it was on a rail that is not hosted", async () => {
     await mountRail({ hosted: false, panelOpen: true });
     expect(head().querySelector("[data-chat-back]")).toBeNull();

@@ -116,6 +116,7 @@ import { createSecretMetadataBinding } from "./secretMetadataBinding.js";
 import { createChatSecretGrants, effectiveGrantRecipient } from "./chatSecretGrants.js";
 import { createAgentRailContext } from "./agentRailContext.js";
 import { standHostedHead } from "./hostedChatHead.js";
+import { contextShareOf } from "./contextShare.js";
 import { hashFromRoute, hasChatPlace, routeFromHash, sameChatHost, supportsChatAgentRoute } from "./router.js";
 import { notifyThreadReaders, registerSyncThread, syncPaneShown, threadReaderIsHere } from "./syncVisibleScopes.js";
 import { lazyViewReadsEnabled } from "./scopedSyncRuntime.js";
@@ -399,11 +400,30 @@ function stampedViewingContext(store, initialStamp) {
   return wrapped;
 }
 
+/** Whether the conversation is the page's own. A rail no host shows over
+ *  another page always is. */
+const standsOnOwnPage = (context) => context.routeBound?.() ?? true;
+
+/** The workspace a message is stamped with: the one this rail reached the
+ *  project's conversation from, while that is still where the reader stands. */
+const standingStamp = (context, fromWorkspace) => (standsOnOwnPage(context) ? fromWorkspace : null);
+
 const railStandingPlace = (context) => {
-  const fromWorkspace = context.fromWorkspace || null;
   const store = context.viewingContext || App.viewingContext;
-  return { fromWorkspace, composerViewingContext: stampedViewingContext(store, fromWorkspace) };
+  const stamp = standingStamp(context, context.fromWorkspace || null);
+  return { composerViewingContext: stampedViewingContext(store, stamp) };
 };
+
+/** Asks, each time it is called, whether this rail's conversation may hear what
+ *  the page shows (core/contextShare.js). Null where no host can show the
+ *  conversation over another page, and the page's context is always its own. */
+const contextShareFor = (context, conversationProjectId) => (context.standingPlace
+  ? () => contextShareOf(
+    { deviceId: context.deviceId, projectId: conversationProjectId() },
+    context.standingPlace(),
+    { onOwnPage: standsOnOwnPage(context) },
+  )
+  : null);
 
 function withEnvironmentSecretScope(scopes, environmentId) {
   if (!environmentId) return scopes;
@@ -1219,7 +1239,21 @@ function mountRailOnContext(host, context, swap) {
   let panelVisible = panelStartsOut(context, pinned);
   let pinChoicePending = false;
   let pinnedKnown = hosted;
-  let hostWasShown = hostShown();
+  // What the host last said of how the conversation is shown: on screen or
+  // not, and which form its header takes in the layout around it.
+  const hostMark = () => `${hostShown()}|${context.headerLayout?.() ?? ""}`;
+  let hostWas = hostMark();
+  // Whether this conversation may hear what the page shows (#1661), and what
+  // the tray was last told of it: the page can turn under an open conversation.
+  const contextShare = contextShareFor(context, () => entity.projectId || projectOfRail(context, projectId));
+  const shareMark = () => JSON.stringify([contextShare?.() ?? null, standsOnOwnPage(context)]);
+  let shareWas = shareMark();
+  const syncContextShare = () => {
+    const mark = shareMark();
+    if (mark === shareWas) return;
+    shareWas = mark;
+    composerViewingContext.retarget(standingStamp(context, fromWorkspace));
+  };
   // Which chat overview is open (#117): the project's, with every workspace in
   // it, or one workspace's. It opens as the page's own and moves only when the
   // reader moves it; the choice is cached per page so a remount — a swap to the
@@ -2058,7 +2092,7 @@ function mountRailOnContext(host, context, swap) {
     if (!standing() || captured !== alongside) return;
     const row = listed?.value?.find((workspace) => (workspace.workspace_id || workspace.id) === captured.workspaceId);
     fromWorkspace = workspaceStamp(captured, row?.name);
-    composerViewingContext.retarget(fromWorkspace);
+    composerViewingContext.retarget(standingStamp(context, fromWorkspace));
   };
 
   const refreshAlongside = async () => {
@@ -3739,7 +3773,7 @@ function mountRailOnContext(host, context, swap) {
       readAttachments: binding.readAttachments,
       writeAttachments: binding.writeAttachments,
       submissionOwnsDraft: true,
-      viewingContext: controller.bindDraftContext(composerViewingContext),
+      viewingContext: controller.bindDraftContext(composerViewingContext, { share: contextShare }),
       secretComposer: composerSecrets,
       secretAttachable: canAttachSecret(controller),
       // Attaching lands the bytes before the message names them — which needs a
@@ -4439,8 +4473,14 @@ function mountRailOnContext(host, context, swap) {
    *  (core/chatRepository.js merges the two). Every other rail sends the
    *  message as it is — a workspace's own agents are already in it, and the
    *  project's own page stands in none. */
-  const stamped = (message) =>
-    fromWorkspace ? { ...message, viewing_context: { version: 1, items: [fromWorkspace] } } : message;
+  const stamped = (message) => {
+    const stamp = standingStamp(context, fromWorkspace);
+    return stamp ? { ...message, viewing_context: { version: 1, items: [stamp] } } : message;
+  };
+
+  /** Asked as each message leaves, never when it was typed: the page can turn
+   *  to another project under a conversation the host keeps open. */
+  const sharing = () => ({ shareContext: contextShare?.().shared ?? true });
 
   /** A typed message. `interrupt` rides on the post rather than travelling as a
    *  verb of its own: Build never stops a turn without one to put in its place,
@@ -4450,11 +4490,15 @@ function mountRailOnContext(host, context, swap) {
     if (resettingConversation) return undefined;
     const message = stamped({ body, attachments, ...(interrupt ? { interrupt: true } : {}) });
     if (!controller.identity.agentId) {
-      const submission = controller.captureProvisionalSubmission(message, { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId });
+      const submission = controller.captureProvisionalSubmission(
+        message,
+        { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId },
+        sharing(),
+      );
       void postProvisional(controller, submission);
       return undefined;
     }
-    void deliverSubmission(controller, controller.captureSubmission(message)).catch((error) => {
+    void deliverSubmission(controller, controller.captureSubmission(message, sharing())).catch((error) => {
       if (standing()) notifyError("Message failed", error.message);
     });
     return undefined;
@@ -4466,7 +4510,7 @@ function mountRailOnContext(host, context, swap) {
   const choose = ({ messageId, optionIds }) => {
     const controller = controllerInFocus();
     const message = stamped({ option_reply: { message_id: messageId, option_ids: optionIds } });
-    return deliverSubmission(controller, controller.captureSubmission(message));
+    return deliverSubmission(controller, controller.captureSubmission(message, sharing()));
   };
 
   // ---- the strip's presses --------------------------------------------------
@@ -4892,7 +4936,7 @@ function mountRailOnContext(host, context, swap) {
     pageView = chatRepository.railView(context.pageKey || key);
     pageView.chooseKind(selectedKind);
     fromWorkspace = context.fromWorkspace;
-    composerViewingContext.retarget(fromWorkspace);
+    composerViewingContext.retarget(standingStamp(context, fromWorkspace));
     panelVisible = hosted || next.agentView !== "closed";
     unwatchAlongsideRow?.();
     unwatchAlongsideRow = null;
@@ -4946,9 +4990,10 @@ function mountRailOnContext(host, context, swap) {
     hostChanged() {
       if (!standing()) return;
       syncHostedHead();
-      const shown = hostShown();
-      if (shown === hostWasShown) return;
-      hostWasShown = shown;
+      syncContextShare();
+      const mark = hostMark();
+      if (mark === hostWas) return;
+      hostWas = mark;
       paint();
     },
     dispose() {

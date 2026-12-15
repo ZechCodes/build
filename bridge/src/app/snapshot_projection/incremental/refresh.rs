@@ -60,7 +60,7 @@ impl GlobalProjection {
         refresh_winners(app, &owners, &mut next.winners);
         refresh_workspaces(app, &owners, &mut next.workspaces)?;
         refresh_projects(app, &owners, &mut next.projects, projects);
-        next.tasks = rows::tasks(app, &self.tasks);
+        next.tasks = rows::tasks(app.snapshot_watched_task_shared_rows(), &self.tasks);
         next.captures = captures(app);
         #[cfg(test)]
         let _summaries_phase =

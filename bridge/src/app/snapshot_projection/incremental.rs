@@ -2,6 +2,9 @@
 use super::*;
 use crate::app::read_view::SharedJson;
 
+mod assembly;
+pub(super) use assembly::FullProjection;
+use assembly::ListInputs;
 mod cache;
 mod layout;
 mod refresh;
@@ -19,7 +22,7 @@ impl AppState {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.global");
         let (cache, owners) = previous.global.as_ref()?.refresh(self, requested)?;
-        let mut delta = cache.publish(self, delta, previous);
+        let mut delta = cache.publish(ListInputs::capture(self), delta, previous);
         delta = self.prepare_native_project_snapshots(delta, previous);
         // Refresh requested and incidental clock/alias/root dependencies in
         // one pass. The owner publisher only adds named agent rows and history.
@@ -43,7 +46,16 @@ impl AppState {
         delta: SnapshotDelta,
         previous: &ReadView,
     ) -> SnapshotDelta {
-        let board = self.board_snapshot();
+        let (delta, projection) = self.capture_full_projection(delta, previous);
+        projection.assemble(delta, previous)
+    }
+
+    pub(super) fn capture_full_projection(
+        &self,
+        delta: SnapshotDelta,
+        previous: &ReadView,
+    ) -> (SnapshotDelta, FullProjection) {
+        let board = self.board_projection_rows();
         let projects = self.snapshot_project_list();
         let (workspaces, reusable) = match self.workspace_list_snapshot(&json!({})) {
             Ok(value) => (value, true),
@@ -57,12 +69,12 @@ impl AppState {
                 )
             }
         };
-        let cache = GlobalProjection::seed(self, board, projects, workspaces, reusable);
-        let delta = cache.publish(self, delta, previous);
+        let projection = FullProjection::capture(self, board, projects, workspaces, reusable);
         let delta = self.prepare_native_project_snapshots(delta, previous);
-        let facts = self.push_facts_shared_snapshot(cache.lists());
         let delta = self.prepare_observation_inputs(delta, previous);
-        let delta = delta.set_facts(Arc::new(facts)).set_global(Arc::new(cache));
-        self.prepare_attention_notice_receipts(delta, None)
+        (
+            self.prepare_attention_notice_receipts(delta, None),
+            projection,
+        )
     }
 }

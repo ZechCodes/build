@@ -242,6 +242,10 @@ impl AppState {
                 })
             })
             .unwrap_or(Value::Null);
+        #[cfg(test)]
+        if let Some(gate) = DETAIL_GATE.take() {
+            gate.arrive();
+        }
         let (run, agents, thread) = match run {
             Value::Object(mut run) => {
                 let agents = SharedJson::value(run.remove("agents").unwrap_or_else(|| json!([])));
@@ -275,6 +279,59 @@ impl AppState {
         fields.insert("run".into(), run);
         SharedJson::object(fields)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static DETAIL_GATE: std::cell::Cell<Option<crate::app::OffLockGate>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+#[test]
+fn slow_maintenance_detail_preparation_leaves_the_app_lock_available() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = AppState::new_unrooted(
+        root.path().join("worktrees"),
+        "main",
+        true,
+        "/tmp/maintenance-detail.sock",
+    );
+    let project = app.add_project(root.path().to_owned(), "main".into());
+    app.initialize_snapshot_projection();
+    // Force a structural refresh, even if the accepted list cache is reusable.
+    app.workspaces.adopt_root(
+        &project,
+        "new".into(),
+        "new".into(),
+        root.path().join("new"),
+        "source-1".into(),
+        false,
+    );
+    let results = app.capture_maintenance_inputs().load();
+    let state = std::sync::Arc::new(std::sync::Mutex::new(app));
+    let (gate, handle) = crate::app::OffLockGate::new();
+    let worker_state = state.clone();
+    let worker = std::thread::spawn(move || {
+        DETAIL_GATE.set(Some(gate));
+        let capture = worker_state
+            .lock()
+            .unwrap()
+            .install_maintenance_results(results)
+            .unwrap();
+        capture.assemble()
+    });
+    handle.wait_for_arrival();
+    let available = state.try_lock().is_ok();
+    handle.release();
+    let delta = worker.join().unwrap();
+    assert!(available, "workspace detail preparation held the app lock");
+    let app = state.lock().unwrap();
+    app.publish_prepared_snapshot_projection(delta);
+    assert!(app
+        .read_view
+        .load()
+        .get_shared("workspace.get", "new")
+        .is_some());
 }
 
 fn depends_on_owners(

@@ -535,3 +535,28 @@ fn newer_version_from_stale_base_cannot_replace_a_published_sibling() {
             .any(|run| run["goal"] == goal));
     }
 }
+
+#[tokio::test]
+async fn maintenance_reuses_idle_rows_and_matches_full_publication() {
+    let (_root, mut app) = fixture();
+    let requests = requests(&app);
+    // Refresh real probes once to establish the observed physical layout.
+    let state = app.shared();
+    let mut app = state.lock().unwrap();
+    let results = app.capture_maintenance_inputs().load();
+    let capture = app.install_maintenance_results(results).unwrap();
+    app.publish_prepared_snapshot_projection(capture.assemble());
+
+    let owner = "run-00";
+    app.runs.get_mut(owner).unwrap().run.goal = "newly marked".into();
+    app.mark_snapshot_owner_pending(owner);
+    let results = app.capture_maintenance_inputs().load();
+    let (captured, work) = crate::app::snapshot_projection::work_counts::measure(|| {
+        app.install_maintenance_results(results).unwrap()
+    });
+    app.publish_prepared_snapshot_projection(captured.assemble());
+    let published = app.read_view.load();
+    assert_full_reference(&app, &published, &requests);
+    assert_eq!(work.workspace_details_full, 0, "{work:?}");
+    assert!(work.branches < app.runs.len(), "{work:?}");
+}

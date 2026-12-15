@@ -1018,6 +1018,18 @@ probe cannot replace a newer observation. The per-pass HEAD cache shares a
 checkout probe while preserving each run's recorded fallback branch.
 Discovery also checks project registration and current reservations. Board
 refresh schedules existing single-flight jobs from observed checkout paths.
+Git settlement stamps each affected repository path and its observed aliases.
+Capability, reopen and alias probes check these revisions because changing
+HEAD can leave a Ready workspace row unchanged. A successful project scratch
+repair records existence at a fresh revision before capturing finish eligibility.
+
+When a parked folder returns, the worker loads its task counts and watched
+rows alongside those of live projects. Only the matching registration revived
+by that pass can receive them. Board notifications from revival and newly
+observed checkout keys share the maintenance assembly. Each full capture
+records the pending notification revision. An accepted publication delivers
+the matching notification. A rejected or superseded capture leaves it pending.
+
 The vanished-run sweep confirms absence off the guard, then revalidates the
 run, checkout, branch, base, repository and completed stages before scheduling
 Git work. For completed stages the worker checks absence again and refreshes

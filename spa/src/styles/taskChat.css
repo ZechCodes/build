@@ -168,14 +168,15 @@
 
 /* ── Composer ──────────────────────────────────────────────────────────── */
 .task-chat-composer { flex: none; margin: 0; padding: 0 var(--task-chat-side) 16px; }
-.task-chat-composer .composer { border-radius: 14px; background: var(--input, var(--panel2)); }
+/* The shared glass composer already carries the field's frame on its panel
+   and leaves the textarea bare; here the panel takes the chat's input tone. */
+.task-chat-composer .composer.composer-glass { border-radius: 14px; }
+.task-chat-composer .composer-glass::before {
+  background: var(--input, var(--panel2)); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
 /* One line until there is more to say, and never more than the transcript can
    spare: past the ceiling the box scrolls its own text. */
-.task-chat-composer .composer textarea {
-  min-height: 40px; max-height: 40vh; padding: 11px 14px 4px;
-  border: 0; background: none; box-shadow: none; color: inherit; font: inherit; font-size: 14px; outline: none;
-}
-.task-chat-composer .composer textarea::placeholder { color: var(--secondary, var(--dim)); }
+.task-chat-composer .composer textarea { min-height: 40px; max-height: 40vh; }
 .task-chat-composer .composer-tray { margin-bottom: 6px; }
 .task-chat-mention { position: relative; display: inline-flex; }
 /* The same quiet square as the paperclip beside it. */

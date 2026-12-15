@@ -27,8 +27,8 @@ has read from the mount, so a file that goes away before the import is still
 imported. Only a setting that names no file counts as no mount. A file that is
 present but invalid, or larger than a key file is, closes webhook work instead of
 generating a key, and so does a mounted key that differs from the stored one:
-neither is ever picked silently, and the refusal says which of the two can match the
-calls the queue holds. One limit remains: a replica that starts with empty tables,
+neither is ever picked silently, and the refusal says what the stored rows show
+about which of the two can match the calls the queue holds. One limit remains: a replica that starts with empty tables,
 a queue that holds no call and no file it can see cannot know that another replica
 has the file, and generates.
 
@@ -123,10 +123,17 @@ MOUNT_INVALID = (
 MOUNT_DIFFERS = (
     f"the key mounted at {KEY_FILE_ENV} and the key stored in the database differ; neither is chosen. %s"
 )
-STORED_KEY_MATCHES = "The stored key matches every call the queue holds: remove the mount to keep it"
+STORED_KEY_MATCHES = (
+    "The stored key was generated before every call the queue holds was received, so it "
+    "matches every call the queue holds: remove the mount to keep it"
+)
 MOUNTED_KEY_MAY_MATCH = (
     "The stored key was generated after calls the queue still holds were received, so it cannot match "
     "them, and the mounted key may: do not remove the mounted file until it is decided which key to keep"
+)
+MOUNT_CHANGED = (
+    "The stored key was imported from this mount, and the file has changed since: "
+    "put the file back, or remove the mount to keep the stored key"
 )
 ROWS_LOST = (
     "this replica has been using a webhook fingerprint key whose rows are gone from the database; "
@@ -174,10 +181,18 @@ STORED_KEY = (
     .outerjoin(Wrap, true())
     .order_by(Wrap.version)
 )
-# Whether the queue holds a call from before its stored key existed. Asked only to word a refusal.
-CALLS_OLDER_THAN_A_GENERATED_KEY = select(
-    exists().where(Marker.source == "generated", Delivery.received_at < Marker.initialised_at)
+# How the stored key came to be, and whether the queue holds a call from before it
+# existed. Asked only to word a refusal: fingerprints cannot be checked against a key.
+STORED_KEY_HISTORY = select(
+    Marker.source, exists().where(Delivery.received_at < Marker.initialised_at).label("older_calls"),
 )
+
+
+def which_key_to_keep(source: str, older_calls: bool) -> str:
+    """What the stored rows can say about a stored key and a mounted key that differ."""
+    if source == "adopted":
+        return MOUNT_CHANGED
+    return MOUNTED_KEY_MAY_MATCH if older_calls else STORED_KEY_MATCHES
 
 
 class KeyUnavailable(ValueError):
@@ -476,8 +491,8 @@ class FingerprintKeyStore:
         if not self._is_the_key_in_use(key):
             raise KeyUnavailable(KEY_REPLACED)
         if mounted is not None and not hmac.compare_digest(mounted, key):
-            older_calls = await db.scalar(CALLS_OLDER_THAN_A_GENERATED_KEY)
-            raise KeyUnavailable(MOUNT_DIFFERS % (MOUNTED_KEY_MAY_MATCH if older_calls else STORED_KEY_MATCHES))
+            history = (await db.execute(STORED_KEY_HISTORY)).one()
+            raise KeyUnavailable(MOUNT_DIFFERS % which_key_to_keep(history.source, history.older_calls))
         return key
 
     def _opened_key(self, stored: StoredKey) -> Opened:

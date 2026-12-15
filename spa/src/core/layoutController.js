@@ -20,8 +20,8 @@ import {
 /** The one thing that survives a reload: which layout the reader asked for. */
 export const LAYOUT_ADDRESS = uiAddress({ view: "inbox", kind: "layout", sub: "mode" });
 
-/** A menu or popup laid over the page on the panel's behalf: a press in it is
- *  not a press outside the panel. */
+/** Something within the page that stands for the panel: a press in it is not
+ *  a press on the page. */
 const KEEPS_PANEL = "[data-keeps-panel]";
 
 const viewportWidth = () => globalThis.window?.innerWidth ?? 0;
@@ -143,13 +143,15 @@ function onEscape(event) {
   setPanelOpen(false, { restoreFocus: true });
 }
 
-const pressIsInside = (target) => mount.panel?.contains(target) || mount.opener?.contains(target)
-  || Boolean(target.closest?.(KEEPS_PANEL));
+/** Only the page lies under the floating panel. Menus, sheets and dialogs are
+ *  laid over both, often opened from the panel itself, so a press in one says
+ *  nothing about the panel. */
+const pressIsOnPage = (target) => Boolean(mount.page?.contains(target)) && !target.closest?.(KEEPS_PANEL);
 
-/** A press outside puts the floating panel away and nothing else: focus goes
- *  wherever the press itself sends it. */
+/** A press on the page puts the floating panel away and nothing else: focus
+ *  goes wherever the press itself sends it. */
 function onOutsidePress(event) {
-  if (floatingOpen() && !pressIsInside(event.target)) setPanelOpen(false);
+  if (floatingOpen() && pressIsOnPage(event.target)) setPanelOpen(false);
 }
 
 /** Mount once. Resolves when the cached preference, if any, is on the page. */
@@ -160,6 +162,7 @@ export function initLayout() {
     panel: $("#side-panel"),
     faces: { list: $("#inbox-rail"), detail: $("#conversation-host") },
     opener: $("#inbox-open"),
+    page: $("#view"),
     record: null,
   };
   state = fresh();

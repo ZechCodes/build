@@ -14,8 +14,11 @@ const PAGE = `
     <aside id="inbox-rail"><button id="row">A conversation</button></aside>
     <section id="conversation-host"><textarea id="composer"></textarea></section>
   </div>
-  <main id="root"><button id="work">Work</button></main>
-  <div id="menu" data-keeps-panel><button id="menu-item">Two columns</button></div>`;
+  <div id="view">
+    <main id="root"><button id="work">Work</button></main>
+    <div id="menu" data-keeps-panel><button id="menu-item">Two columns</button></div>
+  </div>
+  <div id="sheet"><button id="sheet-item">Create</button></div>`;
 
 let layout, uiStore;
 const body = () => document.body;
@@ -171,6 +174,12 @@ describe("the floating panel", () => {
     press("#row");
     press("#inbox-open");
     press("#menu-item");
+    expect(body().classList.contains("panel-open")).toBe(true);
+  });
+
+  it("stays open for a press in a menu or sheet laid over the page", () => {
+    layout.togglePanel();
+    press("#sheet-item");
     expect(body().classList.contains("panel-open")).toBe(true);
   });
 

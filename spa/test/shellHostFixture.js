@@ -12,8 +12,7 @@ export const SHELL_PAGE = `
     <aside id="inbox-rail"><button id="row">A conversation</button></aside>
     <section id="conversation-host"><aside id="agent-rail"></aside><div id="task-chat"></div></section>
   </div>
-  <div id="console-region"></div>
-  <div id="root"></div>`;
+  <div id="view"><div id="console-region"></div><div id="root"></div></div>`;
 
 /** Lay the page out afresh. Call before the layout controller mounts. */
 export function resetShellPage(width = DESKTOP) {

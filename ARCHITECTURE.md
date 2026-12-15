@@ -1030,12 +1030,15 @@ observed checkout keys share the maintenance assembly. Each full capture
 records the pending notification revision. An accepted publication delivers
 the matching notification. A rejected or superseded capture leaves it pending.
 
-The vanished-run sweep confirms absence off the guard, then revalidates the
-run, checkout, branch, base, repository and completed stages before scheduling
-Git work. For completed stages the worker checks absence again and refreshes
-the upstream tracking ref once per run. It judges the commits from project
-refs alone and never publishes a checkout that reappears. Settlement repeats
-the identity and absence checks before archival. An inconclusive filesystem
+The vanished-run sweep captures the project ID and registration generation
+alongside the checkout, branch, base, repository and completed stages. Both
+workers check each run's binding in memory as they reach it, since an earlier
+fetch may delay later runs in the batch. They release the app guard before
+probing the path or calling Git. For a still-missing checkout with completed
+stages the second worker refreshes the upstream tracking ref once and judges
+the commits from project refs alone. It never publishes a restored checkout.
+Settlement repeats the identity and absence checks before archival, including
+when a project has returned at its old ID and path. An inconclusive filesystem
 probe leaves the run for a later sweep.
 
 The guarded installation step applies validated changes, refreshes read

@@ -555,6 +555,8 @@ async fn maintenance_reuses_idle_rows_and_matches_full_publication() {
         app.install_maintenance_results(results).unwrap()
     });
     assert_eq!(work.branches, 0, "{work:?}");
+    assert_eq!(work.run_rows, 0, "{work:?}");
+    assert_eq!(work.agents, 0, "{work:?}");
     drop(app);
     let (delta, rendered) =
         crate::app::snapshot_projection::work_counts::measure(|| captured.assemble());
@@ -564,4 +566,5 @@ async fn maintenance_reuses_idle_rows_and_matches_full_publication() {
     assert_full_reference(&app, &published, &requests);
     assert_eq!(work.workspace_details_full, 0, "{work:?}");
     assert_eq!(rendered.branches, 1, "{rendered:?}");
+    assert!(rendered.run_rows > 0 && rendered.agents > 0, "{rendered:?}");
 }

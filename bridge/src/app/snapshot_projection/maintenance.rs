@@ -267,7 +267,8 @@ mod tests {
         let captured = {
             let timer = clock.frame("other");
             let app = timer.lock(&state);
-            app.capture_maintenance_projection().unwrap()
+            let _ownership = app.begin_snapshot_ownership();
+            app.capture_periodic_projection().unwrap()
         };
         let app = state.lock().unwrap();
         let worker = std::thread::spawn(move || captured.assemble());

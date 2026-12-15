@@ -124,6 +124,8 @@ struct RunRow {
 
 impl RunRow {
     fn render(self, thread: Value, agents: Vec<Value>, stages: &[StageProgress]) -> Value {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::run_row();
         let mut view = json!({
             "run_id": self.run_id,
             "implementation_id": self.run_id,

@@ -123,8 +123,6 @@ impl AppState {
         root: Option<&std::path::Path>,
         scope: DigestScope,
     ) -> AgentDigest {
-        #[cfg(test)]
-        crate::app::snapshot_projection::work_counts::agent();
         let thread = self
             .agent_conversation(entity_id, Some(&agent.id))
             .unwrap_or(&agent.thread);
@@ -206,6 +204,8 @@ impl AppState {
 
 impl AgentDigest {
     fn render(self) -> Value {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::agent();
         let mut digest = json!({
             "id": self.id,
             "watched": self.watched,

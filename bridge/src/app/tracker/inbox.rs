@@ -67,6 +67,8 @@ impl AppState {
         project_id: &str,
         observation: &TrackerTaskObservation,
     ) -> Option<Value> {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::watched_task();
         let task = &observation.task;
         if !task.watched {
             return None;
